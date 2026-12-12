@@ -35,13 +35,13 @@ export interface Archivability {
 	readonly zone: TabZone
 	/** Whether it is a profile's active tab: the one on screen, or the one a profile shows when swiped to. */
 	readonly current: boolean
-	/** Whether it plays sound, has developer tools open or is driven by an agent. */
+	/** Whether its page is in use, including media, edits, developer tools or agent control. */
 	readonly busy: boolean
 	/** When it was last on screen, or opened when it never was, in ms since the epoch. */
 	readonly lastShown: number
 }
 
-/** Whether the tab has gone unseen for `after`: only Today tabs are, as the sleep timer spares the same ones. */
+/** Whether the tab has gone unseen for `after`: only an idle Today tab can be archived. */
 export const archivable = (
 	{ zone, current, busy, lastShown }: Archivability,
 	after: ArchiveAfter,

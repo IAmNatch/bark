@@ -3907,16 +3907,24 @@ button.site-row:active:not(:disabled) .site-row-icon {
 	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M5 11.723c0-3.818 0-5.728.798-6.793a4 4 0 0 1 2.917-1.593c1.328-.095 2.934.938 6.146 3.002l.431.278c2.787 1.791 4.18 2.687 4.662 3.826a4 4 0 0 1 0 3.114c-.481 1.14-1.875 2.035-4.662 3.827l-.431.277c-3.212 2.065-4.818 3.097-6.146 3.002a4 4 0 0 1-2.917-1.592C5 18.005 5 16.096 5 12.278z'/%3E%3C/svg%3E");
 }
 
-.icon-pause {
-	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M9 6v12m6-12v12'/%3E%3C/svg%3E");
+/*
+ * The media player's buttons are solid, as a player's are: at their size a filled shape reads sooner than
+ * an outline. The play triangle sits a little right of the middle, where it looks centred.
+ */
+.icon-play-solid {
+	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath fill='black' stroke='black' stroke-linejoin='round' stroke-width='2.5' d='M8.75 6.5v11l9-5.5z'/%3E%3C/svg%3E");
+}
+
+.icon-pause-solid {
+	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-width='4' d='M8 7v10m8-10v10'/%3E%3C/svg%3E");
 }
 
 .icon-previous {
-	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M11 8a20.4 20.4 0 0 0-3.894 3.702.47.47 0 0 0 0 .596A20.4 20.4 0 0 0 11 16m6-8a20.4 20.4 0 0 0-3.894 3.702.47.47 0 0 0 0 .596A20.4 20.4 0 0 0 17 16'/%3E%3C/svg%3E");
+	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-width='2.5' d='M6 7v10'/%3E%3Cpath fill='black' stroke='black' stroke-linejoin='round' stroke-width='2.5' d='M18.5 7v10l-8-5z'/%3E%3C/svg%3E");
 }
 
 .icon-next {
-	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M13 8a20.4 20.4 0 0 1 3.894 3.702.47.47 0 0 1 0 .596A20.4 20.4 0 0 1 13 16M7 8a20.4 20.4 0 0 1 3.894 3.702.47.47 0 0 1 0 .596A20.4 20.4 0 0 1 7 16'/%3E%3C/svg%3E");
+	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24'%3E%3Cpath fill='black' stroke='black' stroke-linejoin='round' stroke-width='2.5' d='M5.5 7v10l8-5z'/%3E%3Cpath stroke='black' stroke-linecap='round' stroke-width='2.5' d='M18 7v10'/%3E%3C/svg%3E");
 }
 
 .icon-grain {
@@ -7919,9 +7927,15 @@ button.arc-card:disabled:active {
  * a card's artwork dims; playing, bars bounce on its corner.
  */
 .media-stack {
-	--media-card: 88px;
+	--media-card: 90px;
 	--media-peek: 8px;
 	--media-gap: 6px;
+	/*
+	 * What is pointed at or pressed on a card: a tint of the ink. The sidebar's own `--hover` is a white
+	 * wash for rows on the backdrop, and on a card that is nearly white in a light theme it does not show.
+	 */
+	--media-hover: color-mix(in srgb, var(--text) 8%, transparent);
+	--media-pressed: color-mix(in srgb, var(--text) 13%, transparent);
 	/*
 	 * Fanning out: a critically damped spring, sampled. It eases off the mark, as a real one would, and
 	 * settles without passing it, since a stack that springs past reads as jumpy at this size.
@@ -7980,7 +7994,7 @@ button.arc-card:disabled:active {
 	z-index: calc(10 - var(--depth));
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 8px;
 	height: var(--media-card);
 	padding: 8px;
 	border-radius: 12px;
@@ -8051,50 +8065,116 @@ button.arc-card:disabled:active {
 	}
 }
 
+/*
+ * The artwork and the title are one button, to the tab. Its highlight reaches 4px past them, halfway to the
+ * card's edge, so its corners sit inside the card's.
+ */
 .media-open {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 	min-width: 0;
-	padding: 0;
-	border-radius: 8px;
+	margin: -4px;
+	padding: 4px;
+	border-radius: 9px;
 	text-align: left;
+	transition:
+		background-color 120ms,
+		opacity 180ms;
+}
+
+.media-open:hover {
+	background: var(--media-hover);
+}
+
+.media-open:active {
+	background: var(--media-pressed);
 }
 
 .media-artwork {
 	position: relative;
-	display: grid;
-	place-items: center;
 	width: 38px;
 	height: 38px;
 	flex-shrink: 0;
-	border-radius: 8px;
-	background: color-mix(in srgb, var(--accent) 18%, transparent) center / cover no-repeat;
-	box-shadow: inset 0 0 0 0.5px light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%));
-	color: var(--text);
+}
+
+/*
+ * The picture, in three layers: a blur of the tab's icon as the tile's colour, the icon at its own size,
+ * and over both the artwork with the hairline round it. All three are positioned, so they stack in this
+ * order (the blur's filter would otherwise lift it over the icon).
+ */
+.media-tile {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	overflow: hidden;
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--text) 10%, transparent);
+	color: var(--text-muted);
 	transition:
 		opacity 160ms,
 		filter 160ms;
 }
 
-.media-player:not(.playing) .media-artwork {
+.media-tile::before,
+.media-tile::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.media-tile::before {
+	background: var(--icon) center / cover no-repeat;
+	filter: blur(7px) saturate(1.4);
+	opacity: 0.6;
+	scale: 1.6;
+}
+
+.media-tile::after {
+	border-radius: inherit;
+	background: var(--art) center / cover no-repeat;
+	box-shadow: inset 0 0 0 0.5px light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 12%));
+}
+
+.media-icon,
+.media-tile > .icon {
+	position: relative;
+}
+
+.media-icon {
+	width: 20px;
+	height: 20px;
+	border-radius: 5px;
+	object-fit: contain;
+}
+
+.media-player:not(.playing) .media-tile {
 	opacity: 0.9;
 	filter: saturate(0.6);
 }
 
-/* Three bars bouncing out of step in the artwork's corner while it plays. */
+/*
+ * Three bars bouncing out of step in the artwork's corner while it plays. The ring round them is a border
+ * painted as the card is, so it is the card's colour in every theme.
+ */
 .media-bars {
 	position: absolute;
-	right: -3px;
-	bottom: -3px;
+	right: -4.5px;
+	bottom: -4.5px;
 	display: flex;
 	align-items: flex-end;
 	gap: 1.5px;
-	height: 14px;
+	height: 17px;
 	padding: 3px 3.5px;
-	border-radius: 5px;
-	background: var(--accent);
-	box-shadow: 0 0 0 1.5px light-dark(#fff, var(--backdrop-solid));
+	border: 1.5px solid transparent;
+	border-radius: 6.5px;
+	background:
+		linear-gradient(var(--accent), var(--accent)) padding-box,
+		linear-gradient(var(--card), var(--card)) border-box,
+		var(--backdrop-solid) border-box;
+	pointer-events: none;
 }
 
 .media-bars i {
@@ -8132,16 +8212,39 @@ button.arc-card:disabled:active {
 	gap: 1px;
 }
 
+/* How much of the title's end is cleared for the close button: a length, so it can ease. */
+@property --media-clear {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+/*
+ * A long title fades out, as a tab's does. The fade is over the padding, so it reaches the text only when
+ * the text runs into it.
+ */
 .media-title,
 .media-byline {
 	overflow: hidden;
+	padding-right: 16px;
 	white-space: nowrap;
-	text-overflow: ellipsis;
+	mask-image: linear-gradient(
+		90deg,
+		#000 calc(100% - 16px - var(--media-clear)),
+		transparent calc(100% - var(--media-clear))
+	);
 }
 
 .media-title {
 	font-weight: 600;
 	font-size: 12.5px;
+	transition: --media-clear 120ms;
+}
+
+/* The close button comes in over the title's end, so a title that reaches it fades out sooner. */
+.media-player:hover .media-title,
+.media-player:has(.media-close:focus-visible) .media-title {
+	--media-clear: 18px;
 }
 
 .media-byline {
@@ -8149,16 +8252,23 @@ button.arc-card:disabled:active {
 	font-size: 11.5px;
 }
 
-.media-open:hover .media-title {
-	text-decoration: underline;
-	text-underline-offset: 2px;
-	text-decoration-color: var(--text-muted);
+/*
+ * The track buttons sit together under the card's middle, play and pause between them, and mute keeps to
+ * the edge: a column either side of the three, the first left empty.
+ */
+.media-controls {
+	display: grid;
+	grid-template-columns: 1fr repeat(3, auto) 1fr;
+	align-items: center;
+	column-gap: 4px;
 }
 
-.media-controls {
-	display: flex;
-	align-items: center;
-	justify-content: space-around;
+.media-button:first-child {
+	grid-column: 2;
+}
+
+.media-button.sound {
+	justify-self: end;
 }
 
 .media-button {
@@ -8171,46 +8281,49 @@ button.arc-card:disabled:active {
 	transition:
 		background-color 120ms,
 		color 120ms,
+		opacity 120ms,
 		scale 160ms var(--ease-out);
 }
 
 .media-button:hover:not(:disabled) {
-	background: var(--hover);
+	background: var(--media-hover);
 	color: var(--text);
 }
 
 .media-button:active:not(:disabled) {
-	scale: 0.9;
+	background: var(--media-pressed);
+	scale: 0.96;
 }
 
 .media-button:disabled {
-	opacity: 0.35;
+	opacity: 0.3;
 }
 
 .media-button .icon {
+	width: 16px;
+	height: 16px;
+}
+
+.media-button.sound .icon {
 	width: 15px;
 	height: 15px;
 }
 
-/* Play and pause: the one to reach for, a filled round button. */
+/* Play and pause: the one to reach for, on a round of the ink's tint that the others get only when pointed at. */
 .media-button.primary {
-	--focus: var(--palette);
 	width: 28px;
 	border-radius: 50%;
 	corner-shape: round;
-	background: var(--text);
-	color: light-dark(#fff, #1b120d);
+	background: var(--media-hover);
+	color: var(--text);
 }
 
 .media-button.primary:hover {
-	background: var(--text);
-	color: light-dark(#fff, #1b120d);
-	scale: 1.06;
+	background: var(--media-pressed);
 }
 
-.media-button.primary .icon {
-	width: 13px;
-	height: 13px;
+.media-button.primary:active {
+	background: color-mix(in srgb, var(--text) 18%, transparent);
 }
 
 /* The close button: in the card's corner, shown while the pointer is over the card or it has focus. */
@@ -8255,11 +8368,17 @@ button.arc-card:disabled:active {
 		opacity: 1;
 		scale: 1;
 	}
+
+	.media-title {
+		--media-clear: 18px;
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.media-player,
 	.media-player > *,
+	.media-tile,
+	.media-title,
 	.media-button,
 	.media-close {
 		transition-duration: 0ms;

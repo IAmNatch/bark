@@ -21,6 +21,7 @@ import {
 	PageId,
 	ScriptFailed,
 } from "@bark/engine"
+import { Channel } from "@bark/protocol/channels"
 import { knownPage, registerPage } from "./natives.ts"
 
 /** ERR_ABORTED: the load was stopped, or became a download. */
@@ -294,6 +295,41 @@ const devToolsOf = (contents: WebContents): DevTools => {
 	}
 }
 
+/** Activity can come from an embedded frame, even when the tab itself is muted. Only frames
+ * still in this document count, so a detached editor or an old call cannot pin the tab forever. */
+const observeActivity = (contents: WebContents) => {
+	let busy: WeakSet<WebFrameMain> | undefined
+	let playing = 0
+	// Chromium may reuse a frame for the next document. A same-document change keeps the edits.
+	contents.on("did-frame-navigate", (_event, _url, _code, _text, main, processId, routingId) => {
+		if (main) {
+			playing = 0
+			busy = undefined
+		}
+		if (!busy) return
+		const frame = webFrameMain.fromId(processId, routingId)
+		if (frame) busy.delete(frame)
+	})
+	contents.on("media-started-playing", () => {
+		playing++
+	})
+	contents.on("media-paused", () => {
+		playing = Math.max(0, playing - 1)
+	})
+	// BOUNDARY: accept a boolean only, scoped to the frame that sent it.
+	contents.ipc.on(Channel.frameInUse, (event, inUse: unknown) => {
+		const frame = event.senderFrame
+		if (!frame) return
+		if (inUse === true) (busy ??= new WeakSet()).add(frame)
+		if (inUse === false) busy?.delete(frame)
+	})
+	return () =>
+		!contents.isDestroyed() &&
+		(playing > 0 ||
+			contents.isBeingCaptured() ||
+			(busy !== undefined && contents.mainFrame.framesInSubtree.some((frame) => busy?.has(frame))))
+}
+
 /** The page for `contents`, made the first time it is asked for. */
 export const pageOf = (contents: WebContents): Page => {
 	const known = knownPage(contents)
@@ -332,6 +368,7 @@ export const pageOf = (contents: WebContents): Page => {
 		url: () => (contents.isDestroyed() ? "" : contents.getURL()),
 		title: () => (contents.isDestroyed() ? "" : contents.getTitle()),
 		isLoading: () => !contents.isDestroyed() && contents.isLoading(),
+		isInUse: observeActivity(contents),
 		isAudible: () => !contents.isDestroyed() && contents.isCurrentlyAudible(),
 		isMuted: () => !contents.isDestroyed() && contents.isAudioMuted(),
 		setMuted: alive((muted) => contents.setAudioMuted(muted)),

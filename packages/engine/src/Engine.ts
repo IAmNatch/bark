@@ -228,6 +228,17 @@ export interface Page {
 	readonly title: () => string
 	readonly isLoading: () => boolean
 	readonly isAudible: () => boolean
+	/** Additional activity that precludes automatic suspension, such as capture or unsaved edits. */
+	readonly isInUse?: () => boolean
+	/**
+	 * Only on hosts that can suspend a page in place and resume it synchronously before use, without
+	 * taking over its debugger. Ordinary background throttling leaves the page running.
+	 */
+	readonly freezing?: {
+		readonly isFrozen: () => boolean
+		readonly freeze: () => void
+		readonly resume: () => void
+	}
 	readonly isMuted: () => boolean
 	readonly setMuted: (muted: boolean) => void
 	/** Its zoom, 1 at actual size. */

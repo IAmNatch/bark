@@ -2,8 +2,8 @@
  * The tabs' preload, for the sidebar's media player: it tells the shell what the page is playing, from
  * its Media Session, and runs the player's buttons through the handlers the page gave the session, or,
  * for play and pause without one, on the media elements it has seen play. Every page of a profile's
- * session runs it, sandboxed, bundled to one CommonJS file; a frame inside a page returns at once, and the
- * shell hears tabs only. It imports only `electron` and the channels' names.
+ * session runs it, sandboxed, bundled to one CommonJS file. Only the main frame reports Media Session
+ * metadata. All frames report activity that would be lost if the tab went to sleep.
  *
  * The page's session lives in the page's own world, so `watchMedia` runs there, before the page's
  * scripts: it wraps the session's setters to hear the metadata, the playback state and the action
@@ -252,3 +252,106 @@ if (watcher !== null) {
 		if (named !== undefined) watcher.act(named)
 	})
 }
+
+/**
+ * A muted call can have no player at all. Observe streams in the page's world, where the requests
+ * originate. A stream becomes inactive even when the site stops its tracks itself. Keep the original
+ * promises and never hold the streams open just to observe them.
+ */
+const watchCapture = () => {
+	const listeners: Array<(active: boolean) => void> = []
+	let captures = 0
+	const started = (stream: MediaStream) => {
+		if (!stream.active) return
+		if (++captures === 1) for (const listener of listeners) listener(true)
+		stream.addEventListener(
+			"inactive",
+			() => {
+				if (--captures === 0) for (const listener of listeners) listener(false)
+			},
+			{ once: true },
+		)
+	}
+	if (navigator.mediaDevices) {
+		const prototype = MediaDevices.prototype
+		for (const name of ["getUserMedia", "getDisplayMedia"] as const) {
+			const request = prototype[name]
+			if (!request) continue
+			prototype[name] = function (this: MediaDevices, options?: MediaStreamConstraints) {
+				const result = request.call(this, options)
+				void result.then(started, () => undefined)
+				return result
+			}
+		}
+	}
+	return (listener: (active: boolean) => void) => {
+		listeners.push(listener)
+	}
+}
+
+// Each frame reports only changes. Treat a trusted edit as potentially unsaved until the document
+// goes away. An SPA may save without navigating, but guessing that it did risks losing a draft.
+let edited = false
+let capturing = false
+let pictured = false
+let floatingDocument = false
+let inUse = false
+const reportActivity = () => {
+	const next = edited || capturing || pictured || floatingDocument
+	if (next === inUse) return
+	inUse = next
+	ipcRenderer.send(Channel.frameInUse, next)
+}
+// A document restored from the back-forward cache keeps its original preload and its edits.
+window.addEventListener("pageshow", (event) => {
+	if (event.persisted && inUse) ipcRenderer.send(Channel.frameInUse, true)
+})
+const edit = (event: Event) => {
+	if (!event.isTrusted || edited) return
+	edited = true
+	reportActivity()
+}
+document.addEventListener("input", edit, true)
+document.addEventListener("change", edit, true)
+document.addEventListener(
+	"enterpictureinpicture",
+	() => {
+		pictured = true
+		reportActivity()
+	},
+	true,
+)
+document.addEventListener(
+	"leavepictureinpicture",
+	() => {
+		pictured = false
+		reportActivity()
+	},
+	true,
+)
+// A document PiP window can contain a meeting or other controls without any video element.
+if ("documentPictureInPicture" in window && window.documentPictureInPicture instanceof EventTarget) {
+	window.documentPictureInPicture.addEventListener("enter", (event) => {
+		if (!event.isTrusted || !("window" in event)) return
+		// SAFETY: the browser's DocumentPictureInPictureEvent carries a Window from another realm.
+		const floating = event.window as Window
+		floatingDocument = true
+		reportActivity()
+		floating.addEventListener(
+			"pagehide",
+			() => {
+				floatingDocument = false
+				reportActivity()
+			},
+			{ once: true },
+		)
+	})
+}
+// SAFETY: Electron proxies the subscription returned by watchCapture into this world.
+const listenCapture = contextBridge.executeInMainWorld({ func: watchCapture }) as (
+	listener: (active: boolean) => void,
+) => void
+listenCapture((active) => {
+	capturing = active
+	reportActivity()
+})

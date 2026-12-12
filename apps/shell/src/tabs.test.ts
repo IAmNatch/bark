@@ -10,9 +10,7 @@ import {
 	type Placed,
 	placeInZone,
 	SavedTabs,
-	SLEEP_AFTER_MS,
 	sidebarOrder,
-	sleepy,
 	trimHistory,
 	withClosed,
 	withoutTab,
@@ -179,21 +177,6 @@ describe("SavedTabs", () => {
 		expect(decode(saved)).toEqual([
 			{ url: "https://a.example", zone: "Today", lastShown: 1700000000000, active: true },
 		])
-	})
-})
-
-describe("sleepy", () => {
-	const now = SLEEP_AFTER_MS * 10
-	const idle = { current: false, busy: false, lastShown: now - SLEEP_AFTER_MS }
-
-	it("puts a tab unseen for long enough to sleep", () => {
-		expect(sleepy(idle, now)).toBe(true)
-	})
-
-	it("keeps a tab seen lately, a profile's active tab, and one playing sound", () => {
-		expect(sleepy({ ...idle, lastShown: now - SLEEP_AFTER_MS + 1 }, now)).toBe(false)
-		expect(sleepy({ ...idle, current: true }, now)).toBe(false)
-		expect(sleepy({ ...idle, busy: true }, now)).toBe(false)
 	})
 })
 

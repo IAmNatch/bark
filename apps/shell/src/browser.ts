@@ -8,7 +8,7 @@
  *
  * A tab has a page (a view of the engine's, `@bark/engine`) only once it is needed, as in Arc: the saved Favorites and Pinned
  * tabs come back asleep, as their URL, title and icon, and each wakes when it is first selected. A tab
- * left unseen for an hour goes back to sleep, keeping its history, and a Today tab left unseen for longer
+ * can go back to sleep as memory gets tight, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
 import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
@@ -119,6 +119,7 @@ import {
 	ThemeId as ThemeIdSchema,
 } from "@bark/protocol"
 import {
+	Clock,
 	Context,
 	Effect,
 	Exit,
@@ -266,16 +267,7 @@ import {
 	tabNode,
 	tabsOf as pinnedTabsOf,
 } from "./pinned.ts"
-import {
-	gatherTabs,
-	moveTab,
-	moveTabs,
-	type Placed,
-	placeInZone,
-	sleepy,
-	withClosed,
-	withoutTab,
-} from "./tabs.ts"
+import { gatherTabs, moveTab, moveTabs, type Placed, placeInZone, withClosed, withoutTab } from "./tabs.ts"
 import {
 	activeTheme,
 	addThemes,
@@ -287,6 +279,7 @@ import {
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
+import { type LifecycleTab, planTabLifecycle } from "./tab-lifecycle.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
 import { Updater } from "./updater.ts"
@@ -428,8 +421,8 @@ const THEME_SAVE_DELAY_MS = 300
  * import adding a hundred tabs) goes as one state, and a lone change still goes at once.
  */
 const PUBLISH_INTERVAL_MS = 16
-/** How often the tabs are checked for any that have gone unseen long enough to sleep. */
-const SLEEP_CHECK_MS = 60 * 1000
+/** How often to resample memory and reconsider background pages. */
+const LIFECYCLE_CHECK_MS = 60 * 1000
 /** The browsing history is written this long after it last changed. */
 const HISTORY_SAVE_DELAY_MS = 2000
 
@@ -448,6 +441,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
+		const clock = yield* Clock.Clock
 		const feedback = yield* Feedback
 		const commandLineTool = yield* CommandLineTool
 		const storage = yield* Storage
@@ -1313,7 +1307,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen, and
 			// goes back to its page's title.
 			if (zone === "Today" && placeOf(id)?.zone !== "Today") {
-				open.lastShown = Date.now()
+				open.lastShown = clock.currentTimeMillisUnsafe()
 				open.name = null
 				if (renamingTab === id) renamingTab = null
 			}
@@ -1923,7 +1917,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			for (const each of before) if (!after.includes(each)) hide(each)
 			for (const each of after) {
 				const view = each.view ?? wake(each)
-				each.lastShown = Date.now()
+				view.page.freezing?.resume()
+				each.lastShown = clock.currentTimeMillisUnsafe()
 				// Back on the tab, the video Picture in Picture took away when it was left comes back to it.
 				if (autoPictured.delete(each.id)) void runFork(exitPictureInPicture(view.page))
 				stack(view)
@@ -1949,7 +1944,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || contents === undefined) return
 			if (overlay?._tag === "Find" && finding?.tab !== id) closeOverlay()
 			profile.activeTabId = id
-			open.lastShown = Date.now()
+			open.lastShown = clock.currentTimeMillisUnsafe()
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
 			syncPrompt()
@@ -2001,7 +1996,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
-			shown.lastShown = Date.now()
+			shown.lastShown = clock.currentTimeMillisUnsafe()
 			const contents = live(shown)
 			if (contents !== undefined) {
 				// Its full screen ends with it, and the video it was playing floats on, as in Arc.
@@ -2131,6 +2126,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined) return
 			const view = open.view ?? (rendering ? wake(open) : null)
 			if (view === null) return
+			if (rendering) view.page.freezing?.resume()
 			view.page.setBackgroundThrottling(!rendering)
 			if (isShown(id)) return
 			if (rendering) {
@@ -2817,6 +2813,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
+			contents.freezing?.resume()
 			if (keeps) {
 				// Kept now, while the page can still say where it is: it is gone by the time it rests.
 				open.url = urlOf(open)
@@ -3168,7 +3165,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const contentsOf = (id: TabId) => {
 			const open = tabs.get(id)
 			if (open === undefined) return undefined
-			return live(open) ?? wake(open).page
+			const page = live(open) ?? wake(open).page
+			page.freezing?.resume()
+			return page
 		}
 		/** The profile a tab's page belongs to: its permissions and data are that profile's. */
 		const ownerOf = (contents: Page) => {
@@ -3228,6 +3227,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
+			contents.freezing?.resume()
 			const media = open.media
 			const handled = Match.value(action).pipe(
 				Match.when("Play", () => media?.canPlay === true),
@@ -3639,7 +3639,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				history: null,
 				committed: null,
 				visited: null,
-				lastShown: Date.now(),
+				lastShown: clock.currentTimeMillisUnsafe(),
 				heardAt: null,
 				media: null,
 				problem: null,
@@ -4535,24 +4535,43 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.title = titleOf(open)
 			open.history = historyOf(open)
 			closePage(open)
-			publish()
 		}
 
-		/**
-		 * Puts to sleep the tabs left unseen for an hour, but not one a profile shows or one in use. A tab
-		 * still waiting on a prompt sleeps too, which refuses the request nobody came to answer.
-		 */
-		const sleepIdleTabs = () => {
+		/** A page in use is spared by both automatic sleep and the Archive. */
+		const inUse = (open: OpenTab, page: Page) =>
+			isDriven(open.id) ||
+			unloading.has(open.id) ||
+			open.media?.playing === true ||
+			page.isAudible() ||
+			page.isDevToolsOpen() ||
+			Option.exists(page.devTools, (client) => client.isAttached()) ||
+			// Prefer the host's live PiP signal. The auto-return flag can outlast a closed player.
+			(page.isInUse?.() ?? autoPictured.has(open.id))
+
+		const manageTabs = () => {
 			if (tearingDown()) return
-			const now = Date.now()
 			const current = new Set(profiles.flatMap(shownIdsOf))
+			const candidates: Array<LifecycleTab> = []
 			for (const open of tabs.values()) {
-				const contents = live(open)
-				if (contents === undefined) continue
-				const busy = contents.isAudible() || contents.isDevToolsOpen() || isDriven(open.id)
-				if (sleepy({ current: current.has(open.id), busy, lastShown: open.lastShown }, now))
-					sleep(open)
+				const page = live(open)
+				if (!page) continue
+				const active = current.has(open.id) || isDriven(open.id)
+				candidates.push({
+					id: open.id,
+					state: active ? "Active" : page.freezing?.isFrozen() ? "Frozen" : "Background",
+					lastShown: open.lastShown,
+					busy: !active && (open.waking !== null || page.isLoading() || inUse(open, page)),
+					canFreeze: page.freezing !== undefined,
+				})
 			}
+			const plan = planTabLifecycle(candidates, clock.currentTimeMillisUnsafe(), desktop.memory?.())
+			for (const id of plan.resume) tabs.get(id)?.contents?.freezing?.resume()
+			for (const id of plan.freeze) tabs.get(id)?.contents?.freezing?.freeze()
+			for (const id of plan.sleep) {
+				const open = tabs.get(id)
+				if (open) sleep(open)
+			}
+			if (plan.sleep.length > 0) publish()
 		}
 
 		/** What the Archive keeps of a tab: where it was, and the title and icon it showed. */
@@ -4579,25 +4598,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				void runFork(archiveStore.add(owner.id, leaving, reason).pipe(Effect.andThen(publishState)))
 		}
 
-		/**
-		 * Archives each profile's Today tabs left unseen longer than it keeps them, asleep or not, sparing
-		 * those the sleep timer spares: one a profile shows, one playing sound, with developer tools open or
-		 * driven by an agent.
-		 */
+		/** The Archive keeps its own deadline, including time a Today tab spent asleep. */
 		const archiveIdleTabs = () => {
 			if (tearingDown()) return
-			const now = Date.now()
+			const now = clock.currentTimeMillisUnsafe()
+			const shown = new Set(profiles.flatMap(shownIdsOf))
 			for (const owner of profiles) {
 				const { after } = archiveStore.of(owner.id)
 				const idle = owner.order.flatMap(({ id, zone }) => {
 					const open = tabs.get(id)
 					if (open === undefined) return []
 					const contents = live(open)
-					const busy =
-						contents !== undefined &&
-						(contents.isAudible() || contents.isDevToolsOpen() || isDriven(id))
-					// Every pane of a split a profile shows is in sight, not only the focused one.
-					const current = profiles.some((each) => shownIdsOf(each).includes(id))
+					const busy = contents !== undefined && inUse(open, contents)
+					const current = shown.has(id)
 					return archivable({ zone, current, busy, lastShown: open.lastShown }, after, now)
 						? [id]
 						: []
@@ -6003,8 +6016,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Effect.schedule(Schedule.spaced(EDGE_CHECK_MS)),
 			Effect.forkScoped,
 		)
-		yield* Effect.sync(sleepIdleTabs).pipe(
-			Effect.schedule(Schedule.spaced(SLEEP_CHECK_MS)),
+		yield* Effect.sync(manageTabs).pipe(
+			Effect.schedule(Schedule.spaced(LIFECYCLE_CHECK_MS)),
 			Effect.forkScoped,
 		)
 		yield* Effect.sync(archiveIdleTabs).pipe(

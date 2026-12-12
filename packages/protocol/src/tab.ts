@@ -56,7 +56,7 @@ export const Tab = Schema.Struct({
 	 */
 	waking: Schema.Boolean,
 	/**
-	 * Whether it has no page now: closed in Favorites or Pinned, asleep after an hour unseen, or not opened
+	 * Whether it has no page now: closed in Favorites or Pinned, put to sleep while idle, or not opened
 	 * since launch. A Pinned row's close button then removes it from Pinned instead.
 	 */
 	asleep: Schema.Boolean,
@@ -90,8 +90,10 @@ export const NowPlaying = Schema.Struct({
 	artist: Schema.String,
 	/** The page's host, as the player names the site. */
 	site: Schema.String,
-	/** The Media Session's artwork, else the tab's icon, else `null`. */
+	/** The Media Session's artwork, or `null` when the page gives none the player can show. */
 	artwork: Schema.NullOr(Schema.String),
+	/** The tab's icon, shown small where there is no artwork to fill the tile, or `null`. */
+	favicon: Schema.NullOr(Schema.String),
 	playing: Schema.Boolean,
 	muted: Schema.Boolean,
 	canPrevious: Schema.Boolean,

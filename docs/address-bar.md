@@ -38,9 +38,19 @@ either place, as a red **Not Secure**, and the site controls' footer says Not Se
 that host until Bark quits.
 
 As in Arc, a tab only has a page while it is needed. Favorites and Pinned tabs come back asleep at launch
-(and arrive asleep from an import), as their URL, title and icon, and load when first selected. A tab left
-unseen for an hour goes back to sleep, keeping its history, unless it is playing sound, has developer tools
-open, or is what a profile shows. The shell sends the UI the browser's state at most once a frame, and
+(and arrive asleep from an import), as their URL, title and icon, and load when first selected.
+
+Bark checks background tabs once a minute, starting with those you saw least recently. The number of
+pages it keeps live depends on physical memory and how much is still available. Under memory pressure
+it can put older pages to sleep sooner. Selecting a sleeping tab restores its history and shows the
+last snapshot while the page loads.
+
+Every pane in a profile's current split stays awake, as do tabs an agent is driving. Bark also protects
+pages when it detects playback, capture, Picture in Picture, open developer tools or unsaved edits.
+A trusted edit keeps the document awake until navigation, even if the site saves it in place.
+The check sends no form contents to the browser process.
+
+The shell sends the UI the browser's state at most once a frame, and
 serves inline (`data:`) icons at short `bark-icon:` URLs instead of sending them every time. It keeps up to
 a thousand of them (8 MB), letting the least recently shown go first but never one the state last sent
 shows; one seen again comes back at the same URL (`apps/shell/src/favicons.ts`).
