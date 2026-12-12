@@ -10,7 +10,8 @@ Picture, and takes it back on return. So does Bark itself: switching to another 
 the window floats the video on screen, and coming back to the window takes it back.
 
 The title, artist and artwork come from the page's Media Session when it sets one, and otherwise the
-player shows the tab's title and icon. A preload each tab's page runs, in its top frame (`apps/shell/src/media-preload.ts`),
+player shows the tab's title and icon. The icon is drawn at its own size on a tile of its colour, not
+stretched to the artwork's, and it is also what shows when the artwork does not load. A preload each tab's page runs, in its top frame (`apps/shell/src/media-preload.ts`),
 watches the session from inside the page and reports it to the shell (`MediaReport`); the player's buttons
 call the handlers the page gave the session. Without a handler, play and pause act on the page's media
 elements that make sound (a muted clip looping in a header is left alone); previous and next need the
