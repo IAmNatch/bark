@@ -102,6 +102,7 @@ if (process.isMainFrame) {
 	})
 	contextBridge.exposeInMainWorld("bark", {
 		observeAction,
+		sync: (request: unknown) => ipcRenderer.send(Channel.sync, request),
 		ready: () => ipcRenderer.send(Channel.ready),
 		send: (command: unknown) => ipcRenderer.send(Channel.command, command),
 		onState: (listener: (state: unknown) => void) => listen(Channel.state, listener),

@@ -148,6 +148,7 @@ const SavedGroup = Schema.Struct({
  * Archive. The tab a profile showed is marked `active`, and is the one it shows again.
  */
 export const SavedTab = Schema.Struct({
+	syncId: Schema.optionalKey(Schema.String),
 	url: Schema.String,
 	zone: TabZone,
 	title: Schema.optionalKey(Schema.String),

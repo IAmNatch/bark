@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Cause, Effect, Layer } from "effect"
-import { app, crashReporter, dialog, nativeImage } from "electron"
+import { app, crashReporter, dialog, nativeImage, safeStorage } from "electron"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { serveControl } from "./control/Control.ts"
@@ -8,6 +8,7 @@ import { ElectronDesktop } from "./engine/electron/ElectronDesktop.ts"
 import { ElectronEngine } from "./engine/electron/ElectronEngine.ts"
 import { makeGate, MAX_STRAYS, STARTUP_LOG, startupFailureMessage } from "./failures.ts"
 import { quitWithoutAsking } from "./engine/electron/quitting.ts"
+import { SyncHost } from "./sync/vault.ts"
 import { BrowserRuntime } from "./runtime.ts"
 import { IncomingLinks } from "./links.ts"
 import { listenForLinks } from "./electron-links.ts"
@@ -118,11 +119,45 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
 // A quit from the app starts the deadline once its windows have closed, after any `beforeunload` Stay.
 app.on("will-quit", startQuitDeadline)
 
+const requireKeyStore = async () => {
+	if (
+		!(await safeStorage.isAsyncEncryptionAvailable()) ||
+		(process.platform === "linux" &&
+			["unknown", "basic_text"].includes(safeStorage.getSelectedStorageBackend()))
+	)
+		throw new Error("Secure storage unavailable")
+}
+
 /**
  * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron.
  * BrowserRuntime consumes the page, window, UI and desktop services from @bark/engine.
  */
-const Platform = Layer.mergeAll(ElectronEngine, ElectronDesktop)
+const Platform = Layer.mergeAll(
+	ElectronEngine,
+	ElectronDesktop,
+	Layer.succeed(SyncHost, {
+		choose: async (create) => {
+			const title = create
+				? "Create Bark Sync inside this folder"
+				: "Choose the folder containing Bark Sync"
+			const picked = await dialog.showOpenDialog({
+				title,
+				message: title,
+				buttonLabel: create ? "Create Bark Sync" : "Join Bark Sync",
+				properties: create ? ["openDirectory", "createDirectory"] : ["openDirectory"],
+			})
+			return picked.canceled ? undefined : picked.filePaths[0]
+		},
+		protect: async (text) => {
+			await requireKeyStore()
+			return safeStorage.encryptStringAsync(text)
+		},
+		unlock: async (wrapped) => {
+			await requireKeyStore()
+			return (await safeStorage.decryptStringAsync(wrapped)).result
+		},
+	}),
+)
 
 const Main = Layer.mergeAll(
 	Layer.effectDiscard(installMenu),
