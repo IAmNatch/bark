@@ -14,6 +14,8 @@ export interface LayoutPrefs {
 	readonly windowOpacity: number
 	/** Whether ⌘Q asks before quitting (Settings ▸ General). */
 	readonly confirmQuit: boolean
+	/** Include beta releases in automatic and manual updates (Settings ▸ About). */
+	readonly betaUpdates: boolean
 	/** Where the address field searches what is not an address (Settings ▸ General). */
 	readonly searchEngine: SearchEngine
 	/**
@@ -42,6 +44,7 @@ const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.addressBar === b.addressBar &&
 	a.windowOpacity === b.windowOpacity &&
 	a.confirmQuit === b.confirmQuit &&
+	a.betaUpdates === b.betaUpdates &&
 	sameSearchEngine(a.searchEngine, b.searchEngine) &&
 	a.windowButtonsShown === b.windowButtonsShown &&
 	a.appIcon === b.appIcon

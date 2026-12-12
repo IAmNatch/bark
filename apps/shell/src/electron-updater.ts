@@ -9,13 +9,15 @@
  * not installed (the portable Windows zip, the Linux tarball; `routeOf`). `BARK_UPDATE_URL` reads another
  * feed (a local one, to try an update) and `BARK_UPDATES=0` turns updates off.
  */
-import { Updater } from "./updater.ts"
+import { resolveUpdateFeed, Updater } from "./updater.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { UpdateState } from "@bark/protocol"
-import { Effect, Layer, Match, Schedule, type Scope } from "effect"
+import { updateBusy, type UpdateState } from "@bark/protocol"
+import { Effect, FiberSet, Layer, Match, Schedule, type Scope } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { app, autoUpdater } from "electron"
 import { type AppUpdater, AppImageUpdater, DebUpdater, NsisUpdater } from "electron-updater"
+import shell from "../package.json" with { type: "json" }
 import { makeTimer } from "./timers.ts"
 import {
 	feedFolderOf,
@@ -24,6 +26,7 @@ import {
 	isReadOnlyError,
 	routeOf,
 	stepUpdate,
+	versionLabel,
 	type UpdateEvent,
 	type UpdateRoute,
 } from "./updates.ts"
@@ -71,7 +74,7 @@ type Report = (event: UpdateEvent) => void
 
 /** An updater pointed at its feed: looks now, and quits into what it downloaded. */
 interface Engine {
-	readonly check: () => void
+	readonly check: (feed: string) => void
 	readonly install: () => void
 }
 
@@ -79,7 +82,7 @@ interface Engine {
  * Squirrel.Mac, pointed at the feed. An app it cannot read the signature of refuses it, which Electron
  * reports as an `error` event during `setFeedURL` rather than by throwing, so that is listened for first.
  */
-const squirrel = (url: string, report: Report, onError: (error: Error) => void) => {
+const squirrel = (report: Report, onError: (error: Error) => void) => {
 	const onAvailable = () => report({ _tag: "Available" })
 	const onNotAvailable = () => report({ _tag: "NotAvailable" })
 	const onDownloaded = (_event: Electron.Event, _notes: string, name: string) =>
@@ -89,6 +92,7 @@ const squirrel = (url: string, report: Report, onError: (error: Error) => void) 
 			autoUpdater.on("update-available", onAvailable)
 			autoUpdater.on("update-not-available", onNotAvailable)
 			autoUpdater.on("update-downloaded", onDownloaded)
+			autoUpdater.on("error", onError)
 		}),
 		() =>
 			Effect.sync(() => {
@@ -98,11 +102,11 @@ const squirrel = (url: string, report: Report, onError: (error: Error) => void) 
 				autoUpdater.off("error", onError)
 			}),
 	).pipe(
-		Effect.andThen(
-			Effect.try(() => {
-				let refused: string | undefined
-				const onRefused = (error: Error) => {
-					refused = error.message
+		Effect.as<Engine>({
+			check: (url) => {
+				let refused = false
+				const onRefused = () => {
+					refused = true
 				}
 				autoUpdater.on("error", onRefused)
 				try {
@@ -110,12 +114,8 @@ const squirrel = (url: string, report: Report, onError: (error: Error) => void) 
 				} finally {
 					autoUpdater.off("error", onRefused)
 				}
-				if (refused !== undefined) throw new Error(refused)
-				autoUpdater.on("error", onError)
-			}),
-		),
-		Effect.as<Engine>({
-			check: () => autoUpdater.checkForUpdates(),
+				if (!refused) autoUpdater.checkForUpdates()
+			},
 			install: () => autoUpdater.quitAndInstall(),
 		}),
 	)
@@ -125,19 +125,14 @@ const squirrel = (url: string, report: Report, onError: (error: Error) => void) 
  * electron-updater, reading `latest*.yml` from the feed's folder. It downloads the whole build, not the
  * difference: the old version's blockmap is on its own release, not the latest one it reads.
  */
-const builder = (
-	make: (folder: string) => AppUpdater,
-	folder: string,
-	report: Report,
-	onError: (error: Error) => void,
-) => {
+const builder = (make: () => AppUpdater, report: Report, onError: (error: Error) => void) => {
 	const onAvailable = () => report({ _tag: "Available" })
 	const onNotAvailable = () => report({ _tag: "NotAvailable" })
 	const onDownloaded = (info: { readonly version: string }) =>
 		report({ _tag: "Downloaded", version: info.version === "" ? "a new version" : info.version })
 	return Effect.acquireRelease(
 		Effect.sync(() => {
-			const updater = make(folder)
+			const updater = make()
 			// What goes wrong reaches the user as an `error` event; the rest is noise.
 			updater.logger = null
 			updater.autoDownload = true
@@ -159,44 +154,28 @@ const builder = (
 	).pipe(
 		Effect.map((updater): Engine => ({
 			// A failure is also its `error` event, which is what reports it.
-			check: () => void updater.checkForUpdates().catch(() => undefined),
+			check: (feed) => {
+				updater.setFeedURL({ provider: "generic", url: feedFolderOf(feed) })
+				void updater.checkForUpdates().catch(() => undefined)
+			},
 			// The installer runs silently and opens Bark again after it.
 			install: () => updater.quitAndInstall(true, true),
 		})),
 	)
 }
 
-/** The updater for `route`, pointed at `feed`, or `undefined` where Bark cannot update. */
+/** The updater for `route`, or `undefined` where Bark cannot update. */
 const engineFor = (
 	route: UpdateRoute,
-	feed: string,
 	report: Report,
 	onError: (error: Error) => void,
 ): Effect.Effect<Engine | undefined, unknown, Scope.Scope> =>
 	Match.value(route).pipe(
 		Match.tagsExhaustive({
-			Squirrel: () => squirrel(feed, report, onError),
-			Nsis: () =>
-				builder(
-					(url) => new NsisUpdater({ provider: "generic", url }),
-					feedFolderOf(feed),
-					report,
-					onError,
-				),
-			AppImage: () =>
-				builder(
-					(url) => new AppImageUpdater({ provider: "generic", url }),
-					feedFolderOf(feed),
-					report,
-					onError,
-				),
-			Deb: () =>
-				builder(
-					(url) => new DebUpdater({ provider: "generic", url }),
-					feedFolderOf(feed),
-					report,
-					onError,
-				),
+			Squirrel: () => squirrel(report, onError),
+			Nsis: () => builder(() => new NsisUpdater(), report, onError),
+			AppImage: () => builder(() => new AppImageUpdater(), report, onError),
+			Deb: () => builder(() => new DebUpdater(), report, onError),
 			Cannot: () => Effect.undefined,
 		}),
 	)
@@ -206,12 +185,23 @@ export const ElectronUpdater = Layer.effect(
 	Effect.gen(function* () {
 		yield* Effect.promise(() => app.whenReady())
 		const dismissal = yield* makeTimer
-		const runFork = Effect.runForkWith(yield* Effect.context<never>())
+		const runFork = yield* FiberSet.makeRuntime()
+		let betaUpdates = false
+		let downloadingBeta = false
 		const listeners = new Set<() => void>()
-		let state: UpdateState = { version: app.getVersion(), status: { _tag: "Idle" }, manual: false }
+		let state: UpdateState = {
+			version: versionLabel(app.getVersion(), shell.beta),
+			status: { _tag: "Idle" },
+			manual: false,
+		}
 
 		const apply = (event: UpdateEvent) => {
-			const next = stepUpdate(state, event)
+			const next = stepUpdate(
+				state,
+				event._tag === "Downloaded"
+					? { ...event, version: versionLabel(event.version, downloadingBeta) }
+					: event,
+			)
 			if (next === state) return
 			state = next
 			const tag = state.status._tag
@@ -245,9 +235,9 @@ export const ElectronUpdater = Layer.effect(
 
 		const engine =
 			cannot === undefined && route !== undefined && feed !== undefined
-				? yield* engineFor(route, feed, apply, onError).pipe(
+				? yield* engineFor(route, apply, onError).pipe(
 						Effect.catchCause((cause) =>
-							Effect.logWarning("Updates are off: the feed was refused", cause).pipe(
+							Effect.logWarning("Updates are off: the updater could not start", cause).pipe(
 								Effect.as(undefined),
 							),
 						),
@@ -257,18 +247,36 @@ export const ElectronUpdater = Layer.effect(
 		/** Looks for an update now. The user's check says how it goes; a quiet one only shows a ready one. */
 		const check = (manual: boolean) => {
 			if (state.status._tag === "Ready") return
-			const running = state.status._tag === "Checking" || state.status._tag === "Downloading"
+			const running = updateBusy(state.status)
 			apply({ _tag: "CheckStarted", manual })
 			if (running) return
-			if (engine === undefined) {
+			if (engine === undefined || feed === undefined) {
 				apply({ _tag: "Failed", message: cannot ?? "Bark cannot update itself." })
 				return
 			}
-			try {
-				engine.check()
-			} catch (error) {
-				apply({ _tag: "Failed", message: failureMessage(String(error)) })
-			}
+			void runFork(
+				resolveUpdateFeed(feed, betaUpdates).pipe(
+					Effect.provide(FetchHttpClient.layer),
+					Effect.catch((error) =>
+						// A temporary GitHub API outage must not block stable updates in the background.
+						state.manual ? Effect.fail(error) : Effect.succeed({ url: feed, beta: false }),
+					),
+					Effect.flatMap((target) =>
+						Effect.try(() => {
+							downloadingBeta = target.beta
+							engine.check(target.url)
+						}),
+					),
+					Effect.catch(() =>
+						Effect.sync(() =>
+							apply({
+								_tag: "Failed",
+								message: "Bark could not check for updates. Try again later.",
+							}),
+						),
+					),
+				),
+			)
 		}
 
 		if (engine !== undefined)
@@ -280,6 +288,9 @@ export const ElectronUpdater = Layer.effect(
 
 		return {
 			state: () => state,
+			setBetaUpdates: (enabled: boolean) => {
+				betaUpdates = enabled
+			},
 			/** Looks for an update now, as Check for Updates… does. */
 			check: () => check(true),
 			/** Quits and relaunches into the downloaded update. */

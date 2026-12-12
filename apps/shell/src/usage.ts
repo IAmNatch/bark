@@ -134,6 +134,7 @@ const COUNTED = {
 	// Sent at each step of the slider as it is dragged.
 	SetWindowOpacity: false,
 	SetConfirmQuit: true,
+	SetBetaUpdates: false,
 	SetWindowButtonsShown: true,
 	SetSearchEngine: true,
 	SetAppIcon: true,

@@ -163,6 +163,8 @@ export const BrowserState = Schema.Struct({
 	defaultBrowserRoute: DefaultBrowserRoute,
 	/** Bark's version and how its update is going (`updates.ts`). */
 	update: UpdateState,
+	/** Include prereleases when checking for updates (Settings ▸ About). */
+	betaUpdates: Schema.Boolean,
 	/**
 	 * Whether the user lets Bark send anonymous usage events (`telemetry.ts` in the shell). Never before they
 	 * have chosen (`usageAsked`).
