@@ -188,6 +188,18 @@ describe("Browser with no Electron runtime", () => {
 			{ trial: (url) => opened.push(url) },
 		)
 	})
+
+	it("opts in to beta updates and can return to stable", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				expect(browser.state().betaUpdates).toBe(false)
+				browser.run(ShellCommand.cases.SetBetaUpdates.make({ enabled: true }))
+				expect(browser.state().betaUpdates).toBe(true)
+				browser.run(ShellCommand.cases.SetBetaUpdates.make({ enabled: false }))
+				expect(browser.state().betaUpdates).toBe(false)
+			}),
+		))
+
 	it("resamples memory, protects splits, agents and busy pages, then wakes with history", () => {
 		let available = 4 * 1024 ** 3
 		const frozen = new Set<number>()

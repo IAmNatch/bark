@@ -7,7 +7,7 @@ opacity, edit theme, on macOS the app icon, the active profile's theme and impor
 each one's menu for its icon, colour and delete), Extensions (browse the [Bark Store](mods.md), manage mods, open the Chrome Web Store, paste a store link
 or id to install it, add a popular one in a click, pin or remove what is installed), Privacy (share anonymous
 usage, privacy policy and clear browsing data), Agents (agent control, connected agents, the `bark` command)
-and About (version, updates, help). It keeps no settings of its own: each control sends the command its menu item or the sidebar
+and About (version, [updates and beta opt-in](updates.md), help). It keeps no settings of its own: each control sends the command its menu item or the sidebar
 already sends (installing is `InstallExtension`, which reports how it goes in `extensionInstall`), so it always shows what `BrowserState` says (`apps/ui/src/Settings.ts`).
 
 Use ↑ and ↓ to move between sections. Each section opens at the top, with the title and close button

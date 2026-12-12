@@ -34,6 +34,8 @@ const LayoutJson = Schema.fromJsonString(
 		windowOpacity: Schema.optionalKey(Schema.Finite),
 		/** Missing from a layout saved before ⌘Q asked: it asks. */
 		confirmQuit: Schema.optionalKey(Schema.Boolean),
+		/** Only an explicit opt-in enables prereleases. */
+		betaUpdates: Schema.optionalKey(Schema.Boolean),
 		/** Missing from a layout saved before the search engine could be chosen: Google. */
 		searchEngine: Schema.optionalKey(SearchEngine),
 		/** Off macOS, whether the sidebar draws the window's buttons. Missing from a layout saved before: it does. */
@@ -80,6 +82,7 @@ export const savedLayout = {
 				addressBar: defaultAddressBar(process.platform),
 				windowOpacity: 1,
 				confirmQuit: true,
+				betaUpdates: false,
 				searchEngine: DEFAULT_SEARCH_ENGINE,
 				windowButtonsShown: true,
 				appIcon: DEFAULT_APP_ICON,
@@ -90,6 +93,7 @@ export const savedLayout = {
 				addressBar: layout.addressBar ?? ADDRESS_BAR_BEFORE_CHOICE,
 				windowOpacity: clampWindowOpacity(layout.windowOpacity ?? 1),
 				confirmQuit: layout.confirmQuit ?? true,
+				betaUpdates: layout.betaUpdates ?? false,
 				searchEngine: searchEngineOf(layout.searchEngine),
 				windowButtonsShown: layout.windowButtonsShown ?? true,
 				appIcon:
