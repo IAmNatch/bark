@@ -87,7 +87,7 @@ export interface Bark {
 		{
 			readonly result: A
 			readonly frames: ReadonlyArray<number>
-			/** How many states the shell sent the UI, and how big the last one is as JSON, in bytes. */
+			/** How many updates the shell sent the UI, and how big the last one is as JSON, in bytes. */
 			readonly states: { readonly sent: number; readonly bytes: number }
 			readonly stalls: ReadonlyArray<number>
 			readonly trace: string

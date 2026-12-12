@@ -1,8 +1,8 @@
 /**
  * The files the shell keeps in the profile, read and written through Effect's `FileSystem`. What each
  * file holds is its owner's to decode (`saved.ts`, `profiles.ts`, `permissions.ts`): a missing file is the
- * ordinary case on a first launch, so reading gives `undefined` instead of failing, and a write that
- * fails is logged and otherwise forgotten, as the browser carries on with what it has in memory.
+ * ordinary case on a first launch, so reading gives `undefined` instead of failing, and a failed write
+ * is logged and reported to its caller so session writers can retry.
  *
  * A write never leaves a file half written: it goes to a hidden file beside it, is flushed to disk, and
  * is renamed over the file in one step, so a crash or a full disk leaves the old file or the new one.
@@ -150,16 +150,21 @@ export class Storage extends Context.Service<Storage>()("bark/Storage", {
 		 * Writes a profile file as `save` does, but at once: the last write as the window or the browser
 		 * goes, which cannot wait for its turn.
 		 */
-		const saveNow = (file: string, text: string): void => {
-			if (isSealed(file)) return runSync(refuse(file))
+		const saveNow = (file: string, text: string): boolean => {
+			if (isSealed(file)) {
+				runSync(refuse(file))
+				return false
+			}
 			const turn = ++asked
 			const temp = tempOf(file)
 			try {
 				writeDurablySync(temp, text)
 				commit(file, temp, turn, true)
+				return true
 			} catch (error) {
 				rmSync(temp, { force: true })
 				runSync(Effect.logWarning(`Could not write ${file}`, error))
+				return false
 			}
 		}
 

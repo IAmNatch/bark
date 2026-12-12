@@ -1,0 +1,332 @@
+/** The state of one profile. Native views, clocks and disk writes belong to the shell. */
+import {
+	evenSizes,
+	MAX_SPLIT_TABS,
+	normalSizes,
+	type Split,
+	type SplitId,
+	type SplitSide,
+	type TabId,
+	type TabZone,
+	withoutPane,
+} from "@bark/protocol"
+import { Match } from "effect"
+import { findFolder, insertNode, parentOf, type PinnedTree, removeNode, settle, tabNode } from "./pinned.ts"
+import {
+	gatherTabs,
+	moveTab,
+	moveTabs,
+	type Placed,
+	type SavedHistory,
+	withClosed,
+	withoutTab,
+} from "./tabs.ts"
+
+interface ClosedTab {
+	readonly url: string
+	readonly title?: string
+	readonly favicon?: string | null
+	readonly zone: TabZone
+	readonly index: number
+	readonly history: SavedHistory | null
+}
+
+export interface SidebarState {
+	readonly order: ReadonlyArray<Placed>
+	readonly pinnedTree: PinnedTree
+	readonly activeTabId: TabId | null
+	readonly splits: ReadonlyArray<Split>
+	readonly closed: ReadonlyArray<ClosedTab>
+}
+type Draft = { -readonly [K in keyof SidebarState]: SidebarState[K] }
+export type BrowserAction =
+	| { _tag: "Insert"; id: TabId; zone: TabZone; index: number }
+	| { _tag: "Select"; id: TabId }
+	| { _tag: "Move"; id: TabId; zone: TabZone; index: number }
+	| { _tag: "SetPinned"; tree: PinnedTree; pin?: ReadonlyArray<TabId> }
+	| { _tag: "Split"; id: TabId; side: SplitSide; splitId: SplitId }
+	| { _tag: "Separate"; id: SplitId }
+	| { _tag: "Resize"; id: SplitId; sizes: ReadonlyArray<number> }
+	| { _tag: "Group"; joining: ReadonlyArray<TabId>; members: ReadonlyArray<TabId> }
+	| { _tag: "Close"; id: TabId; keep: boolean; closed?: ClosedTab }
+	| { _tag: "Reopen"; id: TabId }
+	| { _tag: "ForgetClosed" }
+	| { _tag: "Restore"; state: Omit<SidebarState, "order"> }
+
+const zoneOf = (state: SidebarState, id: TabId) => state.order.find((row) => row.id === id)?.zone
+const withZone = (placed: Placed, zone: TabZone): Placed => ({ ...placed, zone })
+
+export const shownIdsOf = (state: SidebarState): ReadonlyArray<TabId> => {
+	const id = state.activeTabId
+	return id === null ? [] : (state.splits.find((split) => split.tabs.includes(id))?.tabs ?? [id])
+}
+
+/**
+ * Brings the profile's Pinned tree and its order into step after either changed (`pinned.ts`), and
+ * keeps each split one row (`keepSplitsWhole`).
+ */
+const settlePinned = (owner: Draft) => {
+	const settled = settle(owner.pinnedTree, owner.order)
+	owner.pinnedTree = settled.tree
+	owner.order = settled.order
+	keepSplitsWhole(owner)
+}
+
+/**
+ * Keeps each split one row: its tabs in one zone, next to each other in the split's order, and in
+ * Pinned in one folder. What moved one of them alone (a folder made of it, an agent's group, a drop
+ * on a folder) takes the rest along to where the first of them in the sidebar now is. A tab that went
+ * to Favorites leaves its split.
+ */
+const keepSplitsWhole = (owner: Draft) => {
+	for (const split of Array.from(owner.splits))
+		for (const id of split.tabs) if (zoneOf(owner, id) === "Favorite") leaveSplit(owner, id)
+	for (const split of owner.splits) {
+		const at = split.tabs.map((id) => owner.order.findIndex((placed) => placed.id === id))
+		const first = owner.order[Math.min(...at)]
+		if (first === undefined || at.includes(-1)) continue
+		const zones = new Set(split.tabs.map((id) => zoneOf(owner, id)))
+		const together = at.every((place, index) => place === (at[0] ?? 0) + index)
+		if (zones.size === 1 && together && (first.zone !== "Pinned" || siblingsInTree(owner, split.tabs)))
+			continue
+		owner.order = gatherTabs(owner.order, split.tabs, first.zone, first.id, withZone)
+		if (first.zone === "Pinned") placeSplitInTree(owner, split.tabs, first.id)
+	}
+}
+
+/** Whether the tabs sit next to each other, in this order, among one folder's children (or the top's). */
+const siblingsInTree = (owner: Draft, ids: ReadonlyArray<TabId>) => {
+	const parent = parentOf(owner.pinnedTree, ids[0] ?? "")
+	if (parent === undefined) return false
+	const siblings =
+		parent === null ? owner.pinnedTree : (findFolder(owner.pinnedTree, parent)?.children ?? [])
+	const at = siblings.findIndex((node) => node.id === ids[0])
+	return ids.every((id, index) => siblings[at + index]?.id === id)
+}
+
+/**
+ * Puts a Pinned split's tabs in the tree as one, in the split's order, where `lead` is: its place in
+ * the tree, or, when it is not in it yet, the place `settle` gives a lone tab there. Placing them one
+ * by one, `settle` could part them across a folder's edge. The order then follows the tree.
+ */
+const placeSplitInTree = (owner: Draft, members: ReadonlyArray<TabId>, lead: TabId) => {
+	const rest = members.filter((id) => id !== lead)
+	let tree = rest.reduce((next, id) => removeNode(next, id).tree, owner.pinnedTree)
+	tree = settle(
+		tree,
+		owner.order.filter((placed) => !rest.includes(placed.id)),
+	).tree
+	const parent = parentOf(tree, lead) ?? null
+	const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
+	const at = Math.max(
+		0,
+		siblings.findIndex((node) => node.id === lead),
+	)
+	tree = removeNode(tree, lead).tree
+	tree = members.reduce((next, id, index) => insertNode(next, parent, at + index, tabNode(id)), tree)
+	const settled = settle(tree, owner.order)
+	owner.pinnedTree = settled.tree
+	owner.order = settled.order
+}
+
+/** Takes the tab out of its split; a split left with one tab is no more. */
+const leaveSplit = (owner: Draft, id: TabId) => {
+	const split = owner.splits.find((each) => each.tabs.includes(id))
+	if (split === undefined) return
+	const rest = split.tabs.filter((tab) => tab !== id)
+	const first = rest[0]
+	if (rest.length < 2 || first === undefined) {
+		owner.splits = owner.splits.filter((each) => each !== split)
+		return
+	}
+	const kept = { ...split, tabs: rest, sizes: withoutPane(split.sizes, split.tabs.indexOf(id)) }
+	owner.splits = owner.splits.map((each) => (each === split ? kept : each))
+	// The rest stay one row in the sidebar; the tab that left goes after it.
+	const zone = zoneOf(owner, first)
+	if (zone !== undefined) owner.order = gatherTabs(owner.order, rest, zone, first, withZone)
+}
+
+const move = (owner: Draft, { id, zone, index }: Extract<BrowserAction, { _tag: "Move" }>) => {
+	if (zoneOf(owner, id) === undefined) return
+	if (zone === "Favorite") leaveSplit(owner, id)
+	const together = owner.splits.find((split) => split.tabs.includes(id))?.tabs ?? [id]
+	const pinnedIds = (order: ReadonlyArray<Placed>) =>
+		order.flatMap((placed) => (placed.zone === "Pinned" ? [placed.id] : [])).join(" ")
+	const next = moveTabs(owner.order, together, zone, index, withZone)
+	// A Pinned tab moved somewhere else in Pinned leaves the tree, so `settle` places it again
+	// where the order now has it; one that stays where it was keeps its folder.
+	const replaced = zone === "Pinned" && pinnedIds(next) !== pinnedIds(owner.order)
+	if (replaced) for (const each of together) owner.pinnedTree = removeNode(owner.pinnedTree, each).tree
+	owner.order = next
+	// A split goes where one tab would, as one.
+	const lead = together[0]
+	if (replaced && together.length > 1 && lead !== undefined) placeSplitInTree(owner, together, lead)
+	settlePinned(owner)
+}
+const splitTab = (profile: Draft, { id, side, splitId }: Extract<BrowserAction, { _tag: "Split" }>) => {
+	const anchor = profile.activeTabId
+	if (anchor === null) return
+	const zone = zoneOf(profile, anchor)
+	if (
+		zone === undefined ||
+		zone === "Favorite" ||
+		zoneOf(profile, id) === "Favorite" ||
+		zoneOf(profile, id) === undefined
+	)
+		return
+	const current = profile.splits.find((split) => split.tabs.includes(anchor))
+	const members = current?.tabs ?? [anchor]
+	const others = members.filter((tab) => tab !== id)
+	const first = others[0]
+	if (first === undefined) return
+	const reordering = others.length < members.length
+	if (!reordering && members.length >= MAX_SPLIT_TABS) return
+	if (!reordering) leaveSplit(profile, id)
+	const next = side === "Left" ? [id, ...others] : [...others, id]
+	const shareOf = (tab: TabId) => current?.sizes[current.tabs.indexOf(tab)] ?? 0
+	const split: Split = {
+		id: current?.id ?? splitId,
+		tabs: next,
+		sizes: reordering ? normalSizes(next.map(shareOf), next.length) : evenSizes(next.length),
+	}
+	profile.splits =
+		current === undefined
+			? [...profile.splits, split]
+			: profile.splits.map((each) => (each === current ? split : each))
+	profile.order = gatherTabs(profile.order, next, zone, first, withZone)
+	if (zone === "Pinned") placeSplitInTree(profile, next, first)
+	settlePinned(profile)
+}
+const groupTabs = (owner: Draft, { joining, members }: Extract<BrowserAction, { _tag: "Group" }>) => {
+	for (const tab of joining) leaveSplit(owner, tab)
+	const today = () => owner.order.filter((placed) => placed.zone === "Today")
+	const together = [...members]
+	for (const tab of joining) {
+		// `moveTab` counts the index among the zone's other tabs.
+		const others = today().filter((placed) => placed.id !== tab)
+		const last = others.filter((placed) => together.includes(placed.id)).at(-1)
+		const index = last === undefined ? 0 : others.findIndex((placed) => placed.id === last.id) + 1
+		owner.order = moveTab(owner.order, tab, "Today", index, withZone)
+		together.push(tab)
+	}
+	// A Pinned tab that joined left Pinned, and so its folder.
+	settlePinned(owner)
+}
+
+/** Each operation edits only a shallow draft. All arrays and tree nodes are replaced immutably. */
+export const reduce = (state: SidebarState, action: BrowserAction): SidebarState => {
+	const next: Draft = { ...state }
+	Match.value(action).pipe(
+		Match.tag("Insert", ({ id, zone, index }) => {
+			if (zoneOf(state, id) !== undefined) return
+			next.order = moveTab([...state.order, { id, zone }], id, zone, index, withZone)
+			if (zone === "Pinned") settlePinned(next)
+		}),
+		Match.tag("Select", ({ id }) => {
+			if (zoneOf(state, id) !== undefined) next.activeTabId = id
+		}),
+		Match.tag("Move", (a) => move(next, a)),
+		Match.tag("SetPinned", ({ tree, pin }) => {
+			if (pin)
+				next.order = state.order.map((row) => (pin.includes(row.id) ? withZone(row, "Pinned") : row))
+			next.pinnedTree = tree
+			settlePinned(next)
+		}),
+		Match.tag("Split", (a) => splitTab(next, a)),
+		Match.tag("Separate", ({ id }) => {
+			if (state.splits.some((split) => split.id === id))
+				next.splits = state.splits.filter((split) => split.id !== id)
+		}),
+		Match.tag("Resize", ({ id, sizes }) => {
+			const target = state.splits.find((split) => split.id === id)
+			if (!target || target.tabs.length !== sizes.length) return
+			next.splits = state.splits.map((split) =>
+				split === target ? { ...split, sizes: normalSizes(sizes, sizes.length) } : split,
+			)
+		}),
+		Match.tag("Group", (a) => groupTabs(next, a)),
+		Match.tag("Close", ({ id, keep, closed }) => {
+			if (zoneOf(state, id) === undefined) return
+			const split = state.splits.find((each) => each.tabs.includes(id))
+			const after = withoutTab(state.order, state.activeTabId, id)
+			if (!keep) {
+				next.order = after.order
+				if (closed) next.closed = withClosed(state.closed, closed)
+			}
+			leaveSplit(next, id)
+			if (!keep) settlePinned(next)
+			if (state.activeTabId === id) {
+				const neighbours = split?.tabs.filter((tab) => tab !== id) ?? []
+				next.activeTabId =
+					neighbours[Math.min(split?.tabs.indexOf(id) ?? 0, neighbours.length - 1)] ??
+					after.activeTabId
+			}
+		}),
+		Match.tag("Reopen", ({ id }) => {
+			const closed = state.closed.at(-1)
+			if (!closed || zoneOf(state, id) === undefined) return
+			next.closed = state.closed.slice(0, -1)
+			next.pinnedTree = removeNode(state.pinnedTree, id).tree
+			next.order = moveTab(state.order, id, closed.zone, closed.index, withZone)
+			settlePinned(next)
+		}),
+		Match.tag("ForgetClosed", () => {
+			next.closed = []
+		}),
+		Match.tag("Restore", ({ state: restored }) => {
+			Object.assign(next, restored)
+			settlePinned(next)
+		}),
+		Match.exhaustive,
+	)
+	return next
+}
+
+export interface ChangeSet {
+	readonly revision: number
+	readonly tabs: boolean
+	readonly closed: boolean
+	readonly selection: boolean
+	/** The sidebar before a pin left Favorites or Pinned for Today or was removed. */
+	readonly pinsBefore?: SidebarState
+}
+
+const pinCount = (state: SidebarState) =>
+	state.order.reduce((n, row) => (row.zone === "Today" ? n : n + 1), 0)
+
+export const makeBrowserStore = (changed: (changes: ChangeSet) => void) => {
+	let state: SidebarState = { order: [], pinnedTree: [], activeTabId: null, splits: [], closed: [] }
+	let revision = 0
+	return {
+		get state() {
+			return state
+		},
+		dispatch(action: BrowserAction) {
+			const before = state
+			const next = reduce(before, action)
+			const selection = before.activeTabId !== next.activeTabId
+			const tabs =
+				selection ||
+				before.order !== next.order ||
+				before.pinnedTree !== next.pinnedTree ||
+				before.splits !== next.splits
+			const closed = before.closed !== next.closed
+			if (!tabs && !closed) return false
+			state = next
+			// A split or a group can move several pins to Today in a single action.
+			const lostPins =
+				before.order !== next.order &&
+				action._tag !== "Insert" &&
+				action._tag !== "Restore" &&
+				pinCount(next) < pinCount(before)
+			changed({
+				revision: ++revision,
+				tabs,
+				closed,
+				selection,
+				pinsBefore: lostPins ? before : undefined,
+			})
+			return true
+		},
+	}
+}

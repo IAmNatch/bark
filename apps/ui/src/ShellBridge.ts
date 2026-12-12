@@ -1,10 +1,17 @@
-import { BrowserState, History, ShellCommand } from "@bark/protocol"
+import {
+	type BrowserState,
+	type BrowserSnapshot,
+	BrowserUpdate,
+	applyBrowserUpdate,
+	History,
+	ShellCommand,
+} from "@bark/protocol"
 import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 
 /**
  * What the shell's preload exposes as `window.bark` (`apps/shell/src/preload.ts`).
  *
- * BOUNDARY: its payloads arrive unparsed and are decoded with `@bark/protocol` in `fromChannel`.
+ * BOUNDARY: its payloads arrive unparsed and are decoded with `@bark/protocol` in `browserStates` and `fromChannel`.
  */
 interface BarkPreload {
 	readonly observeAction?: (
@@ -25,7 +32,7 @@ declare global {
 	}
 }
 
-const decodeState = Schema.decodeUnknownOption(BrowserState)
+const decodeUpdate = Schema.decodeUnknownOption(BrowserUpdate)
 const decodeHistory = Schema.decodeUnknownOption(History)
 const encodeCommand = Schema.encodeSync(ShellCommand)
 
@@ -48,6 +55,53 @@ const fromChannel = <A>(
 		),
 	)
 
+/** One subscription and one decoded snapshot per document, shared by all mounted components. */
+const browserStates = (preload: BarkPreload) => {
+	const listeners = new Set<(state: BrowserState) => void>()
+	let current: BrowserSnapshot | undefined
+	let stop: (() => void) | undefined
+	let recovering = false
+	const connect = () => {
+		stop = preload.onState((payload) => {
+			const update = decodeUpdate(payload)
+			const next = Option.isSome(update) ? applyBrowserUpdate(current, update.value) : undefined
+			if (!next) {
+				current = undefined
+				if (!recovering) {
+					recovering = true
+					preload.ready()
+				}
+				return
+			}
+			recovering = false
+			current = next
+			for (const listener of listeners) listener(next.state)
+		})
+		preload.ready()
+	}
+	return Stream.callback<BrowserState>((queue) =>
+		Effect.acquireRelease(
+			Effect.sync(() => {
+				const receive = (state: BrowserState) => void Queue.offerUnsafe(queue, state)
+				listeners.add(receive)
+				if (current) receive(current.state)
+				if (!stop) connect()
+				return receive
+			}),
+			(receive) =>
+				Effect.sync(() => {
+					listeners.delete(receive)
+					if (listeners.size === 0) {
+						stop?.()
+						stop = undefined
+						current = undefined
+						recovering = false
+					}
+				}),
+		),
+	)
+}
+
 /**
  * The shell, as the UI sees it: the browser's state as it changes, the profile's history for the command
  * palette, and a way to send it commands. Outside the shell (the page opened in a plain
@@ -65,7 +119,7 @@ export class ShellBridge extends Context.Service<ShellBridge>()("bark/ShellBridg
 			}
 		}
 		return {
-			states: fromChannel(preload.onState, decodeState, preload.ready),
+			states: browserStates(preload),
 			// The shell sends it while the palette is open, so it needs no asking.
 			histories: fromChannel(preload.onHistory, decodeHistory, () => undefined),
 			send: (command: ShellCommand) => Effect.sync(() => preload.send(encodeCommand(command))),

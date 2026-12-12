@@ -13,7 +13,14 @@ import {
 	type TabId,
 } from "@bark/protocol"
 import { Option, Schema } from "effect"
-import { findFolder, folderNode, insertNode, type PinnedTree, removeNode, tabNode } from "./pinned.ts"
+import {
+	findFolder,
+	folderNode,
+	insertNode,
+	type PinnedTree,
+	removeNode,
+	tabNode,
+} from "@bark/browser-state/pinned"
 
 /** A browser's `Local State`, as read from disk, which may be anything. */
 const decodeLocalState = Schema.decodeUnknownOption(

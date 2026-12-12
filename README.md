@@ -70,6 +70,8 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Layout
 
 - `packages/engine` defines the contracts for pages, sessions, windows, UI views and desktop services.
+- `packages/browser-state` owns the per-profile sidebar store. Its actions update tab order, selection,
+  splits, pinned folders and recently closed tabs without needing a browser engine.
 - `apps/shell` owns browser behavior and selects a host at startup. The production Electron host supplies
   a `WebContentsView` per tab, persistent sessions, Chrome extensions, the Chrome Web Store and the app menu.
 - `apps/ui` is the browser's own UI: an Effect UI page in a full-window view under the active tab. It
@@ -77,8 +79,8 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
   overlay, a Little Arc's toolbar) stay on the UI's own document: they cannot be navigated elsewhere, a
   link dropped on them does not load there, they open no windows, and the shell takes commands only from
   that document in their top frame.
-- `packages/protocol` is what the two say to each other: `BrowserState`, `ShellCommand`, `UiRequest`,
-  as Schemas both sides decode with.
+- `packages/protocol` defines the schemas the shell and UI use to exchange `BrowserUpdate`, `ShellCommand`
+  and `UiRequest` messages. The UI reconstructs `BrowserState` from the updates.
 - `packages/control` is the agent control API (`ControlRpcs`, an Effect `RpcGroup`) and where a running
   Bark's socket is found.
 - `apps/cli` is `bark`, the command line and MCP server for agents.

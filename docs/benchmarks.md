@@ -18,7 +18,9 @@ compositor's `PipelineReporter` in a trace) and the main process was never busy 
 (8.3 ms, from how late a 2 ms timer in it runs). Each phase also reports frames drawn late (without the
 UI's change, which shows a frame later), frames the UI's main thread missed (`requestAnimationFrame`), and
 how long each step took to show (the clicked row drawn selected, the page told it is visible, and the
-page's next frame), and how many states the shell sent the UI and how big the last one is.
+page's next frame). Each phase also counts updates sent to the UI and reports the last update's size
+in JSON bytes. A phase with no updates reports zero bytes. Older baselines stored rounded KiB, so their
+byte counts are approximate.
 
 Bark is driven the way a person drives it: clicks are real mouse events on the UI's view and keys go in as
 the UI's own commands, never over the agent socket, whose tabs keep rendering in the background. The

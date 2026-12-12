@@ -13,7 +13,6 @@ import {
 	type PageProblem,
 	type ProfileIcon,
 	type ProfileId,
-	type Split,
 	type TabId,
 	type TabZone,
 	type ThemeColor,
@@ -26,15 +25,15 @@ import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
 import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
-import type { PinnedTree } from "./pinned.ts"
+import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
-import type { Placed } from "./tabs.ts"
 
 /**
  * A profile while the browser runs: its session with its extensions, its tabs in the sidebar's order,
  * and what it remembers of its own (the tab it shows, pinned extensions, site permissions).
  */
-export interface Profile {
+export interface Profile extends SidebarState {
+	readonly dispatch: (action: BrowserAction) => boolean
 	readonly id: ProfileId
 	/**
 	 * Whether it is the Private profile (`private.ts`): its session is in memory, and nothing of its own
@@ -59,31 +58,16 @@ export interface Profile {
 	 * change. A child of the browser's scope, closed when the profile is deleted or, the Private one, closed.
 	 */
 	readonly scope: Scope.Closeable
-	/** Its tabs' places, in the sidebar's order. */
-	order: Array<Placed>
-	/** Its Pinned tabs and folders (`pinned.ts`); the order's Pinned stretch is its tabs, depth first. */
-	pinnedTree: PinnedTree
-	activeTabId: TabId | null
 	pinned: ReadonlySet<string>
 	decisions: ReadonlyArray<Decision>
 	/** The profile's Bark extensions and their running feeds. */
 	readonly mods: ModHost
 	/** What the user changed about sites for themselves (`boosts.ts`). */
 	boosts: ReadonlyArray<Boost>
-	/** The Favorites and Pinned tabs as last written, so an unchanged sidebar is not written again. */
-	savedSnapshot: string
-	/** Its closed tabs as last written to `closed-tabs.json`, likewise. */
-	closedSnapshot: string
 	/** Its live folders, above its Pinned tabs, in the sidebar's order. */
 	liveFolders: Array<Omit<LiveFolder, "profile">>
-	/** The tabs it closed, the last on top, which ⇧⌘T brings back. Saved to `closed-tabs.json`. */
-	closed: Array<ClosedTab>
 	/** The pages it visited, newest first, saved to `history.json`. */
 	history: ReadonlyArray<HistoryEntry>
-	/** Whether `history` changed since it was last written. */
-	historyChanged: boolean
-	/** Its tabs shown side by side in Split View; a tab is in one split at most. */
-	splits: Array<Split>
 	/**
 	 * The tab `extensions.tabAdded` is registering. The extensions activate every tab they are given and
 	 * call back `selectTab`, which would select background tabs; `openTab` decides that instead.
@@ -255,14 +239,6 @@ export interface LittleArcWindow {
 	watcher?: Fiber.Fiber<void>
 	/** While it grows into the main window (Open in Bark), what moves it each frame. */
 	growth?: ReturnType<typeof setInterval>
-}
-
-/** A closed tab as ⇧⌘T brings it back: asleep, where it was in the sidebar, with Back and Forward. */
-interface ClosedTab extends SleepingTab {
-	readonly zone: TabZone
-	/** Its place among its zone's tabs. */
-	readonly index: number
-	readonly history: History | null
 }
 
 /**

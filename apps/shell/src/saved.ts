@@ -21,7 +21,7 @@ import { AGENT_CHOICE_FILE, AgentChoiceJson, agentControlOn } from "@bark/contro
 import { Option, Schema } from "effect"
 import { SavedLiveFolder, SavedLiveFolders } from "./live-folders.ts"
 import { listOf, wholly } from "./recovery.ts"
-import { MAX_CLOSED_TABS, SavedClosedTab, SavedTabs, SavedTabsEntry } from "./tabs.ts"
+import { MAX_CLOSED_TABS, SavedClosedTab, SavedTabs, SavedTabsEntry } from "@bark/browser-state/tabs"
 import { NO_SAVED_THEMES, normalize, SavedThemes } from "./themes.ts"
 
 const LayoutJson = Schema.fromJsonString(

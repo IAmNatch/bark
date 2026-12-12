@@ -19,6 +19,7 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
+		"@bark/browser-state": "workspace:*",
 		"@bark/control": "workspace:*",
 		"@bark/engine": "workspace:*",
 		"@bark/protocol": "workspace:*",

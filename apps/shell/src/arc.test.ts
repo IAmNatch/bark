@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { FolderId, TabId } from "@bark/protocol"
 import { importPlan, parseArcSidebar, spaceHomes } from "./arc.ts"
-import { type PinnedTree, placeInPath } from "./pinned.ts"
+import { type PinnedTree, placeInPath } from "@bark/browser-state/pinned"
 
 const tab = (id: string, url: string, title: string | null = null) => [
 	id,

@@ -3,10 +3,25 @@
 Electron is Bark's production host. The in-memory host runs the same browser logic in tests.
 Both use the same service contracts so a new host can be tested without changing tab or profile logic.
 
+## From a tab action to the window
+
+Each profile has a [sidebar store](../packages/browser-state/src/store.ts). Dispatching an action produces
+a new sidebar state and tells the shell which files changed. The shell owns the live pages, group metadata,
+storage and clocks. The [view reconciler](../apps/shell/src/view-reconciler.ts) uses the current selection
+and split to place native views. It keeps a hidden page attached during a snapshot and cancels that
+pending detach if the user selects the page again.
+
+The [UI publisher](../apps/shell/src/ui-updates.ts) compares the current browser state with the last
+state sent to each UI document. A new document receives a snapshot. Later updates carry changed fields,
+changed tab rows and, when rows move, appear or disappear, an ordered list of tab IDs. Each document
+tracks its own revision independently of the store. A missing revision or invalid set of IDs makes
+[the UI bridge](../apps/ui/src/ShellBridge.ts) request a fresh snapshot for that document.
+
 ## Test a host
 
 - `bun run check:engine` bundles the browser runtime, control server and in-memory host. It fails on
-  a transitive import of Electron or its adapter. CI runs this check on Linux.
+  a transitive import of Electron or its adapter. A separate browser build checks that the sidebar
+  store stays independent of the host. CI runs both checks on Linux.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
 - `bun run test:electron` runs the [smoke test](../apps/shell/src/engine/smoke.ts) with a fresh profile.

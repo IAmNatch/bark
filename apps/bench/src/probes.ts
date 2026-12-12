@@ -1,3 +1,4 @@
+import { applyBrowserUpdate } from "@bark/protocol"
 /**
  * The scripts the benchmarks put into Bark. They are strings, run with `Runtime.evaluate` (and, for
  * pages, on each new document), so each is written to run more than once without doubling up.
@@ -32,16 +33,16 @@ export const UI_PROBE = `(() => {
 		start() {
 			frames.length = 0
 			states = 0
+			lastUpdate = undefined
 			recording = true
 		},
 		/**
-		 * The frames, how many states the shell sent meanwhile, and how big the last one is as JSON: what
-		 * each change costs the shell to encode and send and the UI to decode. Measured once, at the end,
-		 * so the measuring costs no frame.
+		 * Count each wire update and measure the last one at the end so measuring costs no frame.
 		 */
 		stop() {
 			recording = false
-			return { frames: frames.slice(), states, bytes: JSON.stringify(bench.state ?? null).length }
+			const bytes = lastUpdate ? new TextEncoder().encode(JSON.stringify(lastUpdate)).length : 0
+			return { frames: frames.slice(), states, bytes }
 		},
 		when(selector, token, timeout) {
 			const done = () => requestAnimationFrame(() => globalThis.${UI_BINDING}(token))
@@ -82,9 +83,16 @@ export const UI_PROBE = `(() => {
 		},
 	}
 	let states = 0
-	window.bark.onState((state) => {
-		bench.state = state
-		if (recording) states++
+	let current, lastUpdate
+	const applyUpdate = (${applyBrowserUpdate.toString()})
+	window.bark.onState((update) => {
+		current = applyUpdate(current, update)
+		if (!current) return window.bark.ready()
+		bench.state = current.state
+		if (recording) {
+			states++
+			lastUpdate = update
+		}
 	})
 	// The shell sends the state as it changes; asked, it sends it now, for a probe that came in after.
 	window.bark.ready()

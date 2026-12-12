@@ -1,4 +1,4 @@
-/** `BrowserState`, the whole of what the shell sends the UI on every change, and the window it draws. */
+/** `BrowserState`, the UI snapshot reconstructed from shell updates, and the window it draws. */
 import { Schema } from "effect"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
