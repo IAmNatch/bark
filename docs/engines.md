@@ -39,3 +39,19 @@ and its [in-memory transport](../apps/shell/src/engine/portable/memory.ts). Allo
 acknowledge it with `Ready` or `Failed`, and deliver events in order. The adapter buffers commands
 until readiness and discards queued work on close. A native host in the same process can implement
 the services directly, as Electron does.
+
+## Tab lifecycle
+
+The shell [plans background work](../apps/shell/src/tab-lifecycle.ts) across all profiles once a minute.
+`Desktop.memory` supplies physical and available bytes. A host without readings gets the 8 GiB policy
+with no pressure adjustment. The normal target is about 1.5 live pages per GiB, with a minimum of six
+and a maximum of 48. Protected pages count toward the target. Recently viewed pages get five minutes
+of grace. Even within budget, unused pages sleep after 30, 60 or 120 minutes depending on RAM.
+When available memory falls, the planner shortens those delays and raises the limit from two pages
+per pass to four or six.
+
+`Page.isInUse` reports additional activity the host can observe. Hosts may provide `Page.freezing` if
+they can safely suspend a background page in place and resume it synchronously. A frozen page still
+counts toward the live budget. Electron uses background throttling and skips freezing because taking
+over the debugger would interfere with agents and DevTools. Sleeping releases the page and keeps its
+history, independent of the profile's Archive deadline.

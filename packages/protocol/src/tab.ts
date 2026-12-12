@@ -56,7 +56,7 @@ export const Tab = Schema.Struct({
 	 */
 	waking: Schema.Boolean,
 	/**
-	 * Whether it has no page now: closed in Favorites or Pinned, asleep after an hour unseen, or not opened
+	 * Whether it has no page now: closed in Favorites or Pinned, put to sleep while idle, or not opened
 	 * since launch. A Pinned row's close button then removes it from Pinned instead.
 	 */
 	asleep: Schema.Boolean,
