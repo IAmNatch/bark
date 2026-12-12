@@ -32,6 +32,7 @@
 		"dev:webkit": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/webkit.ts",
 		"dev:netflix": "bun run dev:webkit --netflix",
 		"dev:hybrid": "bun run dev:webkit --hybrid",
+		"package:hybrid": "scripts/pack-hybrid.sh",
 		"test:fairplay": "bun run dev:webkit --fairplay",
 		"test:hybrid": "bun run dev:hybrid --smoke",
 		"test:webkit": "bun run dev:webkit --smoke",

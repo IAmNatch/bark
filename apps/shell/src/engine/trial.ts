@@ -1,4 +1,4 @@
-import type { Session, View } from "@bark/engine"
+import type { PageHistory, Session, View } from "@bark/engine"
 import { Context } from "effect"
 
 /** Development only. A single-window host can create a WebKit page alongside its Chromium pages. */
@@ -20,4 +20,18 @@ export const trialUrl = (value: string) => {
 	if (!URL.canParse(value)) return
 	const url = new URL(value)
 	if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) return url
+}
+
+/** Carry safe top-level URLs and titles only. A site rule can start a new navigation mid-history. */
+export const switchedHistory = (history: PageHistory | null, destination: string): PageHistory | null => {
+	if (!history || !trialUrl(destination)) return null
+	const { entries, index } = history
+	const current = entries[index]
+	if (!current) return null
+	const same = current.url === destination
+	const retained = same ? entries : entries.slice(0, index + 1)
+	if (!retained.every((entry) => trialUrl(entry.url))) return null
+	const urls = retained.map(({ url, title }) => ({ url, title }))
+	if (!same) urls.push({ url: destination, title: "" })
+	return urls.length > 1 ? { index: same ? index : urls.length - 1, entries: urls } : null
 }

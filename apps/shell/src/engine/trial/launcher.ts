@@ -1,9 +1,10 @@
 /** Development only. Each window owns its browser runtime, storage and process lifetime. */
 import { fork, type ChildProcess } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { serveCheck } from "./check.ts"
 import { trialUrl } from "../trial.ts"
 
 const hybrid = process.argv[2] === "--hybrid"
@@ -100,24 +101,7 @@ const initial = hybrid ? "chromium" : "webkit"
 if (fairPlay) {
 	open("webkit", "https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm")
 } else if (smoke || !input) {
-	const page = readFileSync(join(import.meta.dirname, "../src/engine/trial/check.html"), "utf8").replace(
-		"<!-- bark-mark -->",
-		readFileSync(join(import.meta.dirname, "../../../assets/brand/mark.svg"), "utf8"),
-	)
-	const { createServer } = await import("node:http")
-	const server = createServer((request, response) => {
-		if (!smoke && request.url === "/") console.log("Serving the engine check")
-		response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
-		response.end(page)
-	})
-	server.listen(0, "127.0.0.1", () => {
-		const address = server.address()
-		if (!address || typeof address === "string") throw new Error("No local smoke test address")
-		server.unref()
-		const url = "http://127.0.0.1:" + address.port + "/"
-		console.log("Engine check", url)
-		open(initial, smoke ? url + "test?one=1#fragment" : url)
-	})
+	open(initial, await serveCheck(smoke))
 } else {
 	const url = trialUrl(netflix ? "https://www.netflix.com/login" : input)
 	if (!url) throw new Error("Expected an HTTP or HTTPS address")

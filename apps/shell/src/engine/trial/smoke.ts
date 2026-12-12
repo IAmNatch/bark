@@ -83,7 +83,7 @@ const requestWebKit = (page: Page) =>
 			yield* Effect.sleep(30)
 	})
 
-export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => void) =>
+export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
 	Effect.gen(function* () {
 		const browser = yield* Browser
 		const testClick = (page: Page, input = false) =>
@@ -93,6 +93,7 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				)
 				for (let i = 0; i < 10; i++) {
 					yield* Effect.sleep(150)
+					let target: number
 					if (input) {
 						const x = yield* page.run(
 							"document.querySelector('.palette-layer.open input').getBoundingClientRect().x + 20",
@@ -100,8 +101,14 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 						const y = yield* page.run(
 							"document.querySelector('.palette-layer.open input').getBoundingClientRect().y + 10",
 						)
-						click(browser.window, Number(x), Number(y))
-					} else click(browser.window)
+						target = click(browser.window, Number(x), Number(y))
+					} else target = click(browser.window)
+					if (target !== 0) {
+						// AppKit reports the WebKit page id or 1 for Chromium’s shared compositor.
+						if (target !== (page.id < 0 ? page.id : 1)) continue
+						console.log("Window covered. Verified native hit target only for", page.title())
+						return
+					}
 					yield* Effect.sleep(100)
 					if (yield* page.run("window.clicked === true")) {
 						console.log("Native click reached", page.title())
@@ -111,6 +118,8 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				return yield* Effect.die("Native click missed " + page.title())
 			})
 		const source = yield* localPage("WebKit")
+		// Native clicks require a visible window, including when a packaged app starts in the background.
+		browser.window.activate()
 		yield* testClick(source)
 		const id = browser.activeTabId()
 		yield* source.run("localStorage.setItem('test', 'wk'); true")
@@ -127,6 +136,7 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 			return yield* Effect.die("Chromium did not reuse the tab")
 		if (yield* chrome.run("localStorage.getItem('test') !== null"))
 			return yield* Effect.die("Chromium received WebKit storage")
+		yield* chrome.run("localStorage.setItem('test','chromium'); true")
 		yield* requestWebKit(chrome)
 		while (!chrome.isDestroyed()) yield* Effect.sleep(30)
 		const back = yield* localPage("WebKit")
@@ -143,6 +153,8 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 		browser.run({ _tag: "OpenTab", input: back.url() })
 		const second = yield* localPage("Chromium")
 		yield* testClick(second)
+		if (!(yield* second.run("localStorage.getItem('test') === 'chromium'")))
+			return yield* Effect.die("Chromium lost its session")
 		browser.run({ _tag: "SelectTab", id })
 		if (browser.contentsOf(id) !== back || second.isDestroyed())
 			return yield* Effect.die("Selecting a tab replaced a live page")

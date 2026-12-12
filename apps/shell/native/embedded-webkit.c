@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern void bark_apply(const char *json, void *parent);
+extern int32_t bark_apply(const char *json, void *parent);
 static napi_threadsafe_function events;
 
 static void deliver(napi_env env, napi_value callback, void *context, void *data) {
@@ -47,9 +47,11 @@ static napi_value send_command(napi_env env, napi_callback_info info) {
 	}
 	char *json = malloc(length + 1);
 	napi_get_value_string_utf8(env, args[0], json, length + 1, &length);
-	bark_apply(json, parent);
+	int32_t target = bark_apply(json, parent);
 	free(json);
-	return NULL;
+	napi_value result;
+	napi_create_int32(env, target, &result);
+	return result;
 }
 
 static napi_value connect_host(napi_env env, napi_callback_info info) {

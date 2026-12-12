@@ -9,7 +9,7 @@ import { webKitTransport } from "../webkit/bridge.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
 import { nativeWindow, registerWindow } from "./natives.ts"
 
-type Send = (command: string, parent?: Buffer) => void
+type Send = (command: string, parent?: Buffer) => number
 
 /** Keep the native sibling order in step with the single stack that Browser lays out. */
 const mixedWindow = (base: HostWindow, send: Send) => {

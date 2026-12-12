@@ -11,7 +11,7 @@
  * left unseen for an hour goes back to sleep, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
-import { EngineTrial, trialUrl } from "./engine/trial.ts"
+import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
 import {
 	actionAvailable,
 	modCommand,
@@ -4509,24 +4509,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Swap only the page. Opaque frame state belongs to the old engine. */
 		const switchPage = (open: OpenTab, url: string) => {
 			if (unloading.has(open.id)) return
-			const history = historyOf(open)
-			const sameAddress = url === urlOf(open)
+			const history = switchedHistory(historyOf(open), url)
 			const swap = () => {
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
 				if (!chromiumTabs.delete(open)) chromiumTabs.add(open)
 				open.url = url
 				open.committed = null
-				open.history =
-					sameAddress &&
-					history &&
-					history.entries.length > 1 &&
-					history.entries.every((entry) => trialUrl(entry.url))
-						? {
-								index: history.index,
-								entries: history.entries.map(({ url, title }) => ({ url, title })),
-							}
-						: null
+				open.history = history
 				if (isShown(open.id)) select(open.id)
 				else wake(open)
 			}

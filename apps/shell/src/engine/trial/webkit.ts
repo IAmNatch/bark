@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { developmentBrowser } from "../../runtime.ts"
 import { portablePlatform } from "../portable/platform.ts"
 import { webKit } from "../webkit/bridge.ts"
-import { acceptPages, handoff, profile, smoke } from "./window.ts"
+import { acceptPages, handoff, launcherProfile, smoke } from "./window.ts"
 import { checkFairPlay } from "./fairplay.ts"
 import { checkNetflix } from "./netflix.ts"
 import { checkWebKit } from "./smoke.ts"
@@ -13,7 +13,7 @@ const { transport, exited } = webKit(
 	join(import.meta.dirname, "../../ui/dist"),
 )
 const runtime = developmentBrowser().pipe(
-	Layer.provideMerge(Layer.mergeAll(portablePlatform(transport, profile), handoff("WebKit"))),
+	Layer.provideMerge(Layer.mergeAll(portablePlatform(transport, launcherProfile()), handoff("WebKit"))),
 )
 const fairPlay = process.env.BARK_TRIAL_FAIRPLAY === "1"
 const hostExit = Effect.promise(() => exited).pipe(
@@ -22,7 +22,7 @@ const hostExit = Effect.promise(() => exited).pipe(
 	),
 )
 const main = Effect.gen(function* () {
-	yield* acceptPages
+	yield* acceptPages()
 	if (fairPlay) return yield* checkFairPlay
 	if (process.env.BARK_TRIAL_NETFLIX === "1") yield* checkNetflix
 	if (smoke) yield* checkWebKit

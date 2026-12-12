@@ -118,10 +118,12 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     ui = profile == nil
     let config = WKWebViewConfiguration()
     if let profile {
+      #if !EMBEDDED
       // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
       if ProcessInfo.processInfo.environment["BARK_TRIAL_FAIRPLAY"] == "1" {
         config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
       }
+      #endif
       // Experimental profiles never share Safari's or Electron's website data.
       let store = stores[profile] ?? .nonPersistent()
       stores[profile] = store
@@ -414,23 +416,32 @@ final class WebSurface: NSView {
 }
 
 @_cdecl("bark_apply")
-public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawPointer?) {
+public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawPointer?) -> Int32 {
   guard let cmd = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json))) as? Object,
-    let op = cmd["op"] as? String else { return }
+    let op = cmd["op"] as? String else { return 0 }
   if op == "assets", assetsRoot == nil, let path = cmd["path"] as? String {
     assetsRoot = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
-    return
+    return 0
   }
   if op == "clickAt", let pointer, ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
     // Exercise AppKit hit testing, including transparent siblings, in the smoke window.
     let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
-    guard let window = parent.window else { return }
+    guard let window = parent.window else { return 0 }
     var point = NSPoint(x: parent.bounds.midX, y: parent.bounds.midY)
     if cmd["x"] != nil && cmd["y"] != nil {
       point.x = cmd.number("x")
       point.y = parent.isFlipped ? cmd.number("y") : parent.bounds.height - cmd.number("y")
     }
     let location = parent.convert(point, to: nil)
+    // AppKit can suppress synthetic mouse events when another window covers the test.
+    // Report the native target instead, so the test still verifies the view stack.
+    if !window.occlusionState.contains(.visible),
+      let hit = parent.hitTest(parent.convert(point, to: parent.superview)) {
+      if let target = pages.values.first(where: { hit === $0.view || hit.isDescendant(of: $0.view) }) {
+        return Int32(target.id)
+      }
+      if String(describing: type(of: hit)) == "RenderWidgetHostViewCocoa" { return 1 }
+    }
     for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
       if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -438,10 +449,10 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
         window.sendEvent(event)
       }
     }
-    return
+    return 0
   }
-  guard op == "stack" else { apply(cmd); return }
-  guard let pointer, let order = cmd["pages"] as? [Int] else { return }
+  guard op == "stack" else { apply(cmd); return 0 }
+  guard let pointer, let order = cmd["pages"] as? [Int] else { return 0 }
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   let surfaces = order.compactMap { pages[$0]?.container }
   for case let surface as WebSurface in parent.subviews where !surfaces.contains(surface) {
@@ -457,5 +468,6 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
     surface.autoresizingMask = [.width, .height]
     parent.addSubview(surface, positioned: .above, relativeTo: nil)
   }
+  return 0
 }
 #endif

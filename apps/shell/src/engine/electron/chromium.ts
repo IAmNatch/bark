@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
+import { serveCheck } from "../trial/check.ts"
 import { Effect, Layer } from "effect"
 import { app, BaseWindow } from "electron"
 import { Browser } from "../../browser.ts"
@@ -8,11 +13,30 @@ import { chromeUserAgent } from "../../user-agent.ts"
 import { ElectronDesktop } from "./ElectronDesktop.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
 import { quitWithoutAsking } from "./quitting.ts"
-import { acceptPages, handoff, profile, smoke } from "../trial/window.ts"
+import { acceptPages, handoff, launcherProfile, smoke } from "../trial/window.ts"
 import { connectWebKit } from "./hybrid.ts"
 import { checkChromium, checkHybrid } from "../trial/smoke.ts"
 
-const hybrid = process.env.BARK_TRIAL_HYBRID === "1"
+// A packaged preview has no launcher. It must never open the user's release profile,
+// inherit a profile path to delete, or attach a control server.
+const hybrid = app.isPackaged || process.env.BARK_TRIAL_HYBRID === "1"
+const profile = app.isPackaged ? mkdtempSync(join(tmpdir(), "bark-preview-")) : launcherProfile()
+if (app.isPackaged) {
+	process.env.BARK_TELEMETRY = "0"
+	process.env.BARK_CONTROL = "0"
+	writeFileSync(join(profile, "intro.json"), JSON.stringify({ played: true }))
+	const cleanup = spawn(join(process.resourcesPath, "preview-cleanup"), [basename(profile)], {
+		env: { TMPDIR: tmpdir() },
+		stdio: "ignore",
+		detached: true,
+	})
+	cleanup.on("error", (error) => {
+		console.error("Could not start temporary profile cleanup", error)
+		app.exit(1)
+	})
+	cleanup.unref()
+	if (smoke) console.log("Preview profile", basename(profile))
+}
 app.setName(hybrid ? "Bark Hybrid" : "Bark Chromium")
 app.setPath("userData", profile)
 app.userAgentFallback = chromeUserAgent(app.userAgentFallback)
@@ -24,7 +48,7 @@ const runtime = developmentBrowser().pipe(Layer.provideMerge(Layer.mergeAll(plat
 Effect.runPromise(
 	Effect.gen(function* () {
 		yield* installMenu
-		yield* acceptPages
+		yield* acceptPages(app.isPackaged ? yield* Effect.promise(() => serveCheck(smoke)) : undefined)
 		if (embedded) {
 			if (smoke) {
 				const [first] = BaseWindow.getAllWindows()

@@ -19,6 +19,27 @@ Electron runs for the lifetime of this window. It draws the sidebar and hosts Ch
 with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
 Electron composites its own views together, so an Electron overlay would be hidden behind WebKit.
 
+## Package a local preview
+
+Run `bun run package:hybrid` on a Mac with the same prerequisites and npm. It builds **Bark Hybrid.app**
+for the current architecture under `apps/shell/dist/preview/`, verifies the Electron fuses and local
+signature, and runs the same-window smoke test. Keep the window visible for native clicks. The script
+prints the app path after checking that the temporary Chromium profile disappeared on exit.
+
+The preview uses a separate bundle ID (`dev.bark.hybrid`), a fresh temporary profile on every launch
+and in-memory WebKit storage. It disables updates, extensions, telemetry and agent control. Anything
+saved in this profile is disposable. The app is ad hoc signed for local testing only.
+
+### Before enabling the trial in a release
+
+- Verify Apple signing, notarization, castLabs VMP signing and update installation on both Apple
+  Silicon and Intel. The regular release script continues to package the Electron-only entry point.
+- Check licensed titles with real accounts, including sound, seeking and full-screen playback.
+  Keep Chromium available for services that require Widevine.
+- Validate profile isolation, site-data deletion, permissions, downloads, extensions, crash recovery
+  and restoring sleeping tabs across both engines. Until then, keep the preview separate from user
+  profiles. Quit the preview and launch regular Bark to return to the production browser.
+
 ## Start without Electron on macOS
 
 Run `bun run dev:webkit` from the repository root with Node, Bun and the Xcode command line tools
@@ -73,7 +94,8 @@ the session.
   UI message isolation and private profile retirement without a native app.
 - `bun run test:hybrid` opens a visible test window to exercise native clicks in both engines and the
   palette. It checks the window and tab identities, address, separate storage and return through
-  Settings. It also checks Widevine MediaKeys when the component is available.
+  Settings. When the test window is completely covered, the log reports a native hit test in place
+  of click delivery. It also checks Widevine MediaKeys when the component is available.
 - `bun run test:webkit` runs the offline browsing checks in WebKit, opens a local test page in Chromium
   from the palette, sends it back through Settings and checks site routing and idle shutdown. If the
   Widevine component loads, it also requests the key system and creates MediaKeys. The first download
