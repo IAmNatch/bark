@@ -10,6 +10,7 @@
 import {
 	backdropOf,
 	BrowserState,
+	hasOverlay,
 	DEFAULT_THEME,
 	type Profile,
 	PROFILE_EMOJI,
@@ -60,10 +61,10 @@ const NameInput = Html.ref("ProfileEditor.name", "input")
 
 /** The profile being edited, where the editor points, and the profile's theme, while it is open. */
 const openFor = (browser: BrowserState | null) => {
-	const overlay = browser?.overlay
-	if (overlay?._tag !== "EditProfile") return null
-	const profile = browser?.profiles.find((each) => each.id === overlay.id)
-	if (browser === null || browser === undefined || profile === undefined) return null
+	if (!hasOverlay(browser, "EditProfile")) return null
+	const { overlay } = browser
+	const profile = browser.profiles.find((each) => each.id === overlay.id)
+	if (!profile) return null
 	const theme = browser.themes.find((each) => each.id === profile.themeId) ?? DEFAULT_THEME
 	return { profile, anchor: overlay.anchor, backdrop: backdropOf(theme, browser.appearance) }
 }

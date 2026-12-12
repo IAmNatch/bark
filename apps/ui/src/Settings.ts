@@ -12,6 +12,8 @@ import {
 	ModSurface,
 	hasModSurface,
 	actionAvailable,
+	actionOf,
+	actionTitle,
 	APP_ICONS,
 	AppIcon,
 	AddressBarPlace,
@@ -20,6 +22,7 @@ import {
 	archiveAfterLabel,
 	backdropOf,
 	BrowserState,
+	hasOverlay,
 	BrowsingData,
 	CLEAR_RANGES,
 	ClearRange,
@@ -257,11 +260,11 @@ type Child = View.Input<typeof SettingsMessage.Type>
 
 const SectionTab = Html.ref("Settings.section", "button")
 
-const isOpen = (browser: BrowserState | null) => browser?.overlay?._tag === "Settings"
+const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Settings")
 
 /** The section the shell opened the sheet on, or `null` for the one it last showed. */
 const askedSection = (browser: BrowserState | null): SettingsSection | null =>
-	browser?.overlay?._tag === "Settings" ? browser.overlay.section : null
+	isOpen(browser) ? browser.overlay.section : null
 
 /** The state it draws: the browser's while it is open, and the one it closed on while it fades. */
 const shownOf = (model: SettingsModel) => (isOpen(model.browser) ? model.browser : model.leaving)
@@ -337,7 +340,13 @@ const Segmented = <A extends string>(
 }
 
 /** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
-const ActionButton = (h: H, browser: BrowserState, id: ActionId, label: string, primary = false) => {
+const ActionButton = (
+	h: H,
+	browser: BrowserState,
+	id: ActionId,
+	label = actionTitle(actionOf(id), browser),
+	primary = false,
+) => {
 	const available = actionAvailable(id, browser)
 	return h.button
 		.class("settings-button", primary && "primary")
@@ -350,7 +359,8 @@ const ActionButton = (h: H, browser: BrowserState, id: ActionId, label: string, 
 
 /** The custom template shown: the one being typed, else the one saved, else none yet. */
 const customTemplateOf = (browser: BrowserState, model: SettingsModel) =>
-	model.searchDraft ?? (browser.searchEngine._tag === "Custom" ? browser.searchEngine.template : "")
+	model.searchDraft ??
+	(SearchEngine.guards.Custom(browser.searchEngine) ? browser.searchEngine.template : "")
 
 /** The command that saves the typed template as the search engine, when it can search. */
 const saveTemplate = (model: SettingsModel) =>
@@ -367,7 +377,8 @@ const SearchRows = (h: H, browser: BrowserState, model: SettingsModel) => {
 	const chosen = model.searchDraft === null ? browser.searchEngine._tag : "Custom"
 	const template = customTemplateOf(browser, model)
 	const valid = isSearchTemplate(template)
-	const saved = browser.searchEngine._tag === "Custom" && browser.searchEngine.template === template.trim()
+	const saved =
+		SearchEngine.guards.Custom(browser.searchEngine) && browser.searchEngine.template === template.trim()
 	return [
 		Row(
 			h,
@@ -494,6 +505,30 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
 					: ActionButton(h, browser, "MakeDefaultBrowser", "Make default", true),
 			),
+			browser.engineTrial &&
+				Row(
+					h,
+					`Browser engine · ${browser.engineTrial.current}`,
+					browser.engineTrial.origin === null
+						? "Open a web page in the default profile to try another engine."
+						: browser.engineTrial.sameWindow
+							? "Reload this tab in the other engine. Sign-ins stay with each engine."
+							: "Open this page in a separate window. Sign-ins stay with each engine.",
+					ActionButton(h, browser, "OpenInOtherEngine"),
+				),
+			browser.engineTrial &&
+				actionAvailable("ToggleChromiumSite", browser) &&
+				Row(
+					h,
+					"Use Chromium for this site",
+					`Open addresses for ${browser.engineTrial.origin} from the command bar in Chromium until you close this window.`,
+					Switch(
+						h,
+						"Use Chromium for this site",
+						browser.engineTrial.preferChromium,
+						SettingsMessage.ClickedAction({ id: "ToggleChromiumSite" }),
+					),
+				),
 			...SearchRows(h, browser, model),
 		]),
 		Group(h, "Layout", [
@@ -898,8 +933,8 @@ const installNote = (browser: BrowserState, input: string): { text: string; tone
 
 const PopularCard = (h: H, browser: BrowserState, pick: (typeof POPULAR_EXTENSIONS)[number]) => {
 	const installed = browser.extensions.some((each) => each.id === pick.id)
-	const installing =
-		browser.extensionInstall?._tag === "Installing" && browser.extensionInstall.id === pick.id
+	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
+	const installing = busy && browser.extensionInstall.id === pick.id
 	return h.li.class("settings-popular").children(
 		LetterTile(h, pick.name, pick.tint),
 		h.div
@@ -912,7 +947,7 @@ const PopularCard = (h: H, browser: BrowserState, pick: (typeof POPULAR_EXTENSIO
 			? h.span.class("settings-status").children(Icon(h, "check"), "Added")
 			: h.button
 					.class("settings-button")
-					.disabled(browser.extensionInstall?._tag === "Installing")
+					.disabled(busy)
 					.attr("aria-label", `Install ${pick.name}`)
 					.on("click", SettingsMessage.ClickedInstallPopular({ id: pick.id }))
 					.children(installing ? "Adding…" : "Get"),
@@ -1311,7 +1346,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => 
 	const profile = activeProfileOf(browser)
 	const note = installNote(browser, model.extensionInput)
 	const typedId = extensionIdOf(model.extensionInput)
-	const busy = browser.extensionInstall?._tag === "Installing"
+	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
 	return [
 		h.div.class("settings-store").children(
 			h.div
@@ -1642,14 +1677,14 @@ const About = (h: H, browser: BrowserState) => [
 			h,
 			"Software update",
 			updateText(browser.update),
-			browser.update.status._tag === "Ready"
+			UpdateStatus.guards.Ready(browser.update.status)
 				? ActionButton(h, browser, "RestartToUpdate", "Restart to update", true)
 				: ActionButton(h, browser, "CheckForUpdates", "Check now"),
 		),
 		Row(
 			h,
 			"Beta updates",
-			browser.update.status._tag === "Ready"
+			UpdateStatus.guards.Ready(browser.update.status)
 				? "Changing this setting won’t cancel the update that’s ready to install."
 				: browser.betaUpdates
 					? "Turn off to switch back when a newer stable version is available."

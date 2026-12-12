@@ -760,7 +760,7 @@ export interface UiHostDefinition {
 	 * on the UI's document: it cannot be navigated away, opens no windows, and a link dropped on it does
 	 * not load there.
 	 */
-	readonly createUiView: () => View
+	readonly createUiView: (role?: "overlay") => View
 	/** Loads the UI's build in the UI's view, as the page `query` names, or the sidebar without one. */
 	readonly loadUi: (view: View, query?: Readonly<Record<string, string>>) => void
 	/** Serves `scheme:` URLs to the UI's views. */

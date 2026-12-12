@@ -1,5 +1,5 @@
 /** `BrowserState`, the whole of what the shell sends the UI on every change, and the window it draws. */
-import { Schema } from "effect"
+import { Predicate, Schema } from "effect"
 import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
@@ -111,6 +111,15 @@ export const BrowserState = Schema.Struct({
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
 	supportsExtensions: Schema.Boolean,
+	/** Available only when testing two native hosts side by side. */
+	engineTrial: Schema.optionalKey(
+		Schema.Struct({
+			current: Schema.Literals(["WebKit", "Chromium"]),
+			sameWindow: Schema.Boolean,
+			origin: Schema.NullOr(Schema.String),
+			preferChromium: Schema.Boolean,
+		}),
+	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */
 	themes: Schema.Array(Theme),
 	/** The theme the window shows: the active profile's, one of `themes`. */
@@ -201,9 +210,16 @@ export const BrowserState = Schema.Struct({
 })
 export type BrowserState = typeof BrowserState.Type
 
+/** Narrow both the browser and its overlay, including before the first state arrives. */
+export const hasOverlay = <Tag extends Overlay["_tag"]>(
+	state: BrowserState | null,
+	tag: Tag,
+): state is BrowserState & { readonly overlay: Extract<Overlay, { _tag: Tag }> } =>
+	Predicate.isTagged(state?.overlay, tag)
+
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>
-	state.overlay?._tag === "Palette" ? state.overlay.mode : null
+	hasOverlay(state, "Palette") ? state.overlay.mode : null
 
 /**
  * The window's buttons the sidebar draws: close, minimize and zoom, which leaves full screen on macOS and

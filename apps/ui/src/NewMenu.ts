@@ -8,7 +8,15 @@
  * It leaves as the site controls do: it keeps drawing what it last showed, with `leaving` on its layer,
  * until its exit is over, then tells the shell (`FinishedOverlayExit`).
  */
-import { type ActionId, actionAvailable, actionOf, actionTitle, BrowserState, Rect } from "@bark/protocol"
+import {
+	type ActionId,
+	actionAvailable,
+	actionOf,
+	actionTitle,
+	BrowserState,
+	hasOverlay,
+	Rect,
+} from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -64,7 +72,7 @@ type H = Component.Helper<typeof NewMenuDef>
 
 /** The plus the menu stands over, while it is open, which is all that says it is. */
 const anchorOf = (browser: BrowserState | null): Rect | null =>
-	browser?.overlay?._tag === "NewMenu" ? browser.overlay.anchor : null
+	hasOverlay(browser, "NewMenu") ? browser.overlay.anchor : null
 
 /** The rows that can run now, by their place in `ROWS`. */
 const enabledIndexes = (browser: BrowserState) =>

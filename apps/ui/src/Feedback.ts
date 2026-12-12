@@ -12,6 +12,7 @@
  */
 import {
 	BrowserState,
+	hasOverlay,
 	FeedbackKind as FeedbackKindSchema,
 	type FeedbackKind,
 	MAX_FEEDBACK_TITLE,
@@ -66,11 +67,9 @@ type H = Component.Helper<typeof FeedbackDef>
 
 const TitleInput = Html.ref("Feedback.title", "input")
 
-const isOpen = (browser: BrowserState | null) => browser?.overlay?._tag === "Feedback"
-const isSending = (browser: BrowserState | null) =>
-	browser?.overlay?._tag === "Feedback" && browser.overlay.sending
-const hasFailed = (browser: BrowserState | null) =>
-	browser?.overlay?._tag === "Feedback" && browser.overlay.failed
+const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Feedback")
+const isSending = (browser: BrowserState | null) => isOpen(browser) && browser.overlay.sending
+const hasFailed = (browser: BrowserState | null) => isOpen(browser) && browser.overlay.failed
 
 /** The state it draws: the browser's while it is open, and the one it closed on while it fades. */
 const shownOf = (model: FeedbackModel) => (isOpen(model.browser) ? model.browser : model.leaving)

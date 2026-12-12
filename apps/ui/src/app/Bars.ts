@@ -3,7 +3,14 @@
  * address wherever the user put it, in the Dia-style top bar, the unified top bar off macOS with the app
  * menu's menus, or the sidebar as Arc has it.
  */
-import { type AddressBarPlace, APP_MENUS, BrowserState, paletteModeOf, type Tab } from "@bark/protocol"
+import {
+	type AddressBarPlace,
+	APP_MENUS,
+	BrowserState,
+	hasOverlay,
+	paletteModeOf,
+	type Tab,
+} from "@bark/protocol"
 import { ExtensionButton } from "../ExtensionButton.ts"
 import { Match } from "effect"
 import { Icon } from "../Icon.ts"
@@ -93,7 +100,7 @@ const AppMenus = (h: H) =>
 export const UnifiedBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
-	const controlling = browser?.overlay?._tag === "SiteControls"
+	const controlling = hasOverlay(browser, "SiteControls")
 	return h.header.class("unified-bar").children(
 		h.div.class("unified-bar-start").children(AppMenus(h), ...NavButtons(h, browser)),
 		h.div
@@ -291,7 +298,7 @@ const SiteControlsOpener = (h: H, controlling: boolean) =>
 
 /** Copy link and the site controls, at the address's right end, shown while the pointer is over it. */
 const AddressActions = (h: H, model: AppModel) => {
-	const controlling = model.browser?.overlay?._tag === "SiteControls"
+	const controlling = hasOverlay(model.browser, "SiteControls")
 	return (
 		activeTab(model.browser) !== undefined &&
 		h.div

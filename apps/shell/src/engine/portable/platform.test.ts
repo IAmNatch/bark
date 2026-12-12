@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
 import { Engine, PageEvent } from "@bark/engine"
@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
+import { EngineTrial, trialUrl } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
 import { portablePlatform } from "./platform.ts"
 
@@ -19,12 +20,34 @@ const withBrowser = async (
 		memory: ReturnType<typeof memoryEngine>,
 		engine: Engine["Service"],
 	) => Effect.Effect<void>,
-	runtime = developmentBrowser(),
+	options: {
+		trial?: "Hybrid" | ((url: string) => void)
+		runtime?: ReturnType<typeof developmentBrowser>
+	} = {},
 ) => {
+	const { trial, runtime = developmentBrowser() } = options
 	const memory = memoryEngine()
 	const root = mkdtempSync(join(tmpdir(), "bark-contract-"))
 	writeFileSync(join(root, "intro.json"), JSON.stringify({ played: true }))
-	const browserLayer = runtime.pipe(Layer.provideMerge(portablePlatform(memory.transport, root)))
+	const webKit = memoryEngine()
+	const switching =
+		trial === "Hybrid"
+			? Layer.effect(
+					EngineTrial,
+					Effect.gen(function* () {
+						const context = yield* Layer.build(portablePlatform(webKit.transport, root, -1))
+						return {
+							current: "Hybrid" as const,
+							isChromium: (view) => memory.live.has(view.page.id),
+							createWebKit: Context.get(context, Engine).createPageView,
+						}
+					}),
+				)
+			: Layer.succeed(EngineTrial, trial ? { current: "WebKit", open: trial } : undefined)
+	const browserLayer = runtime.pipe(
+		Layer.provideMerge(portablePlatform(memory.transport, root)),
+		Layer.provide(switching),
+	)
 	try {
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -33,12 +56,166 @@ const withBrowser = async (
 			}).pipe(Effect.provide(browserLayer), Effect.timeout("4 seconds")),
 		)
 		expect(memory.live.size).toBe(0)
+		expect(webKit.live.size).toBe(0)
 	} finally {
 		rmSync(root, { recursive: true, force: true })
 	}
 }
 
 describe("Browser with no Electron runtime", () => {
+	it("toggles the same sheet and replaces the palette when its mode changes", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				expect(browser.state().engineTrial).toBeUndefined()
+				for (const action of [
+					"ShowSettings",
+					"ShowShortcuts",
+					"ShowArchive",
+					"SendFeedback",
+				] as const) {
+					browser.runUserAction(action, "Ui")
+					expect(browser.state().overlay).not.toBeNull()
+					browser.runUserAction(action, "Ui")
+					expect(browser.state().overlay).toBeNull()
+				}
+				browser.runUserAction("NewTab", "Ui")
+				expect(browser.state().overlay).toMatchObject({ _tag: "Palette", mode: "NewTab" })
+				browser.runUserAction("OpenLocation", "Ui")
+				expect(browser.state().overlay).toMatchObject({ _tag: "Palette", mode: "CurrentTab" })
+				browser.runUserAction("OpenLocation", "Ui")
+				expect(browser.state().overlay).toBeNull()
+			}),
+		))
+
+	it("only hands off web addresses without embedded credentials", () => {
+		for (const url of [
+			"file:///tmp/a",
+			"bark://settings",
+			"javascript:void(0)",
+			"https://a:b@example.com",
+			"data:text/html,test",
+			"invalid",
+		]) {
+			expect(trialUrl(url)).toBeUndefined()
+		}
+		expect(trialUrl("http://localhost:3000/path?q=1#test")?.href).toBe(
+			"http://localhost:3000/path?q=1#test",
+		)
+	})
+
+	it("replaces only the active page and preserves navigable history in both directions", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = browser.openTab("https://first.example/", true, "Today")
+					const id = browser.openTab("https://video.example/start", true, "Today")
+					const original = browser.contentsOf(id)!
+					const other = browser.contentsOf(first)
+					yield* Effect.yieldNow
+					const target = "https://video.example/watch?id=123#chapter"
+					yield* original.loadAndWait(target)
+					const order = browser.state().tabs.map((t) => t.id)
+					expect(browser.state().engineTrial).toMatchObject({ current: "WebKit", sameWindow: true })
+					browser.runUserAction("ShowSettings", "Ui")
+					expect(browser.state().overlay).toMatchObject({ _tag: "Settings" })
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* Effect.yieldNow
+					expect(browser.state().overlay).toBeNull()
+					const chromium = browser.contentsOf(id)!
+					expect(original.isDestroyed()).toBe(true)
+					expect(memory.live.has(chromium.id)).toBe(true)
+					expect(chromium.url()).toBe(target)
+					expect(chromium.canGoBack()).toBe(true)
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* Effect.yieldNow
+					const back = browser.contentsOf(id)!
+					expect(chromium.isDestroyed()).toBe(true)
+					expect(memory.live.has(back.id)).toBe(false)
+					expect(browser.activeTabId()).toBe(id)
+					expect(browser.contentsOf(first)).toBe(other)
+					expect(browser.state().tabs.map((t) => t.id)).toEqual(order)
+					expect(back.url()).toBe(target)
+					back.goBack()
+					yield* Effect.yieldNow
+					expect(back.url()).toBe("https://video.example/start")
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("applies hybrid site rules to exact origins and keeps private tabs in their own session", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const url = "https://video.example/watch"
+					browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					const other = browser.openTab("https://video.example:444/watch", true, "Today")
+					yield* Effect.yieldNow
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					browser.run({ _tag: "NavigateTab", id: other, input: url })
+					yield* Effect.yieldNow
+					expect(browser.state().engineTrial?.current).toBe("Chromium")
+					expect(browser.activeTabId()).toBe(other)
+					const routed = browser.contentsOf(other)!
+					expect(routed.url()).toBe(url)
+					expect(routed.canGoBack()).toBe(true)
+					routed.goBack()
+					yield* Effect.yieldNow
+					expect(routed.url()).toBe("https://video.example:444/watch")
+					const next = browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					expect(memory.live.has(browser.contentsOf(next)!.id)).toBe(true)
+					browser.runUserAction("NewPrivateProfile", "Ui")
+					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					const count = memory.commands.filter((c) => c.op === "create").length
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					expect(browser.state().engineTrial).toMatchObject({ origin: null, preferChromium: false })
+					expect(memory.commands.filter((c) => c.op === "create")).toHaveLength(count)
+					browser.runUserAction("ClosePrivateProfile", "Ui")
+					while (browser.privateOnScreen()) yield* Effect.sleep(1)
+					expect(browser.state().engineTrial?.preferChromium).toBe(true)
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("routes only opted-in origins and never hands off a private tab", async () => {
+		const opened: string[] = []
+		await withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = browser.openTab("https://video.example/watch", true, "Today")
+					yield* Effect.yieldNow
+					const page = browser.contentsOf(first)!
+					memory.emit({ _tag: "InPage", id: page.id, url: "https://video.example/watch#2" })
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(opened).toEqual(["https://video.example/watch#2"])
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.run({ _tag: "NavigateTab", id: first, input: "https://video.example/next" })
+					expect(opened.at(-1)).toBe("https://video.example/next")
+					expect(page.url()).toBe("https://video.example/watch#2")
+					browser.run({ _tag: "OpenTab", input: "https://video.example:444/next" })
+					expect(browser.activeTabId()).not.toBe(first)
+					browser.runUserAction("NewPrivateProfile", "Ui")
+					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.run({ _tag: "OpenTab", input: "https://video.example/private" })
+					yield* Effect.yieldNow
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(browser.state().engineTrial?.origin).toBeNull()
+					browser.runUserAction("ClosePrivateProfile", "Ui")
+					while (browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.select(first)
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.run({ _tag: "OpenTab", input: "https://video.example/reset" })
+					expect(opened).toHaveLength(2)
+				}),
+			{ trial: (url) => opened.push(url) },
+		)
+	})
+
 	it("opts in to beta updates and can return to stable", () =>
 		withBrowser((browser) =>
 			Effect.sync(() => {
@@ -49,6 +226,7 @@ describe("Browser with no Electron runtime", () => {
 				expect(browser.state().betaUpdates).toBe(false)
 			}),
 		))
+
 	it("resamples memory, protects splits, agents and busy pages, then wakes with history", () => {
 		let available = 4 * 1024 ** 3
 		const frozen = new Set<number>()
@@ -125,7 +303,7 @@ describe("Browser with no Electron runtime", () => {
 					yield* Effect.yieldNow
 					expect(restored.url()).toBe("https://first.example/")
 				}),
-			runtime,
+			{ runtime },
 		)
 	})
 	it("keeps failed extension installs with the initiating profile", () =>

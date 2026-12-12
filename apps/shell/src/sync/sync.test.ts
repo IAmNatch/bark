@@ -9,7 +9,7 @@ import {
 	type SyncRequest,
 	ThemeId,
 } from "@bark/protocol"
-import { Effect, Layer, Schema, Redacted } from "effect"
+import { Deferred, Effect, Layer, Schema, Redacted } from "effect"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -263,8 +263,8 @@ const runBrowser = (
 		yield* Effect.sleep(5)
 		while (browser.state().sync?.busy) yield* Effect.sleep(5)
 		browser.runUserAction("ShowSettings", "Ui")
+		expect(browser.state().overlay).toMatchObject({ _tag: "Settings" })
 		yield* check(browser, (payload, trusted = true) => {
-			expect(browser.state().overlay?._tag).toBe("Settings")
 			if (!overlay) throw new Error("No overlay")
 			messages.emit({ page: overlay, fromMainFrame: true, fromUiDocument: trusted, payload })
 		})
@@ -275,6 +275,26 @@ const synced = (browser: Browser["Service"]) =>
 		while (!browser.state().sync?.lastSync && !browser.state().sync?.problem) yield* Effect.sleep(5)
 		expect(browser.state().sync?.problem).toBeNull()
 	})
+
+it("ignores a sync request after Settings closes and accepts one when it reopens", async () => {
+	const { a, host } = fixture()
+	const firstChoice = Deferred.makeUnsafe<boolean>()
+	const choose = async (create: boolean) => {
+		Deferred.doneUnsafe(firstChoice, Effect.succeed(create))
+		return undefined
+	}
+	await runBrowser(a, { ...host, choose }, (browser, send) =>
+		Effect.gen(function* () {
+			browser.runUserAction("ShowSettings", "Ui")
+			expect(browser.state().overlay).toBeNull()
+			send({ _tag: "Create", passphrase: password })
+			yield* Effect.yieldNow
+			browser.runUserAction("ShowSettings", "Ui")
+			send({ _tag: "Join", passphrase: password })
+			expect(yield* Deferred.await(firstChoice)).toBe(false)
+		}),
+	)
+})
 
 it("reports a failed join, clears busy and accepts a subsequent setup", async () => {
 	const { a, host, vault } = fixture()

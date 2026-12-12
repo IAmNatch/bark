@@ -3,12 +3,106 @@
 Electron is Bark's production host. The in-memory host runs the same browser logic in tests.
 Both use the same service contracts so a new host can be tested without changing tab or profile logic.
 
+## Switch engines in one window on macOS
+
+Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools.
+The local engine check starts blue in WebKit. Press ⌘T and choose **Open in Chromium** to turn it
+orange, then **Open in WebKit** to turn it blue again. Both actions are also in **Settings → General**.
+You can start with another page using `bun run dev:hybrid https://example.com/`.
+
+The switch reloads the HTTP or HTTPS address in the same tab, including its query and fragment.
+Save edits first. Form contents, playback position and sign-ins do not move between engines. Each
+engine keeps its own website data for this run. The default profile starts new tabs in WebKit unless
+you choose **Use Chromium for This Site**. Other profiles stay in Chromium. Extensions are disabled.
+
+Electron runs for the lifetime of this window. It draws the sidebar and hosts Chromium pages
+with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
+Electron composites its own views together, so an Electron overlay would be hidden behind WebKit.
+
+## Package a local preview
+
+Run `bun run package:hybrid` on a Mac with the same prerequisites and npm. It builds **Bark Hybrid.app**
+for the current architecture under `apps/shell/dist/preview/`, verifies the Electron fuses and local
+signature, and runs the same-window smoke test. Keep the window visible for native clicks. The script
+prints the app path after checking that the temporary Chromium profile disappeared on exit.
+
+The preview uses a separate bundle ID (`dev.bark.hybrid`), a fresh temporary profile on every launch
+and in-memory WebKit storage. It disables updates, extensions, telemetry and agent control. Anything
+saved in this profile is disposable. The app is ad hoc signed for local testing only.
+
+### Before enabling the trial in a release
+
+- Verify Apple signing, notarization, castLabs VMP signing and update installation on both Apple
+  Silicon and Intel. The regular release script continues to package the Electron-only entry point.
+- Check licensed titles with real accounts, including sound, seeking and full-screen playback.
+  Keep Chromium available for services that require Widevine.
+- Validate profile isolation, site-data deletion, permissions, downloads, extensions, crash recovery
+  and restoring sleeping tabs across both engines. Until then, keep the preview separate from user
+  profiles. Quit the preview and launch regular Bark to return to the production browser.
+
+## Start without Electron on macOS
+
+Run `bun run dev:webkit` from the repository root with Node, Bun and the Xcode command line tools
+installed. The trial opens a local engine check that turns blue for WebKit and orange for Chromium.
+Both windows receive the same HTML. The page checks browser features and identification hints, and
+shows grey if it cannot tell. The address appears in the terminal and lasts until the trial exits.
+To choose a different starting address, run `bun run dev:webkit https://example.com/`.
+
+The first window uses AppKit and WKWebView for both Bark’s UI and web pages. Press ⌘T and choose
+**Open in Chromium** to send the current address to a second Bark window. The same action appears in
+**Settings → General** (⌘,). Choose **Open in WebKit** in Chromium to go back. The source tab stays
+open. Only HTTP and HTTPS addresses in the default profile can cross windows. The address includes
+the query and fragment. An address with embedded credentials stays local. Each engine has its own
+cookies, sign-ins and browsing history.
+
+In WebKit, **Use Chromium for This Site** sends future addresses entered in the command bar for that
+exact origin (scheme, host and port) to Chromium. Choose **Use WebKit for This Site** to undo it.
+The rule lasts until the WebKit window closes. Links inside pages and redirects stay in their window.
+
+The [launcher](../apps/shell/src/engine/trial/launcher.ts) starts castLabs Electron on demand and
+reuses it. Five seconds after the last Chromium tab closes, the window quits if no overlay is open.
+Chromium keeps its temporary profile and Widevine download until both engines exit. WebKit uses
+in-memory website data. The trial leaves your regular Bark profile alone.
+
+WebKit is experimental. Chrome extensions, Widevine, downloads and several desktop controls are
+unavailable there. Chromium uses the regular Electron adapter. The development build lacks release
+VMP signing, so a streaming service can still refuse playback. The release build remains Electron-only.
+
+## Test FairPlay without an account on macOS
+
+Run `bun run test:fairplay` and keep the window visible. This opens the public
+[EZDRM demo](https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm) in standalone
+WebKit. Run `bun run package:hybrid --fairplay` for the same check in the packaged app after
+switching from WebKit to Chromium and back. Only the explicit FairPlay tests add a Safari
+compatibility token to the user agent so the demo selects its FairPlay stream. The test plays
+muted and requires a license report, keys attached to the player and at least 60 video frame
+callbacks over at least five seconds of playback.
+The window closes automatically. The check depends on the network and the demo's status messages.
+It cannot establish whether a subscription service will accept Bark.
+
+## Try Netflix in WebKit on macOS
+
+Run `bun run dev:netflix`. Sign in directly in the temporary WebKit window, select a profile and
+play a full title. Leave that tab selected. The terminal reports whether the video clock advances
+with MediaKeys attached. Confirm picture and sound in the player. A preview or a successful key
+system request alone cannot establish that a protected title plays. Close the trial to discard
+the session.
+
 ## Test a host
 
 - `bun run check:engine` bundles the browser runtime, control server and in-memory host. It fails on
   a transitive import of Electron or its adapter. CI runs this check on Linux.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
+- `bun run test:hybrid` opens a visible test window to exercise native clicks in both engines and the
+  palette. It checks window and tab identities, the address, separate storage, the return through
+  Settings and clearing the local site's storage in both engines. When the window is completely
+  covered, the log reports a native hit test in place of click delivery. It also checks Widevine
+  MediaKeys when the component is available.
+- `bun run test:webkit` runs the offline browsing checks in WebKit, opens a local test page in Chromium
+  from the palette, sends it back through Settings and checks site routing and idle shutdown. If the
+  Widevine component loads, it also requests the key system and creates MediaKeys. The first download
+  needs network access. The test reports a skipped Widevine check if the component misses its deadline.
 - `bun run test:electron` runs the [smoke test](../apps/shell/src/engine/smoke.ts) with a fresh profile.
   It waits for both UI views, sends a command through the UI bridge, opens a tab, loads two local
   documents, reads the DOM, goes back, verifies script isolation and the sidebar title, then closes the
@@ -16,7 +110,7 @@ Both use the same service contracts so a new host can be tested without changing
 
 The reported time runs from host startup through the browsing checks. Builds and the additional
 Electron checks are outside that measurement. A fresh Electron profile may wait for Widevine.
-The test does not attempt protected playback.
+Only the dedicated FairPlay check attempts protected playback automatically.
 
 ## Add a host
 

@@ -35,6 +35,8 @@ export const verifyBrowser = (start: number) =>
 		if (isolated !== "undefined") return yield* Effect.die("Privileged bridge in web tab")
 		if ((yield* Engine).capabilities.isolatedWorlds) {
 			yield* page.runIsolated(314, "window.barkSmoke=1")
+			if ((yield* page.runIsolated(314, "window.barkSmoke")) !== 1)
+				return yield* Effect.die("Isolated script lost its state across calls")
 			if ((yield* page.run("typeof window.barkSmoke")) !== "undefined")
 				return yield* Effect.die("Isolated script reached the main world")
 		}

@@ -11,6 +11,7 @@
  * can go back to sleep as memory gets tight, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
+import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
 import {
 	actionAvailable,
 	updateBusy,
@@ -130,12 +131,14 @@ import {
 	Layer,
 	Match,
 	Option,
+	Predicate,
 	Schedule,
 	Schema,
 	Scope,
 	Semaphore,
 	Stream,
 } from "effect"
+import { constVoid } from "effect/Function"
 import { randomUUID } from "node:crypto"
 import { release } from "node:os"
 import { join } from "node:path"
@@ -405,6 +408,15 @@ const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) =>
 const encodeState = Schema.encodeSync(BrowserStateSchema)
 const encodeHistory = Schema.encodeSync(HistorySchema)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
+const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
+const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "SplitDrop"])
+const modCommandFromUi = ShellCommand.isAnyOf(["SetModState", "OpenModCommand"])
+const keepsPaletteOpen = ShellCommand.isAnyOf([
+	"FinishedOverlayExit",
+	"OpenModCommand",
+	"BackModCommand",
+	"SetModState",
+])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 
 /**
@@ -436,6 +448,16 @@ const PROFILE_NAME_MAX = 40
 export class Browser extends Context.Service<Browser>()("bark/Browser", {
 	make: Effect.gen(function* () {
 		const engine = yield* Engine
+		const trial = yield* EngineTrial
+		const { hybrid, handoff } = Match.value(trial).pipe(
+			Match.when({ current: "Hybrid" }, (hybrid) => ({ hybrid, handoff: undefined })),
+			Match.orElse((handoff) => ({ hybrid: undefined, handoff })),
+		)
+		const chromiumSites = new Set<string>()
+		const chromiumTabs = new WeakSet<OpenTab>()
+		const pendingSwitches = new WeakMap<OpenTab, () => void>()
+		const usesChromium = (open: OpenTab) =>
+			chromiumTabs.has(open) || open.profile.id !== DEFAULT_PROFILE_ID
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
@@ -536,7 +558,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Chromium drops its surface and tiles; laying it back over the page rebuilt them while the
 		 * palette's entrance missed its first frames. Kept, it is still drawn when it is raised.
 		 */
-		const overlayView = uiHost.createUiView()
+		const overlayView = uiHost.createUiView("overlay")
 		window.addView(overlayView, 0)
 
 		/** Every profile's tabs. */
@@ -871,8 +893,50 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 		}
 
+		// Trial windows have independent profiles. Only their default profiles correspond.
+		const canHandoff = () => profile.id === DEFAULT_PROFILE_ID && !profile.private
+		const trialPage = () => (trial && canHandoff() ? trialUrl(active()?.url() ?? "") : undefined)
+		const trialState = (): Pick<BrowserState, "engineTrial"> => {
+			if (!trial) return {}
+			const origin = trialPage()?.origin ?? null
+			const shown = shownTab()
+			return {
+				engineTrial: {
+					current: handoff?.current ?? (shown && usesChromium(shown) ? "Chromium" : "WebKit"),
+					sameWindow: hybrid !== undefined,
+					origin,
+					preferChromium: origin !== null && chromiumSites.has(origin),
+				},
+			}
+		}
+		const openInOtherEngine = (url: URL) => {
+			closeIfShowing("Settings")
+			if (handoff) {
+				Match.value(handoff.current).pipe(
+					Match.when("WebKit", () => showToast("OpeningChromium")),
+					Match.when("Chromium", () => showToast("OpeningWebKit")),
+					Match.exhaustive,
+				)
+				return handoff.open(url.href)
+			}
+			const open = shownTab()
+			if (hybrid && open) switchPage(open, url.href)
+		}
+		const preferredAddress = (input: string) => {
+			const url = trialUrl(input)
+			return url && chromiumSites.has(url.origin) ? url : undefined
+		}
+		const routeToChromium = (input: string) => {
+			if (handoff?.current !== "WebKit" || !canHandoff()) return false
+			const url = preferredAddress(input)
+			if (!url) return false
+			openInOtherEngine(url)
+			return true
+		}
+
 		let syncStatus: SyncStatus | undefined
 		const state = (): BrowserState => ({
+			...trialState(),
 			sync: profile.private ? undefined : syncStatus,
 			profiles: profiles.map((each, index) => ({
 				id: each.id,
@@ -954,7 +1018,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const archiveShown = () => {
 			const { after, tabs: archived } = archiveStore.of(profile.id)
-			const showing = overlay?._tag === "Archive" || overlay?._tag === "Palette"
+			const showing = overlay !== null && showsArchive(overlay)
 			return {
 				after,
 				tabs: showing
@@ -965,7 +1029,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The page in Peek and its card, as the overlay's view draws the card's frame around it. */
 		const peekShown = (): Peek | null => {
-			if (overlay?._tag !== "Peek" || peek === null) return null
+			if (!Overlay.guards.Peek(overlay) || peek === null) return null
 			const contents = peek.view.page
 			if (contents.isDestroyed()) return null
 			const { width, height } = window.contentSize()
@@ -1008,7 +1072,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The import from Arc as the sheet shows it, with Arc's library's icons served by the shell. */
 		const shownArcImport = (progress: ArcImport | null) =>
-			progress?._tag === "Ready"
+			Predicate.isTagged(progress, "Ready")
 				? ArcImport.cases.Ready.make({ library: shownLibrary(progress.library) })
 				: progress
 
@@ -1101,7 +1165,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 			// The palette searches the history, which goes to its view alone, before the state that opens it, and
 			// again only once it changed.
-			if (overlay?._tag === "Palette" && sentHistory !== profile.history) {
+			if (Overlay.guards.Palette(overlay) && sentHistory !== profile.history) {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
 			}
@@ -1454,7 +1518,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The drag is over: the drop targets go at once, with no exit to play. */
 		const endTabDrag = () => {
-			if (overlay?._tag !== "SplitDrop") return
+			if (!Overlay.guards.SplitDrop(overlay)) return
 			overlayDeadline.cancel()
 			overlay = null
 			overlayExiting = false
@@ -1765,7 +1829,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							: toastBounds(page),
 					),
 					Match.when("Window", () =>
-						overlay?._tag === "SplitDrop" ? page : { x: 0, y: 0, width, height },
+						Overlay.guards.SplitDrop(overlay) ? page : { x: 0, y: 0, width, height },
 					),
 					Match.exhaustive,
 				),
@@ -1841,9 +1905,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const next = tabs.get(id)
 			if (next === undefined) return
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
-			if (overlay?._tag === "Find" && finding?.tab !== id) closeOverlay()
+			if (finding?.tab !== id) closeIfShowing("Find")
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
-			if (overlay?._tag === "Peek") closeOverlay()
+			closeIfShowing("Peek")
 			const before = shownTabs()
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
 			const full = fullScreenTab === null || fullScreenTab === id ? undefined : tabs.get(fullScreenTab)
@@ -1855,8 +1919,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const view = next.view ?? wake(next)
 			profile.session.extensions.tabSelected(view.page)
 			// The prompt and the page's drop targets leave the keyboard to the page; anything else over it keeps it.
-			if (overlay === null || overlay._tag === "PermissionPrompt" || overlay._tag === "SplitDrop")
-				view.page.focus()
+			if (overlay === null || leavesPageFocused(overlay)) view.page.focus()
 			// A request the tab made in the background is asked now that it shows.
 			syncPrompt()
 			publish()
@@ -1896,7 +1959,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
-			if (overlay?._tag === "Find" && finding?.tab !== id) closeOverlay()
+			if (finding?.tab !== id) closeIfShowing("Find")
 			profile.activeTabId = id
 			open.lastShown = clock.currentTimeMillisUnsafe()
 			profile.session.extensions.tabSelected(contents)
@@ -2117,13 +2180,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
 			// Peek floats over a tab of the profile on screen, and goes with it.
-			if (overlay?._tag === "Peek") closeOverlay()
+			closeIfShowing("Peek")
 			for (const each of shownTabs()) hide(each)
 			showProfile(next)
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
 			showTabs([])
-			if (overlay?._tag === "SiteControls" || overlay?._tag === "Find") closeOverlay()
+			closeIfShowing("SiteControls", "Find")
 			ui.page.focus()
 			syncPrompt()
 			publish()
@@ -2152,12 +2215,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayDeadline.cancel()
 			overlayExiting = false
 			// Another overlay in the find bar's place ends its search.
-			if (overlay?._tag === "Find" && next._tag !== "Find") stopFinding()
-			if (next._tag !== "Peek") dropPeek()
+			const find = Overlay.guards.Find(next)
+			if (!find && Overlay.guards.Find(overlay)) stopFinding()
+			if (!Overlay.guards.Peek(next)) dropPeek()
 			// Another overlay takes the menu's place, or the place of the popover it was opened from.
-			if (next._tag !== "Menu") dropMenu()
+			if (!Overlay.guards.Menu(next)) dropMenu()
 			overlay = next
-			overlayFits = next._tag === "Find" ? "FindBar" : "Window"
+			overlayFits = find ? "FindBar" : "Window"
 			// A toast showing gives the view up to the overlay, and goes.
 			toast = null
 			stackOverlay()
@@ -2253,7 +2317,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			menu = next
 			menuRuns = built.runs
-			if (overlay?._tag === "SiteControls") publish()
+			if (Overlay.guards.SiteControls(overlay)) publish()
 			else openOverlay(Overlay.cases.Menu.make({}))
 		}
 
@@ -2261,8 +2325,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const closeMenu = () => {
 			if (menu === null) return
 			dropMenu()
-			if (overlay?._tag === "Menu") closeOverlay()
-			else publish()
+			Match.value(overlay).pipe(Match.tag("Menu", closeOverlay), Match.orElse(publish))
 		}
 
 		/** Runs the row the menu `id` was asked for, once the menu is closed; a menu since gone runs nothing. */
@@ -2285,12 +2348,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay === null) return
 			// A menu opened from the popover goes with it.
 			dropMenu()
-			const deadline = overlay._tag === "Intro" ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
-			if (overlay._tag === "Find") stopFinding()
-			// Peek's page goes at once; its frame fades in the overlay's view.
-			if (overlay._tag === "Peek") dropPeek()
+			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
+			// Peek's page goes at once, while its frame fades in the overlay's view.
+			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
 			// The prompt never had the keyboard, so it leaves it wherever it is (the page, or the sidebar).
-			const hadKeyboard = overlay._tag !== "PermissionPrompt"
+			const hadKeyboard = !Overlay.guards.PermissionPrompt(overlay)
 			overlay = null
 			overlayExiting = true
 			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
@@ -2299,6 +2361,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			syncPrompt()
 			publish()
 		}
+
+		const toggleOverlay = (next: Overlay) =>
+			Match.value(overlay).pipe(
+				Match.tag(next._tag, closeOverlay),
+				Match.orElse(() => openOverlay(next)),
+			)
+
+		const closeIfShowing = (tag: Overlay["_tag"], ...others: Overlay["_tag"][]) =>
+			Match.value(overlay).pipe(Match.tag(tag, ...others, closeOverlay), Match.orElse(constVoid))
 
 		/**
 		 * Opens the prompt while the shown tab has a request waiting and nothing else is over the page, and
@@ -2312,13 +2383,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const waiting = shown !== undefined && prompts.first(shown.id) !== undefined
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
 			// prompt, and takes the keyboard to be typed in.
-			if (signing && (overlay === null || overlay._tag === "PermissionPrompt"))
-				openOverlay(Overlay.cases.SignIn.make({}))
-			else if (!signing && overlay?._tag === "SignIn") closeOverlay()
-			// The page keeps the keyboard: a prompt that appears mid-typing must not take the keystrokes.
-			else if (waiting && overlay === null) openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
-			else if (!waiting && overlay?._tag === "PermissionPrompt") closeOverlay()
-			else publish()
+			if (signing && (overlay === null || Overlay.guards.PermissionPrompt(overlay)))
+				return openOverlay(Overlay.cases.SignIn.make({}))
+			// A permission prompt must not take the keyboard mid-typing.
+			const ask = () => openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
+			Match.value(overlay).pipe(
+				Match.when(null, waiting ? ask : publish),
+				Match.tag("SignIn", signing ? publish : closeOverlay),
+				Match.tag("PermissionPrompt", waiting ? publish : closeOverlay),
+				Match.orElse(publish),
+			)
 		}
 
 		/**
@@ -2441,7 +2515,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The intro's cover is up: a window that waited for it shows, and a key pressed now skips it. */
 		const startedIntro = () => {
 			showWindow()
-			if (overlay?._tag === "Intro") overlayView.page.focus()
+			if (Overlay.guards.Intro(overlay)) overlayView.page.focus()
 		}
 
 		/** One auxiliary window per command and profile. Only Bark controls create windows. */
@@ -2468,7 +2542,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					panel.events,
 					(event) =>
 						Effect.sync(() => {
-							if (event._tag === "Closed") {
+							if (WindowEvent.$is("Closed")(event)) {
 								modWindows.delete(view.page)
 								view.page.close()
 							}
@@ -2481,17 +2555,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		/** Opens the palette; the same shortcut again closes it. */
 		const openPalette = (mode: PaletteMode) =>
-			overlay?._tag === "Palette" && overlay.mode === mode
-				? closeOverlay()
-				: openOverlay(Overlay.cases.Palette.make({ mode }))
-
-		/** The find bar's fields, without its tag, to make a changed copy of it. */
-		const overlayFind = ({ request, searched, matches, active }: Overlay & { _tag: "Find" }) => ({
-			request,
-			searched,
-			matches,
-			active,
-		})
+			Match.value(overlay).pipe(
+				Match.when({ _tag: "Palette", mode }, closeOverlay),
+				Match.orElse(() => openOverlay(Overlay.cases.Palette.make({ mode }))),
+			)
 
 		/** The page of a tab that has one: asleep, or closed since, it has none. */
 		const pageOf = (id: TabId) => {
@@ -2507,8 +2574,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const id = profile.activeTabId
 			if (id === null) return
 			findRequests += 1
-			if (overlay?._tag === "Find") {
-				overlay = Overlay.cases.Find.make({ ...overlayFind(overlay), request: findRequests })
+			if (Overlay.guards.Find(overlay)) {
+				overlay = { ...overlay, request: findRequests }
 				overlayView.page.focus()
 				return publish()
 			}
@@ -2523,7 +2590,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * (or the one before), and new text starts a new search from the selection. Empty text clears it.
 		 */
 		const findInPage = (text: string, forward: boolean) => {
-			if (overlay?._tag !== "Find" || finding === null) return
+			if (!Overlay.guards.Find(overlay) || finding === null) return
 			const contents = pageOf(finding.tab)
 			if (contents === undefined) return
 			if (text === "") {
@@ -2543,7 +2610,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** ⌘G and ⇧⌘G: the next or previous match, or the find bar when there is nothing to step through. */
 		const findAgain = (forward: boolean) =>
-			overlay?._tag === "Find" && finding !== null && finding.text !== ""
+			Overlay.guards.Find(overlay) && finding !== null && finding.text !== ""
 				? findInPage(finding.text, forward)
 				: openFind()
 
@@ -2552,7 +2619,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			id: TabId,
 			result: { readonly requestId: number; readonly matches: number; readonly active: number },
 		) => {
-			if (overlay?._tag !== "Find" || finding?.tab !== id || result.requestId !== finding.requestId)
+			if (
+				!Overlay.guards.Find(overlay) ||
+				finding?.tab !== id ||
+				result.requestId !== finding.requestId
+			)
 				return
 			overlay = Overlay.cases.Find.make({
 				request: overlay.request,
@@ -2569,10 +2640,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			finding = null
 			contents?.stopFinding("Keep")
 		}
-
-		/** Opens the theme editor by the sidebar's foot, or closes it when it is open. */
-		const toggleThemeEditor = () =>
-			overlay?._tag === "ThemeEditor" ? closeOverlay() : openOverlay(Overlay.cases.ThemeEditor.make({}))
 
 		const saveThemes = () => {
 			themesSave.restart(
@@ -2599,7 +2666,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Puts `next` on screen as the active profile, in its own theme. */
 		const showProfile = (next: Profile) => {
-			if (overlay?._tag === "Palette" && overlay.mod) closeOverlay()
+			if (Overlay.guards.Palette(overlay) && overlay.mod) closeOverlay()
 			profile = next
 			themes = normalize({ ...themes, themeId: next.themeId })
 			// `themes.json` keeps which theme shows, and the Private profile's is never kept.
@@ -2703,7 +2770,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (found.value.length === 0) {
 				return yield* notify("No themes to import", "None of your Arc spaces has a theme.")
 			}
-			if (overlay?._tag !== "ThemeEditor") openOverlay(Overlay.cases.ThemeEditor.make({}))
+			if (!Overlay.guards.ThemeEditor(overlay)) openOverlay(Overlay.cases.ThemeEditor.make({}))
 			changeThemes(addThemes(themes, found.value))
 		}).pipe(Effect.asVoid, Effect.withSpan("Browser.importArcThemes"))
 
@@ -2712,7 +2779,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * bucket never takes the place of the palette or a popover; showing them all again closes them.
 		 */
 		const openDownloads = (anchor: Rect | null, expanded: boolean) => {
-			const open = overlay?._tag === "Downloads" ? overlay : null
+			const open = Overlay.guards.Downloads(overlay) ? overlay : null
 			if (!expanded) {
 				if (overlay === null) openOverlay(Overlay.cases.Downloads.make({ anchor, expanded }), false)
 				return
@@ -2723,9 +2790,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Opens the site controls under their button, when there is a site to control. */
 		const openSiteControls = (anchor: Rect) =>
-			overlay?._tag === "SiteControls" || active() === undefined
+			active() === undefined
 				? closeOverlay()
-				: openOverlay(Overlay.cases.SiteControls.make({ anchor }))
+				: toggleOverlay(Overlay.cases.SiteControls.make({ anchor }))
 
 		/**
 		 * Closes the tab, from the sidebar or the menu, or once its WebContents is already gone: the page
@@ -2764,7 +2831,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const closeAsking = (id: TabId, reopenable: boolean) => {
 			const open = tabs.get(id)
 			if (open === undefined || unloading.has(id)) return
-			const keeps = keepsPlace(id)
+			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
 			contents.freezing?.resume()
@@ -2788,6 +2855,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Ends a close its page let go of: a Favorite or Pinned tab rests, any other is closed. */
 		const finishClosing = (id: TabId) => {
 			const open = tabs.get(id)
+			const resume = open && pendingSwitches.get(open)
+			if (open && resume) {
+				pendingSwitches.delete(open)
+				clearTimeout(unloading.get(id))
+				unloading.delete(id)
+				return resume()
+			}
 			if (open !== undefined && resting.has(id)) rest(open)
 			else close(id, true)
 		}
@@ -2810,13 +2884,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				neighbours[Math.min(split?.tabs.indexOf(id) ?? 0, neighbours.length - 1)] ??
 				withoutTab(owner.order, owner.activeTabId, id).activeTabId
 			closePage(open)
-			if (peek?.opener === id && overlay?._tag === "Peek") closeOverlay()
+			if (peek?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				owner.activeTabId = null
 				if (nextActive !== null && owner === profile) select(nextActive)
 				else if (nextActive !== null) owner.activeTabId = nextActive
 				else if (owner === profile) {
-					if (overlay?._tag === "SiteControls" || overlay?._tag === "Find") closeOverlay()
+					closeIfShowing("SiteControls", "Find")
 					layout()
 				}
 			} else if (owner === profile) layout()
@@ -2909,18 +2983,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (isDriven(id)) agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
-			if (overlay?._tag === "SplitDrop" && overlay.tab === id) endTabDrag()
+			if (Overlay.guards.SplitDrop(overlay) && overlay.tab === id) endTabDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
-			if (peek?.opener === id && overlay?._tag === "Peek") closeOverlay()
+			if (peek?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				owner.activeTabId = null
 				// Another profile's tab closing picks its next tab without putting that profile on screen.
 				if (nextActive !== null && owner === profile) select(nextActive)
 				else if (nextActive !== null) owner.activeTabId = nextActive
 				// With no tab left there is no site to control, and no page to find in.
-				else if (owner === profile && (overlay?._tag === "SiteControls" || overlay?._tag === "Find"))
-					closeOverlay()
+				else if (owner === profile) closeIfShowing("SiteControls", "Find")
 			} else if (owner === profile) layout()
 			syncPrompt()
 			publish()
@@ -3280,7 +3353,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const installExtensionFromSettings = (id: string) => {
 			const owner = profile
-			if (owner.extensionInstall?._tag === "Installing" || owner.session.extensions.has(id)) return
+			if (Predicate.isTagged(owner.extensionInstall, "Installing") || owner.session.extensions.has(id))
+				return
 			owner.extensionInstall = ExtensionInstall.cases.Installing.make({ id })
 			publish()
 			void runFork(
@@ -3593,6 +3667,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				waking: null,
 				color: null,
 			}
+			if (hybrid && preferredAddress(open.url)) chromiumTabs.add(open)
 			tabs.set(id, open)
 			owner.order = moveTab([...owner.order, { id, zone }], id, zone, index, withZone)
 			if (zone === "Pinned") settlePinned(owner)
@@ -3658,7 +3733,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Gives the tab its page and loads it: where it was, with its history, when it slept before. */
 		const wake = (open: OpenTab): View => {
-			const view = engine.createPageView(open.profile.session)
+			const view =
+				hybrid && !usesChromium(open)
+					? hybrid.createWebKit(open.profile.session)
+					: engine.createPageView(open.profile.session)
 			attach(open, view)
 			// Clear until it draws, so what it showed last (or the theme, for a tab with no snapshot) shows
 			// instead of a blank page.
@@ -3712,6 +3790,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const owner = open.profile
 			view.setBorderRadius(10)
 			const contents = view.page
+			if (hybrid?.isChromium(view)) chromiumTabs.add(open)
 			open.view = view
 			open.contents = contents
 			tabOfContents.set(contents.id, open.id)
@@ -3744,7 +3823,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				// The page keeps the keyboard while its prompt shows, so Escape there dismisses the prompt.
 				keyDown: (key) => {
 					if (key !== "Escape") return false
-					if (overlay?._tag !== "PermissionPrompt" || shownTab() !== open) return false
+					if (!Overlay.guards.PermissionPrompt(overlay) || shownTab() !== open) return false
 					const request = prompts.first(open.id)
 					if (request === undefined) return false
 					answerPrompt(request.id, "Dismiss")
@@ -3757,6 +3836,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					clearTimeout(unloading.get(open.id))
 					unloading.delete(open.id)
 					resting.delete(open.id)
+					pendingSwitches.delete(open)
 					return false
 				},
 			})
@@ -3960,7 +4040,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								if (!current()) return
 								peek = null
 								if (!tearingDown()) window.removeView(view)
-								if (overlay?._tag === "Peek") closeOverlay()
+								closeIfShowing("Peek")
 							},
 						}),
 						Match.orElse(() => undefined),
@@ -4447,6 +4527,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
+		/** Swap only the page. Opaque frame state belongs to the old engine. */
+		const switchPage = (open: OpenTab, url: string) => {
+			if (unloading.has(open.id)) return
+			const history = switchedHistory(historyOf(open), url)
+			const swap = () => {
+				if (finding?.tab === open.id) stopFinding()
+				closePage(open)
+				if (!chromiumTabs.delete(open)) chromiumTabs.add(open)
+				open.url = url
+				open.committed = null
+				open.history = history
+				if (isShown(open.id)) select(open.id)
+				else wake(open)
+			}
+			// Give Chromium pages their usual chance to cancel navigation with beforeunload.
+			if (usesChromium(open) && live(open)) {
+				pendingSwitches.set(open, swap)
+				closeAsking(open.id, false)
+			} else swap()
+		}
+
 		/** Puts the tab to sleep: its page closes, and it keeps its place, URL, title, icon and history. */
 		const sleep = (open: OpenTab) => {
 			const contents = live(open)
@@ -4540,19 +4641,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
-		/** Opens the Archive over the page, or closes it when it is open. */
-		const toggleArchive = () =>
-			overlay?._tag === "Archive" ? closeOverlay() : openOverlay(Overlay.cases.Archive.make({}))
-
-		const toggleShortcuts = () =>
-			overlay?._tag === "Shortcuts" ? closeOverlay() : openOverlay(Overlay.cases.Shortcuts.make({}))
-
-		/** Opens the feedback sheet over the page (⌥⌘F), or closes it when it is open. */
-		const toggleFeedback = () =>
-			overlay?._tag === "Feedback"
-				? closeOverlay()
-				: openOverlay(Overlay.cases.Feedback.make({ sending: false, failed: false }))
-
 		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
 		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
 			version: desktop.version,
@@ -4577,7 +4665,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			readonly diagnostics: boolean
 		}) => {
 			const title = submitted.title.trim().slice(0, MAX_FEEDBACK_TITLE)
-			if (overlay?._tag !== "Feedback" || overlay.sending || title === "") return
+			if (!Overlay.guards.Feedback(overlay) || overlay.sending || title === "") return
 			overlay = Overlay.cases.Feedback.make({ sending: true, failed: false })
 			publish()
 			const bug = submitted.kind === "Bug"
@@ -4603,11 +4691,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}).pipe(
 				Effect.match({
 					onSuccess: () => {
-						if (overlay?._tag === "Feedback") closeOverlay()
+						closeIfShowing("Feedback")
 						showToast("SentFeedback")
 					},
 					onFailure: () => {
-						if (overlay?._tag !== "Feedback") return
+						if (!Overlay.guards.Feedback(overlay)) return
 						overlay = Overlay.cases.Feedback.make({ sending: false, failed: true })
 						publish()
 					},
@@ -4617,16 +4705,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			void runFork(send)
 		}
 
-		/** Opens Settings over the page (⌘,), or closes it when it is open. */
-		const toggleSettings = () =>
-			overlay?._tag === "Settings"
-				? closeOverlay()
-				: openOverlay(Overlay.cases.Settings.make({ section: null }))
-
 		/** Opens the archived tab again as a Today tab of the active profile, and takes it out of the Archive. */
 		const restoreArchived = (id: ArchivedTabId) => {
 			const owner = profile
-			if (overlay?._tag === "Archive") closeOverlay()
+			closeIfShowing("Archive")
 			// Taken out of the Archive only when it can be opened: the window may be closing.
 			if (tearingDown()) return
 			void runFork(
@@ -4679,7 +4761,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const importFromChromium = (selection: ChromiumSelection) => {
 			const scanned = chromiumImport.progress()
-			if (scanned?._tag !== "Ready" || chromiumImport.importing() || profile.private) return
+			if (!Predicate.isTagged(scanned, "Ready") || chromiumImport.importing() || profile.private) return
 			const source = scanned.profiles.find(({ id }) => id === selection.profileId)
 			if (source === undefined) return
 			// Everything goes to the profile on screen now, even if another is switched to meanwhile.
@@ -4754,7 +4836,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const importFromArc = (selection: ArcSelection) => {
 			const scanned = arcImport.progress()
-			if (scanned?._tag !== "Ready" || arcImport.importing() || profile.private) return
+			if (!Predicate.isTagged(scanned, "Ready") || arcImport.importing() || profile.private) return
 			const library: ArcLibrary = scanned.library
 			// Favorites, and a space no profile is named after, go to the profile on screen now, even if
 			// another is switched to meanwhile.
@@ -4925,7 +5007,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ShellCommand.match(command, {
 				OpenTab: ({ input }) => {
 					if (openedSettingsPage(input)) return
-					openTab(profile, resolve(input), true, "Today")
+					const url = resolve(input)
+					if (!routeToChromium(url)) openTab(profile, url, true, "Today")
 				},
 				SelectTab: ({ id }) => select(id),
 				CloseTab: ({ id }) => closeAsking(id, true),
@@ -4939,6 +5022,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const open = tabs.get(id)
 					if (open === undefined || openedSettingsPage(input)) return
 					const url = resolve(input)
+					if (open.profile === profile && routeToChromium(url)) return
+					if (hybrid && !usesChromium(open) && preferredAddress(url)) return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -4988,7 +5073,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ZapElements: () => void runFork(zapElements),
 				ActivateExtension: (action) => {
 					if (action.profile !== profile.id || !profile.session.extensions.has(action.id)) return
-					if (overlay?._tag === "SiteControls") closeOverlay()
+					closeIfShowing("SiteControls")
 					void runFork(
 						activateExtension(action).pipe(
 							Effect.catch((error) => Effect.logWarning("Extension activation failed", error)),
@@ -5009,7 +5094,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SetProfileIcon: ({ id, icon }) => setProfileIcon(id, icon),
 				RenameProfile: ({ id, name }) => renameProfile(id, name),
 				EditProfile: ({ id, x, y }) => editProfile(id, x, y),
-				ShowNewMenu: ({ anchor }) => toggleNewMenu(anchor),
+				ShowNewMenu: ({ anchor }) => toggleOverlay(Overlay.cases.NewMenu.make({ anchor })),
 				ShowTabMenu: ({ id, x, y }) => tabMenu(id, x, y),
 				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
 				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
@@ -5054,20 +5139,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (detach) {
 						if (
 							target === profile &&
-							overlay?._tag === "Palette" &&
+							Overlay.guards.Palette(overlay) &&
 							overlay.mod?.id === id &&
 							overlay.mod.command === command
 						)
 							closeOverlay()
 						popOutMod(target, id, command, entry.height)
 					} else if (target === profile) {
-						const mode = overlay?._tag === "Palette" ? overlay.mode : "NewTab"
+						const mode = Overlay.guards.Palette(overlay) ? overlay.mode : "NewTab"
 						if (mode !== "Split")
 							openOverlay(Overlay.cases.Palette.make({ mode, mod: { id, command } }))
 					}
 				},
 				BackModCommand: () => {
-					if (overlay?._tag === "Palette" && overlay.mod)
+					if (Overlay.guards.Palette(overlay) && overlay.mod)
 						openOverlay(Overlay.cases.Palette.make({ mode: overlay.mode }))
 				},
 				SetModState: ({ profile: owner, id, instance, value }) =>
@@ -5547,10 +5632,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			next: Profile | undefined,
 			reopenable: boolean,
 		) {
-			if (overlay?._tag === "EditProfile" && overlay.id === target.id) closeOverlay()
+			if (Overlay.guards.EditProfile(overlay) && overlay.id === target.id) closeOverlay()
 			if (target === profile && next !== undefined) selectProfile(next)
 			for (const { id } of target.order) close(id, reopenable)
-			if (peek?.owner === target && overlay?._tag === "Peek") closeOverlay()
+			if (peek?.owner === target) closeIfShowing("Peek")
 			closeSidePanel(target)
 			for (const little of Array.from(littleArcs.values()))
 				if (little.owner === target) little.window.close()
@@ -5656,7 +5741,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						label: "Edit Theme…",
 						run: () => {
 							selectProfile(target)
-							if (overlay?._tag !== "ThemeEditor") runFootAction("EditTheme")
+							if (!Overlay.guards.ThemeEditor(overlay)) runFootAction("EditTheme")
 						},
 					}),
 					MenuItem.Separator(),
@@ -5669,10 +5754,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				window,
 			)
 		}
-
-		/** The bottom bar's plus menu, drawn in the overlay's view above the plus; the plus again closes it. */
-		const toggleNewMenu = (anchor: Rect) =>
-			overlay?._tag === "NewMenu" ? closeOverlay() : openOverlay(Overlay.cases.NewMenu.make({ anchor }))
 
 		// An adaptive theme follows the system's light and dark mode, and so does Bark's own icon once it is a
 		// picture in the Dock (`dockIconFile`).
@@ -5722,35 +5803,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const { page, payload } = message
 			if (!fromUi(message)) return
 			const command = decodeCommand(payload)
-			if (command._tag === "None") return
+			if (Option.isNone(command)) return
 			// Picking a result closes the palette unless the user is navigating inside a mod command.
 			// Updates from mounted views leave the current overlay and keyboard focus alone.
 			// The site controls stay open while their rows are toggled, and say when to close.
 			// The site controls saying they are gone, while the palette opened over them, is not the palette's.
 			// So is what the plus menu asks for: a row was chosen, and what it opens takes the menu's place.
-			const fromPalette =
-				page === overlayView.page && (overlay?._tag === "Palette" || overlay?._tag === "NewMenu")
-			const tag = command.value._tag
+			const { value } = command
 			const panel = modWindows.get(page)
-			if (panel && (command.value._tag !== "SetModState" || command.value.id !== panel.id)) return
-			if (tag === "SetModState" || tag === "OpenModCommand") {
+			if (panel && (!Predicate.isTagged(value, "SetModState") || value.id !== panel.id)) return
+			if (modCommandFromUi(value)) {
 				const owner =
 					panel?.owner ??
 					[...littleArcs.values()].find((little) => little.toolbar.page === page)?.owner ??
 					profile
-				if (owner.private || owner.id !== command.value.profile) return
+				if (owner.private || owner.id !== value.profile) return
 			}
-			if (
-				fromPalette &&
-				tag !== "FinishedOverlayExit" &&
-				tag !== "OpenModCommand" &&
-				tag !== "BackModCommand" &&
-				tag !== "SetModState"
-			)
-				closeOverlay()
+			if (page === overlayView.page && !keepsPaletteOpen(value)) closeIfShowing("Palette", "NewMenu")
 			// What is done in the Private profile is not counted.
-			if (!profile.private) Option.map(commandUsage(command.value), telemetry.record)
-			run(command.value)
+			if (!profile.private) Option.map(commandUsage(value), telemetry.record)
+			run(value)
 		})
 		// BOUNDARY: a page's own report of its media, from its main frame's preload, decoded before use.
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
@@ -5758,7 +5830,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = id === undefined ? undefined : tabs.get(id)
 			if (open === undefined || !fromMainFrame) return
 			const report = decodeMediaReport(payload)
-			if (report._tag === "None") return
+			if (Option.isNone(report)) return
 			open.media = report.value
 			publish()
 		})
@@ -5910,7 +5982,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Stream.runHead,
 				Effect.andThen(
 					Effect.sync(() =>
-						overlay?._tag === "Intro"
+						Overlay.guards.Intro(overlay)
 							? introDeadline.restart(INTRO_START_DEADLINE_MS, Effect.sync(showWindow))
 							: showWindow(),
 					),
@@ -5930,6 +6002,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		const whenSettingsOpen = (run: () => void) =>
+			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
 		const sync = yield* makeSync({
 			root: userData,
 			restored: {
@@ -5988,21 +6062,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				}),
 			publish: (status) => {
 				syncStatus = status
-				if (overlay?._tag === "Settings") publish()
+				whenSettingsOpen(publish)
 			},
 		})
 		const decodeSync = Schema.decodeUnknownOption(SyncRequest)
 		yield* onMessages(Channel.sync, ({ page, fromUiDocument, fromMainFrame, payload }) => {
-			if (
-				page !== overlayView.page ||
-				!fromUiDocument ||
-				!fromMainFrame ||
-				overlay?._tag !== "Settings" ||
-				profile.private
-			)
-				return
-			const request = decodeSync(payload)
-			if (Option.isSome(request)) runFork(sync(request.value))
+			if (page !== overlayView.page || !fromUiDocument || !fromMainFrame || profile.private) return
+			whenSettingsOpen(() => {
+				const request = decodeSync(payload)
+				if (Option.isSome(request)) runFork(sync(request.value))
+			})
 		})
 		yield* sync({ _tag: "Now" }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped)
 
@@ -6088,13 +6157,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * it is hidden.
 		 */
 		const runFootAction = (id: "EditTheme" | "ImportArcThemes" | "ShowDownloads") => {
-			const opening =
-				id === "ImportArcThemes" ||
-				(id === "EditTheme" && overlay?._tag !== "ThemeEditor") ||
-				(id === "ShowDownloads" && !(overlay?._tag === "Downloads" && overlay.expanded))
-			if (opening && !prefs.sidebarVisible) toggleSidebar()
+			const closing = Match.value({ id, overlay }).pipe(
+				Match.when({ id: "EditTheme", overlay: { _tag: "ThemeEditor" } }, () => true),
+				Match.when(
+					{ id: "ShowDownloads", overlay: { _tag: "Downloads", expanded: true } },
+					() => true,
+				),
+				Match.orElse(() => false),
+			)
+			if (closing) return closeOverlay()
+			if (!prefs.sidebarVisible) toggleSidebar()
 			Match.value(id).pipe(
-				Match.when("EditTheme", toggleThemeEditor),
+				Match.when("EditTheme", () => openOverlay(Overlay.cases.ThemeEditor.make({}))),
 				Match.when("ImportArcThemes", () => void runFork(importArcThemes)),
 				Match.when("ShowDownloads", () => openDownloads(null, true)),
 				Match.exhaustive,
@@ -6125,7 +6199,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					return runPageAction(little.view.page, id, () => little.window.close(), little.owner)
 				window.show()
 				window.focus()
-			} else if (overlay?._tag === "Peek" && peek !== null && isPageAction(id)) {
+			} else if (Overlay.guards.Peek(overlay) && peek !== null && isPageAction(id)) {
 				return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
 			}
 			runAction(id, reopenable)
@@ -6143,6 +6217,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			ReopenClosedTab: reopenClosedTab,
 			OpenInTab: openPeekInTab,
+			OpenInOtherEngine: () => {
+				const page = trialPage()
+				if (page) openInOtherEngine(page)
+			},
+			ToggleChromiumSite: () => {
+				const page = trialPage()
+				if (!page || handoff?.current === "Chromium") return
+				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
+				publish()
+			},
 			DuplicateTab: (tab) => {
 				if (tab !== undefined) openTab(profile, tab.url(), true, "Today")
 			},
@@ -6183,7 +6267,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					"Cleared",
 					reopenable,
 				),
-			ShowArchive: toggleArchive,
+			ShowArchive: () => toggleOverlay(Overlay.cases.Archive.make({})),
 			NewProfile: newProfile,
 			NextProfile: () => stepProfile(1),
 			PreviousProfile: () => stepProfile(-1),
@@ -6239,11 +6323,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					openTab(profile, `view-source:${tab.url()}`, true, "Today")
 			},
 			Print: (tab) => tab?.print(),
-			ShowShortcuts: toggleShortcuts,
-			SendFeedback: toggleFeedback,
+			ShowShortcuts: () => toggleOverlay(Overlay.cases.Shortcuts.make({})),
+			SendFeedback: () => toggleOverlay(Overlay.cases.Feedback.make({ sending: false, failed: false })),
 			NewPrivateProfile: newPrivateProfile,
 			ClosePrivateProfile: () => void runFork(closePrivateProfile()),
-			ShowSettings: toggleSettings,
+			ShowSettings: () => toggleOverlay(Overlay.cases.Settings.make({ section: null })),
 			ClearBrowsingData: () => openOverlay(Overlay.cases.Settings.make({ section: "Privacy" })),
 			ManageExtensions: () => openOverlay(Overlay.cases.Settings.make({ section: "Extensions" })),
 			ChangeAppIcon: () => openOverlay(Overlay.cases.Settings.make({ section: "Appearance" })),
@@ -6263,8 +6347,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!actionAvailable(id, state())) return
 			// Any action but the two that open the palette ends it, as picking the action in it would. The
 			// site controls stay, showing what the action did to the site.
-			if (id !== "NewTab" && id !== "OpenLocation" && id !== "SplitView" && overlay?._tag === "Palette")
-				closeOverlay()
+			Match.value(id).pipe(
+				Match.whenOr("NewTab", "OpenLocation", "SplitView", constVoid),
+				Match.orElse(() => closeIfShowing("Palette")),
+			)
 			actions[id](active(), reopenable)
 		}
 
@@ -6323,6 +6409,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			/** A tab's page for an agent; the Private profile's tabs have none. */
 			contentsOf: (id: TabId) => (tabs.get(id)?.profile.private === true ? undefined : contentsOf(id)),
+			/** Includes sleeping tabs and tabs in profiles other than the one on screen. */
+			hasTabs: () => tabs.size > 0,
 			/** The active tab for an agent: none while the Private profile is on screen. */
 			activeTabId: () => (profile.private ? null : profile.activeTabId),
 			/** Opens a tab in the profile on screen and gives its id; `run(OpenTab)` cannot. */

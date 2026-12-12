@@ -16,6 +16,7 @@
  */
 import {
 	BrowserState,
+	hasOverlay,
 	clampSidebarWidth,
 	downloadProgress,
 	FolderId,
@@ -443,7 +444,7 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	const total = active.reduce((sum, each) => sum + each.totalBytes, 0)
 	const received = active.reduce((sum, each) => sum + each.receivedBytes, 0)
 	const known = total > 0 && active.every((each) => downloadProgress(each) !== null)
-	const open = browser?.overlay?._tag === "Downloads"
+	const open = hasOverlay(browser, "Downloads")
 	return h.button
 		.ref(BucketButton)
 		.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
@@ -526,10 +527,7 @@ const Sidebar = (h: H, model: AppModel) => {
 				h.footer.class("bottom-bar").children(
 					h.div
 						.class("bottom-start")
-						.children(
-							Bucket(h, browser),
-							FeedbackButton(h, browser?.overlay?._tag === "Feedback"),
-						),
+						.children(Bucket(h, browser), FeedbackButton(h, hasOverlay(browser, "Feedback"))),
 					h.nav
 						.class("spaces")
 						.attr("aria-label", "Profiles")
@@ -539,11 +537,11 @@ const Sidebar = (h: H, model: AppModel) => {
 									h,
 									each,
 									index === activeIndex,
-									browser?.overlay?._tag === "ThemeEditor",
+									hasOverlay(browser, "ThemeEditor"),
 								),
 							),
 						),
-					NewButton(h, browser?.overlay?._tag === "NewMenu"),
+					NewButton(h, hasOverlay(browser, "NewMenu")),
 				),
 			)
 	)
@@ -648,8 +646,7 @@ const AppNoDeps = AppDef.make({
 			const state = selecting === null ? sent : withActive(sent, selecting.id)
 			// A drop on the page's edge can take the dragged row away before its `dragend` comes, which then
 			// never does: the drag is over once the edges stop taking it.
-			const dropped =
-				$.model.browser?.overlay?._tag === "SplitDrop" && state.overlay?._tag !== "SplitDrop"
+			const dropped = hasOverlay($.model.browser, "SplitDrop") && !hasOverlay(state, "SplitDrop")
 			const evolved = dropped
 				? $.evolve({ browser: state, selecting, dragging: null, dropSlot: null })
 				: $.evolve({ browser: state, selecting })

@@ -1,5 +1,6 @@
 import { Channel } from "@bark/protocol/channels"
-import type { Command, Event, Transport } from "./transport.ts"
+import { Effect } from "effect"
+import { type Command, type Event, RequestFailed, type Transport } from "./transport.ts"
 
 /** Deterministic peer of the portable host. No DOM, network, or native processes. */
 export const memoryEngine = () => {
@@ -40,10 +41,10 @@ export const memoryEngine = () => {
 				})
 			}
 		},
-		request: async (request) => {
-			if (request.op === "script") throw new Error("No JavaScript runtime in the memory engine")
-			return null
-		},
+		request: (request) =>
+			request.op === "script"
+				? Effect.fail(new RequestFailed({ cause: "No JavaScript runtime in the memory engine" }))
+				: Effect.succeed(null),
 		quit: () => live.clear(),
 	}
 	return {

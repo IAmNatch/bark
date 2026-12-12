@@ -17,6 +17,8 @@ const ACCELERATORS = {
 	CopyUrl: "CmdOrCtrl+Shift+C",
 	CopyMarkdownUrl: "Alt+Shift+CmdOrCtrl+C",
 	OpenInTab: "CmdOrCtrl+O",
+	OpenInOtherEngine: undefined,
+	ToggleChromiumSite: undefined,
 	Reload: "CmdOrCtrl+R",
 	ReloadWithoutCache: "CmdOrCtrl+Shift+R",
 	ClearCache: undefined,
