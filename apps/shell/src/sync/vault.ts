@@ -175,6 +175,8 @@ const exchange = async (root: string, settings: Settings, wrapped: string, previ
 	return { device, identity, previous, remote, commit }
 }
 
+export type Session = Awaited<ReturnType<typeof exchange>>
+
 export const connect = async (
 	root: string,
 	host: SyncPlatform,

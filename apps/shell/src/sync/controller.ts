@@ -1,10 +1,10 @@
-import { type SyncRequest, type SyncStatus, type ProfileId } from "@bark/protocol"
+import { SyncRequest, type SyncStatus, type ProfileId } from "@bark/protocol"
 import { Data, Effect } from "effect"
 import type { ProfileMeta } from "../profiles.ts"
-import { type Item, itemKey } from "./items.ts"
+import { Item, itemKey, sameItems } from "./items.ts"
 import { reconcile } from "./journal.ts"
 import { materialize, type Model, snapshot } from "./model.ts"
-import { configured, connect, disconnect, resume, SyncHost, ensureNewProfile } from "./vault.ts"
+import { configured, connect, disconnect, resume, SyncHost, ensureNewProfile, type Session } from "./vault.ts"
 
 interface Restored {
 	readonly sidebarsMissing: ReadonlySet<ProfileId>
@@ -14,12 +14,17 @@ interface Restored {
 }
 
 /** A missing or partially recovered file on launch isn't evidence of a deliberate deletion. */
-const reliable = (item: Item, restored: Restored) => {
-	if ("profile" in item) return restored.profiles && !restored.sidebarsMissing.has(item.profile)
-	if (item._tag === "Profile" || item._tag === "Appearance") return restored.profiles
-	if (item._tag === "Theme") return restored.themes
-	return restored.layout
-}
+const reliable = (restored: Restored) =>
+	Item.matchOrElse(
+		{
+			Profile: () => restored.profiles,
+			Appearance: () => restored.profiles,
+			Theme: () => restored.themes,
+			AddressBar: () => restored.layout,
+			ConfirmQuit: () => restored.layout,
+		},
+		({ profile }) => restored.profiles && !restored.sidebarsMissing.has(profile),
+	)
 
 interface Options {
 	readonly restored: Restored
@@ -48,26 +53,15 @@ export const makeSync = Effect.fnUntraced(function* (options: Options) {
 		publish(status)
 	}
 	if (host === null) return () => Effect.void
-	const enabled = yield* io(() => configured(root)).pipe(Effect.orElseSucceed(() => true))
-	update({ connected: enabled })
+	const isConnected = io(() => configured(root)).pipe(Effect.orElseSucceed(() => true))
+	update({ connected: yield* isConnected })
+	const restoredReliably = reliable(options.restored)
 
-	const exchange = Effect.fnUntraced(function* (request: SyncRequest) {
-		if (request._tag === "Disconnect") {
-			yield* io(() => disconnect(root))
-			return update(off)
-		}
-		const create = request._tag === "Create"
-		const parent = request._tag === "Now" ? undefined : yield* io(() => host.choose(create))
-		if (!available() || (request._tag !== "Now" && !parent)) return
-		const session =
-			request._tag === "Now"
-				? yield* io(() => resume(root, host))
-				: yield* io(() => connect(root, host, parent ?? "", request.passphrase, create))
+	const exchange = Effect.fnUntraced(function* (session: Session) {
 		if (!available()) return
 		const { previous, commit } = session
 		const added = new Set<ProfileId>()
-		const recover =
-			first && previous ? previous.applied.filter((item) => !reliable(item, options.restored)) : []
+		const recover = first && previous ? previous.applied.filter((item) => !restoredReliably(item)) : []
 		const keys = new Set(recover.map(itemKey))
 		const capture = () => {
 			const current = model()
@@ -82,7 +76,7 @@ export const makeSync = Effect.fnUntraced(function* (options: Options) {
 			const restored = recover.length
 				? [...local.filter((item) => !keys.has(itemKey(item))), ...recover]
 				: local
-			const { entries, changes } = yield* reconcile(session, restored)
+			const { entries, changes } = yield* reconcile(session, restored).pipe(Effect.mapError(failed))
 			const next = yield* Effect.try({ try: () => materialize(changes), catch: failed })
 			return { entries, next, local }
 		})
@@ -102,7 +96,8 @@ export const makeSync = Effect.fnUntraced(function* (options: Options) {
 		const { entries, next } = result
 		if (!available()) return
 		// Event replay can yield. Never replace a sidebar edited during this exchange.
-		if (JSON.stringify(result.local) !== JSON.stringify(capture())) return yield* failed()
+		const current = yield* Effect.try({ try: capture, catch: failed })
+		if (!sameItems(result.local, current)) return yield* failed()
 		if (
 			recover.length ||
 			!previous ||
@@ -122,32 +117,52 @@ export const makeSync = Effect.fnUntraced(function* (options: Options) {
 		update({ connected: true, lastSync: Date.now(), problem: null })
 	})
 
+	const run = (task: Effect.Effect<void, SyncFailed>, problem = message) => {
+		update({ busy: true, problem: null })
+		return task.pipe(
+			Effect.catchTag("SyncFailed", () =>
+				Effect.map(isConnected, (connected) =>
+					update({ connected, problem: connected ? message : problem }),
+				),
+			),
+			Effect.ensuring(Effect.sync(() => update({ busy: false }))),
+		)
+	}
+
+	const setup = (passphrase: string, create: boolean, problem: string) => {
+		if (status.connected) return Effect.void
+		return run(
+			Effect.gen(function* () {
+				const parent = yield* io(() => host.choose(create))
+				if (!parent || !available()) return
+				const session = yield* io(() => connect(root, host, parent, passphrase, create))
+				yield* exchange(session)
+			}),
+			problem,
+		)
+	}
+
+	const now = io(() => resume(root, host)).pipe(Effect.flatMap(exchange))
+	const disconnectDevice = io(() => disconnect(root)).pipe(Effect.map(() => update(off)))
+
 	return (request: SyncRequest) =>
 		Effect.suspend(() => {
-			if (
-				!available() ||
-				status.busy ||
-				status.connected !== (request._tag === "Now" || request._tag === "Disconnect")
-			)
-				return Effect.void
-			update({ busy: true, problem: null })
-			return exchange(request).pipe(
-				Effect.catchCause(() =>
-					io(() => configured(root)).pipe(
-						Effect.orElseSucceed(() => true),
-						Effect.map((connected) =>
-							update({
-								connected,
-								problem: connected
-									? message
-									: request._tag === "Join"
-										? "Couldn’t join. Check your passphrase and choose the folder containing Bark Sync."
-										: "Couldn’t create Bark Sync. Choose a writable folder without an existing Bark Sync folder and unlock your key store.",
-							}),
-						),
+			if (!available() || status.busy) return Effect.void
+			return SyncRequest.match(request, {
+				Create: ({ passphrase }) =>
+					setup(
+						passphrase,
+						true,
+						"Couldn’t create Bark Sync. Choose a writable folder without an existing Bark Sync folder and unlock your key store.",
 					),
-				),
-				Effect.ensuring(Effect.sync(() => update({ busy: false }))),
-			)
+				Join: ({ passphrase }) =>
+					setup(
+						passphrase,
+						false,
+						"Couldn’t join. Check your passphrase and choose the folder containing Bark Sync.",
+					),
+				Now: () => (status.connected ? run(now) : Effect.void),
+				Disconnect: () => (status.connected ? run(disconnectDevice) : Effect.void),
+			})
 		})
 })

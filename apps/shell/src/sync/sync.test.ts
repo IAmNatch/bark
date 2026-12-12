@@ -120,6 +120,13 @@ describe("Effect event journal", () => {
 		])
 		const [a, b] = entries
 		if (!a || !b) throw new Error("Missing test entries")
+		const payload = Buffer.from(a.payload)
+		const offset = payload.indexOf("https://")
+		expect(offset).toBeGreaterThanOrEqual(0)
+		payload.write("file:///", offset)
+		await expect(
+			project(testReplica(null, [new EventJournal.Entry({ ...a, payload })])),
+		).rejects.toThrow()
 		for (const bad of [
 			new EventJournal.Entry({ ...a, event: "InstallMod" }),
 			new EventJournal.Entry({ ...a, primaryKey: b.primaryKey }),
@@ -268,6 +275,23 @@ const synced = (browser: Browser["Service"]) =>
 		while (!browser.state().sync?.lastSync && !browser.state().sync?.problem) yield* Effect.sleep(5)
 		expect(browser.state().sync?.problem).toBeNull()
 	})
+
+it("reports a failed join, clears busy and accepts a subsequent setup", async () => {
+	const { a, host, vault } = fixture()
+	await runBrowser(a, host, (browser, send) =>
+		Effect.gen(function* () {
+			send({ _tag: "Join", passphrase: password })
+			while (!browser.state().sync?.problem || browser.state().sync?.busy) yield* Effect.sleep(5)
+			expect(browser.state().sync?.problem).toContain("Couldn’t join")
+			expect(browser.state().sync?.connected).toBe(false)
+			expect(existsSync(vault)).toBe(false)
+			send({ _tag: "Create", passphrase: password })
+			while (!browser.state().sync?.connected || browser.state().sync?.busy) yield* Effect.sleep(5)
+			expect(browser.state().sync?.problem).toBeNull()
+			expect(existsSync(vault)).toBe(true)
+		}),
+	)
+})
 
 it("sets up, joins, restores stable pins and keeps local-only data off the wire", async () => {
 	const { a, b, host, vault } = fixture()

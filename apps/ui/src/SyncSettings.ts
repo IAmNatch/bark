@@ -1,11 +1,11 @@
 import { type SyncRequest, SyncStatus } from "@bark/protocol"
 import { Command, Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Effect, Redacted, Schema } from "effect"
+import { Effect, Match, Redacted, Schema } from "effect"
 
 const Secret = Schema.Redacted(Schema.String)
-const Setup = Schema.Literals(["Create", "Join"])
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
+const Setup = Operation.pick(["Create", "Join"])
 const Message = UiSchema.TaggedEnum({
 	Begin: { mode: Setup },
 	Edited: { confirm: Schema.Boolean, value: Secret },
@@ -22,10 +22,14 @@ class SendSync extends Command.Service<SendSync>()("settings/SendSync", {
 	static readonly layer = this.toLayer(
 		Effect.succeed(({ operation, passphrase }) =>
 			Effect.sync(() => {
-				const request: SyncRequest =
-					operation === "Create" || operation === "Join"
-						? { _tag: operation, passphrase: Redacted.value(passphrase) }
-						: { _tag: operation }
+				const request: SyncRequest = Match.value(operation).pipe(
+					Match.whenOr("Create", "Join", (_tag) => ({
+						_tag,
+						passphrase: Redacted.value(passphrase),
+					})),
+					Match.whenOr("Now", "Disconnect", (_tag) => ({ _tag })),
+					Match.exhaustive,
+				)
 				window.bark?.sync?.(request)
 				return Component.noop
 			}),

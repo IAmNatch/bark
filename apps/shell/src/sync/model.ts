@@ -7,12 +7,13 @@ import {
 	type Theme,
 	type ThemeId,
 } from "@bark/protocol"
+import { Match, Predicate } from "effect"
 import { randomUUID } from "node:crypto"
 import { type OpenTab, type Profile, urlOf } from "../browser-model.ts"
 import type { LayoutPrefs } from "../layout-prefs.ts"
 import { folderNode, type PinnedNode, type PinnedTree, tabNode } from "../pinned.ts"
 import type { ProfileMeta } from "../profiles.ts"
-import { type Mutation, type Item, portableUrl, validate } from "./items.ts"
+import { type Mutation, Item, portableUrl, validate } from "./items.ts"
 
 export interface Model {
 	readonly profiles: ReadonlyArray<Profile>
@@ -33,28 +34,36 @@ export const snapshot = ({ profiles, tabs, themes, prefs }: Model) => {
 		items.push({ _tag: "Profile", id: profile, name, icon }, { _tag: "Appearance", id: profile, themeId })
 		const walk = (tree: PinnedTree, parent: FolderId | null) => {
 			let at = 0
-			for (const node of tree) {
-				if (node._tag === "Folder") {
-					items.push(
-						{ _tag: "Folder", profile, id: node.id, name: node.name, collapsed: node.collapsed },
-						{ _tag: "Position", profile, id: node.id, parent, at: at++ },
-					)
-					walk(node.children, node.id)
-				} else {
-					const tab = tabs.get(node.id)
-					if (!tab || tab.profile !== owner) throw new Error("Unsettled sidebar")
-					const url = urlOf(tab)
-					if (!portableUrl(url)) {
-						delete tab.syncId
-						continue
-					}
-					const id = (tab.syncId ??= randomUUID())
-					items.push(
-						{ _tag: "Pin", profile, id, url, name: tab.name },
-						{ _tag: "Position", profile, id, parent, at: at++ },
-					)
-				}
-			}
+			for (const node of tree)
+				Match.valueTags(node, {
+					Folder: (node) => {
+						items.push(
+							{
+								_tag: "Folder",
+								profile,
+								id: node.id,
+								name: node.name,
+								collapsed: node.collapsed,
+							},
+							{ _tag: "Position", profile, id: node.id, parent, at: at++ },
+						)
+						walk(node.children, node.id)
+					},
+					Tab: (node) => {
+						const tab = tabs.get(node.id)
+						if (!tab || tab.profile !== owner) throw new Error("Unsettled sidebar")
+						const url = urlOf(tab)
+						if (!portableUrl(url)) {
+							delete tab.syncId
+							return
+						}
+						const id = (tab.syncId ??= randomUUID())
+						items.push(
+							{ _tag: "Pin", profile, id, url, name: tab.name },
+							{ _tag: "Position", profile, id, parent, at: at++ },
+						)
+					},
+				})
 		}
 		walk(owner.pinnedTree, null)
 	}
@@ -76,7 +85,7 @@ const childrenOf = ({ nodes, positions }: Sidebar) => {
 		let parent = parentOf(node.id)
 		const seen = new Set([node.id])
 		for (let next = parent; next !== null; next = parentOf(next)) {
-			if (seen.has(next) || nodes.get(next)?._tag !== "Folder" || seen.size > 100) {
+			if (seen.has(next) || !Predicate.isTagged(nodes.get(next), "Folder") || seen.size > 100) {
 				parent = null
 				break
 			}
@@ -97,42 +106,49 @@ interface SyncedPrefs {
 }
 
 export const materialize = (changes: ReadonlyArray<Mutation>) => {
-	const metas: Array<ProfileMeta> = []
+	const profiles: Array<typeof Item.cases.Profile.Type> = []
 	const themes: Array<Theme> = []
 	const appearance = new Map<ProfileId, ThemeId>()
 	const sidebars = new Map<ProfileId, Sidebar>()
 	const prefs: SyncedPrefs = {}
 	const folderIds = new Set<string>()
-	for (const { value } of changes) {
-		if (value === null) continue
-		if (value._tag === "Theme") themes.push(value.theme)
-		if (value._tag === "AddressBar") prefs.addressBar = value.place
-		if (value._tag === "ConfirmQuit") prefs.confirmQuit = value.confirm
-		if (value._tag === "Appearance") appearance.set(value.id, value.themeId)
-		if ("profile" in value) {
-			const sidebar = sidebars.get(value.profile) ?? {
-				nodes: new Map<string, Node>(),
-				positions: new Map<string, Position>(),
-			}
-			sidebars.set(value.profile, sidebar)
-			if (value._tag === "Position") sidebar.positions.set(value.id, value)
-			else {
-				if (sidebar.nodes.has(value.id)) throw new Error("Duplicate node")
-				if (value._tag === "Folder") {
-					if (folderIds.has(value.id)) throw new Error("Duplicate folder")
-					folderIds.add(value.id)
-				}
-				sidebar.nodes.set(value.id, value)
-			}
+	const sidebarOf = (profile: ProfileId) => {
+		let sidebar = sidebars.get(profile)
+		if (!sidebar) {
+			sidebar = { nodes: new Map(), positions: new Map() }
+			sidebars.set(profile, sidebar)
 		}
+		return sidebar
 	}
+	const addNode = (node: Node) => {
+		const { nodes } = sidebarOf(node.profile)
+		if (nodes.has(node.id)) throw new Error("Duplicate node")
+		nodes.set(node.id, node)
+	}
+	const apply = Item.match({
+		Profile: (profile) => profiles.push(profile),
+		Appearance: ({ id, themeId }) => appearance.set(id, themeId),
+		Theme: ({ theme }) => themes.push(theme),
+		AddressBar: ({ place }) => {
+			prefs.addressBar = place
+		},
+		ConfirmQuit: ({ confirm }) => {
+			prefs.confirmQuit = confirm
+		},
+		Position: (position) => sidebarOf(position.profile).positions.set(position.id, position),
+		Pin: addNode,
+		Folder: (folder) => {
+			if (folderIds.has(folder.id)) throw new Error("Duplicate folder")
+			folderIds.add(folder.id)
+			addNode(folder)
+		},
+	})
+	for (const { value } of changes) if (value) apply(value)
 	const available = new Set([...PRESET_THEMES, ...themes].map((theme) => theme.id))
-	for (const { value } of changes) {
-		if (value?._tag !== "Profile") continue
-		const { id, name, icon } = value
+	const metas = profiles.map(({ id, name, icon }): ProfileMeta => {
 		const themeId = appearance.get(id) ?? DEFAULT_THEME_ID
-		metas.push({ id, name, icon, themeId: available.has(themeId) ? themeId : DEFAULT_THEME_ID })
-	}
+		return { id, name, icon, themeId: available.has(themeId) ? themeId : DEFAULT_THEME_ID }
+	})
 	return { metas, themes, sidebars, prefs }
 }
 
@@ -150,30 +166,38 @@ export const applySidebar = (
 	const existing = new Map<string, OpenTab>()
 	const local = new Map<string | null, Array<{ at: number; node: PinnedNode }>>()
 	const collect = (tree: PinnedTree, parent: string | null) => {
-		tree.forEach((node, at) => {
-			if (node._tag === "Folder") return collect(node.children, node.id)
-			const tab = tabs.get(node.id)
-			if (!tab) return
-			if (tab.syncId && portableUrl(urlOf(tab))) existing.set(tab.syncId, tab)
-			else {
-				const target = parent && sidebar?.nodes.get(parent)?._tag === "Folder" ? parent : null
-				const list = local.get(target) ?? []
-				list.push({ at, node })
-				local.set(target, list)
-			}
-		})
+		for (const [at, node] of tree.entries())
+			Match.valueTags(node, {
+				Folder: ({ children, id }) => collect(children, id),
+				Tab: (node) => {
+					const tab = tabs.get(node.id)
+					if (!tab) return
+					if (tab.syncId && portableUrl(urlOf(tab))) existing.set(tab.syncId, tab)
+					else {
+						const target =
+							parent && Predicate.isTagged(sidebar?.nodes.get(parent), "Folder") ? parent : null
+						const list = local.get(target) ?? []
+						list.push({ at, node })
+						local.set(target, list)
+					}
+				},
+			})
 	}
 	collect(owner.pinnedTree, null)
 	const build = (parent: string | null): Array<PinnedNode> => {
-		const tree = (groups.get(parent) ?? []).map((node): PinnedNode => {
-			if (node._tag === "Folder") return folderNode(node.id, node.name, build(node.id), node.collapsed)
-			const old = existing.get(node.id)
-			const tab = old && urlOf(old) === node.url ? old : add(node.url)
-			if (tab === old) existing.delete(node.id)
-			tab.syncId = node.id
-			tab.name = node.name
-			return tabNode(tab.id)
-		})
+		const tree = (groups.get(parent) ?? []).map((node): PinnedNode =>
+			Match.valueTags(node, {
+				Folder: ({ id, name, collapsed }) => folderNode(id, name, build(id), collapsed),
+				Pin: (node) => {
+					const old = existing.get(node.id)
+					const tab = old && urlOf(old) === node.url ? old : add(node.url)
+					if (tab === old) existing.delete(node.id)
+					tab.syncId = node.id
+					tab.name = node.name
+					return tabNode(tab.id)
+				},
+			}),
+		)
 		for (const { at, node } of local.get(parent) ?? []) tree.splice(at, 0, node)
 		return tree
 	}

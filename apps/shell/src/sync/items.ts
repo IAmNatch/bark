@@ -39,12 +39,23 @@ export const portableUrl = (value: string) => {
 	)
 }
 
+const shareableTheme = Theme.check(
+	Schema.makeFilter(
+		(theme) =>
+			theme.origin !== "Preset" &&
+			theme.id !== PRIVATE_THEME_ID &&
+			!PRESET_THEMES.some((preset) => preset.id === theme.id),
+	),
+)
+const sharedThemeId = ThemeId.check(Schema.makeFilter((id) => id !== PRIVATE_THEME_ID))
+const sharedUrl = Schema.String.check(Schema.makeFilter(portableUrl))
+
 export const Item = Schema.TaggedUnion({
 	Profile: { id: PublicId, name: Label, icon: ProfileIcon },
-	Appearance: { id: PublicId, themeId: ThemeId },
-	Theme: { theme: Theme },
+	Appearance: { id: PublicId, themeId: sharedThemeId },
+	Theme: { theme: shareableTheme },
 	Folder: { profile: PublicId, id: Folder, name: Label, collapsed: Schema.Boolean },
-	Pin: { profile: PublicId, id: DeviceId, url: Schema.String, name: Schema.NullOr(Label) },
+	Pin: { profile: PublicId, id: DeviceId, url: sharedUrl, name: Schema.NullOr(Label) },
 	Position: {
 		profile: PublicId,
 		id: NodeId,
@@ -55,36 +66,35 @@ export const Item = Schema.TaggedUnion({
 	ConfirmQuit: { confirm: Schema.Boolean },
 })
 export type Item = typeof Item.Type
-export const itemKey = (item: Item) =>
-	Item.match(item, {
-		Profile: ({ id }) => "profile/" + id,
-		Appearance: ({ id }) => "appearance/" + id,
-		Theme: ({ theme }) => "theme/" + theme.id,
-		Folder: ({ profile, id }) => "folder/" + profile + "/" + id,
-		Pin: ({ profile, id }) => "pin/" + profile + "/" + id,
-		Position: ({ profile, id }) => "position/" + profile + "/" + id,
-		AddressBar: () => "addressBar",
-		ConfirmQuit: () => "confirmQuit",
-	})
+export const itemKey = Item.match({
+	Profile: ({ id }) => "profile/" + id,
+	Appearance: ({ id }) => "appearance/" + id,
+	Theme: ({ theme }) => "theme/" + theme.id,
+	Folder: ({ profile, id }) => "folder/" + profile + "/" + id,
+	Pin: ({ profile, id }) => "pin/" + profile + "/" + id,
+	Position: ({ profile, id }) => "position/" + profile + "/" + id,
+	AddressBar: () => "addressBar",
+	ConfirmQuit: () => "confirmQuit",
+})
 
 const invalid = () => {
 	throw new Error("Invalid sync data")
 }
-const checkItem = (item: Item) => {
-	if (item._tag === "Pin" && !portableUrl(item.url)) invalid()
-	if (item._tag === "Appearance" && item.themeId === PRIVATE_THEME_ID) invalid()
-	if (
-		item._tag === "Theme" &&
-		(item.theme.origin === "Preset" ||
-			item.theme.id === PRIVATE_THEME_ID ||
-			PRESET_THEMES.some((theme) => theme.id === item.theme.id))
-	)
-		invalid()
-}
+const sameItem = Schema.toEquivalence(Item)
+export const sameItems = Schema.toEquivalence(Schema.Array(Item))
+const ownerOf = Item.matchOrElse(
+	{
+		Profile: ({ id }) => id,
+		Appearance: ({ id }) => id,
+		Theme: () => null,
+		AddressBar: () => null,
+		ConfirmQuit: () => null,
+	},
+	({ profile }) => profile,
+)
 const checkedItems = Schema.decodeUnknownSync(Schema.Array(Item))
 export const validate = (items: ReadonlyArray<Item>) => {
 	const checked = checkedItems(items)
-	for (const item of checked) checkItem(item)
 	if (new Set(checked.map(itemKey)).size !== checked.length) invalid()
 	return checked
 }
@@ -116,10 +126,7 @@ const validDeletion = (key: string) => {
 export const validateMutation = ({ key, value }: Mutation) => {
 	if (value === null) {
 		if (!validDeletion(key)) invalid()
-	} else {
-		checkItem(value)
-		if (key !== itemKey(value)) invalid()
-	}
+	} else if (key !== itemKey(value)) invalid()
 }
 
 /** Turn changes since the last successful projection into the smallest set of local events.
@@ -136,14 +143,10 @@ export const editsSince = (
 	const edits: Array<Mutation> = []
 	for (const key of new Set([...prior.keys(), ...now.keys()])) {
 		const value = now.get(key) ?? null
-		const item = value ?? prior.get(key)
-		if (!item || JSON.stringify(prior.get(key)) === JSON.stringify(value)) continue
-		const owner =
-			"profile" in item
-				? item.profile
-				: item._tag === "Profile" || item._tag === "Appearance"
-					? item.id
-					: null
+		const previous = prior.get(key)
+		const item = value ?? previous
+		if (!item || (previous && value && sameItem(previous, value))) continue
+		const owner = ownerOf(item)
 		if (owner && retired.has(owner)) continue
 		if (!before && existing.has(key)) continue
 		const mutation = { key, value }
