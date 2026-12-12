@@ -254,3 +254,4 @@ export {
 	MOD_FIELD,
 	parseMod,
 } from "./mod.ts"
+export { SyncRequest, SyncStatus, SyncPassphrase } from "./sync.ts"

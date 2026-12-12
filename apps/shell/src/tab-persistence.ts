@@ -78,7 +78,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 	 * Writes each profile's tabs when they changed since the last write. `flush`
 	 * is how: in the background, or at once for the last write before the window or the browser goes.
 	 */
-	const save = (flush: (file: string, text: string) => void = write) => {
+	const save = (flush: (file: string, text: string) => void = write, forceSidebar = false) => {
 		tabsSave.cancel()
 		// Once the window closes its pages are going: what they were was saved as it started to close.
 		if (restoring || tearingDown()) return
@@ -93,6 +93,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 					title: titleOf(open),
 					favicon: open.favicon,
 				}
+				if (open.syncId !== undefined) tab = { ...tab, syncId: open.syncId }
 				// The Archive counts how long a Today tab went unseen, across launches too.
 				if (zone === "Today") tab = { ...tab, lastShown: open.lastShown }
 				if (each.activeTabId === id) tab = { ...tab, active: true }
@@ -130,7 +131,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 				...keepZone("Today"),
 			]
 			const snapshot = savedTabs.write(kept)
-			if (snapshot !== each.savedSnapshot) {
+			if (forceSidebar || snapshot !== each.savedSnapshot) {
 				each.savedSnapshot = snapshot
 				flush(join(each.dir, savedTabs.name), snapshot)
 			}
@@ -155,7 +156,13 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 
 	/** Opens the profile's saved tabs, asleep, and its closed tabs, as they were written. */
 	const restore = Effect.fnUntraced(function* (each: Profile) {
-		const saved = savedTabs.read(yield* storage.load(join(each.dir, savedTabs.name), savedTabs.readable))
+		let whole = false
+		const text = yield* storage.load(join(each.dir, savedTabs.name), (contents) => {
+			const status = savedTabs.readable(contents)
+			whole = status === "Whole"
+			return status
+		})
+		const saved = savedTabs.read(text)
 		// The snapshots its tabs left last time, which they show as they wake; those of tabs gone since go.
 		const snapshotDir = join(each.dir, SNAPSHOT_DIR)
 		const snapshotNames = yield* storage.list(snapshotDir)
@@ -175,6 +182,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 		const entries = saved.map((entry) => {
 			if (!isSavedTab(entry)) return entry
 			const open = addTab(each, entry.zone, entry, Infinity)
+			if (entry.syncId !== undefined) open.syncId = entry.syncId
 			if (entry.lastShown !== undefined) open.lastShown = entry.lastShown
 			// It wakes where it was, with its Back and Forward.
 			if (entry.history !== undefined)
@@ -221,6 +229,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 		}))
 		each.closedSnapshot = savedClosedTabs.write(closed)
 		each.activeTabId ??= marked ?? first ?? null
+		return whole
 	})
 
 	return {

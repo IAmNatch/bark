@@ -1,5 +1,6 @@
 /** `BrowserState`, the whole of what the shell sends the UI on every change, and the window it draws. */
 import { Schema } from "effect"
+import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
 import { ProfileId } from "./profile.ts"
@@ -78,6 +79,7 @@ export const DefaultBrowserRoute = Schema.Literals(["Direct", "Settings"])
 export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
 
 export const BrowserState = Schema.Struct({
+	sync: Schema.optional(SyncStatus),
 	/** Every profile, in the order they sit side by side in the sidebar. */
 	profiles: Schema.Array(Profile),
 	/** The profile on screen; `tabs`, `activeTabId`, `extensions` and `site` are all its. */
