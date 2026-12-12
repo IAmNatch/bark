@@ -48,6 +48,7 @@ import {
 	type Theme,
 	ThemeId,
 	ThemeMode,
+	updateBusy,
 	type UpdateState,
 	UpdateStatus,
 	pickableThemes,
@@ -205,6 +206,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedCancelRemove: {},
 	ClickedStopAgents: {},
 	ClickedUsageSharing: { enabled: Schema.Boolean },
+	ClickedBetaUpdates: { enabled: Schema.Boolean },
 	ClickedPrivacyPolicy: {},
 	ClickedConfirmQuit: { confirm: Schema.Boolean },
 	ClickedWindowButtonsShown: { shown: Schema.Boolean },
@@ -297,8 +299,9 @@ const Row = (h: H, label: string, detail: string | null, control: Child) =>
 			h.div.class("settings-row-control").children(control),
 		)
 
-const Switch = (h: H, label: string, on: boolean, message: typeof SettingsMessage.Type) =>
+const Switch = (h: H, label: string, on: boolean, message: typeof SettingsMessage.Type, disabled = false) =>
 	h.button
+		.disabled(disabled)
 		.class("settings-switch", on && "on")
 		.attrs({ role: "switch", "aria-checked": String(on), "aria-label": label })
 		.on("click", message)
@@ -1643,6 +1646,22 @@ const About = (h: H, browser: BrowserState) => [
 				? ActionButton(h, browser, "RestartToUpdate", "Restart to update", true)
 				: ActionButton(h, browser, "CheckForUpdates", "Check now"),
 		),
+		Row(
+			h,
+			"Beta updates",
+			browser.update.status._tag === "Ready"
+				? "Changing this setting won’t cancel the update that’s ready to install."
+				: browser.betaUpdates
+					? "Turn off to switch back when a newer stable version is available."
+					: "Try new features early. Beta versions may be less reliable.",
+			Switch(
+				h,
+				"Beta updates",
+				browser.betaUpdates,
+				SettingsMessage.ClickedBetaUpdates({ enabled: !browser.betaUpdates }),
+				updateBusy(browser.update.status),
+			),
+		),
 	]),
 	Group(h, "Help", [
 		Row(
@@ -1916,6 +1935,8 @@ export const SettingsNoDeps = SettingsDef.make({
 		ClickedExtensionPin: ($, { id }) =>
 			$.run(send(ShellCommand.cases.ToggleExtensionPinned.make({ id }))),
 		ClickedStopAgents: ($) => $.run(send(ShellCommand.cases.StopAgents.make({}))),
+		ClickedBetaUpdates: ($, { enabled }) =>
+			$.run(send(ShellCommand.cases.SetBetaUpdates.make({ enabled }))),
 		ClickedUsageSharing: ($, { enabled }) =>
 			$.run(send(ShellCommand.cases.SetUsageSharing.make({ enabled }))),
 		ClickedPrivacyPolicy: ($) => $.run(send(ShellCommand.cases.ShowPrivacyPolicy.make({}))),

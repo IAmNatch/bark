@@ -11005,6 +11005,10 @@ button.arc-card:disabled:active {
 	transition: background-color 160ms ease-out;
 }
 
+.settings-switch:disabled {
+	opacity: 0.5;
+}
+
 .settings-switch.on {
 	background: color-mix(in srgb, var(--accent) 80%, var(--text));
 }

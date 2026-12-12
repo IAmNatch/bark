@@ -13,6 +13,8 @@ import { BrowserRuntime } from "./runtime.ts"
 import { IncomingLinks } from "./links.ts"
 import { listenForLinks } from "./electron-links.ts"
 import { installMenu } from "./menu.ts"
+import shell from "../package.json" with { type: "json" }
+import { versionLabel } from "./updates.ts"
 import { ElectronUpdater } from "./electron-updater.ts"
 import { chromeUserAgent } from "./user-agent.ts"
 
@@ -72,7 +74,7 @@ void app
 		// Bark's own version (from `package.json`) rather than Electron's, which the panel shows otherwise.
 		const about: Electron.AboutPanelOptionsOptions = {
 			applicationName: "Bark",
-			applicationVersion: app.getVersion(),
+			applicationVersion: versionLabel(app.getVersion(), shell.beta),
 			version: `Chromium ${process.versions.chrome}`,
 			copyright: `© ${new Date().getFullYear()} Bark`,
 		}

@@ -1,13 +1,13 @@
 name: Release
 
-# Releases Bark: bumps the version on main and tags it, packs the signed, notarized Mac app for Apple
+# Releases Bark: tags the version (also bumps main for stable), packs the signed, notarized Mac app for Apple
 # Silicon and Intel (scripts/pack-mac.sh) and the Windows and Linux builds (desktop-builds.yaml), and
 # publishes them all as one release on the public releases repo, with each platform's update feed
 # (RELEASES.json and RELEASES-x64.json for the Mac, latest*.yml for Windows and Linux), a copy of each
 # installer under a name without the version (Bark-mac-arm64.dmg…, which releases/latest/download/ always
 # serves) and SHA256SUMS of every file. It publishes nothing unless every platform's build and feed is
-# there, since every installed Bark reads its feed from the latest release. `scripts/release.sh <version>`
-# starts it. Deploy barkbrowser.com after it, from a Mac signed in to Wrangler (`bun run deploy` in
+# there. Beta builds are prereleases on both repositories. `scripts/release.sh <version> [--beta]`
+# starts it. Deploy barkbrowser.com after a stable release, from a Mac signed in to Wrangler (`bun run deploy` in
 # apps/web): its downloads link to the release.
 #
 # Secrets it needs:
@@ -34,6 +34,10 @@ on:
             version:
                 description: The version to release, like 0.1.14
                 required: true
+            beta:
+                description: Publish a beta prerelease for users who opt in
+                type: boolean
+                default: false
             notes:
                 description: What changed, as Markdown for Bark's users (not a list of commits)
                 required: false
@@ -46,6 +50,8 @@ permissions:
 env:
     VERSION: ${{ inputs.version }}
     TAG: v${{ inputs.version }}
+    BETA: ${{ inputs.beta }}
+    TITLE: Bark ${{ inputs.version }}${{ inputs.beta && ' Beta' || '' }}
     RELEASES_REPO: Makisuo/bark-releases
 
 jobs:
@@ -70,27 +76,31 @@ jobs:
                   GH_TOKEN: ${{ secrets.BARK_RELEASES_TOKEN }}
               run: |
                   [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.2.3"; exit 1; }
-                  ! gh release view $TAG -R $RELEASES_REPO >/dev/null 2>&1 || { echo "$RELEASES_REPO already has $TAG"; exit 1; }
+                  ! gh release view "$TAG" -R "$RELEASES_REPO" >/dev/null 2>&1 || { echo "$RELEASES_REPO already has $TAG"; exit 1; }
+                  # Both channels advance one sequence, including retries of failed builds.
+                  bun apps/shell/scripts/update-feed.ts check "$VERSION" "$RELEASES_REPO"
                   git fetch -q --tags
                   # A run that failed after tagging is run again for the same version: it builds the tag it left.
                   if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-                    tagged=$(git show "$TAG:apps/shell/package.json" | bun -e "console.log((await Bun.stdin.json()).version)")
-                    [[ $tagged == $VERSION ]] || { echo "$TAG exists but is version $tagged"; exit 1; }
-                    echo "tagged=true" >> $GITHUB_OUTPUT
-                    exit 0
+                    tagged=$(git show "$TAG:apps/shell/package.json" | bun -e 'const pkg = await Bun.stdin.json(); console.log(pkg.version, pkg.beta ?? false)')
+                    [[ $tagged == "$VERSION $BETA" ]] || { echo "$TAG has a different version or channel"; exit 1; }
+                    echo "tagged=true" >> "$GITHUB_OUTPUT"
                   fi
-                  # Every Bark reads the latest release's feed, so a release must be newer than what it offers now.
-                  bun apps/shell/scripts/update-feed.ts check $VERSION \
-                    https://github.com/$RELEASES_REPO/releases/latest/download/RELEASES.json
             - name: Bump the version and tag it
               if: steps.check.outputs.tagged != 'true'
               run: |
                   sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" apps/shell/package.json
+                  sed -i "s/\"beta\": false/\"beta\": $BETA/" apps/shell/package.json
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git commit -q -am "Release $VERSION"
-                  git tag -a $TAG -m "Bark $VERSION"
-                  git push -q origin HEAD:main $TAG
+                  git tag -a "$TAG" -m "$TITLE"
+                  # The website reads its stable version from main's package.json.
+                  if [[ $BETA == true ]]; then
+                    git push -q origin "$TAG"
+                  else
+                    git push -q origin HEAD:main "$TAG"
+                  fi
 
     mac:
         name: macOS ${{ matrix.arch }}
@@ -195,8 +205,7 @@ jobs:
                   pattern: bark-*
                   path: release
                   merge-multiple: true
-            # Every Bark reads its feed from the latest release, so a release without one of them would leave
-            # that platform's Barks unable to update until the next.
+            # Both channels need all platforms and both Mac architectures.
             - name: Check every platform is there
               working-directory: release
               run: |
@@ -232,7 +241,10 @@ jobs:
                   BODY="Bark $VERSION for Mac (Apple Silicon and Intel, macOS 13+, signed and notarized), Windows (x64) and Linux (x64 and ARM64). On the Mac, open the DMG and drag Bark to Applications; it updates itself after that. On Windows, run the installer; on Linux, run the AppImage or install the .deb. Each updates itself after that (the portable zip and the tarball don't). SHA256SUMS lists every file's SHA-256."
                   [[ $WINDOWS_SIGNED == true ]] || BODY+=" The Windows build is not signed yet, so SmartScreen may warn before it runs."
                   [[ -z $NOTES ]] || BODY+=$'\n\n'"$NOTES"
-                  gh release create $TAG release/* -R $RELEASES_REPO --target main --title "Bark $VERSION" --notes "$BODY"
+                  if [[ $BETA == true ]]; then
+                    BODY="**Beta release.** Enable Beta updates in Settings → About to keep receiving prereleases."$'\n\n'"$BODY"
+                  fi
+                  gh release create "$TAG" release/* -R "$RELEASES_REPO" --target main --prerelease="$BETA" --title "$TITLE" --notes "$BODY"
             # The source repo gets the same release, without the files, pointing at the downloads.
             - name: Publish the release on this repo
               env:
@@ -241,4 +253,4 @@ jobs:
               run: |
                   BODY="Downloads for Mac, Windows and Linux are on [bark-releases](https://github.com/$RELEASES_REPO/releases/tag/$TAG)."
                   [[ -z $NOTES ]] || BODY="$NOTES"$'\n\n'"$BODY"
-                  gh release create $TAG -R $GITHUB_REPOSITORY --verify-tag --title "Bark $VERSION" --notes "$BODY"
+                  gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease="$BETA" --title "$TITLE" --notes "$BODY"

@@ -4,6 +4,7 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
+import { updateBusy } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
 
@@ -257,15 +258,7 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 			// A check the user started already says how it goes at the sidebar's foot; a quiet one running is
 			// joined, and from then on says how it goes too. With an update ready, checking shows the sidebar,
 			// where Restart to Update is.
-			Match.when(
-				"CheckForUpdates",
-				() =>
-					!(
-						state.update.manual &&
-						(state.update.status._tag === "Checking" ||
-							state.update.status._tag === "Downloading")
-					),
-			),
+			Match.when("CheckForUpdates", () => !(state.update.manual && updateBusy(state.update.status))),
 			Match.when("RestartToUpdate", () => state.update.status._tag === "Ready"),
 			// The Dock is macOS's: where the system draws the window's buttons, not Bark.
 			Match.when(

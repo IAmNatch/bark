@@ -13,6 +13,7 @@
  */
 import {
 	actionAvailable,
+	updateBusy,
 	modCommand,
 	type ArchiveAfter,
 	type ArchivedTabId,
@@ -493,6 +494,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			...restoredLayout,
 			addressBar: normalizeAddressBar(restoredLayout.addressBar, allowUnified),
 		}
+		updater.setBetaUpdates(prefs.betaUpdates)
 		/** Whether a picture has been put in the Dock this launch, which stays until another replaces it. */
 		let dockIconChanged = false
 		const dockIcons = dockIconsIn(desktop.isPackaged, desktop.resourcesPath)
@@ -930,6 +932,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			defaultBrowser,
 			defaultBrowserRoute: desktop.defaultBrowserRoute,
 			update: updater.state(),
+			betaUpdates: prefs.betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
 			windowOpacity: prefs.windowOpacity,
@@ -5165,6 +5168,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						window.setTranslucent(prefs.windowOpacity < 1)
 				},
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
+				SetBetaUpdates: ({ enabled }) => {
+					if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled })) return
+					updater.setBetaUpdates(enabled)
+					if (desktop.isPackaged) updater.check()
+				},
 				// Applied at once: the UI draws the buttons, so the window itself is left as it is.
 				SetWindowButtonsShown: ({ shown }) => void changeLayout({ windowButtonsShown: shown }),
 				SetSearchEngine: ({ engine }) => {

@@ -169,24 +169,29 @@ if (process.platform === "darwin") {
 		? icons.every(({ source, name, rendition }) => {
 				const out = `dist/dock-icons/${name}.png`
 				if (existsSync(out) && statSync(out).mtimeMs > changedAt(source)) return true
-				// 256 pixels: the Dock at its largest (128 points), on a 2x screen.
-				return ok([
-					ictool,
-					source,
-					"--export-image",
-					"--output-file",
-					out,
-					"--platform",
-					"macOS",
-					"--rendition",
-					rendition,
-					"--width",
-					"256",
-					"--height",
-					"256",
-					"--scale",
-					"1",
-				])
+				// 256 pixels: the Dock at its largest (128 points), on a 2x screen. ictool draws the icon's
+				// shape edge to edge, but a Mac app icon's shape fills only 824 of its 1024 points, centred, and the
+				// Dock scales the whole picture to its tile: so draw the shape at 206 pixels and pad it, clear, to
+				// 256, or Bark's icon stands bigger than its neighbours.
+				return (
+					ok([
+						ictool,
+						source,
+						"--export-image",
+						"--output-file",
+						out,
+						"--platform",
+						"macOS",
+						"--rendition",
+						rendition,
+						"--width",
+						"206",
+						"--height",
+						"206",
+						"--scale",
+						"1",
+					]) && ok(["sips", "--padToHeightWidth", "256", "256", out, "--out", out])
+				)
 			})
 		: false
 	if (!rendered)

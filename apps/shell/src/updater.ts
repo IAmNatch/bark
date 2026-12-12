@@ -1,9 +1,38 @@
 import type { UpdateState } from "@bark/protocol"
-import { Context, Layer } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { isLoopback, newestReleaseTag, RELEASES_REPO } from "./updates.ts"
+
+const Releases = Schema.Array(
+	Schema.Struct({ tag_name: Schema.String, draft: Schema.Boolean, prerelease: Schema.Boolean }),
+)
+
+/**
+ * Stable checks and local test feeds bypass discovery. GitHub's latest link skips prereleases,
+ * so opted-in copies look up the newest published build on each check. Only a numeric version tag
+ * can change the path. The origin, repository and architecture always come from Bark.
+ */
+export const resolveUpdateFeed = (feed: string, beta: boolean) => {
+	const stable = { url: feed, beta: false }
+	if (!beta || isLoopback(feed)) return Effect.succeed(stable)
+	return HttpClient.get(`https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=5`).pipe(
+		Effect.flatMap(HttpClientResponse.filterStatusOk),
+		Effect.flatMap(HttpClientResponse.schemaBodyJson(Releases)),
+		Effect.timeout("15 seconds"),
+		Effect.map((releases) => {
+			const published = releases.filter((release) => !release.draft)
+			const tag = newestReleaseTag(published.map((release) => release.tag_name))
+			if (!published.find((release) => release.tag_name === tag)?.prerelease) return stable
+			return { url: feed.replace("/latest/download/", `/download/${tag}/`), beta: true }
+		}),
+	)
+}
+
 export class Updater extends Context.Service<
 	Updater,
 	{
 		readonly state: () => UpdateState
+		readonly setBetaUpdates: (enabled: boolean) => void
 		readonly check: () => void
 		readonly restart: () => void
 		readonly onChange: (listener: () => void) => () => void
@@ -11,6 +40,7 @@ export class Updater extends Context.Service<
 >()("bark/Updater") {
 	static readonly development = Layer.succeed(Updater, {
 		state: () => ({ version: "dev", status: { _tag: "Idle" }, manual: false }),
+		setBetaUpdates: () => {},
 		check: () => {},
 		restart: () => {},
 		onChange: () => () => {},

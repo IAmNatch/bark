@@ -28,6 +28,7 @@ describe("savedLayout", () => {
 			addressBar: defaultAddressBar(process.platform),
 			windowOpacity: 1,
 			confirmQuit: true,
+			betaUpdates: false,
 			searchEngine: { _tag: "Google" },
 			windowButtonsShown: true,
 			appIcon: "Default",
@@ -44,6 +45,7 @@ describe("savedLayout", () => {
 			addressBar: "Sidebar",
 			windowOpacity: 0.7,
 			confirmQuit: false,
+			betaUpdates: true,
 			searchEngine: { _tag: "Custom", template: "https://example.com/?q=%s" },
 			windowButtonsShown: false,
 			appIcon: "GoldOnyx",
@@ -51,6 +53,10 @@ describe("savedLayout", () => {
 		expect(savedLayout.read(savedLayout.write(layout))).toEqual(layout)
 		const unified = { ...layout, addressBar: "Unified" } as const
 		expect(savedLayout.read(savedLayout.write(unified))).toEqual(unified)
+	})
+
+	it("keeps existing installations on stable until they opt in", () => {
+		expect(savedLayout.read('{"sidebarWidth":300,"sidebarVisible":true}').betaUpdates).toBe(false)
 	})
 
 	it("puts the address bar on top of the page for a layout saved before there was a choice", () => {
