@@ -24,6 +24,7 @@ import {
 	BoostId,
 	BoostTint,
 	BrowserState,
+	hasOverlay,
 	type Extension,
 	privateOnScreen,
 	securityOf,
@@ -136,7 +137,7 @@ class WaitAfterFeedback extends Command.Service<WaitAfterFeedback>()("site/WaitA
 
 /** The site controls' anchor while they are open, which is all that says they are. */
 const anchorOf = (browser: BrowserState | null): Rect | null =>
-	browser?.overlay?._tag === "SiteControls" ? browser.overlay.anchor : null
+	hasOverlay(browser, "SiteControls") ? browser.overlay.anchor : null
 
 /** A button of the top row. Its label is its tooltip, which `styles.css` draws from `data-tip`. */
 const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>

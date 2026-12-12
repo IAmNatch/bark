@@ -15,6 +15,7 @@
 import {
 	type Backdrop,
 	BrowserState,
+	hasOverlay,
 	CONTENT_INSET,
 	pageTopOf,
 	type HapticPattern,
@@ -274,7 +275,7 @@ class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 	)
 }
 
-const isOpen = (browser: BrowserState | null) => browser?.overlay?._tag === "ThemeEditor"
+const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "ThemeEditor")
 
 const clampFraction = (value: number) => Math.min(1, Math.max(0, value))
 

@@ -1,5 +1,5 @@
 /** `BrowserState`, the whole of what the shell sends the UI on every change, and the window it draws. */
-import { Schema } from "effect"
+import { Predicate, Schema } from "effect"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
 import { ProfileId } from "./profile.ts"
@@ -208,9 +208,16 @@ export const BrowserState = Schema.Struct({
 })
 export type BrowserState = typeof BrowserState.Type
 
+/** Narrow both the browser and its overlay, including before the first state arrives. */
+export const hasOverlay = <Tag extends Overlay["_tag"]>(
+	state: BrowserState | null,
+	tag: Tag,
+): state is BrowserState & { readonly overlay: Extract<Overlay, { _tag: Tag }> } =>
+	Predicate.isTagged(state?.overlay, tag)
+
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>
-	state.overlay?._tag === "Palette" ? state.overlay.mode : null
+	hasOverlay(state, "Palette") ? state.overlay.mode : null
 
 /**
  * The window's buttons the sidebar draws: close, minimize and zoom, which leaves full screen on macOS and

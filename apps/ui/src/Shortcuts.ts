@@ -5,7 +5,7 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`, as a panel like the
  * command palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
  */
-import { BrowserState } from "@bark/protocol"
+import { BrowserState, hasOverlay } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -48,7 +48,7 @@ type H = Component.Helper<typeof ShortcutsDef>
 
 const QueryInput = Html.ref("Shortcuts.query", "input")
 
-const isOpen = (browser: BrowserState | null) => browser?.overlay?._tag === "Shortcuts"
+const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Shortcuts")
 
 /** The state it draws: the browser's while it is open, and the one it closed on while it fades. */
 const shownOf = (model: ShortcutsModel) => (isOpen(model.browser) ? model.browser : model.leaving)

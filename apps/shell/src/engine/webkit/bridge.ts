@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
-import { Schema, Option } from "effect"
-import { Event, type Transport } from "../portable/transport.ts"
+import { Effect, Option, Schema } from "effect"
+import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
@@ -32,7 +32,8 @@ export const webKit = (executable: string, assets: string) => {
 /** The standalone child and the embedded WKWebView use the same commands and native events. */
 export const webKitTransport = (write: (line: string) => void, stop: () => void) => {
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
-	const pending = new Map<number, (value: unknown, error?: string) => void>()
+	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
+	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
 	const listeners = new Set<(event: Event) => void>()
 	let next = 0
 	let stopped = false
@@ -40,18 +41,22 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 		if (stopped) return
 		stopped = true
 		stop()
-		for (const complete of pending.values()) complete(null, "WebKit stopped")
+		for (const resume of pending.values()) resume(failed("WebKit stopped"))
 	}
-	const receive = (line: string) => {
-		const decoded = decode(line)
-		if (Option.isNone(decoded)) {
-			console.warn("Invalid WebKit event")
-			return
-		}
-		const event = decoded.value
-		if (event._tag === "Result") pending.get(event.id)?.(event.value, event.error)
-		else for (const listener of listeners) listener(event)
-	}
+	const dispatch = Event.matchOrElse(
+		{
+			Result: ({ id, value, error }) =>
+				pending.get(id)?.(error === undefined ? Effect.succeed(value) : failed(error)),
+		},
+		(event) => {
+			for (const listener of listeners) listener(event)
+		},
+	)
+	const receive = (line: string) =>
+		Option.match(decode(line), {
+			onNone: () => console.warn("Invalid WebKit event"),
+			onSome: dispatch,
+		})
 	const transport: Transport = {
 		name: "WebKit",
 		isolatedWorlds: true,
@@ -64,26 +69,25 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 		send: (cmd) => {
 			if (!stopped) write(JSON.stringify(cmd))
 		},
-		request: (request, signal) =>
-			new Promise((resolve, reject) => {
-				if (stopped || signal.aborted) {
-					reject(new Error("WebKit request cancelled"))
-					return
-				}
+		request: (request) =>
+			Effect.suspend(() => {
+				if (stopped) return failed("WebKit stopped")
 				const serial = ++next
-				const cancel = () => complete(null, "WebKit request cancelled")
-				// BOUNDARY: The caller decodes the native response for this request.
-				const complete = (value: unknown, error?: string) => {
-					clearTimeout(timer)
-					signal.removeEventListener("abort", cancel)
-					pending.delete(serial)
-					if (error === undefined) resolve(value)
-					else reject(new Error(error))
-				}
-				const timer = setTimeout(() => complete(null, "WebKit request timed out"), 15000)
-				signal.addEventListener("abort", cancel, { once: true })
-				pending.set(serial, complete)
-				write(JSON.stringify({ ...request, serial }))
+				return Effect.callback<unknown, RequestFailed>((resume) => {
+					// The embedded host can reply during the write.
+					pending.set(serial, resume)
+					try {
+						write(JSON.stringify({ ...request, serial }))
+					} catch (cause) {
+						resume(failed(cause))
+					}
+				}).pipe(
+					Effect.timeoutOrElse({
+						duration: "15 seconds",
+						orElse: () => failed("WebKit request timed out"),
+					}),
+					Effect.ensuring(Effect.sync(() => pending.delete(serial))),
+				)
 			}),
 		quit,
 	}

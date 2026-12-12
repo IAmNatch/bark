@@ -1,4 +1,4 @@
-import { Schema, Stream, Effect, Queue, type Cause } from "effect"
+import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
 import type { Rect } from "@bark/protocol"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
@@ -59,12 +59,14 @@ export const Event = Schema.TaggedUnion({
 })
 export type Event = typeof Event.Type
 
+export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
+
 export interface Transport {
 	readonly name: string
 	readonly isolatedWorlds: boolean
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
-	readonly request: (request: Request, signal: AbortSignal) => Promise<unknown>
+	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
 }

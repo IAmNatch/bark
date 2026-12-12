@@ -63,6 +63,30 @@ const withBrowser = async (
 }
 
 describe("Browser with no Electron runtime", () => {
+	it("toggles the same sheet and replaces the palette when its mode changes", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				expect(browser.state().engineTrial).toBeUndefined()
+				for (const action of [
+					"ShowSettings",
+					"ShowShortcuts",
+					"ShowArchive",
+					"SendFeedback",
+				] as const) {
+					browser.runUserAction(action, "Ui")
+					expect(browser.state().overlay).not.toBeNull()
+					browser.runUserAction(action, "Ui")
+					expect(browser.state().overlay).toBeNull()
+				}
+				browser.runUserAction("NewTab", "Ui")
+				expect(browser.state().overlay).toMatchObject({ _tag: "Palette", mode: "NewTab" })
+				browser.runUserAction("OpenLocation", "Ui")
+				expect(browser.state().overlay).toMatchObject({ _tag: "Palette", mode: "CurrentTab" })
+				browser.runUserAction("OpenLocation", "Ui")
+				expect(browser.state().overlay).toBeNull()
+			}),
+		))
+
 	it("only hands off web addresses without embedded credentials", () => {
 		for (const url of [
 			"file:///tmp/a",
@@ -92,8 +116,11 @@ describe("Browser with no Electron runtime", () => {
 					yield* original.loadAndWait(target)
 					const order = browser.state().tabs.map((t) => t.id)
 					expect(browser.state().engineTrial).toMatchObject({ current: "WebKit", sameWindow: true })
+					browser.runUserAction("ShowSettings", "Ui")
+					expect(browser.state().overlay).toMatchObject({ _tag: "Settings" })
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					yield* Effect.yieldNow
+					expect(browser.state().overlay).toBeNull()
 					const chromium = browser.contentsOf(id)!
 					expect(original.isDestroyed()).toBe(true)
 					expect(memory.live.has(chromium.id)).toBe(true)

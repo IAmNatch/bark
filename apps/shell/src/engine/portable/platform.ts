@@ -16,7 +16,8 @@ import {
 	WindowEvent,
 	WindowHost,
 } from "@bark/engine"
-import { events, type Event, type Transport } from "./transport.ts"
+import { constVoid } from "effect/Function"
+import { events, Event, type Transport } from "./transport.ts"
 import { makeView } from "./view.ts"
 
 const noExtensions: Extensions = {
@@ -69,35 +70,33 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 				transport.send({ op: "create", id, profile })
 				return entry.view
 			}
-			const receive = (event: Event) => {
-				if (event._tag === "Resource") {
-					const url = new URL(event.url)
-					const resource = resources.get(url.protocol.slice(0, -1))
-					const missing = () => transport.send({ op: "resource", id: event.id, data: "", mime: "" })
-					if (!resource) return missing()
-					runFork(
-						resource(new Request(url)).pipe(
-							Effect.flatMap((response) =>
-								Effect.promise(async () => {
-									if (!response.ok) return missing()
-									transport.send({
-										op: "resource",
-										id: event.id,
-										mime:
-											response.headers.get("content-type") ??
-											"application/octet-stream",
-										data: Buffer.from(await response.arrayBuffer()).toString("base64"),
-									})
-								}),
-							),
-							Effect.catchCause(() => Effect.sync(missing)),
-						),
-					)
-					return
-				}
-				windows.get(event.id)?.(event)
-				pages.get(event.id)?.receive(event)
-			}
+			const receive = Event.matchOrElse(
+				{
+					Resource: ({ id, url }) => {
+						const address = new URL(url)
+						const resource = resources.get(address.protocol.slice(0, -1))
+						const missing = () => transport.send({ op: "resource", id, data: "", mime: "" })
+						if (!resource) return missing()
+						runFork(
+							Effect.gen(function* () {
+								const response = yield* resource(new Request(address))
+								if (!response.ok) return missing()
+								const bytes = yield* Effect.promise(() => response.arrayBuffer())
+								transport.send({
+									op: "resource",
+									id,
+									mime: response.headers.get("content-type") ?? "application/octet-stream",
+									data: Buffer.from(bytes).toString("base64"),
+								})
+							}).pipe(Effect.catchCause(() => Effect.sync(missing))),
+						)
+					},
+				},
+				(event) => {
+					windows.get(event.id)?.(event)
+					pages.get(event.id)?.receive(event)
+				},
+			)
 			const stop = transport.listen(receive)
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
@@ -123,15 +122,10 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 							const views = new Set<View>()
 							owners.set(profile, views)
 							const clear = (cache: boolean, origin?: string) =>
-								Effect.tryPromise({
-									try: async (signal) => {
-										await transport.request(
-											{ op: "clear", profile, id: 0, origin, cache },
-											signal,
-										)
-									},
-									catch: (cause) => new SessionFailed({ cause }),
-								})
+								transport.request({ op: "clear", profile, id: 0, origin, cache }).pipe(
+									Effect.asVoid,
+									Effect.mapError((cause) => new SessionFailed({ cause })),
+								)
 							const session: Session = {
 								profile,
 								extensions: noExtensions,
@@ -242,35 +236,41 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 						isDestroyed: () => closed,
 						isVisible: () => visible && !closed,
 					}
-					windows.set(id, (event) => {
-						if (event._tag === "Close") close()
-						if (event._tag === "Key") {
-							if (event.active) focused = host
-							else if (focused === host) focused = undefined
-							bus.emit(event.active ? WindowEvent.Focused() : WindowEvent.Blurred())
-						}
-						if (event._tag === "FullScreen") {
-							full = event.value
-							bus.emit(full ? WindowEvent.EnteredFullScreen() : WindowEvent.LeftFullScreen())
-						}
-						if (event._tag === "Size") {
-							bounds = { ...bounds, width: event.width, height: event.height }
-							resizing.forEach((listener) => listener())
-						}
-						if (event._tag === "Shortcut") {
-							const page = views.find((view) => uiPages.has(view.page.id))?.page
-							if (page)
+					const onWindow = Event.matchOrElse(
+						{
+							Close: close,
+							Key: ({ active }) => {
+								if (active) focused = host
+								else if (focused === host) focused = undefined
+								bus.emit(active ? WindowEvent.Focused() : WindowEvent.Blurred())
+							},
+							FullScreen: ({ value }) => {
+								full = value
+								bus.emit(
+									full ? WindowEvent.EnteredFullScreen() : WindowEvent.LeftFullScreen(),
+								)
+							},
+							Size: ({ width, height }) => {
+								bounds = { ...bounds, width, height }
+								resizing.forEach((listener) => listener())
+							},
+							Shortcut: ({ key }) => {
+								const page = views.find((view) => uiPages.has(view.page.id))?.page
+								if (!page) return
 								messages.emit({
 									channel: Channel.command,
 									message: {
 										page,
 										fromUiDocument: true,
 										fromMainFrame: true,
-										payload: { _tag: "RunAction", id: event.key },
+										payload: { _tag: "RunAction", id: key },
 									},
 								})
-						}
-					})
+							},
+						},
+						constVoid,
+					)
+					windows.set(id, onWindow)
 					transport.send({
 						op: "window",
 						id,

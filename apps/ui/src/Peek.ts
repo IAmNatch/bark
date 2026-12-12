@@ -9,7 +9,7 @@
  * tab. It leaves as the plus menu does: it keeps drawing the card it last showed, with `leaving` on its
  * layer, until its exit is over, then tells the shell (`FinishedOverlayExit`).
  */
-import { BrowserState, PEEK_HEADER_HEIGHT, Peek as PeekPage, ShellCommand } from "@bark/protocol"
+import { BrowserState, hasOverlay, PEEK_HEADER_HEIGHT, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -41,7 +41,7 @@ type H = Component.Helper<typeof PeekDef>
 
 /** The page in Peek while it is open, which is all that says it is. */
 const pageOf = (browser: BrowserState | null): PeekPage | null =>
-	browser?.overlay?._tag === "Peek" ? browser.peek : null
+	hasOverlay(browser, "Peek") ? browser.peek : null
 
 const openInTab = send(ShellCommand.cases.OpenPeekInTab.make({}))
 

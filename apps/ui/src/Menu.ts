@@ -11,7 +11,7 @@
  * It leaves as the plus menu does: it keeps drawing what it last showed, with `leaving` on its layer,
  * until its exit is over, then tells the shell (`FinishedOverlayExit`) when it was the overlay.
  */
-import { BrowserState, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
+import { BrowserState, hasOverlay, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Match, Schema, Stream } from "effect"
@@ -170,7 +170,7 @@ const MenuNoDeps = MenuDef.make({
 		CompletedWaitForExit: ($) => {
 			if ($.model.leaving === null) return $.model
 			// Only a menu that was the overlay ends its exit; one over the site controls leaves them to it.
-			const wasOverlay = $.model.leaving.overlay?._tag === "Menu"
+			const wasOverlay = hasOverlay($.model.leaving, "Menu")
 			const done = $.evolve({ leaving: null, ...NO_CURSOR })
 			return wasOverlay ? done.run(finishExit) : done
 		},

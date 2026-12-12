@@ -1,87 +1,91 @@
-import { Effect } from "effect"
+import { Effect, Schedule } from "effect"
 import { Engine, type HostWindow, type Page } from "@bark/engine"
 import { Browser } from "../../browser.ts"
 import { verifyBrowser } from "../smoke.ts"
 
-const localPage = (expected: "WebKit" | "Chromium") =>
-	Effect.gen(function* () {
-		const browser = yield* Browser
-		while (true) {
-			const id = browser.activeTabId()
-			const page = id && browser.contentsOf(id)
-			if (page && !page.isLoading() && page.title().includes("Engine check")) {
-				if (
-					!page.url().endsWith("/test?one=1#fragment") ||
-					(yield* page.run("document.querySelector('h1').textContent")) !== expected
-				)
-					return yield* Effect.die(
-						"Expected " + expected + " at the original address, got " + page.title(),
-					)
-				console.log("Engine check identified", expected)
-				return page
-			}
-			yield* Effect.sleep(30)
-		}
-	})
+// Keep polling inside each smoke test's timeout. A script failure stops the test immediately.
+const untilTrue = Effect.repeat({ schedule: Schedule.spaced(30), until: (value: unknown) => value === true })
+const waitUntil = (ready: () => boolean) => Effect.sync(ready).pipe(untilTrue)
 
-const requestChromium = (checkInput?: (overlay: Page) => Effect.Effect<void, unknown>) =>
-	Effect.gen(function* () {
-		const browser = yield* Browser
-		const overlay = browser.window.views().find((v) => v.page.url().includes("view=overlay"))?.page
-		if (!overlay) return yield* Effect.die("Missing WebKit overlay")
-		browser.runUserAction("NewTab", "Ui")
-		while (!(yield* overlay.run('!!document.querySelector(".palette-layer.open input")')))
-			yield* Effect.sleep(30)
-		if (checkInput) yield* checkInput(overlay)
-		yield* overlay.run(`(() => {
+const overlayPage = Effect.gen(function* () {
+	const browser = yield* Browser
+	const overlay = browser.window.views().find((v) => v.page.url().includes("view=overlay"))?.page
+	if (!overlay) return yield* Effect.die("Missing trial overlay")
+	return overlay
+})
+
+const localPage = Effect.fn("Trial.localPage")(function* (expected: "WebKit" | "Chromium") {
+	const browser = yield* Browser
+	while (true) {
+		const id = browser.activeTabId()
+		const page = id && browser.contentsOf(id)
+		if (page && !page.isLoading() && page.title().includes("Engine check")) {
+			if (
+				!page.url().endsWith("/test?one=1#fragment") ||
+				(yield* page.run("document.querySelector('h1').textContent")) !== expected
+			)
+				return yield* Effect.die(
+					"Expected " + expected + " at the original address, got " + page.title(),
+				)
+			console.log("Engine check identified", expected)
+			return page
+		}
+		yield* Effect.sleep(30)
+	}
+})
+
+const requestChromium = Effect.fn("Trial.requestChromium")(function* (
+	checkInput?: (overlay: Page) => Effect.Effect<void, unknown>,
+) {
+	const browser = yield* Browser
+	const overlay = yield* overlayPage
+	browser.runUserAction("NewTab", "Ui")
+	yield* overlay.run('!!document.querySelector(".palette-layer.open input")').pipe(untilTrue)
+	if (checkInput) yield* checkInput(overlay)
+	yield* overlay.run(`(() => {
 		const input = document.querySelector(".palette-layer.open input")
 		input.value="Chromium"
 		return input.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText"}))
 	})()`)
-		while (
-			!(yield* overlay.run(`Array.from(document.querySelectorAll(".palette-row")).some(row => {
+	yield* overlay
+		.run(`Array.from(document.querySelectorAll(".palette-row")).some(row => {
 		if (!row.innerText.includes("Open in Chromium")) return false
 		row.click()
 		return true
-	})`))
-		)
-			yield* Effect.sleep(30)
-		console.log("Requested Chromium from the WebKit palette")
-	})
+	})`)
+		.pipe(untilTrue)
+	console.log("Requested Chromium from the WebKit palette")
+})
 
-const requestWebKit = (page: Page) =>
-	Effect.gen(function* () {
-		const browser = yield* Browser
-		// A fresh profile may finish downloading the CDM after the normal startup deadline.
-		const engine = yield* Engine
-		if (engine.capabilities.widevine === "Pending") {
-			console.log("Waiting for the first Widevine download")
-			for (let i = 0; i < 60 && engine.capabilities.widevine === "Pending"; i++)
-				yield* Effect.sleep(250)
-			if (engine.capabilities.widevine !== "Pending") yield* page.loadAndWait(page.url())
-		}
-		if (engine.capabilities.widevine === "Ready") {
-			const access = yield* page.run(`navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
+	const browser = yield* Browser
+	// A fresh profile may finish downloading the CDM after the normal startup deadline.
+	const engine = yield* Engine
+	if (engine.capabilities.widevine === "Pending") {
+		console.log("Waiting for the first Widevine download")
+		for (let i = 0; i < 60 && engine.capabilities.widevine === "Pending"; i++) yield* Effect.sleep(250)
+		if (engine.capabilities.widevine !== "Pending") yield* page.loadAndWait(page.url())
+	}
+	if (engine.capabilities.widevine === "Ready") {
+		const access = yield* page.run(`navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
 			initDataTypes: ["cenc"], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"'}]
 		}]).then(async access => {
 			await access.createMediaKeys()
 			return access.keySystem
 		})`)
-			if (access !== "com.widevine.alpha") return yield* Effect.die("Widevine MediaKeys unavailable")
-			console.log("Chromium created Widevine MediaKeys")
-		} else console.warn("Widevine check skipped. The CDM has not loaded.")
-		browser.runUserAction("ShowSettings", "Ui")
-		const overlay = browser.window.views().find((v) => v.page.url().includes("view=overlay"))?.page
-		if (!overlay) return yield* Effect.die("Missing Chromium overlay")
-		while (
-			!(yield* overlay.run(`Array.from(document.querySelectorAll(".settings-button")).some(button => {
+		if (access !== "com.widevine.alpha") return yield* Effect.die("Widevine MediaKeys unavailable")
+		console.log("Chromium created Widevine MediaKeys")
+	} else console.warn("Widevine check skipped. The CDM has not loaded.")
+	browser.runUserAction("ShowSettings", "Ui")
+	const overlay = yield* overlayPage
+	yield* overlay
+		.run(`Array.from(document.querySelectorAll(".settings-button")).some(button => {
 		if (button.innerText !== "Open in WebKit" || button.disabled) return false
 		button.click()
 		return true
-	})`))
-		)
-			yield* Effect.sleep(30)
-	})
+	})`)
+		.pipe(untilTrue)
+})
 
 export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
 	Effect.gen(function* () {
@@ -129,7 +133,7 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				return Effect.die("The palette must be in the native WebKit layer")
 			return testClick(overlay, true)
 		})
-		while (!source.isDestroyed()) yield* Effect.sleep(30)
+		yield* waitUntil(() => source.isDestroyed())
 		const chrome = yield* localPage("Chromium")
 		yield* testClick(chrome)
 		if (browser.activeTabId() !== id || browser.state().tabs.length !== 1)
@@ -138,7 +142,7 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 			return yield* Effect.die("Chromium received WebKit storage")
 		yield* chrome.run("localStorage.setItem('test','chromium'); true")
 		yield* requestWebKit(chrome)
-		while (!chrome.isDestroyed()) yield* Effect.sleep(30)
+		yield* waitUntil(() => chrome.isDestroyed())
 		const back = yield* localPage("WebKit")
 		yield* testClick(back)
 		if (
@@ -176,13 +180,13 @@ export const checkWebKit = Effect.gen(function* () {
 	const browser = yield* Browser
 	const source = yield* localPage("WebKit")
 	yield* source.run("history.replaceState(null, '', '#updated'); true")
-	while (!source.url().endsWith("#updated")) yield* Effect.sleep(30)
+	yield* waitUntil(() => source.url().endsWith("#updated"))
 	yield* source.run("history.replaceState(null, '', '#fragment'); true")
-	while (!source.url().endsWith("#fragment")) yield* Effect.sleep(30)
+	yield* waitUntil(() => source.url().endsWith("#fragment"))
 	const first = browser.activeTabId()
 	yield* verifyBrowser(performance.now())
 	yield* requestChromium()
-	while (browser.activeTabId() === null || browser.activeTabId() === first) yield* Effect.sleep(30)
+	yield* waitUntil(() => browser.activeTabId() !== null && browser.activeTabId() !== first)
 	const returnedTab = browser.activeTabId()
 	const returned = yield* localPage("WebKit")
 	browser.runUserAction("ToggleChromiumSite", "Ui")
@@ -196,9 +200,9 @@ export const checkChromium = Effect.gen(function* () {
 	const page = yield* localPage("Chromium")
 	const first = browser.activeTabId()
 	yield* requestWebKit(page)
-	while (browser.activeTabId() === first) yield* Effect.sleep(30)
+	yield* waitUntil(() => browser.activeTabId() !== first)
 	yield* localPage("Chromium")
 	console.log("Site rule reused the Chromium window")
 	for (const tab of browser.state().tabs) browser.close(tab.id)
-	while (!browser.window.isDestroyed()) yield* Effect.sleep(30)
+	yield* waitUntil(() => browser.window.isDestroyed())
 }).pipe(Effect.timeout("38 seconds"))

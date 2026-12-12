@@ -174,6 +174,29 @@ describe("actionAvailable", () => {
 			expect(actionAvailable(id, inPrivate)).toBe(false)
 	})
 
+	it("names the destination engine and offers site routing only from a supported host", () => {
+		const tabs = [tab("a", {})]
+		const open = actionOf("OpenInOtherEngine")
+		const trial = {
+			current: "WebKit",
+			origin: "https://a.example",
+			sameWindow: false,
+			preferChromium: false,
+		} as const
+		const webKit = browser(tabs, { engineTrial: trial })
+		const chromium = browser(tabs, { engineTrial: { ...trial, current: "Chromium" } })
+		const hybrid = browser(tabs, { engineTrial: { ...trial, current: "Chromium", sameWindow: true } })
+		expect(actionTitle(open, webKit)).toBe("Open in Chromium")
+		expect(actionTitle(open, hybrid)).toBe("Open in WebKit")
+		expect(actionAvailable("ToggleChromiumSite", webKit)).toBe(true)
+		expect(actionAvailable("ToggleChromiumSite", chromium)).toBe(false)
+		expect(actionAvailable("ToggleChromiumSite", hybrid)).toBe(true)
+		expect(actionAvailable(open.id, browser(tabs, {}))).toBe(false)
+		expect(actionAvailable(open.id, browser(tabs, { engineTrial: { ...trial, origin: null } }))).toBe(
+			false,
+		)
+	})
+
 	it("names the address bar's move by where it is now, offering Unified only off macOS", () => {
 		const action = actionOf("SwitchAddressBar")
 		expect(actionTitle(action, browser([], {}))).toBe("Move Address Bar to Sidebar")

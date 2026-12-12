@@ -12,6 +12,7 @@
  */
 import {
 	BrowserState,
+	hasOverlay,
 	canRetry,
 	type Download,
 	DownloadId,
@@ -95,8 +96,7 @@ class WaitToClose extends Command.Service<WaitToClose>()("downloads/WaitToClose"
 }
 
 /** The downloads overlay while it is open, which is all that says it is. */
-const openOf = (browser: BrowserState | null) =>
-	browser?.overlay?._tag === "Downloads" ? browser.overlay : null
+const openOf = (browser: BrowserState | null) => (hasOverlay(browser, "Downloads") ? browser.overlay : null)
 
 const peekHeight = (count: number) => PEEK_PADDING * 2 + Math.max(1, count) * PEEK_ROW + PEEK_FOOTER
 
