@@ -8,6 +8,7 @@ import { developmentBrowser } from "../../runtime.ts"
 import { Browser } from "../../browser.ts"
 import { verifyBrowser } from "../smoke.ts"
 import { ElectronDesktop } from "./ElectronDesktop.ts"
+import { nativeContents } from "./natives.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
 
 const profile = process.env.BARK_PROFILE_DIR
@@ -18,6 +19,29 @@ const start = performance.now()
 const verify = Effect.gen(function* () {
 	const ui = yield* verifyBrowser(start)
 	const browser = yield* Browser
+	const editor = browser.openTab("about:blank", true, "Today")
+	const page = browser.contentsOf(editor)
+	if (!page?.isInUse) return yield* Effect.die("Missing page activity observation")
+	yield* page.loadAndWait("data:text/html,<textarea></textarea>")
+	yield* page.run("document.querySelector('textarea').focus()")
+	if (page.isInUse()) return yield* Effect.die("Untouched editor marked busy")
+	yield* Effect.promise(() => nativeContents(page).insertText("draft"))
+	while (!page.isInUse()) yield* Effect.sleep(10)
+	yield* page.loadAndWait("data:text/html,<title>Clean</title>")
+	if (page.isInUse()) return yield* Effect.die("Draft protection outlived its document")
+	yield* page.run(`(async () => {
+		const video = document.body.appendChild(document.createElement("video"))
+		video.muted = true
+		const canvas = document.createElement("canvas")
+		video.srcObject = canvas.captureStream(1)
+		canvas.getContext("2d").fillRect(0, 0, 1, 1)
+		await video.play()
+	})()`)
+	while (!page.isInUse()) yield* Effect.sleep(10)
+	yield* page.run("document.querySelector('video').pause()")
+	while (page.isInUse()) yield* Effect.sleep(10)
+	browser.close(editor)
+	console.log("Electron tab activity smoke passed: trusted edit, navigation and muted playback")
 	const fixture = join(profile, "fixture")
 	mkdirSync(fixture)
 	writeFileSync(

@@ -188,25 +188,6 @@ export type SavedTabs = typeof SavedTabs.Type
 /** Whether the saved entry is a tab rather than a folder. */
 export const isSavedTab = (entry: SavedTabs[number]): entry is SavedTab => !("kind" in entry)
 
-/**
- * How long a tab can go unseen before it is put to sleep: its page is closed, and it wakes, back where it
- * was with its history, when it is selected again.
- */
-export const SLEEP_AFTER_MS = 60 * 60 * 1000
-
-/** What decides whether a tab with a page can be put to sleep. */
-export interface Wakefulness {
-	/** Whether it is a profile's active tab: the one on screen, or the one a profile shows when swiped to. */
-	readonly current: boolean
-	/** Whether it plays sound, or has developer tools open: closing its page would cut either off. */
-	readonly busy: boolean
-	/** When it was last on screen, or opened when it never was, in ms. */
-	readonly lastShown: number
-}
-
-export const sleepy = ({ current, busy, lastShown }: Wakefulness, now: number) =>
-	!current && !busy && now - lastShown >= SLEEP_AFTER_MS
-
 /** How many closed tabs a profile can bring back with ⇧⌘T; the oldest are forgotten. */
 export const MAX_CLOSED_TABS = 25
 

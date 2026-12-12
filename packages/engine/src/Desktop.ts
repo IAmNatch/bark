@@ -58,7 +58,15 @@ interface FilePicker {
 
 export class DesktopFailed extends Data.TaggedError("DesktopFailed")<{ readonly cause: unknown }> {}
 
+/** Physical RAM and the host's estimate of memory available without swapping, both in bytes. */
+export interface SystemMemory {
+	readonly total: number
+	readonly available?: number
+}
+
 export interface DesktopDefinition {
+	/** A fresh sample when this host can measure memory. */
+	readonly memory?: () => SystemMemory | undefined
 	/** Shows the menu at the pointer, or at `x`, `y` in `window`. */
 	readonly popup: (items: ReadonlyArray<MenuItem>, window?: HostWindow, x?: number, y?: number) => void
 	/**

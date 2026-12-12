@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Effect, Fiber, Layer, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { Desktop } from "@bark/engine/desktop"
 import { Engine, PageEvent } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
@@ -17,17 +19,18 @@ const withBrowser = async (
 		memory: ReturnType<typeof memoryEngine>,
 		engine: Engine["Service"],
 	) => Effect.Effect<void>,
+	runtime = developmentBrowser(),
 ) => {
 	const memory = memoryEngine()
 	const root = mkdtempSync(join(tmpdir(), "bark-contract-"))
 	writeFileSync(join(root, "intro.json"), JSON.stringify({ played: true }))
-	const runtime = developmentBrowser().pipe(Layer.provideMerge(portablePlatform(memory.transport, root)))
+	const browserLayer = runtime.pipe(Layer.provideMerge(portablePlatform(memory.transport, root)))
 	try {
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const browser = yield* Browser
 				yield* check(browser, memory, yield* Engine)
-			}).pipe(Effect.provide(runtime), Effect.timeout("4 seconds")),
+			}).pipe(Effect.provide(browserLayer), Effect.timeout("4 seconds")),
 		)
 		expect(memory.live.size).toBe(0)
 	} finally {
@@ -36,6 +39,85 @@ const withBrowser = async (
 }
 
 describe("Browser with no Electron runtime", () => {
+	it("resamples memory, protects splits, agents and busy pages, then wakes with history", () => {
+		let available = 4 * 1024 ** 3
+		const frozen = new Set<number>()
+		const runtime = developmentBrowser().pipe(
+			Layer.updateService(Desktop, (desktop) => ({
+				...desktop,
+				memory: () => ({ total: 8 * 1024 ** 3, available }),
+			})),
+			Layer.updateService(Engine, (engine) => ({
+				...engine,
+				createPageView: (session) => {
+					const view = engine.createPageView(session)
+					const { page } = view
+					return {
+						...view,
+						page: {
+							...page,
+							isInUse: () => page.url().includes("draft.example"),
+							isDevToolsOpen: () => page.url().includes("inspect.example"),
+							freezing: {
+								isFrozen: () => frozen.has(page.id),
+								freeze: () => frozen.add(page.id),
+								resume: () => frozen.delete(page.id),
+							},
+						},
+					}
+				},
+			})),
+			Layer.provideMerge(TestClock.layer()),
+		)
+		return withBrowser(
+			(browser) =>
+				Effect.gen(function* () {
+					const open = (site: string) =>
+						browser.openTab("https://" + site + ".example/", true, "Today")
+					const cold = open("first")
+					const page = browser.contentsOf(cold)!
+					yield* Effect.yieldNow
+					yield* page.loadAndWait("https://second.example/")
+					const draft = open("draft")
+					const inspect = open("inspect")
+					const driven = open("agent")
+					browser.setAgent({ clients: 1, driving: [driven] })
+					const left = open("left")
+					const right = open("right")
+					browser.run(ShellCommand.cases.SplitWithTab.make({ id: left, side: "Left" }))
+					yield* Effect.yieldNow
+					yield* TestClock.adjust("5 minutes")
+					expect(frozen.has(page.id)).toBe(true)
+					expect(page.isDestroyed()).toBe(false)
+					browser.setAgent({ clients: 1, driving: [driven, cold] })
+					expect(frozen.has(page.id)).toBe(false)
+					browser.setAgent({ clients: 1, driving: [driven] })
+					available = 0
+					yield* TestClock.adjust("1 minute")
+					expect(page.isDestroyed()).toBe(true)
+					const tabs = browser.state().tabs
+					for (const id of [draft, inspect, driven, left, right])
+						expect(tabs.find((tab) => tab.id === id)?.asleep).toBe(false)
+					expect(tabs.find((tab) => tab.id === cold)).toMatchObject({
+						asleep: true,
+						url: "https://second.example/",
+						canGoBack: true,
+					})
+					browser.select(cold)
+					expect(browser.state().tabs.find((tab) => tab.id === cold)).toMatchObject({
+						asleep: false,
+						waking: true,
+					})
+					const restored = browser.contentsOf(cold)!
+					yield* Effect.yieldNow
+					expect(restored.url()).toBe("https://second.example/")
+					restored.goBack()
+					yield* Effect.yieldNow
+					expect(restored.url()).toBe("https://first.example/")
+				}),
+			runtime,
+		)
+	})
 	it("keeps failed extension installs with the initiating profile", () =>
 		withBrowser((browser) =>
 			Effect.gen(function* () {

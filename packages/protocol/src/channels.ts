@@ -5,6 +5,8 @@ export const Channel = {
 	ready: "bark:ready",
 	/** A tab's page reporting its media (`MediaReport`), from the tabs' preload. */
 	media: "bark:media",
+	/** Whether a frame has edits, a live capture or Picture in Picture. No form data crosses IPC. */
+	frameInUse: "bark:frame-in-use",
 	/** The shell asking a tab's page to play, pause or skip (`MediaAction`). */
 	mediaAction: "bark:media-action",
 	/**
