@@ -109,6 +109,15 @@ export const BrowserState = Schema.Struct({
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
 	supportsExtensions: Schema.Boolean,
+	/** Available only when testing two native hosts side by side. */
+	engineTrial: Schema.optionalKey(
+		Schema.Struct({
+			current: Schema.Literals(["WebKit", "Chromium"]),
+			sameWindow: Schema.Boolean,
+			origin: Schema.NullOr(Schema.String),
+			preferChromium: Schema.Boolean,
+		}),
+	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */
 	themes: Schema.Array(Theme),
 	/** The theme the window shows: the active profile's, one of `themes`. */

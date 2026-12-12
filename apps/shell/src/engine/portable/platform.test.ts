@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
+import { EngineTrial, trialUrl } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
 import { portablePlatform } from "./platform.ts"
 
@@ -17,11 +18,20 @@ const withBrowser = async (
 		memory: ReturnType<typeof memoryEngine>,
 		engine: Engine["Service"],
 	) => Effect.Effect<void>,
+	openInChromium?: (url: string) => void,
 ) => {
 	const memory = memoryEngine()
 	const root = mkdtempSync(join(tmpdir(), "bark-contract-"))
 	writeFileSync(join(root, "intro.json"), JSON.stringify({ played: true }))
-	const runtime = developmentBrowser().pipe(Layer.provideMerge(portablePlatform(memory.transport, root)))
+	const runtime = developmentBrowser().pipe(
+		Layer.provideMerge(portablePlatform(memory.transport, root)),
+		Layer.provide(
+			Layer.succeed(
+				EngineTrial,
+				openInChromium ? { current: "WebKit", open: openInChromium } : undefined,
+			),
+		),
+	)
 	try {
 		await Effect.runPromise(
 			Effect.gen(function* () {
@@ -36,6 +46,55 @@ const withBrowser = async (
 }
 
 describe("Browser with no Electron runtime", () => {
+	it("only hands off web addresses without embedded credentials", () => {
+		for (const url of [
+			"file:///tmp/a",
+			"bark://settings",
+			"javascript:void(0)",
+			"https://a:b@example.com",
+			"data:text/html,test",
+			"invalid",
+		]) {
+			expect(trialUrl(url)).toBeUndefined()
+		}
+		expect(trialUrl("http://localhost:3000/path?q=1#test")?.href).toBe(
+			"http://localhost:3000/path?q=1#test",
+		)
+	})
+
+	it("routes only opted-in origins and never hands off a private tab", async () => {
+		const opened: string[] = []
+		await withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = browser.openTab("https://video.example/watch", true, "Today")
+					yield* Effect.yieldNow
+					const page = browser.contentsOf(first)!
+					memory.emit({ _tag: "InPage", id: page.id, url: "https://video.example/watch#2" })
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(opened).toEqual(["https://video.example/watch#2"])
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.run({ _tag: "NavigateTab", id: first, input: "https://video.example/next" })
+					expect(opened.at(-1)).toBe("https://video.example/next")
+					expect(page.url()).toBe("https://video.example/watch#2")
+					browser.run({ _tag: "OpenTab", input: "https://video.example:444/next" })
+					expect(browser.activeTabId()).not.toBe(first)
+					browser.runUserAction("NewPrivateProfile", "Ui")
+					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.run({ _tag: "OpenTab", input: "https://video.example/private" })
+					yield* Effect.yieldNow
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(browser.state().engineTrial?.origin).toBeNull()
+					browser.runUserAction("ClosePrivateProfile", "Ui")
+					while (browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.select(first)
+					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.run({ _tag: "OpenTab", input: "https://video.example/reset" })
+					expect(opened).toHaveLength(2)
+				}),
+			(url) => opened.push(url),
+		)
+	})
 	it("keeps failed extension installs with the initiating profile", () =>
 		withBrowser((browser) =>
 			Effect.gen(function* () {

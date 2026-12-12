@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Engine check</title>
+		<style>
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				font:
+					500 16px/1.4 system-ui,
+					sans-serif;
+				color: white;
+			}
+			main {
+				--deep: #20212b;
+				--mid: #505464;
+				--light: #bac0cd;
+				--edge: #e2e4eb;
+				--glow: #928ea7;
+				background:
+					radial-gradient(
+						ellipse 96% 105% at 108% -46%,
+						transparent 58%,
+						var(--light) 75%,
+						var(--edge) 77%,
+						transparent 77.3%
+					),
+					radial-gradient(
+						ellipse 120% 104% at 10% 160%,
+						var(--deep) 66%,
+						var(--mid) 72%,
+						var(--light) 78%,
+						var(--edge) 79%,
+						transparent 79.4%
+					),
+					radial-gradient(ellipse 115% 100% at 109% 111%, var(--glow), transparent 68%),
+					linear-gradient(150deg, var(--mid), var(--deep) 65%);
+				min-height: 100dvh;
+				display: grid;
+				grid-template-rows: auto 1fr auto;
+				text-align: center;
+				padding: clamp(20px, 5vmin, 60px);
+			}
+			[data-engine="WebKit"] {
+				--deep: #0c218c;
+				--mid: #0067fa;
+				--light: #37caff;
+				--edge: #cbfcff;
+				--glow: #7371ff;
+			}
+			[data-engine="Chromium"] {
+				--deep: #8e1623;
+				--mid: #f04e0b;
+				--light: #ffaf2a;
+				--edge: #fff3a4;
+				--glow: #ff547a;
+			}
+			header {
+				display: flex;
+				align-items: center;
+				gap: 0.55em;
+				letter-spacing: -0.025em;
+			}
+			header svg {
+				width: 30px;
+			}
+			section {
+				align-self: center;
+				padding: 3rem 0;
+			}
+			h1 {
+				margin: 0;
+				font-size: min(19vw, 29vmin);
+				line-height: 1;
+				letter-spacing: -0.075em;
+				font-weight: 720;
+				padding-right: 0.075em;
+			}
+			[data-engine="Chromium"] h1 {
+				font-size: min(15vw, 29vmin);
+			}
+			p {
+				margin: 1.2em 0 0;
+				font-size: clamp(15px, 2.4vmin, 22px);
+				letter-spacing: -0.02em;
+			}
+			footer {
+				justify-self: start;
+				font-size: 15px;
+				text-align: left;
+				line-height: 2;
+			}
+			kbd {
+				font: 600 14px system-ui;
+				padding: 0.18em 0.45em;
+				border: 1px solid #fff9;
+				border-radius: 6px;
+				margin-right: 0.3em;
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<header><!-- bark-mark -->Engine check</header>
+			<section>
+				<h1>Unknown</h1>
+				<p>This test recognizes Bark’s two macOS engines.</p>
+			</section>
+			<footer hidden><kbd>⌘ T</kbd> Choose <strong></strong></footer>
+		</main>
+		<script>
+			// Both desktop engines advertise AppleWebKit. Check the runtime as well as the browser string.
+			const chromium =
+				navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium") ||
+				(navigator.vendor === "Google Inc." && /Chrome\//.test(navigator.userAgent))
+			const webkit =
+				navigator.vendor === "Apple Computer, Inc." && CSS.supports("font", "-apple-system-body")
+			if (chromium !== webkit) {
+				const name = chromium ? "Chromium" : "WebKit"
+				document.querySelector("main").dataset.engine = name
+				document.querySelector("h1").textContent = name
+				document.querySelector("p").textContent = chromium
+					? "Blink rendering engine"
+					: "The engine behind Safari"
+				document.querySelector("strong").textContent = chromium
+					? "Open in WebKit"
+					: "Open in Chromium"
+				document.querySelector("footer").hidden = false
+				document.title = name + " · Engine check"
+			}
+		</script>
+	</body>
+</html>

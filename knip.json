@@ -16,6 +16,9 @@
 			"entry": [
 				"src/main.ts",
 				"scripts/electron-smoke.ts",
+				"scripts/webkit.ts",
+				"src/engine/trial/{launcher,webkit}.ts",
+				"src/engine/electron/chromium.ts",
 				"src/engine/electron/smoke.ts",
 				"src/preload.ts",
 				"src/code-preload.ts",

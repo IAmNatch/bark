@@ -38,7 +38,7 @@ const noExtensions: Extensions = {
 }
 
 /** Owns native handles and their listeners for exactly one application lifetime. */
-export const portablePlatform = (transport: Transport, root: string) =>
+export const portablePlatform = (transport: Transport, root: string, idStep: 1 | -1 = 1) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const runFork = yield* FiberSet.makeRuntime()
@@ -51,7 +51,7 @@ export const portablePlatform = (transport: Transport, root: string) =>
 			let focused: HostWindow | undefined
 			let next = 0
 			const create = (profile: string | null) => {
-				const id = ++next
+				const id = (next += idStep)
 				const entry = makeView(
 					transport,
 					id,
@@ -175,7 +175,7 @@ export const portablePlatform = (transport: Transport, root: string) =>
 				focusedWindow: () => focused,
 				hasFocus: () => focused !== undefined,
 				createWindow: (options) => {
-					const id = ++next
+					const id = (next += idStep)
 					const bus = events<WindowEvent>()
 					const views: View[] = []
 					let bounds = { x: 0, y: 0, ...options.size }

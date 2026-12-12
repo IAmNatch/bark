@@ -16,6 +16,8 @@ export const ActionId = Schema.Literals([
 	"CopyUrl",
 	"CopyMarkdownUrl",
 	"OpenInTab",
+	"OpenInOtherEngine",
+	"ToggleChromiumSite",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCache",
@@ -91,6 +93,8 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "DuplicateTab", title: "Duplicate Tab", shortcut: null },
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
+	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
+	{ id: "ToggleChromiumSite", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
@@ -218,6 +222,18 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"FindPrevious",
 				() => tab !== undefined,
 			),
+			Match.when(
+				"OpenInOtherEngine",
+				() => !inPrivate && tab !== undefined && state.engineTrial?.origin != null,
+			),
+			Match.when(
+				"ToggleChromiumSite",
+				() =>
+					!inPrivate &&
+					tab !== undefined &&
+					(state.engineTrial?.current === "WebKit" || state.engineTrial?.sameWindow === true) &&
+					state.engineTrial.origin !== null,
+			),
 			Match.when("ReopenClosedTab", () => state.closedTabs > 0),
 			Match.when("ClosePrivateProfile", () => state.profiles.some((each) => each.private)),
 			// The Private profile keeps nothing: no Archive, no theme of its own, nothing brought in from Arc,
@@ -295,6 +311,10 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 
 /** The action's name for the tab it would act on: `Unpin Tab` rather than `Pin or Unpin Tab`. */
 export const actionTitle = (action: Action, state: BrowserState): string => {
+	if (action.id === "OpenInOtherEngine")
+		return state.engineTrial?.current === "WebKit" ? "Open in Chromium" : "Open in WebKit"
+	if (action.id === "ToggleChromiumSite")
+		return state.engineTrial?.preferChromium ? "Use WebKit for This Site" : "Use Chromium for This Site"
 	const zone = activeTabOf(state)?.zone
 	if (action.id === "TogglePin") return zone === "Pinned" ? "Unpin Tab" : "Pin Tab"
 	if (action.id === "ToggleFavorite")

@@ -41,6 +41,7 @@ export const Event = Schema.TaggedUnion({
 	Failed: { id, message: Schema.String },
 	Start: { id },
 	Commit: { id, url: Schema.String },
+	InPage: { id, url: Schema.String },
 	Title: { id, title: Schema.String },
 	Finish: { id },
 	Crash: { id },

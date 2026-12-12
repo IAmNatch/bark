@@ -490,6 +490,35 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
 					: ActionButton(h, browser, "MakeDefaultBrowser", "Make default", true),
 			),
+			browser.engineTrial &&
+				Row(
+					h,
+					`Browser engine · ${browser.engineTrial.current}`,
+					browser.engineTrial.origin === null
+						? "Open a web page in the default profile to try another engine."
+						: browser.engineTrial.sameWindow
+							? "Reload this tab in the other engine. Sign-ins stay with each engine."
+							: "Open this page in a separate window. Sign-ins stay with each engine.",
+					ActionButton(
+						h,
+						browser,
+						"OpenInOtherEngine",
+						browser.engineTrial.current === "WebKit" ? "Open in Chromium" : "Open in WebKit",
+					),
+				),
+			(browser.engineTrial?.current === "WebKit" || browser.engineTrial?.sameWindow) &&
+				browser.engineTrial.origin !== null &&
+				Row(
+					h,
+					"Use Chromium for this site",
+					`Open addresses for ${browser.engineTrial.origin} from the command bar in Chromium until you close this window.`,
+					Switch(
+						h,
+						"Use Chromium for this site",
+						browser.engineTrial.preferChromium,
+						SettingsMessage.ClickedAction({ id: "ToggleChromiumSite" }),
+					),
+				),
 			...SearchRows(h, browser, model),
 		]),
 		Group(h, "Layout", [

@@ -29,6 +29,12 @@
 	"type": "module",
 	"scripts": {
 		"dev": "turbo dev",
+		"dev:webkit": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/webkit.ts",
+		"dev:netflix": "bun run dev:webkit --netflix",
+		"dev:hybrid": "bun run dev:webkit --hybrid",
+		"test:fairplay": "bun run dev:webkit --fairplay",
+		"test:hybrid": "bun run dev:hybrid --smoke",
+		"test:webkit": "bun run dev:webkit --smoke",
 		"test:electron": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/electron-smoke.ts",
 		"check:engine": "bun scripts/check-engine.ts",
 		"build": "turbo build typecheck",

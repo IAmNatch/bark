@@ -11,6 +11,7 @@
  * left unseen for an hour goes back to sleep, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
+import { EngineTrial, trialUrl } from "./engine/trial.ts"
 import {
 	actionAvailable,
 	modCommand,
@@ -438,6 +439,12 @@ const PROFILE_NAME_MAX = 40
 export class Browser extends Context.Service<Browser>()("bark/Browser", {
 	make: Effect.gen(function* () {
 		const engine = yield* Engine
+		const trial = yield* EngineTrial
+		const chromiumSites = new Set<string>()
+		const chromiumTabs = new WeakSet<OpenTab>()
+		const pendingSwitches = new WeakMap<OpenTab, () => void>()
+		const usesChromium = (open: OpenTab) =>
+			chromiumTabs.has(open) || open.profile.id !== DEFAULT_PROFILE_ID
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
@@ -535,7 +542,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Chromium drops its surface and tiles; laying it back over the page rebuilt them while the
 		 * palette's entrance missed its first frames. Kept, it is still drawn when it is raised.
 		 */
-		const overlayView = uiHost.createUiView()
+		const overlayView = uiHost.createUiView("overlay")
 		window.addView(overlayView, 0)
 
 		/** Every profile's tabs. */
@@ -871,7 +878,55 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 		}
 
+		// Trial windows have independent profiles. Only their default profiles correspond.
+		const trialPage = () =>
+			trial && profile.id === DEFAULT_PROFILE_ID && !profile.private
+				? trialUrl(active()?.url() ?? "")
+				: undefined
+		const trialState = (): Pick<BrowserState, "engineTrial"> => {
+			if (!trial) return {}
+			const origin = trialPage()?.origin ?? null
+			const shown = shownTab()
+			return {
+				engineTrial: {
+					current:
+						trial.current === "Hybrid"
+							? shown && usesChromium(shown)
+								? "Chromium"
+								: "WebKit"
+							: trial.current,
+					sameWindow: trial.current === "Hybrid",
+					origin,
+					preferChromium: origin !== null && chromiumSites.has(origin),
+				},
+			}
+		}
+		const openInOtherEngine = (url: URL) => {
+			if (!trial) return
+			if (overlay?._tag === "Settings") closeOverlay()
+			if (trial.current === "Hybrid") {
+				const open = shownTab()
+				if (open) switchPage(open, url.href)
+				return
+			}
+			showToast(trial.current === "WebKit" ? "OpeningChromium" : "OpeningWebKit")
+			trial.open(url.href)
+		}
+		const wantsChromium = (url: string) => {
+			const address = trialUrl(url)
+			return address !== undefined && chromiumSites.has(address.origin)
+		}
+		const routeToChromium = (input: string) => {
+			if (trial?.current !== "WebKit" || profile.private || profile.id !== DEFAULT_PROFILE_ID)
+				return false
+			const url = trialUrl(input)
+			if (!url || !chromiumSites.has(url.origin)) return false
+			openInOtherEngine(url)
+			return true
+		}
+
 		const state = (): BrowserState => ({
+			...trialState(),
 			profiles: profiles.map((each, index) => ({
 				id: each.id,
 				name: each.name,
@@ -2759,7 +2814,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const closeAsking = (id: TabId, reopenable: boolean) => {
 			const open = tabs.get(id)
 			if (open === undefined || unloading.has(id)) return
-			const keeps = keepsPlace(id)
+			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
 			if (keeps) {
@@ -2782,6 +2837,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Ends a close its page let go of: a Favorite or Pinned tab rests, any other is closed. */
 		const finishClosing = (id: TabId) => {
 			const open = tabs.get(id)
+			if (open && pendingSwitches.has(open)) {
+				const resume = pendingSwitches.get(open)
+				pendingSwitches.delete(open)
+				clearTimeout(unloading.get(id))
+				unloading.delete(id)
+				return resume?.()
+			}
 			if (open !== undefined && resting.has(id)) rest(open)
 			else close(id, true)
 		}
@@ -3584,6 +3646,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				waking: null,
 				color: null,
 			}
+			if (trial?.current === "Hybrid" && wantsChromium(open.url)) chromiumTabs.add(open)
 			tabs.set(id, open)
 			owner.order = moveTab([...owner.order, { id, zone }], id, zone, index, withZone)
 			if (zone === "Pinned") settlePinned(owner)
@@ -3649,7 +3712,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Gives the tab its page and loads it: where it was, with its history, when it slept before. */
 		const wake = (open: OpenTab): View => {
-			const view = engine.createPageView(open.profile.session)
+			const view =
+				trial?.current === "Hybrid" && !usesChromium(open)
+					? trial.createWebKit(open.profile.session)
+					: engine.createPageView(open.profile.session)
 			attach(open, view)
 			// Clear until it draws, so what it showed last (or the theme, for a tab with no snapshot) shows
 			// instead of a blank page.
@@ -3703,6 +3769,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const owner = open.profile
 			view.setBorderRadius(10)
 			const contents = view.page
+			if (trial?.current === "Hybrid" && trial.isChromium(view)) chromiumTabs.add(open)
 			open.view = view
 			open.contents = contents
 			tabOfContents.set(contents.id, open.id)
@@ -3748,6 +3815,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					clearTimeout(unloading.get(open.id))
 					unloading.delete(open.id)
 					resting.delete(open.id)
+					pendingSwitches.delete(open)
 					return false
 				},
 			})
@@ -4438,6 +4506,37 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
+		/** Swap only the page. Opaque frame state belongs to the old engine. */
+		const switchPage = (open: OpenTab, url: string) => {
+			if (unloading.has(open.id)) return
+			const history = historyOf(open)
+			const sameAddress = url === urlOf(open)
+			const swap = () => {
+				if (finding?.tab === open.id) stopFinding()
+				closePage(open)
+				if (!chromiumTabs.delete(open)) chromiumTabs.add(open)
+				open.url = url
+				open.committed = null
+				open.history =
+					sameAddress &&
+					history &&
+					history.entries.length > 1 &&
+					history.entries.every((entry) => trialUrl(entry.url))
+						? {
+								index: history.index,
+								entries: history.entries.map(({ url, title }) => ({ url, title })),
+							}
+						: null
+				if (isShown(open.id)) select(open.id)
+				else wake(open)
+			}
+			// Give Chromium pages their usual chance to cancel navigation with beforeunload.
+			if (usesChromium(open) && live(open)) {
+				pendingSwitches.set(open, swap)
+				closeAsking(open.id, false)
+			} else swap()
+		}
+
 		/** Puts the tab to sleep: its page closes, and it keeps its place, URL, title, icon and history. */
 		const sleep = (open: OpenTab) => {
 			const contents = live(open)
@@ -4903,7 +5002,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ShellCommand.match(command, {
 				OpenTab: ({ input }) => {
 					if (openedSettingsPage(input)) return
-					openTab(profile, resolve(input), true, "Today")
+					const url = resolve(input)
+					if (!routeToChromium(url)) openTab(profile, url, true, "Today")
 				},
 				SelectTab: ({ id }) => select(id),
 				CloseTab: ({ id }) => closeAsking(id, true),
@@ -4917,6 +5017,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const open = tabs.get(id)
 					if (open === undefined || openedSettingsPage(input)) return
 					const url = resolve(input)
+					if (open.profile === profile && routeToChromium(url)) return
+					if (trial?.current === "Hybrid" && !usesChromium(open) && wantsChromium(url))
+						return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -6040,6 +6143,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			ReopenClosedTab: reopenClosedTab,
 			OpenInTab: openPeekInTab,
+			OpenInOtherEngine: () => {
+				const page = trialPage()
+				if (page) openInOtherEngine(page)
+			},
+			ToggleChromiumSite: () => {
+				const page = trialPage()
+				if (!page || !trial || trial.current === "Chromium") return
+				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
+				publish()
+			},
 			DuplicateTab: (tab) => {
 				if (tab !== undefined) openTab(profile, tab.url(), true, "Today")
 			},
@@ -6220,6 +6333,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			/** A tab's page for an agent; the Private profile's tabs have none. */
 			contentsOf: (id: TabId) => (tabs.get(id)?.profile.private === true ? undefined : contentsOf(id)),
+			/** Includes sleeping tabs and tabs in profiles other than the one on screen. */
+			hasTabs: () => tabs.size > 0,
 			/** The active tab for an agent: none while the Private profile is on screen. */
 			activeTabId: () => (profile.private ? null : profile.activeTabId),
 			/** Opens a tab in the profile on screen and gives its id; `run(OpenTab)` cannot. */

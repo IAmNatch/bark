@@ -1,0 +1,461 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+// Only the parent owns stdin. Web pages never receive this transport.
+typealias Object = [String: Any]
+func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {
+  var event = fields
+  event["_tag"] = tag
+  event["id"] = id
+  guard var line = try? JSONSerialization.data(withJSONObject: event) else { return }
+  #if EMBEDDED
+  String(decoding: line, as: UTF8.self).withCString(barkEmit)
+  #else
+  line.append(10)
+  FileHandle.standardOutput.write(line)
+  #endif
+}
+func reply(_ id: Int, _ value: Any? = nil, _ error: Error? = nil) {
+  var result: Object = ["value": value ?? NSNull()]
+  if let error { result["error"] = error.localizedDescription }
+  if !JSONSerialization.isValidJSONObject(result) {
+    result = ["value": NSNull(), "error": "Unsupported JavaScript result"]
+  }
+  emit("Result", id, result)
+}
+#if EMBEDDED
+var assetsRoot: URL?
+#else
+let assetsRoot: URL? = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+  .resolvingSymlinksInPath()
+#endif
+let invalid = URLError(.unsupportedURL)
+final class Assets: NSObject, WKURLSchemeHandler {
+  var requests = [Int: WKURLSchemeTask]()
+  var next = 0
+  func finish(_ task: WKURLSchemeTask, _ data: Data, _ mime: String) {
+    guard let url = task.request.url, !mime.isEmpty else {
+      task.didFailWithError(invalid)
+      return
+    }
+    task.didReceive(
+      URLResponse(
+        url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil))
+    task.didReceive(data)
+    task.didFinish()
+  }
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    guard let url = task.request.url else {
+      task.didFailWithError(invalid)
+      return
+    }
+    if url.scheme != "bark-ui" {
+      next += 1
+      requests[next] = task
+      emit("Resource", next, ["url": url.absoluteString])
+      return
+    }
+    guard let root = assetsRoot else { task.didFailWithError(invalid); return }
+    let file = root.appendingPathComponent(url.path).standardizedFileURL.resolvingSymlinksInPath()
+    guard url.host == "app", file.path.hasPrefix(root.path + "/"),
+      let data = try? Data(contentsOf: file)
+    else {
+      task.didFailWithError(invalid)
+      return
+    }
+    let mime =
+      file.pathExtension == "js"
+      ? "text/javascript"
+      : UTType(filenameExtension: file.pathExtension)?.preferredMIMEType
+        ?? "application/octet-stream"
+    finish(task, data, mime)
+  }
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+    requests = requests.filter { $0.value !== task }
+  }
+}
+let assets = Assets()
+let bridge = """
+  (() => {
+   const send=(channel,payload=null)=>window.webkit.messageHandlers.bark.postMessage({channel,payload})
+   const listeners=new Map()
+   const listen=(channel,fn)=>{
+    const set=listeners.get(channel) || new Set()
+    set.add(fn)
+    listeners.set(channel,set)
+    return ()=>set.delete(fn)
+   }
+   window.bark=Object.freeze({
+    ready:()=>send('bark:ready'), send:command=>send('bark:command',command),
+    onState:fn=>listen('bark:state',fn),onHistory:fn=>listen('bark:history',fn)
+   })
+   window.receiveBark=(channel,payload)=>listeners.get(channel)?.forEach(fn=>fn(payload))
+  })()
+  """
+var stores = [String: WKWebsiteDataStore]()
+final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+  let id: Int
+  let ui: Bool
+  #if EMBEDDED
+  let container = WebSurface()
+  #endif
+  let view: WKWebView
+  // WebKit can release named worlds between evaluations. Keep each one for the tab's lifetime
+  // so isolated scripts can observe their own state across calls, including video frame counts.
+  private var worlds = [Int: WKContentWorld]()
+  func scriptWorld(_ id: Int?) -> WKContentWorld {
+    guard let id else { return .page }
+    if let world = worlds[id] { return world }
+    let world = WKContentWorld.world(name: "Bark-\(id)")
+    worlds[id] = world
+    return world
+  }
+  var title: NSKeyValueObservation?
+  var address: NSKeyValueObservation?
+  init(_ id: Int, _ profile: String?) {
+    self.id = id
+    ui = profile == nil
+    let config = WKWebViewConfiguration()
+    if let profile {
+      // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
+      if ProcessInfo.processInfo.environment["BARK_TRIAL_FAIRPLAY"] == "1" {
+        config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
+      }
+      // Experimental profiles never share Safari's or Electron's website data.
+      let store = stores[profile] ?? .nonPersistent()
+      stores[profile] = store
+      config.websiteDataStore = store
+    } else {
+      config.websiteDataStore = .nonPersistent()
+      for scheme in ["bark-ui", "bark-icon", "bark-file", "bark-snapshot"] {
+        config.setURLSchemeHandler(assets, forURLScheme: scheme)
+      }
+      config.userContentController.addUserScript(
+        WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    super.init()
+    #if EMBEDDED
+    container.addSubview(view)
+    #endif
+    view.navigationDelegate = self
+    view.wantsLayer = true
+    view.layer?.masksToBounds = true
+    if ui {
+      view.setValue(false, forKey: "drawsBackground")
+      config.userContentController.add(self, name: "bark")
+    } else {
+      // A single-page app can change its address without a new navigation delegate callback.
+      address = view.observe(\.url, options: .new) { [weak self] view, _ in
+        if let self, !view.isLoading, let url = view.url {
+          emit("InPage", self.id, ["url": url.absoluteString])
+        }
+      }
+      title = view.observe(\.title, options: .new) { [weak self] view, _ in
+        if let self, let text = view.title { emit("Title", self.id, ["title": text]) }
+      }
+    }
+  }
+  func dispose() {
+    view.configuration.userContentController.removeScriptMessageHandler(forName: "bark")
+    view.navigationDelegate = nil
+    view.stopLoading()
+    #if EMBEDDED
+    container.removeFromSuperview()
+    #endif
+    view.removeFromSuperview()
+  }
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard ui, message.frameInfo.isMainFrame, message.webView === view,
+      let url = message.frameInfo.request.url,
+      url.scheme == "bark-ui", url.host == "app", url.path == "/index.html",
+      let body = message.body as? Object, let channel = body["channel"] as? String,
+      ["bark:ready", "bark:command"].contains(channel)
+    else { return }
+    emit("Message", id, ["channel": channel, "payload": body["payload"] ?? NSNull()])
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = action.request.url else {
+      decisionHandler(.cancel)
+      return
+    }
+    if ui {
+      decisionHandler(
+        action.targetFrame?.isMainFrame == true && url.scheme == "bark-ui" && url.host == "app"
+          && url.path == "/index.html" ? .allow : .cancel)
+    } else if !["https", "http", "about", "data", "blob"].contains(url.scheme ?? "") {
+      decisionHandler(.cancel)
+    } else if action.targetFrame == nil {
+      emit("Open", id, ["url": url.absoluteString])
+      decisionHandler(.cancel)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    emit("Start", id)
+  }
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    emit("Commit", id, ["url": webView.url?.absoluteString ?? ""])
+  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    emit("Title", id, ["title": webView.title ?? ""])
+    emit("Finish", id)
+  }
+  func fail(_ error: Error) {
+    if (error as NSError).code != NSURLErrorCancelled {
+      emit("Failed", id, ["message": error.localizedDescription])
+    }
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    fail(error)
+  }
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) { fail(error) }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { emit("Crash", id) }
+}
+var pages = [Int: Tab]()
+final class Surface: NSView { override var isFlipped: Bool { true } }
+final class Host: NSObject, NSWindowDelegate {
+  let window: NSWindow
+  let id: Int
+  init(_ id: Int, _ cmd: Object) {
+    self.id = id
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: cmd.number("width"), height: cmd.number("height")),
+      styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    super.init()
+    window.isReleasedWhenClosed = false
+    window.delegate = self
+    window.minSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
+    window.title = "Bark · WebKit"
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.contentView = Surface()
+    window.center()
+  }
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    emit("Close", id)
+    return false
+  }
+  func windowDidResize(_ notification: Notification) {
+    guard let size = window.contentView?.bounds.size else { return }
+    emit("Size", id, ["width": size.width, "height": size.height])
+  }
+  func windowDidBecomeKey(_ notification: Notification) { emit("Key", id, ["active": true]) }
+  func windowDidResignKey(_ notification: Notification) { emit("Key", id, ["active": false]) }
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    emit("FullScreen", id, ["value": true])
+  }
+  func windowDidExitFullScreen(_ notification: Notification) {
+    emit("FullScreen", id, ["value": false])
+  }
+}
+var windows = [Int: Host]()
+extension Dictionary where Key == String, Value == Any {
+  func number(_ key: String) -> CGFloat { CGFloat((self[key] as? NSNumber)?.doubleValue ?? 0) }
+  var rect: NSRect {
+    let r = self["rect"] as? Object ?? [:]
+    return NSRect(
+      x: r.number("x"), y: r.number("y"), width: r.number("width"), height: r.number("height"))
+  }
+}
+func apply(_ cmd: Object) {
+  guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
+  let window = windows[id]?.window
+  let tab = pages[id]
+  let view = tab?.view
+  let value = cmd["value"] as? Bool ?? false
+  let serial = cmd["serial"] as? Int ?? 0
+  let profile = cmd["profile"] as? String
+  switch op {
+  case "window": windows[id] = Host(id, cmd)
+  case "create":
+    pages[id] = Tab(id, profile)
+    emit("Ready", id)
+  case "dispose": pages.removeValue(forKey: id)?.dispose()
+  case "retire": if let profile { stores.removeValue(forKey: profile) }
+  case "frame":
+    if let window { window.setFrame(window.frameRect(forContentRect: cmd.rect), display: true) }
+  case "bounds": view?.frame = cmd.rect
+  case "stack":
+    let order = (cmd["pages"] as? [Int] ?? []).compactMap { pages[$0]?.view }
+    if let content = window?.contentView { content.subviews = order }
+  case "visible": view?.isHidden = !value
+  case "radius": view?.layer?.cornerRadius = cmd.number("value")
+  case "buttons":
+    for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      window?.standardWindowButton(button)?.isHidden = !value
+    }
+  case "show":
+    window?.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  case "showInactive": window?.orderBack(nil)
+  case "focusWindow": window?.makeKey()
+  case "close": windows.removeValue(forKey: id)?.window.close()
+  case "fullscreen":
+    if window?.styleMask.contains(.fullScreen) != value { window?.toggleFullScreen(nil) }
+  case "minimize": window?.miniaturize(nil)
+  case "maximize": window?.zoom(nil)
+  case "focus": view?.window?.makeFirstResponder(view)
+  case "zoom": view?.pageZoom = cmd.number("value")
+  case "reload": view?.reload()
+  case "navigate", "ui":
+    guard let tab, tab.ui == (op == "ui"), let raw = cmd["url"] as? String,
+      let url = URL(string: raw)
+    else {
+      emit("Failed", id, ["message": "Invalid navigation"])
+      return
+    }
+    // A sleeping tab can have a saved history that predates this native view.
+    if let offset = cmd["offset"] as? Int, offset != 0,
+      let item = tab.view.backForwardList.item(at: offset), item.url == url
+    {
+      tab.view.go(to: item)
+    } else {
+      tab.view.load(URLRequest(url: url))
+    }
+  case "message":
+    guard tab?.ui == true, let name = cmd["channel"] as? String,
+      ["bark:state", "bark:history"].contains(name), let value = cmd["payload"]
+    else { return }
+    view?.callAsyncJavaScript(
+      "window.receiveBark(channel,payload)", arguments: ["channel": name, "payload": value],
+      in: nil, in: .page, completionHandler: nil)
+  case "script":
+    guard let tab, let code = cmd["code"] as? String else {
+      reply(serial, nil, invalid)
+      return
+    }
+    let world = tab.scriptWorld(cmd["world"] as? Int)
+    tab.view.evaluateJavaScript(code, in: nil, in: world) { result in
+      switch result {
+      case .success(let value): reply(serial, value)
+      case .failure(let error): reply(serial, nil, error)
+      }
+    }
+  case "capture":
+    guard let view else {
+      reply(serial, nil, invalid)
+      return
+    }
+    let settings = WKSnapshotConfiguration()
+    settings.snapshotWidth = cmd["maxWidth"] as? NSNumber
+    view.takeSnapshot(with: settings) { image, error in
+      let bitmap = image?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
+      let data = bitmap?.representation(
+        using: settings.snapshotWidth == nil ? .png : .jpeg, properties: [:])
+      reply(serial, data?.base64EncodedString(), error)
+    }
+  case "clear":
+    guard let profile, let store = stores[profile] else {
+      reply(serial)
+      return
+    }
+    let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+    let types =
+      (cmd["cache"] as? Bool) == true
+      ? cache : WKWebsiteDataStore.allWebsiteDataTypes().subtracting(cache)
+    if let origin = cmd["origin"] as? String {
+      guard let host = URL(string: origin)?.host else {
+        reply(serial, nil, invalid)
+        return
+      }
+      store.fetchDataRecords(ofTypes: types) { records in
+        store.removeData(ofTypes: types, for: records.filter { $0.displayName == host }) {
+          reply(serial)
+        }
+      }
+    } else {
+      store.removeData(ofTypes: types, modifiedSince: .distantPast) { reply(serial) }
+    }
+  case "resource":
+    if let task = assets.requests.removeValue(forKey: id), let mime = cmd["mime"] as? String,
+      let encoded = cmd["data"] as? String, let data = Data(base64Encoded: encoded)
+    {
+      assets.finish(task, data, mime)
+    }
+  case "clipboard":
+    if let text = cmd["value"] as? String {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    }
+  case "find":
+    let options = WKFindConfiguration()
+    options.backwards = cmd["backwards"] as? Bool ?? false
+    view?.find(cmd["text"] as? String ?? "", configuration: options) { result in
+      emit("Found", id, ["found": result.matchFound, "request": cmd["request"] ?? 0])
+    }
+  case "print": view?.printOperation(with: .shared).run()
+  default: break
+  }
+}
+#if EMBEDDED
+@_silgen_name("bark_emit")
+func barkEmit(_ json: UnsafePointer<CChar>)
+
+// Coordinates sent by Bark start at the top left. Leave hits outside the page to the
+// Chromium siblings (including the sidebar) underneath this transparent container.
+final class WebSurface: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
+
+@_cdecl("bark_apply")
+public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawPointer?) {
+  guard let cmd = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json))) as? Object,
+    let op = cmd["op"] as? String else { return }
+  if op == "assets", assetsRoot == nil, let path = cmd["path"] as? String {
+    assetsRoot = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+    return
+  }
+  if op == "clickAt", let pointer, ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+    // Exercise AppKit hit testing, including transparent siblings, in the smoke window.
+    let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+    guard let window = parent.window else { return }
+    var point = NSPoint(x: parent.bounds.midX, y: parent.bounds.midY)
+    if cmd["x"] != nil && cmd["y"] != nil {
+      point.x = cmd.number("x")
+      point.y = parent.isFlipped ? cmd.number("y") : parent.bounds.height - cmd.number("y")
+    }
+    let location = parent.convert(point, to: nil)
+    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+      if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+        window.sendEvent(event)
+      }
+    }
+    return
+  }
+  guard op == "stack" else { apply(cmd); return }
+  guard let pointer, let order = cmd["pages"] as? [Int] else { return }
+  let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+  let surfaces = order.compactMap { pages[$0]?.container }
+  for case let surface as WebSurface in parent.subviews where !surfaces.contains(surface) {
+    surface.removeFromSuperview()
+  }
+  // The overlay parks below the sidebar when closed. Hide it there because AppKit
+  // draws every native web surface over Electron's shared compositor.
+  for (index, id) in order.enumerated() {
+    guard let tab = pages[id] else { continue }
+    let surface = tab.container
+    surface.isHidden = tab.ui && index == 0
+    surface.frame = parent.bounds
+    surface.autoresizingMask = [.width, .height]
+    parent.addSubview(surface, positioned: .above, relativeTo: nil)
+  }
+}
+#endif

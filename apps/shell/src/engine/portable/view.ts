@@ -218,6 +218,17 @@ export const makeView = (
 				target = undefined
 				bus.emit(PageEvent.Navigated({ url }))
 			},
+			InPage: (event) => {
+				if (!url || url === event.url || loading) return
+				url = event.url
+				history = {
+					...history,
+					entries: history.entries.map((entry, i) =>
+						i === history.index ? { url, title } : entry,
+					),
+				}
+				bus.emit(PageEvent.NavigatedInPage({ url, mainFrame: true }))
+			},
 			Title: (event) => {
 				title = event.title
 				history = {

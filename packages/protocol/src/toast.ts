@@ -7,6 +7,8 @@
 import { Schema } from "effect"
 
 export const ToastKind = Schema.Literals([
+	"OpeningChromium",
+	"OpeningWebKit",
 	"CopiedUrl",
 	"CopiedMarkdownUrl",
 	"CopiedScreenshot",
