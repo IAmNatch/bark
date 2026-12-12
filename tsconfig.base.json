@@ -24,6 +24,8 @@
 					"effect/Stdio",
 					"effect/ai",
 					"effect/cli",
+					"effect/eventlog",
+					"effect/reactivity",
 					"effect/http",
 					"effect/observability",
 					"effect/process",

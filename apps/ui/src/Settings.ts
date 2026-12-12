@@ -60,6 +60,7 @@ import { type Glyph, Icon, ProfileMark } from "./Icon.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { RadioButton, SheetClose, Shortcut } from "./SheetControls.ts"
+import { SyncSettings } from "./SyncSettings.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { backdropFill, grainOpacity, shownTheme, themeStyle } from "./theme.ts"
 import {
@@ -816,6 +817,7 @@ const Profiles = (h: H, browser: BrowserState, model: SettingsModel) => {
 		h.div
 			.class("settings-group-foot")
 			.children(ActionButton(h, browser, "NewProfile", "New profile", true)),
+		browser.sync && SyncSettings(h, { key: browser.activeProfileId, props: browser.sync }),
 	]
 }
 

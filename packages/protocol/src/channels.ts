@@ -2,6 +2,7 @@
 export const Channel = {
 	state: "bark:state",
 	command: "bark:command",
+	sync: "bark:sync",
 	ready: "bark:ready",
 	/** A tab's page reporting its media (`MediaReport`), from the tabs' preload. */
 	media: "bark:media",

@@ -48,6 +48,8 @@ import {
 	type SidePanel,
 	type TabGroup,
 	type BrowserState,
+	SyncRequest,
+	type SyncStatus,
 	Channel,
 	ExtensionInstall,
 	MenuId,
@@ -248,6 +250,8 @@ import {
 	savedPinnedExtensions,
 	savedThemes,
 } from "./saved.ts"
+import { makeSync } from "./sync/controller.ts"
+import { applySidebar } from "./sync/model.ts"
 import { Storage } from "./storage.ts"
 import {
 	describe as describePinned,
@@ -471,7 +475,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The profiles and which is active; each profile's own files are in its directory (`profiles.ts`). */
 		const profilesFile = join(userData, "profiles.json")
 
-		const restoredLayout = savedLayout.read(yield* storage.load(layoutFile, savedLayout.readable))
+		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
+		const restoredLayout = savedLayout.read(layoutText)
 		/** Whether the UI draws the window's buttons rather than macOS's traffic lights: off macOS. */
 		const drawnButtons =
 			process.platform !== "darwin" || (!desktop.isPackaged && DRAWN_BUTTONS_FOR_DEVELOPMENT)
@@ -638,13 +643,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Whether Bark was left (another app, minimized, hidden) and its window has not had the focus since. */
 		let appLeft = false
 		/** Every theme, and in `themeId` the active profile's: the one the window shows. */
-		let themes = savedThemes.read(yield* storage.load(themesFile, savedThemes.readable))
+		const themesText = yield* storage.load(themesFile, savedThemes.readable)
+		let themes = savedThemes.read(themesText)
 		const themesSave = yield* makeTimer
 		const appearance = (): Scheme => desktop.appearance()
-		const savedProfiles = readProfiles(
-			yield* storage.load(profilesFile, readableProfiles),
-			themes.themeId,
-		)
+		const profilesText = yield* storage.load(profilesFile, readableProfiles)
+		const savedProfiles = readProfiles(profilesText, themes.themeId)
 		const profiles: Array<Profile> = []
 		const popupListeners = new Set<
 			(session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void
@@ -865,7 +869,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 		}
 
+		let syncStatus: SyncStatus | undefined
 		const state = (): BrowserState => ({
+			sync: profile.private ? undefined : syncStatus,
 			profiles: profiles.map((each, index) => ({
 				id: each.id,
 				name: each.name,
@@ -2610,7 +2616,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					profile)
 
 		/** An edited preset is saved as a copy under a new id. */
-		const newThemeId = (): ThemeId => ThemeIdSchema.make(`custom-${Date.now().toString(36)}`)
+		const newThemeId = (): ThemeId => ThemeIdSchema.make(`custom-${randomUUID()}`)
 
 		const notify = (message: string, detail: string) =>
 			desktop.ask(window, { kind: "Info", message, detail })
@@ -4805,7 +4811,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						if (tearingDown()) break
 						const { owner, ready } = yield* Effect.suspend(() =>
 							startProfile({
-								id: ProfileId.make(randomUUID().slice(0, 8)),
+								id: ProfileId.make(randomUUID()),
 								name: space.title,
 								themeId: themedIds.has(arcThemeId(space.id))
 									? arcThemeId(space.id)
@@ -5467,7 +5473,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			void runFork(
 				Effect.suspend(() =>
 					startProfile({
-						id: ProfileId.make(randomUUID().slice(0, 8)),
+						id: ProfileId.make(randomUUID()),
 						name: nextProfileName(profiles.map((each) => each.name)),
 						themeId: nextProfileTheme(profiles.map((each) => each.themeId)),
 						icon: nextProfileIcon(profiles.map((each) => each.icon)),
@@ -5908,13 +5914,89 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		uiHost.loadUi(ui)
 		uiHost.loadUi(overlayView, OVERLAY_QUERY)
 
+		const incomplete = new Set<ProfileId>()
 		for (const each of profiles) {
-			yield* tabPersistence.restore(each)
+			if (!(yield* tabPersistence.restore(each))) incomplete.add(each.id)
 			// The tab on screen may have come back in a split, whose other panes show with it.
 			if (each === profile && each.activeTabId !== null) select(each.activeTabId)
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		const sync = yield* makeSync({
+			root: userData,
+			restored: {
+				sidebarsMissing: incomplete,
+				profiles: profilesText !== undefined && readableProfiles(profilesText) === "Whole",
+				themes: themesText !== undefined && savedThemes.readable(themesText) === "Whole",
+				layout: layoutText !== undefined && savedLayout.readable(layoutText) === "Whole",
+			},
+			available: () => !profile.private && !tearingDown(),
+			model: () => ({ profiles, tabs, themes: themes.themes, prefs }),
+			addProfile: (meta) =>
+				Effect.gen(function* () {
+					const { owner, ready } = yield* startProfile(meta)
+					runFork(ready.pipe(Effect.forkIn(owner.scope)))
+				}).pipe(profileStarts.withPermit),
+			apply: ({ metas, themes: custom, sidebars, prefs: settings }) => {
+				for (const meta of metas) {
+					const owner = profileOf(meta.id)
+					if (!owner || owner.private) continue
+					owner.name = meta.name
+					owner.icon = meta.icon
+					owner.themeId = meta.themeId
+					applySidebar(owner, tabs, sidebars.get(meta.id), (url) =>
+						addTab(owner, "Pinned", { url }),
+					)
+					settlePinned(owner)
+					owner.activeTabId ??= owner.order[0]?.id ?? null
+				}
+				const retained = new Set(custom.map((theme) => theme.id))
+				themes = normalize(
+					addThemes(
+						{
+							themeId: profile.themeId,
+							themes: themes.themes.filter((theme) => retained.has(theme.id)),
+						},
+						custom,
+					),
+				)
+				if (settings.addressBar !== undefined) setAddressBar(settings.addressBar)
+				if (settings.confirmQuit !== undefined) changeLayout({ confirmQuit: settings.confirmQuit })
+				publish()
+			},
+			persist: () =>
+				Effect.suspend(() => {
+					// Include newly assigned pin ids in ordinary local durability before advancing the checkpoint.
+					const writes = [
+						storage.save(
+							profilesFile,
+							encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
+						),
+						storage.save(themesFile, savedThemes.write(themes)),
+						storage.save(layoutFile, savedLayout.write(prefs)),
+					]
+					save((file, text) => writes.push(storage.save(file, text)), true)
+					return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
+				}),
+			publish: (status) => {
+				syncStatus = status
+				if (overlay?._tag === "Settings") publish()
+			},
+		})
+		const decodeSync = Schema.decodeUnknownOption(SyncRequest)
+		yield* onMessages(Channel.sync, ({ page, fromUiDocument, fromMainFrame, payload }) => {
+			if (
+				page !== overlayView.page ||
+				!fromUiDocument ||
+				!fromMainFrame ||
+				overlay?._tag !== "Settings" ||
+				profile.private
+			)
+				return
+			const request = decodeSync(payload)
+			if (Option.isSome(request)) runFork(sync(request.value))
+		})
+		yield* sync({ _tag: "Now" }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped)
 
 		// A page's edge changes without telling anyone (a header that turns solid on scroll, a theme toggled):
 		// the tabs on screen are looked at again every so often.
