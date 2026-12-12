@@ -53,8 +53,9 @@ export const siteOf = (url: string) => {
 
 /**
  * What the player shows of the tab: the session's metadata where the page set it, the tab's title and icon
- * where it did not. Media playing in a frame of another site reports nothing, so a tab making sound
- * counts as playing whatever its page said.
+ * where it did not. The icon goes with the artwork, not in its place: an icon is drawn at its own size, and
+ * stretched over the artwork's tile it would blur. Media playing in a frame of another site reports
+ * nothing, so a tab making sound counts as playing whatever its page said.
  */
 export const nowPlayingOf = (tab: MediaTab, artwork: (src: string) => string | null): NowPlaying => {
 	const { media } = tab
@@ -63,7 +64,8 @@ export const nowPlayingOf = (tab: MediaTab, artwork: (src: string) => string | n
 		title: (media === null || media.title === "" ? tab.title : media.title).slice(0, MAX_TEXT),
 		artist: (media?.artist ?? "").slice(0, MAX_TEXT),
 		site: siteOf(tab.url),
-		artwork: (media?.artwork == null ? null : artwork(media.artwork)) ?? tab.favicon,
+		artwork: media?.artwork == null ? null : artwork(media.artwork),
+		favicon: tab.favicon,
 		playing: playingNow(tab),
 		muted: tab.muted,
 		canPrevious: media?.canPrevious === true,

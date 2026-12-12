@@ -3,18 +3,19 @@
  * playing, stacked, with its artwork and controls.
  */
 import { type NowPlaying } from "@bark/protocol"
-import { Icon } from "../Icon.ts"
+import { type Glyph, Icon } from "../Icon.ts"
 import { AppMessage, type H } from "./def.ts"
 
+/** `transport` skips tracks, `primary` plays and pauses, `sound` mutes: each has its place in the row. */
 const MediaButton = (
 	h: H,
-	glyph: Parameters<typeof Icon>[1],
+	glyph: Glyph,
 	label: string,
 	message: AppMessage,
-	primary = false,
+	role: "transport" | "primary" | "sound" = "transport",
 ) =>
 	h.button
-		.class("media-button", primary && "primary")
+		.class("media-button", role)
 		.attrs({ "aria-label": label, title: label })
 		.on("click", message)
 		.children(Icon(h, glyph))
@@ -22,10 +23,31 @@ const MediaButton = (
 /** Three bars that bounce on the artwork's corner while the tab plays. */
 const MediaBars = (h: H) => h.span.class("media-bars").attr("aria-hidden", "true").children(h.i, h.i, h.i)
 
+const cssUrl = (src: string | null) => (src === null ? "none" : `url(${JSON.stringify(src)})`)
+
+/**
+ * The player's picture. The session's artwork fills the tile. Under it is the tab's icon at its own size,
+ * on a blur of itself: an icon is a few pixels across and stretched over the tile it would smear, so it is
+ * what shows for a page with no artwork, and for one whose artwork does not load.
+ */
+const MediaArtwork = (h: H, media: NowPlaying) =>
+	h.span.class("media-artwork").children(
+		h.span
+			.class("media-tile")
+			.style({ "--art": cssUrl(media.artwork), "--icon": cssUrl(media.favicon) })
+			.children(
+				media.favicon === null
+					? Icon(h, "sound")
+					: h.img.class("media-icon").attrs({ src: media.favicon, alt: "", draggable: "false" }),
+			),
+		media.playing && MediaBars(h),
+	)
+
 /**
  * One media player, as Arc's: what a tab off screen is playing, with its artwork, title and site, and its
- * controls. Clicking the artwork or the title goes to the tab; the close button, shown on hover, pauses it
- * and hides the player. `depth` is its place in the stack, 0 in front.
+ * controls: the track buttons together under the card's middle, mute at its edge. Clicking the artwork or
+ * the title goes to the tab; the close button, shown on hover, pauses it and hides the player. `depth` is
+ * its place in the stack, 0 in front.
  */
 const MediaPlayer = (h: H, media: NowPlaying, depth: number) => {
 	const id = media.tabId
@@ -46,13 +68,7 @@ const MediaPlayer = (h: H, media: NowPlaying, depth: number) => {
 				.attr("title", `Go to ${media.title}`)
 				.on("click", AppMessage.ClickedMediaPlayer({ id }))
 				.children(
-					h.span
-						.class("media-artwork")
-						.style({
-							backgroundImage:
-								media.artwork === null ? "none" : `url(${JSON.stringify(media.artwork)})`,
-						})
-						.children(media.artwork === null && Icon(h, "sound"), media.playing && MediaBars(h)),
+					MediaArtwork(h, media),
 					h.span
 						.class("media-text")
 						.children(
@@ -70,8 +86,20 @@ const MediaPlayer = (h: H, media: NowPlaying, depth: number) => {
 						AppMessage.ClickedMediaPrevious({ id }),
 					).disabled(!media.canPrevious),
 					media.playing
-						? MediaButton(h, "pause", "Pause", AppMessage.ClickedMediaPause({ id }), true)
-						: MediaButton(h, "play", "Play", AppMessage.ClickedMediaPlay({ id }), true),
+						? MediaButton(
+								h,
+								"pause-solid",
+								"Pause",
+								AppMessage.ClickedMediaPause({ id }),
+								"primary",
+							)
+						: MediaButton(
+								h,
+								"play-solid",
+								"Play",
+								AppMessage.ClickedMediaPlay({ id }),
+								"primary",
+							),
 					MediaButton(h, "next", "Next Track", AppMessage.ClickedMediaNext({ id })).disabled(
 						!media.canNext,
 					),
@@ -80,6 +108,7 @@ const MediaPlayer = (h: H, media: NowPlaying, depth: number) => {
 						media.muted ? "muted" : "sound",
 						media.muted ? "Unmute" : "Mute",
 						AppMessage.ClickedMediaSound({ id }),
+						"sound",
 					),
 				),
 		)
