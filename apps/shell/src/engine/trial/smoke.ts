@@ -160,6 +160,16 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 			return yield* Effect.die("Selecting a tab replaced a live page")
 		yield* testClick(back)
 		console.log("Site preference and switching between live tabs passed")
+		// The UI clears the origin in both sessions and reloads the initiating page.
+		yield* back.run("window.beforeClear = true")
+		yield* browser.clearSiteData(back)
+		while (back.isLoading() || (yield* back.run("window.beforeClear === true"))) yield* Effect.sleep(30)
+		yield* second.loadAndWait(second.url())
+		for (const page of [back, second]) {
+			if (!(yield* page.run("localStorage.getItem('test') === null")))
+				return yield* Effect.die("Clearing site data left storage in " + page.title())
+		}
+		console.log("Local site data cleared in both engines")
 	}).pipe(Effect.timeout("45 seconds"))
 
 export const checkWebKit = Effect.gen(function* () {

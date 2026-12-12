@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { serveCheck } from "./check.ts"
+import { fairPlayDemo, serveCheck } from "./check.ts"
 import { trialUrl } from "../trial.ts"
 
 const hybrid = process.argv[2] === "--hybrid"
@@ -99,7 +99,7 @@ if (smoke || fairPlay) {
 
 const initial = hybrid ? "chromium" : "webkit"
 if (fairPlay) {
-	open("webkit", "https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm")
+	open("webkit", fairPlayDemo)
 } else if (smoke || !input) {
 	open(initial, await serveCheck(smoke))
 } else {

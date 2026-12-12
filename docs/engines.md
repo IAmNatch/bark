@@ -72,9 +72,11 @@ VMP signing, so a streaming service can still refuse playback. The release build
 
 Run `bun run test:fairplay` and keep the window visible. This opens the public
 [EZDRM demo](https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm) in standalone
-WebKit. Only this test adds a Safari compatibility token to the user agent so the demo selects
-its FairPlay stream. It plays muted and requires the demo to report a license, the player to have
-keys attached and at least 60 video frame callbacks over at least five seconds of playback.
+WebKit. Run `bun run package:hybrid --fairplay` for the same check in the packaged app after
+switching from WebKit to Chromium and back. Only the explicit FairPlay tests add a Safari
+compatibility token to the user agent so the demo selects its FairPlay stream. The test plays
+muted and requires a license report, keys attached to the player and at least 60 video frame
+callbacks over at least five seconds of playback.
 The window closes automatically. The check depends on the network and the demo's status messages.
 It cannot establish whether a subscription service will accept Bark.
 
@@ -93,9 +95,10 @@ the session.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
 - `bun run test:hybrid` opens a visible test window to exercise native clicks in both engines and the
-  palette. It checks the window and tab identities, address, separate storage and return through
-  Settings. When the test window is completely covered, the log reports a native hit test in place
-  of click delivery. It also checks Widevine MediaKeys when the component is available.
+  palette. It checks window and tab identities, the address, separate storage, the return through
+  Settings and clearing the local site's storage in both engines. When the window is completely
+  covered, the log reports a native hit test in place of click delivery. It also checks Widevine
+  MediaKeys when the component is available.
 - `bun run test:webkit` runs the offline browsing checks in WebKit, opens a local test page in Chromium
   from the palette, sends it back through Settings and checks site routing and idle shutdown. If the
   Widevine component loads, it also requests the key system and creates MediaKeys. The first download

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join } from "node:path"
 
+export const fairPlayDemo = "https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm"
+
 // Both hosts visit the same loopback origin. Keep the page self-contained so a packaged
 // preview can run outside the checkout, with no server left after the trial exits.
 export const serveCheck = (smoke: boolean) => {

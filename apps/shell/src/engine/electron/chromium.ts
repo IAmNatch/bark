@@ -2,7 +2,6 @@ import { spawn } from "node:child_process"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
-import { serveCheck } from "../trial/check.ts"
 import { Effect, Layer } from "effect"
 import { app, BaseWindow } from "electron"
 import { Browser } from "../../browser.ts"
@@ -13,6 +12,8 @@ import { chromeUserAgent } from "../../user-agent.ts"
 import { ElectronDesktop } from "./ElectronDesktop.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
 import { quitWithoutAsking } from "./quitting.ts"
+import { fairPlayDemo, serveCheck } from "../trial/check.ts"
+import { checkFairPlay } from "../trial/fairplay.ts"
 import { acceptPages, handoff, launcherProfile, smoke } from "../trial/window.ts"
 import { connectWebKit } from "./hybrid.ts"
 import { checkChromium, checkHybrid } from "../trial/smoke.ts"
@@ -53,6 +54,14 @@ Effect.runPromise(
 			if (smoke) {
 				const [first] = BaseWindow.getAllWindows()
 				yield* checkHybrid(embedded.clickAt)
+				if (app.isPackaged && process.env.BARK_TRIAL_FAIRPLAY === "1") {
+					const browser = yield* Browser
+					const id = browser.activeTabId()
+					const page = id && browser.contentsOf(id)
+					if (!page || page.id >= 0) return yield* Effect.die("Expected the restored WebKit tab")
+					page.load(fairPlayDemo)
+					yield* checkFairPlay
+				}
 				if (!first || BaseWindow.getAllWindows().length !== 1 || first.isDestroyed())
 					return yield* Effect.die("The host window changed")
 				console.log("Both engines used the same native window")

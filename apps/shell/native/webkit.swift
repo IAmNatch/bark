@@ -118,12 +118,16 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     ui = profile == nil
     let config = WKWebViewConfiguration()
     if let profile {
-      #if !EMBEDDED
       // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
-      if ProcessInfo.processInfo.environment["BARK_TRIAL_FAIRPLAY"] == "1" {
+      let environment = ProcessInfo.processInfo.environment
+      #if EMBEDDED
+      let test = environment["BARK_TRIAL_SMOKE"] == "1"
+      #else
+      let test = true
+      #endif
+      if test && environment["BARK_TRIAL_FAIRPLAY"] == "1" {
         config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
       }
-      #endif
       // Experimental profiles never share Safari's or Electron's website data.
       let store = stores[profile] ?? .nonPersistent()
       stores[profile] = store

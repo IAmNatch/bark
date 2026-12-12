@@ -3,6 +3,12 @@
 # or update feed. Stage the same Electron runtime and fuses as the release on this Mac.
 set -euo pipefail
 cd ${0:A:h:h}
+FAIRPLAY=0
+case "${1:-}" in
+	--fairplay) FAIRPLAY=1 ;;
+	"") ;;
+	*) echo "Usage: $0 [--fairplay]" >&2; exit 1 ;;
+esac
 ARCH=$(uname -m)
 [[ $ARCH != x86_64 ]] || ARCH=x64
 WORK=$(mktemp -d)
@@ -34,7 +40,7 @@ bun apps/shell/scripts/fuses.ts "$APP"
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 bun apps/shell/scripts/fuses.ts --check "$APP"
-BARK_TRIAL_SMOKE=1 "$APP/Contents/MacOS/Bark Hybrid" | tee $WORK/smoke.log
+BARK_TRIAL_SMOKE=1 BARK_TRIAL_FAIRPLAY=$FAIRPLAY "$APP/Contents/MacOS/Bark Hybrid" | tee $WORK/smoke.log
 grep -q 'Both engines used the same native window' $WORK/smoke.log
 PROFILE=$(sed -n 's/^Preview profile \(bark-preview-[[:alnum:]]\{6\}\)$/\1/p' $WORK/smoke.log)
 [[ -n $PROFILE ]] || { echo 'No preview profile reported' >&2; exit 1; }
