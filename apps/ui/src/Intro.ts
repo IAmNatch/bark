@@ -1,9 +1,9 @@
 /**
  * The intro, after the one Arc opened with: the first time the browser launches, Bark's dog is put
  * together in ink on grainy paper, a step on each note of the sound (`IntroSound.ts`), colour floods in
- * behind it, and then the window opens through the dog's eye onto the browser. The shell lays this
- * over everything while `BrowserState.overlay` is `Intro` (`apps/shell/src/browser.ts`); Replay Intro
- * shows it again.
+ * behind it (the paper, its colour and its grain are one WebGL canvas, `IntroPaper.ts`), and then the
+ * window opens through the dog's eye onto the browser. The shell lays this over everything while
+ * `BrowserState.overlay` is `Intro` (`apps/shell/src/browser.ts`); Replay Intro shows it again.
  *
  * The build is CSS animations that start when the dog is drawn, on the beats this hands
  * `styles.css`, so the only clocks kept here are when the build is over and when the opening is. At launch
@@ -22,6 +22,7 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import { INTRO_BEATS } from "./introBeats.ts"
+import { IntroPaper } from "./IntroPaper.ts"
 import { FadeIntroSound, IntroSound, PlayIntroSound } from "./IntroSound.ts"
 import { Onboarding } from "./Onboarding.ts"
 import { closeOverlay, finishExit } from "./overlay-exit.ts"
@@ -252,9 +253,6 @@ const BEAT_STYLE = {
 	"--intro-opening": `${INTRO_BEATS.revealLength}s`,
 }
 
-/** The fields of colour the wash is made of; `styles.css` places and colours each by its place here. */
-const FIELDS = [1, 2, 3, 4] as const
-
 const IntroNoDeps = IntroDef.make({
 	init: () => ({ phase: "Starting", replay: false, onboarding: false, scheme: "Light" }),
 	update: {
@@ -301,10 +299,8 @@ const IntroNoDeps = IntroDef.make({
 		// The cover alone while the window comes up; the pieces start to move as they are drawn.
 		const built = model.phase !== "Covering"
 		const stepping = model.phase === "Onboarding" || model.phase === "Returning"
-		const wash = () =>
-			h.span
-				.class("intro-wash")
-				.children(FIELDS.map((field) => h.span.class("intro-field", `field-${field}`)))
+		// From the first step on the dog is whole, however much of its build was skipped.
+		const settled = model.onboarding && (stepping || model.phase === "Opening")
 		const mark = () =>
 			h.span
 				.class("intro-mark")
@@ -322,8 +318,7 @@ const IntroNoDeps = IntroDef.make({
 						"intro",
 						model.scheme === "Dark" && "dark",
 						model.replay && "replay",
-						// From the first step on the dog is whole, however much of its build was skipped.
-						model.onboarding && (stepping || model.phase === "Opening") && "settled",
+						settled && "settled",
 						model.phase === "Onboarding" && "onboarding",
 						model.phase === "Returning" && "returning",
 						model.phase === "Opening" && "opening",
@@ -333,6 +328,12 @@ const IntroNoDeps = IntroDef.make({
 					.attrs(stepping ? {} : { role: "img", "aria-label": "Bark" })
 					.on("pointerdown", IntroMessage.RequestedSkip())
 					.children(
+						// The paper, its colour and its grain. First, so it stays one canvas from the still cover to
+						// the opening: its colour floods in as the dog is built, or is all there once it is settled.
+						IntroPaper(h, {
+							scheme: model.scheme,
+							bloom: !built ? "Hidden" : settled ? "Full" : "Blooming",
+						}),
 						// While only the still cover shows, the steps draw once unseen, so none stutters later.
 						model.onboarding &&
 							model.phase === "Covering" &&
@@ -342,9 +343,7 @@ const IntroNoDeps = IntroDef.make({
 							h.span
 								.class("intro-rehearsal")
 								.attr("aria-hidden", "true")
-								.children(wash(), mark(), name(), h.span.class("intro-rehearsal-opening")),
-						built && wash(),
-						h.span.class("intro-grain"),
+								.children(mark(), name(), h.span.class("intro-rehearsal-opening")),
 						built && mark(),
 						built && name(),
 						stepping &&
