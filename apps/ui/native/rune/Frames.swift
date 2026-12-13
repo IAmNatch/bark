@@ -41,6 +41,7 @@ final class SurfaceLayer: CAMetalLayer {
 // intentional pauses between interactions don't look like animation hitches.
 final class FrameTiming {
   private struct Frame {
+    let target: Double
     let submitted: Double
     let duration: Double
     let wait: Double
@@ -60,10 +61,11 @@ final class FrameTiming {
   func present(_ time: Double, at index: Int) {
     if frames.indices.contains(index) { frames[index].presented = time }
   }
-  func record(_ elapsed: Double, continuous: Bool) {
+  func record(_ elapsed: Double, target: Double, continuous: Bool) {
     frames.append(
       Frame(
-        submitted: CACurrentMediaTime(), duration: elapsed * 1000, wait: acquisition * 1000,
+        target: target, submitted: CACurrentMediaTime(), duration: elapsed * 1000,
+        wait: acquisition * 1000,
         continuous: continuous))
     acquisition = 0
   }
@@ -76,19 +78,30 @@ final class FrameTiming {
     // displayed frame until the animation actually comes to rest.
     var previous: Frame?
     var gaps = [Double]()
+    var lastIndex = 0
     for (i, frame) in frames.enumerated() {
       if frame.presented > 0 {
         if let before = previous, frame.presented > before.presented {
           let gap = (frame.presented - before.presented) * 1000
           gaps.append(gap)
           if hz > 0 && gap > 1500 / Double(hz) {
-            let detail = String(
+            var detail = String(
               format: "present %.2f ms submit %.2f ms", gap,
               (frame.submitted - before.submitted) * 1000)
+            if frame.target > 0 && before.target > 0 {
+              let targetGap = (frame.target - before.target) * 1000
+              let late = (frame.presented - frame.target) * 1000
+              detail += String(
+                format: " target gap %.2f ms, presented %+.2f ms from target", targetGap, late)
+            }
+            if i > lastIndex + 1 {
+              detail += ", unpresented \(i - lastIndex - 1)"
+            }
             FileHandle.standardError.write(Data("Long \(phase) #\(i+1) \(detail)\n".utf8))
           }
         }
         previous = frame
+        lastIndex = i
       }
       if !frame.continuous { previous = nil }
     }

@@ -1,10 +1,63 @@
-use super::Item;
+use super::{Item, Patch};
 use rune::{Pixels, color::hex};
+use std::{collections::VecDeque, sync::Arc};
 
-// The backdrop is normalized to the window. Cache a single texture across frames, tab
-// changes and resizing. Only editing the theme changes these inputs.
+// Owned by the pipe reader. Keep raster work off the AppKit thread and share
+// immutable textures across documents. Colour drags produce unbounded keys,
+// so retain at most 32 gradients (2 MB of RGBA at full preview size).
+#[derive(Default)]
+pub struct Gradients(VecDeque<(Backdrop, bool, Arc<Pixels>)>);
+
+impl Gradients {
+    pub fn decode(&mut self, json: &str) -> serde_json::Result<Patch> {
+        let mut patch: Patch = serde_json::from_str(json)?;
+        for item in &mut patch.put {
+            if !item.attrs.contains_key("end") {
+                continue;
+            }
+            let swatch = item.class("ob-swatch");
+            if !swatch
+                && ![
+                    "app",
+                    "little-arc",
+                    "mod-window",
+                    "te-page-blank",
+                    "ob-window",
+                ]
+                .iter()
+                .any(|name| item.class(name))
+            {
+                continue;
+            }
+            let Some(theme) = Backdrop::from(item) else {
+                continue;
+            };
+            let entry = if let Some(i) = self
+                .0
+                .iter()
+                .position(|(key, small, _)| *key == theme && *small == swatch)
+            {
+                self.0.remove(i).unwrap()
+            } else {
+                if self.0.len() == 32 {
+                    self.0.pop_back();
+                }
+                let image = if swatch {
+                    theme.raster(40, 40)
+                } else {
+                    theme.raster(160, 100)
+                };
+                (theme, swatch, Arc::new(image))
+            };
+            item.gradient = Some(entry.2.clone());
+            self.0.push_front(entry);
+        }
+        Ok(patch)
+    }
+}
+
 #[derive(PartialEq)]
-pub struct Backdrop {
+struct Backdrop {
     start: [f32; 4],
     middle: Option<[f32; 4]>,
     end: [f32; 4],
@@ -12,7 +65,7 @@ pub struct Backdrop {
 }
 
 impl Backdrop {
-    pub fn from(item: &Item) -> Option<Self> {
+    fn from(item: &Item) -> Option<Self> {
         let rgb = |key: &str| Some(hex(item.attrs.get(key)?)?.premul_srgb(1.));
         Some(Self {
             start: rgb("fill")?,
@@ -24,15 +77,6 @@ impl Backdrop {
                 0.05
             },
         })
-    }
-
-    pub fn paint(&self) -> Pixels {
-        self.raster(160, 100)
-    }
-    // A swatch is 32 points wide. Keep one small gradient per option instead
-    // of uploading eighteen window textures on the first frame of the picker.
-    pub fn swatch(&self) -> Pixels {
-        self.raster(40, 40)
     }
 
     fn raster(&self, w: usize, h: usize) -> Pixels {
@@ -136,4 +180,39 @@ fn paint_color_pad(dark: bool) -> Pixels {
     let pixels = Pixels::new();
     pixels.set(w as u32, h as u32, rgba);
     pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn share_only_matching_gradients_across_documents() {
+        let mut cache = Gradients::default();
+        let mut load = |class: &str, grain: &str, scheme: &str, end: &str| {
+            let input = json!({"put": [{"tag":"div","id":1,"children":[], "attrs":{
+                "class":class,"grain":grain,"scheme":scheme,"fill":"#ffeecc","end":end
+            }}], "drop":[]});
+            cache
+                .decode(&input.to_string())
+                .unwrap()
+                .put
+                .pop()
+                .unwrap()
+                .gradient
+                .unwrap()
+        };
+        let window = load("app", "0", "light", "#000000");
+        let preview = load("ob-window", "0.1", "light", "#000000");
+        assert!(Arc::ptr_eq(&window, &preview));
+        assert_eq!(window.size(), (160, 100));
+        assert_eq!(load("ob-swatch", "0", "light", "#000000").size(), (40, 40));
+        assert!(!Arc::ptr_eq(&window, &load("app", "0", "dark", "#000000")));
+        for i in 1..40 {
+            load("te-page-blank", "0", "light", &format!("#{i:06x}"));
+        }
+        assert_eq!(cache.0.len(), 32);
+        assert_eq!(preview.size(), (160, 100));
+    }
 }

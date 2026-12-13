@@ -110,6 +110,7 @@ final class SurfaceView: NSView {
       configuredSize = bounds.size
       configuredScale = window.backingScaleFactor
       call("resize", bounds.width, bounds.height)
+      metal.isOpaque = false
     }
     // The smoke harness needs to advance pending input even when covered.
     // In production sleep until AppKit reports the window is visible.
@@ -129,7 +130,7 @@ final class SurfaceView: NSView {
       if link == nil {
         let display = CAMetalDisplayLink(metalLayer: metal)
         display.delegate = self
-        display.preferredFrameLatency = 2
+        display.preferredFrameLatency = 1
         if configuredHz > 0 {
           let maximum = Float(configuredHz)
           display.preferredFrameRateRange = CAFrameRateRange(
@@ -141,16 +142,15 @@ final class SurfaceView: NSView {
       link?.isPaused = false
     }
   }
-  private func drawFrame(lead: CGFloat = 0) {
+  private func drawFrame(target: Double = 0) {
     timer?.cancel()
     guard !closed, window != nil, !isHidden, bounds.width > 0, bounds.height > 0 else {
       link?.isPaused = true
       return
     }
     let start = timing == nil ? 0 : CACurrentMediaTime()
-    let delay = call("frame", lead)
-    timing?.record(CACurrentMediaTime() - start, continuous: delay == 0)
-    metal.isOpaque = false
+    let delay = call("frame", target > 0 ? target - CACurrentMediaTime() : 0)
+    timing?.record(CACurrentMediaTime() - start, target: target, continuous: delay == 0)
     if !passThrough && metal.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -341,6 +341,6 @@ extension SurfaceView: CAMetalDisplayLinkDelegate {
     else { return }
     metal.scheduled = drawable
     defer { metal.scheduled = nil }
-    drawFrame(lead: update.targetPresentationTimestamp - CACurrentMediaTime())
+    drawFrame(target: update.targetPresentationTimestamp)
   }
 }

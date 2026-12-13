@@ -8,6 +8,8 @@ const MARK: f32 = 144.;
 const EYE_X: f32 = 20.29 / 64.;
 const EYE_Y: f32 = 17.45 / 64.;
 const EYE_R: f32 = 2.21 / 64.;
+const RISE: f32 = 0.46;
+const STAGGER: f32 = 0.05;
 const DOG: &str = include_str!("../../../../../assets/brand/mark-color.svg");
 
 // The elapsed fraction is the x coordinate of the curve, not its parameter.
@@ -147,6 +149,8 @@ pub(super) struct Scene {
     phase_at: Instant,
     step: Id,
     step_at: Instant,
+    step_delay: f32,
+    step_duration: f32,
     leaving: bool,
     art: Art,
     pub ticking: bool,
@@ -168,6 +172,8 @@ impl Scene {
             phase_at: now,
             step: 0,
             step_at: now,
+            step_delay: 0.,
+            step_duration: 0.,
             leaving: false,
             art: Art::new(cache, item.class("dark")),
             ticking: true,
@@ -193,10 +199,21 @@ impl Scene {
                 self.art = Art::new(cache, !self.art.dark);
             }
         }
-        if item.class("ob-step") && self.step != item.id {
-            self.step = item.id;
-            self.step_at = Instant::now();
-            self.ticking = true;
+        if item.class("ob-step") {
+            if self.step != item.id {
+                self.step = item.id;
+                self.step_at = Instant::now();
+                self.ticking = true;
+            }
+            // Only the welcome waits for the mark to lift. Stop submitting
+            // once the last staggered child settles on each subsequent step.
+            self.step_delay = if item.attrs.contains_key("welcomeDelay") {
+                0.22
+            } else {
+                0.
+            };
+            let last = item.children.len().saturating_sub(1).min(4);
+            self.step_duration = self.step_delay + last as f32 * STAGGER + RISE;
         }
         if item.class("ob") && self.leaving != item.class("leaving") {
             self.leaving = item.class("leaving");
@@ -246,7 +263,7 @@ impl Scene {
         };
         let entering = self.phase == "Onboarding"
             && self.step > 0
-            && self.elapsed(self.step_at) < if reduced { 0.15 } else { 0.9 };
+            && self.elapsed(self.step_at) < if reduced { 0.15 } else { self.step_duration };
         let leaving = self.leaving && self.elapsed(self.leave_at) < 0.15;
         self.ticking = self.elapsed(self.phase_at) < duration
             || (if self.leaving { leaving } else { entering });
@@ -264,15 +281,10 @@ impl Scene {
                 .offset(0., if reduced { 0. } else { -8. * v });
         }
         if item.attrs.contains_key("rise") {
-            let delay = if item.attrs.contains_key("welcomeDelay") {
-                0.22
-            } else {
-                0.
-            };
             let v = if reduced {
                 ease(t / 0.15)
             } else {
-                ease((t - delay - num(item, "rise") * 0.05) / 0.46)
+                ease((t - self.step_delay - num(item, "rise") * STAGGER) / RISE)
             };
             return el
                 .opacity(v)
@@ -621,6 +633,7 @@ mod tests {
             tag: "div".into(),
             text: None,
             version: 0,
+            gradient: None,
             children: vec![],
             attrs: [
                 ("phase", "Building"),
@@ -697,6 +710,28 @@ mod tests {
         assert!((scene.pose(&item, 5., 0.8, false).w - 1.22 * MARK).abs() < 0.001);
         assert_eq!(scene.pose(&item, 5., 0.5, true).w, MARK);
         scene.sample_at(std::time::Duration::from_millis(500));
+        scene.advance(false, 0.);
+        assert!(!scene.ticking);
+    }
+
+    #[test]
+    fn onboarding_rests_after_the_last_child() {
+        let mut step: Item = serde_json::from_value(serde_json::json!({
+            "id": 2, "tag":"div", "attrs":{"class":"ob-step","welcomeDelay":"1"}, "children":[3,4,5,6,7,8]
+        })).unwrap();
+        let mut scene = Scene::new(&step, None);
+        scene.id = 1;
+        scene.phase = "Onboarding".into();
+        scene.observe(&step, None);
+        scene.sample_at(std::time::Duration::from_millis(750));
+        scene.advance(false, 0.);
+        assert!(scene.ticking);
+        step.id = 9;
+        step.attrs.remove("welcomeDelay");
+        step.children.truncate(3);
+        scene.observe(&step, None);
+        assert!((scene.step_duration - 0.56).abs() < 0.001);
+        scene.sample_at(std::time::Duration::from_millis(600));
         scene.advance(false, 0.);
         assert!(!scene.ticking);
     }

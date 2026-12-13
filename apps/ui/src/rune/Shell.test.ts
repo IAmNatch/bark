@@ -1,9 +1,10 @@
-import { ProfileId, SplitId } from "@bark/protocol"
+import { backdropOf, ProfileId, SplitId } from "@bark/protocol"
 import { Effect, Queue } from "effect"
 import { expect, it } from "vitest"
 import { TestShell, testShell } from "../test-shell.ts"
 import { sidebar, selected as withSelection } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
+import { grainOpacity } from "../theme.ts"
 import { mountShell } from "./Shell.ts"
 
 it("patches only the changed rows and keeps presses bound across moves and removal", () =>
@@ -199,4 +200,31 @@ it("keeps paint changes at the root and rejects late presses inside a hidden sid
 		yield* Queue.take(patches)
 		expect(press({ id: button.id, kind: "click" })).toBe(true)
 		expect(shell.sent).toEqual([{ _tag: "SelectTab", id: state.tabs[1]!.id }])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("only changes grain during a drag and refreshes the ink when the scheme changes with it", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const state = sidebar(100)
+		const set = (grain: number, scheme: "Light" | "Dark") =>
+			shell.state({
+				...state,
+				themes: state.themes.map((t) => ({
+					...t,
+					look: { _tag: "Fixed", backdrop: { ...backdropOf(t, scheme), scheme, grain } },
+				})),
+			})
+		yield* set(0, "Light")
+		const first = (yield* Queue.take(patches)).put.find((n) => n.attrs.scheme)!
+		yield* set(0.7, "Light")
+		const drag = yield* Queue.take(patches)
+		expect(drag.put).toEqual([{ ...first, attrs: { ...first.attrs, grain: String(grainOpacity(0.7)) } }])
+		expect(first.attrs.grain).toBe("0")
+		yield* set(0.3, "Dark")
+		const switched = yield* Queue.take(patches)
+		expect(switched.put[0]?.attrs).toMatchObject({ scheme: "dark", grain: String(grainOpacity(0.3)) })
+		expect(switched.put[0]?.attrs["ink-text"]).not.toBe(first.attrs["ink-text"])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))

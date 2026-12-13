@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect"
 import { resolveStyle, Style, type Color } from "@bark/mod-ui/style"
 import {
+	type Backdrop,
 	type BrowserState,
 	hexOfHsl,
 	SPLIT_GAP,
@@ -9,7 +10,7 @@ import {
 	TOP_BAR_HEIGHT,
 } from "@bark/protocol"
 import { activeTab } from "../tabs.ts"
-import { shownTheme, themeTokens, grainOpacity } from "../theme.ts"
+import { shownTheme, themeTokens, blendedColors, grainOpacity } from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
 
@@ -281,6 +282,19 @@ export const paintEnvironment = (browser: BrowserState | null) => ({
 	page: browser?.addressBar === "TopBar" ? activeTab(browser)?.color : null,
 })
 
+// A picker preview needs only the gradient. Building text and toolbar roles
+// for every swatch also runs the accent contrast search for each of them.
+export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdrop)) => {
+	const attrs: Attributes = {}
+	attrs.scheme = backdrop.scheme === "Light" ? "light" : "dark"
+	if (colors[0]) {
+		attrs.fill = colors[0]
+		attrs.end = colors.at(-1) ?? colors[0]
+	}
+	if (colors.length === 3 && colors[1]) attrs.middle = colors[1]
+	return attrs
+}
+
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
 export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironment>) => {
 	const tokens = themeTokens(backdrop)
@@ -297,16 +311,12 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 		bar.pressed = transparent(wash, 0.14)
 		bar.accent = bar.text
 	}
-	const attrs: Attributes = {}
+	const attrs = backdropPaint(backdrop, tokens.colors)
 	for (const [role, value] of Object.entries(ink)) attrs["ink-" + role] = value
 	for (const [role, value] of Object.entries(bar)) attrs["bar-" + role] = value
 	attrs.surface = page ?? (tokens.light ? "#ffffff" : "#1c1c1e")
-	attrs.fill = tokens.colors[0] ?? ink.palette
-	attrs.end = tokens.colors.at(-1) ?? attrs.fill
-	if (tokens.colors.length === 3 && tokens.colors[1]) attrs.middle = tokens.colors[1]
 	attrs.focus = ink.accent
 	attrs.grain = String(grainOpacity(backdrop.grain))
-	attrs.scheme = tokens.light ? "light" : "dark"
 	return attrs
 }
 

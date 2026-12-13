@@ -1,7 +1,7 @@
 import { backdropOf, type BrowserState } from "@bark/protocol"
 import { INTRO_BEATS } from "../introBeats.ts"
 import type { Node } from "./Host.ts"
-import { nativeStyle, themePaint, type ShellStyle } from "./Styles.ts"
+import { nativeStyle, backdropPaint, type ShellStyle } from "./Styles.ts"
 
 const beats = Object.fromEntries(Object.entries(INTRO_BEATS).map(([k, v]) => [k, String(v)]))
 const rows = new Map<string, ShellStyle>(
@@ -82,8 +82,8 @@ export function welcomeStyle(
 	if (recipe) style(recipe)
 	if (parent?.has("ob-step")) {
 		a.rise = String(Math.min(4, parent.children.indexOf(n)))
-		if (parent.parent?.has("ob-welcome")) a.welcomeDelay = "1"
 	}
+	if (kind === "ob-step" && parent?.has("ob-welcome")) a.welcomeDelay = "1"
 	if (kind === "ob-layer") {
 		place(0, 0)
 		a.width = a.height = "100%"
@@ -172,8 +172,7 @@ export function welcomeStyle(
 	}
 	if (kind === "ob-window" || kind === "ob-swatch") {
 		const theme = state?.themes.find((t) => t.id === (n.attrs.get("data-theme") ?? state.themeId))
-		if (state && theme)
-			Object.assign(a, themePaint({ backdrop: backdropOf(theme, state.appearance), page: null }))
+		if (state && theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
 		if (n.attrs.get("aria-pressed") === "true") a.selected = ink
 	}
 	if (kind === "ob-swatches" && n.children.length * 41 > content) {

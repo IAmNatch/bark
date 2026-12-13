@@ -166,6 +166,7 @@ mod tests {
             text: None,
             children: children.to_vec(),
             version: 0,
+            gradient: None,
         }
     }
     fn scene(put: Vec<Item>, reduced: bool) -> Runtime<Tree> {
@@ -191,6 +192,73 @@ mod tests {
         });
         advance(rt, 6)
     }
+    #[test]
+    fn virtual_rows_follow_child_patches_theme_changes_and_reordering() {
+        let mut rows: Vec<_> = (3..48).collect();
+        let list = |keys: &[u64]| item(2, &[("virtual", "1")], keys);
+        let window = |ink: &str| {
+            item(
+                1,
+                &[
+                    ("class", "app tab-scroll"),
+                    ("width", "300"),
+                    ("height", "220"),
+                    ("ink-text", ink),
+                ],
+                &[2],
+            )
+        };
+        let title = |id, name: &str| {
+            let mut label = item(id, &[("color", "ink-text")], &[]);
+            label.text = Some(name.to_string());
+            label
+        };
+        let mut put = vec![item(0, &[], &[1]), window("#111111"), list(&rows)];
+        for &id in &rows {
+            put.push(item(id, &[("height", "36")], &[id + 100]));
+            put.push(title(id + 100, "Old"));
+        }
+        let mut rt = scene(put, false);
+        let element = |rt: &Runtime<Tree>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let before = element(&rt, "103");
+        assert!(before.rect[1] < element(&rt, "104").rect[1]);
+        assert_eq!(before.text.as_deref(), Some("Old"));
+        rt.update(|tree, tx| {
+            tree.apply(Patch {
+                put: vec![title(103, "New")],
+                drop: vec![],
+            });
+            tx.instant();
+        });
+        advance(&mut rt, 2);
+        assert_eq!(element(&rt, "103").text.as_deref(), Some("New"));
+        rows.swap(0, 1);
+        rt.update(|tree, tx| {
+            tree.apply(Patch {
+                put: vec![window("#eeeeee"), list(&rows)],
+                drop: vec![],
+            });
+            tx.instant();
+        });
+        advance(&mut rt, 90);
+        let after = element(&rt, "103");
+        let other = element(&rt, "104");
+        assert!(
+            after.rect[1] > other.rect[1],
+            "{:?} and {:?}, initially {:?}",
+            after.rect,
+            other.rect,
+            before.rect
+        );
+        assert_ne!(before.text_color, after.text_color);
+        assert_eq!(after.text.as_deref(), Some("New"));
+    }
+
     #[test]
     fn menu_motion_does_not_override_keyboard_navigation() {
         let row = item(

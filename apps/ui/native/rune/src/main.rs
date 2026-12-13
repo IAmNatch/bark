@@ -2,7 +2,7 @@ mod backdrop;
 mod intro;
 mod motion;
 mod surface;
-use backdrop::{Backdrop, TILE};
+use backdrop::{Gradients, TILE};
 use raw_window_handle::RawWindowHandle;
 use rune::Live;
 use rune::{
@@ -40,6 +40,8 @@ struct Item {
     children: Vec<Id>,
     #[serde(skip)]
     version: usize,
+    #[serde(skip)]
+    gradient: Option<std::sync::Arc<Pixels>>,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +69,6 @@ struct Glyph {
 struct Tree {
     surface: i32,
     intro: Option<intro::Scene>,
-    previews: HashMap<Id, (Backdrop, Pixels)>,
     probe: Option<(String, bool)>,
     nodes: HashMap<Id, Item>,
     click: std::cell::Cell<Option<Id>>,
@@ -75,9 +76,9 @@ struct Tree {
     images: Option<ImageCache>,
     glyphs: RefCell<HashMap<String, Glyph>>,
     palette: HashMap<String, String>,
+    ink_version: usize,
     grain: Option<Pixels>,
     pad: Option<(bool, Pixels)>,
-    backdrop: Option<(Backdrop, Pixels)>,
     address_hover: bool,
     pointer: [f32; 2],
     pointed_row: Option<Id>,
@@ -101,7 +102,6 @@ impl Tree {
             if self.pointed_row == Some(id) {
                 self.pointed_row = None;
             }
-            self.previews.remove(&id);
             self.nodes.remove(&id);
             self.edits.remove(&id);
             self.anchors.remove(&id);
@@ -113,37 +113,22 @@ impl Tree {
             if let Some(scene) = &mut self.intro {
                 scene.observe(&item, self.images.as_ref())
             }
-            if (item.class("ob-window") || item.class("ob-swatch"))
-                && let Some(theme) = Backdrop::from(&item)
-                && self
-                    .previews
-                    .get(&item.id)
-                    .is_none_or(|(prev, _)| prev != &theme)
-            {
-                let bg = if item.class("ob-swatch") {
-                    theme.swatch()
-                } else {
-                    theme.paint()
-                };
-                self.previews.insert(item.id, (theme, bg));
-            }
-
             if item.class("app")
                 || item.class("overlay")
                 || item.class("little-arc")
                 || item.class("mod-window")
             {
-                self.palette = item.attrs.clone();
-            }
-            if (item.class("app")
-                || item.class("little-arc")
-                || item.class("mod-window")
-                || item.class("te-page-blank"))
-                && let Some(theme) = Backdrop::from(&item)
-                && self.backdrop.as_ref().is_none_or(|(old, _)| old != &theme)
-            {
-                let image = theme.paint();
-                self.backdrop = Some((theme, image))
+                // Grain changes the window texture only. Tabs depend on the
+                // colour roles, including those used for hover and selection.
+                if item.attrs.len() != self.palette.len()
+                    || item
+                        .attrs
+                        .iter()
+                        .any(|(k, v)| k != "grain" && self.palette.get(k) != Some(v))
+                {
+                    self.ink_version = self.revision;
+                }
+                self.palette.clone_from(&item.attrs);
             }
             if item.class("te-pad") {
                 let dark = item.class("dark");
@@ -218,6 +203,15 @@ impl Tree {
                 break;
             }
         }
+    }
+
+    // Effect can patch a title, favicon or close button without patching
+    // its row. Inspect only mounted descendants, never the entire tab list.
+    fn row_version(&self, id: Id) -> usize {
+        let item = &self.nodes[&id];
+        item.children.iter().fold(item.version, |latest, &child| {
+            latest.max(self.row_version(child))
+        })
     }
 
     fn element(&self, id: Id, env: DrawEnv) -> El {
@@ -343,7 +337,7 @@ impl Tree {
                 );
                 col().pixels(image.pixels())
             }
-        } else if let Some((_, image)) = self.previews.get(&id) {
+        } else if let Some(image) = &item.gradient && (class("ob-window") || class("ob-swatch")) {
             let mut preview = col().pixels(image);
             if class("ob-window") {
                 preview = intro::preview(preview, attr("scheme") == Some("dark"));
@@ -362,7 +356,18 @@ impl Tree {
                     item.children.len(),
                     38.,
                     move |tree: &Tree, i| tree.nodes[&id].children[i].to_string().into(),
-                    move |tree: &Tree, i| tree.element(tree.nodes[&id].children[i], env).mb(2.),
+                    move |tree: &Tree, i| {
+                        let row = tree.nodes[&id].children[i];
+                        let build = || tree.element(row, env).mb(2.);
+                        // Drag targets are collected during the build and text edits
+                        // can update locally before the next Effect patch arrives.
+                        if tree.dragging || !tree.edits.is_empty() {
+                            build()
+                        } else {
+                            let version = (tree.row_version(row), tree.ink_version, env.reduced_motion, tree.address_hover);
+                            rune::memo(row.to_string(), version, build)
+                        }
+                    },
                 )
                 .virtual_rows_version(item.version)
         } else {
@@ -409,19 +414,12 @@ impl Tree {
         if let Some(bounds) = target.as_ref().or_else(|| self.anchors.get(&id)) {
             el = el.drawn_rect_into(bounds);
         }
-        if let Some(fill) = color("fill")
-            && !self.previews.contains_key(&id)
-        {
-            el = if (class("app")
-                || class("little-arc")
-                || class("te-page-blank")
-                || class("mod-window"))
-                && let Some((_, image)) = &self.backdrop
-            {
-                el.pixels(image)
-            } else {
-                el.fill(fill)
-            };
+        if let Some(image) = &item.gradient {
+            if !class("ob-window") && !class("ob-swatch") {
+                el = el.pixels(image)
+            }
+        } else if let Some(fill) = color("fill") {
+            el = el.fill(fill)
         }
         if class("te-page-blank") {
             let wash = if attr("scheme") == Some("dark") {
@@ -1049,8 +1047,9 @@ fn main() {
         tree.images = Some(ImageCache::new(wake));
         tree.grain = Some(backdrop::grain());
         if std::env::args().nth(1).as_deref() == Some("--fixture") {
+            let mut gradients = Gradients::default();
             for line in io::stdin().lock().lines().map_while(Result::ok) {
-                tree.apply(serde_json::from_str(&line).expect("fixture patch"));
+                tree.apply(gradients.decode(&line).expect("fixture patch"));
             }
             if let Some(scene) = &mut tree.intro {
                 let seconds = std::env::args()
@@ -1089,8 +1088,9 @@ fn main() {
             let handle = handle.clone();
             let latest = latest.clone();
             std::thread::spawn(move || {
+                let mut gradients = Gradients::default();
                 for line in io::stdin().lock().lines().map_while(Result::ok) {
-                    let patch = serde_json::from_str(&line).expect("stream patch");
+                    let patch = gradients.decode(&line).expect("stream patch");
                     let latest = latest.clone();
                     handle.update(move |tree, tx| {
                         if tree.moves(&patch) {
@@ -1168,10 +1168,11 @@ fn main() {
             .unwrap();
         let handle = handle.clone();
         std::thread::spawn(move || {
+            let mut gradients = Gradients::default();
             for line in io::stdin().lock().lines().map_while(Result::ok) {
                 if let Some(json) = line.strip_prefix("patch ") {
                     let start = bench.then(std::time::Instant::now);
-                    let Ok(patch) = serde_json::from_str(json) else {
+                    let Ok(patch) = gradients.decode(json) else {
                         eprintln!("Invalid Rune patch");
                         std::process::exit(1)
                     };
@@ -1195,9 +1196,7 @@ fn main() {
                     let Some((id, data)) = payload.split_once(' ') else {
                         continue;
                     };
-                    let (Ok(id), Ok(patch)) =
-                        (id.parse::<i32>(), serde_json::from_str::<Patch>(data))
-                    else {
+                    let (Ok(id), Ok(patch)) = (id.parse::<i32>(), gradients.decode(data)) else {
                         eprintln!("Invalid Rune surface patch");
                         continue;
                     };

@@ -4,6 +4,7 @@ import { attachWidget, type WidgetNode } from "./Widgets.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Equal, Layer, Schema } from "effect"
+import { grainOpacity } from "../theme.ts"
 import { compileStyles, styleEnvironment, sidebarGeometry, paintEnvironment, themePaint } from "./Styles.ts"
 
 export const Input = Schema.Struct({
@@ -197,8 +198,15 @@ export const runeHost = (
 		}
 		const inputs = paintEnvironment(state)
 		if (!Equal.equals(inputs, colors)) {
+			// Grain is a texture opacity. Keep the existing contrast-checked roles
+			// during a drag, even when the state contains a new colours array.
+			const grainOnly =
+				inputs.backdrop.grain !== colors.backdrop.grain &&
+				inputs.page === colors.page &&
+				Equal.equals({ ...colors.backdrop, grain: inputs.backdrop.grain }, inputs.backdrop)
+			if (grainOnly) paint.grain = String(grainOpacity(inputs.backdrop.grain))
+			else paint = themePaint(inputs)
 			colors = inputs
-			paint = themePaint(inputs)
 			for (const child of root.children) dirty.add(child)
 			if (surface)
 				for (const n of live.values())
