@@ -244,10 +244,10 @@ describe("Onboarding", () => {
 			Effect.gen(function* () {
 				yield* says(browser({ _tag: "NotFound" }, true))
 				yield* press("Get Started")
-				yield* press("Midnight")
+				yield* press("Dusk")
 				expect(sent).toEqual([
 					{ _tag: "SetUsageSharing", enabled: true },
-					{ _tag: "SelectTheme", id: "midnight" },
+					{ _tag: "SelectTheme", id: "dusk" },
 				])
 			}),
 		))
