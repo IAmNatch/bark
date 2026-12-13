@@ -14,27 +14,37 @@ import { Telemetry, TelemetryExport } from "./telemetry.ts"
 import { Layer } from "effect"
 
 /** The same application graph runs in the packaged app and the engine tests. */
-export const BrowserRuntime = Browser.layer.pipe(
-	Layer.provide(ArchiveStore.layer),
-	Layer.provideMerge(
-		Layer.mergeAll(
-			Arc.layer,
-			Chromium.layer,
-			CommandLineTool.layer,
-			Feedback.layer,
-			GitHub.layer,
-			Haptics.layer,
+const browserRuntime = ({
+	feedback = Feedback.layer,
+	arc = Arc.layer,
+	chromium = Chromium.layer,
+	commandLineTool = CommandLineTool.layer,
+	gitHub = GitHub.layer,
+	haptics = Haptics.layer,
+} = {}) =>
+	Browser.layer.pipe(
+		Layer.provide(ArchiveStore.layer),
+		Layer.provideMerge(
+			Layer.mergeAll(
+				arc,
+				chromium.pipe(Layer.provide(arc)),
+				commandLineTool,
+				feedback,
+				gitHub,
+				haptics,
+			),
 		),
-	),
-	Layer.provide(TelemetryExport),
-	Layer.provideMerge(Telemetry.layer),
-	Layer.provideMerge(Storage.layer),
-	Layer.provideMerge(NodeServices.layer),
-)
+		Layer.provide(TelemetryExport),
+		Layer.provideMerge(Telemetry.layer),
+		Layer.provideMerge(Storage.layer),
+		Layer.provideMerge(NodeServices.layer),
+	)
+
+export const BrowserRuntime = browserRuntime()
 
 /** A host under test supplies only Engine, WindowHost, UiHost and Desktop. */
-export const developmentBrowser = (url = "about:blank") =>
-	BrowserRuntime.pipe(
+export const developmentBrowser = (url = "about:blank", services?: Parameters<typeof browserRuntime>[0]) =>
+	browserRuntime(services).pipe(
 		Layer.provide(
 			Layer.mergeAll(
 				Layer.succeed(StartUrl, url),

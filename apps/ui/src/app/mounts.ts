@@ -6,7 +6,7 @@
 import { ProfileId, ShellCommand, SPLIT_GAP, SplitId, TabId } from "@bark/protocol"
 import { Mount } from "@effect/ui"
 import { Effect, Match, Queue, Schema, Stream } from "effect"
-import { reducedMotion } from "../motion.ts"
+import { motionPreference } from "../motion.ts"
 import { ShellBridge } from "../ShellBridge.ts"
 import {
 	IDLE,
@@ -209,7 +209,7 @@ export const SwipeProfiles = Mount.makeStream(
 				 */
 				const settleOn = (next: number, from: number, offset = 0, velocity = 0) => {
 					const distance = (from - next) * node.clientWidth - offset
-					const duration = reducedMotion.matches ? 0 : settleDuration(distance, velocity)
+					const duration = motionPreference().matches ? 0 : settleDuration(distance, velocity)
 					track.style.transition = `transform ${duration}ms ${SETTLE_EASE}`
 					track.style.transform = `translateX(${-next * 100}%)`
 					if (next === from) return duration

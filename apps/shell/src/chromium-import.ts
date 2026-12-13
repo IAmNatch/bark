@@ -220,7 +220,5 @@ export class Chromium extends Context.Service<Chromium>()("bark/Chromium", {
 		return { scan, readBookmarks, readHistory }
 	}),
 }) {
-	static readonly layer = Layer.effect(this, this.make).pipe(
-		Layer.provide(Layer.mergeAll(NodeServices.layer, Arc.layer)),
-	)
+	static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(NodeServices.layer))
 }

@@ -31,6 +31,23 @@ Found a security problem? Don't open an issue: report it privately, as [SECURITY
 4. Keep a pull request to one change, and say in it what it changes for someone using Bark and how you tried
    it.
 
+## Testing browser interactions
+
+Run `bun run test:once apps/ui/src/*.play.test.ts` for the Play suite. The regular Vitest run includes it.
+
+- For a component or sheet, follow [Overlay.play.test.ts](apps/ui/src/Overlay.play.test.ts). Mount the
+  real tree with `HtmlPlay`, select controls by accessible name, and publish state through `TestShell`.
+  Check the command and what the person sees after the reply. Advance `TestClock` for delayed actions.
+- For a journey that changes browser state, follow [Browser.play.test.ts](apps/ui/src/Browser.play.test.ts).
+  The sidebar and overlay have separate bridges. The portable engine handles their messages and returns
+  snapshots and changes. Use `publish` to advance the frame clock and settle both views.
+- For a delayed or failed service, supply a layer to `memoryBrowser`. The
+  [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
+  and wait for the submission fiber to finish before checking the result.
+- For DOM mount listeners, focus, layout, and native page behavior, extend the shared
+  [engine smoke test](apps/shell/src/engine/smoke.ts). Run `bun run test:electron` and, on macOS,
+  `bun run test:webkit` and `bun run test:hybrid`. These use disposable profiles.
+
 ## License
 
 Bark is [MIT licensed](LICENSE). By contributing, you agree that your contributions are licensed under the

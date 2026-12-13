@@ -177,7 +177,7 @@ const SignInNoDeps = SignInDef.make({
 		const request = signInOf(browser)
 		if (browser === null || request === null) return h.div.class("site-layer")
 		// It hangs from the address, where the site's name is.
-		const anchor = addressAnchor(browser, window.innerWidth)
+		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
 			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
 			.style({
@@ -199,7 +199,5 @@ const SignInNoDeps = SignInDef.make({
 })
 
 export const SignIn = SignInNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer).pipe(Layer.provideMerge(ShellBridge.layer)),
-	),
+	Component.provide(Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer)),
 )

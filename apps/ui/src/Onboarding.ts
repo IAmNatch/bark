@@ -1101,9 +1101,5 @@ export const OnboardingNoDeps = OnboardingDef.make({
 })
 
 export const Onboarding = OnboardingNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForStepExit.layer, SendShellCommand.layer).pipe(
-			Layer.provideMerge(ShellBridge.layer),
-		),
-	),
+	Component.provide(Layer.mergeAll(WaitForStepExit.layer, SendShellCommand.layer)),
 )

@@ -1,13 +1,15 @@
 /** An empty profile and a shell that records commands for Effect UI tests. */
 import {
 	type BrowserState,
+	type History,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
 	PRESET_THEMES,
 	type ShellCommand,
+	type SyncRequest,
 } from "@bark/protocol"
 import { Html } from "@effect/ui/html"
-import { Effect, Layer, Stream } from "effect"
+import { Context, Effect, Layer, PubSub, Stream } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
 
 export const testBrowser: BrowserState = {
@@ -85,13 +87,40 @@ export const TestHtmlHost = Layer.succeed(
 	}),
 )
 
-export const testShell = (sent: Array<ShellCommand>) =>
-	Layer.succeed(
-		ShellBridge,
-		ShellBridge.of({
-			states: Stream.never,
-			histories: Stream.never,
-			send: (command) => Effect.sync(() => void sent.push(command)),
-			sendNow: () => undefined,
+/** One document per test. State replays to new subscribers, history arrives only while listening. */
+export class TestShell extends Context.Service<TestShell>()("test/Shell", {
+	make: (recorded?: Array<ShellCommand>) =>
+		Effect.gen(function* () {
+			const sent = recorded ?? []
+			const operations: Array<SyncRequest["_tag"]> = []
+			const states = yield* PubSub.unbounded<BrowserState>({ replay: 1 })
+			const histories = yield* PubSub.unbounded<History>()
+			const sendNow = (command: ShellCommand) => {
+				sent.push(command)
+			}
+			return {
+				sent,
+				operations,
+				state: (state: BrowserState) => PubSub.publish(states, state),
+				history: (history: History) => PubSub.publish(histories, history),
+				bridge: ShellBridge.of({
+					states: Stream.fromPubSub(states),
+					histories: Stream.fromPubSub(histories),
+					// Never retain passphrases in a test log.
+					sync: (request) => {
+						operations.push(request._tag)
+					},
+					send: (command) => Effect.sync(() => sendNow(command)),
+					sendNow,
+				}),
+			}
 		}),
-	)
+}) {
+	static readonly layer = (sent?: Array<ShellCommand>) => Layer.effect(this, this.make(sent))
+}
+
+export const testShell = (sent?: Array<ShellCommand>) =>
+	Layer.effect(
+		ShellBridge,
+		TestShell.useSync((shell) => shell.bridge),
+	).pipe(Layer.provideMerge(TestShell.layer(sent)))

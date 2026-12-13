@@ -8,19 +8,18 @@ import {
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
 	type History,
-	PRESET_THEMES,
 	type Tab,
 	TabId,
 } from "@bark/protocol"
 import { Html } from "@effect/ui/html"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator, TestHost } from "@effect/ui/testing"
-import { Arbitrary, Effect, Layer, Schema, Stream } from "effect"
+import { Arbitrary, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { WaitForExit } from "./overlay-exit.ts"
 import { PaletteNoDeps } from "./Palette.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
-import { ShellBridge } from "./ShellBridge.ts"
+import { testShell, testBrowser } from "./test-shell.ts"
 
 const tab = (id: string, title: string, url: string): Tab => ({
 	id: TabId.make(id),
@@ -47,6 +46,7 @@ const tab = (id: string, title: string, url: string): Tab => ({
 const tabs = [tab("1", "Effect UI", "https://github.com/Effect-TS/ui"), tab("2", "Arc", "https://arc.net/")]
 
 const browser: BrowserState = {
+	...testBrowser,
 	profiles: [
 		{
 			id: DEFAULT_PROFILE_ID,
@@ -61,63 +61,8 @@ const browser: BrowserState = {
 	activeProfileId: DEFAULT_PROFILE_ID,
 	tabs,
 	activeTabId: TabId.make("1"),
-	extensions: [],
-	extensionInstall: null,
-	sidebarVisible: true,
-	sidebarWidth: 260,
-	addressBar: "TopBar",
 	overlay: { _tag: "Palette", mode: "NewTab" },
-	site: null,
-	prompt: null,
-	signIn: null,
-	arcImport: null,
-	chromiumImport: null,
-	supportsExtensions: true,
-	themes: PRESET_THEMES,
-	themeId: DEFAULT_THEME_ID,
-	appearance: "Light",
-	downloads: [],
-	groups: [],
-	mods: [],
-	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
-	closedTabs: 0,
-	folders: [],
-	renamingFolder: null,
-	renamingTab: null,
-	splits: [],
-	agent: { enabled: true, clients: 0, driving: [] },
-	nowPlaying: [],
-	peek: null,
-	sidePanel: null,
-	menu: null,
-	littleArcs: [],
-	defaultBrowser: true,
-	defaultBrowserRoute: "Direct",
-	usageSharing: true,
-	usageAsked: true,
-	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
-	toast: null,
-	windowButtons: "System",
-	windowOpacity: 1,
-	windowTranslucency: "Live",
-	confirmQuit: true,
-	memorySaver: "Balanced",
-	betaUpdates: false,
-	searchEngine: { _tag: "Google" },
-	appIcon: "Default",
 }
-
-/** A shell that sends nothing and takes every command: the test sends the palette its state itself. */
-const TestShellBridge = Layer.succeed(
-	ShellBridge,
-	ShellBridge.of({
-		states: Stream.never,
-		histories: Stream.never,
-		send: () => Effect.void,
-		sendNow: () => undefined,
-	}),
-)
 
 /**
  * Sites whose names share their first letters, so typed text often completes, the completion changes as
@@ -232,7 +177,7 @@ const typeInto = ({ history, edits }: Case) => {
 		Effect.scoped,
 		Effect.provide(
 			Layer.mergeAll(TestHost.layer(), TestHtmlHost, WaitForExit.layer, SendShellCommand.layer).pipe(
-				Layer.provideMerge(TestShellBridge),
+				Layer.provideMerge(testShell()),
 			),
 		),
 	)

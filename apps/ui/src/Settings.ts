@@ -2122,7 +2122,5 @@ export const SettingsNoDeps = SettingsDef.make({
 })
 
 export const Settings = SettingsNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer).pipe(Layer.provideMerge(ShellBridge.layer)),
-	),
+	Component.provide(Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer)),
 )

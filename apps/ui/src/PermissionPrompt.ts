@@ -199,7 +199,7 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		const prompt = promptOf(browser)
 		if (browser === null || prompt === null) return h.div.class("site-layer")
 		// It hangs from the address, where the site's name is.
-		const anchor = addressAnchor(browser, window.innerWidth)
+		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
 			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
 			.style({
@@ -221,9 +221,5 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 })
 
 export const PermissionPrompt = PermissionPromptNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForExit.layer, WaitBeforeArming.layer, SendShellCommand.layer).pipe(
-			Layer.provideMerge(ShellBridge.layer),
-		),
-	),
+	Component.provide(Layer.mergeAll(WaitForExit.layer, WaitBeforeArming.layer, SendShellCommand.layer)),
 )

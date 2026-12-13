@@ -1,5 +1,5 @@
 import { Engine } from "@bark/engine"
-import { Effect } from "effect"
+import { Effect, Schedule } from "effect"
 import { Browser } from "../browser.ts"
 
 /** End-to-end browsing contract for a native host, using offline documents. */
@@ -41,11 +41,28 @@ export const verifyBrowser = (start: number) =>
 				return yield* Effect.die("Isolated script reached the main world")
 		}
 		while (!(yield* ui.page.run("document.body.innerText.includes('First')"))) yield* Effect.sleep(30)
+		// SelectAtOnce is a capture listener installed by a DOM mount. TestHost skips mounts.
+		const background = browser.openTab("about:blank", false, "Today")
+		const select = Effect.fn("Smoke.selectTab")(function* (target: typeof id) {
+			yield* ui.page
+				.run(`Array.from(document.querySelectorAll("[data-select-tab]")).some(button => {
+				if (button.dataset.selectTab !== ${JSON.stringify(target)}) return false
+				button.click()
+				return true
+			})`)
+				.pipe(Effect.repeat({ schedule: Schedule.spaced(20), until: (clicked) => clicked === true }))
+			yield* Effect.sync(() => browser.activeTabId() === target).pipe(
+				Effect.repeat({ schedule: Schedule.spaced(20), until: (selected) => selected }),
+			)
+		})
+		yield* select(background)
+		yield* select(id)
+		browser.close(background)
 		browser.close(id)
 		while (!page.isDestroyed()) yield* Effect.sleep(10)
 		console.log(
 			(yield* Engine).version +
-				" smoke passed: both UI views, UI command, tab, DOM, back, isolation and close in " +
+				" smoke passed: both UI views, UI command, tab, DOM, back, isolation, sidebar selection and close in " +
 				Math.round(performance.now() - start) +
 				"ms",
 		)

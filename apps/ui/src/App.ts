@@ -941,6 +941,6 @@ export const App = AppNoDeps.pipe(
 			WaitForHoverIntent.layer,
 			ExpireSelecting.layer,
 			SendShellCommand.layer,
-		).pipe(Layer.provideMerge(ShellBridge.layer)),
+		),
 	),
 )

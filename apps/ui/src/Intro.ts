@@ -23,7 +23,7 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import { INTRO_BEATS } from "./introBeats.ts"
 import { IntroPaper } from "./IntroPaper.ts"
-import { FadeIntroSound, IntroSound, PlayIntroSound } from "./IntroSound.ts"
+import { FadeIntroSound, PlayIntroSound } from "./IntroSound.ts"
 import { Onboarding } from "./Onboarding.ts"
 import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -368,6 +368,6 @@ export const Intro = IntroNoDeps.pipe(
 			PlayIntroSound.layer,
 			FadeIntroSound.layer,
 			SendShellCommand.layer,
-		).pipe(Layer.provideMerge(Layer.mergeAll(ShellBridge.layer, IntroSound.layer))),
+		),
 	),
 )
