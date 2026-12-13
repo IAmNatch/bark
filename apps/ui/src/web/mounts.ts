@@ -6,7 +6,7 @@
 import { ProfileId, ShellCommand, SPLIT_GAP, SplitId, TabId } from "@bark/protocol"
 import { Mount } from "@effect/ui"
 import { Effect, Match, Queue, Schema, Stream } from "effect"
-import { motionPreference } from "../motion.ts"
+import { motionPreference } from "./motion.ts"
 import { ShellBridge } from "../ShellBridge.ts"
 import {
 	IDLE,
@@ -18,7 +18,7 @@ import {
 	type SwipeState,
 	wheel,
 } from "../swipe.ts"
-import { AppMessage } from "./def.ts"
+import { AppMessage } from "../app/def.ts"
 
 /**
  * Follows a drag of the sidebar's edge: the press, how far the pointer has moved since, and the release.

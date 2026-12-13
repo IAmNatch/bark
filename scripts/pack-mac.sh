@@ -88,7 +88,7 @@ step "Building $VERSION for $ARCH"
 (cd apps/ui && bunx vite build >/dev/null)
 # The haptics helper, the Picture in Picture addon and the WebKit addon are built for both arches
 # (apps/shell/scripts/build.ts).
-(cd apps/shell && BARK_MAC_ARCH=$ARCH bun run build >/dev/null)
+(cd apps/shell && BARK_MAC_ARCH=$ARCH bun run build:electron >/dev/null)
 lipo apps/shell/dist/bark-security-key -verify_arch ${ARCH/x64/x86_64}
 # Beta builds open DRM sites in WebKit (apps/shell/src/engine/electron/hybrid.ts): a build without the addon
 # would quietly open them in Chromium, so packing stops instead.

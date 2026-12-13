@@ -3,6 +3,7 @@
  * address wherever the user put it, in the Dia-style top bar, the unified top bar off macOS with the app
  * menu's menus, or the sidebar as Arc has it.
  */
+import { webStyle, webOnly } from "../presentation.ts"
 import {
 	type AddressBarPlace,
 	APP_MENUS,
@@ -11,12 +12,11 @@ import {
 	paletteModeOf,
 	type Tab,
 } from "@bark/protocol"
-import { ExtensionButton } from "../ExtensionButton.ts"
 import { Match } from "effect"
 import { Icon } from "../Icon.ts"
 import { Spark } from "../Spark.ts"
 import { activeTab, displayAddress } from "../tabs.ts"
-import { addressPath, barStyle } from "../top-bar.ts"
+import { addressPath } from "../top-bar.ts"
 import { AllMenusButton, appMenuButton, AppMessage, AppModel, type H, SiteControlsButton } from "./def.ts"
 import { ModStrip } from "./Widget.ts"
 
@@ -143,17 +143,14 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 export const TopBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
-	return h.header
-		.class("top-bar")
-		.style(barStyle(tab?.color ?? null))
-		.children(
-			// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
-			browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
-			...NavButtons(h, browser),
-			ReloadButton(h, model, "icon-button"),
-			Address(h, browser, "TopBar").children(AddressSite(h, tab, "TopBar"), AddressActions(h, model)),
-			h.div.class("top-bar-end").children(browser !== null && PinnedExtensions(h, browser)),
-		)
+	return webStyle(h.header.class("top-bar"), (paint) => paint.bar(tab?.color ?? null)).children(
+		// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
+		browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
+		...NavButtons(h, browser),
+		ReloadButton(h, model, "icon-button"),
+		Address(h, browser, "TopBar").children(AddressSite(h, tab, "TopBar"), AddressActions(h, model)),
+		h.div.class("top-bar-end").children(browser !== null && PinnedExtensions(h, browser)),
+	)
 }
 
 /**
@@ -207,22 +204,24 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 			browser.extensions
 				.filter((e) => e.pinned)
 				.map((e) =>
-					h.button
-						.key(e.id)
-						.class("extension-action")
-						.attrs({ "aria-label": e.name, title: e.name })
-						.onMount(
-							ExtensionButton({
-								id: e.id,
-								profile: browser.activeProfileId,
-								ephemeral: browser.profiles.some(
-									(p) => p.id === browser.activeProfileId && p.private,
-								),
-								sidebar: browser.addressBar === "Sidebar",
-								toolbar: true,
-							}),
-						)
-						.children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
+					webOnly(
+						h.button
+							.key(e.id)
+							.class("extension-action")
+							.attrs({ "aria-label": e.name, title: e.name }),
+						(element, adapter) =>
+							element.onMount(
+								adapter.ExtensionButton({
+									id: e.id,
+									profile: browser.activeProfileId,
+									ephemeral: browser.profiles.some(
+										(p) => p.id === browser.activeProfileId && p.private,
+									),
+									sidebar: browser.addressBar === "Sidebar",
+									toolbar: true,
+								}),
+							),
+					).children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
 				),
 		),
 ]

@@ -10,12 +10,16 @@
 			"ignoreDependencies": ["@effect/language-service", "tsrs"]
 		},
 		"packages/mod-ui": {
-			"entry": ["examples/*/widget.ts", "src/*.typetest.ts"]
+			"entry": ["examples/*/widget.ts", "src/*.typetest.ts", "src/rune.ts"]
+		},
+		"apps/ui": {
+			"entry": ["src/rune/main.ts"]
 		},
 		"apps/shell": {
 			"entry": [
 				"src/main.ts",
 				"scripts/electron-smoke.ts",
+				"scripts/rune.ts",
 				"src/engine/trial/{launcher,webkit}.ts",
 				"src/engine/electron/chromium.ts",
 				"src/engine/electron/smoke.ts",

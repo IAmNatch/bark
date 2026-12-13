@@ -12,13 +12,9 @@ import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { Geometry, Mesh, Program, RenderTarget, Renderer, Texture, Triangle } from "ogl"
 import { motionPreference } from "./motion.ts"
-import { fromOklab, type Rgb, toOklab } from "./oklab.ts"
+import { fromOklab, type Rgb, toOklab } from "../oklab.ts"
 
-/** How an orb is coloured: the theme's accent, and whether it is drawn for a light sidebar. */
-export interface OrbLook {
-	readonly color: string
-	readonly light: boolean
-}
+import type { OrbLook } from "../presentation.ts"
 
 /** An orb drawing into its canvas, until it is let go. */
 interface Orb {

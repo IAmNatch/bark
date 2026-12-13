@@ -7,7 +7,7 @@
  *
  * Nothing here is kept: every step acts through the shell as its own place in the browser does (Import
  * from Arc…, the theme editor, Make Bark the Default Browser), so what was skipped is still there later.
- * The welcome says what Bark shares and lets it be turned off, as Settings ▸ Privacy does: the switch's
+ * The welcome says what Bark shares and lets it be turned off, as Settings › Privacy does: the switch's
  * state is sent as the user goes on from it, and until then the shell sends nothing (`consent.ts` there).
  * The import is the sheet's (`ArcImport.ts`) in three ticks: the shell reads Arc as the intro starts and
  * says how far it is in `BrowserState.arcImport`, and an import left running carries on behind the
@@ -23,6 +23,8 @@
  * draws it with, and on a Mac that has never run Bark that holds every frame for a tenth of a second or
  * more. A first launch is that Mac, so unrehearsed each step stuttered as it came in.
  */
+import { isMac } from "./keys.ts"
+import { webStyle } from "./presentation.ts"
 import {
 	type ArcImportStep,
 	type ArcItem,
@@ -89,7 +91,7 @@ import {
 import { silent } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { backdropFill, grainOpacity, shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])
@@ -460,7 +462,7 @@ const UsageChoice = (h: H, model: OnboardingModel) => {
 		h.p.class("ob-note").children(
 			Icon(h, "lock"),
 			h.span.children(
-				"Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings ▸ Privacy. ",
+				"Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings › Privacy. ",
 				h.button
 					.class("ob-link")
 					.attrs({ type: "button", title: PRIVACY_URL })
@@ -586,9 +588,9 @@ const ArcImporting = (h: H, model: OnboardingModel, step: ArcImportStep, finishe
 				})
 				.children(
 					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("ob-bar-fill").style({
-						transform: `translateX(${(Math.max(fraction, 0.04) - 1) * 100}%)`,
-					}),
+					webStyle(h.span.class("ob-bar-fill"), (paint) =>
+						paint.progress(Math.max(fraction, 0.04)),
+					).attr("data-fraction", String(Math.max(fraction, 0.04))),
 				),
 			step === "Cookies" &&
 				h.p
@@ -762,9 +764,9 @@ const ChromiumImporting = (h: H, model: OnboardingModel, step: ChromiumImportSte
 			.class("ob-bar")
 			.attrs({ role: "progressbar", "aria-label": "Import progress" })
 			.children(
-				h.span
-					.class("ob-bar-fill")
-					.style({ transform: `translateX(${(CHROMIUM_STEP_PROGRESS[step] - 1) * 100}%)` }),
+				webStyle(h.span.class("ob-bar-fill"), (paint) =>
+					paint.progress(CHROMIUM_STEP_PROGRESS[step]),
+				).attr("data-fraction", String(CHROMIUM_STEP_PROGRESS[step])),
 			),
 	),
 	h.footer
@@ -798,40 +800,35 @@ const Chromium = (h: H, model: OnboardingModel) =>
 
 /** The browser in small, in the theme: its sidebar on the theme's colour, and the page it frames. */
 const Preview = (h: H, backdrop: Backdrop) =>
-	h.div
-		.class("ob-window")
-		.attr("aria-hidden", "true")
-		.style(themeStyle(backdrop))
-		.children(
-			h.span
-				.class("ob-window-side")
-				.children(
-					h.span.class("ob-window-lights"),
-					h.span.class("ob-window-field"),
-					h.span.class("ob-window-favorites").children(h.span, h.span, h.span),
-					h.span.class("ob-window-row"),
-					h.span.class("ob-window-row selected"),
-					h.span.class("ob-window-row short"),
-				),
-			h.span.class("ob-window-page").children(h.span.class("wide"), h.span, h.span.class("short")),
-		)
+	webStyle(h.div.class("ob-window").attr("aria-hidden", "true"), (paint) => paint.theme(backdrop)).children(
+		h.span
+			.class("ob-window-side")
+			.children(
+				h.span.class("ob-window-lights"),
+				h.span.class("ob-window-field"),
+				h.span.class("ob-window-favorites").children(h.span, h.span, h.span),
+				h.span.class("ob-window-row"),
+				h.span.class("ob-window-row selected"),
+				h.span.class("ob-window-row short"),
+			),
+		h.span.class("ob-window-page").children(h.span.class("wide"), h.span, h.span.class("short")),
+	)
 
 const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	const backdrop = backdropOf(theme, browser.appearance)
-	return h.button
-		.key(theme.id)
-		.class("ob-swatch")
-		.attrs({
-			type: "button",
-			title: theme.name,
-			"aria-label": theme.name,
-			"aria-pressed": String(theme.id === browser.themeId),
-		})
-		.style({
-			backgroundImage: backdropFill(backdrop),
-			"--swatch-grain": grainOpacity(backdrop.grain).toFixed(3),
-		})
-		.on("click", OnboardingMessage.ClickedTheme({ id: theme.id }))
+	return webStyle(
+		h.button
+			.key(theme.id)
+			.class("ob-swatch")
+			.attrs({
+				type: "button",
+				title: theme.name,
+				"data-theme": theme.id,
+				"aria-label": theme.name,
+				"aria-pressed": String(theme.id === browser.themeId),
+			}),
+		(paint) => paint.swatch(backdrop),
+	).on("click", OnboardingMessage.ClickedTheme({ id: theme.id }))
 }
 
 const ThemeStep = (h: H, model: OnboardingModel, browser: BrowserState) => {
@@ -865,7 +862,9 @@ const Default = (h: H, model: OnboardingModel, browser: BrowserState) =>
 						.class("ob-note")
 						.children(
 							Icon(h, "gear"),
-							"Windows asks you to choose it there: Bark opens Settings at its own page, where you pick it for web links.",
+							isMac(browser)
+								? "Choose an installed copy of Bark under Desktop & Dock. This development build cannot register as a default browser."
+								: "Windows asks you to choose it there: Bark opens Settings at its own page, where you pick it for web links.",
 						),
 				h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
 			]
@@ -909,14 +908,16 @@ const StepView = (h: H, model: OnboardingModel, browser: BrowserState) =>
 const Dots = (h: H, model: OnboardingModel) => {
 	const steps = stepsOf(model.step, factsOf(model.browser))
 	const at = steps.indexOf(model.step)
-	return h.div
-		.class("ob-dots")
-		.attrs({ role: "img", "aria-label": `Step ${at + 1} of ${steps.length}` })
-		.style({ "--ob-at": String(at) })
-		.children(
-			steps.map((step, index) => h.span.key(step).class("ob-dot", index > at && "after")),
-			h.span.key("here").class("ob-dot-here"),
-		)
+	return webStyle(
+		h.div
+			.class("ob-dots")
+			.attr("data-index", String(at))
+			.attrs({ role: "img", "aria-label": `Step ${at + 1} of ${steps.length}` }),
+		(paint) => paint.dots(at),
+	).children(
+		steps.map((step, index) => h.span.key(step).class("ob-dot", index > at && "after")),
+		h.span.key("here").class("ob-dot-here"),
+	)
 }
 
 /** A favicon to rehearse with: sixteen pixels of one colour. */
@@ -1009,7 +1010,7 @@ const Rehearsal = (h: H, model: OnboardingModel, browser: BrowserState) => {
 		{ name: "theme", view: ThemeStep(h, model, browser) },
 		...kinds.map(([kind, backdrop]) => ({ name: `preview-${kind}`, view: [Preview(h, backdrop)] })),
 	]
-	const shown = backdropFill(shownTheme(browser).backdrop)
+
 	return h.div
 		.class("ob-layer ob-rehearsal")
 		.attrs({ "aria-hidden": "true", inert: "" })
@@ -1018,14 +1019,9 @@ const Rehearsal = (h: H, model: OnboardingModel, browser: BrowserState) => {
 				h.div.key(name).class("ob").children(h.div.class("ob-step").children(view)),
 			),
 			kinds.map(([kind, backdrop]) =>
-				h.span
-					.key(kind)
-					.class("ob-rehearsed-backdrop")
-					.style({
-						"--ob-from": shown,
-						"--ob-to": backdropFill(backdrop),
-						"--grain": grainOpacity(backdrop.grain).toFixed(3),
-					}),
+				webStyle(h.span.key(kind).class("ob-rehearsed-backdrop"), (paint) =>
+					paint.rehearsal(shownTheme(browser).backdrop, backdrop),
+				),
 			),
 			h.span.class("ob-rehearsed-settled"),
 			Dots(h, model),

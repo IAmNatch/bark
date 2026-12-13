@@ -28,7 +28,7 @@ const build = Effect.gen(function* () {
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 	for (const [cwd, args] of [
 		[UI_DIR, ["x", "vite", "build", "--logLevel", "error"]],
-		[SHELL_DIR, ["run", "build"]],
+		[SHELL_DIR, ["run", "build:electron"]],
 	] as const) {
 		const exit = yield* spawner.exitCode(ChildProcess.make("bun", [...args], { cwd, stdout: "ignore" }))
 		if (exit !== 0) return yield* new BenchError({ message: `Building ${cwd} failed` })

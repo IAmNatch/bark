@@ -3,9 +3,7 @@ import { Context, Effect, FileSystem, Layer } from "effect"
 import { type CookieDetails, Engine, SessionFailed } from "@bark/engine"
 import { savedTabs } from "../../saved.ts"
 import { join } from "node:path"
-import { ArcImport, ChromiumImport } from "@bark/protocol"
-import { Arc } from "../../arc-import.ts"
-import { Chromium } from "../../chromium-import.ts"
+import { emptyImports } from "./empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
 import { GitHub } from "../../github.ts"
 import { Feedback } from "../../feedback.ts"
@@ -30,17 +28,7 @@ const jarOf = (engine: ReturnType<typeof memoryEngine>, profile: string) => ({
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
 export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1]) =>
 	developmentBrowser("about:blank", {
-		arc: Layer.succeed(Arc, {
-			directory: Effect.succeedNone,
-			sidebarFile: Effect.succeedNone,
-			readLibrary: () => Effect.succeed(ArcImport.cases.NotFound.make({})),
-			importCookies: () => Effect.succeed(0),
-		}),
-		chromium: Layer.succeed(Chromium, {
-			scan: Effect.succeed(ChromiumImport.cases.Ready.make({ profiles: [] })),
-			readBookmarks: () => Effect.succeed([]),
-			readHistory: () => Effect.succeed([]),
-		}),
+		...emptyImports,
 		gitHub: Layer.succeed(GitHub, { pullRequests: Effect.succeed([]), lookAgain: Effect.succeed(false) }),
 		commandLineTool: Layer.succeed(CommandLineTool, {
 			install: () => Effect.die(new Error("Provide a test CLI installer")),
@@ -63,6 +51,7 @@ export const withBrowser = <E>(
 	) => Effect.Effect<void, E>,
 	options: {
 		pins?: number
+		firstRun?: boolean
 		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
 	} = {},
@@ -72,7 +61,8 @@ export const withBrowser = <E>(
 		const memory = memoryEngine()
 		const fs = yield* FileSystem.FileSystem
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
-		yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
+		if (!options.firstRun)
+			yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
 		if (pins)
 			yield* fs.writeFileString(
 				join(root, savedTabs.name),

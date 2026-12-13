@@ -1,29 +1,17 @@
 /**
- * The intro, after the one Arc opened with: the first time the browser launches, Bark's dog is put
- * together in ink on grainy paper, a step on each note of the sound (`IntroSound.ts`), colour floods in
- * behind it (the paper, its colour and its grain are one WebGL canvas, `IntroPaper.ts`), and then the
- * window opens through the dog's eye onto the browser. The shell lays this over everything while
- * `BrowserState.overlay` is `Intro` (`apps/shell/src/browser.ts`); Replay Intro shows it again.
- *
- * The build is CSS animations that start when the dog is drawn, on the beats this hands
- * `styles.css`, so the only clocks kept here are when the build is over and when the opening is. At launch
- * the bare cover is drawn first and the build waits for the window to be up and drawing smoothly, so its
- * first beats are not lost to the window appearing. A press or a key skips to the opening. Like the other
- * overlays it closes in two steps: the page has the keyboard as the opening starts, and the shell takes
- * the view away when it is told the opening is done.
- *
- * On a first launch (`Overlay.Intro.onboarding`) the window does not open once the dog is built: the dog
- * steps up out of the way and the onboarding (`Onboarding.ts`) takes its few steps on the same paper. When
- * the last is done the dog comes back to the middle, and then the window opens through its eye. A press
- * or a key during the build skips to the first step.
+ * Shared intro timeline. Rune draws the cover, dog and reveal natively. The web renderer supplies
+ * its paper and mark below. Each host runs its own frame clock between these phase changes.
+ * First launch continues into onboarding even when the user skips the build. Replay Intro opens
+ * straight onto the browser. The overlay stays mounted through the eye reveal while the page
+ * regains keyboard focus.
  */
+import { webStyle, web } from "./presentation.ts"
 import { BrowserState, hasOverlay, Scheme, ShellCommand } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import { INTRO_BEATS } from "./introBeats.ts"
-import { IntroPaper } from "./IntroPaper.ts"
-import { FadeIntroSound, PlayIntroSound } from "./IntroSound.ts"
+import { IntroSound, FadeIntroSound, PlayIntroSound } from "./IntroSound.ts"
 import { Onboarding } from "./Onboarding.ts"
 import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
@@ -76,54 +64,18 @@ const IntroModel = Schema.Struct({
 
 const IntroDef = Html.component({ name: "Intro", model: IntroModel, message: IntroMessage })
 
-/** Frames no further apart than this are a window drawing smoothly, at any refresh rate from 60 Hz up. */
-const STEADY_FRAME_MS = 25
-/** On a slower screen, frames this many times its quickest apart are still that screen drawing smoothly. */
-const STEADY_FRAME_SLACK = 1.5
-/** How many of them in a row it takes to say so. */
-const STEADY_FRAMES = 6
-/** The cover holds as long as its rehearsal runs (`.intro-rehearsal` in `styles.css`) before it looks at its frames. */
-const REHEARSAL = "450 millis"
-
-/**
- * Waits for the window to be showing and drawing smoothly. A page draws no frames while its window is
- * hidden, and uneven ones while it appears or while something is drawn for the first time (the build and
- * the onboarding are rehearsed under the cover just then), so a run of even frames is a window that is up
- * and ready to animate. On a Mac that has run Bark before that is a few frames. On one that has not, the
- * GPU spends seconds building what it draws with, and holds every frame while it does: the still cover
- * waits those out, where the dog would be put together in jolts and out of step with its sound. It gives
- * up after four seconds, for a window that never settles, and starts looking once the rehearsal has run.
- */
+/** Rune signals its first cover frame. The web host waits for steady frames after rehearsal. */
 class WaitForWindow extends Command.Service<WaitForWindow>()("intro/WaitForWindow", {
 	args: {},
 	success: IntroMessage,
 	mode: "switch",
 }) {
 	static readonly layer = this.toLayer(
-		Effect.succeed(() =>
-			Effect.callback<void>((resume) => {
-				let last: number | null = null
-				let steady = 0
-				let quickest = Number.POSITIVE_INFINITY
-				const frame = (now: number) => {
-					if (last !== null) {
-						const gap = now - last
-						quickest = Math.min(quickest, gap)
-						steady =
-							gap <= Math.max(STEADY_FRAME_MS, quickest * STEADY_FRAME_SLACK) ? steady + 1 : 0
-					}
-					last = now
-					if (steady >= STEADY_FRAMES) resume(Effect.void)
-					else handle = requestAnimationFrame(frame)
-				}
-				let handle = requestAnimationFrame(frame)
-				return Effect.sync(() => cancelAnimationFrame(handle))
-			}).pipe(
-				Effect.timeoutOption("4 seconds"),
-				// Only once the rehearsal has run: the first frames are even before its drawing reaches the GPU.
-				(steady) => Effect.andThen(Effect.sleep(REHEARSAL), steady),
-				Effect.as(IntroMessage.CompletedWaitForWindow()),
-			),
+		IntroSound.useSync(
+			(sound) => () =>
+				(web?.steadyFrames ?? sound.ready ?? Effect.void).pipe(
+					Effect.as(IntroMessage.CompletedWaitForWindow()),
+				),
 		),
 	)
 }
@@ -243,25 +195,15 @@ const changedBrowserState = IntroDef.update("ChangedBrowserState", ($, { state }
 	)
 })
 
-/** The beats, as the delays and lengths `styles.css` animates by. */
-const BEAT_STYLE = {
-	"--beat-dot": `${INTRO_BEATS.dot}s`,
-	"--beat-eye": `${INTRO_BEATS.eye}s`,
-	"--beat-ear": `${INTRO_BEATS.ear}s`,
-	"--beat-bloom": `${INTRO_BEATS.bloom}s`,
-	"--beat-wordmark": `${INTRO_BEATS.wordmark}s`,
-	"--intro-opening": `${INTRO_BEATS.revealLength}s`,
-}
-
 const IntroNoDeps = IntroDef.make({
 	init: () => ({ phase: "Starting", replay: false, onboarding: false, scheme: "Light" }),
 	update: {
 		ChangedBrowserState: changedBrowserState,
 		RequestedSkip: ($) =>
-			$.model.phase !== "Building"
+			$.model.phase !== "Building" && $.model.phase !== "Covering"
 				? $.model
 				: $.model.onboarding
-					? $.evolve({ phase: "Onboarding" })
+					? $.evolve({ phase: "Onboarding" }).run(FadeIntroSound.make({}))
 					: $.run(closeOverlay),
 		CompletedWaitForWindow: ($) =>
 			$.model.phase === "Covering"
@@ -292,7 +234,7 @@ const IntroNoDeps = IntroDef.make({
 				Stream.map((state) => IntroMessage.ChangedBrowserState({ state })),
 			),
 		),
-		model.phase === "Building" &&
+		(model.phase === "Building" || model.phase === "Covering") &&
 			HtmlSubscription.onDocument("keydown", () => IntroMessage.RequestedSkip()),
 	],
 	view: (h, model) => {
@@ -313,8 +255,8 @@ const IntroNoDeps = IntroDef.make({
 		return h.div.class("intro-layer").children(
 			model.phase !== "Starting" &&
 				model.phase !== "Idle" &&
-				h.div
-					.class(
+				webStyle(
+					h.div.class(
 						"intro",
 						model.scheme === "Dark" && "dark",
 						model.replay && "replay",
@@ -322,30 +264,34 @@ const IntroNoDeps = IntroDef.make({
 						model.phase === "Onboarding" && "onboarding",
 						model.phase === "Returning" && "returning",
 						model.phase === "Opening" && "opening",
-					)
-					.style(BEAT_STYLE)
+					),
+					(paint) => paint.intro,
+				)
 					// A picture of the mark while that is all there is; with steps on it, they speak for it.
+					.attr("data-phase", model.phase)
 					.attrs(stepping ? {} : { role: "img", "aria-label": "Bark" })
 					.on("pointerdown", IntroMessage.RequestedSkip())
 					.children(
 						// The paper, its colour and its grain. First, so it stays one canvas from the still cover to
 						// the opening: its colour floods in as the dog is built, or is all there once it is settled.
-						IntroPaper(h, {
+						web?.IntroPaper(h, {
 							scheme: model.scheme,
 							bloom: !built ? "Hidden" : settled ? "Full" : "Blooming",
 						}),
 						// While only the still cover shows, the steps draw once unseen, so none stutters later.
-						model.onboarding &&
+						web &&
+							model.onboarding &&
 							model.phase === "Covering" &&
 							Onboarding(h, { key: "rehearsal", props: { rehearsing: true } }),
 						// And so do the build and the opening, all at once (`.intro-rehearsal` in `styles.css`).
-						model.phase === "Covering" &&
+						web &&
+							model.phase === "Covering" &&
 							h.span
 								.class("intro-rehearsal")
 								.attr("aria-hidden", "true")
 								.children(mark(), name(), h.span.class("intro-rehearsal-opening")),
-						built && mark(),
-						built && name(),
+						web && built && mark(),
+						web && built && name(),
 						stepping &&
 							Onboarding(h, {
 								key: "steps",

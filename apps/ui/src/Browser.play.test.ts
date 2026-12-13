@@ -24,7 +24,7 @@ const mount = (memory: Memory) =>
 		const documentBridge = (name: "overlay" | null) =>
 			Effect.gen(function* () {
 				const view = memory.commands.find(
-					(cmd) => cmd.op === "ui" && new URL(cmd.url).searchParams.get("view") === name,
+					(cmd) => cmd.op === "ui" && (cmd.query.view ?? null) === name,
 				)
 				if (!view) return yield* Effect.die(new Error("Missing UI view"))
 				const id = view.id
@@ -56,7 +56,7 @@ const withBrowserPlay = <E>(
 		views: Effect.Success<ReturnType<typeof mount>>,
 		browser: Browser["Service"],
 	) => Effect.Effect<void, E, TestHost.TestHost>,
-	mode: "Memory" | "Hybrid" = "Memory",
+	mode: "Memory" | "Hybrid" | "FirstLaunch" = "Memory",
 ) =>
 	withBrowser(
 		(browser, memory) =>
@@ -66,10 +66,25 @@ const withBrowserPlay = <E>(
 				Effect.provide(overlayHost),
 			),
 		{
+			firstRun: mode === "FirstLaunch",
 			trial: mode === "Hybrid" ? "Hybrid" : undefined,
 			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
 		},
 	)
+
+it("starts onboarding on a fresh profile and skips only the build on a key press", () =>
+	withBrowserPlay(
+		({ play }, browser) =>
+			Effect.gen(function* () {
+				expect(browser.state().overlay).toMatchObject({ _tag: "Intro", onboarding: true })
+				yield* play.keydown("document", "Escape")
+				yield* publish
+				yield* play.expect(HtmlLocator.role("button", { name: /Get Started/ })).toExist()
+				yield* TestClock.adjust("3 seconds")
+				expect(browser.state().overlay?._tag).toBe("Intro")
+			}),
+		"FirstLaunch",
+	))
 
 it.each(["Memory", "Hybrid"] as const)("opens a tab through the %s engine and updates the overlay", (mode) =>
 	withBrowserPlay(
@@ -223,3 +238,30 @@ it.each([
 		}),
 	),
 )
+
+it("clears Copy Link feedback when site controls reopen during the previous exit", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.openTab("https://controls.example/", true, "Today")
+			const open = () =>
+				browser.run({ _tag: "OpenSiteControls", anchor: { x: 120, y: 20, width: 28, height: 28 } })
+			open()
+			yield* publish
+			const button = (name: string) => HtmlLocator.role("button", { name })
+			yield* play.click(button("Copy Link"))
+			yield* publish
+			yield* play.expect(button("Copied")).toExist()
+			yield* play.keydown("document", "Escape")
+			yield* publish
+			yield* play.expect(HtmlLocator.role("dialog", { name: "Site Controls" })).toHaveAttribute("inert")
+			open()
+			yield* publish
+			yield* play.expect(button("Copy Link")).toExist()
+			yield* play.click(button("Zoom In"))
+			yield* publish
+			yield* TestClock.adjust(200)
+			expect(browser.state().overlay?._tag).toBe("SiteControls")
+			expect(browser.state().toast).toBeNull()
+			yield* play.expect(Locator.text("110%")).toExist()
+		}),
+	))

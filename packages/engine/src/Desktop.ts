@@ -126,6 +126,8 @@ export interface DesktopDefinition {
 	readonly version: string
 	/** Where the installed app keeps its resources (the `bark` it links). */
 	readonly resourcesPath: string
+	/** The host paints toast state above the page and lets pointer events pass through. */
+	readonly nativeToasts?: boolean
 	readonly appearance: () => Scheme
 	readonly appearanceChanges: Stream.Stream<void>
 	/** Whether the system asks for less motion (Reduce Motion in macOS's Accessibility settings). */

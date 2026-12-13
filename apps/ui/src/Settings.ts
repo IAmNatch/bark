@@ -7,6 +7,7 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Settings`, as a panel like the command
  * palette's (it borrows its look and motion from `.palette-layer`), and fades away as the palette does.
  */
+import { webStyle } from "./presentation.ts"
 import {
 	ActionId,
 	ModSurface,
@@ -66,7 +67,7 @@ import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { RadioButton, SheetClose, Shortcut } from "./SheetControls.ts"
 import { SyncSettings } from "./SyncSettings.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { backdropFill, grainOpacity, shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -499,7 +500,9 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 				browser.defaultBrowser
 					? "Links from other apps open in Bark."
 					: browser.defaultBrowserRoute === "Settings"
-						? "Choose Bark for web links in Windows Settings."
+						? mac
+							? "Choose an installed copy of Bark in Desktop & Dock."
+							: "Choose Bark for web links in Windows Settings."
 						: "Open links from other apps in Bark.",
 				browser.defaultBrowser
 					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
@@ -640,10 +643,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				h.span.class("settings-theme-swatch").style({
-					backgroundImage: backdropFill(backdrop),
-					"--swatch-grain": grainOpacity(backdrop.grain).toFixed(3),
-				}),
+				webStyle(h.span.class("settings-theme-swatch"), (paint) => paint.swatch(backdrop)),
 				h.span.class("settings-theme-name").children(theme.name),
 			),
 		theme.origin !== "Preset" &&
@@ -800,10 +800,9 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Settin
 	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
 	const backdrop = theme === undefined ? null : backdropOf(theme, browser.appearance)
 	return h.div.class("settings-row", "settings-profile", active && "active").children(
-		h.span
-			.class("settings-profile-icon")
-			.style(backdrop === null ? {} : { backgroundImage: backdropFill(backdrop) })
-			.children(ProfileMark(h, profile)),
+		webStyle(h.span.class("settings-profile-icon"), (paint) => paint.preview(backdrop)).children(
+			ProfileMark(h, profile),
+		),
 		h.div.class("settings-row-text").children(
 			h.input
 				.class("settings-profile-name")
@@ -1763,42 +1762,41 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 						.children(h.span.class("mark").attr("aria-hidden", "true")),
 					h.h2.class("settings-title").children("Settings"),
 				),
-			h.div
-				.class("settings-sections")
-				.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" })
-				.style({ "--at": String(sectionIndex(section)) })
-				.children(
-					h.span.class("settings-nav-indicator").attr("aria-hidden", "true"),
-					SECTIONS.map((each) =>
-						h.button
-							.ref(SectionTab.at(each.section))
-							.class("settings-section", each.section === section && "selected")
-							.attrs({
-								role: "tab",
-								"aria-label": each.section,
-								title: each.section,
-								id: `settings-tab-${each.section}`,
-								"aria-selected": String(each.section === section),
-								"aria-controls": "settings-panel",
-								tabindex: each.section === section ? "0" : "-1",
-							})
-							.on("click", SettingsMessage.ClickedSection({ section: each.section }))
-							.on(
-								"keydown",
-								({ key }) =>
-									key === "ArrowDown" || key === "ArrowUp"
-										? SettingsMessage.PressedSectionKey({ key })
-										: undefined,
-								{ preventDefault: true },
-							)
-							.children(
-								h.span
-									.class("settings-tile", `tile-${each.tint}`)
-									.children(Icon(h, each.glyph)),
-								h.span.class("settings-section-name").children(each.section),
-							),
-					),
+			webStyle(
+				h.div
+					.class("settings-sections")
+					.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" }),
+				(paint) => paint.section(sectionIndex(section)),
+			).children(
+				h.span.class("settings-nav-indicator").attr("aria-hidden", "true"),
+				SECTIONS.map((each) =>
+					h.button
+						.ref(SectionTab.at(each.section))
+						.class("settings-section", each.section === section && "selected")
+						.attrs({
+							role: "tab",
+							"aria-label": each.section,
+							title: each.section,
+							id: `settings-tab-${each.section}`,
+							"aria-selected": String(each.section === section),
+							"aria-controls": "settings-panel",
+							tabindex: each.section === section ? "0" : "-1",
+						})
+						.on("click", SettingsMessage.ClickedSection({ section: each.section }))
+						.on(
+							"keydown",
+							({ key }) =>
+								key === "ArrowDown" || key === "ArrowUp"
+									? SettingsMessage.PressedSectionKey({ key })
+									: undefined,
+							{ preventDefault: true },
+						)
+						.children(
+							h.span.class("settings-tile", `tile-${each.tint}`).children(Icon(h, each.glyph)),
+							h.span.class("settings-section-name").children(each.section),
+						),
 				),
+			),
 			profile === undefined
 				? null
 				: h.button
@@ -2064,39 +2062,38 @@ export const SettingsNoDeps = SettingsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "settings-layer")
-		return h.div
-			.class("palette-layer", "settings-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
-				h.div
-					.class("palette", "settings")
-					.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						Nav(h, browser, model.section),
-						h.div
-							.class("settings-panel")
-							.attrs({
-								id: "settings-panel",
-								role: "tabpanel",
-								"aria-labelledby": `settings-tab-${model.section}`,
-							})
-							.children(
-								h.div
-									.class("settings-panel-head")
-									.children(
-										h.h2.class("settings-panel-title").children(model.section),
-										SheetClose(h, SettingsMessage.ClickedClose()),
-									),
-								// Give each section a fresh scroll position, also when the menu selects it.
-								h.div
-									.key(model.section)
-									.class("settings-content")
-									.children(Content(h, browser, model)),
-							),
-					),
-			)
+		return webStyle(h.div.class("palette-layer", "settings-layer", open ? "open" : "leaving"), (paint) =>
+			paint.theme(shownTheme(browser).backdrop),
+		).children(
+			h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
+			h.div
+				.class("palette", "settings")
+				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					Nav(h, browser, model.section),
+					h.div
+						.class("settings-panel")
+						.attrs({
+							id: "settings-panel",
+							role: "tabpanel",
+							"aria-labelledby": `settings-tab-${model.section}`,
+						})
+						.children(
+							h.div
+								.class("settings-panel-head")
+								.children(
+									h.h2.class("settings-panel-title").children(model.section),
+									SheetClose(h, SettingsMessage.ClickedClose()),
+								),
+							// Give each section a fresh scroll position, also when the menu selects it.
+							h.div
+								.key(model.section)
+								.class("settings-content")
+								.children(Content(h, browser, model)),
+						),
+				),
+		)
 	},
 })
 

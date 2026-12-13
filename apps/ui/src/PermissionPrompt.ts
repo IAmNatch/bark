@@ -8,6 +8,7 @@
  * It is drawn as the site controls' popover is and leaves as it does: it keeps showing what it last
  * showed, with `leaving` on its layer, until `styles.css` has animated it away, then tells the shell.
  */
+import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -25,7 +26,7 @@ import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-ex
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import { addressAnchor } from "./top-bar.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
@@ -200,23 +201,19 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		if (browser === null || prompt === null) return h.div.class("site-layer")
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
-		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x}px`,
-				"--anchor-bottom": `${anchor.bottom}px`,
-			})
-			.children(
-				h.div.class("site-backdrop").on("pointerdown", PermissionPromptMessage.PressedOutside()),
-				h.div
-					.class("site-popover", "prompt-popover")
-					.attrs({ role: "alertdialog", "aria-label": "Permission Request" })
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						Card(h, prompt, model.armed === prompt.id),
-					),
-			)
+		return webStyle(
+			h.div.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached"),
+			(paint) => paint.below(shownTheme(browser).backdrop, anchor.x, anchor.bottom),
+		).children(
+			h.div.class("site-backdrop").on("pointerdown", PermissionPromptMessage.PressedOutside()),
+			h.div
+				.class("site-popover", "prompt-popover")
+				.attrs({ role: "alertdialog", "aria-label": "Permission Request" })
+				.children(
+					h.span.class("site-arrow").attr("aria-hidden", "true"),
+					Card(h, prompt, model.armed === prompt.id),
+				),
+		)
 	},
 })
 

@@ -11,14 +11,14 @@ const packaged = process.argv[2] === "--package"
 // The embedded addon is built with the shell (`scripts/build.ts`), for both architectures.
 if (packaged || process.argv[2] === "--hybrid") {
 	if (!statSync("dist/embedded-webkit.node", { throwIfNoEntry: false }))
-		throw new Error("Run `bun run build` first: it builds the WebKit addon")
+		throw new Error("Run `bun run build:electron` first: it builds the WebKit addon")
 } else if (Math.max(time("native/webkit.swift"), time("native/main.swift")) > time("dist/bark-webkit"))
 	run(["swiftc", "native/webkit.swift", "native/main.swift", "-o", "dist/bark-webkit"])
 const mark = await Bun.file("../../assets/brand/mark.svg").text()
-const page = await Bun.file("src/engine/trial/check.html").text()
+const check = await Bun.file("src/engine/trial/check.html").text()
 await Bun.write(
 	"dist/check.html",
-	page
+	check
 		.replace("<!-- bark-mark -->", mark)
 		.replace(
 			"</head>",

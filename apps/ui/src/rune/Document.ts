@@ -1,0 +1,168 @@
+import { LittleArcId, type BrowserState, type ShellCommand } from "@bark/protocol"
+import { Channel } from "@bark/protocol/channels"
+import { Renderer } from "@effect/ui"
+import { Deferred, Effect } from "effect"
+import { PALETTE_EXIT_MS } from "../overlay-exit.ts"
+import { INTRO_BEATS } from "../introBeats.ts"
+import { IntroSound } from "../IntroSound.ts"
+import { LittleArc } from "../LittleArc.ts"
+import { ModWindow } from "../ModWindow.ts"
+import { Overlay } from "../Overlay.ts"
+import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
+import { runeHost, type Patch } from "./Host.ts"
+import { offscreenInput } from "./offscreen.ts"
+
+// A document has its own subscriptions, element IDs, input focus and native layer.
+// Only web content goes through the page engine.
+export function runeDocument(
+	id: number,
+	write: (line: string) => void,
+	send: (channel: string, payload: typeof ShellCommand.Encoded | null) => void,
+	fixture?: string,
+	widgetDir?: string,
+) {
+	let size = { width: 1, height: 1 }
+	let state: BrowserState | null = null
+	let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
+	let receiveHistory: Parameters<BarkPreload["onHistory"]>[0] | undefined
+	let syncState: ((next: BrowserState) => void) | undefined
+	const bridge = bridgeFrom(
+		{
+			ready: () => send(Channel.ready, null),
+			send: (payload) => send(Channel.command, payload),
+			onState: (listener) => {
+				receiveState = listener
+				return () => {
+					receiveState = undefined
+				}
+			},
+			onHistory: (listener) => {
+				receiveHistory = listener
+				return () => {
+					receiveHistory = undefined
+				}
+			},
+		},
+		(next) => syncState?.(next),
+	)
+	const replay = fixture ? offscreenInput(fixture) : undefined
+	const control = (action: string, data: string, motion?: { duration?: number; replay?: boolean }) =>
+		write(JSON.stringify({ op: "control", id, action, data, ...motion }))
+	let coverReady = Deferred.makeUnsafe<void>()
+	const ready = Effect.suspend(() => Deferred.await(coverReady)).pipe(
+		Effect.timeoutOption("1500 millis"),
+		Effect.asVoid,
+		Effect.ensuring(
+			Effect.sync(() => {
+				coverReady = Deferred.makeUnsafe<void>()
+			}),
+		),
+	)
+	let cover: number | undefined
+	let phase = ""
+	const patch = (patch: Patch) => {
+		const intro = patch.put.find((item) => item.attrs.phase !== undefined)
+		if (intro || (cover !== undefined && patch.drop.includes(cover))) {
+			cover = intro?.id
+			const next = intro?.attrs.phase ?? ""
+			if (next !== phase) {
+				phase = next
+				control("introPhase", phase, {
+					duration: INTRO_BEATS.revealLength,
+					replay: intro?.attrs.class?.split(" ").includes("replay") ?? false,
+				})
+			}
+		}
+
+		replay?.update(patch)
+		write("surface " + id + " " + JSON.stringify(patch))
+	}
+	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)
+	let stop: (() => void) | undefined
+	return {
+		check: (name: string) => {
+			const key = host.find(name)
+			if (key === undefined) throw new Error("Missing " + name)
+			replay?.check(key, size)
+		},
+		windowBlur: host.windowBlur,
+		coverDrawn: () => Deferred.doneUnsafe(coverReady, Effect.void),
+		introPhase: () => phase,
+		find: host.find,
+		input: host.input,
+		resize(next: typeof size) {
+			if (next.width === size.width && next.height === size.height) return
+			size = next
+			host.refresh()
+		},
+		click(name: string) {
+			const key = host.find(name)
+			if (key === undefined) throw new Error("Missing " + name)
+			if (!replay) return control("click", String(key))
+			if (!host.input(replay.click(key, size))) throw new Error("Unhandled " + name)
+		},
+		step(name: string) {
+			const key = host.find(name)
+			if (key === undefined) throw new Error("Missing " + name)
+			control("step", String(key))
+		},
+		key: (name: string) => control("key", name),
+		message(channel: string, payload: unknown) {
+			if (channel === Channel.state) receiveState?.(payload)
+			if (channel === Channel.history) receiveHistory?.(payload)
+		},
+		dispose: () => {
+			stop?.()
+			host.dispose()
+		},
+		mount(query: Readonly<Record<string, string>>) {
+			stop?.()
+			const view = query.view
+			const name = query.id ?? ""
+			const measure = process.env.BARK_TRIAL_SMOKE === "1" && process.env.BARK_RUNE_MOTION_RUNS
+			state = null
+			syncState = (next) => {
+				const before = state?.overlay?._tag
+				const after = next.overlay?._tag
+				if (view === "overlay") {
+					if (measure && before !== after && before !== "Intro" && after !== "Intro")
+						control("measure", after ?? "Exit")
+					if (state === null || (before === undefined) !== (after === undefined))
+						control(
+							"hitTest",
+							after ? "capture" : "pass",
+							before === "Palette" ? { duration: PALETTE_EXIT_MS / 1000 } : undefined,
+						)
+				} else if (measure && state === null) control("measure", view ?? "")
+				if (view === "little") {
+					const profile = next.littleArcs.find((a) => a.id === name)?.profile
+					const owner = next.profiles.find((p) => p.id === profile)
+					state = owner ? { ...next, themeId: owner.themeId } : next
+				} else state = next
+			}
+			const program = Effect.gen(function* () {
+				if (view === "little")
+					yield* Renderer.mount(LittleArc, { id: LittleArcId.make(name) }, host.root)
+				else if (view === "mod")
+					yield* Renderer.mount(ModWindow, { id: name, command: query.command ?? "" }, host.root)
+				else if (view === "overlay") yield* Renderer.mount(Overlay, { nativeToasts: true }, host.root)
+				else return yield* Effect.die("Unknown Rune document " + view)
+				return yield* Effect.never
+			})
+			const fiber = Effect.runFork(
+				program.pipe(
+					Effect.provide(host.layer),
+					Effect.provideService(ShellBridge, bridge),
+					Effect.provideService(IntroSound, {
+						ready,
+						play: Effect.sync(() => control("introSound", "play")),
+						fade: Effect.sync(() => control("introSound", "fade")),
+					}),
+					Effect.scoped,
+					Effect.tapDefect((error) => Effect.sync(() => console.error("Rune document", error))),
+				),
+			)
+			stop = () => fiber.interruptUnsafe()
+		},
+	}
+}

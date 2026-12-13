@@ -120,7 +120,7 @@ export const launch = (
 		const starter = yield* findBark(app)
 		if (starter === null)
 			return yield* unavailable(
-				"Bark was not found: pass --app /path/to/Bark.app, or build this workspace (`bun run build` in apps/shell, `bunx vite build` in apps/ui)",
+				"Pass --app /path/to/Bark.app or run `bun run build:electron` at the workspace root to build Bark with agent control.",
 			)
 		const fs = yield* FileSystem.FileSystem
 		yield* fs.remove(discoveryFile(resolved), { force: true }).pipe(Effect.ignore)

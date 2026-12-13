@@ -328,3 +328,51 @@ it("imports only the selected Chrome data and shows partial failures", () =>
 			expect(shell.sent.at(-1)).toEqual({ _tag: "CloseOverlay" })
 		}),
 	))
+
+it("retires the old zoom readout without swallowing a newer toast or painting over a menu", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			for (const zoom of [90, 100, 110, 90]) {
+				yield* shell.state({ ...testBrowser, toast: { id: 1, kind: "Zoomed", zoom } })
+				yield* play.expect(Locator.attr("aria-label", `Zoom ${zoom}%`)).toExist()
+			}
+			yield* shell.state(testBrowser)
+			yield* TestHost.settle
+			yield* TestClock.adjust(80)
+			const label = Locator.text("Copied URL")
+			yield* shell.state({ ...testBrowser, toast: { id: 2, kind: "CopiedUrl" } })
+			yield* play.expect(label).toExist()
+			yield* TestClock.adjust(200)
+			yield* play.expect(label).toExist()
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "Settings", section: "About" } })
+			yield* play.expect(label).toBeAbsent()
+			yield* play.expect(button("Close")).toExist()
+		}),
+	))
+
+it("resets the plus menu's keyboard selection and retires its previous exit on reopen", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const state = {
+				...testBrowser,
+				overlay: { _tag: "NewMenu" as const, anchor: { x: 20, y: 420, width: 28, height: 28 } },
+			}
+			yield* shell.state(state)
+			yield* play.keydown("document", "ArrowUp")
+			yield* shell.state(testBrowser)
+			yield* TestHost.settle
+			const menu = HtmlLocator.role("menu", { name: "New" })
+			yield* play.expect(menu).toHaveAttribute("inert")
+			yield* TestClock.adjust(60)
+			yield* shell.state(state)
+			yield* play.keydown("document", "Enter")
+			yield* TestClock.adjust(200)
+			yield* play.expect(menu).toExist()
+			expect(shell.sent).toEqual([])
+			yield* play.keydown("document", "ArrowUp")
+			yield* play.keydown("document", "Enter")
+			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "NewTab" }])
+		}),
+	))

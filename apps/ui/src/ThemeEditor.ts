@@ -12,12 +12,11 @@
  * Closed, it fades back towards the sidebar's foot before it goes, as the site controls do: it keeps
  * drawing what it last showed, with `leaving` on its layer, then tells the shell (`FinishedOverlayExit`).
  */
+import { webStyle, webOnly } from "./presentation.ts"
 import {
 	type Backdrop,
 	BrowserState,
 	hasOverlay,
-	CONTENT_INSET,
-	pageTopOf,
 	type HapticPattern,
 	MAX_THEME_COLORS,
 	modeOf,
@@ -28,17 +27,15 @@ import {
 	backdropOf,
 	pickableThemes,
 } from "@bark/protocol"
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
+import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { Effect, Layer, Queue, Random, Schema, Stream } from "effect"
+import { Effect, Layer, Random, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, finishExit, THEME_EDITOR_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import {
-	backdropFill,
 	blendedColors,
-	grainOpacity,
 	nearestHandle,
 	hapticOf,
 	movedColors,
@@ -46,11 +43,17 @@ import {
 	shuffledColors,
 	padPointOf,
 	shownTheme,
-	themeStyle,
-	waveMask,
 } from "./theme.ts"
 
-const ThemeEditorMessage = UiSchema.TaggedEnum({
+const isNativeControl = Schema.is(
+	Schema.Struct({
+		kind: Schema.Literals(["padStart", "padMove", "padEnd", "input"]),
+		x: Schema.Finite,
+		y: Schema.Finite,
+		value: Schema.Finite,
+	}),
+)
+export const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	PressedOutside: {},
 	PressedEscape: {},
@@ -71,7 +74,7 @@ const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ClickedDeleteTheme: { id: ThemeId },
 	ClickedImportArcThemes: {},
 })
-type ThemeEditorMessage = typeof ThemeEditorMessage.Type
+export type ThemeEditorMessage = typeof ThemeEditorMessage.Type
 
 const ThemeEditorModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -98,166 +101,6 @@ const ThemeEditorDef = Html.component({
 
 type H = Component.Helper<typeof ThemeEditorDef>
 
-/**
- * Follows a press and drag on the colour pad, in fractions of its box. The pad captures the pointer, so
- * a drag that leaves it keeps reporting, clamped to its edge.
- */
-const TrackPad = Mount.makeStream("TrackPad", { args: {} }, (node: HTMLDivElement) =>
-	Stream.callback<ThemeEditorMessage>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				let pressed = false
-				const at = (event: PointerEvent) => {
-					const box = node.getBoundingClientRect()
-					const clamp = (value: number) => Math.min(1, Math.max(0, value))
-					return {
-						x: clamp((event.clientX - box.left) / box.width),
-						y: clamp((event.clientY - box.top) / box.height),
-					}
-				}
-				const down = (event: PointerEvent) => {
-					if (event.button !== 0 || event.target !== node) return
-					node.setPointerCapture(event.pointerId)
-					pressed = true
-					Queue.offerUnsafe(queue, ThemeEditorMessage.PressedPad(at(event)))
-				}
-				const move = (event: PointerEvent) => {
-					if (pressed) Queue.offerUnsafe(queue, ThemeEditorMessage.DraggedPad(at(event)))
-				}
-				const up = () => {
-					if (!pressed) return
-					pressed = false
-					Queue.offerUnsafe(queue, ThemeEditorMessage.ReleasedPad())
-				}
-				node.addEventListener("pointerdown", down)
-				node.addEventListener("pointermove", move)
-				node.addEventListener("pointerup", up)
-				node.addEventListener("lostpointercapture", up)
-				return () => {
-					node.removeEventListener("pointerdown", down)
-					node.removeEventListener("pointermove", move)
-					node.removeEventListener("pointerup", up)
-					node.removeEventListener("lostpointercapture", up)
-				}
-			}),
-			(remove) => Effect.sync(remove),
-		),
-	),
-)
-
-/** How far one arrow key turns the grain dial. */
-const DIAL_STEP = 0.05
-
-/** The dial's sweep, from its bottom left round to its bottom right, in degrees. */
-const DIAL_SWEEP = 270
-
-/** How far the wheel scrolls, in pixels, to turn the dial all the way round. */
-const DIAL_WHEEL_RANGE = 600
-
-/** A press this close to the dial's centre has no direction yet, so it turns nothing until it leaves. */
-const DIAL_DEAD_ZONE = 6
-
-/** A pause in scrolling or keys this long ends the turn: the next starts from the dial's value again. */
-const DIAL_IDLE_MS = 400
-
-/**
- * Turns the grain dial as a knob turns: a drag goes round its centre and turns it by as much as it
- * goes round, wherever on it the drag started; the wheel and the arrow keys turn it too. A turn keeps
- * its own value from the dial's `data-value` at its start, as the theme the shell sends back trails it.
- */
-const TurnDial = Mount.makeStream("TurnDial", { args: {} }, (node: HTMLDivElement) =>
-	Stream.callback<ThemeEditorMessage>((queue) =>
-		Effect.acquireRelease(
-			Effect.sync(() => {
-				let value = 0
-				let lastInput = 0
-				let angle: number | null = null
-				let dragging = false
-				/** Starts a turn from the dial's value, unless one is still going. */
-				const begin = () => {
-					const now = performance.now()
-					if (!dragging && now - lastInput > DIAL_IDLE_MS)
-						value = Number(node.dataset["value"] ?? "0")
-					lastInput = now
-				}
-				const turn = (by: number) => {
-					const next = clampFraction(value + by)
-					if (next === value) return
-					value = next
-					Queue.offerUnsafe(queue, ThemeEditorMessage.ChangedGrain({ value }))
-				}
-				/** The pointer's angle round the centre, in degrees; `null` too near the centre to tell. */
-				const angleOf = (event: PointerEvent) => {
-					const box = node.getBoundingClientRect()
-					const dx = event.clientX - (box.left + box.width / 2)
-					const dy = event.clientY - (box.top + box.height / 2)
-					return Math.hypot(dx, dy) < DIAL_DEAD_ZONE ? null : (Math.atan2(dy, dx) * 180) / Math.PI
-				}
-				const down = (event: PointerEvent) => {
-					if (event.button !== 0) return
-					event.preventDefault()
-					node.setPointerCapture(event.pointerId)
-					node.focus()
-					begin()
-					dragging = true
-					angle = angleOf(event)
-				}
-				const move = (event: PointerEvent) => {
-					if (!dragging) return
-					const next = angleOf(event)
-					if (next === null) return
-					if (angle !== null) {
-						// The shorter way round, so crossing the left, where the angle wraps, turns on smoothly.
-						const delta = ((next - angle + 540) % 360) - 180
-						turn(delta / DIAL_SWEEP)
-					}
-					angle = next
-				}
-				const up = () => {
-					dragging = false
-					angle = null
-					lastInput = 0
-				}
-				const key = (event: KeyboardEvent) => {
-					const step =
-						event.key === "ArrowUp" || event.key === "ArrowRight"
-							? DIAL_STEP
-							: event.key === "ArrowDown" || event.key === "ArrowLeft"
-								? -DIAL_STEP
-								: 0
-					if (step === 0) return
-					event.preventDefault()
-					begin()
-					turn(step)
-				}
-				const wheel = (event: WheelEvent) => {
-					event.preventDefault()
-					begin()
-					// A mouse's notches come in lines; a trackpad's in pixels.
-					const pixels =
-						event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY
-					turn(-pixels / DIAL_WHEEL_RANGE)
-				}
-				node.addEventListener("pointerdown", down)
-				node.addEventListener("pointermove", move)
-				node.addEventListener("pointerup", up)
-				node.addEventListener("lostpointercapture", up)
-				node.addEventListener("keydown", key)
-				node.addEventListener("wheel", wheel, { passive: false })
-				return () => {
-					node.removeEventListener("pointerdown", down)
-					node.removeEventListener("pointermove", move)
-					node.removeEventListener("pointerup", up)
-					node.removeEventListener("lostpointercapture", up)
-					node.removeEventListener("keydown", key)
-					node.removeEventListener("wheel", wheel)
-				}
-			}),
-			(remove) => Effect.sync(remove),
-		),
-	),
-)
-
 /** Rolls the dice for the shuffle (`shuffledColors`). */
 class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 	args: {},
@@ -277,7 +120,7 @@ class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "ThemeEditor")
 
-const clampFraction = (value: number) => Math.min(1, Math.max(0, value))
+export const clampFraction = (value: number) => Math.min(1, Math.max(0, value))
 
 /**
  * Asks the shell for the backdrop the window shows, changed by `change`. Nothing changes here: the edited
@@ -344,39 +187,42 @@ const Modes = (h: H, mode: ThemeMode) =>
 		)
 
 const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | null) =>
-	h.div
-		.class("te-pad", backdrop.scheme === "Dark" && "dark", dragging !== null && "dragging")
-		.attrs({ role: "group", "aria-label": "Colors" })
-		.onMount(TrackPad())
-		.children(
-			Modes(h, mode),
-			backdrop.colors.map((color, index) => {
-				const { x, y } = padPointOf(color)
-				return h.span
+	webOnly(
+		h.div
+			.class("te-pad", backdrop.scheme === "Dark" && "dark", dragging !== null && "dragging")
+			.attrs({ role: "group", "aria-label": "Colors" }),
+		(element, adapter) => element.onMount(adapter.TrackPad()),
+	).children(
+		Modes(h, mode),
+		backdrop.colors.map((color, index) => {
+			const { x, y } = padPointOf(color)
+			return webStyle(
+				h.span
 					.class("te-handle", index === 0 && "primary", index === dragging && "active")
-					.attrs({ "aria-hidden": "true", title: color })
-					.style({ left: `${x * 100}%`, top: `${y * 100}%`, backgroundColor: color })
-			}),
-			h.div.class("te-pad-buttons").children(
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Remove a color", title: "Remove a color" })
-					.disabled(backdrop.colors.length <= 1)
-					.on("click", ThemeEditorMessage.ClickedRemoveColor())
-					.children(Icon(h, "minus")),
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Add a color", title: "Add a color" })
-					.disabled(backdrop.colors.length >= MAX_THEME_COLORS)
-					.on("click", ThemeEditorMessage.ClickedAddColor())
-					.children(Icon(h, "plus")),
-				h.button
-					.class("te-pad-button")
-					.attrs({ "aria-label": "Shuffle colors", title: "Shuffle colors" })
-					.on("click", ThemeEditorMessage.ClickedShuffle())
-					.children(Icon(h, "shuffle")),
-			),
-		)
+					.attrs({ "aria-hidden": "true", title: color, "data-x": String(x), "data-y": String(y) }),
+				(paint) => paint.handle(x, y, color),
+			)
+		}),
+		h.div.class("te-pad-buttons").children(
+			h.button
+				.class("te-pad-button")
+				.attrs({ "aria-label": "Remove a color", title: "Remove a color" })
+				.disabled(backdrop.colors.length <= 1)
+				.on("click", ThemeEditorMessage.ClickedRemoveColor())
+				.children(Icon(h, "minus")),
+			h.button
+				.class("te-pad-button")
+				.attrs({ "aria-label": "Add a color", title: "Add a color" })
+				.disabled(backdrop.colors.length >= MAX_THEME_COLORS)
+				.on("click", ThemeEditorMessage.ClickedAddColor())
+				.children(Icon(h, "plus")),
+			h.button
+				.class("te-pad-button")
+				.attrs({ "aria-label": "Shuffle colors", title: "Shuffle colors" })
+				.on("click", ThemeEditorMessage.ClickedShuffle())
+				.children(Icon(h, "shuffle")),
+		),
+	)
 
 /**
  * The intensity, as Arc's: how much of its colours the theme shows, from the plain neutral of its scheme
@@ -384,57 +230,53 @@ const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | 
  * calms as it slides down, flat at none.
  */
 const Wave = (h: H, value: number) =>
-	h.label
-		.class("te-wave")
-		.attr("title", "Intensity")
-		.style({ "--value": value.toFixed(3), "--wave": waveMask(value) })
-		.children(
-			h.span.class("te-wave-track").attr("aria-hidden", "true"),
-			h.span.class("te-wave-line").attr("aria-hidden", "true"),
-			h.input
-				.attrs({ type: "range", min: "0", max: "100", step: "1", "aria-label": "Intensity" })
-				.value(String(Math.round(value * 100)))
-				.on("input", ({ value }) =>
-					ThemeEditorMessage.ChangedIntensity({ value: Number(value) / 100 }),
-				),
-		)
+	webStyle(h.label.class("te-wave").attr("title", "Intensity"), (paint) => paint.wave(value)).children(
+		h.span.class("te-wave-track").attr("aria-hidden", "true"),
+		h.span.class("te-wave-line").attr("aria-hidden", "true"),
+		h.input
+			.attrs({ type: "range", min: "0", max: "100", step: "1", "aria-label": "Intensity" })
+			.value(String(Math.round(value * 100)))
+			.on("input", ({ value }) => ThemeEditorMessage.ChangedIntensity({ value: Number(value) / 100 })),
+	)
 
 /** The grain: a knob to turn, its ring of ticks lit up to where it points. */
 const Dial = (h: H, value: number) => {
 	const percent = String(Math.round(value * 100))
-	return h.div
-		.class("te-dial")
-		.attrs({
-			role: "slider",
-			tabindex: "0",
-			title: "Grain",
-			"aria-label": "Grain",
-			"aria-valuemin": "0",
-			"aria-valuemax": "100",
-			"aria-valuenow": percent,
-			"data-value": value.toFixed(3),
-		})
-		.style({ "--value": value.toFixed(3), "--knob-grain": grainOpacity(Math.max(value, 0.4)).toFixed(3) })
-		.onMount(TurnDial())
-		.children(
-			h.span.class("te-dial-ticks").attr("aria-hidden", "true"),
-			h.span.class("te-dial-knob").attr("aria-hidden", "true"),
-			h.span.class("te-dial-pointer").attr("aria-hidden", "true"),
-		)
+	return webOnly(
+		webStyle(
+			h.div.class("te-dial").attrs({
+				role: "slider",
+				tabindex: "0",
+				title: "Grain",
+				"aria-label": "Grain",
+				"aria-valuemin": "0",
+				"aria-valuemax": "100",
+				"aria-valuenow": percent,
+				"data-value": value.toFixed(3),
+			}),
+			(paint) => paint.dial(value),
+		),
+		(element, adapter) => element.onMount(adapter.TurnDial()),
+	).children(
+		h.span.class("te-dial-ticks").attr("aria-hidden", "true"),
+		h.span.class("te-dial-knob").attr("aria-hidden", "true"),
+		h.span.class("te-dial-pointer").attr("aria-hidden", "true"),
+	)
 }
 
 const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	const backdrop = backdropOf(theme, browser.appearance)
 	const selected = theme.id === browser.themeId
 	return h.li.class("te-theme", selected && "selected").children(
-		h.button
-			.class("te-swatch")
-			.attrs({ title: theme.name, "aria-label": theme.name, "aria-pressed": String(selected) })
-			.style({
-				backgroundImage: backdropFill(backdrop),
-				"--swatch-grain": grainOpacity(backdrop.grain).toFixed(3),
-			})
-			.on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
+		webStyle(
+			h.button.class("te-swatch").attrs({
+				"data-color": blendedColors(backdrop)[0],
+				title: theme.name,
+				"aria-label": theme.name,
+				"aria-pressed": String(selected),
+			}),
+			(paint) => paint.swatch(backdrop),
+		).on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
 		theme.origin !== "Preset" &&
 			h.button
 				.class("te-theme-delete")
@@ -483,6 +325,7 @@ const Popover = (h: H, model: ThemeEditorModel, browser: BrowserState) => {
 	const { theme, backdrop } = shownTheme(browser)
 	return h.div
 		.class("te-popover", backdrop.scheme === "Dark" && "dark")
+		.attr("inert", isOpen(model.browser) ? undefined : "")
 		.attrs({ role: "dialog", "aria-label": `Edit Theme: ${theme.name}` })
 		.children(
 			ColorPad(h, backdrop, modeOf(theme), model.dragging),
@@ -501,7 +344,7 @@ const BlankPage = (h: H, backdrop: Backdrop) =>
 		.attr("aria-hidden", "true")
 		.children(
 			blendedColors(backdrop).map((color, index) =>
-				h.span.class("te-glow", `at-${index}`).style({ backgroundColor: color }),
+				webStyle(h.span.class("te-glow", `at-${index}`), (paint) => paint.glowColor(color)),
 			),
 		)
 
@@ -606,6 +449,15 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 			),
 		),
 		isOpen(model.browser) &&
+			HtmlSubscription.onCustomEvent("bark:theme", ({ detail }) => {
+				if (!isNativeControl(detail)) return
+				const { kind, x, y, value } = detail
+				if (kind === "input") return ThemeEditorMessage.ChangedGrain({ value: value / 100 })
+				if (kind === "padStart") return ThemeEditorMessage.PressedPad({ x, y })
+				if (kind === "padMove") return ThemeEditorMessage.DraggedPad({ x, y })
+				return ThemeEditorMessage.ReleasedPad()
+			}),
+		isOpen(model.browser) &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>
 				key === "Escape" ? ThemeEditorMessage.PressedEscape() : undefined,
 			),
@@ -615,19 +467,13 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 		const browser = leaving ? model.leaving : model.browser
 		if (browser === null) return h.div.class("te-layer")
 		const { backdrop } = shownTheme(browser)
-		return h.div
-			.class("te-layer", "shown", leaving && "leaving")
-			.style({
-				...themeStyle(backdrop),
-				"--page-left": `${browser.sidebarVisible ? browser.sidebarWidth : CONTENT_INSET}px`,
-				"--page-inset": `${CONTENT_INSET}px`,
-				"--page-top": `${pageTopOf(browser.addressBar)}px`,
-			})
-			.children(
-				BlankPage(h, backdrop),
-				h.div.class("te-outside").on("pointerdown", ThemeEditorMessage.PressedOutside()),
-				Popover(h, model, browser),
-			)
+		return webStyle(h.div.class("te-layer", "shown", leaving && "leaving"), (paint) =>
+			paint.editor(backdrop, browser),
+		).children(
+			BlankPage(h, backdrop),
+			h.div.class("te-outside").on("pointerdown", ThemeEditorMessage.PressedOutside()),
+			Popover(h, model, browser),
+		)
 	},
 })
 

@@ -9,6 +9,7 @@
  * It leaves as the permission prompt does: it keeps showing what it last showed, with `leaving` on its
  * layer, until `styles.css` has animated it away, then tells the shell.
  */
+import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -16,7 +17,7 @@ import { Layer, Schema, Stream } from "effect"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import { addressAnchor } from "./top-bar.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
@@ -178,23 +179,16 @@ const SignInNoDeps = SignInDef.make({
 		if (browser === null || request === null) return h.div.class("site-layer")
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
-		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x}px`,
-				"--anchor-bottom": `${anchor.bottom}px`,
-			})
-			.children(
-				h.div.class("site-backdrop").on("pointerdown", SignInMessage.PressedOutside()),
-				h.div
-					.class("site-popover", "prompt-popover")
-					.attrs({ role: "dialog", "aria-label": "Sign In" })
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						Card(h, request, model),
-					),
-			)
+		return webStyle(
+			h.div.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached"),
+			(paint) => paint.below(shownTheme(browser).backdrop, anchor.x, anchor.bottom),
+		).children(
+			h.div.class("site-backdrop").on("pointerdown", SignInMessage.PressedOutside()),
+			h.div
+				.class("site-popover", "prompt-popover")
+				.attrs({ role: "dialog", "aria-label": "Sign In" })
+				.children(h.span.class("site-arrow").attr("aria-hidden", "true"), Card(h, request, model)),
+		)
 	},
 })
 

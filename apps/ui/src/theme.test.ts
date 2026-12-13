@@ -1,9 +1,9 @@
 import { type Backdrop, hexOf, hexOfHsl, hslOfHex, rgbOf } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
 import { luminanceOf } from "./contrast.ts"
+import { backdropFill, themeStyle, tintStyle } from "./web/theme.ts"
 import {
 	averageColor,
-	backdropFill,
 	colorAtPad,
 	hapticOf,
 	iconTone,
@@ -13,8 +13,6 @@ import {
 	padPointOf,
 	shownWindowOpacity,
 	shuffledColors,
-	themeStyle,
-	tintStyle,
 	windowVeil,
 } from "./theme.ts"
 

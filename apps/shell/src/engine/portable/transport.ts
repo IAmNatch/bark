@@ -5,13 +5,22 @@ import type { CookieDetails } from "@bark/engine"
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
 	| { op: "create"; id: number; profile: string | null; store: string | null }
-	| { op: "window"; id: number; width: number; height: number; minWidth: number; minHeight: number }
+	| {
+			op: "window"
+			id: number
+			width: number
+			height: number
+			minWidth: number
+			minHeight: number
+			fullScreenable?: boolean
+	  }
 	| { op: "stack"; id: number; pages: number[] }
 	| { op: "bounds" | "frame"; id: number; rect: Rect }
 	| { op: "visible" | "buttons" | "fullscreen" | "mute"; id: number; value: boolean }
 	| { op: "radius" | "zoom"; id: number; value: number }
 	| { op: "background" | "clipboard"; id: number; value: string }
-	| { op: "navigate" | "ui"; id: number; url: string; offset?: number }
+	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }
+	| { op: "navigate"; id: number; url: string; offset?: number }
 	| { op: "message"; id: number; channel: string; payload: unknown }
 	| {
 			op:
@@ -57,9 +66,16 @@ export const Event = Schema.TaggedUnion({
 	Focus: { id },
 	Open: { id, url: Schema.String },
 	Close: { id },
-	Size: { id, width: Schema.Finite, height: Schema.Finite },
+	Size: {
+		id,
+		x: Schema.optional(Schema.Finite),
+		y: Schema.optional(Schema.Finite),
+		width: Schema.Finite,
+		height: Schema.Finite,
+	},
 	Key: { id, active: Schema.Boolean },
 	FullScreen: { id, value: Schema.Boolean },
+	Maximized: { id },
 	Message: { id, channel: Schema.String, payload: Schema.Unknown },
 	Result: { id, value: Schema.Unknown, error: Schema.optionalKey(Schema.String) },
 	Resource: { id, url: Schema.String },

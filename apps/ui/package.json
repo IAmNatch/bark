@@ -4,10 +4,12 @@
 	"license": "MIT",
 	"type": "module",
 	"scripts": {
-		"dev": "vite --port 5199 --strictPort",
-		"build": "vite build",
+		"dev": "bun ../shell/scripts/desktop.ts dev",
+		"build": "bun ../shell/scripts/desktop.ts build",
 		"typecheck": "effect-tsgo tsrs --noEmit",
-		"test": "vitest run"
+		"test": "vitest run",
+		"dev:electron": "vite --port 5199 --strictPort",
+		"build:electron": "vite build"
 	},
 	"dependencies": {
 		"@bark/mod-ui": "workspace:*",

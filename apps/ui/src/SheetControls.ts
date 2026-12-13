@@ -1,6 +1,5 @@
-import { Component, Mount } from "@effect/ui"
+import { webOnly } from "./presentation.ts"
 import type { Html } from "@effect/ui/html"
-import { Effect, Schema, Stream } from "effect"
 import { Icon } from "./Icon.ts"
 import { shortcutKeys, shortcutText } from "./keys.ts"
 
@@ -16,24 +15,6 @@ export const Shortcut = <M>(h: Html.H<M>, shortcut: string, mac: boolean) =>
 		.class("palette-keys")
 		.attr("aria-label", shortcutText(shortcut, mac))
 		.children(shortcutKeys(shortcut, mac).map((key) => h.kbd.children(key)))
-
-/**
- * Takes the keyboard when its segment becomes the selected one while the keyboard is on another segment
- * of its group. An arrow key selects the next segment, and the selection comes back with the shell's next
- * state, so the keyboard follows it here.
- */
-const FollowSelection = Mount.make(
-	"FollowSelection",
-	{ args: { selected: Schema.Boolean } },
-	(node: HTMLButtonElement, _args, changes) =>
-		Stream.runForEach(changes, ({ selected }) =>
-			Effect.sync(() => {
-				const focused = document.activeElement
-				if (selected && focused !== node && node.parentElement?.contains(focused) === true)
-					node.focus()
-			}),
-		).pipe(Effect.as(Component.noop)),
-)
 
 /** The choice an arrow key moves to from `selected`, round from the last to the first and back. */
 export const steppedChoice = <A extends string>(choices: ReadonlyArray<A>, selected: A, key: string) => {
@@ -52,19 +33,21 @@ export const RadioButton = <M, A extends string>(
 	selected: A,
 	message: (value: A) => M,
 ) =>
-	h.button
-		.attrs({
-			role: "radio",
-			"aria-checked": String(value === selected),
-			tabindex: value === selected ? "0" : "-1",
-		})
-		.on("click", message(value))
-		.on(
-			"keydown",
-			({ key }) => {
-				const next = steppedChoice(values, selected, key)
-				return next === undefined ? undefined : message(next)
-			},
-			{ preventDefault: true },
-		)
-		.onMount(FollowSelection({ selected: value === selected }))
+	webOnly(
+		h.button
+			.attrs({
+				role: "radio",
+				"aria-checked": String(value === selected),
+				tabindex: value === selected ? "0" : "-1",
+			})
+			.on("click", message(value))
+			.on(
+				"keydown",
+				({ key }) => {
+					const next = steppedChoice(values, selected, key)
+					return next === undefined ? undefined : message(next)
+				},
+				{ preventDefault: true },
+			),
+		(element, adapter) => element.onMount(adapter.FollowSelection({ selected: value === selected })),
+	)

@@ -3,8 +3,9 @@
 [![CI](https://github.com/Makisuo/bark/actions/workflows/ci.yaml/badge.svg)](https://github.com/Makisuo/bark/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Chromium browser in the spirit of Arc: a vertical sidebar of tabs, built on Electron with its UI in
-[Effect UI](https://github.com/Effect-TS/ui).
+Bark is a browser in the spirit of Arc with a vertical sidebar of tabs and a shell built with
+[Effect UI](https://github.com/Effect-TS/ui). On macOS, the workspace runs the shell in Rune and draws
+it with Metal. Published builds use Electron.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/shots/window-bark-dark.webp">
@@ -49,17 +50,22 @@ Every release, with its notes, checksums and system requirements, is on
 
 ## Quick start
 
-You need [Bun](https://bun.sh) 1.2.14 or later. Build the UI and the shell, then start Bark:
+Install [Bun](https://bun.sh) 1.2.14 or later. On macOS, install Node 24, a current Rust toolchain
+and the Xcode command line tools. From the repository root, run
 
 ```sh
 bun install
-cd apps/ui && bun run build
-cd ../shell && bun run build && bun run start
+bun run dev
 ```
 
-The first start downloads the Electron binary. To work on the UI with hot reload, run `bun run dev` from
-the root instead: Turbo starts the UI's Vite server on port 5199 and the shell pointed at it (along with
-the landing page and the events Worker's dev servers).
+On macOS this builds Rune and opens Bark. Use `bun run build` and then `bun run start` to launch
+the compiled shell without rebuilding. First launch plays the intro and opens onboarding. Press ⌘T
+and choose **Welcome to Bark…** to revisit it. You can also pass a URL, for example `bun run dev https://example.com/`. The profile lives in
+`~/Library/Application Support/Bark Rune`. Set `BARK_PROFILE_DIR` to choose another directory.
+
+Windows and Linux use Electron. Run `bun run dev:electron` for the Electron host on macOS.
+The first Electron launch downloads its binary. The agent control socket and `bark launch` still use
+Electron. Run `bun run build:electron` for those workflows.
 
 See [Swapping browser engines](docs/engines.md) for the host contracts and how to run the engine tests.
 
@@ -74,11 +80,9 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
   splits, pinned folders and recently closed tabs without needing a browser engine.
 - `apps/shell` owns browser behavior and selects a host at startup. The production Electron host supplies
   a `WebContentsView` per tab, persistent sessions, Chrome extensions, the Chrome Web Store and the app menu.
-- `apps/ui` is the browser's own UI: an Effect UI page in a full-window view under the active tab. It
-  draws the sidebar and gets the browser's state from the shell over IPC. Its views (the sidebar, the
-  overlay, a Little Arc's toolbar) stay on the UI's own document: they cannot be navigated elsewhere, a
-  link dropped on them does not load there, they open no windows, and the shell takes commands only from
-  that document in their top frame.
+- `apps/ui` contains the shared Effect UI components. `src/rune` projects their state and input into
+  native surfaces in `native/rune`. The web renderer and its styles live in `src/web` for Electron
+  and the WebKit engine trials.
 - `packages/protocol` defines the schemas the shell and UI use to exchange `BrowserUpdate`, `ShellCommand`
   and `UiRequest` messages. The UI reconstructs `BrowserState` from the updates.
 - `packages/control` is the agent control API (`ControlRpcs`, an Effect `RpcGroup`) and where a running
@@ -97,9 +101,9 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Developing
 
-The [Quick start](#quick-start) builds and runs Bark. To load the UI from its dev server instead, run
-`bun run dev` in `apps/ui`, then `bun run dev` in `apps/shell`, which builds the shell and starts it with
-`BARK_UI_URL=http://localhost:5199`.
+Run `bun run test:rune` to exercise Rune with a temporary profile. Use `bun run bench:rune --offscreen`
+to measure rendering at a simulated 144 Hz. For web UI hot reload, `bun run dev:electron` starts Vite
+on port 5199 and sets `BARK_UI_URL` for Electron.
 
 Environment variables for development:
 

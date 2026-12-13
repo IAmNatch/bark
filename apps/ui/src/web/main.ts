@@ -1,9 +1,13 @@
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { LittleArcId } from "@bark/protocol"
-import { ShellBridge } from "./ShellBridge.ts"
+import { installWeb } from "../presentation.ts"
+import * as web from "./adapter.ts"
+import { bridgeLayer } from "./bridge.ts"
+import { soundLayer } from "./sound.ts"
 import "./styles.css"
 
+installWeb(web)
 const root = document.getElementById("app")
 if (root === null) throw new Error("index.html has no #app element")
 
@@ -15,12 +19,16 @@ if (view !== null) document.documentElement.dataset.view = view
 
 const mount = Effect.gen(function* () {
 	if (view === "overlay") {
-		const { Overlay } = yield* Effect.promise(() => import("./Overlay.ts"))
-		const { IntroSound } = yield* Effect.promise(() => import("./IntroSound.ts"))
-		return yield* Layer.launch(BrowserHost.mount(Overlay, {}, root).pipe(Layer.provide(IntroSound.layer)))
+		const { Overlay } = yield* Effect.promise(() => import("../Overlay.ts"))
+
+		return yield* Layer.launch(
+			BrowserHost.mount(Overlay, { nativeToasts: search.get("nativeToasts") === "1" }, root).pipe(
+				Layer.provide(soundLayer),
+			),
+		)
 	}
 	if (view === "mod") {
-		const { ModWindow } = yield* Effect.promise(() => import("./ModWindow.ts"))
+		const { ModWindow } = yield* Effect.promise(() => import("../ModWindow.ts"))
 		return yield* Layer.launch(
 			BrowserHost.mount(
 				ModWindow,
@@ -30,13 +38,13 @@ const mount = Effect.gen(function* () {
 		)
 	}
 	if (view === "little") {
-		const { LittleArc } = yield* Effect.promise(() => import("./LittleArc.ts"))
+		const { LittleArc } = yield* Effect.promise(() => import("../LittleArc.ts"))
 		return yield* Layer.launch(
 			BrowserHost.mount(LittleArc, { id: LittleArcId.make(search.get("id") ?? "") }, root),
 		)
 	}
-	const { App } = yield* Effect.promise(() => import("./App.ts"))
+	const { App } = yield* Effect.promise(() => import("../App.ts"))
 	return yield* Layer.launch(BrowserHost.mount(App, {}, root))
 })
 
-Effect.runFork(mount.pipe(Effect.provide(ShellBridge.layer)))
+Effect.runFork(mount.pipe(Effect.provide(bridgeLayer)))

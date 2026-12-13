@@ -1,7 +1,8 @@
 # Swapping browser engines
 
-Electron is Bark's production host. The in-memory host runs the same browser logic in tests.
-Both use the same service contracts so a new host can be tested without changing tab or profile logic.
+Rune is the default macOS workspace host. Releases and other platforms use Electron.
+The in-memory host runs the same browser logic in tests.
+All hosts use the same service contracts so a new host can be tested without changing tab or profile logic.
 
 ## From a tab action to the window
 
@@ -17,13 +18,117 @@ changed tab rows and, when rows move, appear or disappear, an ordered list of ta
 tracks its own revision independently of the store. A missing revision or invalid set of IDs makes
 [the UI bridge](../apps/ui/src/ShellBridge.ts) request a fresh snapshot for that document.
 
+## Native Effect UI on macOS
+
+Run `bun run dev` with Bun, Node 24, a current Rust toolchain and the Xcode command line tools.
+`bun run dev:rune` is an explicit alias. Use `bun run build` followed by `bun run start` to reuse a
+build. The launcher accepts an HTTP or HTTPS address. A fresh profile starts with the native [intro and onboarding](intro.md). Press ⌘T to open the palette, ⌘L to change
+location and ⌘S to toggle the sidebar.
+
+Normal launches store settings and tabs in `~/Library/Application Support/Bark Rune` or
+`BARK_PROFILE_DIR`. One process at a time can open that directory. On macOS 14 and later each
+persistent profile uses its own WebKit website data store. Older systems keep website data in memory.
+`bun run dev --smoke` starts a local check page and discards its temporary profile on quit.
+`bun run dev:electron` starts the web renderer explicitly.
+
+[Rune](https://github.com/anomalyco/rune) draws the primary shell with Metal. The [mount](../apps/ui/src/rune/Shell.ts)
+runs the same Effect UI [App](../apps/ui/src/App.ts) as the web renderer. Its [host](../apps/ui/src/rune/Host.ts)
+uses the HTML vocabulary as a tree of named parts, keeps handlers in Node and sends only changed
+elements and removed IDs to Rust. The host rejects inline CSS. Only the [web entry](../apps/ui/src/web/main.ts)
+installs DOM mounts and web styles. The [Rune build](../apps/shell/scripts/rune.ts) rejects imports
+of that renderer, browser mounts, WebGL helpers and stylesheets.
+
+The [native styles](../apps/ui/src/rune/Styles.ts) use Bark's [style language](../packages/mod-ui/src/style.ts).
+Add a recipe for a named part there. The shared resolver expands spacing and font tokens. The active theme supplies color roles.
+The shell adds geometry for individual edges, window drag regions, hover and press feedback.
+The [theme](../apps/ui/src/theme.ts) supplies ink, accent and backdrop colors to both hosts.
+Both use the same [SVGs](../apps/ui/src/glyphs), embedded into the native binary at build time.
+Rune has no stylesheet parser or dependency on the web stylesheet.
+
+The [native host](../apps/ui/native/rune/src/main.rs) lays out favorites, profiles, folders and tabs.
+Long Today lists use virtual rows. Rune handles hover, focus, editing and drag capture locally.
+Menu anchors and drop positions come from the drawn rectangles. A theme edit updates a shared palette.
+The [backdrop](../apps/ui/native/rune/src/backdrop.rs) keeps the gradient and noise tile separate, so
+moving the grain dial changes opacity without regenerating either texture. The tile stays at the same
+scale while the window resizes.
+
+The [AppKit adapter](../apps/ui/native/rune/Window.swift) stacks website views with
+[embedded Rune views](../apps/ui/native/rune/Surface.swift). Each overlay, Little Arc toolbar and
+detached command gets a [document](../apps/ui/src/rune/Document.ts) with its own Effect UI subscriptions,
+key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts) position popovers
+from Rune's hit rectangles. WebKit draws website content including the live page inside a Little Arc
+or Peek window. The Rune build skips Vite, the web UI and Electron.
+[Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
+through, announce their text to assistive technology and respect Reduce Motion.
+
+- Press ⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
+  the green window button to move its page into the main window.
+- A pinned tab's link to another site that opens in a new tab appears in Peek. WebKit supplies the
+  configuration for [sized popup windows](../apps/ui/native/rune/Popups.swift) so the page can maintain
+  its opener relationship.
+- Press ⌘+ or ⌘− to zoom. Repeated zoom changes update the number in place. Opening a popover
+  dismisses the readout immediately.
+
+The Rune development executable opens Desktop & Dock for the default browser step. macOS requires
+a registered browser app to appear in that picker. The development executable cannot register itself.
+
+### Native mods and motion
+
+Each mounted mod runs its bundle in a separate [JavaScriptCore helper](../apps/ui/native/rune/Widget.swift).
+Its [Effect UI adapter](../packages/mod-ui/src/rune.ts) sends control trees to the
+[widget host](../apps/ui/src/rune/Widgets.ts). The host checks IDs, nesting, size and message rate.
+It assigns native IDs and binds state writes to the mounting profile and installation. Rune clips each
+widget to its allotted space and resolves Bark styles against the current theme. These surfaces use no
+iframe or stylesheet. JavaScript has no DOM, Node or network bindings. The helper is a separate process
+without an additional macOS App Sandbox entitlement.
+
+The trial supports the Bark kit and the eight Tessera controls exposed by the mod SDK. Custom DOM
+mounts, CSS, browser APIs and some control variants such as custom badge imagery have no native
+equivalent yet. The shell still uses monograms for site icons.
+
+[Rune transitions](../apps/ui/native/rune/src/motion.rs) give popovers their own anchors and timings.
+Profile panes follow horizontal wheel input and settle on release. Reduce Motion skips the travel.
+Progress, toggle and menu animations run in Rune without per-frame JavaScript updates.
+
+### Checking Rune
+
+- `bun run test:rune` needs a visible window for AppKit mouse delivery. The test switches tabs,
+  checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
+  and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
+  [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
+  Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
+  state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
+  rectangles and opacity at 144 Hz, including reversals and Reduce Motion.
+- `BARK_RUNE_INPUT=offscreen bun run test:rune` replays pointer input against a copy of the current
+  Rune tree when macOS suspends drawing of a covered window. It still runs the AppKit and WebKit
+  surfaces. This misses AppKit's routing of the mouse to Metal.
+- `BARK_RUNE_MOTION_RUNS=4 bun run dev --smoke` alternates keyboard skips and full playback
+  on a temporary profile, with a pointer skip during each onboarding replay. It also measures
+  the overlay, popovers, Little Arc and mod surfaces. The report separates
+  frame submission time, time spent acquiring a Metal drawable and actual presentation intervals.
+  A long interval exceeds 1.5 refresh periods while animating. Check the presented count as well.
+  A hidden or replaced surface may have submissions with no presentation timestamp. Core Animation
+  handles the replay fade, eye reveal, palette dismissal and toasts independently of Rune.
+- `bun run bench:rune --offscreen` runs the [benchmark](../apps/ui/src/rune/bench.ts) at 144 Hz
+  with a 2880 × 1800 render target. It times 100 shared state changes through both Focus helpers
+  up to the two UI patches. It then scrolls through 1,000 synthetic tabs with Focus mounted in the
+  sidebar and toolbar and replays pointer motion
+  over the theme editor and Little Arc. These runs use fixed trees and exclude the state round trip.
+  The final run changes selection, width and grain together for 360 submissions. Watch the 6.94 ms budget, intervals longer
+  than 1.5 periods and revisions missing from the next submission. Coalescing skips an intermediate
+  state. The offscreen clock measures CPU work and submission timing, excluding display presentation.
+- `bun run bench:rune` adds a visible window at the display's refresh rate. After ten warmups per
+  workload it measures 100 selections, 60 resizes and 50 grain edits. The acknowledgment includes
+  both pipe crossings and the wait for Rune to submit a frame. It excludes browser state production,
+  website rendering, physical input and scanout.
+
 ## Switch engines in one window on macOS
 
 Beta builds on macOS 14 and later run Chromium and WebKit in one window. Sites open in Chromium. The
 streaming services in `apps/shell/src/engine/site-engines.ts` open in WebKit, because they play in full
 quality only through FairPlay. **Settings → General → Open this site in WebKit** moves the shown site
 either way, along with its tab. The choice is kept in `site-engines.json` in the browser's folder. Set
-`BARK_HYBRID=1` or `0` to turn this on or off in any build, including `bun run dev`.
+`BARK_HYBRID=1` or `0` to turn this on or off in Electron builds, including `bun run dev:electron`.
 
 WebKit keeps each persistent profile's website data on disk, in a store whose UUID comes from the
 browser's folder and the profile (`storeIdOf`). Private profiles keep it in memory. Extensions run in

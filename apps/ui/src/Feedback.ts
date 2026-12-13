@@ -10,6 +10,7 @@
  * keeps its fields and says so; a send that did not go leaves everything as it was, to try again. ⌘↩
  * sends, Escape or a press outside closes it, and what was written goes with it.
  */
+import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -26,7 +27,7 @@ import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -215,93 +216,92 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const bug = model.kind === "Bug"
 		const tab = activeTab(browser)
 		const mac = isMac(browser)
-		return h.div
-			.class("palette-layer", "feedback-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div.class("palette-backdrop").on("pointerdown", FeedbackMessage.PressedOutside()),
-				h.div
-					.class("palette", "feedback")
-					.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": String(sending) })
-					.attr("inert", open ? undefined : "")
-					.children(
-						h.header
-							.class("feedback-head")
+		return webStyle(h.div.class("palette-layer", "feedback-layer", open ? "open" : "leaving"), (paint) =>
+			paint.theme(shownTheme(browser).backdrop),
+		).children(
+			h.div.class("palette-backdrop").on("pointerdown", FeedbackMessage.PressedOutside()),
+			h.div
+				.class("palette", "feedback")
+				.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": String(sending) })
+				.attr("inert", open ? undefined : "")
+				.children(
+					h.header
+						.class("feedback-head")
+						.children(
+							h.h2.class("feedback-heading").children("Send Feedback"),
+							Kinds(h, model.kind, sending),
+						),
+					h.input
+						.ref(TitleInput)
+						.class("feedback-field")
+						.attrs({
+							type: "text",
+							"aria-label": "Title",
+							placeholder: words.title,
+							maxlength: String(MAX_FEEDBACK_TITLE),
+							spellcheck: "true",
+							autocomplete: "off",
+							readonly: sending ? "" : undefined,
+						})
+						.value(model.title)
+						.on("input", ({ value }) => FeedbackMessage.TypedTitle({ value })),
+					h.textarea
+						.class("feedback-field", "feedback-details")
+						.attrs({
+							"aria-label": "Details",
+							placeholder: words.details,
+							rows: "5",
+							spellcheck: "true",
+							readonly: sending ? "" : undefined,
+						})
+						.value(model.details)
+						.on("input", ({ value }) => FeedbackMessage.TypedDetails({ value })),
+					bug &&
+						h.div
+							.class("feedback-attachments")
 							.children(
-								h.h2.class("feedback-heading").children("Send Feedback"),
-								Kinds(h, model.kind, sending),
-							),
-						h.input
-							.ref(TitleInput)
-							.class("feedback-field")
-							.attrs({
-								type: "text",
-								"aria-label": "Title",
-								placeholder: words.title,
-								maxlength: String(MAX_FEEDBACK_TITLE),
-								spellcheck: "true",
-								autocomplete: "off",
-								readonly: sending ? "" : undefined,
-							})
-							.value(model.title)
-							.on("input", ({ value }) => FeedbackMessage.TypedTitle({ value })),
-						h.textarea
-							.class("feedback-field", "feedback-details")
-							.attrs({
-								"aria-label": "Details",
-								placeholder: words.details,
-								rows: "5",
-								spellcheck: "true",
-								readonly: sending ? "" : undefined,
-							})
-							.value(model.details)
-							.on("input", ({ value }) => FeedbackMessage.TypedDetails({ value })),
-						bug &&
-							h.div
-								.class("feedback-attachments")
-								.children(
-									tab !== undefined &&
-										Check(
-											h,
-											model.screenshot,
-											"Attach a screenshot of ",
-											tab.title === "" ? "this tab" : tab.title,
-											FeedbackMessage.ToggledScreenshot(),
-										),
+								tab !== undefined &&
 									Check(
 										h,
-										model.diagnostics,
-										diagnosticsLine(browser),
-										null,
-										FeedbackMessage.ToggledDiagnostics(),
+										model.screenshot,
+										"Attach a screenshot of ",
+										tab.title === "" ? "this tab" : tab.title,
+										FeedbackMessage.ToggledScreenshot(),
 									),
+								Check(
+									h,
+									model.diagnostics,
+									diagnosticsLine(browser),
+									null,
+									FeedbackMessage.ToggledDiagnostics(),
 								),
-						h.footer.class("feedback-foot").children(
-							failed
-								? h.span
-										.class("feedback-status", "failed")
-										.attr("role", "alert")
-										.children("Couldn’t send. Check your connection and try again.")
-								: h.span
-										.class("feedback-status")
-										.children(
-											sending
-												? "Sending…"
-												: `${mac ? "⌘" : "Ctrl+"}↩ to send · Filed privately for the Bark team`,
-										),
-							h.button
-								.class("settings-button", "quiet")
-								.attr("type", "button")
-								.on("click", FeedbackMessage.PressedEscape())
-								.children("Cancel"),
-							h.button
-								.class("settings-button", "primary")
-								.attrs({ type: "button", disabled: canSend(model) ? undefined : "" })
-								.on("click", FeedbackMessage.PressedSend())
-								.children(sending ? "Sending…" : failed ? "Try Again" : words.send),
-						),
+							),
+					h.footer.class("feedback-foot").children(
+						failed
+							? h.span
+									.class("feedback-status", "failed")
+									.attr("role", "alert")
+									.children("Couldn’t send. Check your connection and try again.")
+							: h.span
+									.class("feedback-status")
+									.children(
+										sending
+											? "Sending…"
+											: `${mac ? "⌘" : "Ctrl+"}↩ to send · Filed privately for the Bark team`,
+									),
+						h.button
+							.class("settings-button", "quiet")
+							.attr("type", "button")
+							.on("click", FeedbackMessage.PressedEscape())
+							.children("Cancel"),
+						h.button
+							.class("settings-button", "primary")
+							.attrs({ type: "button", disabled: canSend(model) ? undefined : "" })
+							.on("click", FeedbackMessage.PressedSend())
+							.children(sending ? "Sending…" : failed ? "Try Again" : words.send),
 					),
-			)
+				),
+		)
 	},
 })
 

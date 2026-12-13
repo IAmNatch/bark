@@ -15,15 +15,17 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Ev
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
 
 /** One local child, one ordered command pipe. Request ids are separate from page identities. */
-export const webKit = (executable: string, assets: string) => {
+export const webKit = (executable: string, assets: string, handleLine?: (line: string) => boolean) => {
 	// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
 	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "inherit"] })
-	const { transport, receive } = webKitTransport(
-		(line) => child.stdin.write(line + "\n"),
-		() => child.stdin.end(),
-	)
+	const write = (line: string) => {
+		if (child.stdin.writable) child.stdin.write(line + "\n")
+	}
+	const { transport, receive, dispatch } = webKitTransport(write, () => child.stdin.end())
 	child.stdin.on("error", transport.quit)
-	createInterface({ input: child.stdout }).on("line", receive)
+	createInterface({ input: child.stdout }).on("line", (line) => {
+		if (!handleLine?.(line)) receive(line)
+	})
 	const exited = new Promise<number>((resolve) => {
 		child.once("exit", (code) => {
 			transport.quit()
@@ -35,7 +37,7 @@ export const webKit = (executable: string, assets: string) => {
 			resolve(1)
 		})
 	})
-	return { transport, exited }
+	return { transport, exited, write, dispatch }
 }
 
 /** The standalone child and the embedded WKWebView use the same commands and native events. */
@@ -126,5 +128,5 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			}),
 		quit,
 	}
-	return { transport, receive }
+	return { transport, receive, dispatch }
 }

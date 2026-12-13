@@ -1,0 +1,26 @@
+[package]
+name = "bark-rune"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd", default-features = false, features = [
+	"accessibility",
+	"embedded-fonts",
+	"metal-backend",
+	"svg",
+	"tooling",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rustc-hash = "2"
+raw-window-handle = "0.6"
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }

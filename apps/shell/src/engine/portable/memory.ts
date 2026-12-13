@@ -35,7 +35,10 @@ export const memoryEngine = () => {
 			}
 			if (command.op === "dispose") live.delete(id)
 			if (command.op === "navigate" || command.op === "ui") {
-				const url = command.url
+				const url =
+					command.op === "ui"
+						? "bark-ui://app/index.html?" + new URLSearchParams(command.query)
+						: command.url
 				queueMicrotask(() => {
 					if (!live.has(id)) return
 					emit({ _tag: "Start", id })

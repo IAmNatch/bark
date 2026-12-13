@@ -1,0 +1,544 @@
+import { type BrowserState, splitOf, ProfileId, ShellCommand, TabId } from "@bark/protocol"
+import { Renderer } from "@effect/ui"
+import { attachWidget, type WidgetNode } from "./Widgets.ts"
+import { panelStyle, type Surface } from "./Panels.ts"
+import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Equal, Layer, Schema } from "effect"
+import { compileStyles, styleEnvironment, sidebarGeometry, paintEnvironment, themePaint } from "./Styles.ts"
+
+export const Input = Schema.Struct({
+	id: Schema.Finite,
+	surface: Schema.optional(Schema.Int),
+	shift: Schema.optional(Schema.Boolean),
+	kind: Schema.Literals([
+		"pointerdown",
+		"change",
+		"padStart",
+		"padMove",
+		"padEnd",
+		"click",
+		"dblclick",
+		"mouseup",
+		"contextmenu",
+		"mouseenter",
+		"mouseleave",
+		"input",
+		"keydown",
+		"blur",
+		"dragstart",
+		"dragover",
+		"dragend",
+		"drop",
+		"resizeStart",
+		"resize",
+		"resizeEnd",
+		"splitStart",
+		"split",
+		"splitEnd",
+		"swipe",
+	]),
+	width: Schema.optional(Schema.Finite),
+	x: Schema.optional(Schema.Finite),
+	y: Schema.optional(Schema.Finite),
+	rect: Schema.optional(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
+	value: Schema.optional(Schema.String),
+})
+type Input = typeof Input.Type
+const source = Schema.is(Schema.Struct({ data: Schema.Record(Schema.String, Schema.String) }))
+const destination = Schema.is(Schema.Struct({ accepts: Schema.Array(Schema.String) }))
+const empty = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }
+export class Node {
+	widget?: WidgetNode
+	parent?: Node
+	children: Node[] = []
+	attrs = new Map<string, string>()
+	events?: Renderer.Events
+	style?: ReturnType<ReturnType<typeof compileStyles>>
+	item?: Item
+	rect = empty
+	constructor(
+		readonly id: number,
+		readonly tag: string,
+		public text?: string,
+	) {}
+	has(name: string) {
+		return this.attrs.get("class")?.split(" ").includes(name)
+	}
+	label(): string {
+		return this.text ?? this.children.map((child) => child.label()).join("")
+	}
+}
+interface Item {
+	readonly id: number
+	readonly tag: string
+	readonly text?: string
+	readonly attrs: Readonly<Record<string, string>>
+	readonly children: readonly number[]
+}
+export interface Patch {
+	readonly put: readonly Item[]
+	readonly drop: readonly number[]
+}
+
+function project(
+	node: Node,
+	width: number | undefined,
+	geometry: Set<Node>,
+	shares: readonly number[] | undefined,
+): Item {
+	if (node.widget)
+		return {
+			id: node.id,
+			tag: node.tag,
+			text: node.text,
+			attrs: node.widget.attrs,
+			children: node.children.map((n) => n.id),
+		}
+	const attrs = { ...node.style?.attrs }
+	if (node.has("mod-widget")) {
+		const size = (name: string) => node.attrs.get(name)?.match(/^(\d+)$/)?.[1]
+		attrs.height = size("data-height") ?? "100%"
+		attrs.width = size("data-width") ?? "100%"
+		if (node.attrs.get("data-surface") === "window") {
+			delete attrs.height
+			attrs.grow = "1"
+		}
+		attrs.clip = "1"
+		attrs.widget = node.attrs.get("data-surface") ?? ""
+	}
+	if (sidebarGeometry(node.style?.classes ?? [], attrs, width) || node.has("split-pane")) geometry.add(node)
+	else geometry.delete(node)
+	if (node.has("split-pane") && node.parent && shares) {
+		const index = node.parent.children.filter((c) => c.has("split-pane")).indexOf(node)
+		attrs.grow = String((shares[index] ?? 1) * shares.length)
+	}
+	if (node.has("split-divider") && node.parent) attrs.panes = String(node.parent.id)
+
+	for (const name of ["class", "title", "disabled", "draggable", "value"]) {
+		const value = node.attrs.get(name)
+		if (value !== undefined) attrs[name] = value
+	}
+	if (node.has("favicon") && node.tag === "img") {
+		// The WebKit trial has no bark-icon resolver. Never fetch a site's icon outside its session.
+		const title =
+			node.parent?.attrs.get("aria-label") ??
+			node.parent?.children.find((child) => child.has("tab-title"))?.label()
+		attrs.monogram = Array.from(title ?? "")[0]?.toUpperCase() ?? "•"
+	}
+	if (node.parent?.parent?.has("loading") && node.has("favicon")) attrs.pulse = "1"
+	if (node.tag === "button" || node.tag === "input") {
+		attrs.label =
+			node.attrs.get("aria-label") ??
+			node.children.find((c) => c.has("tab-title"))?.label() ??
+			(node.label() || attrs.title || "")
+	}
+	if (
+		node.parent?.events?.handlers.dragstart &&
+		(node.has("tab-select") || node.has("favorite-select") || node.has("pinned-folder-toggle"))
+	)
+		attrs.dragSource = String(node.parent.id)
+	if (node.events) attrs.events = Object.keys(node.events.handlers).join(" ")
+	if (node.parent?.has("today-zone") && node.has("tabs")) attrs.virtual = "1"
+	return { id: node.id, tag: node.tag, text: node.text, attrs, children: node.children.map((c) => c.id) }
+}
+
+const same = (a: Item, b: Item) =>
+	a.text === b.text &&
+	a.children.length === b.children.length &&
+	a.children.every((id, i) => b.children[i] === id) &&
+	Object.keys(a.attrs).length === Object.keys(b.attrs).length &&
+	Object.entries(a.attrs).every(([k, v]) => v === b.attrs[k])
+
+/** Keep the renderer's keyed identity and handlers here. Only changed native elements cross the pipe. */
+export const runeHost = (
+	browser: () => BrowserState | null,
+	write: (patch: Patch) => void,
+	send: (command: ShellCommand) => void,
+	surface?: Surface,
+	widgetDir?: string,
+) => {
+	let environment = styleEnvironment(null)
+	let compute = compileStyles(environment)
+	let colors = paintEnvironment(null)
+	let paint = themePaint(colors)
+	let serial = 0
+	const root = new Node(serial++, "root")
+	let track: Node | undefined
+	let slide: { origin: number; position: number; settle: boolean } | undefined
+	const widgets = new Map<Node, ReturnType<typeof attachWidget>>()
+	const dirty = new Set<Node>()
+	const detached = new Set<Node>()
+	const geometry = new Set<Node>()
+	let width: number | undefined
+	let shares: readonly number[] | undefined
+	const live = new Map<number, Node>()
+	const remove = (node: Node) => {
+		const parent = node.parent
+		if (!parent) return
+		const index = parent.children.indexOf(node)
+		if (index >= 0) parent.children.splice(index, 1)
+		node.parent = undefined
+		dirty.add(parent)
+		detached.add(node)
+	}
+	let anchor: BrowserState["overlay"] = null
+	const refresh = () => live.forEach((node) => dirty.add(node))
+	const commit = () => {
+		const state = browser()
+		if (surface && !Equal.equals(anchor, state?.overlay ?? null)) {
+			anchor = state?.overlay ?? null
+			refresh()
+		}
+		const sizes = state ? splitOf(state.splits, state.activeTabId)?.sizes : undefined
+		if (width !== state?.sidebarWidth || !Equal.equals(shares, sizes)) {
+			shares = sizes
+			width = state?.sidebarWidth
+			geometry.forEach((node) => dirty.add(node))
+		}
+		const inputs = paintEnvironment(state)
+		if (!Equal.equals(inputs, colors)) {
+			colors = inputs
+			paint = themePaint(inputs)
+			for (const child of root.children) dirty.add(child)
+			if (surface)
+				for (const n of live.values())
+					if (n.has("te-page-blank") || n.has("intro") || n.item?.attrs.welcome) dirty.add(n)
+		}
+		const next = styleEnvironment(state)
+		if (!Equal.equals(next, environment)) {
+			environment = next
+			compute = compileStyles(next)
+			dirty.add(root)
+		}
+		const drop: number[] = []
+		const forget = (node: Node) => {
+			dirty.delete(node)
+			geometry.delete(node)
+			if (node === track) {
+				track = undefined
+				slide = undefined
+			}
+			widgets.get(node)?.close()
+			widgets.delete(node)
+			if (expanded === node) expanded = undefined
+			if (live.delete(node.id)) drop.push(node.id)
+			node.children.forEach(forget)
+		}
+		detached.forEach(forget)
+		detached.clear()
+		const put: Item[] = []
+		const update = (node: Node) => {
+			if (!dirty.has(node)) return
+			if (node.parent && dirty.has(node.parent)) update(node.parent)
+			if (!dirty.delete(node)) return
+			if (surface && (node.has("ob-part") || node.has("ob-dots") || node.has("ob-tick")))
+				node.children.forEach((c) => dirty.add(c))
+			const style = compute(node, node.parent?.style)
+			if (style !== node.style) {
+				node.style = style
+				node.children.forEach((child) => dirty.add(child))
+			}
+			live.set(node.id, node)
+			const item = project(node, width, geometry, shares)
+			if (node.has("profile-track")) {
+				track = node
+				if (slide && width) {
+					Object.assign(item.attrs, {
+						span: String(width),
+						origin: String(slide.origin),
+						position: String(slide.position),
+					})
+					if (slide.settle) Object.assign(item.attrs, { settle: "1" })
+				}
+			}
+			if (
+				node.has("app") ||
+				node.has("little-arc") ||
+				node.has("mod-window") ||
+				node.has("overlay") ||
+				node.has("te-page-blank")
+			)
+				Object.assign(item.attrs, paint)
+			if (surface && !node.widget) panelStyle(node, item.attrs, surface.size(), state)
+			if (widgetDir && node.has("mod-widget") && !widgets.has(node)) widgets.set(node, undefined)
+			if (node.item && same(node.item, item)) return
+			node.item = item
+			put.push(item)
+		}
+		dirty.forEach(update)
+		if (put.length || drop.length) write({ put, drop })
+		if (widgetDir && state)
+			for (const [owner, session] of widgets) {
+				const mod = state.mods.find((m) => m.manifest.id === owner.attrs.get("data-mod"))
+				if (session) {
+					if (
+						state.activeProfileId !== session.profile ||
+						!mod?.enabled ||
+						mod.instance !== session.instance
+					) {
+						session.close()
+						widgets.delete(owner)
+					} else session.update(mod)
+				} else if (mod?.enabled)
+					widgets.set(
+						owner,
+						attachWidget(widgetDir, owner, state, {
+							create: (tag) => new Node(serial++, tag),
+							remove,
+							mark: (node) => dirty.add(node),
+							commit,
+							control: surface?.control,
+							send,
+						}),
+					)
+			}
+	}
+	const host: Renderer.Host<Node> = {
+		elements: ["html"],
+		controlled: new Set(["value"]),
+		runsMounts: false,
+		createElement: (tag) => new Node(serial++, tag),
+		createText: (value) => new Node(serial++, "text", value),
+		setText(node, value) {
+			node.text = value
+			dirty.add(node)
+			for (let p = node.parent; p; p = p.parent)
+				if (p.tag === "button") {
+					for (const sibling of p.children) if (sibling.tag === "img") dirty.add(sibling)
+					dirty.add(p)
+					break
+				}
+		},
+		setAttr(node, name, value) {
+			if (name === "style") throw new Error("Unexpected web style in Rune")
+			if (value === undefined) node.attrs.delete(name)
+			else node.attrs.set(name, value)
+			dirty.add(node)
+		},
+		setProp(node, name, value) {
+			if (typeof value === "string" || typeof value === "number" || value === true)
+				node.attrs.set(name, String(value))
+			else node.attrs.delete(name)
+			dirty.add(node)
+			if (node.tag === "select") node.children.forEach((child) => dirty.add(child))
+		},
+		insertBefore(parent, node, ref) {
+			if (node === ref) return
+			remove(node)
+			detached.delete(node)
+			node.parent = parent
+			if (ref) parent.children.splice(parent.children.indexOf(ref), 0, node)
+			else parent.children.push(node)
+			dirty.add(parent)
+			dirty.add(node)
+		},
+		remove,
+		parentOf: (node) => node.parent,
+		nextOf(node) {
+			const siblings = node.parent?.children
+			return siblings?.[siblings.indexOf(node) + 1]
+		},
+		setEvents(node, handlers, dispatch, options) {
+			if (!node.events || Object.keys(node.events.handlers).join() !== Object.keys(handlers).join())
+				dirty.add(node)
+			node.events = { handlers, dispatch, options }
+		},
+		commit,
+	}
+	type Listener = Parameters<HtmlSubscription.GlobalEvents["listen"]>[3]
+	const listeners = new Map<string, Set<Listener>>()
+	const globalEvents: HtmlSubscription.GlobalEvents = {
+		listen(_target, event, _options, listener) {
+			const group = listeners.get(event) ?? new Set<Listener>()
+			listeners.set(event, group)
+			group.add(listener)
+			return () => group.delete(listener)
+		},
+	}
+	const fire = (event: string, payload: unknown) => {
+		const group = listeners.get(event)
+		group?.forEach((listener) => listener(payload, () => {}))
+		return !!group?.size
+	}
+	let expanded: Node | undefined
+	const toggle = (select?: Node) => {
+		const previous = expanded
+		expanded = select
+		for (const n of [previous, select])
+			if (n && live.has(n.id)) {
+				if (n === expanded) n.attrs.set("expanded", "1")
+				else n.attrs.delete("expanded")
+				n.children.forEach((child) => dirty.add(child))
+			}
+		commit()
+	}
+	let data: Readonly<Record<string, string>> = {}
+	const input = ({ id, kind, shift = false, x = 0, y = 0, rect, value }: Input): boolean => {
+		const target = live.get(id)
+		if (!target) return false
+		// A queued press can outlive the pane that produced it. Finish any interaction
+		// already in flight, but never activate a hidden or inactive profile.
+		if (kind !== "blur" && kind !== "dragend" && kind !== "mouseleave") {
+			for (let node: Node | undefined = target; node; node = node.parent) {
+				if (
+					node.item?.attrs.disabled ||
+					node.attrs.has("disabled") ||
+					node.attrs.has("inert") ||
+					node.item?.attrs.hidden
+				)
+					return false
+			}
+		}
+		if (target.widget && !(kind === "keydown" && value === "Escape"))
+			return target.widget.input({ id, kind, x, y, value })
+		if (kind === "keydown" && value && (id === 0 || value === "Escape"))
+			for (const session of widgets.values()) if (session?.keyboard(value)) return true
+		if (surface && expanded && kind === "keydown" && value === "Escape") {
+			toggle()
+			return true
+		}
+		if (surface && kind === "click" && target.tag === "option" && target.parent) {
+			const select = target.parent
+			if (select !== expanded) {
+				toggle(select)
+				return true
+			}
+			toggle()
+			return input({ kind: "change", id: select.id, value: target.attrs.get("value") })
+		}
+		if (expanded && (kind === "click" || kind === "pointerdown")) toggle()
+		if (rect) {
+			const [left, top, width, height] = rect
+			target.rect = {
+				left,
+				top,
+				width,
+				height,
+				x: left,
+				y: top,
+				right: left + width,
+				bottom: top + height,
+			}
+		}
+		if (kind === "click" && rect) {
+			x = rect[0] + rect[2] / 2
+			y = rect[1] + rect[3] / 2
+		}
+		if (
+			kind === "padStart" ||
+			kind === "padMove" ||
+			kind === "padEnd" ||
+			(kind === "input" && target.has("te-dial"))
+		)
+			return fire("bark:theme", { detail: { kind, x, y, value: Number(value ?? 0) } })
+		const key = {
+			key: value,
+			shift,
+			composing: false,
+			shiftKey: shift,
+			altKey: false,
+			ctrlKey: false,
+			metaKey: false,
+			defaultPrevented: false,
+		}
+		let handled = false
+		if (kind === "click") {
+			const tab = target.attrs.get("data-select-tab")
+			const profile = target.attrs.get("data-select-profile")
+			if (tab !== undefined) {
+				send(ShellCommand.cases.SelectTab.make({ id: TabId.make(tab) }))
+				handled = true
+			} else if (profile !== undefined) {
+				send(ShellCommand.cases.SelectProfile.make({ id: ProfileId.make(profile) }))
+				handled = true
+			}
+		}
+		for (let n: Node | undefined = target; n; n = n.parent) {
+			const events = n.events
+			const handler = events?.handlers[kind]
+			if (!events || handler === undefined) continue
+			if (kind === "dragstart")
+				data = source(events.options.dragstart) ? events.options.dragstart.data : {}
+			if (kind === "dragend") data = {}
+			if (kind === "drop" || kind === "dragover") {
+				const accepts = destination(events.options.drop) ? events.options.drop.accepts : undefined
+				if (!accepts?.some((type) => type in data)) continue
+			}
+			const dispatched =
+				events.dispatch(kind, handler, {
+					...target.rect,
+					x,
+					y,
+					button: kind === "mouseup" ? 1 : 0,
+					data,
+					value,
+					...key,
+					checked: !target.attrs.has("checked"),
+					inputType:
+						(value?.length ?? 0) < (target.attrs.get("value")?.length ?? 0)
+							? "deleteContentBackward"
+							: "insertText",
+					selectionStart: target.attrs.get("value")?.length ?? 0,
+					selectionEnd: target.attrs.get("value")?.length ?? 0,
+				}) || handled
+			if (kind === "keydown" && value === "Escape") return fire("keydown", key) || dispatched
+			return dispatched
+		}
+		return kind === "keydown" ? fire("keydown", key) : handled
+	}
+	const html = Html.Host.of({
+		focus: (node) => {
+			if (node instanceof Node) surface?.control("focus", String(node.id))
+		},
+		blur: (node) => {
+			if (node instanceof Node) surface?.control("blur", String(node.id))
+		},
+		scrollIntoView: (node) => {
+			if (node instanceof Node) surface?.control("scroll", String(node.id))
+		},
+		measure: (node) => (node instanceof Node ? node.rect : empty),
+		select: (node) => {
+			if (node instanceof Node) surface?.control("select", String(node.id))
+		},
+		requestSubmit: () => false,
+		showPicker: () => false,
+	})
+	const dividerIndex = (id: number) => {
+		const n = live.get(id)
+		return n?.parent ? n.parent.children.filter((c) => c.has("split-divider")).indexOf(n) : -1
+	}
+	return {
+		root,
+		slide(next?: typeof slide) {
+			if (!track) return
+			slide = next
+			dirty.add(track)
+			commit()
+		},
+		dispose: () => {
+			for (const session of widgets.values()) session?.close()
+			widgets.clear()
+		},
+		windowBlur: () => fire("blur", {}),
+		dividerIndex,
+		refresh: () => {
+			refresh()
+			commit()
+		},
+		find: (name: string) => {
+			for (const n of live.values()) {
+				if (!n.has(name) && n.item?.attrs.label !== name && n.item?.attrs.value !== name) continue
+				let p: Node | undefined = n
+				while (p && !p.item?.attrs.hidden) p = p.parent
+				if (!p) return n.id
+			}
+			return undefined
+		},
+		layer: Layer.mergeAll(
+			Renderer.layer(host),
+			Layer.succeed(Html.Host, html),
+			Layer.succeed(HtmlSubscription.GlobalEvents, globalEvents),
+		),
+		input,
+	}
+}

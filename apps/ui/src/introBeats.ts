@@ -1,6 +1,6 @@
 /**
- * When each beat of the intro falls, in seconds from its start. The animation (`Intro.ts`, `styles.css`)
- * and its sound (`IntroSound.ts`) share them.
+ * When each beat of the intro falls, in seconds from its start. Rune, the web renderer and the sound
+ * follow this same score.
  *
  * They are set by the sound, which opens on four notes 0.42 seconds apart and then rings until it fades:
  * the sound starts on the first beat, each step of the dog lands on a note, the colour comes in on the

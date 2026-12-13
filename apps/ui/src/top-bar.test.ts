@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { ThemeColor } from "@bark/protocol"
 import { Schema } from "effect"
-import { addressAnchor, addressPath, barStyle, isLight } from "./top-bar.ts"
+import { barStyle } from "./web/theme.ts"
+import { addressAnchor, addressPath, isLight } from "./top-bar.ts"
 
 const color = Schema.decodeSync(ThemeColor)
 

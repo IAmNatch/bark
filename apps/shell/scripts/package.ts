@@ -86,7 +86,7 @@ const electronVersion = electron.version
 
 // --- Build ---------------------------------------------------------------------------------------
 run(["bunx", "vite", "build"], join(ROOT, "apps/ui"))
-run(["bun", "run", "build"], SHELL)
+run(["bun", "run", "build:electron"], SHELL)
 
 // Real, since electron-builder refuses files reached through a symlink (macOS's /var is one).
 const work = await realpath(await mkdtemp(join(tmpdir(), "bark-package-")))

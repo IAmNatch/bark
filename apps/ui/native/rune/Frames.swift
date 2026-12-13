@@ -1,0 +1,118 @@
+import AppKit
+import QuartzCore
+
+extension CAAnimation {
+  func matchDisplay(_ screen: NSScreen?) {
+    if #available(macOS 12.0, *), let hz = screen?.maximumFramesPerSecond, hz > 0 {
+      let maximum = Float(hz)
+      preferredFrameRateRange = CAFrameRateRange(
+        minimum: min(60, maximum), maximum: maximum, preferred: maximum)
+    }
+  }
+}
+
+final class SurfaceLayer: CAMetalLayer {
+  var timing: FrameTiming?
+  // Rune's embedded host calls nextDrawable synchronously. Hand it the
+  // display link's drawable once, for the duration of this main-thread tick.
+  var scheduled: CAMetalDrawable?
+
+  override func nextDrawable() -> CAMetalDrawable? {
+    let drawable: CAMetalDrawable?
+    let start = timing == nil ? 0 : CACurrentMediaTime()
+    if let scheduled {
+      drawable = scheduled
+      self.scheduled = nil
+    } else {
+      drawable = super.nextDrawable()
+    }
+    guard let timing else { return drawable }
+    timing.acquisition = CACurrentMediaTime() - start
+    let index = timing.count
+    drawable?.addPresentedHandler { frame in
+      let time = frame.presentedTime
+      DispatchQueue.main.async { timing.present(time, at: index) }
+    }
+    return drawable
+  }
+}
+
+// Smoke only. Match callbacks to submissions by index so late callbacks and
+// intentional pauses between interactions don't look like animation hitches.
+final class FrameTiming {
+  private struct Frame {
+    let submitted: Double
+    let duration: Double
+    let wait: Double
+    let continuous: Bool
+    var presented = 0.0
+  }
+  let phase: String
+  private let hz: Int
+  private var frames = [Frame]()
+  var count: Int { frames.count }
+  var acquisition = 0.0
+
+  init(_ phase: String, hz: Int) {
+    self.phase = phase
+    self.hz = hz
+  }
+  func present(_ time: Double, at index: Int) {
+    if frames.indices.contains(index) { frames[index].presented = time }
+  }
+  func record(_ elapsed: Double, continuous: Bool) {
+    frames.append(
+      Frame(
+        submitted: CACurrentMediaTime(), duration: elapsed * 1000, wait: acquisition * 1000,
+        continuous: continuous))
+    acquisition = 0
+  }
+  func finish() {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.report() }
+  }
+  private func report() {
+    guard !frames.isEmpty else { return }
+    // A discarded drawable has no timestamp. Keep measuring from the last
+    // displayed frame until the animation actually comes to rest.
+    var previous: Frame?
+    var gaps = [Double]()
+    for (i, frame) in frames.enumerated() {
+      if frame.presented > 0 {
+        if let before = previous, frame.presented > before.presented {
+          let gap = (frame.presented - before.presented) * 1000
+          gaps.append(gap)
+          if hz > 0 && gap > 1500 / Double(hz) {
+            let detail = String(
+              format: "present %.2f ms submit %.2f ms", gap,
+              (frame.submitted - before.submitted) * 1000)
+            FileHandle.standardError.write(Data("Long \(phase) #\(i+1) \(detail)\n".utf8))
+          }
+        }
+        previous = frame
+      }
+      if !frame.continuous { previous = nil }
+    }
+    gaps.sort()
+    let times = frames.map(\.duration).sorted()
+    func stats(_ samples: [Double]) -> String {
+      let rank = Int(ceil(Double(samples.count) * 0.95)) - 1
+      return String(format: "p95 %.3f max %.3f ms", samples[rank], samples.last ?? 0)
+    }
+    let over = times.filter { $0 > 1000 / 144.0 }.count
+    if over > 0, let slowest = frames.indices.max(by: { frames[$0].duration < frames[$1].duration })
+    {
+      FileHandle.standardError.write(Data("Slowest \(phase) submission #\(slowest + 1)\n".utf8))
+    }
+    let wait = frames.map(\.wait).max() ?? 0
+    let work = frames.map { $0.duration - $0.wait }.max() ?? 0
+    let split = String(format: "acquire max %.3f other max %.3f ms", wait, work)
+    let presented = frames.filter { $0.presented > 0 }.count
+    var log =
+      "Rune \(phase) \(count) frames, \(stats(times)), \(over) over 6.94 ms, \(split), presented \(presented)"
+    if !gaps.isEmpty && hz > 0 {
+      let missed = gaps.filter { $0 > 1500 / Double(hz) }.count
+      log += ", \(hz) Hz intervals \(stats(gaps)), \(missed)/\(gaps.count) long"
+    }
+    FileHandle.standardError.write(Data((log + "\n").utf8))
+  }
+}

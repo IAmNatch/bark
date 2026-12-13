@@ -1,9 +1,4 @@
-/**
- * Turns a theme's backdrop into what `styles.css` paints with: the window's fill and grain, the
- * appearance the sidebar draws in, and text, accent and panel colours tinted with the theme's hue.
- * The rest of the sidebar's tokens are white and black veils over the fill, so they suit any colour.
- * Also where a colour sits on the theme editor's colour pad, and the colour at a point of it.
- */
+/* Theme colours, contrast and controls shared by every renderer. */
 import {
 	type Backdrop,
 	backdropOf,
@@ -23,9 +18,6 @@ import {
 import { luminanceOf } from "./contrast.ts"
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
-
-const css = ({ h, s, l }: Hsl, alpha = 1) =>
-	`hsl(${h.toFixed(1)} ${(s * 100).toFixed(1)}% ${(l * 100).toFixed(1)}%${alpha < 1 ? ` / ${alpha.toFixed(3)}` : ""})`
 
 /** The colours' average, as one solid colour: what sits behind text drawn over the fill. */
 export const averageColor = (colors: ReadonlyArray<ThemeColor>): ThemeColor => {
@@ -87,28 +79,6 @@ export const blendedColors = ({ colors, intensity, scheme }: Backdrop): Readonly
 	})
 }
 
-/**
- * The window's fill, solid, in the blended colours: one colour is flat; two pool from opposite corners
- * over a diagonal between them, so the blend reads as a soft mesh rather than a band; three blend from
- * the corners into the middle one, as Arc's gradients do.
- */
-export const backdropFill = (backdrop: Backdrop): string => fillOf(blendedColors(backdrop))
-
-const fillOf = ([first, second, third]: ReadonlyArray<ThemeColor>): string => {
-	if (second === undefined) return `linear-gradient(${first}, ${first})`
-	if (third === undefined)
-		return [
-			`radial-gradient(140% 90% at 0% 0%, ${first}, transparent 70%)`,
-			`radial-gradient(140% 90% at 100% 100%, ${second}, transparent 70%)`,
-			`linear-gradient(155deg, ${first}, ${second})`,
-		].join(", ")
-	return [
-		`radial-gradient(130% 80% at 0% 0%, ${first}, transparent 75%)`,
-		`radial-gradient(130% 80% at 100% 100%, ${third}, transparent 75%)`,
-		`linear-gradient(${second}, ${second})`,
-	].join(", ")
-}
-
 /** The most colourful of the colours, which the accent is made from. */
 const liveliest = (colors: ReadonlyArray<ThemeColor>): Hsl =>
 	colors
@@ -147,34 +117,16 @@ const accentFor = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 	)
 }
 
-/**
- * The CSS custom properties, `color-scheme` and the ink a backdrop sets on the element that takes it.
- * `color` and `--line` are set with the rest, not left to inherit: an inherited `color` was resolved
- * further up, against the system appearance and the default theme's `--text`, so a light theme on a dark
- * system would draw the dark scheme's pale ink on its pale surfaces.
- */
-export const themeStyle = (backdrop: Backdrop): Record<string, string> => {
+/** Shared ink and surfaces for the web and native hosts. */
+export const themeTokens = (backdrop: Backdrop) => {
 	const colors = blendedColors(backdrop)
 	const base = hslOfHex(averageColor(colors))
 	const light = backdrop.scheme === "Light"
 	const tint = Math.min(base.s, 0.35)
 	const text: Hsl = light ? { h: base.h, s: tint, l: 0.12 } : { h: base.h, s: Math.min(tint, 0.3), l: 0.95 }
 	const accent = accentFor(colors, backdrop.scheme)
-	return {
-		colorScheme: light ? "light" : "dark",
-		"--backdrop": fillOf(colors),
-		"--backdrop-solid": averageColor(colors),
-		"--grain": grainOpacity(backdrop.grain).toFixed(3),
-		color: "var(--text)",
-		"--text": css(text),
-		"--text-muted": css(text, light ? 0.8 : 0.9),
-		"--line": "color-mix(in srgb, var(--text) 12%, transparent)",
-		"--accent": css(accent),
-		"--focus": "var(--accent)",
-		"--palette": light
-			? css({ h: base.h, s: tint * 0.6, l: 0.985 })
-			: css({ h: base.h, s: tint * 0.6, l: 0.16 }),
-	}
+	const palette = { h: base.h, s: tint * 0.6, l: light ? 0.985 : 0.16 }
+	return { colors, light, text, accent, palette }
 }
 
 /** The theme the window shows, and the backdrop it shows in the system's current appearance. */
@@ -251,22 +203,6 @@ export const hapticOf = (from: number, to: number): HapticPattern | null => {
 	return step(to) === 0 || step(to) === HAPTIC_STEPS ? "Alignment" : "LevelChange"
 }
 
-/** The intensity wave's tile: one period, 36 by 22, its crests this far from the middle at full. */
-const WAVE_HEIGHT = 8.5
-
-/**
- * The intensity wave's tile as a CSS mask image: a period of a sine whose height follows the intensity,
- * from a straight line at none to `WAVE_HEIGHT` at full.
- */
-export const waveMask = (intensity: number): string => {
-	const a = WAVE_HEIGHT * clamp(intensity, 0, 1)
-	const n = (value: number) => Number(value.toFixed(2))
-	// Four quarter periods, each a cubic close to a sine's, from the middle up, down through it and back.
-	const path = `M0 11C3 ${n(11 - a * 0.59)} 6 ${n(11 - a)} 9 ${n(11 - a)}S15 ${n(11 - a * 0.59)} 18 11s6 ${n(a)} 9 ${n(a)} 6 ${n(-a * 0.41)} 9 ${n(-a)}`
-	const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'><path d='${path}'/></svg>`
-	return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
-}
-
 /**
  * The colours with colour `index` moved to `point` on the pad. The first colour leads: the others turn
  * round the wheel and move in or out with it, so they keep the same harmony with it. Any colour keeps its
@@ -321,25 +257,6 @@ export const shuffledColors = (count: number, scheme: Scheme, roll: Roll): Reado
 	return SHUFFLE_LIGHTNESS[scheme]
 		.slice(0, clamp(count, 1, 3))
 		.map((l, index) => hexOfHsl({ h: (hue + (offsets[index] ?? 0) + 360) % 360, s: saturation, l }))
-}
-
-/**
- * A Favorite's ring in its icon's main colour, for each scheme the sidebar can draw in: vivid colours
- * keep their hue and are lightened or deepened until they stand out from the sidebar; black and white
- * icons (X's, Notion's) ring in near white on a dark sidebar and near black on a light one.
- */
-export const tintStyle = (tint: ThemeColor) => {
-	const hsl = hslOfHex(tint)
-	const vivid = hsl.s >= 0.2 && hsl.l > 0.08 && hsl.l < 0.95
-	const ring = (scheme: Scheme) =>
-		vivid
-			? css({
-					h: hsl.h,
-					s: Math.max(hsl.s, 0.55),
-					l: scheme === "Light" ? clamp(hsl.l, 0.38, 0.55) : clamp(hsl.l, 0.6, 0.74),
-				})
-			: css({ h: 0, s: 0, l: scheme === "Light" ? 0.16 : 0.9 })
-	return { "--tint-light": ring("Light"), "--tint-dark": ring("Dark") }
 }
 
 /**

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 import WebKit
 
@@ -24,13 +25,14 @@ func reply(_ id: Int, _ value: Any? = nil, _ error: Error? = nil) {
   }
   emit("Result", id, result)
 }
+let invalid = URLError(.unsupportedURL)
+#if !RUNE
 #if EMBEDDED
 var assetsRoot: URL?
 #else
 let assetsRoot: URL? = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
   .resolvingSymlinksInPath()
 #endif
-let invalid = URLError(.unsupportedURL)
 final class Assets: NSObject, WKURLSchemeHandler {
   var requests = [Int: WKURLSchemeTask]()
   var next = 0
@@ -93,6 +95,7 @@ let bridge = """
    window.receiveBark=(channel,payload)=>listeners.get(channel)?.forEach(fn=>fn(payload))
   })()
   """
+#endif
 var stores = [String: WKWebsiteDataStore]()
 /// A profile's website data: kept on disk under `store`, a UUID, from macOS 14, and in memory otherwise.
 /// A profile without one is private or experimental and never shares Safari's or Electron's data.
@@ -157,6 +160,9 @@ final class PageWebView: WKWebView {
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   let id: Int
   let ui: Bool
+  #if RUNE
+    private lazy var popups = PagePopups(id)
+  #endif
   #if EMBEDDED
   let container = WebSurface()
   #endif
@@ -192,12 +198,14 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       }
       config.websiteDataStore = dataStore(profile, storeId)
     } else {
+      #if !RUNE
       config.websiteDataStore = .nonPersistent()
       for scheme in ["bark-ui", "bark-icon", "bark-file", "bark-snapshot"] {
         config.setURLSchemeHandler(assets, forURLScheme: scheme)
       }
       config.userContentController.addUserScript(
         WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      #endif
     }
     let page = PageWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
     view = page
@@ -216,12 +224,17 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     #if EMBEDDED
     container.addSubview(view)
     #endif
+    #if RUNE
+      if !ui { view.uiDelegate = popups }
+    #endif
     view.navigationDelegate = self
     view.wantsLayer = true
     view.layer?.masksToBounds = true
     if ui {
+      #if !RUNE
       view.setValue(false, forKey: "drawsBackground")
       config.userContentController.add(self, name: "bark")
+      #endif
     } else {
       // A single-page app can change its address without a new navigation delegate callback.
       address = view.observe(\.url, options: .new) { [weak self] view, _ in
@@ -267,7 +280,12 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   func dispose() {
     answerKey()
     view.configuration.userContentController.removeScriptMessageHandler(forName: "securityKey", contentWorld: .page)
+    #if !RUNE
     view.configuration.userContentController.removeScriptMessageHandler(forName: "bark")
+    #endif
+    #if RUNE
+      if !ui { popups.closeAll() }
+    #endif
     view.navigationDelegate = nil
     view.stopLoading()
     #if EMBEDDED
@@ -278,6 +296,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   func userContentController(
     _ controller: WKUserContentController, didReceive message: WKScriptMessage
   ) {
+    #if !RUNE
     guard ui, message.frameInfo.isMainFrame, message.webView === view,
       let url = message.frameInfo.request.url,
       url.scheme == "bark-ui", url.host == "app", url.path == "/index.html",
@@ -285,6 +304,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       ["bark:ready", "bark:command"].contains(channel)
     else { return }
     emit("Message", id, ["channel": channel, "payload": body["payload"] ?? NSNull()])
+    #endif
   }
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -294,15 +314,23 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       decisionHandler(.cancel)
       return
     }
+    #if !RUNE
     if ui {
       decisionHandler(
         action.targetFrame?.isMainFrame == true && url.scheme == "bark-ui" && url.host == "app"
           && url.path == "/index.html" ? .allow : .cancel)
-    } else if !["https", "http", "about", "data", "blob"].contains(url.scheme ?? "") {
+      return
+    }
+    #endif
+    if !["https", "http", "about", "data", "blob"].contains(url.scheme ?? "") {
       decisionHandler(.cancel)
     } else if action.targetFrame == nil {
+      #if RUNE
+        decisionHandler(.allow)
+      #else
       emit("Open", id, ["url": url.absoluteString])
       decisionHandler(.cancel)
+      #endif
     } else {
       decisionHandler(.allow)
     }
@@ -336,6 +364,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
 var pages = [Int: Tab]()
 final class Surface: NSView { override var isFlipped: Bool { true } }
 final class Host: NSObject, NSWindowDelegate {
+  #if RUNE
+    var promotesOnZoom = false
+  #endif
   let window: NSWindow
   let id: Int
   init(_ id: Int, _ cmd: Object) {
@@ -348,19 +379,37 @@ final class Host: NSObject, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.minSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
+    if cmd["fullScreenable"] as? Bool == false { window.collectionBehavior.insert(.fullScreenNone) }
     window.title = "Bark · WebKit"
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.contentView = Surface()
     window.center()
   }
+  func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+    // Let Little Arc perform its own growth into a tab from the current frame.
+    #if RUNE
+      guard promotesOnZoom else { return true }
+    #else
+      guard let toolbar = window.contentView?.subviews.first as? WKWebView,
+        let url = toolbar.url, url.scheme == "bark-ui",
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(
+          URLQueryItem(name: "view", value: "little")) == true
+      else { return true }
+    #endif
+    emit("Maximized", id)
+    return false
+  }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     emit("Close", id)
     return false
   }
-  func windowDidResize(_ notification: Notification) {
+  func windowDidMove(_ notification: Notification) { publishBounds() }
+  func windowDidResize(_ notification: Notification) { publishBounds() }
+  func publishBounds() {
     guard let size = window.contentView?.bounds.size else { return }
-    emit("Size", id, ["width": size.width, "height": size.height])
+    let origin = window.contentRect(forFrameRect: window.frame).origin
+    emit("Size", id, ["x": origin.x, "y": origin.y, "width": size.width, "height": size.height])
   }
   func windowDidBecomeKey(_ notification: Notification) { emit("Key", id, ["active": true]) }
   func windowDidResignKey(_ notification: Notification) { emit("Key", id, ["active": false]) }
@@ -380,6 +429,20 @@ extension Dictionary where Key == String, Value == Any {
       x: r.number("x"), y: r.number("y"), width: r.number("width"), height: r.number("height"))
   }
 }
+
+// Retain the immutable pixels, not the WebKit view. A serial worker bounds
+// concurrent encodes when several tabs are switched in quick succession.
+private let snapshotQueue = DispatchQueue(label: "bark.snapshots", qos: .userInitiated)
+private func encodedSnapshot(_ image: CGImage, jpeg: Bool) -> String? {
+  let bytes = NSMutableData()
+  let type = jpeg ? UTType.jpeg : UTType.png
+  guard let destination = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil)
+  else { return nil }
+  CGImageDestinationAddImage(destination, image, nil)
+  guard CGImageDestinationFinalize(destination) else { return nil }
+  return bytes.base64EncodedString()
+}
+
 func apply(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   let window = windows[id]?.window
@@ -389,8 +452,15 @@ func apply(_ cmd: Object) {
   let serial = cmd["serial"] as? Int ?? 0
   let profile = cmd["profile"] as? String
   switch op {
-  case "window": windows[id] = Host(id, cmd)
+  case "window":
+    let host = Host(id, cmd)
+    windows[id] = host
+    host.publishBounds()
   case "create":
+    #if RUNE
+    // A Rune shell surface must never create a WKWebView or install the web UI bridge.
+    guard profile != nil else { return }
+    #endif
     pages[id] = Tab(id, profile, cmd["store"] as? String, cmd["keyScript"] as? String)
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
@@ -417,12 +487,26 @@ func apply(_ cmd: Object) {
   case "fullscreen":
     if window?.styleMask.contains(.fullScreen) != value { window?.toggleFullScreen(nil) }
   case "minimize": window?.miniaturize(nil)
-  case "maximize": window?.zoom(nil)
+  case "maximize":
+    // Match a title-bar double-click without synchronously animating a
+    // simulated press of the green button before the delegate sees it.
+    window?.zoom(nil)
   case "focus": view?.window?.makeFirstResponder(view)
   case "zoom": view?.pageZoom = cmd.number("value")
   case "reload": view?.reload()
-  case "navigate", "ui":
-    guard let tab, tab.ui == (op == "ui"), let raw = cmd["url"] as? String,
+  #if !RUNE
+  case "ui":
+    guard let tab, tab.ui, let query = cmd["query"] as? [String: String],
+      var route = URLComponents(string: "bark-ui://app/index.html")
+    else { return }
+    if !query.isEmpty {
+      route.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+      route.percentEncodedQuery = route.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+    }
+    if let url = route.url { tab.view.load(URLRequest(url: url)) }
+  #endif
+  case "navigate":
+    guard let tab, !tab.ui, let raw = cmd["url"] as? String,
       let url = URL(string: raw)
     else {
       emit("Failed", id, ["message": "Invalid navigation"])
@@ -436,6 +520,7 @@ func apply(_ cmd: Object) {
     } else {
       tab.view.load(URLRequest(url: url))
     }
+  #if !RUNE
   case "message":
     guard tab?.ui == true, let name = cmd["channel"] as? String,
       ["bark:state", "bark:history"].contains(name), let value = cmd["payload"]
@@ -443,6 +528,7 @@ func apply(_ cmd: Object) {
     view?.callAsyncJavaScript(
       "window.receiveBark(channel,payload)", arguments: ["channel": name, "payload": value],
       in: nil, in: .page, completionHandler: nil)
+  #endif
   case "script":
     guard let tab, let code = cmd["code"] as? String else {
       reply(serial, nil, invalid)
@@ -461,12 +547,26 @@ func apply(_ cmd: Object) {
       return
     }
     let settings = WKSnapshotConfiguration()
-    settings.snapshotWidth = cmd["maxWidth"] as? NSNumber
+    if let limit = cmd["maxWidth"] as? NSNumber, limit.doubleValue > 0 {
+      // WebKit expects points. The engine's cap is in pixels and a small
+      // page should never be enlarged just to take a tab snapshot.
+      let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+      let width = min(view.bounds.width, floor(limit.doubleValue / scale))
+      settings.snapshotWidth = NSNumber(value: max(1, width))
+    }
+    let jpeg = settings.snapshotWidth != nil
     view.takeSnapshot(with: settings) { image, error in
-      let bitmap = image?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
-      let data = bitmap?.representation(
-        using: settings.snapshotWidth == nil ? .png : .jpeg, properties: [:])
-      reply(serial, data?.base64EncodedString(), error)
+      guard let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        reply(serial, nil, error)
+        return
+      }
+      if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+        FileHandle.standardError.write(Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
+      }
+      snapshotQueue.async {
+        let data = encodedSnapshot(pixels, jpeg: jpeg)
+        DispatchQueue.main.async { reply(serial, data, error) }
+      }
     }
   case "clear":
     guard let profile else {
@@ -519,12 +619,14 @@ func apply(_ cmd: Object) {
       jar.setCookie(cookie) { group.leave() }
     }
     group.notify(queue: .main) { reply(serial) }
+  #if !RUNE
   case "resource":
     if let task = assets.requests.removeValue(forKey: id), let mime = cmd["mime"] as? String,
       let encoded = cmd["data"] as? String, let data = Data(base64Encoded: encoded)
     {
       assets.finish(task, data, mime)
     }
+  #endif
   case "clipboard":
     if let text = cmd["value"] as? String {
       NSPasteboard.general.clearContents()

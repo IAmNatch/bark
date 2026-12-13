@@ -14,8 +14,8 @@ ARCH=$(uname -m)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 OUT=$PWD/apps/shell/dist/preview
-bun run --cwd apps/ui build
-(cd apps/shell && bun run build && bun scripts/webkit.ts --package)
+bun run --cwd apps/ui build:electron
+(cd apps/shell && bun run build:electron && bun scripts/webkit.ts --package)
 swiftc -O apps/shell/native/preview-cleanup.swift -o $WORK/preview-cleanup
 mkdir -p $WORK/app/dist $WORK/ui
 cp apps/shell/dist/{chromium.js,check.html,embedded-webkit.node,shot-stage.js,widget-runtime.js,*.cjs,haptics,bark-security-key,floating-pip.node} $WORK/app/dist/

@@ -15,9 +15,9 @@ import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Match, Schema, Stream } from "effect"
 import { Mesh, Program, Renderer, Triangle } from "ogl"
-import { INTRO_BEATS } from "./introBeats.ts"
+import { INTRO_BEATS } from "../introBeats.ts"
 import { motionPreference } from "./motion.ts"
-import { type Rgb, toOklab } from "./oklab.ts"
+import { type Rgb, toOklab } from "../oklab.ts"
 
 /**
  * How much colour is on the paper: none while only the cover shows, flooding in on the bloom's beat while

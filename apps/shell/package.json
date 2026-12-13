@@ -12,11 +12,14 @@
 		"./saved": "./src/saved.ts"
 	},
 	"scripts": {
-		"build": "bun run scripts/build.ts",
-		"dev": "bun run scripts/build.ts && BARK_UI_URL=http://localhost:5199 electron .",
-		"start": "electron .",
+		"build": "bun scripts/desktop.ts build",
+		"dev": "bun scripts/desktop.ts dev",
+		"start": "bun scripts/desktop.ts start",
 		"typecheck": "effect-tsgo tsrs --noEmit",
-		"test": "vitest run"
+		"test": "vitest run",
+		"dev:electron": "bun run scripts/build.ts && BARK_UI_URL=http://localhost:5199 electron .",
+		"build:electron": "bun run scripts/build.ts",
+		"start:electron": "electron ."
 	},
 	"dependencies": {
 		"@bark/browser-state": "workspace:*",

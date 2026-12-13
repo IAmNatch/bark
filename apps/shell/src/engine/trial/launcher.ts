@@ -8,7 +8,8 @@ import { fairPlayDemo, serveCheck } from "./check.ts"
 import { trialUrl } from "../trial.ts"
 
 const hybrid = process.argv[2] === "--hybrid"
-const input = process.argv[hybrid ? 3 : 2]
+const rune = process.argv[2] === "--rune"
+const input = process.argv[hybrid || rune ? 3 : 2]
 const smoke = input === "--smoke"
 const fairPlay = !hybrid && input === "--fairplay"
 const netflix = !hybrid && input === "--netflix"
@@ -35,9 +36,9 @@ const open = (engine: "webkit" | "chromium", url: string) => {
 		engine === "chromium"
 			? (chromiumProfile ??= mkdtempSync(join(tmpdir(), "bark-chromium-")))
 			: mkdtempSync(join(tmpdir(), "bark-webkit-"))
-	writeFileSync(join(profile, "intro.json"), JSON.stringify({ played: true }))
-	console.log("Starting", hybrid ? "Bark Hybrid" : engine)
-	const child = fork(join(import.meta.dirname, engine + ".js"), [], {
+	if (!rune) writeFileSync(join(profile, "intro.json"), JSON.stringify({ played: true }))
+	console.log("Starting", rune ? "Bark Rune" : hybrid ? "Bark Hybrid" : engine)
+	const child = fork(join(import.meta.dirname, rune ? "smoke-main.js" : engine + ".js"), [], {
 		execPath,
 		env: {
 			...process.env,
@@ -52,7 +53,10 @@ const open = (engine: "webkit" | "chromium", url: string) => {
 			BARK_TRIAL_NETFLIX: netflix ? "1" : undefined,
 			BARK_TRIAL_FAIRPLAY: fairPlay ? "1" : undefined,
 			// Native mouse events require a visible AppKit window.
-			BARK_WINDOW: smoke && !hybrid ? "hidden" : undefined,
+			BARK_WINDOW:
+				smoke && !hybrid && (!rune || process.env.BARK_RUNE_INPUT === "offscreen")
+					? "hidden"
+					: undefined,
 		},
 	})
 	const pending = [url]
@@ -73,7 +77,7 @@ const open = (engine: "webkit" | "chromium", url: string) => {
 		}
 		if (typeof value !== "string") return
 		const address = trialUrl(value)
-		if (address && !hybrid) open(engine === "webkit" ? "chromium" : "webkit", address.href)
+		if (address && !hybrid && !rune) open(engine === "webkit" ? "chromium" : "webkit", address.href)
 	})
 	child.on("error", (error) => console.error(engine, error))
 	child.once("close", (code) => {

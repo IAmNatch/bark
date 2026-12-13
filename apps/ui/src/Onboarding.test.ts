@@ -267,10 +267,31 @@ describe("Onboarding", () => {
 			true,
 		))
 
+	it("directs Rune users to Desktop & Dock when macOS needs a registered app", () =>
+		onboarding(({ root, says, press, sent }) =>
+			Effect.gen(function* () {
+				yield* says({
+					...browser({ _tag: "NotFound" }, false),
+					windowButtons: "System",
+					defaultBrowserRoute: "Settings",
+				})
+				yield* press("Get Started")
+				yield* press("Continue")
+				expect(root.text()).toContain("Desktop & Dock")
+				expect(root.text()).not.toContain("Windows")
+				yield* press("Choose Bark in Settings")
+				expect(sent).toContainEqual({ _tag: "RunAction", id: "MakeDefaultBrowser" })
+			}),
+		))
+
 	it("says on Windows that Settings is where Bark is chosen, and opens it there", () =>
 		onboarding(({ root, says, press, sent }) =>
 			Effect.gen(function* () {
-				yield* says({ ...browser({ _tag: "NotFound" }, false), defaultBrowserRoute: "Settings" })
+				yield* says({
+					...browser({ _tag: "NotFound" }, false),
+					windowButtons: "Windows",
+					defaultBrowserRoute: "Settings",
+				})
 				yield* press("Get Started")
 				yield* press("Continue")
 				expect(root.text()).toContain("Windows asks you to choose it there")

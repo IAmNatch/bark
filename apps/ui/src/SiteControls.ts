@@ -12,7 +12,7 @@
  * `leaving` on its layer, for as long as `styles.css` takes to animate that, and then tells the shell,
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
-import { ExtensionButton } from "./ExtensionButton.ts"
+import { webStyle, webOnly } from "./presentation.ts"
 import {
 	BOOST_COLORS,
 	BOOST_FONTS,
@@ -49,7 +49,7 @@ import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -172,20 +172,22 @@ const Actions = (h: H, model: SiteControlsModel) => {
 
 const ExtensionTile = (h: H, extension: Extension, browser: BrowserState) =>
 	h.div.class("site-extension").children(
-		h.button
-			.class("site-tile")
-			.attrs({ "aria-label": extension.name, title: extension.name })
-			.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
-			.onMount(
-				ExtensionButton({
-					id: extension.id,
-					profile: browser.activeProfileId,
-					ephemeral: privateOnScreen(browser),
-					sidebar: browser.addressBar === "Sidebar",
-					toolbar: false,
-				}),
-			)
-			.children(h.img.attrs({ alt: "" })),
+		webOnly(
+			h.button
+				.class("site-tile")
+				.attrs({ "aria-label": extension.name, title: extension.name })
+				.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id })),
+			(element, adapter) =>
+				element.onMount(
+					adapter.ExtensionButton({
+						id: extension.id,
+						profile: browser.activeProfileId,
+						ephemeral: privateOnScreen(browser),
+						sidebar: browser.addressBar === "Sidebar",
+						toolbar: false,
+					}),
+				),
+		).children(h.img.attrs({ alt: "" })),
 		h.button
 			.class("site-pin", extension.pinned && "pinned")
 			.attrs({
@@ -540,7 +542,19 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			// Open, or opened again mid-exit, which turns the exit around from wherever it got to.
-			if (anchorOf(state) !== null) return $.evolve({ browser: state, leaving: null })
+			if (anchorOf(state) !== null) {
+				const previous = activeTab($.model.browser)
+				const current = activeTab(state)
+				const sameVisit =
+					anchorOf($.model.browser) !== null &&
+					previous?.id === current?.id &&
+					previous?.url === current?.url
+				return $.evolve({
+					browser: state,
+					leaving: null,
+					feedback: sameVisit ? $.model.feedback : null,
+				})
+			}
 			return anchorOf($.model.browser) === null
 				? $.evolve({ browser: state })
 				: $.evolve({ browser: state, leaving: $.model.browser }).run(
@@ -690,37 +704,36 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		const tab = activeTab(browser)
 		if (browser === null || anchor === null) return h.div.class("site-layer")
 		const open = openCode(model, browser.site)
-		return h.div
-			.class("site-layer", leaving && "leaving")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x + anchor.width / 2}px`,
-				"--anchor-bottom": `${anchor.y + anchor.height}px`,
-			})
-			.children(
-				h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
-				browser.site !== null &&
-					tab !== undefined &&
-					h.div
-						.class("site-popover")
-						.attrs({ role: "dialog", "aria-label": "Site Controls" })
-						.children(
-							h.span.class("site-arrow").attr("aria-hidden", "true"),
-							open === null
-								? [
-										Actions(h, model),
-										h.div
-											.class("site-scroll")
-											.children(
-												BoostSection(h, browser.site),
-												browser.supportsExtensions && Extensions(h, browser),
-												Settings(h, browser.site),
-											),
-										Footer(h, tab),
-									]
-								: CodeEditor(h, open.boost, open.code),
-						),
-			)
+		return webStyle(h.div.class("site-layer", leaving && "leaving"), (paint) =>
+			paint.below(shownTheme(browser).backdrop, anchor.x + anchor.width / 2, anchor.y + anchor.height),
+		).children(
+			h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
+			browser.site !== null &&
+				tab !== undefined &&
+				h.div
+					.class("site-popover")
+					.attrs({
+						role: "dialog",
+						"aria-label": "Site Controls",
+						inert: leaving ? "" : undefined,
+					})
+					.children(
+						h.span.class("site-arrow").attr("aria-hidden", "true"),
+						open === null
+							? [
+									Actions(h, model),
+									h.div
+										.class("site-scroll")
+										.children(
+											BoostSection(h, browser.site),
+											browser.supportsExtensions && Extensions(h, browser),
+											Settings(h, browser.site),
+										),
+									Footer(h, tab),
+								]
+							: CodeEditor(h, open.boost, open.code),
+					),
+		)
 	},
 })
 

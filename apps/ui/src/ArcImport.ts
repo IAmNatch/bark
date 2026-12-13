@@ -10,6 +10,7 @@
  * Closed, it sinks away before it goes, as the other overlays do (`SiteControls.ts`): it keeps drawing
  * what it last showed, with `leaving` on its layer, and then tells the shell the overlay's view can go.
  */
+import { webStyle } from "./presentation.ts"
 import {
 	ArcImport as ArcImportStage,
 	type ArcExtension,
@@ -177,11 +178,13 @@ const FAVORITE_TILES = 12
 const SPACE_TILES = 5
 
 const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<ArcItem>) =>
-	h.button
-		.key("favorites")
-		.class("arc-card arc-favorites")
-		.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) })
-		.style({ "--arc-from": "var(--cedar)", "--arc-to": "var(--amber)", "--arc-ink": LIGHT_INK })
+	webStyle(
+		h.button
+			.key("favorites")
+			.class("arc-card arc-favorites")
+			.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) }),
+		(paint) => paint.cover,
+	)
 		.on("click", ArcImportMessage.ClickedFavorites())
 		.children(
 			h.span.class("arc-swatch").children(Icon(h, "star")),
@@ -199,22 +202,25 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 	const empty = space.pinned.length === 0
 	const colors = colorsOf(space)
 	const folders = folderCountOf(space)
-	return h.button
-		.key(space.id)
-		.class("arc-card arc-space")
-		.attrs({
-			type: "button",
-			"aria-pressed": String(!empty && !model.leftSpaces.includes(space.id)),
-			title: space.title,
-		})
-		.disabled(empty)
-		.style({
-			"--arc-from": colors.from,
-			"--arc-to": colors.to,
-			"--arc-ink": colors.ink,
-			"--arc-paper": colors.ink === DARK_INK ? "white" : "black",
-			"--arc-index": String(Math.min(index, 10)),
-		})
+	return webStyle(
+		h.button
+			.key(space.id)
+			.class("arc-card arc-space")
+			.attrs({
+				type: "button",
+				"aria-pressed": String(!empty && !model.leftSpaces.includes(space.id)),
+				title: space.title,
+			})
+			.disabled(empty),
+		(paint) =>
+			paint.tile(
+				colors.from,
+				colors.to,
+				colors.ink,
+				index,
+				colors.ink === DARK_INK ? "white" : "black",
+			),
+	)
 		.on("click", ArcImportMessage.ClickedSpace({ id: space.id }))
 		.children(
 			h.span
@@ -242,11 +248,13 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 }
 
 const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
-	h.button
-		.key("sign-ins")
-		.class("arc-card arc-signins")
-		.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) })
-		.style({ "--arc-from": "#2f8f7b", "--arc-to": "#8fd0a2", "--arc-ink": LIGHT_INK })
+	webStyle(
+		h.button
+			.key("sign-ins")
+			.class("arc-card arc-signins")
+			.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) }),
+		(paint) => paint.tile("#2f8f7b", "#8fd0a2"),
+	)
 		.on("click", ArcImportMessage.ClickedSignIns())
 		.children(
 			h.span.class("arc-swatch").children(Icon(h, "key")),
@@ -300,44 +308,45 @@ const ExtensionsCard = (h: H, model: ArcImportModel, extensions: ReadonlyArray<A
 	const chosen = open.filter((extension) => !model.leftExtensions.includes(extension.id))
 	const installed = extensions.length - open.length
 	const pressed = chosen.length === 0 ? "false" : chosen.length === open.length ? "true" : "mixed"
-	return h.div
-		.key("extensions")
-		.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off")
-		.style({ "--arc-from": "#5867d8", "--arc-to": "#a48df0", "--arc-ink": LIGHT_INK })
-		.children(
-			h.button
-				.class("arc-card-head")
-				.attrs({ type: "button", "aria-pressed": open.length === 0 ? undefined : pressed })
-				.disabled(open.length === 0)
-				.on("click", ArcImportMessage.ClickedExtensions())
-				.children(
-					h.span.class("arc-swatch").children(Icon(h, "puzzle")),
-					h.span
-						.class("arc-card-text")
-						.children(
-							h.span.class("arc-card-title").children("Extensions"),
-							h.span
-								.class("arc-card-meta")
-								.children(
-									open.length === 0
-										? "All already in Bark"
-										: [
-												pressed === "mixed"
-													? `${chosen.length} of ${plural(open.length, "extension", "extensions")}`
-													: `${plural(open.length, "extension", "extensions")} from the Chrome Web Store`,
-												installed > 0 &&
-													pressed === "mixed" &&
-													` · ${installed} already in Bark`,
-											],
-								),
-						),
-					Tick(h, pressed === "mixed"),
-				),
-			h.div
-				.class("arc-chips")
-				.attrs({ role: "group", "aria-label": "Extensions" })
-				.children(extensions.map((extension) => ExtensionChip(h, model, extension))),
-		)
+	return webStyle(
+		h.div
+			.key("extensions")
+			.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off"),
+		(paint) => paint.tile("#5867d8", "#a48df0"),
+	).children(
+		h.button
+			.class("arc-card-head")
+			.attrs({ type: "button", "aria-pressed": open.length === 0 ? undefined : pressed })
+			.disabled(open.length === 0)
+			.on("click", ArcImportMessage.ClickedExtensions())
+			.children(
+				h.span.class("arc-swatch").children(Icon(h, "puzzle")),
+				h.span
+					.class("arc-card-text")
+					.children(
+						h.span.class("arc-card-title").children("Extensions"),
+						h.span
+							.class("arc-card-meta")
+							.children(
+								open.length === 0
+									? "All already in Bark"
+									: [
+											pressed === "mixed"
+												? `${chosen.length} of ${plural(open.length, "extension", "extensions")}`
+												: `${plural(open.length, "extension", "extensions")} from the Chrome Web Store`,
+											installed > 0 &&
+												pressed === "mixed" &&
+												` · ${installed} already in Bark`,
+										],
+							),
+					),
+				Tick(h, pressed === "mixed"),
+			),
+		h.div
+			.class("arc-chips")
+			.attrs({ role: "group", "aria-label": "Extensions" })
+			.children(extensions.map((extension) => ExtensionChip(h, model, extension))),
+	)
 }
 
 const {
@@ -410,9 +419,9 @@ const Importing = (h: H, step: ArcImportStep, finished: number, total: number) =
 				})
 				.children(
 					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("arc-bar-fill").style({
-						transform: `translateX(${(Math.max(fraction, 0.04) - 1) * 100}%)`,
-					}),
+					webStyle(h.span.class("arc-bar-fill"), (paint) =>
+						paint.progress(Math.max(fraction, 0.04)),
+					).attr("data-fraction", String(Math.max(fraction, 0.04))),
 				),
 			h.p
 				.class("arc-step")

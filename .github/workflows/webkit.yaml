@@ -35,7 +35,7 @@ jobs:
                   swiftc native/webkit.swift native/main.swift -o "$RUNNER_TEMP/bark-webkit"
                   swiftc native/preview-cleanup.swift -o "$RUNNER_TEMP/preview-cleanup"
                   cargo test --locked --manifest-path native/security-key/Cargo.toml --target-dir dist/keys
-                  bun run build
+                  bun run build:electron
                   test -x dist/bark-security-key
                   lipo "dist/embedded-webkit.node" -verify_arch arm64 x86_64
                   bun scripts/webkit.ts --package

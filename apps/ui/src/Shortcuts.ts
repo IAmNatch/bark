@@ -5,6 +5,7 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`, as a panel like the
  * command palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
  */
+import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -15,7 +16,7 @@ import { SendShellCommand } from "./SendShellCommand.ts"
 import { SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { type ShortcutRow, type ShortcutSection, shortcutMatches } from "./shortcut-list.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -118,40 +119,39 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "shortcuts-layer")
 		const sections = shortcutMatches(model.query)
-		return h.div
-			.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div.class("palette-backdrop").on("pointerdown", ShortcutsMessage.PressedOutside()),
-				h.div
-					.class("palette", "shortcuts")
-					.attrs({ role: "dialog", "aria-label": "Keyboard Shortcuts" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						h.div.class("palette-field").children(
-							Icon(h, "search"),
-							h.input
-								.ref(QueryInput)
-								.attrs({
-									type: "text",
-									"aria-label": "Search shortcuts",
-									placeholder: "Search keyboard shortcuts…",
-									spellcheck: "false",
-									autocomplete: "off",
-								})
-								.value(model.query)
-								.on("input", ({ value }) => ShortcutsMessage.UpdatedQuery({ value })),
-							SheetClose(h, ShortcutsMessage.ClickedClose()),
-						),
-						sections.length === 0
-							? h.div
-									.class("archive-empty")
-									.children("No matching shortcuts. Try a different action name.")
-							: h.div
-									.class("palette-results", "shortcuts-results")
-									.children(sections.map((section) => Section(h, section, isMac(browser)))),
+		return webStyle(h.div.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving"), (paint) =>
+			paint.theme(shownTheme(browser).backdrop),
+		).children(
+			h.div.class("palette-backdrop").on("pointerdown", ShortcutsMessage.PressedOutside()),
+			h.div
+				.class("palette", "shortcuts")
+				.attrs({ role: "dialog", "aria-label": "Keyboard Shortcuts" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					h.div.class("palette-field").children(
+						Icon(h, "search"),
+						h.input
+							.ref(QueryInput)
+							.attrs({
+								type: "text",
+								"aria-label": "Search shortcuts",
+								placeholder: "Search keyboard shortcuts…",
+								spellcheck: "false",
+								autocomplete: "off",
+							})
+							.value(model.query)
+							.on("input", ({ value }) => ShortcutsMessage.UpdatedQuery({ value })),
+						SheetClose(h, ShortcutsMessage.ClickedClose()),
 					),
-			)
+					sections.length === 0
+						? h.div
+								.class("archive-empty")
+								.children("No matching shortcuts. Try a different action name.")
+						: h.div
+								.class("palette-results", "shortcuts-results")
+								.children(sections.map((section) => Section(h, section, isMac(browser)))),
+				),
+		)
 	},
 })
 

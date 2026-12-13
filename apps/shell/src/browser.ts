@@ -1612,7 +1612,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
 				sidePanel: sidePanels.get(profile)?.view,
 				peek: peek?.view,
-				overlayShown: overlay !== null || overlayExiting || overlayFits === "Toast",
+				overlayShown:
+					overlay !== null || overlayExiting || (overlayFits === "Toast" && !desktop.nativeToasts),
 				overlayFits,
 				splitDrop: Overlay.guards.SplitDrop(overlay),
 				findTab: finding?.tab ?? null,
@@ -5806,7 +5807,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* ui.ready
 		yield* overlayView.ready
 		uiHost.loadUi(ui)
-		uiHost.loadUi(overlayView, OVERLAY_QUERY)
+		uiHost.loadUi(
+			overlayView,
+			desktop.nativeToasts ? { ...OVERLAY_QUERY, nativeToasts: "1" } : OVERLAY_QUERY,
+		)
 
 		const incomplete = new Set<ProfileId>()
 		for (const each of profiles) {

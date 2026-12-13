@@ -11,7 +11,7 @@
  * on, so opening only turns on `open` and the compositor animates layers that are already rasterized.
  * Inserted on open instead, its first frame had to lay out and paint the whole panel, and missed.
  */
-import { styled } from "@bark/mod-ui/html-style"
+import { webStyle, styled } from "./presentation.ts"
 import {
 	type ActionId,
 	BrowserState,
@@ -40,7 +40,7 @@ import {
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab, displayAddress, titleOf } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -447,7 +447,7 @@ const NewTabViews = (h: H, browser: BrowserState) => {
 				.key(mod.manifest.id)
 				.children(
 					h.h2.class("palette-heading").children(mod.manifest.name),
-					ModFrame(h, browser.activeProfileId, mod, "newTab", { height: view.height + "px" }),
+					ModFrame(h, browser.activeProfileId, mod, "newTab", { height: view.height }),
 				),
 		]
 	})
@@ -497,7 +497,7 @@ const CommandView = (h: H, browser: BrowserState, route: { id: string; command: 
 		open &&
 			mod &&
 			entry &&
-			ModFrame(h, browser.activeProfileId, mod, "command", { height: entry.height + "px" }, entry.id),
+			ModFrame(h, browser.activeProfileId, mod, "command", { height: entry.height }, entry.id),
 	]
 }
 
@@ -573,98 +573,90 @@ export const PaletteNoDeps = PaletteDef.make({
 		const open = isOpen(model)
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
-		return h.div
-			.class("palette-layer", open ? "open" : model.leaving !== null && "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				browser !== null && [
-					h.div.class("palette-backdrop").on("pointerdown", PaletteMessage.PressedOutside()),
-					h.div
-						.class("palette")
-						.attrs({ role: "dialog", "aria-label": "Command Bar" })
-						.attr("inert", open ? undefined : "")
-						.children(
-							route
-								? CommandView(h, browser, route, open)
-								: [
-										h.label.class("palette-field").children(
-											Icon(h, "search"),
-											h.span.class("palette-input").children(
-												completion !== null &&
-													h.span
-														.class("palette-completion")
-														.attr("aria-hidden", "true")
-														.children(
-															h.span
-																.class("palette-typed")
-																.children(model.query),
-															h.span
-																.class("palette-rest")
-																.children(
-																	completion.text.slice(model.query.length),
-																),
-														),
-												// Keyed: unkeyed siblings are matched by position, so the completion
-												// appearing before it would take its place and a new, unfocused input
-												// would be made mid-typing.
-												h.input
-													.key("query")
-													.ref(QueryInput)
-													.attrs({
-														type: "text",
-														role: "combobox",
-														"aria-label": "Search or enter URL",
-														"aria-autocomplete": "list",
-														"aria-expanded": "true",
-														"aria-controls": "palette-results",
-														"aria-activedescendant": `palette-result-${model.highlighted}`,
-														// The Private profile says so where its pages are opened.
-														placeholder: privateOnScreen(browser)
-															? "Search Privately or Enter URL…"
-															: "Search or Enter URL…",
-														spellcheck: "false",
-														autocomplete: "off",
-													})
-													.value(model.query)
-													.on("input", ({ value, inputType }) =>
-														PaletteMessage.UpdatedQuery({ value, inputType }),
-													)
-													.on(
-														"keydown",
-														({
-															key,
-															composing,
-															selectionStart,
-															selectionEnd,
-														}) => {
-															if (composing) return undefined
-															const atEnd =
-																selectionStart === model.query.length &&
-																selectionEnd === model.query.length
-															if (
-																completion !== null &&
-																(key === "Tab" ||
-																	(key === "ArrowRight" && atEnd))
-															) {
-																return PaletteMessage.AcceptedCompletion()
-															}
-															return HANDLED_KEYS.has(key)
-																? PaletteMessage.PressedKey({ key })
-																: undefined
-														},
-														{ preventDefault: true },
+		return webStyle(
+			h.div.class("palette-layer", open ? "open" : model.leaving !== null && "leaving"),
+			(paint) => paint.theme(shownTheme(browser).backdrop),
+		).children(
+			browser !== null && [
+				h.div.class("palette-backdrop").on("pointerdown", PaletteMessage.PressedOutside()),
+				h.div
+					.class("palette")
+					.attrs({ role: "dialog", "aria-label": "Command Bar" })
+					.attr("inert", open ? undefined : "")
+					.children(
+						route
+							? CommandView(h, browser, route, open)
+							: [
+									h.label.class("palette-field").children(
+										Icon(h, "search"),
+										h.span.class("palette-input").children(
+											completion !== null &&
+												h.span
+													.class("palette-completion")
+													.attr("aria-hidden", "true")
+													.children(
+														h.span.class("palette-typed").children(model.query),
+														h.span
+															.class("palette-rest")
+															.children(
+																completion.text.slice(model.query.length),
+															),
 													),
-											),
+											// Keyed: unkeyed siblings are matched by position, so the completion
+											// appearing before it would take its place and a new, unfocused input
+											// would be made mid-typing.
+											h.input
+												.key("query")
+												.ref(QueryInput)
+												.attrs({
+													type: "text",
+													role: "combobox",
+													"aria-label": "Search or enter URL",
+													"aria-autocomplete": "list",
+													"aria-expanded": "true",
+													"aria-controls": "palette-results",
+													"aria-activedescendant": `palette-result-${model.highlighted}`,
+													// The Private profile says so where its pages are opened.
+													placeholder: privateOnScreen(browser)
+														? "Search Privately or Enter URL…"
+														: "Search or Enter URL…",
+													spellcheck: "false",
+													autocomplete: "off",
+												})
+												.value(model.query)
+												.on("input", ({ value, inputType }) =>
+													PaletteMessage.UpdatedQuery({ value, inputType }),
+												)
+												.on(
+													"keydown",
+													({ key, composing, selectionStart, selectionEnd }) => {
+														if (composing) return undefined
+														const atEnd =
+															selectionStart === model.query.length &&
+															selectionEnd === model.query.length
+														if (
+															completion !== null &&
+															(key === "Tab" || (key === "ArrowRight" && atEnd))
+														) {
+															return PaletteMessage.AcceptedCompletion()
+														}
+														return HANDLED_KEYS.has(key)
+															? PaletteMessage.PressedKey({ key })
+															: undefined
+													},
+													{ preventDefault: true },
+												),
 										),
-										open &&
-											!model.query &&
-											paletteModeOf(browser) === "NewTab" &&
-											NewTabViews(h, browser),
-										Results(h, model, browser),
-									],
-						),
-				],
-			)
+									),
+									open &&
+										!model.query &&
+										paletteModeOf(browser) === "NewTab" &&
+										NewTabViews(h, browser),
+									Results(h, model, browser),
+								],
+					),
+			],
+		)
 	},
 })
 

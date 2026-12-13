@@ -290,6 +290,7 @@ export const makeView = (
 			Key: () => {},
 			Size: () => {},
 			FullScreen: () => {},
+			Maximized: () => {},
 			Resource: () => {},
 			Result: () => {},
 			Shortcut: () => {},
@@ -299,5 +300,9 @@ export const makeView = (
 			},
 		})
 	}
-	return { view, receive, loadUi: (url: string) => send({ op: "ui", id, url }) }
+	return {
+		view,
+		receive,
+		loadUi: (query: Readonly<Record<string, string>> = {}) => send({ op: "ui", id, query }),
+	}
 }

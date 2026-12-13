@@ -11,6 +11,7 @@
  * dropping down rather than rising. Zoomed again while it shows, it keeps its id and only its number changes:
  * its digits turn like an odometer's wheels.
  */
+import { webStyle } from "./presentation.ts"
 import { BrowserState, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -18,7 +19,7 @@ import { Match, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -83,10 +84,9 @@ const ZoomDigits = (h: H, zoom: number) => {
 					.key(`place-${digits.length - index}`)
 					.class("toast-wheel")
 					.children(
-						h.span
-							.class("toast-wheel-digits")
-							.style({ transform: `translateY(-${Number(digit) * 10}%)` })
-							.children(...DIGITS.map((each) => h.span.children(each))),
+						webStyle(h.span.class("toast-wheel-digits"), (paint) => paint.digit(digit)).children(
+							...DIGITS.map((each) => h.span.children(each)),
+						),
 					),
 			),
 			h.span.key("percent").children("%"),
@@ -114,37 +114,36 @@ const ToastNoDeps = ToastDef.make({
 		if (browser === null || toast === null) return h.div.class("toast-layer")
 		const { glyph, text } = wordsOf(toast)
 		const zoom = toast.kind === "Zoomed"
-		return h.div
-			.class("toast-layer", !open && "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div
-					.class("toast", zoom && "zoom")
-					.attrs({
-						role: "status",
-						"aria-live": "polite",
-						"aria-label": zoom ? `Zoom ${text}` : undefined,
-					})
-					.children(
-						// Keyed by the toast, so the same words again rise again.
-						h.div
-							.key(String(toast.id))
-							.class("toast-pill")
-							.children(
-								// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
-								// readout says a state rather than a deed, so it has none.
-								h.span
-									.class("toast-glyph")
-									.children(
-										Icon(h, glyph),
-										!zoom && h.span.class("toast-check").children(Icon(h, "check")),
-									),
-								zoom
-									? ZoomDigits(h, toast.zoom ?? 100)
-									: h.span.class("toast-text").children(text),
-							),
-					),
-			)
+		return webStyle(h.div.class("toast-layer", !open && "leaving"), (paint) =>
+			paint.theme(shownTheme(browser).backdrop),
+		).children(
+			h.div
+				.class("toast", zoom && "zoom")
+				.attrs({
+					role: "status",
+					"aria-live": "polite",
+					"aria-label": zoom ? `Zoom ${text}` : undefined,
+				})
+				.children(
+					// Keyed by the toast, so the same words again rise again.
+					h.div
+						.key(String(toast.id))
+						.class("toast-pill")
+						.children(
+							// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
+							// readout says a state rather than a deed, so it has none.
+							h.span
+								.class("toast-glyph")
+								.children(
+									Icon(h, glyph),
+									!zoom && h.span.class("toast-check").children(Icon(h, "check")),
+								),
+							zoom
+								? ZoomDigits(h, toast.zoom ?? 100)
+								: h.span.class("toast-text").children(text),
+						),
+				),
+		)
 	},
 })
 

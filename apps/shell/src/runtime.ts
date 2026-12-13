@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Arc } from "./arc-import.ts"
 import { Chromium } from "./chromium-import.ts"
 import { ArchiveStore } from "./archive.ts"
-import { IncomingLinks } from "./links.ts"
+import { IncomingLinks, type LinkInbox } from "./links.ts"
 import { Updater } from "./updater.ts"
 import { Browser, StartUrl } from "./browser.ts"
 import { CommandLineTool } from "./cli-install.ts"
@@ -43,13 +43,13 @@ const browserRuntime = ({
 export const BrowserRuntime = browserRuntime()
 
 /** A host under test supplies only Engine, WindowHost, UiHost and Desktop. */
-export const developmentBrowser = (url = "about:blank", services?: Parameters<typeof browserRuntime>[0]) =>
+export const developmentBrowser = (
+	url = "about:blank",
+	services?: Parameters<typeof browserRuntime>[0],
+	links: LinkInbox = { take: () => {} },
+) =>
 	browserRuntime(services).pipe(
 		Layer.provide(
-			Layer.mergeAll(
-				Layer.succeed(StartUrl, url),
-				Updater.development,
-				IncomingLinks.layer({ take: () => {} }),
-			),
+			Layer.mergeAll(Layer.succeed(StartUrl, url), Updater.development, IncomingLinks.layer(links)),
 		),
 	)

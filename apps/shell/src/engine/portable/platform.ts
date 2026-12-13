@@ -2,7 +2,7 @@ import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
-import { Desktop, DesktopFailed } from "@bark/engine/desktop"
+import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/desktop"
 import {
 	Engine,
 	ExtensionInstallFailed,
@@ -61,6 +61,17 @@ export const portablePlatform = (
 	root: string,
 	idStep: 1 | -1 = 1,
 	persistent = false,
+	appearance?: Partial<
+		Pick<
+			DesktopDefinition,
+			| "appearance"
+			| "appearanceChanges"
+			| "nativeToasts"
+			| "prefersReducedMotion"
+			| "makeDefaultBrowser"
+			| "defaultBrowserRoute"
+		>
+	>,
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
@@ -201,13 +212,7 @@ export const portablePlatform = (
 			})
 			const ui = UiHost.of({
 				createUiView: () => create(null),
-				loadUi: (view, query) =>
-					pages
-						.get(view.page.id)
-						?.loadUi(
-							"bark-ui://app/index.html" +
-								(query ? "?" + new URLSearchParams(query).toString() : ""),
-						),
+				loadUi: (view, query) => pages.get(view.page.id)?.loadUi(query),
 				serveUi: (scheme, handler) => resources.set(scheme, handler),
 				messages: (channel) =>
 					messages.stream.pipe(
@@ -294,14 +299,17 @@ export const portablePlatform = (
 								else if (focused === host) focused = undefined
 								bus.emit(active ? WindowEvent.Focused() : WindowEvent.Blurred())
 							},
+							Maximized: () => bus.emit(WindowEvent.Maximized()),
 							FullScreen: ({ value }) => {
 								full = value
 								bus.emit(
 									full ? WindowEvent.EnteredFullScreen() : WindowEvent.LeftFullScreen(),
 								)
 							},
-							Size: ({ width, height }) => {
-								bounds = { ...bounds, width, height }
+							Size: ({ width, height, x, y }) => {
+								const changed = width !== bounds.width || height !== bounds.height
+								bounds = { x: x ?? bounds.x, y: y ?? bounds.y, width, height }
+								if (!changed) return
 								resizing.forEach((listener) => listener())
 							},
 							Shortcut: ({ key }) => {
@@ -327,6 +335,7 @@ export const portablePlatform = (
 						...options.size,
 						minWidth: options.minimumSize.width,
 						minHeight: options.minimumSize.height,
+						fullScreenable: options.fullScreenable ?? true,
 					})
 					return host
 				},
@@ -338,9 +347,10 @@ export const portablePlatform = (
 				resourcesPath: root,
 				isPackaged: false,
 				version: "dev",
-				appearance: () => "Light",
-				prefersReducedMotion: () => false,
-				appearanceChanges: Stream.empty,
+				appearance: appearance?.appearance ?? (() => "Light"),
+				nativeToasts: appearance?.nativeToasts ?? false,
+				prefersReducedMotion: appearance?.prefersReducedMotion ?? (() => false),
+				appearanceChanges: appearance?.appearanceChanges ?? Stream.empty,
 				resigned: Stream.empty,
 				popup: () => {},
 				popupAppMenu: () => {},
@@ -369,8 +379,8 @@ export const portablePlatform = (
 					transport.quit()
 				},
 				isDefaultBrowser: Effect.succeed(false),
-				makeDefaultBrowser: Effect.succeed(false),
-				defaultBrowserRoute: "Direct",
+				makeDefaultBrowser: appearance?.makeDefaultBrowser ?? Effect.succeed(false),
+				defaultBrowserRoute: appearance?.defaultBrowserRoute ?? "Direct",
 			})
 			return Context.make(Engine, engine).pipe(
 				Context.add(WindowHost, windowHost),
