@@ -50,7 +50,13 @@ export const SavedRun = Schema.Struct({
 					}),
 					latencies: Schema.Record(Schema.String, Latency),
 					// Optional: runs saved before these were measured still compare.
-					states: Schema.optionalKey(Schema.Struct({ sent: Schema.Finite, kb: Schema.Finite })),
+					states: Schema.optionalKey(
+						Schema.Struct({
+							sent: Schema.Finite,
+							bytes: Schema.optionalKey(Schema.Finite),
+							kb: Schema.Finite,
+						}),
+					),
 				}),
 			),
 		}),
@@ -95,8 +101,8 @@ export const formatScenario = (result: ScenarioResult, baseline?: SavedRun["resu
 		"main p99",
 		"stalls",
 		"stall max",
-		"states",
-		"state KB",
+		"updates",
+		"last bytes",
 		"latency p50 / p95 / max",
 	]
 	const rows = result.phases.map((phase) => {
@@ -117,7 +123,7 @@ export const formatScenario = (result: ScenarioResult, baseline?: SavedRun["resu
 			versus(phase.stalls.overBudget, old?.stalls.overBudget, count),
 			versus(phase.stalls.max, old?.stalls.max),
 			versus(phase.states.sent, old?.states?.sent, count),
-			versus(phase.states.kb, old?.states?.kb, count),
+			versus(phase.states.bytes, old?.states && (old.states.bytes ?? old.states.kb * 1024), count),
 			latencies,
 		]
 	})
@@ -127,7 +133,7 @@ export const formatScenario = (result: ScenarioResult, baseline?: SavedRun["resu
 		`${result.name}: ${result.description}`,
 		"  dropped: frames Chromium dropped; late: drawn without the UI's change, which shows a frame later;",
 		"  main missed / p99: frames the UI's main thread missed, and its frame time; stalls: main process busy > 8.3 ms;",
-		"  states: states the shell sent the UI; state KB: the last one's size as JSON",
+		"  updates counts UI messages and last bytes measures the final update as JSON",
 		`  ${result.processes.renderers} renderers, ${result.processes.memoryMb} MB; the UI drew a frame every ${ms(result.refreshMs)} ms at rest${refresh}`,
 		...Object.entries(result.notes).map(
 			([key, value]) => `  ${key}: ${versus(value, baseline?.notes?.[key], (v) => v.toFixed(0))} ms`,

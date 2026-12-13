@@ -32,7 +32,7 @@ export interface PhaseResult {
 	/** How long each kind of step took to show, in ms. */
 	readonly latencies: Readonly<Record<string, LatencyStats>>
 	/** How many states the shell sent the UI, and the size of the last one as JSON, in KB. */
-	readonly states: { readonly sent: number; readonly kb: number }
+	readonly states: { readonly sent: number; readonly bytes: number; readonly kb: number }
 }
 
 export interface ScenarioResult {
@@ -420,7 +420,11 @@ export const runScenario = (scenario: Scenario, profiles?: string, traces?: stri
 					phases.push({
 						name,
 						compositor,
-						states: { sent: states.sent, kb: Math.round(states.bytes / 1024) },
+						states: {
+							sent: states.sent,
+							bytes: states.bytes,
+							kb: Math.round(states.bytes / 1024),
+						},
 						frames: frameStats(frames, refreshMs),
 						stalls: stallStats(stalls),
 						latencies: Object.fromEntries(

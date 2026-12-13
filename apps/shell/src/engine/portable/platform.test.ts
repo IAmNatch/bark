@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { Context, Effect, Fiber, Layer, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
 import { type CookieDetails, Engine, PageEvent, SessionFailed } from "@bark/engine"
-import { ShellCommand } from "@bark/protocol"
+import { savedHistory, savedTabs } from "../../saved.ts"
+import { applyBrowserUpdate, BrowserUpdate, type BrowserSnapshot, TabId, ShellCommand } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs"
 import { Browser } from "../../browser.ts"
+import { makeUiUpdates } from "../../ui-updates.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { EngineTrial, trialUrl } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
@@ -25,22 +27,38 @@ const jarOf = (engine: ReturnType<typeof memoryEngine>, profile: string) => ({
 		),
 })
 
+const decode = Schema.decodeUnknownSync(BrowserUpdate)
+
 const withBrowser = async (
 	check: (
 		browser: Browser["Service"],
 		memory: ReturnType<typeof memoryEngine>,
 		engine: Engine["Service"],
 		webKit: ReturnType<typeof memoryEngine>,
+		root: string,
 	) => Effect.Effect<void>,
 	options: {
+		pins?: number
 		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
 	} = {},
 ) => {
-	const { trial, runtime = developmentBrowser() } = options
+	const { pins, trial, runtime = developmentBrowser() } = options
 	const memory = memoryEngine()
 	const root = mkdtempSync(join(tmpdir(), "bark-contract-"))
 	writeFileSync(join(root, "intro.json"), JSON.stringify({ played: true }))
+	if (pins)
+		writeFileSync(
+			join(root, savedTabs.name),
+			savedTabs.write(
+				Array.from({ length: pins }, (_, i) => ({
+					zone: "Pinned",
+					url: "https://example.org/" + i,
+					title: "Example " + i,
+					favicon: null,
+				})),
+			),
+		)
 	const webKit = memoryEngine()
 	const switching =
 		trial === "Hybrid"
@@ -73,7 +91,7 @@ const withBrowser = async (
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const browser = yield* Browser
-				yield* check(browser, memory, yield* Engine, webKit)
+				yield* check(browser, memory, yield* Engine, webKit, root)
 			}).pipe(Effect.provide(browserLayer), Effect.timeout("4 seconds")),
 		)
 		expect(memory.live.size).toBe(0)
@@ -389,6 +407,202 @@ describe("Browser with no Electron runtime", () => {
 			{ runtime },
 		)
 	})
+	it("keeps all pins before a batch of removals, without Today or navigation history", () =>
+		withBrowser(
+			(browser, _memory, _engine, _webKit, root) =>
+				Effect.gen(function* () {
+					const [first, second] = browser.state().tabs
+					const page = browser.contentsOf(first!.id)!
+					while (page.isLoading()) yield* Effect.sleep(1)
+					yield* page.loadAndWait("https://changed.example/")
+					// The transport has finished. Let the browser consume its navigation events before closing.
+					yield* Effect.yieldNow
+					expect(page.history().entries).toHaveLength(2)
+					browser.openTab("https://unrelated.example/", true, "Today")
+					browser.close(first!.id)
+					browser.close(second!.id)
+					browser.window.close()
+					const visits = savedHistory.read(readFileSync(join(root, savedHistory.name), "utf8"))
+					expect(visits.some((visit) => visit.url === "https://changed.example/")).toBe(true)
+					const previous = savedTabs.read(readFileSync(join(root, "pinned-recovery.json"), "utf8"))
+					expect(previous).toMatchObject([
+						{ zone: "Pinned", url: "https://changed.example/" },
+						{ zone: "Pinned", url: "https://example.org/1" },
+					])
+					expect(previous.some((entry) => "history" in entry)).toBe(false)
+					expect(savedTabs.read(readFileSync(join(root, savedTabs.name), "utf8"))).toMatchObject([
+						{ zone: "Today" },
+					])
+				}),
+			{ pins: 2 },
+		))
+	it("sends a bounded settings change with 1,000 pinned tabs and resyncs only the requesting view", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const messages = () =>
+						memory.commands.flatMap((cmd) =>
+							cmd.op === "message" && cmd.channel === Channel.state
+								? [{ id: cmd.id, update: decode(cmd.payload) }]
+								: [],
+						)
+					const view = memory.commands.find((cmd) => cmd.op === "ui")!
+					// Wait for the restored document's title and loading status to reach both views.
+					const settled = () => {
+						const latest = new Map<number, BrowserSnapshot | undefined>()
+						for (const { id, update } of messages())
+							latest.set(id, applyBrowserUpdate(latest.get(id), update))
+						return (
+							latest.size === 2 &&
+							[...latest.values()].every((item) => {
+								const first = item?.state.tabs[0]
+								return (
+									item?.state.tabs.length === 1000 &&
+									first?.title === "example.org" &&
+									!first.loading &&
+									!first.waking
+								)
+							})
+						)
+					}
+					while (!settled()) yield* Effect.sleep(10)
+					memory.commands.length = 0
+					browser.runUserAction("ToggleSidebar", "Ui")
+					while (messages().length < 2) yield* Effect.sleep(10)
+					const sent = messages()
+					expect(sent).toHaveLength(2)
+					for (const { update } of sent) {
+						expect(update).toMatchObject({
+							_tag: "Changes",
+							fields: { sidebarVisible: false },
+							tabs: [],
+						})
+						expect(JSON.stringify(update).length).toBeLessThan(150)
+					}
+					memory.commands.length = 0
+					memory.emit({ _tag: "Message", id: view.id, channel: Channel.ready, payload: null })
+					while (!messages().length) yield* Effect.sleep(10)
+					expect(messages().map((message) => message.id)).toEqual([view.id])
+					const refreshed = messages()[0]!.update
+					expect(refreshed._tag).toBe("Snapshot")
+					expect(applyBrowserUpdate(undefined, refreshed)?.state).toEqual(browser.state())
+				}),
+			{ pins: 1000 },
+		))
+	it("clears the previous profile's sync status over a JSON transport", () =>
+		withBrowser((browser, memory) =>
+			Effect.sync(() => {
+				const target = memory.commands.find((cmd) => cmd.op === "ui")!
+				const page = browser.window.views().find((view) => view.page.id === target.id)!.page
+				const publisher = makeUiUpdates()
+				const state = browser.state()
+				const sync = { connected: true, busy: false, lastSync: 123, problem: null }
+				memory.commands.length = 0
+				publisher.send([page], { ...state, sync })
+				publisher.send([page], { ...state, sync: undefined })
+				const sent = memory.commands.flatMap((cmd) =>
+					cmd.op === "message" && cmd.channel === Channel.state
+						? [decode(JSON.parse(JSON.stringify(cmd.payload)))]
+						: [],
+				)
+				expect(sent).toHaveLength(2)
+				const initial = applyBrowserUpdate(undefined, sent[0]!)
+				expect(initial?.state.sync).toEqual(sync)
+				const updated = applyBrowserUpdate(initial, sent[1]!)
+				expect(updated?.revision).toBe(2)
+				expect(updated?.state.sync).toBeUndefined()
+			}),
+		))
+	it("replays batches of tab edits and rejects gaps or unknown ordered ids", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const ui = memory.commands.find((cmd) => cmd.op === "ui")!
+
+				const updates = () =>
+					memory.commands.flatMap((cmd) =>
+						cmd.op === "message" && cmd.id === ui.id && cmd.channel === Channel.state
+							? [decode(cmd.payload)]
+							: [],
+					)
+				while (!updates().length) yield* Effect.sleep(5)
+				let current = updates().reduce<BrowserSnapshot | undefined>(applyBrowserUpdate, undefined)
+				memory.commands.length = 0
+				const added = browser.openTab("https://new.example/", true, "Today")
+				const ready = () => {
+					const row = updates()
+						.reduce(applyBrowserUpdate, current)
+						?.state.tabs.find((tab) => tab.id === added)
+					return row?.title === "new.example" && !row.loading && !row.waking
+				}
+				while (!ready()) yield* Effect.sleep(5)
+				const batch = updates()
+				expect(batch.length).toBeGreaterThan(0)
+				expect(applyBrowserUpdate(undefined, batch[0]!)).toBeUndefined()
+				current = batch.reduce(applyBrowserUpdate, current)
+				expect(current?.state).toEqual(browser.state())
+				const before = current!
+				memory.commands.length = 0
+				const page = browser.contentsOf(added)!
+				memory.emit({ _tag: "Title", id: page.id, title: "updated" })
+				while (!updates().length) yield* Effect.sleep(5)
+				const edit = updates()[0]!
+				expect(edit).toMatchObject({ _tag: "Changes", tabs: [{ id: added, title: "updated" }] })
+				expect(applyBrowserUpdate(before, { ...edit, revision: before.revision + 2 })).toBeUndefined()
+				current = updates().reduce(applyBrowserUpdate, current)
+				expect(current?.state).toEqual(browser.state())
+				expect(
+					applyBrowserUpdate(current, {
+						_tag: "Changes",
+						revision: current!.revision + 1,
+						fields: {},
+						tabs: [],
+						order: [TabId.make("missing")],
+					}),
+				).toBeUndefined()
+				memory.commands.length = 0
+				browser.close(added)
+				while (!updates().length) yield* Effect.sleep(5)
+				expect(updates().reduce(applyBrowserUpdate, current)?.state).toEqual(browser.state())
+			}),
+		))
+	it("keeps driven pages behind split panes and ignores late snapshot completion after reselection", () =>
+		withBrowser((browser) =>
+			Effect.gen(function* () {
+				const a = browser.openTab("https://a.example/", true, "Today")
+				const b = browser.openTab("https://b.example/", false, "Today")
+				const c = browser.openTab("https://c.example/", false, "Today")
+				const ids = [a, b, c].map((id) => browser.contentsOf(id)!.id)
+				const visible = () =>
+					browser.window
+						.views()
+						.map((view) => view.page.id)
+						.filter((id) => ids.includes(id))
+				browser.setAgent({ clients: 1, driving: [c] })
+				browser.run(ShellCommand.cases.SplitWithTab.make({ id: b, side: "Right" }))
+				yield* Effect.sleep(20)
+				expect(visible()).toEqual([ids[2], ids[0], ids[1]])
+				browser.select(c)
+				browser.select(a)
+				browser.setAgent({ clients: 0, driving: [] })
+				yield* Effect.sleep(20)
+				expect(visible()).toEqual([ids[0], ids[1]])
+				browser.close(a)
+				expect(browser.activeTabId()).toBe(b)
+				expect(visible()).toEqual([ids[1]])
+			}),
+		))
+	it("keeps the rest of a group visible when its first tab closes", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const first = browser.openTab("https://a.example/", true, "Today")
+				const second = browser.openTab("https://b.example/", false, "Today")
+				const id = browser.createGroup("Reading", "Blue", [first, second])
+				browser.close(first)
+				expect(browser.state().groups).toMatchObject([{ id, tabs: [second] }])
+				browser.close(second)
+				expect(browser.state().groups).toEqual([])
+			}),
+		))
 	it("keeps failed extension installs with the initiating profile", () =>
 		withBrowser((browser) =>
 			Effect.gen(function* () {

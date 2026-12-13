@@ -4,13 +4,14 @@
  * open, the overlay's view over both: the command palette, the site controls, or only around the find bar.
  * Each profile has a persistent session of its own, where its tabs live and Chrome extensions and the
  * Chrome Web Store are installed, and its own tabs, which stay open while another profile is on screen.
- * The UI's two views get the whole `BrowserState`, at most once a frame, and send back `ShellCommand`s.
+ * The UI's two views get versioned changes to `BrowserState`, at most once a frame, and send back `ShellCommand`s.
  *
  * A tab has a page (a view of the engine's, `@bark/engine`) only once it is needed, as in Arc: the saved Favorites and Pinned
  * tabs come back asleep, as their URL, title and icon, and each wakes when it is first selected. A tab
  * can go back to sleep as memory gets tight, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
+import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
 import {
 	engineOf,
@@ -93,19 +94,14 @@ import {
 	type HistoryEntry,
 	mergeHistory,
 	recordVisit,
-	evenSizes,
 	MAX_SPLIT_TABS,
-	normalSizes,
-	type Split,
 	SplitId,
 	type SplitSide,
-	withoutPane,
 	ShellCommand,
 	type Tab,
 	TabId,
 	TabZone,
 	type AddressBarPlace,
-	BrowserState as BrowserStateSchema,
 	CONTENT_INSET,
 	clearedToday,
 	clampSidebarWidth,
@@ -186,7 +182,7 @@ import { installWarnings } from "./extension-manifest.ts"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
 import { Feedback } from "./feedback.ts"
-import { changedLayout, keptSearchEngine, type LayoutPrefs } from "./layout-prefs.ts"
+import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
 import {
@@ -208,20 +204,7 @@ import {
 	SNAPSHOT_SCHEME,
 	snapshotName,
 } from "./snapshots.ts"
-import {
-	type Bounds,
-	findBounds,
-	littleArcGrowth,
-	littleArcPageBounds,
-	peekBounds,
-	sidebarEasing,
-	sidePanelBounds,
-	splitBounds,
-	tabBounds,
-	toastBounds,
-	zoomToastBounds,
-	windowButtonsOf,
-} from "./layout.ts"
+import { littleArcGrowth, littleArcPageBounds, peekBounds, sidebarEasing, windowButtonsOf } from "./layout.ts"
 import { makeBoostPages } from "./boost-pages.ts"
 import { makeLiveFolderSync } from "./live-folder-sync.ts"
 import { markdownLink } from "./markdown.ts"
@@ -277,11 +260,10 @@ import {
 	type PinnedTree,
 	placeInPath,
 	removeNode,
-	settle,
 	tabNode,
 	tabsOf as pinnedTabsOf,
-} from "./pinned.ts"
-import { gatherTabs, moveTab, moveTabs, type Placed, placeInZone, withClosed, withoutTab } from "./tabs.ts"
+} from "@bark/browser-state/pinned"
+import { type Placed, placeInZone } from "@bark/browser-state/tabs"
 import {
 	activeTheme,
 	addThemes,
@@ -294,6 +276,8 @@ import {
 	setActiveThemeMode,
 } from "./themes.ts"
 import { type LifecycleTab, planTabLifecycle } from "./tab-lifecycle.ts"
+import { makeViewReconciler } from "./view-reconciler.ts"
+import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
 import { Updater } from "./updater.ts"
@@ -413,7 +397,6 @@ const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
 
 const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) => id !== "")
 
-const encodeState = Schema.encodeSync(BrowserStateSchema)
 const encodeHistory = Schema.encodeSync(HistorySchema)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
@@ -449,8 +432,6 @@ const PUBLISH_INTERVAL_MS = 16
 const CARRY_COOKIES_TIMEOUT = "2 seconds"
 /** How often to resample memory and reconsider background pages. */
 const LIFECYCLE_CHECK_MS = 60 * 1000
-/** The browsing history is written this long after it last changed. */
-const HISTORY_SAVE_DELAY_MS = 2000
 
 /** The longest name a profile can have: past it the bottom bar's tooltips and menus get unwieldy. */
 const PROFILE_NAME_MAX = 40
@@ -572,7 +553,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * transparent view of their own, loaded once and laid over everything only while one is open.
 		 *
 		 * It never leaves the window: closed, it waits at the bottom of the window's views, under the UI's,
-		 * and is raised when one opens (`stackOverlay`). A view taken off the window is hidden, and
+		 * and is raised when one opens (by the view reconciler). A view taken off the window is hidden, and
 		 * Chromium drops its surface and tiles; laying it back over the page rebuilt them while the
 		 * palette's entrance missed its first frames. Kept, it is still drawn when it is raised.
 		 */
@@ -752,8 +733,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let peek: PeekPage | null = null
 		/** The side panel each profile has open: the profile on screen's docks beside its tabs. */
 		const sidePanels = new Map<Profile, OpenSidePanel>()
-		/** The card of the side panel on screen as last laid out, so a layout that leaves it publishes nothing. */
-		let sidePanelFrame = ""
 		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
 		let menu: OpenMenu | null = null
 		let menuRuns: ReadonlyMap<number, () => void> = new Map()
@@ -1078,7 +1057,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				url: contents.url(),
 				title: contents.title(),
 				loading: contents.isLoading(),
-				frame: peekBounds(tabsPlace(width, height)).card,
+				frame: peekBounds(views.geometry(width, height).page).card,
 			}
 		}
 
@@ -1091,7 +1070,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				extension: panel.extension,
 				name: panel.name,
 				icon: panel.icon,
-				frame: sidePanelPlace(width, height).card,
+				frame: views.geometry(width, height).panel.card,
 			}
 		}
 
@@ -1138,7 +1117,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const tabPersistence = yield* makeTabPersistence({
 			profiles,
 			tabs,
-			write,
 			tearingDown,
 			groupOf: (tab) => groupOf(tab),
 			groups: () => groups,
@@ -1146,10 +1124,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				groups = next
 			},
 			addTab: (owner, zone, page, index) => addTab(owner, zone, page, index),
-			settlePinned: (owner) => settlePinned(owner),
 			snapshots,
 		})
-		const { save } = tabPersistence
 
 		/** The Private profile is never in `profiles.json`; while it is on screen, the one before it is active. */
 		const saveProfiles = () =>
@@ -1196,11 +1172,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The history the palette's view has, by identity: each change makes a new one. */
 		let sentHistory: ReadonlyArray<HistoryEntry> | null = null
 
+		const updates = makeUiUpdates()
 		const sendState = () => {
 			if (tearingDown()) return
 			publishedAt = performance.now()
 			const snapshot = state()
-			const encoded = encodeState(snapshot)
 			// The icons that state shows are kept; past the limits, the others may go (`favicons.ts`).
 			icons.settle()
 
@@ -1210,32 +1186,37 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
 			}
-			for (const { page } of [ui, overlayView]) page.send(Channel.state, encoded)
-			// Auxiliary windows stay with their original profile when the main window switches.
-			const forOwner = (owner: Profile) =>
-				owner === profile
-					? encoded
-					: encodeState({
-							...snapshot,
-							activeProfileId: owner.id,
-							themeId: owner.themeId,
-							extensionInstall: owner.extensionInstall,
-							mods: withProviderState(
-								owner.mods.views(),
-								owner.session.extensions,
-								owner.extensionInstall,
-							),
-						})
-			for (const { toolbar, owner } of littleArcs.values())
-				toolbar.page.send(Channel.state, forOwner(owner))
+			const recipients = new Map<Profile, Page[]>([[profile, [ui.page, overlayView.page]]])
+			const add = (owner: Profile, page: Page) => {
+				const pages = recipients.get(owner)
+				if (pages) pages.push(page)
+				else recipients.set(owner, [page])
+			}
+			for (const { toolbar, owner } of littleArcs.values()) add(owner, toolbar.page)
 			for (const [page, panel] of modWindows) {
 				if (!modCommand(panel.owner.mods.find(panel.id), panel.command)) {
 					if (!panel.window.isDestroyed()) panel.window.close()
-				} else if (!page.isDestroyed()) page.send(Channel.state, forOwner(panel.owner))
+				} else if (!page.isDestroyed()) add(panel.owner, page)
 			}
+			// Auxiliary windows stay with their original profile when the main window switches.
+			for (const [owner, pages] of recipients)
+				updates.send(
+					pages,
+					owner === profile
+						? snapshot
+						: {
+								...snapshot,
+								activeProfileId: owner.id,
+								themeId: owner.themeId,
+								extensionInstall: owner.extensionInstall,
+								mods: withProviderState(
+									owner.mods.views(),
+									owner.session.extensions,
+									owner.extensionInstall,
+								),
+							},
+				)
 			for (const listener of listeners) listener()
-			// A title or icon changing is saved too, so a tab that comes back asleep shows them.
-			tabPersistence.saveSoon()
 		}
 		const publishState = Effect.sync(sendState)
 
@@ -1277,83 +1258,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		>()
 
 		const placeOf = (id: TabId) => tabs.get(id)?.profile.order.find((placed) => placed.id === id)
-		const withZone = (placed: Placed, zone: TabZone): Placed => ({ ...placed, zone })
-
-		/**
-		 * Brings the profile's Pinned tree and its order into step after either changed (`pinned.ts`), and
-		 * keeps each split one row (`keepSplitsWhole`).
-		 */
-		const settlePinned = (owner: Profile) => {
-			const settled = settle(owner.pinnedTree, owner.order)
-			owner.pinnedTree = settled.tree
-			owner.order = settled.order
-			keepSplitsWhole(owner)
-		}
-
-		/**
-		 * Keeps each split one row: its tabs in one zone, next to each other in the split's order, and in
-		 * Pinned in one folder. What moved one of them alone (a folder made of it, an agent's group, a drop
-		 * on a folder) takes the rest along to where the first of them in the sidebar now is. A tab that went
-		 * to Favorites leaves its split.
-		 */
-		const keepSplitsWhole = (owner: Profile) => {
-			for (const split of Array.from(owner.splits))
-				for (const id of split.tabs) if (placeOf(id)?.zone === "Favorite") leaveSplit(owner, id)
-			for (const split of owner.splits) {
-				const at = split.tabs.map((id) => owner.order.findIndex((placed) => placed.id === id))
-				const first = owner.order[Math.min(...at)]
-				if (first === undefined || at.includes(-1)) continue
-				const zones = new Set(split.tabs.map((id) => placeOf(id)?.zone))
-				const together = at.every((place, index) => place === (at[0] ?? 0) + index)
-				if (
-					zones.size === 1 &&
-					together &&
-					(first.zone !== "Pinned" || siblingsInTree(owner, split.tabs))
-				)
-					continue
-				owner.order = gatherTabs(owner.order, split.tabs, first.zone, first.id, withZone)
-				if (first.zone === "Pinned") placeSplitInTree(owner, split.tabs, first.id)
-			}
-		}
-
-		/** Whether the tabs sit next to each other, in this order, among one folder's children (or the top's). */
-		const siblingsInTree = (owner: Profile, ids: ReadonlyArray<TabId>) => {
-			const parent = parentOf(owner.pinnedTree, ids[0] ?? "")
-			if (parent === undefined) return false
-			const siblings =
-				parent === null ? owner.pinnedTree : (findFolder(owner.pinnedTree, parent)?.children ?? [])
-			const at = siblings.findIndex((node) => node.id === ids[0])
-			return ids.every((id, index) => siblings[at + index]?.id === id)
-		}
-
-		/**
-		 * Puts a Pinned split's tabs in the tree as one, in the split's order, where `lead` is: its place in
-		 * the tree, or, when it is not in it yet, the place `settle` gives a lone tab there. Placing them one
-		 * by one, `settle` could part them across a folder's edge. The order then follows the tree.
-		 */
-		const placeSplitInTree = (owner: Profile, members: ReadonlyArray<TabId>, lead: TabId) => {
-			const rest = members.filter((id) => id !== lead)
-			let tree = rest.reduce((next, id) => removeNode(next, id).tree, owner.pinnedTree)
-			tree = settle(
-				tree,
-				owner.order.filter((placed) => !rest.includes(placed.id)),
-			).tree
-			const parent = parentOf(tree, lead) ?? null
-			const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-			const at = Math.max(
-				0,
-				siblings.findIndex((node) => node.id === lead),
-			)
-			tree = removeNode(tree, lead).tree
-			tree = members.reduce(
-				(next, id, index) => insertNode(next, parent, at + index, tabNode(id)),
-				tree,
-			)
-			const settled = settle(tree, owner.order)
-			owner.pinnedTree = settled.tree
-			owner.order = settled.order
-		}
-
 		/**
 		 * Moves the tab to `zone` before the tab at `index` there; a tab in a split takes the split with it.
 		 * Within Pinned it lands beside the tab before it, in that tab's folder. A Favorite is never in a
@@ -1370,23 +1274,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				open.name = null
 				if (renamingTab === id) renamingTab = null
 			}
-			const before = owner === profile ? shownTabs() : []
-			if (zone === "Favorite") leaveSplit(owner, id)
-			const together = splitWith(id)?.tabs ?? [id]
-			const pinnedIds = (order: ReadonlyArray<Placed>) =>
-				order.flatMap((placed) => (placed.zone === "Pinned" ? [placed.id] : [])).join(" ")
-			const next = moveTabs(owner.order, together, zone, index, withZone)
-			// A Pinned tab moved somewhere else in Pinned leaves the tree, so `settle` places it again
-			// where the order now has it; one that stays where it was keeps its folder.
-			const replaced = zone === "Pinned" && pinnedIds(next) !== pinnedIds(owner.order)
-			if (replaced)
-				for (const each of together) owner.pinnedTree = removeNode(owner.pinnedTree, each).tree
-			owner.order = next
-			// A split goes where one tab would, as one.
-			const lead = together[0]
-			if (replaced && together.length > 1 && lead !== undefined) placeSplitInTree(owner, together, lead)
-			settlePinned(owner)
-			if (owner === profile) showTabs(before)
+
+			owner.dispatch({ _tag: "Move", id, zone, index })
+			if (owner === profile) showTabs()
 			publish()
 		}
 
@@ -1395,9 +1285,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			profiles.find((each) => findFolder(each.pinnedTree, id) !== undefined)
 
 		/** Changes the profile's Pinned tree, and the order with it. */
-		const changePinned = (owner: Profile, change: (tree: PinnedTree) => PinnedTree) => {
-			owner.pinnedTree = change(owner.pinnedTree)
-			settlePinned(owner)
+		const changePinned = (
+			owner: Profile,
+			change: (tree: PinnedTree) => PinnedTree,
+			pin?: ReadonlyArray<TabId>,
+		) => {
+			owner.dispatch({ _tag: "SetPinned", tree: change(owner.pinnedTree), pin })
 			publish()
 		}
 
@@ -1411,14 +1304,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (folder !== null && findFolder(owner.pinnedTree, folder) === undefined) return
 			// A split goes as one, its tabs one after another.
 			const together = splitWith(id)?.tabs ?? [id]
-			owner.order = owner.order.map((placed) =>
-				together.includes(placed.id) ? withZone(placed, "Pinned") : placed,
-			)
-			changePinned(owner, (tree) =>
-				together.reduce(
-					(next, each, at) => insertNode(next, folder, index + at, tabNode(each)),
-					together.reduce((next, each) => removeNode(next, each).tree, tree),
-				),
+			changePinned(
+				owner,
+				(tree) =>
+					together.reduce(
+						(next, each, at) => insertNode(next, folder, index + at, tabNode(each)),
+						together.reduce((next, each) => removeNode(next, each).tree, tree),
+					),
+				together,
 			)
 		}
 
@@ -1450,24 +1343,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || placeOf(id)?.zone === "Today") return publish()
 			const trimmed = name.trim().slice(0, TAB_NAME_MAX)
 			open.name = trimmed === "" || trimmed === titleOf(open) ? null : trimmed
+			tabPersistence.changed(open.profile)
 			publish()
-		}
-
-		/** Takes the tab out of its split; a split left with one tab is no more. */
-		const leaveSplit = (owner: Profile, id: TabId) => {
-			const split = owner.splits.find((each) => each.tabs.includes(id))
-			if (split === undefined) return
-			const rest = split.tabs.filter((tab) => tab !== id)
-			const first = rest[0]
-			if (rest.length < 2 || first === undefined) {
-				owner.splits = owner.splits.filter((each) => each !== split)
-				return
-			}
-			const kept = { ...split, tabs: rest, sizes: withoutPane(split.sizes, split.tabs.indexOf(id)) }
-			owner.splits = owner.splits.map((each) => (each === split ? kept : each))
-			// The rest stay one row in the sidebar; the tab that left goes after it.
-			const zone = placeOf(first)?.zone
-			if (zone !== undefined) owner.order = gatherTabs(owner.order, rest, zone, first, withZone)
 		}
 
 		/**
@@ -1477,35 +1354,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Favorites, another profile's tabs and a fifth tab are refused.
 		 */
 		const splitWithTab = (id: TabId, side: SplitSide) => {
-			const anchor = profile.activeTabId
-			const joining = tabs.get(id)
 			endTabDrag()
-			if (anchor === null || joining === undefined || joining.profile !== profile) return
-			const zone = placeOf(anchor)?.zone
-			if (zone === undefined || zone === "Favorite" || placeOf(id)?.zone === "Favorite") return
-			const current = splitWith(anchor)
-			const members = current?.tabs ?? [anchor]
-			const others = members.filter((tab) => tab !== id)
-			const first = others[0]
-			if (first === undefined) return
-			const reordering = others.length < members.length
-			if (!reordering && members.length >= MAX_SPLIT_TABS) return
-			if (!reordering) leaveSplit(profile, id)
-			const next = side === "Left" ? [id, ...others] : [...others, id]
-			const shareOf = (tab: TabId) => current?.sizes[current.tabs.indexOf(tab)] ?? 0
-			const split: Split = {
-				id: current?.id ?? SplitId.make(randomUUID()),
-				tabs: next,
-				sizes: reordering ? normalSizes(next.map(shareOf), next.length) : evenSizes(next.length),
-			}
-			profile.splits =
-				current === undefined
-					? [...profile.splits, split]
-					: profile.splits.map((each) => (each === current ? split : each))
-			profile.order = gatherTabs(profile.order, next, zone, first, withZone)
-			if (zone === "Pinned") placeSplitInTree(profile, next, first)
-			settlePinned(profile)
-			select(id)
+			if (profile.dispatch({ _tag: "Split", id, side, splitId: SplitId.make(randomUUID()) })) select(id)
 		}
 
 		/** Opens the typed address or search in a new tab at the right of the active tab's split. */
@@ -1524,21 +1374,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Ends the split: its tabs are rows of their own again, and the focused one stays on screen. */
 		const separateSplit = (owner: Profile, id: SplitId) => {
-			const before = owner === profile ? shownTabs() : []
-			owner.splits = owner.splits.filter((each) => each.id !== id)
-			if (owner === profile) showTabs(before)
+			owner.dispatch({ _tag: "Separate", id })
+			if (owner === profile) showTabs()
 			publish()
 		}
 
 		const resizeSplit = (id: SplitId, sizes: ReadonlyArray<number>) => {
-			for (const owner of profiles) {
-				// Shares for another count of panes (one closed mid-drag) are stale, not a wish to even them out.
-				owner.splits = owner.splits.map((each) =>
-					each.id === id && sizes.length === each.tabs.length
-						? { ...each, sizes: normalSizes(sizes, each.tabs.length) }
-						: each,
-				)
-			}
+			for (const owner of profiles) owner.dispatch({ _tag: "Resize", id, sizes })
 			layout()
 			publish()
 		}
@@ -1563,7 +1405,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayDeadline.cancel()
 			overlay = null
 			overlayExiting = false
-			stackOverlay()
+
 			layout()
 			publish()
 		}
@@ -1580,13 +1422,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		): FolderId => {
 			const id = FolderId.make(randomUUID())
 			const mine = add.filter((tab) => tabs.get(tab)?.profile === owner)
-			owner.order = owner.order.map((placed) =>
-				mine.includes(placed.id) ? withZone(placed, "Pinned") : placed,
+			changePinned(
+				owner,
+				(tree) => {
+					const rest = mine.reduce((each, tab) => removeNode(each, tab).tree, tree)
+					return insertNode(rest, parent, index, folderNode(id, NEW_FOLDER_NAME, mine.map(tabNode)))
+				},
+				mine,
 			)
-			changePinned(owner, (tree) => {
-				const rest = mine.reduce((each, tab) => removeNode(each, tab).tree, tree)
-				return insertNode(rest, parent, index, folderNode(id, NEW_FOLDER_NAME, mine.map(tabNode)))
-			})
 			renameFolderLater(id)
 			return id
 		}
@@ -1599,7 +1442,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const tree = removeNode(owner.pinnedTree, add).tree
 			const parent = parentOf(tree, at) ?? null
 			const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-			owner.pinnedTree = tree
 			createFolder(
 				owner,
 				parent,
@@ -1697,26 +1539,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (owner === undefined) return
 			const joining = add.filter((tab) => tabs.get(tab)?.profile === owner && !group.tabs.includes(tab))
 			// A group's tabs are Today rows of their own: a tab joining one leaves its split.
-			const before = owner === profile ? shownTabs() : []
-			for (const tab of joining) leaveSplit(owner, tab)
+			owner.dispatch({ _tag: "Group", joining, members: group.tabs })
 			groups = groups.map((each) =>
 				each.id === id
 					? { ...each, tabs: [...each.tabs, ...joining] }
 					: { ...each, tabs: each.tabs.filter((tab) => !joining.includes(tab)) },
 			)
-			const today = () => owner.order.filter((placed) => placed.zone === "Today")
-			const together = [...group.tabs]
-			for (const tab of joining) {
-				// `moveTab` counts the index among the zone's other tabs.
-				const others = today().filter((placed) => placed.id !== tab)
-				const last = others.filter((placed) => together.includes(placed.id)).at(-1)
-				const index = last === undefined ? 0 : others.findIndex((placed) => placed.id === last.id) + 1
-				owner.order = moveTab(owner.order, tab, "Today", index, withZone)
-				together.push(tab)
-			}
-			// A Pinned tab that joined left Pinned, and so its folder.
-			settlePinned(owner)
-			if (owner === profile) showTabs(before)
+			if (owner === profile) showTabs()
 			publish()
 		}
 
@@ -1729,6 +1558,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		const ungroup = (remove: ReadonlyArray<TabId>) => {
+			for (const id of remove) {
+				const owner = tabs.get(id)?.profile
+				if (owner) tabPersistence.changed(owner)
+			}
 			groups = groups.map((each) => ({
 				...each,
 				tabs: each.tabs.filter((tab) => !remove.includes(tab)),
@@ -1737,6 +1570,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		const toggleGroupCollapsed = (id: GroupId) => {
+			const first = groups.find((group) => group.id === id)?.tabs[0]
+			const owner = first && tabs.get(first)?.profile
+			if (owner) tabPersistence.changed(owner)
 			groups = groups.map((each) => (each.id === id ? { ...each, collapsed: !each.collapsed } : each))
 			publish()
 		}
@@ -1755,10 +1591,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The split the tab is in, if it is in one. */
 		const splitWith = (id: TabId) => tabs.get(id)?.profile.splits.find((split) => split.tabs.includes(id))
 
-		/** The tabs the profile shows when it is on screen: its active tab's split, or the active tab alone. */
-		const shownIdsOf = (owner: Profile): ReadonlyArray<TabId> =>
-			owner.activeTabId === null ? [] : (splitWith(owner.activeTabId)?.tabs ?? [owner.activeTabId])
-
 		/** The tabs on screen, left to right. */
 		const shownTabs = () =>
 			shownIdsOf(profile).flatMap((id) => {
@@ -1768,115 +1600,40 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const isShown = (id: TabId) => shownIdsOf(profile).includes(id)
 
-		/** Whether the overlay's view is over the page: while one is open, and while it animates away. */
-		const overlayShown = () => overlay !== null || overlayExiting || overlayFits === "Toast"
-
-		/**
-		 * Over everything while shown; otherwise at the bottom, under the UI's view, still drawing. The
-		 * page in Peek floats over it, inside the card the overlay draws.
-		 */
-		const stackOverlay = () => {
-			if (overlayShown()) stack(overlayView)
-			else stack(overlayView, 0)
-			if (peek !== null) stack(peek.view)
-		}
-
-		/**
-		 * Puts the view at `index` among the window's views, or on top of them; one already there stays
-		 * where it is (`HostWindow.addView`).
-		 */
-		const stack = (view: View, index?: number) => window.addView(view, index)
-
-		/** The panes of the split on screen in the page's place `bounds`, or the page alone. */
-		const panesOf = (bounds: Bounds) => {
-			const [lead, ...others] = shownIdsOf(profile)
-			const split = lead !== undefined && others.length > 0 ? splitWith(lead) : undefined
-			return split === undefined ? [bounds] : splitBounds(bounds, split.sizes)
-		}
-
-		/** Where the tab is in the page's place `bounds`: its pane in the split on screen, or all of it. */
-		const paneOf = (bounds: Bounds, id: TabId | null) => {
-			const index = id === null ? -1 : shownIdsOf(profile).indexOf(id)
-			return panesOf(bounds)[index] ?? bounds
-		}
-
-		/**
-		 * Lays the tabs on screen over the page's place: the active tab, or its split's panes side by side.
-		 */
-		const placeTabs = (width: number, height: number) => {
-			const bounds = tabsPlace(width, height)
-			const shown = shownIdsOf(profile)
-			const panes = panesOf(bounds)
-			// Tabs agents drive render under it, in the same place, so they draw at the size they show at. Under
-			// a split they sit under its first pane, so they never show in the gaps or cover the dividers.
-			const hidden = panes[0] ?? bounds
-			for (const id of agent.driving) if (!shown.includes(id)) tabs.get(id)?.view?.setBounds(hidden)
-			shown.forEach((id, index) => {
-				// A page in its own full screen (a video's full screen button) fills the window, sidebar and all.
-				const box = id === fullScreenTab ? { x: 0, y: 0, width, height } : (panes[index] ?? bounds)
-				const open = tabs.get(id)
-				open?.view?.setBounds(box)
-				// A page that could not load or crashed is blank: it steps aside for the UI's page saying why.
-				open?.view?.setVisible(open.problem === null)
-			})
-			if (peek !== null) {
-				peek.view.setBounds(peekBounds(bounds).page)
-				// The card the overlay draws around it moves with it.
-				publish()
-			}
-			const panel = sidePanels.get(profile)
-			if (panel !== undefined) {
-				const { card, page } = sidePanelPlace(width, height)
-				panel.view.setBounds(page)
-				panel.view.setVisible(fullScreenTab === null)
-				// The card the UI draws around it moves with it: only the window's size moves it.
-				const key = `${card.x},${card.y},${card.width},${card.height}`
-				if (key !== sidePanelFrame && peek === null) publish()
-				sidePanelFrame = key
-			}
-		}
-
-		/** The page's place: right of the sidebar, under the top bar if there is one. */
-		const pagePlace = (width: number, height: number) =>
-			tabBounds(width, height, tabLeft, pageTopOf(prefs.addressBar))
-
-		/** The side panel's card starts at the window's inset beside the top bar, which stops short of it. */
-		const sidePanelTop = () =>
-			prefs.addressBar === "TopBar" ? CONTENT_INSET : pageTopOf(prefs.addressBar)
-
-		const sidePanelPlace = (width: number, height: number) =>
-			sidePanelBounds(pagePlace(width, height), sidePanelTop())
-
-		/** Where the tabs on screen go: the page's place, less the side panel the profile has open. */
-		const tabsPlace = (width: number, height: number) => {
-			const place = pagePlace(width, height)
-			return sidePanels.has(profile) ? sidePanelBounds(place, sidePanelTop()).tabs : place
-		}
-
-		const layout = () => {
-			const { width, height } = window.contentSize()
-			ui.setBounds({ x: 0, y: 0, width, height })
-			// The find bar hangs over the page it searches: in a split, that page's pane. Taking a dragged tab at
-			// the page's edges, the overlay covers only the page: the drag may still land in the sidebar.
-			const page = tabsPlace(width, height)
-			overlayView.setBounds(
-				Match.value(overlayFits).pipe(
-					Match.when("FindBar", () =>
-						findBounds(paneOf(page, finding?.tab ?? profile.activeTabId)),
-					),
-					Match.when("Toast", () =>
-						toastInCorner
-							? zoomToastBounds(paneOf(page, profile.activeTabId))
-							: toastBounds(page),
-					),
-					Match.when("Window", () =>
-						Overlay.guards.SplitDrop(overlay) ? page : { x: 0, y: 0, width, height },
-					),
-					Match.exhaustive,
-				),
-			)
-			placeTabs(width, height)
-		}
+		const views = makeViewReconciler(
+			window,
+			ui,
+			overlayView,
+			() => ({
+				shown: shownTabs(),
+				active: profile.activeTabId,
+				split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
+				fullScreen: fullScreenTab,
+				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
+				sidePanel: sidePanels.get(profile)?.view,
+				peek: peek?.view,
+				overlayShown: overlay !== null || overlayExiting || overlayFits === "Toast",
+				overlayFits,
+				splitDrop: Overlay.guards.SplitDrop(overlay),
+				findTab: finding?.tab ?? null,
+				cornerToast: toastInCorner,
+				left: tabLeft,
+				addressBar: prefs.addressBar,
+			}),
+			{
+				hide: (tab) => hide(tab),
+				show: (tab) => {
+					const view = tab.view ?? wake(tab)
+					view.page.freezing?.resume()
+					tab.lastShown = clock.currentTimeMillisUnsafe()
+					tabPersistence.changed(tab.profile)
+					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
+				},
+				publish,
+				closing: tearingDown,
+			},
+		)
+		const { layout, showTabs } = views
 
 		const stopAnimation = () => {
 			if (animation !== undefined) clearInterval(animation)
@@ -1896,8 +1653,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const progress = Math.min(1, (performance.now() - start) / SIDEBAR_ANIMATION_MS)
 				tabLeft = from + (target - from) * sidebarEasing(progress)
 				// Only the tab moves: the UI's and the overlay's views keep their bounds.
-				const { width, height } = window.contentSize()
-				placeTabs(width, height)
+				views.slide()
 				if (progress === 1) stopAnimation()
 			}, 1000 / 120)
 		}
@@ -1949,14 +1705,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (finding?.tab !== id) closeIfShowing("Find")
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
-			const before = shownTabs()
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
 			const full = fullScreenTab === null || fullScreenTab === id ? undefined : tabs.get(fullScreenTab)
 			const fullContents = full === undefined ? undefined : live(full)
 			if (fullContents !== undefined) void runFork(exitPageFullScreen(fullContents))
 			if (profile !== next.profile) showProfile(next.profile)
-			profile.activeTabId = id
-			showTabs(before)
+			profile.dispatch({ _tag: "Select", id })
+			showTabs()
 			const view = next.view ?? wake(next)
 			profile.session.extensions.tabSelected(view.page)
 			// The prompt and the page's drop targets leave the keyboard to the page; anything else over it keeps it.
@@ -1964,31 +1719,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// A request the tab made in the background is asked now that it shows.
 			syncPrompt()
 			publish()
-		}
-
-		/**
-		 * Puts the tabs the profile on screen shows on screen, waking any that sleep, and takes off it the
-		 * tabs of `before` that it no longer shows.
-		 */
-		const showTabs = (before: ReadonlyArray<OpenTab>) => {
-			const after = shownTabs()
-			for (const each of before) if (!after.includes(each)) hide(each)
-			for (const each of after) {
-				const view = each.view ?? wake(each)
-				view.page.freezing?.resume()
-				each.lastShown = clock.currentTimeMillisUnsafe()
-				// Back on the tab, the video Picture in Picture took away when it was left comes back to it.
-				if (autoPictured.delete(each.id)) void runFork(exitPictureInPicture(view.page))
-				stack(view)
-			}
-			stackSidePanel()
-			// A pane in its own full screen stays over the panes beside it.
-			const full = fullScreenTab === null ? undefined : tabs.get(fullScreenTab)
-			if (full?.view != null && after.includes(full)) stack(full.view)
-			// A tab selected under the overlay (a link an extension opened, or the palette's pick while the
-			// palette fades) stays under it.
-			stackOverlay()
-			layout()
 		}
 
 		/**
@@ -2001,7 +1731,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
 			if (finding?.tab !== id) closeIfShowing("Find")
-			profile.activeTabId = id
+			profile.dispatch({ _tag: "Select", id })
 			open.lastShown = clock.currentTimeMillisUnsafe()
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
@@ -2055,6 +1785,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
 			shown.lastShown = clock.currentTimeMillisUnsafe()
+			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
 			if (contents !== undefined) {
 				// Its full screen ends with it, and the video it was playing floats on, as in Arc.
@@ -2066,17 +1797,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const view = shown.view
 			// A view off the window draws nothing, so it waits under the UI's view, still drawn, while what it
 			// shows is kept for when it wakes; then it leaves, unless it was shown again meanwhile.
-			stack(view, 0)
+			const release = views.capture(view)
 			void runFork(
 				takeSnapshot(shown).pipe(
 					Effect.timeout(SNAPSHOT_DEADLINE_MS),
 					Effect.ignore,
-					Effect.andThen(
-						Effect.sync(() => {
-							if (shown.view === view && !isShown(shown.id) && !isDriven(shown.id))
-								window.removeView(view)
-						}),
-					),
+					Effect.andThen(Effect.sync(release)),
 				),
 			)
 		}
@@ -2186,11 +1912,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (view === null) return
 			if (rendering) view.page.freezing?.resume()
 			view.page.setBackgroundThrottling(!rendering)
-			if (isShown(id)) return
-			if (rendering) {
-				window.addView(view, window.views().indexOf(ui) + 1)
-				layout()
-			} else window.removeView(view)
 		}
 
 		/** The control server tells the browser who is connected and which tabs they act on. */
@@ -2201,6 +1922,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			agent = { ...agent, clients: next.clients, driving: [...after] }
 			for (const id of before) if (!after.has(id)) keepRendering(id, false)
 			for (const id of after) if (!before.has(id)) keepRendering(id, true)
+			if (before.size !== after.size || [...after].some((id) => !before.has(id))) layout()
 			publish()
 		}
 
@@ -2222,11 +1944,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === profile) return
 			// Peek floats over a tab of the profile on screen, and goes with it.
 			closeIfShowing("Peek")
-			for (const each of shownTabs()) hide(each)
 			showProfile(next)
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
-			showTabs([])
+			showTabs()
 			closeIfShowing("SiteControls", "Find")
 			ui.page.focus()
 			syncPrompt()
@@ -2265,7 +1986,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayFits = find ? "FindBar" : "Window"
 			// A toast showing gives the view up to the overlay, and goes.
 			toast = null
-			stackOverlay()
+
 			layout()
 			if (focus) overlayView.page.focus()
 			publish()
@@ -2276,14 +1997,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay !== null || !overlayExiting || tearingDown()) return
 			overlayDeadline.cancel()
 			overlayExiting = false
-			stackOverlay()
 			arcImport.forget()
 			chromiumImport.forget()
 			// Lowered under the UI's view, it covers the window again, ready for the next overlay.
-			if (overlayFits === "FindBar") {
-				overlayFits = "Window"
-				layout()
-			}
+			if (overlayFits === "FindBar") overlayFits = "Window"
+			layout()
 			// A toast that waited for the overlay shows now.
 			if (toast !== null) fitToast()
 		}
@@ -2297,7 +2015,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const fits = toast === null ? "Window" : "Toast"
 			if (fits === overlayFits) return publish()
 			overlayFits = fits
-			stackOverlay()
+
 			layout()
 			publish()
 		}
@@ -2881,6 +2599,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				open.url = urlOf(open)
 				open.title = titleOf(open)
 				open.history = historyOf(open)
+				tabPersistence.changed(open.profile)
 				resting.add(id)
 			}
 			unloading.set(
@@ -2918,18 +2637,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			resting.delete(id)
 			const owner = open.profile
 			const wasActive = owner.activeTabId === id
-			const split = owner.splits.find((each) => each.tabs.includes(id))
-			leaveSplit(owner, id)
-			const neighbours = split?.tabs.filter((tab) => tab !== id) ?? []
-			const nextActive =
-				neighbours[Math.min(split?.tabs.indexOf(id) ?? 0, neighbours.length - 1)] ??
-				withoutTab(owner.order, owner.activeTabId, id).activeTabId
+			owner.dispatch({ _tag: "Close", id, keep: true })
+			const nextActive = owner.activeTabId
 			closePage(open)
 			if (peek?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
-				owner.activeTabId = null
 				if (nextActive !== null && owner === profile) select(nextActive)
-				else if (nextActive !== null) owner.activeTabId = nextActive
 				else if (owner === profile) {
 					closeIfShowing("SiteControls", "Find")
 					layout()
@@ -2997,30 +2710,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			clearTimeout(unloading.get(id))
 			unloading.delete(id)
 			resting.delete(id)
-			// Out of the map first: the extensions' `removeTab` below calls back into this.
-			tabs.delete(id)
-			leftPlaces.delete(id)
 			const owner = open.profile
 			const place = placeInZone(owner.order, id)
-			if (reopenable && place !== undefined) {
-				owner.closed = withClosed(owner.closed, {
-					...place,
-					url: urlOf(open),
-					title: titleOf(open),
-					favicon: open.favicon,
-					history: historyOf(open),
-				})
-			}
 			const wasActive = owner.activeTabId === id
-			const split = owner.splits.find((each) => each.tabs.includes(id))
-			const after = withoutTab(owner.order, owner.activeTabId, id)
-			owner.order = after.order
-			leaveSplit(owner, id)
-			settlePinned(owner)
-			// A pane closing focuses the pane beside it, as in Arc, rather than the next row.
-			const neighbours = split?.tabs.filter((tab) => tab !== id) ?? []
-			const nextActive =
-				neighbours[Math.min(split?.tabs.indexOf(id) ?? 0, neighbours.length - 1)] ?? after.activeTabId
+			owner.dispatch({
+				_tag: "Close",
+				id,
+				keep: false,
+				closed:
+					reopenable && place !== undefined
+						? {
+								...place,
+								url: urlOf(open),
+								title: titleOf(open),
+								favicon: open.favicon,
+								history: historyOf(open),
+							}
+						: undefined,
+			})
+			// Out of the map first: the extensions' `removeTab` below calls back into this.
+			tabs.delete(id)
+			if (groupOf(id))
+				groups = groups.flatMap((group) => {
+					if (!group.tabs.includes(id)) return [group]
+					const members = group.tabs.filter((tab) => tab !== id)
+					return members.length ? [{ ...group, tabs: members }] : []
+				})
+			leftPlaces.delete(id)
+			const nextActive = owner.activeTabId
 			if (isDriven(id)) agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
@@ -3029,10 +2746,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Peek goes with the tab it floats over.
 			if (peek?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
-				owner.activeTabId = null
 				// Another profile's tab closing picks its next tab without putting that profile on screen.
 				if (nextActive !== null && owner === profile) select(nextActive)
-				else if (nextActive !== null) owner.activeTabId = nextActive
+
 				// With no tab left there is no site to control, and no page to find in.
 				else if (owner === profile) closeIfShowing("SiteControls", "Find")
 			} else if (owner === profile) layout()
@@ -3591,31 +3307,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
-		const historySave = yield* makeTimer
-
-		/**
-		 * Writes each profile's history that changed since it was last written. `flush` is how, as for the
-		 * tabs (`save`).
-		 */
-		const saveHistory = (flush: (file: string, text: string) => void = write) => {
-			historySave.cancel()
-			for (const each of profiles) {
-				if (!each.historyChanged || each.private) continue
-				each.historyChanged = false
-				flush(join(each.dir, savedHistory.name), savedHistory.write(each.history))
-			}
-		}
-
 		const changeHistory = (owner: Profile, history: ReadonlyArray<HistoryEntry>) => {
 			// The Private profile keeps no history, not even in memory.
 			if (history === owner.history || owner.private) return
 			owner.history = history
-			owner.historyChanged = true
-			// At most one write per delay: a page rewriting its URL all the time must not put it off forever.
-			historySave.startIfIdle(
-				HISTORY_SAVE_DELAY_MS,
-				Effect.sync(() => saveHistory()),
-			)
+			tabPersistence.historyChanged(owner)
 		}
 
 		/**
@@ -3627,6 +3323,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const before = open.committed
 			open.visited = url
 			open.url = url
+			tabPersistence.changed(open.profile)
 			open.committed = historyOf(open)
 			// A rewrite in place keeps Back and Forward as they were; a new page within it (`pushState`, a
 			// fragment) adds an entry, and going Back or Forward moves along them.
@@ -3664,14 +3361,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * which wakes it with its Back and Forward as they were.
 		 */
 		const reopenClosedTab = () => {
-			const closed = profile.closed.pop()
+			const closed = profile.closed.at(-1)
 			if (closed === undefined) return
 			const open = addTab(profile, closed.zone, closed)
 			open.history = closed.history
 			// A Pinned tab goes back beside the tab that was before it, in that tab's folder.
-			profile.pinnedTree = removeNode(profile.pinnedTree, open.id).tree
-			profile.order = moveTab(profile.order, open.id, closed.zone, closed.index, withZone)
-			settlePinned(profile)
+			profile.dispatch({ _tag: "Reopen", id: open.id })
 			select(open.id)
 		}
 
@@ -3710,8 +3405,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			if (hybrid && engineForAddress(open.url) === "WebKit") webKitTabs.add(open)
 			tabs.set(id, open)
-			owner.order = moveTab([...owner.order, { id, zone }], id, zone, index, withZone)
-			if (zone === "Pinned") settlePinned(owner)
+			owner.dispatch({ _tag: "Insert", id, zone, index })
 			return open
 		}
 
@@ -3724,7 +3418,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (activate || (owner.activeTabId === null && owner === profile)) select(open.id)
 			else {
 				// Another profile's first tab is the one it shows when it comes on screen.
-				owner.activeTabId ??= open.id
+				if (owner.activeTabId === null) owner.dispatch({ _tag: "Select", id: open.id })
 				wake(open)
 				publish()
 			}
@@ -3739,7 +3433,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = addTab(owner, zone, page)
 			if (owner.activeTabId === null && owner === profile) select(open.id)
 			else {
-				owner.activeTabId ??= open.id
+				if (owner.activeTabId === null) owner.dispatch({ _tag: "Select", id: open.id })
 				publish()
 			}
 			return open.id
@@ -3753,8 +3447,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (tearingDown() || !isShown(open.id)) return
 			fullScreenTab = open.id
 			view.setBorderRadius(0)
-			window.addView(view)
-			stackOverlay()
+
 			if (!window.isFullScreen()) {
 				fullScreenForPage = true
 				window.setFullScreen(true)
@@ -3965,6 +3658,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					TitleChanged: ({ title, explicit }) =>
 						Effect.sync(() => {
 							open.title = title
+							tabPersistence.cosmetic(owner)
 							// A title the engine made up from the address is not the page's name.
 							if (explicit) describePage(owner, { url: contents.url(), title, favicon: null })
 							publish()
@@ -4045,6 +3739,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					FaviconsChanged: ({ favicons }) =>
 						Effect.sync(() => {
 							open.favicon = favicons[0] ?? null
+							tabPersistence.cosmetic(owner)
 							describePage(owner, { url: contents.url(), title: "", favicon: open.favicon })
 							publish()
 						}),
@@ -4131,7 +3826,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							Destroyed: () => {
 								if (!current()) return
 								peek = null
-								if (!tearingDown()) window.removeView(view)
+								views.detach(view)
 								closeIfShowing("Peek")
 							},
 						}),
@@ -4155,20 +3850,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const { view, watcher } = peek
 			peek = null
 			watcher.interruptUnsafe()
-			if (!tearingDown()) window.removeView(view)
+			views.detach(view)
 			closeLoosePage(view)
-		}
-
-		/**
-		 * Puts the side panel of the profile on screen on screen, and takes off it any other profile's: a
-		 * panel is its profile's, as its tabs are.
-		 */
-		const stackSidePanel = () => {
-			if (tearingDown()) return
-			for (const [owner, { view }] of sidePanels) {
-				if (owner === profile) stack(view)
-				else window.removeView(view)
-			}
 		}
 
 		/**
@@ -4232,8 +3915,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 			contents.load(url)
 			if (owner !== profile) return
-			stackSidePanel()
-			stackOverlay()
+
 			layout()
 			publish()
 			if (overlay === null && fullScreenTab === null) contents.focus()
@@ -4245,7 +3927,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined) return
 			sidePanels.delete(owner)
 			open.watcher.interruptUnsafe()
-			if (!tearingDown()) window.removeView(open.view)
+			views.detach(open.view)
 			if (!open.view.page.isDestroyed()) closeLoosePage(open.view)
 			if (owner !== profile || tearingDown()) return
 			layout()
@@ -4616,7 +4298,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			signIns.forget(open.id)
 			leavePageFullScreen(open.id)
 			autoPictured.delete(open.id)
-			window.removeView(view)
+			views.detach(view)
 			if (!contents.isDestroyed()) {
 				open.profile.session.extensions.tabRemoved(contents)
 				contents.close()
@@ -4654,6 +4336,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.url = urlOf(open)
 			open.title = titleOf(open)
 			open.history = historyOf(open)
+			tabPersistence.changed(open.profile)
 			closePage(open)
 		}
 
@@ -4890,10 +4573,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							tab: addSleepingTab(target, "Pinned", bookmark),
 							folders: bookmark.folders,
 						}))
-						target.pinnedTree = placeBookmarks(target.pinnedTree, placed, () =>
-							FolderId.make(randomUUID()),
-						)
-						settlePinned(target)
+						target.dispatch({
+							_tag: "SetPinned",
+							tree: placeBookmarks(target.pinnedTree, placed, () =>
+								FolderId.make(randomUUID()),
+							),
+						})
 						pinned = plan.add.length
 						skipped = plan.skipped
 					}
@@ -5079,11 +4764,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						if (!profiles.includes(owner)) continue
 						for (const item of items) {
 							const tab = addSleepingTab(owner, "Pinned", item)
-							owner.pinnedTree = placeInPath(owner.pinnedTree, tab, item.folders, folders, () =>
-								FolderId.make(randomUUID()),
-							)
+							owner.dispatch({
+								_tag: "SetPinned",
+								tree: placeInPath(owner.pinnedTree, tab, item.folders, folders, () =>
+									FolderId.make(randomUUID()),
+								),
+							})
 						}
-						settlePinned(owner)
 						pinned += items.length
 					}
 				}
@@ -5126,6 +4813,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
+						tabPersistence.changed(open.profile)
 						open.history = null
 						wake(open).page.focus()
 					} else {
@@ -5416,14 +5104,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (data.history) {
 				changeHistory(owner, forgetHistorySince(owner.history, since))
 				if (data.range === "AllTime") {
-					owner.closed = []
+					owner.dispatch({ _tag: "ForgetClosed" })
 					for (const open of tabs.values()) {
 						if (open.profile !== owner) continue
 						live(open)?.forgetHistory()
 						open.history = null
 						open.committed = null
 					}
-					save()
+					tabPersistence.changed(owner)
+					tabPersistence.save(owner)
 				}
 			}
 			if (data.downloads) downloads.forgetSince(since)
@@ -5545,7 +5234,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				)
 				.pipe(Scope.provide(scope))
+			const store = makeBrowserStore((changes) => {
+				tabPersistence.changed(owner, changes)
+				publish()
+			})
 			owner = {
+				dispatch: store.dispatch,
+				get order() {
+					return store.state.order
+				},
+				get pinnedTree() {
+					return store.state.pinnedTree
+				},
+				get activeTabId() {
+					return store.state.activeTabId
+				},
+				get splits() {
+					return store.state.splits
+				},
+				get closed() {
+					return store.state.closed
+				},
 				id,
 				private: isPrivate,
 				name,
@@ -5555,14 +5264,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				session: profileSession,
 				extensionInstall: null,
 				scope,
-				order: [],
-				pinnedTree: [],
-				activeTabId: null,
 				liveFolders: saved.liveFolders,
-				closed: [],
 				history: saved.history,
-				historyChanged: false,
-				splits: [],
 				pinned: Option.getOrElse(saved.pinned, (): ReadonlySet<string> => new Set()),
 				decisions: saved.decisions,
 				mods: yield* makeModHost({
@@ -5583,10 +5286,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				}).pipe(Scope.provide(scope)),
 				boosts: saved.boosts,
-				savedSnapshot: "",
-				closedSnapshot: "",
 				adding: null,
 			}
+			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
 			if (!isPrivate && engine.capabilities.extensions)
 				yield* Stream.runForEach(profileSession.extensions.popups, (popup) =>
 					Effect.sync(() => {
@@ -5896,6 +5598,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const { page } = message
 			if (!fromUi(message)) return
 			// A view that loaded again has nothing yet.
+			updates.reset(page)
 			if (page === overlayView.page) sentHistory = null
 			publish()
 		})
@@ -5948,8 +5651,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		window.setButtonsVisible(buttonsVisible())
 		// Saved while the pages still answer, before closing makes them unreadable.
 		window.beforeClose(() => {
-			save(storage.saveNow)
-			saveHistory(storage.saveNow)
+			tabPersistence.flush()
 			for (const each of profiles) each.mods.flush()
 			windowClosing = true
 			stopAnimation()
@@ -6075,7 +5777,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 		})
 		layout()
-		stackOverlay()
+
 		// The intro's cover hides the browser from the window's first frame, so the window waits for it.
 		runFork(
 			ui.page.events.pipe(
@@ -6130,8 +5832,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					applySidebar(owner, tabs, sidebars.get(meta.id), (url) =>
 						addTab(owner, "Pinned", { url }),
 					)
-					settlePinned(owner)
-					owner.activeTabId ??= owner.order[0]?.id ?? null
 				}
 				const retained = new Set(custom.map((theme) => theme.id))
 				themes = normalize(
@@ -6158,7 +5858,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						storage.save(themesFile, savedThemes.write(themes)),
 						storage.save(layoutFile, savedLayout.write(prefs)),
 					]
-					save((file, text) => writes.push(storage.save(file, text)), true)
+					writes.push(tabPersistence.checkpoint)
 					return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
 				}),
 			publish: (status) => {
@@ -6197,8 +5897,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		window.guardClose(guardDownloads)
 		// A change saved on a delay is written before the browser quits.
 		desktop.beforeQuit(() => {
-			save(storage.saveNow)
-			saveHistory(storage.saveNow)
+			tabPersistence.flush()
 			for (const each of profiles) each.mods.flush()
 		})
 		if (profile.order.length === 0) openTab(profile, yield* StartUrl, true, "Today")

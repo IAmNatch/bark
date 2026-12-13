@@ -1,0 +1,23 @@
+{
+	"name": "@bark/browser-state",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/store.ts",
+		"./pinned": "./src/pinned.ts",
+		"./tabs": "./src/tabs.ts",
+		"./layout-prefs": "./src/layout-prefs.ts"
+	},
+	"scripts": {
+		"typecheck": "effect-tsgo tsrs --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@bark/protocol": "workspace:*",
+		"effect": "catalog:effect"
+	},
+	"devDependencies": {
+		"vitest": "^5.1.1"
+	}
+}

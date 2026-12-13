@@ -1,8 +1,7 @@
 /**
  * A profile's browsing history: every page it visited, once each, newest first, as the command palette
  * searches it. The shell sends it to the palette's view on a channel of its own (`Channel.history`),
- * only while the palette is open, rather than in `BrowserState`, which goes everywhere on every change,
- * agents included. Pure, so the shell's bookkeeping is tested without Electron.
+ * only while the palette is open. It stays out of UI state updates and agent snapshots.
  */
 import { Schema } from "effect"
 

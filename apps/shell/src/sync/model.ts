@@ -10,8 +10,8 @@ import {
 import { Match, Predicate } from "effect"
 import { randomUUID } from "node:crypto"
 import { type OpenTab, type Profile, urlOf } from "../browser-model.ts"
-import type { LayoutPrefs } from "../layout-prefs.ts"
-import { folderNode, type PinnedNode, type PinnedTree, tabNode } from "../pinned.ts"
+import type { LayoutPrefs } from "@bark/browser-state/layout-prefs"
+import { folderNode, type PinnedNode, type PinnedTree, tabNode } from "@bark/browser-state/pinned"
 import type { ProfileMeta } from "../profiles.ts"
 import { type Mutation, Item, portableUrl, validate } from "./items.ts"
 
@@ -201,13 +201,11 @@ export const applySidebar = (
 		for (const { at, node } of local.get(parent) ?? []) tree.splice(at, 0, node)
 		return tree
 	}
-	owner.pinnedTree = build(null)
+	const tree = build(null)
 	const removed = new Set<TabId>()
 	for (const tab of existing.values()) {
 		delete tab.syncId
 		removed.add(tab.id)
 	}
-	owner.order = owner.order.map((placed) =>
-		removed.has(placed.id) ? { ...placed, zone: "Today" } : placed,
-	)
+	owner.dispatch({ _tag: "SyncPins", tree, removed })
 }

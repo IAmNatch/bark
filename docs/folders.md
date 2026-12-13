@@ -18,7 +18,7 @@ Folder**. A folder's menu has Rename, Collapse or Expand, New Folder Inside, **R
 (its tabs and folders take its place) and **Delete Folder and Its Tabs**. Pinning a tab with ⌘D puts it at
 the end of Pinned, outside any folder.
 
-The shell keeps each profile's Pinned section as a tree (`apps/shell/src/pinned.ts`); the sidebar's flat
+The shell keeps each profile's Pinned section as a tree (`packages/browser-state/src/pinned.ts`); the sidebar's flat
 order of tabs follows it, and the UI gets each Pinned tab's folder and each folder's place among its
 parent's children, and builds the tree back (`apps/ui/src/pinned.ts`). Folders are saved with the Pinned
 tabs in `sidebar.json`: each folder (`{"kind": "Folder", "id", "name", "collapsed"}`) comes before what it

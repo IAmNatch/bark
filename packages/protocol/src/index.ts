@@ -1,12 +1,13 @@
 /**
  * What the shell (Electron's main process) and the browser UI (an Effect UI page in its own view) say to
- * each other. The shell owns the tabs and sends the whole `BrowserState` on every change, to the sidebar's
+ * each other. The shell owns the tabs and sends versioned `BrowserUpdate` messages, to the sidebar's
  * view and the command palette's; they send `ShellCommand`s back. Both sides decode what they receive with these Schemas.
  */
 
 export { TabId } from "./tab-id.ts"
 export * from "./tab.ts"
 export * from "./state.ts"
+export * from "./browser-update.ts"
 export * from "./commands.ts"
 
 export {

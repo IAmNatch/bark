@@ -1,6 +1,6 @@
 /**
  * The UI never loads a site's icon itself. A `data:` icon (a site's inline favicon, Arc's favicon cache,
- * an extension's icon) is kilobytes, and the UI gets the browser's whole state on every change; a web icon
+ * an extension's icon) can add kilobytes to each update of a tab. A web icon
  * loaded by the UI's page would go without the cookies of the profile it belongs to, so a site behind a
  * sign-in would answer with its sign-in page instead. So the UI gets a short `bark-icon:` URL for either,
  * and the shell serves it: a `data:` URL as it is, a web one fetched in its owner's session, as Chromium's

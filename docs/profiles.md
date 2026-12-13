@@ -49,3 +49,14 @@ which then counts as off). A file that is a list (the tabs, closed tabs, Archive
 folders, boosts and downloads) is read entry by entry: an entry this Bark cannot read, one a later Bark
 wrote say, is left out and the rest are kept, with the file as it was kept beside it once
 (`apps/shell/src/recovery.ts`). Each of these is logged by the file's name alone.
+
+Each regular profile tracks unsaved changes to its sidebar, closed tabs and browsing history separately.
+Title and icon changes can wait up to ten seconds before a save. A structural tab change schedules a
+save within a second. If a write fails, Bark retries with increasing delays up to 30 seconds. On close,
+it tries to write the latest state synchronously while pages can still report their history.
+
+When a Favorite or Pinned tab is removed or moves to Today, Bark also keeps a copy of the Favorites,
+Pinned tabs and folders from before the first removal in that batch. The profile's
+`pinned-recovery.json` uses the sidebar format and excludes Today tabs and navigation histories.
+It is for manual recovery. With Bark closed, back up `sidebar.json` before copying any missing entries
+and their parent folders from the recovery file. The next batch of removals can replace this copy.

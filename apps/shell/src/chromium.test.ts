@@ -11,7 +11,7 @@ import {
 	placeBookmarks,
 	profilesOf,
 } from "./chromium.ts"
-import { folderNode, type PinnedTree, tabNode } from "./pinned.ts"
+import { folderNode, type PinnedTree, tabNode } from "@bark/browser-state/pinned"
 
 const FIXTURES = join(import.meta.dirname, "fixtures")
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8")
