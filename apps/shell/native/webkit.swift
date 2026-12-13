@@ -154,7 +154,7 @@ final class PageWebView: WKWebView {
   }
 }
 
-final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   let id: Int
   let ui: Bool
   #if EMBEDDED
@@ -173,7 +173,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   }
   var title: NSKeyValueObservation?
   var address: NSKeyValueObservation?
-  init(_ id: Int, _ profile: String?, _ storeId: String?) {
+  private var keySerial = 0
+  private var keyReply: ((Any?, String?) -> Void)?
+  init(_ id: Int, _ profile: String?, _ storeId: String?, _ keyScript: String?) {
     self.id = id
     ui = profile == nil
     let config = WKWebViewConfiguration()
@@ -201,6 +203,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     view = page
     super.init()
     if !ui {
+      if let keyScript {
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "securityKey")
+        config.userContentController.addUserScript(
+          WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      }
       // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
       page.keyDown = { [weak self] event in
         if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
@@ -227,7 +234,39 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       }
     }
   }
+  func answerKey(_ serial: Int? = nil, _ value: String = "null") {
+    guard serial == nil || serial == keySerial else { return }
+    let reply = keyReply
+    keyReply = nil
+    reply?(value, nil)
+  }
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    let source = message.frameInfo.securityOrigin
+    guard !ui, message.webView === view, message.frameInfo.isMainFrame,
+      message.name == "securityKey", let request = message.body as? String,
+      request.utf8.count <= 262144, source.protocol == "https", !source.host.isEmpty
+    else { replyHandler("null", nil); return }
+    let port = source.port == 0 || source.port == 443 ? "" : ":\(source.port)"
+    let origin = "https://\(source.host)\(port)"
+    if request.isEmpty {
+      answerKey()
+      replyHandler("null", nil)
+    } else {
+      guard keyReply == nil, view.window?.isKeyWindow == true, !view.isHiddenOrHasHiddenAncestor,
+        let url = view.url, url.scheme == "https", url.host == source.host,
+        (url.port ?? 443) == (source.port == 0 ? 443 : source.port)
+      else { replyHandler("null", nil); return }
+      keyReply = replyHandler
+    }
+    keySerial += 1
+    emit("SecurityKey", id, ["serial": keySerial, "origin": origin, "request": request])
+  }
   func dispose() {
+    answerKey()
+    view.configuration.userContentController.removeScriptMessageHandler(forName: "securityKey", contentWorld: .page)
     view.configuration.userContentController.removeScriptMessageHandler(forName: "bark")
     view.navigationDelegate = nil
     view.stopLoading()
@@ -269,9 +308,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     }
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    answerKey()
     emit("Start", id)
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    answerKey()
     emit("Commit", id, ["url": webView.url?.absoluteString ?? ""])
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -290,7 +331,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) { fail(error) }
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { emit("Crash", id) }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { answerKey(); emit("Crash", id) }
 }
 var pages = [Int: Tab]()
 final class Surface: NSView { override var isFlipped: Bool { true } }
@@ -350,8 +391,9 @@ func apply(_ cmd: Object) {
   switch op {
   case "window": windows[id] = Host(id, cmd)
   case "create":
-    pages[id] = Tab(id, profile, cmd["store"] as? String)
+    pages[id] = Tab(id, profile, cmd["store"] as? String, cmd["keyScript"] as? String)
     emit("Ready", id)
+  case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "dispose": pages.removeValue(forKey: id)?.dispose()
   case "retire": if let profile { stores.removeValue(forKey: profile) }
   case "frame":

@@ -5,6 +5,7 @@
  * (`preload.ts`) and tell the browser of a page's media (`media-preload.ts`).
  */
 import { privatePartition, profilePartition } from "./partition.ts"
+import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { cookiesForUrl } from "../cookies.ts"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import {
@@ -1101,17 +1102,52 @@ const cookieDetailsOf = (cookie: Electron.Cookie): CookieDetails => {
 		: { ...shared, expirationDate: cookie.expirationDate }
 }
 
+// A certificate exception must never let a site ask the native helper for a credential.
+const untrustedOrigins = new Set<string>()
+
 /** A page view of the session's, which asks the session's handlers to sign in and pick Bluetooth devices. */
 const createPageView = (session: Session): View => {
 	const { native, handlers, runFork: launch } = sessionOf(session)
 	const abort = new AbortController()
 	const runFork = <A, E>(effect: Effect.Effect<A, E>) => launch(effect, { signal: abort.signal })
 	const view = viewFor(
-		new WebContentsView({ webPreferences: { session: native, sandbox: true, contextIsolation: true } }),
+		new WebContentsView({
+			webPreferences: {
+				session: native,
+				sandbox: true,
+				contextIsolation: true,
+				preload: securityKeysAvailable
+					? join(import.meta.dirname, "security-key-preload.cjs")
+					: undefined,
+			},
+		}),
 	)
 	const contents = view.page
 	const webContents = nativeView(view).webContents
 	webContents.once("destroyed", () => abort.abort())
+	if (securityKeysAvailable) {
+		const keys = securityKeys()
+		webContents.ipc.handle(Channel.securityKey, ({ senderFrame }, request: unknown) => {
+			if (!senderFrame || senderFrame !== webContents.mainFrame || senderFrame.isDestroyed())
+				return "null"
+			const origin = senderFrame.origin
+			if (
+				request !== "" &&
+				(!webContents.isFocused() ||
+					untrustedOrigins.has(origin) ||
+					!senderFrame.url.startsWith("https://") ||
+					new URL(senderFrame.url).origin !== origin)
+			)
+				return "null"
+			return keys.request(origin, request)
+		})
+		webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+			if (isMainFrame && !isSameDocument) keys.cancel()
+		})
+		webContents.on("did-navigate", keys.cancel)
+		webContents.on("render-process-gone", keys.cancel)
+		webContents.once("destroyed", keys.cancel)
+	}
 	// Electron turns off pinching to zoom, which Chrome has; a new document's renderer may start without the
 	// limits, so they are set again on every navigation.
 	const allowPinch = () => void webContents.setVisualZoomLevelLimits(1, 3).catch(() => undefined)
@@ -1216,6 +1252,7 @@ const handleCertificates = (handlers: CertificateHandlers) =>
 			callback: (trusted: boolean) => void,
 			mainFrame: boolean,
 		) => {
+			if (mainFrame && URL.canParse(url)) untrustedOrigins.add(new URL(url).origin)
 			const asking = handlers.untrusted({ url, error, fingerprint: certificate.fingerprint, mainFrame })
 			if (Option.isNone(asking)) return
 			event.preventDefault()

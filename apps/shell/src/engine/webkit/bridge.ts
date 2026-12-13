@@ -1,9 +1,18 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Schema } from "effect"
+import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
+import { installSecurityKeys } from "../webauthn/page.ts"
 import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
 
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
+const keyRequest = Schema.TaggedStruct("SecurityKey", {
+	id: Schema.Int,
+	serial: Schema.Int,
+	origin: Schema.String,
+	request: Schema.String,
+})
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
+const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
 
 /** One local child, one ordered command pipe. Request ids are separate from page identities. */
 export const webKit = (executable: string, assets: string) => {
@@ -35,11 +44,14 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
 	const listeners = new Set<(event: Event) => void>()
+	const readers = new Map<number, ReturnType<typeof securityKeys>>()
 	let next = 0
 	let stopped = false
 	const quit = () => {
 		if (stopped) return
 		stopped = true
+		for (const reader of readers.values()) reader.cancel()
+		readers.clear()
 		stop()
 		for (const resume of pending.values()) resume(failed("WebKit stopped"))
 	}
@@ -55,7 +67,21 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	const receive = (line: string) =>
 		Option.match(decode(line), {
 			onNone: () => console.warn("Invalid WebKit event"),
-			onSome: dispatch,
+			onSome: (event) => {
+				if (event._tag === "SecurityKey") {
+					const { id, serial, origin, request } = event
+					const reader = readers.get(id)
+					if (reader)
+						void reader.request(origin, request).then((value) => {
+							if (readers.get(id) === reader)
+								write(JSON.stringify({ op: "securityKey", id, serial, value }))
+						})
+					return
+				}
+				if (event._tag === "Start" || event._tag === "Commit" || event._tag === "Crash")
+					readers.get(event.id)?.cancel()
+				dispatch(event)
+			},
 		})
 	const transport: Transport = {
 		name: "WebKit",
@@ -67,7 +93,16 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			}
 		},
 		send: (cmd) => {
-			if (!stopped) write(JSON.stringify(cmd))
+			if (stopped) return
+			if (cmd.op === "create" && cmd.profile !== null && securityKeysAvailable) {
+				readers.set(cmd.id, securityKeys())
+				return write(JSON.stringify({ ...cmd, keyScript }))
+			}
+			if (cmd.op === "dispose") {
+				readers.get(cmd.id)?.cancel()
+				readers.delete(cmd.id)
+			}
+			write(JSON.stringify(cmd))
 		},
 		request: (request) =>
 			Effect.suspend(() => {

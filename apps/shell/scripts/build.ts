@@ -1,12 +1,11 @@
 /**
- * Bundles the main process (ESM) and the four preloads (CommonJS, since they run sandboxed: the UI's, the
- * page agents' code runs in, the tabs', for their media, and the extensions') into `dist/`, and with them
+ * Bundles the main process (ESM) and sandboxed preloads (CommonJS) into `dist/`, along with
  * the script a styled shot's page draws its 3D with (`src/control/shot/stage`). On a Mac, also the native
  * helpers and the Dock's app icon pictures.
  * The extension libraries stay external: they find their own preload scripts in `node_modules`.
  */
 import { tablerLicense, widgetCss } from "@bark/mod-ui/theme"
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
+import { copyFileSync, rmSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const external: Array<string> = ["electron", "electron-chrome-extensions", "electron-chrome-web-store"]
@@ -53,13 +52,13 @@ const builds = await Promise.all([
 		naming: "code-preload.cjs",
 	}),
 	Bun.build({
-		entrypoints: ["src/media-preload.ts"],
+		entrypoints: ["src/media-preload.ts", "src/security-key-preload.ts"],
 		outdir: "dist",
 		target: "node",
 		format: "cjs",
 		// Every tab's page runs it, sandboxed.
 		external: ["electron"],
-		naming: "media-preload.cjs",
+		naming: "[name].cjs",
 	}),
 	Bun.build({
 		entrypoints: ["src/extension-preload.ts"],
@@ -109,6 +108,29 @@ if (process.platform === "darwin") {
 	const MACOS = "13.0"
 	const ARCHS = ["arm64", "x86_64"] as const
 	const ok = (cmd: Array<string>) => Bun.spawnSync(cmd, { stderr: "inherit" }).exitCode === 0
+
+	// Build the USB key helper for the running Mac, or the release's target architecture.
+	const key = "dist/bark-security-key"
+	rmSync(key, { force: true })
+	const arch = process.env.BARK_MAC_ARCH ?? process.arch
+	const target = arch === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"
+	if (
+		Bun.which("cargo") &&
+		ok([
+			"cargo",
+			"build",
+			"--locked",
+			"--release",
+			"--manifest-path",
+			"native/security-key/Cargo.toml",
+			"--target",
+			target,
+			"--target-dir",
+			"dist/keys",
+		])
+	) {
+		copyFileSync(`dist/keys/${target}/release/bark-security-key`, key)
+	} else console.warn("USB security key PIN entry needs Rust and the macOS target " + target)
 
 	const slices = ARCHS.map((arch) => ({ arch, out: `dist/haptics-${arch}` }))
 	const swift =

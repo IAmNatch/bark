@@ -117,9 +117,10 @@
 			const chromium =
 				navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium") ||
 				(navigator.vendor === "Google Inc." && /Chrome\//.test(navigator.userAgent))
-			const webkit =
+			// WKWebView reserves window.webkit when it has a script message handler.
+			const isWebKit =
 				navigator.vendor === "Apple Computer, Inc." && CSS.supports("font", "-apple-system-body")
-			if (chromium !== webkit) {
+			if (chromium !== isWebKit) {
 				const name = chromium ? "Chromium" : "WebKit"
 				document.querySelector("main").dataset.engine = name
 				document.querySelector("h1").textContent = name

@@ -18,7 +18,7 @@ bun run --cwd apps/ui build
 (cd apps/shell && bun run build && bun scripts/webkit.ts --package)
 swiftc -O apps/shell/native/preview-cleanup.swift -o $WORK/preview-cleanup
 mkdir -p $WORK/app/dist $WORK/ui
-cp apps/shell/dist/{chromium.js,check.html,embedded-webkit.node,shot-stage.js,widget-runtime.js,*.cjs,haptics,floating-pip.node} $WORK/app/dist/
+cp apps/shell/dist/{chromium.js,check.html,embedded-webkit.node,shot-stage.js,widget-runtime.js,*.cjs,haptics,bark-security-key,floating-pip.node} $WORK/app/dist/
 cp -R apps/ui/dist $WORK/ui/dist
 bun -e "
 const shell = await Bun.file('apps/shell/package.json').json()
@@ -33,7 +33,7 @@ console.log((await Bun.file(Bun.resolveSync('electron/package.json', '$PWD/apps/
 bunx @electron/packager@18.4.4 $WORK/app "Bark Hybrid" \
 	--platform=darwin --arch=$ARCH --electron-version=$(cat $WORK/version) \
 	--download.mirrorOptions.mirror=https://github.com/castlabs/electron-releases/releases/download/ \
-	--out=$OUT --overwrite --no-prune --asar.unpack='{*.node,haptics}' \
+	--out=$OUT --overwrite --no-prune --asar.unpack='{*.node,haptics,bark-security-key}' \
 	--extra-resource=$WORK/preview-cleanup --app-bundle-id=dev.bark.hybrid --extra-resource=$WORK/ui --extra-resource=apps/shell/dist/dock-icons
 APP="$OUT/Bark Hybrid-darwin-$ARCH/Bark Hybrid.app"
 bun apps/shell/scripts/fuses.ts "$APP"

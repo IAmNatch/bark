@@ -1,3 +1,4 @@
+import { checkSecurityKey } from "./security-key-smoke.ts"
 import type { ExtensionPopup } from "@bark/engine"
 import { join } from "node:path"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -18,6 +19,7 @@ const runtime = developmentBrowser().pipe(Layer.provideMerge(Layer.mergeAll(Elec
 const start = performance.now()
 const verify = Effect.gen(function* () {
 	const ui = yield* verifyBrowser(start)
+	yield* Effect.promise(checkSecurityKey)
 	const browser = yield* Browser
 	const editor = browser.openTab("about:blank", true, "Today")
 	const page = browser.contentsOf(editor)

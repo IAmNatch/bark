@@ -22,6 +22,7 @@
 				"src/preload.ts",
 				"src/code-preload.ts",
 				"src/media-preload.ts",
+				"src/security-key-preload.ts",
 				"src/extension-preload.ts",
 				"src/side-panel-preload.ts",
 				// Built on its own into `dist/shot-stage.js`, which a styled shot's page runs.

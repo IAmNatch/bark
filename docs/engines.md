@@ -53,6 +53,34 @@ WKWebView is cut away, and leaves clicks, where a Chromium view stacked above it
 (`src/engine/webkit/holes.ts`). A Chromium page in Peek shows through the overlay that draws its card, and
 through a WebKit tab under it, so any view can be over any other.
 
+## USB security keys and passkeys
+
+On macOS, Chromium and WebKit share a USB security key prompt for registration and sign-in on top-level
+HTTPS pages. Choose **Use USB Security Key**, then follow the prompts to insert the key, enter its PIN
+if requested and touch it. **Other Options** continues with the engine's own provider when the site
+allows one. Platform-only requests, conditional autofill, iframes and unsupported extensions go
+straight to the engine. This helper supports USB, including passkeys stored on a FIDO2 key. NFC and
+synced password managers depend on the engine.
+
+[The helper](../apps/shell/native/security-key/src/main.rs) uses Mozilla's `authenticator` crate.
+It checks the relying party against the engine's origin and the public suffix list, constructs the
+client data, and collects the PIN in a native secure field. The PIN stays in the helper. Install Rust
+with Cargo to build it. Development without Cargo uses the engine's normal WebAuthn behavior. Both Mac
+packagers require the helper. Cross-building Intel on Apple Silicon needs `rustup target add x86_64-apple-darwin`.
+
+To connect another engine, install [the page script](../apps/shell/src/engine/webauthn/page.ts) at
+document start when `securityKeysAvailable` is true. Give each tab its own
+[securityKeys()](../apps/shell/src/engine/webauthn/host.ts). Forward the script's string to
+`request(origin, message)` and return its reply only to that document. Obtain the origin from the
+engine's trusted frame metadata. Only accept foreground main frames with valid HTTPS certificates.
+An empty message aborts a pending request. Call `cancel()` on navigation, renderer loss and disposal.
+The WebKit adapter uses a separate reply channel and never exposes the UI bridge.
+
+Run `cargo test --locked --manifest-path apps/shell/native/security-key/Cargo.toml --target-dir apps/shell/dist/keys`
+on macOS for the native checks. `bun run test:electron` exercises the sandboxed preload with a simulated
+response. To check a physical key, use a test account with a backup sign-in method. Register a USB key,
+sign out and sign back in with the same key in each engine. Also cancel the PIN prompt and retry.
+
 ## Package a local preview
 
 Run `bun run package:hybrid` on a Mac with the same prerequisites and npm. It builds **Bark Hybrid.app**
