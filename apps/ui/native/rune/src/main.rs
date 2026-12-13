@@ -1,4 +1,5 @@
 mod backdrop;
+mod drag;
 mod fields;
 mod images;
 mod intro;
@@ -228,22 +229,6 @@ impl Tree {
         println!("event {event}");
     }
 
-    fn drop_at(&self, kind: &str, [x, y]: [f32; 2]) {
-        for (id, bounds) in self.targets.borrow().iter().rev() {
-            let rect @ [l, t, w, h] = bounds.get();
-            if x >= l && x < l + w && y >= t && y < t + h {
-                println!(
-                    "event {}",
-                    json!({"kind":kind,"id":id,"x":x-l,"y":y-t,"rect":rect,"value":if self.nodes[id].class("split-panes") {"split-panes"} else {""}})
-                );
-                return;
-            }
-        }
-        if kind == "dragover" {
-            println!("event {}", json!({"kind":kind,"id":0}));
-        }
-    }
-
     // Effect can patch a title, favicon or close button without patching
     // its row. Inspect only mounted descendants, never the entire tab list.
     fn row_version(&self, id: Id) -> usize {
@@ -263,7 +248,7 @@ impl Tree {
             attr(k).map(|name| self.palette.get(name).map(String::as_str).unwrap_or(name))
         };
         let color = |k: &str| ink(k).and_then(hex);
-        let target = if self.dragging && (handles("drop") || class("split-panes")) {
+        let target = if self.dragging && item.drop_value().is_some() {
             let bounds = self
                 .anchors
                 .get(&id)
@@ -767,8 +752,10 @@ impl Tree {
             }
             if attr("disabled").is_none() {
                 el = el.focusable(true).on_press_tx(move |s: &mut Tree, tx| {
-                    if s.suppress_click.take() != Some(id) {
-                        if s.nodes[&id].attrs.contains_key("toggle") {
+                    if s.suppress_click.take() != Some(id)
+                        && let Some(node) = s.nodes.get(&id)
+                    {
+                        if node.attrs.contains_key("toggle") {
                             s.event(id, "change")
                         } else {
                             s.event(id, "click");
