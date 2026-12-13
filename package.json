@@ -32,6 +32,8 @@
 		"dev:webkit": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/webkit.ts",
 		"dev:netflix": "bun run dev:webkit --netflix",
 		"dev:hybrid": "bun run dev:webkit --hybrid",
+		"build:ladybird": "cd apps/shell && bun scripts/ladybird.ts",
+		"dev:ladybird": "bun run --cwd apps/ui build && cd apps/shell && bun run build && BARK_LADYBIRD=1 bunx electron .",
 		"package:hybrid": "scripts/pack-hybrid.sh",
 		"test:fairplay": "bun run dev:webkit --fairplay",
 		"test:hybrid": "bun run dev:hybrid --smoke",

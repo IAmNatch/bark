@@ -120,13 +120,71 @@ browser, the registry or the router:
    (with `isStopped` and `onStop`) and a `NativeSurfaceHost` that forwards `stack` to it. Fail with
    `HostStartFailed` if it cannot start, and quit the transport with `HostExited` when it exits.
 2. Build the engine with `portablePlatform(transport, root, persistent)` and wrap it with
-   `portableAdapter(engine, transport, { id, name, extra }, surface)`, where `extra` lists capabilities
-   the engine adds, such as `FairPlay`, and `surface` registers each view as `Surface.Native`.
+   `portableAdapter(engine, transport, { id, name, extra, capabilities }, surface)`, where `extra` lists
+   capabilities the engine adds, such as `FairPlay`, `capabilities` replaces the list for an engine that does
+   less than the protocol allows, and `surface` registers each view as `Surface.Native`.
 3. Add the adapter to `EngineSetup.others`, as [`hybrid.ts`](../apps/shell/src/engine/electron/hybrid.ts)
    does for WebKit. It appears in Settings and the command bar, can be chosen per site and is skipped
    while it is unavailable.
 
 An in-process engine implements `EngineAdapter` directly; `adapterOf` builds one from an `Engine`.
+
+## Open sites in Ladybird (experimental, macOS)
+
+[Ladybird](https://ladybird.org) is the third engine, registered the way the section above describes. It
+has no embedding API, so Bark builds it from source with a host of its own:
+
+1. `bun run build:ladybird` clones Ladybird at the release `apps/shell/scripts/ladybird.ts` pins into
+   `~/.cache/bark/ladybird` (or `BARK_LADYBIRD_DIR`), adds Bark's host to its build, and builds both. It needs
+   Xcode 26, Rust and the Homebrew packages that script lists. The first build takes an hour or more.
+2. `bun run dev:ladybird` starts Bark with `BARK_LADYBIRD=1`, which turns on WebKit too. Set
+   `BARK_LADYBIRD_HOST` to use a host built somewhere else. A packaged Bark never opens Ladybird.
+3. **Settings → General → Open this site in**, or the command bar, puts the shown site in Ladybird. Without
+   the host, Ladybird is not registered and its sites open in Chromium.
+
+How it plugs in:
+
+- `ladybirdHost` ([webkit/host.ts](../apps/shell/src/engine/webkit/host.ts)) acquires it with
+  `Effect.acquireRelease`: the WebKit addon, on a channel of its own (`connect(receive, "ladybird")` in
+  [embedded-webkit.c](../apps/shell/native/embedded-webkit.c)), so its commands, events and request serials
+  never mix with WebKit's. Releasing it ends every Ladybird host. If it cannot start, Bark logs it and goes on
+  without Ladybird.
+- [hybrid.ts](../apps/shell/src/engine/electron/hybrid.ts) wraps it with `portableAdapter` as `Ladybird`,
+  with exactly the capabilities it has: `Find`, `Zoom`, `Mute` and `ClearAll`. The registry and router do the
+  rest. No cookie capability means the router never syncs cookies into or out of it (`CookieSync.canSync`),
+  and `ProfileState` reports clearing one site or the cache as `UnsupportedOperation` instead of skipping it.
+- Its pages register as native surfaces of their own host. Each host orders its own views in the window
+  (`stack`), so between WebKit's and Ladybird's views the order follows host order.
+
+`BarkLadybird` ([native/ladybird](../apps/shell/native/ladybird)) stands in for Ladybird's own UI. It starts
+Ladybird's Hub, makes a Hub view for each page, and speaks the portable protocol on its standard input and
+output. It draws nothing: Ladybird's Compositor commits each page into a CoreAnimation context, and
+[ladybird.swift](../apps/shell/native/ladybird.swift) shows that context in Bark's window with a
+`CALayerHost` and sends the page's mouse and key events back in Ladybird's terms.
+
+Each website data store gets a host and Hub of its own, with its own Ladybird profile under the browser's
+`Ladybird` folder (named by the store's ID), so profiles never share cookies or storage. A profile kept in
+memory gets a host on a temporary folder, removed when the host ends. A host starts with the store's first
+Ladybird page and reports `Started` once its Hub is up. When a host ends, Bark fails the requests it had
+sent there, fails pages still being made, and shows the others as crashed; reloading one makes its view
+again in a new host. A host that ends three times in 30 seconds before starting is not tried again until
+that settles. The addon writes to hosts off the main thread and drops pointer moves while a host falls
+behind, so a stalled host never stalls the window.
+
+The host reports a navigation once its document commits (`view_top_level_navigation_commit`), not while
+the address is provisional, and Back or Forward to an entry its view never had (a tab switched into
+Ladybird, or woken) loads the address Bark remembers. Find reports Ladybird's own match count, zoom steps
+to the nearest of Ladybird's levels, and mute is passed on.
+
+What does not work yet:
+
+- Cookies stay in Ladybird: a switch neither brings a sign-in in nor takes one out. Clearing all of a
+  store's data ends its host and removes its folder; its pages crash and load again, signed out.
+- Bark's scripts and page captures fail, and Ladybird's dialogs, permission prompts, context menus, file
+  pickers and downloads have no UI. Alerts, confirms, prompts and file pickers answer as if dismissed.
+- Text input goes key by key: no input methods, dead keys or Emoji & Symbols.
+- A popup or a link with a target opens as a new Bark tab in its site's engine, with no link to its opener.
+- The Hub protocol changes between Ladybird releases, so the host builds only against the pinned one.
 
 ## Package a local preview
 

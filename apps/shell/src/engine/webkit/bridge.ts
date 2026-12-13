@@ -33,8 +33,19 @@ export const webKit = (executable: string, assets: string) => {
 	return { transport, exited }
 }
 
-/** The standalone child and the embedded WKWebView use the same commands and native events. */
-export const webKitTransport = (write: (line: string) => void, stop: () => void) => {
+/**
+ * The standalone child and the embedded WKWebView use the same commands and native events, as does any other
+ * host on the portable protocol (Ladybird's), which names its own engine.
+ */
+export const webKitTransport = (
+	write: (line: string) => void,
+	stop: () => void,
+	identity: { readonly engine: EngineId; readonly isolatedWorlds: boolean } = {
+		engine: WEBKIT,
+		isolatedWorlds: true,
+	},
+) => {
+	const { engine } = identity
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
@@ -43,7 +54,7 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	let next = 0
 	/** Why the host stopped, once it has: quit on purpose, or gone (`HostExited`). */
 	let stopped: HostExited | undefined
-	const quit = (why = new HostExited({ engine: WEBKIT, code: 0 })) => {
+	const quit = (why = new HostExited({ engine, code: 0 })) => {
 		if (stopped !== undefined) return
 		stopped = why
 		stop()
@@ -62,12 +73,12 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	)
 	const receive = (line: string) =>
 		Option.match(decode(line), {
-			onNone: () => console.warn(new ProtocolError({ engine: WEBKIT, message: "Invalid event" })),
+			onNone: () => console.warn(new ProtocolError({ engine, message: "Invalid event" })),
 			onSome: dispatch,
 		})
 	const transport: Transport = {
-		name: "WebKit",
-		isolatedWorlds: true,
+		name: engine,
+		isolatedWorlds: identity.isolatedWorlds,
 		listen: (listener) => {
 			listeners.add(listener)
 			return () => {
@@ -92,8 +103,7 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 				}).pipe(
 					Effect.timeoutOrElse({
 						duration: "15 seconds",
-						orElse: () =>
-							failed(new ProtocolError({ engine: WEBKIT, message: "Request timed out" })),
+						orElse: () => failed(new ProtocolError({ engine, message: "Request timed out" })),
 					}),
 					Effect.ensuring(Effect.sync(() => pending.delete(serial))),
 				)

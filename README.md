@@ -115,6 +115,8 @@ Environment variables for development:
 - `BARK_UPDATES=0`: turn updates off.
 - `BARK_TELEMETRY=0` or `1`: force anonymous telemetry (including the daily count) off or on.
 - `BARK_EVENTS_URL`: send telemetry to this endpoint instead of `https://events.barkbrowser.com`.
+- `BARK_LADYBIRD=1`: on macOS, let sites open in Ladybird beside Chromium and WebKit, with a host built by
+  `bun run build:ladybird` (experimental, not in a packaged Bark; see [Swapping browser engines](docs/engines.md)).
 
 Pass `--remote-debugging-port=9333` to drive the UI, the tabs and extension workers over the DevTools
 protocol.

@@ -93,6 +93,8 @@ export interface CookieSync {
 		url: string,
 		mode: SyncMode,
 	) => Effect.Effect<void, MigrationFailed | UnsupportedOperation>
+	/** Whether both engines declare what a sync from `from` into `into` needs, so `sync` can run at all. */
+	readonly canSync: (from: EngineId, into: EngineId) => boolean
 }
 
 /** `site` keys a sync's lock and baselines: syncs of one site and profile run one at a time. */
@@ -109,9 +111,13 @@ export const makeCookieSync = (
 		locks.set(site, made)
 		return made
 	}
+	const missingOf = (engine: EngineId, needs: ReadonlyArray<EngineCapability>) => {
+		const store = stores.find((each) => each.engine === engine)
+		return needs.find((need) => store?.capabilities.has(need) !== true)
+	}
 	const storeOf = (engine: EngineId, needs: ReadonlyArray<EngineCapability>) => {
 		const store = stores.find((each) => each.engine === engine)
-		const missing = needs.find((need) => store?.capabilities.has(need) !== true)
+		const missing = missingOf(engine, needs)
 		return store === undefined || missing !== undefined
 			? Effect.fail(
 					new UnsupportedOperation({ engine, operation: missing ?? needs[0] ?? "CookieRead" }),
@@ -119,6 +125,7 @@ export const makeCookieSync = (
 			: Effect.succeed(store)
 	}
 	return {
+		canSync: (from, into) => missingOf(from, READ) === undefined && missingOf(into, WRITE) === undefined,
 		sync: (from, into, url, mode) =>
 			Effect.gen(function* () {
 				const source = yield* storeOf(from, READ)

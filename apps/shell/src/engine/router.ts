@@ -91,20 +91,24 @@ export class EngineRouter extends Context.Service<
 						// A switch with the fresher sign-in makes the new engine's cookies the old one's. Any other
 						// page merges in what changed in the engines that opened the site, and in the primary's,
 						// where sign-ins start.
-						const syncs = !web
-							? []
-							: replacing?.carriesSignIn === true
-								? [{ from: replacing.engine, mode: "Mirror" as const }]
-								: [
-										...new Set([
-											...profile.visitorsOf(url),
-											...(into === primary ? [] : [primary]),
-										]),
-									]
-										.filter(
-											(engine) => engine !== into && profile.engines.includes(engine),
-										)
-										.map((from) => ({ from, mode: "Merge" as const }))
+						// Only between engines that can both carry cookies: one that cannot (Ladybird) keeps its own.
+						const syncs = (
+							!web
+								? []
+								: replacing?.carriesSignIn === true
+									? [{ from: replacing.engine, mode: "Mirror" as const }]
+									: [
+											...new Set([
+												...profile.visitorsOf(url),
+												...(into === primary ? [] : [primary]),
+											]),
+										]
+											.filter(
+												(engine) =>
+													engine !== into && profile.engines.includes(engine),
+											)
+											.map((from) => ({ from, mode: "Merge" as const }))
+						).filter(({ from }) => profile.cookies.canSync(from, into))
 						profile.visited(into, url)
 						const operation = replacing === undefined ? "Open" : "Switch"
 						const annotations = {

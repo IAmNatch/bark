@@ -147,7 +147,8 @@ if (process.platform === "darwin") {
 	// `src/engine/electron/hybrid.ts`), for sites that open in WebKit beside Chromium. Built again only once
 	// its sources change. Its C half needs Node's headers, from the `node` on the PATH; without them, or
 	// Swift's compiler, the browser builds anyway, with Chromium for every site.
-	const webKitSources = ["native/webkit.swift", "native/embedded-webkit.c"]
+	// `native/ladybird.swift` shows experimental Ladybird pages in the same window (`BARK_LADYBIRD=1`).
+	const webKitSources = ["native/webkit.swift", "native/ladybird.swift", "native/embedded-webkit.c"]
 	const modified = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 	if (Math.max(...webKitSources.map(modified)) > modified("dist/embedded-webkit.node")) {
 		const node = Bun.spawnSync(["node", "-p", "process.execPath"]).stdout.toString().trim()
@@ -182,6 +183,7 @@ if (process.platform === "darwin") {
 						"-D",
 						"EMBEDDED",
 						"native/webkit.swift",
+						"native/ladybird.swift",
 						object,
 						"-Xlinker",
 						"-undefined",

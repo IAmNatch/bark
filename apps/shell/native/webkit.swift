@@ -635,7 +635,10 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
   guard let pointer, let order = cmd["pages"] as? [Int] else { return 0 }
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   let surfaces = order.compactMap { pages[$0]?.container }
-  for case let surface as WebSurface in parent.subviews where !surfaces.contains(surface) {
+  // Only WebKit's own surfaces: another engine's in the window (Ladybird's) are that engine's to stack.
+  let mine = Set(pages.values.map { ObjectIdentifier($0.container) })
+  for case let surface as WebSurface in parent.subviews
+  where mine.contains(ObjectIdentifier(surface)) && !surfaces.contains(surface) {
     surface.removeFromSuperview()
   }
   // The overlay parks below the sidebar when closed. Hide it there because AppKit

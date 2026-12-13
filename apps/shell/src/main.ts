@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Cause, Effect, Layer } from "effect"
 import { app, crashReporter, dialog, nativeImage, safeStorage } from "electron"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { release } from "node:os"
+import { homedir, release } from "node:os"
 import { join } from "node:path"
 import { serveControl } from "./control/Control.ts"
 import { ElectronDesktop } from "./engine/electron/ElectronDesktop.ts"
@@ -138,8 +138,23 @@ const requireKeyStore = async () => {
 const hybridEngine =
 	process.platform === "darwin" &&
 	Number.parseInt(release(), 10) >= 23 &&
-	(process.env.BARK_HYBRID ?? (shell.beta ? "1" : "0")) === "1" &&
+	(process.env.BARK_HYBRID ?? (shell.beta || process.env.BARK_LADYBIRD === "1" ? "1" : "0")) === "1" &&
 	existsSync(join(import.meta.dirname, "embedded-webkit.node"))
+
+/**
+ * Bark's host for Ladybird pages (`scripts/ladybird.ts` builds it), when `BARK_LADYBIRD=1` asks for them
+ * beside WebKit: experimental, and never in a packaged Bark. `BARK_LADYBIRD_HOST` names a host built elsewhere.
+ */
+const ladybirdHost = (() => {
+	if (!hybridEngine || app.isPackaged || process.env.BARK_LADYBIRD !== "1") return undefined
+	const executable =
+		process.env.BARK_LADYBIRD_HOST ||
+		join(
+			process.env.BARK_LADYBIRD_DIR || join(homedir(), ".cache/bark/ladybird"),
+			"Build/release/bin/Ladybird.app/Contents/MacOS/BarkLadybird",
+		)
+	return existsSync(executable) ? executable : undefined
+})()
 
 /**
  * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron,
@@ -151,7 +166,7 @@ const hybridEngine =
  * browser must still start, so it can update out of it.
  */
 const engine = hybridEngine
-	? hybridPlatform(app.getPath("userData"), true).pipe(
+	? hybridPlatform(app.getPath("userData"), true, ladybirdHost).pipe(
 			Layer.catchTag("HostStartFailed", (error) =>
 				Layer.unwrap(
 					Effect.logError("Could not load WebKit; every site opens in Chromium", error.cause).pipe(

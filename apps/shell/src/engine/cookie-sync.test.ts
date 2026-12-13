@@ -116,6 +116,18 @@ describe("Cookie sync between engines", () => {
 			}),
 		))
 
+	it("says a sync can run only when both engines declare what it needs", () => {
+		const both = jar("Chromium", [])
+		const reader = jar("WebKit", [], { capabilities: ["CookieRead"] })
+		const none = jar("Ladybird", [], { capabilities: [] })
+		const sync = makeCookieSync([both.store, reader.store, none.store], siteOf)
+		const ladybird = EngineId.make("Ladybird")
+		expect(sync.canSync(webKit, chromium)).toBe(true)
+		expect(sync.canSync(chromium, webKit)).toBe(false)
+		expect(sync.canSync(chromium, ladybird)).toBe(false)
+		expect(sync.canSync(ladybird, chromium)).toBe(false)
+	})
+
 	it("refuses to sync into an engine that cannot delete cookies", () =>
 		Effect.runPromise(
 			Effect.gen(function* () {

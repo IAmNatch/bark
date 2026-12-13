@@ -16,6 +16,7 @@
 			"entry": [
 				"src/main.ts",
 				"scripts/electron-smoke.ts",
+				"scripts/ladybird.ts",
 				"src/engine/trial/{launcher,webkit}.ts",
 				"src/engine/electron/chromium.ts",
 				"src/engine/electron/smoke.ts",

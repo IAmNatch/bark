@@ -39,6 +39,8 @@ export const portableAdapter = (
 		readonly id: EngineId
 		readonly name: string
 		readonly extra: ReadonlyArray<EngineCapability>
+		/** Exactly what the engine can do, for one that does less than the portable protocol allows. */
+		readonly capabilities?: ReadonlyArray<EngineCapability>
 	},
 	surface?: (view: View) => Surface,
 ) =>
@@ -55,7 +57,7 @@ export const portableAdapter = (
 		{
 			id: identity.id,
 			name: identity.name,
-			capabilities: new Set([...capabilitiesOf(engine), ...identity.extra]),
+			capabilities: new Set(identity.capabilities ?? [...capabilitiesOf(engine), ...identity.extra]),
 			isAvailable: () => !transport.isStopped(),
 			availability: Stream.callback<boolean>((queue) =>
 				Effect.acquireRelease(

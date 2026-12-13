@@ -3,7 +3,8 @@
  * Chromium's are Electron's own views, WebKit's are WKWebViews the embedded host (`NativeHost`) puts over
  * them. Chromium is the primary engine; WebKit registers beside it as an adapter (`EngineSetup`), and each
  * of its views as a native surface, so the window stacks both engines' views in one order (`surfaces.ts`).
- * Which engine a page is in is the registry's to say, never a page's id.
+ * Which engine a page is in is the registry's to say, never a page's id. With a Ladybird host (experimental),
+ * Ladybird registers the same way, as a third adapter on a host of its own (`ladybirdHost`).
  */
 import { Engine, UiHost, type View, WindowHost } from "@bark/engine"
 import { EngineId } from "@bark/protocol"
@@ -12,7 +13,7 @@ import { EngineSetup } from "../registry.ts"
 import { portableAdapter, portablePlatform } from "../portable/platform.ts"
 import { nativeIdOf } from "../portable/view.ts"
 import { composited, mixedWindow, registerSurface, Surface } from "../surfaces.ts"
-import { NativeHost } from "../webkit/host.ts"
+import { type EmbeddedHost, ladybirdHost, NativeHost } from "../webkit/host.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
 import { nativeView, nativeWindow, registerView, registerWindow } from "./natives.ts"
 
@@ -26,9 +27,10 @@ const tracked = (view: View): View => {
 /**
  * `root` is the browser's folder. With `persistent`, WebKit keeps each persistent profile's website data
  * on disk, as Chromium does; the trials keep it in memory. Fails with `HostStartFailed` when the addon will
- * not load, for the caller to go on with Chromium alone.
+ * not load, for the caller to go on with Chromium alone. `ladybird` is the Ladybird host's executable, for
+ * sites to open in Ladybird too; when it cannot start, Bark goes on without Ladybird.
  */
-export const hybridPlatform = (root: string, persistent = false) =>
+export const hybridPlatform = (root: string, persistent = false, ladybird?: string) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const host = yield* NativeHost
@@ -41,17 +43,47 @@ export const hybridPlatform = (root: string, persistent = false) =>
 			// is a WKWebView, so it can cover either engine.
 			const overlay = Context.get(webKit, UiHost)
 			const overlayViews = new WeakSet<View>()
-			const nativeSurface = (view: View) => {
+			const surfaceOn = (on: EmbeddedHost) => (view: View) => {
 				const nativeId = nativeIdOf(view.page)
-				if (nativeId === undefined) throw new Error("A WebKit view without its native id")
-				return Surface.Native({ host: host.surfaces, nativeId })
+				if (nativeId === undefined) throw new Error(`A ${on.engine} view without its native id`)
+				return Surface.Native({ host: on.surfaces, nativeId })
 			}
+			const nativeSurface = surfaceOn(host)
 			const webKitAdapter = portableAdapter(
 				kit,
 				host.transport,
 				{ id: host.engine, name: "WebKit", extra: ["FairPlay"] },
 				nativeSurface,
 			)
+			const ladybirdAdapter =
+				ladybird === undefined
+					? undefined
+					: yield* ladybirdHost(ladybird, root).pipe(
+							Effect.flatMap((lady) =>
+								Layer.build(portablePlatform(lady.transport, root, persistent)).pipe(
+									Effect.map((built) =>
+										portableAdapter(
+											Context.get(built, Engine),
+											lady.transport,
+											{
+												id: lady.engine,
+												name: "Ladybird",
+												extra: [],
+												// The Hub runs no scripts of Bark's, reads no cookies, and clears only a whole store.
+												capabilities: ["Find", "Zoom", "Mute", "ClearAll"],
+											},
+											surfaceOn(lady),
+										),
+									),
+								),
+							),
+							Effect.catchTag("HostStartFailed", (error) =>
+								Effect.logWarning(
+									"Could not start Ladybird; its sites open elsewhere",
+									error.cause,
+								).pipe(Effect.as(undefined)),
+							),
+						)
 			const engine = Engine.of({
 				...chrome,
 				createPageView: (session) => tracked(chrome.createPageView(session)),
@@ -82,7 +114,8 @@ export const hybridPlatform = (root: string, persistent = false) =>
 				}),
 				Context.add(EngineSetup, {
 					primary: { id: EngineId.make("Chromium"), name: "Chromium" },
-					others: [webKitAdapter],
+					others:
+						ladybirdAdapter === undefined ? [webKitAdapter] : [webKitAdapter, ladybirdAdapter],
 				}),
 			)
 		}),

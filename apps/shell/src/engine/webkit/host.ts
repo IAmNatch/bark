@@ -16,7 +16,68 @@ import { nativeWindow } from "../electron/natives.ts"
 import { webKitTransport } from "./bridge.ts"
 
 type Send = (command: string, parent?: Buffer) => number
-type Connect = (receive: (line: string) => void) => Send
+/** The addon's entry: WebKit's channel, or another engine's it hosts in the same views (`"ladybird"`). */
+type Connect = (receive: (line: string) => void, channel?: "ladybird") => Send
+
+const loadAddon = (engine: EngineId) =>
+	Effect.try({
+		// SAFETY: the addon's module is the `connect` function `native/embedded-webkit.c` exports.
+		try: () => createRequire(import.meta.url)("./embedded-webkit.node") as Connect,
+		catch: (cause) => new HostStartFailed({ engine, cause }),
+	})
+
+const handleOf = (window: HostWindow) => nativeWindow(window).getNativeWindowHandle()
+
+/** A host on the portable protocol whose views the addon puts in Bark's windows. */
+export interface EmbeddedHost {
+	readonly engine: EngineId
+	readonly transport: Transport
+	/** Where the host's views go in a window shared with other engines (`surfaces.ts`). */
+	readonly surfaces: NativeSurfaceHost
+}
+
+/**
+ * Ladybird (experimental): Bark's host for Ladybird's Hub (`native/ladybird`), a process for each website
+ * data store that the addon starts with the store's first page, under `root`'s `Ladybird` folder. The addon
+ * shows each page's CoreAnimation layer in Bark's window and talks to the hosts on a channel of its own.
+ * Releasing it ends every host.
+ */
+export const ladybirdHost = (executable: string, root: string) =>
+	Effect.acquireRelease(
+		Effect.gen(function* () {
+			const engine = EngineId.make("Ladybird")
+			const connect = yield* loadAddon(engine)
+			let send: Send | undefined
+			const { transport, receive } = webKitTransport(
+				(line) => void send?.(line),
+				() => void send?.(JSON.stringify({ op: "shutdown", id: 0 })),
+				{ engine, isolatedWorlds: false },
+			)
+			const connected = yield* Effect.try({
+				try: () => connect(receive, "ladybird"),
+				catch: (cause) => new HostStartFailed({ engine, cause }),
+			})
+			send = connected
+			connected(JSON.stringify({ op: "start", id: 0, executable, profile: join(root, "Ladybird") }))
+			const host: EmbeddedHost = {
+				engine,
+				transport,
+				surfaces: {
+					stack: (window, surfaces) =>
+						void connected(
+							JSON.stringify({
+								op: "stack",
+								pages: surfaces.map(({ nativeId }) => nativeId),
+								holes: surfaces.map(({ holes }) => holes),
+							}),
+							handleOf(window),
+						),
+				},
+			}
+			return host
+		}).pipe(Effect.withSpan("NativeHost.acquire", { attributes: { engine: "Ladybird" } })),
+		(host) => Effect.sync(() => host.transport.quit()),
+	)
 
 export class NativeHost extends Context.Service<
 	NativeHost,
@@ -40,10 +101,7 @@ export class NativeHost extends Context.Service<
 		Effect.acquireRelease(
 			Effect.gen(function* () {
 				const engine = EngineId.make("WebKit")
-				const connect: Connect = yield* Effect.try({
-					try: () => createRequire(import.meta.url)("./embedded-webkit.node"),
-					catch: (cause) => new HostStartFailed({ engine, cause }),
-				})
+				const connect = yield* loadAddon(engine)
 				let send: Send | undefined
 				const { transport, receive } = webKitTransport(
 					(line) => void send?.(line),
@@ -56,7 +114,7 @@ export class NativeHost extends Context.Service<
 				})
 				send = connected
 				connected(JSON.stringify({ op: "assets", path: join(import.meta.dirname, "../../ui/dist") }))
-				const handle = (window: HostWindow) => nativeWindow(window).getNativeWindowHandle()
+				const handle = handleOf
 				return NativeHost.of({
 					engine,
 					transport,

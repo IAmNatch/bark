@@ -59,6 +59,13 @@
 				--edge: #fff3a4;
 				--glow: #ff547a;
 			}
+			[data-engine="Ladybird"] {
+				--deep: #12130f;
+				--mid: #3a1a1c;
+				--light: #e2363c;
+				--edge: #ffd0c4;
+				--glow: #b0122a;
+			}
 			header {
 				display: flex;
 				align-items: center;
@@ -80,7 +87,8 @@
 				font-weight: 720;
 				padding-right: 0.075em;
 			}
-			[data-engine="Chromium"] h1 {
+			[data-engine="Chromium"] h1,
+			[data-engine="Ladybird"] h1 {
 				font-size: min(15vw, 29vmin);
 			}
 			p {
@@ -108,27 +116,39 @@
 			<header><!-- bark-mark -->Engine check</header>
 			<section>
 				<h1>Unknown</h1>
-				<p>This test recognizes Bark’s two macOS engines.</p>
+				<p>This test recognizes Bark’s macOS engines.</p>
 			</section>
 			<footer hidden><kbd>⌘ T</kbd> Choose <strong></strong></footer>
 		</main>
 		<script>
-			// Both desktop engines advertise AppleWebKit. Check the runtime as well as the browser string.
+			// Every desktop engine here advertises AppleWebKit, and Ladybird can present itself as Chromium.
+			// Check Ladybird's own product token first, then the runtime as well as the browser string.
+			const ladybird = /\bLadybird\//.test(navigator.userAgent)
 			const chromium =
-				navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium") ||
-				(navigator.vendor === "Google Inc." && /Chrome\//.test(navigator.userAgent))
+				!ladybird &&
+				(navigator.userAgentData?.brands.some(({ brand }) => brand === "Chromium") ||
+					(navigator.vendor === "Google Inc." && /Chrome\//.test(navigator.userAgent)))
 			const webkit =
-				navigator.vendor === "Apple Computer, Inc." && CSS.supports("font", "-apple-system-body")
-			if (chromium !== webkit) {
-				const name = chromium ? "Chromium" : "WebKit"
+				!ladybird &&
+				navigator.vendor === "Apple Computer, Inc." &&
+				CSS.supports("font", "-apple-system-body")
+			const name = ladybird
+				? "Ladybird"
+				: chromium && !webkit
+					? "Chromium"
+					: webkit && !chromium
+						? "WebKit"
+						: ""
+			const details = {
+				Chromium: ["Blink rendering engine", "Open in WebKit"],
+				WebKit: ["The engine behind Safari", "Open in Chromium"],
+				Ladybird: ["The independent engine, LibWeb", "Open in Chromium"],
+			}
+			if (name !== "") {
 				document.querySelector("main").dataset.engine = name
 				document.querySelector("h1").textContent = name
-				document.querySelector("p").textContent = chromium
-					? "Blink rendering engine"
-					: "The engine behind Safari"
-				document.querySelector("strong").textContent = chromium
-					? "Open in WebKit"
-					: "Open in Chromium"
+				document.querySelector("p").textContent = details[name][0]
+				document.querySelector("strong").textContent = details[name][1]
 				document.querySelector("footer").hidden = false
 				document.title = name + " · Engine check"
 			}
