@@ -90,7 +90,8 @@ const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
 export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
 	Effect.gen(function* () {
 		const browser = yield* Browser
-		const testClick = (page: Page, input = false) =>
+		/** Clicks natively at `at` in the window, the palette's input or the middle; `page` must get it. */
+		const testClick = (page: Page, input = false, at?: { readonly x: number; readonly y: number }) =>
 			Effect.gen(function* () {
 				yield* page.run(
 					"window.clicked = false; document.addEventListener('click', e => { if(e.isTrusted) window.clicked = true }, {capture:true,once:true}); true",
@@ -98,7 +99,8 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				for (let i = 0; i < 10; i++) {
 					yield* Effect.sleep(150)
 					let target: number
-					if (input) {
+					if (at) target = click(browser.window, at.x, at.y)
+					else if (input) {
 						const x = yield* page.run(
 							"document.querySelector('.palette-layer.open input').getBoundingClientRect().x + 20",
 						)
@@ -190,7 +192,37 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				return yield* Effect.die("Clearing site data left storage in " + page.title())
 		}
 		console.log("Local site data cleared in both engines")
-	}).pipe(Effect.timeout("45 seconds"))
+		// A Pinned tab's link to another site floats in Peek. AppKit draws the overlay's WKWebView, with
+		// Peek's card, over every Chromium page, so the page in the card must show and take clicks above it.
+		const pinned = browser.state().tabs.find((tab) => browser.contentsOf(tab.id) === second)?.id
+		if (!pinned) return yield* Effect.die("Missing the Chromium tab")
+		browser.run({ _tag: "SelectTab", id: pinned })
+		browser.run({ _tag: "MoveTab", id: pinned, zone: "Pinned", index: 0 })
+		const elsewhere = second.url().replace("//127.0.0.1:", "//localhost:")
+		yield* second.run(`(() => {
+			const link = document.body.appendChild(document.createElement("a"))
+			link.href = ${JSON.stringify(elsewhere)}
+			link.target = "_blank"
+			link.click()
+			return true
+		})()`)
+		const inPeek = () =>
+			browser.window.views().find((view) => view.page.url().startsWith(elsewhere))?.page
+		yield* waitUntil(() => browser.state().peek !== null && inPeek() !== undefined)
+		const peeked = inPeek()
+		if (!peeked) return yield* Effect.die("Missing the page in Peek")
+		yield* waitUntil(() => !peeked.isLoading() && peeked.title().includes("Engine check"))
+		if (peeked.id >= 0) return yield* Effect.die("Peek's page must be WebKit's to show over the overlay")
+		const frame = browser.state().peek?.frame
+		if (!frame) return yield* Effect.die("Peek closed")
+		yield* testClick(peeked, false, { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 + 20 })
+		browser.run({ _tag: "OpenPeekInTab" })
+		const kept = browser.activeTabId()
+		if (kept === null || kept === pinned || browser.contentsOf(kept) !== peeked || peeked.isDestroyed())
+			return yield* Effect.die("Open in Tab did not keep Peek's page")
+		yield* testClick(peeked)
+		console.log("Peek showed and kept a page over a Pinned Chromium tab")
+	}).pipe(Effect.timeout("55 seconds"))
 
 export const checkWebKit = Effect.gen(function* () {
 	const browser = yield* Browser
