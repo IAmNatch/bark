@@ -122,7 +122,40 @@ final class SurfaceView: NSView {
       // nextDrawable directly while a display link owns this layer's queue.
       link?.invalidate()
       link = nil
-      drawFrame()
+      requestFallback()
+    }
+  }
+  // On macOS 13 (and when exercising a covered window), nextDrawable can
+  // block for an entire refresh. Keep one request in flight and fold any
+  // input that arrives while waiting into that frame.
+  private func requestFallback() {
+    pending = true
+    let start = CACurrentMediaTime()
+    metal.allowsNextDrawableTimeout = true
+    metal.acquireFallback { [weak self] drawable in
+      guard let self else { return }
+      self.pending = false
+      guard !self.closed, let window = self.window, !self.isHidden, !self.fadingPalette else {
+        return
+      }
+      if let timing = self.timing {
+        timing.longestFallbackWait = max(timing.longestFallbackWait, CACurrentMediaTime() - start)
+      }
+      if #available(macOS 14.0, *), window.occlusionState.contains(.visible) {
+        self.invalidate()
+        return
+      }
+      guard Self.smoke || window.occlusionState.contains(.visible) else { return }
+      guard let drawable, self.bounds.size == self.configuredSize,
+        window.backingScaleFactor == self.configuredScale,
+        self.configuredHz == (window.screen?.maximumFramesPerSecond ?? 0)
+      else {
+        self.invalidate()
+        return
+      }
+      self.metal.scheduled = drawable
+      defer { self.metal.scheduled = nil }
+      self.drawFrame(fallbackStart: start)
     }
   }
   private func resumeFrames() {
@@ -142,7 +175,7 @@ final class SurfaceView: NSView {
       link?.isPaused = false
     }
   }
-  private func drawFrame(target: Double = 0) {
+  private func drawFrame(target: Double = 0, fallbackStart: Double = 0) {
     timer?.cancel()
     guard !closed, window != nil, !isHidden, bounds.width > 0, bounds.height > 0 else {
       link?.isPaused = true
@@ -162,8 +195,9 @@ final class SurfaceView: NSView {
     if delay > 0 || (delay == 0 && link == nil) {
       let work = DispatchWorkItem { [weak self] in self?.invalidate() }
       timer = work
-      DispatchQueue.main.asyncAfter(
-        deadline: .now() + (delay > 0 ? delay : 1 / Double(max(60, configuredHz))), execute: work)
+      let period = 1 / Double(max(60, configuredHz))
+      let remaining = delay > 0 ? delay : max(0, period - (CACurrentMediaTime() - fallbackStart))
+      DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
     }
   }
   override func viewDidMoveToWindow() {

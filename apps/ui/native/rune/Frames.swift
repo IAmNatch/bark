@@ -17,6 +17,15 @@ final class SurfaceLayer: CAMetalLayer {
   // display link's drawable once, for the duration of this main-thread tick.
   var scheduled: CAMetalDrawable?
 
+  // Only for the timer-backed path, while no display link owns this layer.
+  // Leave the scheduled drawable and all timing state on the main thread.
+  func acquireFallback(_ deliver: @escaping (CAMetalDrawable?) -> Void) {
+    DispatchQueue.global(qos: .userInteractive).async {
+      let drawable = super.nextDrawable()
+      DispatchQueue.main.async { deliver(drawable) }
+    }
+  }
+
   override func nextDrawable() -> CAMetalDrawable? {
     let drawable: CAMetalDrawable?
     let start = timing == nil ? 0 : CACurrentMediaTime()
@@ -53,6 +62,7 @@ final class FrameTiming {
   private var frames = [Frame]()
   var count: Int { frames.count }
   var acquisition = 0.0
+  var longestFallbackWait = 0.0
 
   init(_ phase: String, hz: Int) {
     self.phase = phase
@@ -122,6 +132,9 @@ final class FrameTiming {
     let presented = frames.filter { $0.presented > 0 }.count
     var log =
       "Rune \(phase) \(count) frames, \(stats(times)), \(over) over 6.94 ms, \(split), presented \(presented)"
+    if longestFallbackWait > 0 {
+      log += String(format: ", async drawable wait max %.3f ms", longestFallbackWait * 1000)
+    }
     if !gaps.isEmpty && hz > 0 {
       let missed = gaps.filter { $0 > 1500 / Double(hz) }.count
       log += ", \(hz) Hz intervals \(stats(gaps)), \(missed)/\(gaps.count) long"
