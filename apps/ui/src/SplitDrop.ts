@@ -18,7 +18,7 @@ import {
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Layer, Match, Schema, Stream } from "effect"
+import { Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme, themeStyle } from "./theme.ts"
@@ -120,6 +120,4 @@ const SplitDropNoDeps = SplitDropDef.make({
 	},
 })
 
-export const SplitDrop = SplitDropNoDeps.pipe(
-	Component.provide(SendShellCommand.layer.pipe(Layer.provideMerge(ShellBridge.layer))),
-)
+export const SplitDrop = SplitDropNoDeps.pipe(Component.provide(SendShellCommand.layer))

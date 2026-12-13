@@ -14,7 +14,7 @@
 import { BrowserState, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Layer, Match, Schema, Stream } from "effect"
+import { Match, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -148,6 +148,4 @@ const ToastNoDeps = ToastDef.make({
 	},
 })
 
-export const Toast = ToastNoDeps.pipe(
-	Component.provide(WaitForExit.layer.pipe(Layer.provideMerge(ShellBridge.layer))),
-)
+export const Toast = ToastNoDeps.pipe(Component.provide(WaitForExit.layer))

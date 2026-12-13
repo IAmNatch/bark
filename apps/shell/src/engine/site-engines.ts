@@ -13,7 +13,7 @@ export type SiteEngine = "Chromium" | "WebKit"
  * Sites that limit Chromium builds without a hardware Widevine module to low resolutions, or refuse them,
  * and play in full through Safari's FairPlay. A subdomain counts as its site.
  */
-export const DRM_SITES: ReadonlyArray<string> = [
+const DRM_SITES: ReadonlyArray<string> = [
 	"netflix.com",
 	"primevideo.com",
 	"disneyplus.com",

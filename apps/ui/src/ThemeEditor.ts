@@ -632,9 +632,5 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 })
 
 export const ThemeEditor = ThemeEditorNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForExit.layer, RollDice.layer, SendShellCommand.layer).pipe(
-			Layer.provideMerge(ShellBridge.layer),
-		),
-	),
+	Component.provide(Layer.mergeAll(WaitForExit.layer, RollDice.layer, SendShellCommand.layer)),
 )

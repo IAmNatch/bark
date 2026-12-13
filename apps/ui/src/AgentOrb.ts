@@ -11,7 +11,7 @@ import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { Geometry, Mesh, Program, RenderTarget, Renderer, Texture, Triangle } from "ogl"
-import { reducedMotion } from "./motion.ts"
+import { motionPreference } from "./motion.ts"
 import { fromOklab, type Rgb, toOklab } from "./oklab.ts"
 
 /** How an orb is coloured: the theme's accent, and whether it is drawn for a light sidebar. */
@@ -609,6 +609,7 @@ const lookKey = ({ color, light }: OrbLook) => `${color}|${light}`
  * last. `null` when WebGL2 is unavailable, in which case orbs stay empty.
  */
 const makeEngine = () => {
+	const reducedMotion = motionPreference()
 	const renderer = new Renderer({ alpha: true, premultipliedAlpha: true, antialias: false, depth: false })
 	const gl = renderer.gl
 	if (!(gl instanceof WebGL2RenderingContext)) {

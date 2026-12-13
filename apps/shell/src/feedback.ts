@@ -18,10 +18,8 @@ class FeedbackNotSent extends Data.TaggedError("FeedbackNotSent")<{ readonly mes
 
 export class Feedback extends Context.Service<Feedback>()("bark/Feedback", {
 	make: Effect.gen(function* () {
-		const http = (yield* HttpClient.HttpClient).pipe(
-			HttpClient.timeout(REQUEST_TIMEOUT),
-			HttpClient.retryTransient({ times: 1 }),
-		)
+		// A lost response can mean the proxy already created an issue. Only retry on explicit user action.
+		const http = (yield* HttpClient.HttpClient).pipe(HttpClient.timeout(REQUEST_TIMEOUT))
 		const decodeFiled = HttpClientResponse.schemaBodyJson(FeedbackFiled)
 
 		/** Files the report, and says where its issue is. */

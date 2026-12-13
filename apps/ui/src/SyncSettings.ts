@@ -2,6 +2,7 @@ import { type SyncRequest, SyncStatus } from "@bark/protocol"
 import { Command, Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Match, Redacted, Schema } from "effect"
+import { ShellBridge } from "./ShellBridge.ts"
 
 const Secret = Schema.Redacted(Schema.String)
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
@@ -20,19 +21,21 @@ class SendSync extends Command.Service<SendSync>()("settings/SendSync", {
 	success: Component.Noop,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.succeed(({ operation, passphrase }) =>
-			Effect.sync(() => {
-				const request: SyncRequest = Match.value(operation).pipe(
-					Match.whenOr("Create", "Join", (_tag) => ({
-						_tag,
-						passphrase: Redacted.value(passphrase),
-					})),
-					Match.whenOr("Now", "Disconnect", (_tag) => ({ _tag })),
-					Match.exhaustive,
-				)
-				window.bark?.sync?.(request)
-				return Component.noop
-			}),
+		ShellBridge.useSync(
+			(bridge) =>
+				({ operation, passphrase }) =>
+					Effect.sync(() => {
+						const request: SyncRequest = Match.value(operation).pipe(
+							Match.whenOr("Create", "Join", (_tag) => ({
+								_tag,
+								passphrase: Redacted.value(passphrase),
+							})),
+							Match.whenOr("Now", "Disconnect", (_tag) => ({ _tag })),
+							Match.exhaustive,
+						)
+						bridge.sync(request)
+						return Component.noop
+					}),
 		),
 	)
 }

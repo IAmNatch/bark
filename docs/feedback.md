@@ -12,6 +12,8 @@ Help ▸ Send Feedback… (⌥⌘F), the speech bubble beside the downloads buck
 What is typed for one kind stays when switching to the other. ⌘↩ or Send sends it, Escape, Cancel or a
 press outside closes the sheet and drops what was written. While it sends the fields are read-only; once it
 has gone the sheet closes with a toast, and if it did not go the sheet stays as it was, with Try Again.
+Bark sends each report once. If the reply is lost, the report may already have arrived. Try Again sends
+another copy. Closing the sheet leaves an in-flight report running. Its reply cannot close a new draft.
 Feedback goes whether or not the user shares usage data: sending it is asking for it to go.
 
 ## Where it goes

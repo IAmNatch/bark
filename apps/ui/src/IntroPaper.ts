@@ -16,15 +16,15 @@ import type { Html } from "@effect/ui/html"
 import { Effect, Match, Schema, Stream } from "effect"
 import { Mesh, Program, Renderer, Triangle } from "ogl"
 import { INTRO_BEATS } from "./introBeats.ts"
-import { reducedMotion } from "./motion.ts"
+import { motionPreference } from "./motion.ts"
 import { type Rgb, toOklab } from "./oklab.ts"
 
 /**
  * How much colour is on the paper: none while only the cover shows, flooding in on the bloom's beat while
  * the dog is built, and all of it once the dog is settled (a skipped build, or the onboarding).
  */
-export const PaperBloom = Schema.Literals(["Hidden", "Blooming", "Full"])
-export type PaperBloom = typeof PaperBloom.Type
+const PaperBloom = Schema.Literals(["Hidden", "Blooming", "Full"])
+type PaperBloom = typeof PaperBloom.Type
 
 /** The paper and its four fields, from the top left corner round to the bottom left. */
 interface Palette {
@@ -200,6 +200,7 @@ const makeRenderer = (canvas: HTMLCanvasElement) => {
 
 /** Draws the paper into `canvas`, which `styles.css` stretches over the whole cover, until released. */
 const attachPaper = (canvas: HTMLCanvasElement, initial: PaperLook): Paper | null => {
+	const reducedMotion = motionPreference()
 	const renderer = makeRenderer(canvas)
 	if (renderer === null) return null
 	const gl = renderer.gl

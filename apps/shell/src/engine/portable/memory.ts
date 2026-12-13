@@ -7,6 +7,7 @@ import { type Command, type Event, RequestFailed, type Transport } from "./trans
 /** Deterministic peer of the portable host. No DOM, network, or native processes. */
 export const memoryEngine = () => {
 	const commands: Command[] = []
+	const messages = new Set<(command: Extract<Command, { op: "message" }>) => void>()
 	const listeners = new Set<(event: Event) => void>()
 	const live = new Set<number>()
 	/** Each profile's cookies, as a native store would keep them. */
@@ -26,6 +27,7 @@ export const memoryEngine = () => {
 		},
 		send: (command) => {
 			commands.push(command)
+			if (command.op === "message") for (const receive of messages) receive(command)
 			const { id } = command
 			if (command.op === "create") {
 				live.add(id)
@@ -56,10 +58,22 @@ export const memoryEngine = () => {
 			}
 			return Effect.succeed(null)
 		},
-		quit: () => live.clear(),
+		// Only dispose removes a page. Quitting must not mask leaked views.
+		quit: () => {},
 	}
 	return {
 		transport,
+		subscriberCount: () => messages.size + listeners.size,
+		// BOUNDARY: forward raw IPC payloads to ShellBridge for protocol decoding.
+		onMessage: (id: number, channel: string, receive: (payload: unknown) => void) => {
+			const listener = (command: Extract<Command, { op: "message" }>) => {
+				if (command.id === id && command.channel === channel) receive(command.payload)
+			}
+			messages.add(listener)
+			return () => {
+				messages.delete(listener)
+			}
+		},
 		commands,
 		jars,
 		emit,
