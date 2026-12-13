@@ -4,6 +4,7 @@
  */
 import {
 	type Boost,
+	type EngineId,
 	type ExtensionInstall,
 	DEFAULT_PROFILE_ID,
 	type HistoryEntry,
@@ -23,7 +24,8 @@ import { type Fiber, Option, type Scope } from "effect"
 import { join } from "node:path"
 import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
-import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
+import type { EngineCapability, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
+import type { ProfileState } from "./engine/profile-state.ts"
 import type { Decision } from "./permissions.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
@@ -49,8 +51,10 @@ export interface Profile extends SidebarState {
 	 * `Extensions/`.
 	 */
 	readonly dir: string
-	/** Its cookies, storage and extensions, in the engine. */
+	/** Its cookies, storage and extensions, in the primary engine: `engines.primary`. */
 	readonly session: Session
+	/** Its sessions in every engine, and the state they share (`engine/profile-state.ts`). */
+	readonly engines: ProfileState
 	/** Store progress and failures belong to the session that requested the install. */
 	extensionInstall: ExtensionInstall | null
 	/**
@@ -120,6 +124,10 @@ export interface OpenTab {
 	syncId?: string
 	readonly id: TabId
 	readonly profile: Profile
+	/** The engine its page is in, or was in last: where it wakes again (`engine/router.ts`). */
+	engine: EngineId
+	/** What its pages need of their engine: a tab an extension opened needs `Extensions`. */
+	readonly requirements: ReadonlyArray<EngineCapability>
 	/** Its view, or `null` while it sleeps. */
 	view: View | null
 	/** Its page, `null` while it sleeps. */
@@ -206,6 +214,8 @@ export interface SleepingTab {
 export interface PeekPage {
 	readonly owner: Profile
 	readonly view: View
+	/** The engine its page is in, which the tab it may become keeps. */
+	readonly engine: EngineId
 	readonly opener: TabId
 	/** What hears its page's events while it is Peek's. */
 	readonly watcher: Fiber.Fiber<void>

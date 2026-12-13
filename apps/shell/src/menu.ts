@@ -18,7 +18,7 @@ const ACCELERATORS = {
 	CopyMarkdownUrl: "Alt+Shift+CmdOrCtrl+C",
 	OpenInTab: "CmdOrCtrl+O",
 	OpenInOtherEngine: undefined,
-	ToggleSiteEngine: undefined,
+	SetSiteEngine: undefined,
 	Reload: "CmdOrCtrl+R",
 	ReloadWithoutCache: "CmdOrCtrl+Shift+R",
 	ClearCache: undefined,

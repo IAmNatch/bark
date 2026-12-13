@@ -139,11 +139,13 @@ const COUNTED = {
 	SetSearchEngine: true,
 	SetAppIcon: true,
 	ClearBrowsingData: true,
+	SetSiteEngine: true,
 } satisfies Record<ShellCommand["_tag"], boolean>
 
 /** The fixed words a command carries that say what was chosen; nothing the user typed or a page's. */
 const commandDetail = Match.type<ShellCommand>().pipe(
 	Match.tag("MoveTab", ({ zone }) => ({ zone })),
+	Match.tag("SetSiteEngine", ({ engine }) => ({ engine })),
 	Match.tag("OpenPalette", ({ mode }) => ({ mode })),
 	Match.tag("SetSitePermission", ({ permission, setting }) => ({ permission, setting })),
 	Match.tag("AnswerPermissionPrompt", ({ answer }) => ({ answer })),
