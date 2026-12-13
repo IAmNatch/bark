@@ -181,16 +181,16 @@ describe("actionAvailable", () => {
 			current: "WebKit",
 			origin: "https://a.example",
 			sameWindow: false,
-			preferChromium: false,
+			siteEngine: "WebKit",
 		} as const
 		const webKit = browser(tabs, { engineTrial: trial })
 		const chromium = browser(tabs, { engineTrial: { ...trial, current: "Chromium" } })
 		const hybrid = browser(tabs, { engineTrial: { ...trial, current: "Chromium", sameWindow: true } })
 		expect(actionTitle(open, webKit)).toBe("Open in Chromium")
 		expect(actionTitle(open, hybrid)).toBe("Open in WebKit")
-		expect(actionAvailable("ToggleChromiumSite", webKit)).toBe(true)
-		expect(actionAvailable("ToggleChromiumSite", chromium)).toBe(false)
-		expect(actionAvailable("ToggleChromiumSite", hybrid)).toBe(true)
+		expect(actionAvailable("ToggleSiteEngine", webKit)).toBe(true)
+		expect(actionAvailable("ToggleSiteEngine", chromium)).toBe(false)
+		expect(actionAvailable("ToggleSiteEngine", hybrid)).toBe(true)
 		expect(actionAvailable(open.id, browser(tabs, {}))).toBe(false)
 		expect(actionAvailable(open.id, browser(tabs, { engineTrial: { ...trial, origin: null } }))).toBe(
 			false,

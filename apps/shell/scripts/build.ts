@@ -7,6 +7,7 @@
  */
 import { tablerLicense, widgetCss } from "@bark/mod-ui/theme"
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
+import { join } from "node:path"
 
 const external: Array<string> = ["electron", "electron-chrome-extensions", "electron-chrome-web-store"]
 
@@ -140,6 +141,68 @@ if (process.platform === "darwin") {
 	if (!pip) {
 		Bun.spawnSync(["rm", "-f", "dist/floating-pip.node"])
 		console.warn("Could not build the Picture in Picture addon: it will stay off full-screen apps")
+	}
+
+	// The WebKit addon (`native/webkit.swift` and `native/embedded-webkit.c`, loaded by
+	// `src/engine/electron/hybrid.ts`), for sites that open in WebKit beside Chromium. Built again only once
+	// its sources change. Its C half needs Node's headers, from the `node` on the PATH; without them, or
+	// Swift's compiler, the browser builds anyway, with Chromium for every site.
+	const webKitSources = ["native/webkit.swift", "native/embedded-webkit.c"]
+	const modified = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+	if (Math.max(...webKitSources.map(modified)) > modified("dist/embedded-webkit.node")) {
+		const node = Bun.spawnSync(["node", "-p", "process.execPath"]).stdout.toString().trim()
+		const include = join(node, "../../include/node")
+		const webKitSlices = ARCHS.map((arch) => ({
+			arch,
+			object: `dist/embedded-webkit-${arch}.o`,
+			out: `dist/embedded-webkit-${arch}.node`,
+		}))
+		const webKit =
+			node !== "" &&
+			webKitSlices.every(
+				({ arch, object, out }) =>
+					ok([
+						"clang",
+						"-arch",
+						arch,
+						`-mmacosx-version-min=${MACOS}`,
+						"-I",
+						include,
+						"-c",
+						"native/embedded-webkit.c",
+						"-o",
+						object,
+					]) &&
+					ok([
+						"swiftc",
+						"-O",
+						"-target",
+						`${arch}-apple-macos${MACOS}`,
+						"-emit-library",
+						"-D",
+						"EMBEDDED",
+						"native/webkit.swift",
+						object,
+						"-Xlinker",
+						"-undefined",
+						"-Xlinker",
+						"dynamic_lookup",
+						"-o",
+						out,
+					]),
+			) &&
+			ok([
+				"lipo",
+				"-create",
+				...webKitSlices.map(({ out }) => out),
+				"-output",
+				"dist/embedded-webkit.node",
+			])
+		for (const { object, out } of webKitSlices) Bun.spawnSync(["rm", "-f", object, out])
+		if (!webKit) {
+			Bun.spawnSync(["rm", "-f", "dist/embedded-webkit.node"])
+			console.warn("Could not build the WebKit addon: every site will open in Chromium")
+		}
 	}
 
 	// The app icons' pictures for the Dock (`src/app-icon.ts`): Bark's own, light and dark, and each

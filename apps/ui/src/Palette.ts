@@ -106,7 +106,7 @@ const GLYPHS = {
 	CopyMarkdownUrl: "link",
 	OpenInTab: "expand",
 	OpenInOtherEngine: "expand",
-	ToggleChromiumSite: "switch",
+	ToggleSiteEngine: "switch",
 	Reload: "reload",
 	ReloadWithoutCache: "reload",
 	ClearCache: "clear",

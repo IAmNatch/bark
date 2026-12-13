@@ -86,15 +86,20 @@ mkdir -p $ROOT/release
 # --- Build -----------------------------------------------------------------------------------------
 step "Building $VERSION for $ARCH"
 (cd apps/ui && bunx vite build >/dev/null)
-# The haptics helper and the Picture in Picture addon are built for both arches (apps/shell/scripts/build.ts).
+# The haptics helper, the Picture in Picture addon and the WebKit addon are built for both arches
+# (apps/shell/scripts/build.ts).
 (cd apps/shell && bun run build >/dev/null)
+# Beta builds open DRM sites in WebKit (apps/shell/src/engine/electron/hybrid.ts): a build without the addon
+# would quietly open them in Chromium, so packing stops instead.
+lipo apps/shell/dist/embedded-webkit.node -verify_arch arm64 x86_64 ||
+	{ echo "the shell's build did not make the universal WebKit addon (it needs Swift and Node's headers)" >&2; exit 1; }
 
 # --- Stage the app: the shell's bundles, its two runtime libraries, and the UI as a resource -------
 step "Staging the app"
 mkdir -p $WORK/app/dist $WORK/ui
 # Every preload the build makes (`*.cjs`): the shell loads each by name, and a missing one fails quietly.
 # Include the browser bundles for styled shots and sandboxed sidebar widgets.
-cp apps/shell/dist/{main.js,shot-stage.js,widget-runtime.js,*.cjs,haptics,floating-pip.node} $WORK/app/dist/
+cp apps/shell/dist/{main.js,shot-stage.js,widget-runtime.js,*.cjs,haptics,floating-pip.node,embedded-webkit.node} $WORK/app/dist/
 cp -R apps/ui/dist $WORK/ui/dist
 bun -e "
 const shell = await Bun.file('apps/shell/package.json').json()
@@ -130,8 +135,8 @@ xcrun actool assets/brand/Bark.icon --compile $WORK/icon --app-icon Bark --platf
 
 # --- Package and sign ----------------------------------------------------------------------------
 # The app goes into app.asar, but for what must be a real file: the haptics helper, which is spawned
-# (apps/shell/src/haptics.ts), and the Picture in Picture addon, which is loaded as a library. Both stay
-# beside it in app.asar.unpacked and are signed there with the rest. The fuses are flipped after packing
+# (apps/shell/src/haptics.ts), and the Picture in Picture and WebKit addons, which are loaded as libraries.
+# They stay beside it in app.asar.unpacked and are signed there with the rest. The fuses are flipped after packing
 # and before signing, since flipping them changes the Electron binary the signature covers.
 # castlabs' Electron (`45.5.0+wvcus`) is downloaded from their releases, named as Electron's are.
 ELECTRON_VERSION=$(cat $WORK/electron-version)

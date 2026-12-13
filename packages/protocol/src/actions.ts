@@ -19,7 +19,7 @@ export const ActionId = Schema.Literals([
 	"CopyMarkdownUrl",
 	"OpenInTab",
 	"OpenInOtherEngine",
-	"ToggleChromiumSite",
+	"ToggleSiteEngine",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCache",
@@ -96,7 +96,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
 	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
-	{ id: "ToggleChromiumSite", title: "Change Site Engine", shortcut: null },
+	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
@@ -229,7 +229,7 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				() => !inPrivate && tab !== undefined && state.engineTrial?.origin != null,
 			),
 			Match.when(
-				"ToggleChromiumSite",
+				"ToggleSiteEngine",
 				() =>
 					!inPrivate &&
 					tab !== undefined &&
@@ -313,8 +313,10 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 			Match.exhaustive,
 		),
 	),
-	Match.when("ToggleChromiumSite", (_id, _action, state) =>
-		state.engineTrial?.preferChromium ? "Use WebKit for This Site" : "Use Chromium for This Site",
+	Match.when("ToggleSiteEngine", (_id, _action, state) =>
+		state.engineTrial?.siteEngine === "WebKit"
+			? "Use Chromium for This Site"
+			: "Use WebKit for This Site",
 	),
 	Match.when("TogglePin", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",

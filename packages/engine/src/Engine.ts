@@ -667,6 +667,11 @@ export interface Session {
 	/** Empties the HTTP cache. */
 	readonly clearCache: Effect.Effect<void, SessionFailed>
 	readonly setCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
+	/**
+	 * The cookies the session would send the URL's host on any path: its own, and its parent domains'. A
+	 * cookie for the host only has no `domain`; one for a domain and its subdomains has it, with its dot.
+	 */
+	readonly cookiesFor: (url: string) => Effect.Effect<ReadonlyArray<CookieDetails>, SessionFailed>
 	/** Downloads `url` as a link to it would, with the session's cookies; `download` hears of it. */
 	readonly download: (url: string) => void
 	/** Fetches `url` as the session's pages would, with its cookies. */

@@ -94,6 +94,56 @@ let bridge = """
   })()
   """
 var stores = [String: WKWebsiteDataStore]()
+/// A profile's website data: kept on disk under `store`, a UUID, from macOS 14, and in memory otherwise.
+/// A profile without one is private or experimental and never shares Safari's or Electron's data.
+func dataStore(_ profile: String, _ id: String?) -> WKWebsiteDataStore {
+  if let existing = stores[profile] { return existing }
+  var made = WKWebsiteDataStore.nonPersistent()
+  if #available(macOS 14.0, *), let id, let uuid = UUID(uuidString: id) {
+    made = WKWebsiteDataStore(forIdentifier: uuid)
+  }
+  stores[profile] = made
+  return made
+}
+/// A cookie as both engines give and take it (`CookieDetails`): one for its host alone has no `domain`.
+func cookieDetails(_ cookie: HTTPCookie) -> [String: Any] {
+  let shared = cookie.domain.hasPrefix(".")
+  let host = shared ? String(cookie.domain.dropFirst()) : cookie.domain
+  var details: [String: Any] = [
+    "url": "\(cookie.isSecure ? "https" : "http")://\(host)\(cookie.path)",
+    "name": cookie.name, "value": cookie.value, "path": cookie.path,
+    "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly,
+    // WebKit reads `SameSite=None` as no policy, and sends a cookie without one cross-site, as None does.
+    "sameSite": cookie.sameSitePolicy == .sameSiteStrict
+      ? "strict"
+      : cookie.sameSitePolicy == .sameSiteLax
+        ? "lax" : cookie.isSecure ? "no_restriction" : "unspecified",
+  ]
+  if shared { details["domain"] = cookie.domain }
+  if let expires = cookie.expiresDate { details["expirationDate"] = expires.timeIntervalSince1970 }
+  return details
+}
+/// The cookie `details` describe. Without a domain it is the URL's host's alone.
+func makeCookie(_ details: [String: Any]) -> HTTPCookie? {
+  guard let name = details["name"] as? String, let value = details["value"] as? String,
+    let url = (details["url"] as? String).flatMap({ URL(string: $0) })
+  else { return nil }
+  var properties: [HTTPCookiePropertyKey: Any] = [
+    .name: name, .value: value, .path: details["path"] as? String ?? "/", .originURL: url,
+  ]
+  if let domain = details["domain"] as? String { properties[.domain] = domain }
+  if details["secure"] as? Bool == true { properties[.secure] = "TRUE" }
+  if details["httpOnly"] as? Bool == true { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+  if let expires = details["expirationDate"] as? Double {
+    properties[.expires] = Date(timeIntervalSince1970: expires)
+  }
+  switch details["sameSite"] as? String {
+  case "lax": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
+  case "strict": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
+  default: break
+  }
+  return HTTPCookie(properties: properties)
+}
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   let id: Int
   let ui: Bool
@@ -113,7 +163,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   }
   var title: NSKeyValueObservation?
   var address: NSKeyValueObservation?
-  init(_ id: Int, _ profile: String?) {
+  init(_ id: Int, _ profile: String?, _ storeId: String?) {
     self.id = id
     ui = profile == nil
     let config = WKWebViewConfiguration()
@@ -128,10 +178,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       if test && environment["BARK_TRIAL_FAIRPLAY"] == "1" {
         config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
       }
-      // Experimental profiles never share Safari's or Electron's website data.
-      let store = stores[profile] ?? .nonPersistent()
-      stores[profile] = store
-      config.websiteDataStore = store
+      config.websiteDataStore = dataStore(profile, storeId)
     } else {
       config.websiteDataStore = .nonPersistent()
       for scheme in ["bark-ui", "bark-icon", "bark-file", "bark-snapshot"] {
@@ -286,7 +333,7 @@ func apply(_ cmd: Object) {
   switch op {
   case "window": windows[id] = Host(id, cmd)
   case "create":
-    pages[id] = Tab(id, profile)
+    pages[id] = Tab(id, profile, cmd["store"] as? String)
     emit("Ready", id)
   case "dispose": pages.removeValue(forKey: id)?.dispose()
   case "retire": if let profile { stores.removeValue(forKey: profile) }
@@ -363,10 +410,11 @@ func apply(_ cmd: Object) {
       reply(serial, data?.base64EncodedString(), error)
     }
   case "clear":
-    guard let profile, let store = stores[profile] else {
+    guard let profile else {
       reply(serial)
       return
     }
+    let store = dataStore(profile, cmd["store"] as? String)
     let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
     let types =
       (cmd["cache"] as? Bool) == true
@@ -377,13 +425,41 @@ func apply(_ cmd: Object) {
         return
       }
       store.fetchDataRecords(ofTypes: types) { records in
-        store.removeData(ofTypes: types, for: records.filter { $0.displayName == host }) {
+        // A record is named for its site (`netflix.com`), which the host may be a subdomain of.
+        let site = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
+        store.removeData(ofTypes: types, for: site) {
           reply(serial)
         }
       }
     } else {
       store.removeData(ofTypes: types, modifiedSince: .distantPast) { reply(serial) }
     }
+  case "cookies":
+    guard let profile else {
+      reply(serial, [Any]())
+      return
+    }
+    dataStore(profile, cmd["store"] as? String).httpCookieStore.getAllCookies { cookies in
+      reply(serial, cookies.map(cookieDetails))
+    }
+  case "setCookies":
+    guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
+      reply(serial)
+      return
+    }
+    // One that does not convert fails the request, rather than reading as set.
+    let cookies = list.compactMap(makeCookie)
+    guard cookies.count == list.count else {
+      reply(serial, nil, invalid)
+      return
+    }
+    let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
+    let group = DispatchGroup()
+    for cookie in cookies {
+      group.enter()
+      jar.setCookie(cookie) { group.leave() }
+    }
+    group.notify(queue: .main) { reply(serial) }
   case "resource":
     if let task = assets.requests.removeValue(forKey: id), let mime = cmd["mime"] as? String,
       let encoded = cmd["data"] as? String, let data = Data(base64Encoded: encoded)

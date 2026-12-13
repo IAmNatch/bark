@@ -13,6 +13,13 @@
  */
 import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
 import {
+	engineOf,
+	savedSiteEngines,
+	type SiteEngine,
+	type SiteEngineChoices,
+	toggledEngine,
+} from "./engine/site-engines.ts"
+import {
 	actionAvailable,
 	updateBusy,
 	modCommand,
@@ -437,6 +444,8 @@ const THEME_SAVE_DELAY_MS = 300
  * import adding a hundred tabs) goes as one state, and a lone change still goes at once.
  */
 const PUBLISH_INTERVAL_MS = 16
+/** The longest a page waits for its site's cookies from the other engine before it loads without them. */
+const CARRY_COOKIES_TIMEOUT = "2 seconds"
 /** How often to resample memory and reconsider background pages. */
 const LIFECYCLE_CHECK_MS = 60 * 1000
 /** The browsing history is written this long after it last changed. */
@@ -453,11 +462,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Match.when({ current: "Hybrid" }, (hybrid) => ({ hybrid, handoff: undefined })),
 			Match.orElse((handoff) => ({ hybrid: undefined, handoff })),
 		)
+		/** The standalone WebKit trial's origins to hand to Chromium, until the window closes. */
 		const chromiumSites = new Set<string>()
-		const chromiumTabs = new WeakSet<OpenTab>()
+		/** In one window with both engines, the tabs whose page is WebKit's; the rest are Chromium's. */
+		const webKitTabs = new WeakSet<OpenTab>()
 		const pendingSwitches = new WeakMap<OpenTab, () => void>()
-		const usesChromium = (open: OpenTab) =>
-			chromiumTabs.has(open) || open.profile.id !== DEFAULT_PROFILE_ID
+		/** Tabs switching engine: their next page takes the site's cookies from the engine they leave. */
+		const switchingCookies = new WeakSet<OpenTab>()
+		const usesChromium = (open: OpenTab) => !webKitTabs.has(open)
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
@@ -497,6 +509,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const agentFile = join(userData, savedAgent.name)
 		/** The profiles and which is active; each profile's own files are in its directory (`profiles.ts`). */
 		const profilesFile = join(userData, "profiles.json")
+		const siteEnginesFile = join(userData, savedSiteEngines.name)
+		/** Where each site opens when both engines share the window (`engine/site-engines.ts`). */
+		let siteEngines: SiteEngineChoices = hybrid
+			? savedSiteEngines.read(yield* storage.load(siteEnginesFile, savedSiteEngines.readable))
+			: new Map()
 
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const restoredLayout = savedLayout.read(layoutText)
@@ -893,19 +910,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 		}
 
-		// Trial windows have independent profiles. Only their default profiles correspond.
-		const canHandoff = () => profile.id === DEFAULT_PROFILE_ID && !profile.private
+		/**
+		 * Separate trial windows have independent profiles: only their default profiles correspond. One window
+		 * with both engines switches a tab of any profile but the private one, whose choices are not kept.
+		 */
+		const canHandoff = () =>
+			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? trialUrl(active()?.url() ?? "") : undefined)
+		/** The engine the origin's pages open in: by the site's rule in one window, by the toggle otherwise. */
+		const siteEngine = (origin: string): SiteEngine =>
+			hybrid ? engineOf(siteEngines, origin) : chromiumSites.has(origin) ? "Chromium" : "WebKit"
+		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
+		const engineForAddress = (input: string): SiteEngine => {
+			const url = trialUrl(input)
+			return url ? engineOf(siteEngines, url.origin) : "Chromium"
+		}
+		const engineOfTab = (open: OpenTab): SiteEngine => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
 			if (!trial) return {}
 			const origin = trialPage()?.origin ?? null
 			const shown = shownTab()
 			return {
 				engineTrial: {
-					current: handoff?.current ?? (shown && usesChromium(shown) ? "Chromium" : "WebKit"),
+					current: handoff?.current ?? (shown ? engineOfTab(shown) : "Chromium"),
 					sameWindow: hybrid !== undefined,
 					origin,
-					preferChromium: origin !== null && chromiumSites.has(origin),
+					siteEngine: origin === null ? null : siteEngine(origin),
 				},
 			}
 		}
@@ -922,16 +952,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = shownTab()
 			if (hybrid && open) switchPage(open, url.href)
 		}
-		const preferredAddress = (input: string) => {
-			const url = trialUrl(input)
-			return url && chromiumSites.has(url.origin) ? url : undefined
-		}
 		const routeToChromium = (input: string) => {
 			if (handoff?.current !== "WebKit" || !canHandoff()) return false
-			const url = preferredAddress(input)
-			if (!url) return false
+			const url = trialUrl(input)
+			if (!url || !chromiumSites.has(url.origin)) return false
 			openInOtherEngine(url)
 			return true
+		}
+		/** Moves the shown page's site to the other engine, and its tab with it. */
+		const toggleSiteEngine = () => {
+			const page = trialPage()
+			if (!page || handoff?.current === "Chromium") return
+			if (!hybrid) {
+				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
+				return publish()
+			}
+			siteEngines = toggledEngine(siteEngines, page.origin)
+			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+			const open = shownTab()
+			if (open && engineOfTab(open) !== siteEngine(page.origin)) switchPage(open, page.href)
+			else publish()
 		}
 
 		let syncStatus: SyncStatus | undefined
@@ -3667,7 +3707,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				waking: null,
 				color: null,
 			}
-			if (hybrid && preferredAddress(open.url)) chromiumTabs.add(open)
+			if (hybrid && engineForAddress(open.url) === "WebKit") webKitTabs.add(open)
 			tabs.set(id, open)
 			owner.order = moveTab([...owner.order, { id, zone }], id, zone, index, withZone)
 			if (zone === "Pinned") settlePinned(owner)
@@ -3746,9 +3786,44 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.history = null
 			// Until its page commits, the history it wakes with is the one it closes with.
 			if (history !== null) open.committed = history
-			if (history === null) view.page.load(open.url)
-			else view.page.restore(history)
+			const url = history?.entries[history.index]?.url ?? open.url
+			const load = () => {
+				if (open.view !== view || view.page.isDestroyed()) return
+				if (history === null) view.page.load(url)
+				else view.page.restore(history)
+			}
+			const carry = carryCookies(open, url)
+			if (carry === undefined) load()
+			else
+				runFork(
+					carry.pipe(
+						Effect.timeout(CARRY_COOKIES_TIMEOUT),
+						Effect.catch((error) =>
+							Effect.logWarning("Could not carry cookies between engines", error),
+						),
+						// Loaded anyway, but not over a navigation that started meanwhile (the address bar, an agent).
+						Effect.ensuring(
+							Effect.sync(() => {
+								if (view.page.url() === "" && !view.page.isLoading()) load()
+							}),
+						),
+					),
+				)
 			return view
+		}
+
+		/**
+		 * With both engines in the window, what the tab's new page needs of the other engine's cookies before
+		 * it loads: a tab switching engine brings the site's sign-in with it, replacing the older one; a WebKit
+		 * tab opening fills in what WebKit lacks, so a sign-in made in Chromium carries over without undoing
+		 * one made in WebKit. Chromium keeps its own: the other way, only a switch carries them.
+		 */
+		const carryCookies = (open: OpenTab, url: string) => {
+			const switching = switchingCookies.delete(open)
+			if (!hybrid || !trialUrl(url)) return undefined
+			const to = engineOfTab(open)
+			if (!switching && to === "Chromium") return undefined
+			return hybrid.carryCookies(open.profile.session, url, to, switching ? "Replace" : "Fill")
 		}
 
 		/** The woken tab's page has drawn: it covers its snapshot, with a background of its own. */
@@ -3790,7 +3865,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const owner = open.profile
 			view.setBorderRadius(10)
 			const contents = view.page
-			if (hybrid?.isChromium(view)) chromiumTabs.add(open)
+			if (hybrid) {
+				if (hybrid.isChromium(view)) webKitTabs.delete(open)
+				else webKitTabs.add(open)
+			}
 			open.view = view
 			open.contents = contents
 			tabOfContents.set(contents.id, open.id)
@@ -4531,10 +4609,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const switchPage = (open: OpenTab, url: string) => {
 			if (unloading.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
+			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
+			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
-				if (!chromiumTabs.delete(open)) chromiumTabs.add(open)
+				if (!webKitTabs.delete(open)) webKitTabs.add(open)
+				if (carriesSignIn) switchingCookies.add(open)
 				open.url = url
 				open.committed = null
 				open.history = history
@@ -5023,7 +5104,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (open === undefined || openedSettingsPage(input)) return
 					const url = resolve(input)
 					if (open.profile === profile && routeToChromium(url)) return
-					if (hybrid && !usesChromium(open) && preferredAddress(url)) return switchPage(open, url)
+					if (hybrid && engineOfTab(open) !== engineForAddress(url)) return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -5418,6 +5499,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						extensions: {
 							createTab: (url, active) => {
 								const open = openTab(owner, url, active, "Today")
+								// The extension acts on the page it gets back, which only a Chromium page can be.
+								if (open.view === null) webKitTabs.delete(open)
 								return (open.view ?? wake(open)).page
 							},
 							// Called back too when told which of a background profile's tabs is active; an extension
@@ -6221,12 +6304,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const page = trialPage()
 				if (page) openInOtherEngine(page)
 			},
-			ToggleChromiumSite: () => {
-				const page = trialPage()
-				if (!page || handoff?.current === "Chromium") return
-				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
-				publish()
-			},
+			ToggleSiteEngine: toggleSiteEngine,
 			DuplicateTab: (tab) => {
 				if (tab !== undefined) openTab(profile, tab.url(), true, "Today")
 			},

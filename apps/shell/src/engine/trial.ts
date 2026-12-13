@@ -1,7 +1,7 @@
-import type { PageHistory, Session, View } from "@bark/engine"
-import { Context } from "effect"
+import type { PageHistory, Session, SessionFailed, View } from "@bark/engine"
+import { Context, type Effect } from "effect"
 
-/** Development only. A single-window host can create a WebKit page alongside its Chromium pages. */
+/** Another engine beside the main one: separate trial windows, or WebKit pages in the same window. */
 export const EngineTrial = Context.Reference<
 	| {
 			readonly current: "WebKit" | "Chromium"
@@ -11,6 +11,16 @@ export const EngineTrial = Context.Reference<
 			readonly current: "Hybrid"
 			readonly isChromium: (view: View) => boolean
 			readonly createWebKit: (session: Session) => View
+			/**
+			 * Copies the cookies the URL's host would get from the other engine into `to`'s: every one,
+			 * replacing those `to` has (`Replace`), or only those it has none of (`Fill`).
+			 */
+			readonly carryCookies: (
+				session: Session,
+				url: string,
+				to: "WebKit" | "Chromium",
+				mode: "Replace" | "Fill",
+			) => Effect.Effect<void, SessionFailed>
 	  }
 	| undefined
 >("bark/EngineTrial", { defaultValue: () => undefined })

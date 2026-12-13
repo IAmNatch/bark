@@ -1,9 +1,21 @@
-/** macOS trial. One Electron window owns the UI, overlay, WebContentsViews and WKWebViews. */
-import { Engine, UiHost, WindowHost, type HostWindow, type Session, type View } from "@bark/engine"
-import { Context, Effect, Layer, Stream } from "effect"
+/**
+ * Chromium and WebKit in one window on macOS. One Electron window owns the UI, overlay, WebContentsViews
+ * and WKWebViews. Chromium pages have positive ids and WebKit pages negative ones.
+ */
+import {
+	Engine,
+	type Extensions,
+	type HostWindow,
+	type Session,
+	UiHost,
+	type View,
+	WindowHost,
+} from "@bark/engine"
+import { Context, Effect, Exit, Layer, Stream } from "effect"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 import { EngineTrial } from "../trial.ts"
+import { carryCookies } from "../cookies.ts"
 import { portablePlatform } from "../portable/platform.ts"
 import { webKitTransport } from "../webkit/bridge.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
@@ -47,7 +59,34 @@ const mixedWindow = (base: HostWindow, send: Send) => {
 	return host
 }
 
-export const connectWebKit = (root: string) => {
+/** Runs both, and fails with the first failure once both are done. */
+const both = <E>(first: Effect.Effect<void, E>, second: Effect.Effect<void, E>) =>
+	Effect.gen(function* () {
+		const ran = yield* Effect.exit(first)
+		const then = yield* Effect.exit(second)
+		return yield* Exit.isFailure(ran) ? ran : then
+	})
+
+/** Chromium's extensions, told only of Chromium's pages: their callbacks cannot act on a WKWebView. */
+const chromiumExtensions = (native: Extensions): Extensions => ({
+	...native,
+	tabAdded: (page, window) => {
+		if (page.id > 0) native.tabAdded(page, window)
+	},
+	tabSelected: (page) => {
+		if (page.id > 0) native.tabSelected(page)
+	},
+	tabRemoved: (page) => {
+		if (page.id > 0) native.tabRemoved(page)
+	},
+	menuItems: (page, request) => (page.id > 0 ? native.menuItems(page, request) : []),
+})
+
+/**
+ * `root` is the browser's folder. With `persistent`, WebKit keeps each persistent profile's website data
+ * on disk, as Chromium does; the trials keep it in memory.
+ */
+export const connectWebKit = (root: string, persistent = false) => {
 	const connect: (receive: (line: string) => void) => Send = createRequire(import.meta.url)(
 		"./embedded-webkit.node",
 	)
@@ -65,17 +104,18 @@ export const connectWebKit = (root: string) => {
 			const ui = yield* UiHost
 			const windows = yield* WindowHost
 			// Negative ids cannot collide with Electron's positive WebContents ids.
-			const webKit = yield* Layer.build(portablePlatform(transport, root, -1))
+			const webKit = yield* Layer.build(portablePlatform(transport, root, -1, persistent))
 			const kit = Context.get(webKit, Engine)
 			// Chromium draws all WebContentsViews in one compositor below AppKit's WKWebViews.
 			// Put the transparent overlay in a native WKWebView so it can cover either engine.
 			const overlay = Context.get(webKit, UiHost)
-			const sessions = new WeakMap<Session, Session>()
-			const nativeSession = (session: Session) => {
-				const native = sessions.get(session)
-				if (!native) throw new Error("Missing Chromium session")
-				return native
+			const sessions = new WeakMap<Session, { readonly native: Session; readonly web: Session }>()
+			const pairOf = (session: Session) => {
+				const pair = sessions.get(session)
+				if (!pair) throw new Error("Missing Chromium session")
+				return pair
 			}
+			const nativeSession = (session: Session) => pairOf(session).native
 			const { automation, ...base } = chrome
 			const engine = Engine.of({
 				...base,
@@ -88,7 +128,6 @@ export const connectWebKit = (root: string) => {
 				}),
 				capabilities: {
 					...chrome.capabilities,
-					extensions: false,
 					get widevine() {
 						return chrome.capabilities.widevine
 					},
@@ -97,16 +136,15 @@ export const connectWebKit = (root: string) => {
 					Effect.gen(function* () {
 						const native = yield* chrome.createSession(options, handlers)
 						const web = yield* kit.createSession(options, handlers)
-						// Chromium extension callbacks cannot operate on a WKWebView.
 						const session: Session = {
 							...native,
-							extensions: web.extensions,
-							clearData: (origin) =>
-								native.clearData(origin).pipe(Effect.andThen(web.clearData(origin))),
-							clearCache: native.clearCache.pipe(Effect.andThen(web.clearCache)),
-							clearSiteData: native.clearSiteData.pipe(Effect.andThen(web.clearSiteData)),
+							extensions: chromiumExtensions(native.extensions),
+							// Both engines clear, whichever fails: data left in one would outlive the other's.
+							clearData: (origin) => both(native.clearData(origin), web.clearData(origin)),
+							clearCache: both(native.clearCache, web.clearCache),
+							clearSiteData: both(native.clearSiteData, web.clearSiteData),
 						}
-						sessions.set(session, native)
+						sessions.set(session, { native, web })
 						return session
 					}),
 				createPageView: (session) => chrome.createPageView(nativeSession(session)),
@@ -129,6 +167,12 @@ export const connectWebKit = (root: string) => {
 					current: "Hybrid",
 					isChromium: (view) => view.page.id > 0,
 					createWebKit: kit.createPageView,
+					carryCookies: (session, url, to, mode) => {
+						const { native, web } = pairOf(session)
+						return to === "WebKit"
+							? carryCookies(native, web, url, mode)
+							: carryCookies(web, native, url, mode)
+					},
 				}),
 			)
 		}),

@@ -1,5 +1,7 @@
 import { Channel } from "@bark/protocol/channels"
+import type { CookieDetails } from "@bark/engine"
 import { Effect } from "effect"
+import { cookieKey } from "../cookies.ts"
 import { type Command, type Event, RequestFailed, type Transport } from "./transport.ts"
 
 /** Deterministic peer of the portable host. No DOM, network, or native processes. */
@@ -7,6 +9,8 @@ export const memoryEngine = () => {
 	const commands: Command[] = []
 	const listeners = new Set<(event: Event) => void>()
 	const live = new Set<number>()
+	/** Each profile's cookies, as a native store would keep them. */
+	const jars = new Map<string, Array<CookieDetails>>()
 	let delayed = false
 	const emit = (event: Event) => {
 		for (const listener of listeners) listener(event)
@@ -41,15 +45,23 @@ export const memoryEngine = () => {
 				})
 			}
 		},
-		request: (request) =>
-			request.op === "script"
-				? Effect.fail(new RequestFailed({ cause: "No JavaScript runtime in the memory engine" }))
-				: Effect.succeed(null),
+		request: (request) => {
+			if (request.op === "script")
+				return Effect.fail(new RequestFailed({ cause: "No JavaScript runtime in the memory engine" }))
+			if (request.op === "cookies") return Effect.succeed(jars.get(request.profile) ?? [])
+			if (request.op === "setCookies") {
+				const replaced = new Set(request.cookies.map(cookieKey))
+				const jar = (jars.get(request.profile) ?? []).filter((each) => !replaced.has(cookieKey(each)))
+				jars.set(request.profile, [...jar, ...request.cookies])
+			}
+			return Effect.succeed(null)
+		},
 		quit: () => live.clear(),
 	}
 	return {
 		transport,
 		commands,
+		jars,
 		emit,
 		live,
 		delayViews: () => {
