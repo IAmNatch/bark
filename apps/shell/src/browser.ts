@@ -320,6 +320,7 @@ import {
 	type PageMessage,
 	type SignInRequest,
 	type Session,
+	type SessionFailed,
 	type SidePanelRequest,
 	type View,
 	WindowEvent,
@@ -3792,24 +3793,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (history === null) view.page.load(url)
 				else view.page.restore(history)
 			}
-			const carry = carryCookies(open, url)
-			if (carry === undefined) load()
-			else
-				runFork(
-					carry.pipe(
-						Effect.timeout(CARRY_COOKIES_TIMEOUT),
-						Effect.catch((error) =>
-							Effect.logWarning("Could not carry cookies between engines", error),
-						),
-						// Loaded anyway, but not over a navigation that started meanwhile (the address bar, an agent).
-						Effect.ensuring(
-							Effect.sync(() => {
-								if (view.page.url() === "" && !view.page.isLoading()) load()
-							}),
-						),
-					),
-				)
+			loadCarrying(view.page, carryCookies(open, url), load)
 			return view
+		}
+
+		/**
+		 * Loads the page once `carry` has brought the other engine's cookies over, or at once with none to
+		 * carry. Cookies that cannot be carried in time are logged, and the page loads without them.
+		 */
+		const loadCarrying = (
+			page: Page,
+			carry: Effect.Effect<void, SessionFailed> | undefined,
+			load: () => void,
+		) => {
+			if (carry === undefined) return load()
+			runFork(
+				carry.pipe(
+					Effect.timeout(CARRY_COOKIES_TIMEOUT),
+					Effect.catch((error) =>
+						Effect.logWarning("Could not carry cookies between engines", error),
+					),
+					// Loaded anyway, but not over a navigation that started meanwhile (the address bar, an agent).
+					Effect.ensuring(
+						Effect.sync(() => {
+							if (page.url() === "" && !page.isLoading()) load()
+						}),
+					),
+				),
+			)
 		}
 
 		/**
@@ -4075,7 +4086,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const openPeek = (owner: Profile, url: string, opener: TabId) => {
 			dropPeek()
-			const view = loosePage(owner)
+			// With both engines in the window, AppKit draws the overlay's WKWebView, and the card in it, over
+			// every Chromium page, and it takes their clicks: only a WKWebView stacked above it shows in the card.
+			const view = hybrid ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
+			view.setBorderRadius(10)
 			const contents = view.page
 			const current = () => peek?.view === view
 			contents.handle({
@@ -4128,7 +4142,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			peek = { owner, view, opener, watcher }
 			openOverlay(Overlay.cases.Peek.make({}), false)
 			contents.focus()
-			contents.load(url)
+			// A WebKit page takes the sign-ins WebKit lacks from Chromium, as a WebKit tab does when it opens.
+			const carry =
+				hybrid && trialUrl(url)
+					? hybrid.carryCookies(owner.session, url, "WebKit", "Fill")
+					: undefined
+			loadCarrying(contents, carry, () => {
+				if (current() && !contents.isDestroyed()) contents.load(url)
+			})
 		}
 
 		/** Takes Peek's page away and closes it. */
