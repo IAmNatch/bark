@@ -102,6 +102,7 @@ const browser: BrowserState = {
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
+	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
 	appIcon: "Default",

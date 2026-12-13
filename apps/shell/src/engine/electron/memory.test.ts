@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { memoryOf } from "./memory.ts"
+import { memoryOf, processMemoryOf } from "./memory.ts"
 
 describe("system memory", () => {
 	const info = {
@@ -19,5 +19,17 @@ describe("system memory", () => {
 	it("leaves pressure unknown when there is no useful estimate", () => {
 		expect(memoryOf("linux", { ...info, available: NaN })).toEqual({ total: 8192 * 1024 })
 		expect(memoryOf("freebsd", info)).toEqual({ total: 8192 * 1024 })
+	})
+})
+
+describe("process memory", () => {
+	it("gives each process's working set in bytes, leaving out readings that are not a size", () => {
+		const metric = (pid: number, workingSetSize: number) => ({
+			pid,
+			memory: { workingSetSize, peakWorkingSetSize: workingSetSize },
+		})
+		expect(processMemoryOf([metric(10, 2048), metric(11, Number.NaN), metric(12, -1)])).toEqual(
+			new Map([[10, 2048 * 1024]]),
+		)
 	})
 })

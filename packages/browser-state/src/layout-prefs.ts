@@ -1,10 +1,16 @@
 /**
  * What the user chose about the window's layout and its settings, kept across launches in `layout.json`
  * (`saved.ts`): the sidebar's width and whether it shows, where the address bar is, how solid the window
- * is, whether ⌘Q asks, where the address field searches, whether the drawn window buttons show, and the
+ * is, whether ⌘Q asks, how eagerly tabs sleep, where the address field searches, whether the drawn window buttons show, and the
  * Dock's icon.
  */
-import { type AddressBarPlace, type AppIcon, isSearchTemplate, type SearchEngine } from "@bark/protocol"
+import {
+	type AddressBarPlace,
+	type AppIcon,
+	isSearchTemplate,
+	type MemorySaver,
+	type SearchEngine,
+} from "@bark/protocol"
 
 export interface LayoutPrefs {
 	readonly sidebarWidth: number
@@ -14,6 +20,8 @@ export interface LayoutPrefs {
 	readonly windowOpacity: number
 	/** Whether ⌘Q asks before quitting (Settings ▸ General). */
 	readonly confirmQuit: boolean
+	/** How eagerly background tabs sleep to free memory (Settings ▸ General). */
+	readonly memorySaver: MemorySaver
 	/** Include beta releases in automatic and manual updates (Settings ▸ About). */
 	readonly betaUpdates: boolean
 	/** Where the address field searches what is not an address (Settings ▸ General). */
@@ -44,6 +52,7 @@ const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.addressBar === b.addressBar &&
 	a.windowOpacity === b.windowOpacity &&
 	a.confirmQuit === b.confirmQuit &&
+	a.memorySaver === b.memorySaver &&
 	a.betaUpdates === b.betaUpdates &&
 	sameSearchEngine(a.searchEngine, b.searchEngine) &&
 	a.windowButtonsShown === b.windowButtonsShown &&
