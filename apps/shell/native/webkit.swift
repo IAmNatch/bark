@@ -94,6 +94,17 @@ let bridge = """
   })()
   """
 var stores = [String: WKWebsiteDataStore]()
+/// A profile's website data: kept on disk under `store`, a UUID, from macOS 14, and in memory otherwise.
+/// A profile without one is private or experimental and never shares Safari's or Electron's data.
+func dataStore(_ profile: String, _ id: String?) -> WKWebsiteDataStore {
+  if let existing = stores[profile] { return existing }
+  var made = WKWebsiteDataStore.nonPersistent()
+  if #available(macOS 14.0, *), let id, let uuid = UUID(uuidString: id) {
+    made = WKWebsiteDataStore(forIdentifier: uuid)
+  }
+  stores[profile] = made
+  return made
+}
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   let id: Int
   let ui: Bool
@@ -113,7 +124,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   }
   var title: NSKeyValueObservation?
   var address: NSKeyValueObservation?
-  init(_ id: Int, _ profile: String?) {
+  init(_ id: Int, _ profile: String?, _ storeId: String?) {
     self.id = id
     ui = profile == nil
     let config = WKWebViewConfiguration()
@@ -128,10 +139,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       if test && environment["BARK_TRIAL_FAIRPLAY"] == "1" {
         config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
       }
-      // Experimental profiles never share Safari's or Electron's website data.
-      let store = stores[profile] ?? .nonPersistent()
-      stores[profile] = store
-      config.websiteDataStore = store
+      config.websiteDataStore = dataStore(profile, storeId)
     } else {
       config.websiteDataStore = .nonPersistent()
       for scheme in ["bark-ui", "bark-icon", "bark-file", "bark-snapshot"] {
@@ -286,7 +294,7 @@ func apply(_ cmd: Object) {
   switch op {
   case "window": windows[id] = Host(id, cmd)
   case "create":
-    pages[id] = Tab(id, profile)
+    pages[id] = Tab(id, profile, cmd["store"] as? String)
     emit("Ready", id)
   case "dispose": pages.removeValue(forKey: id)?.dispose()
   case "retire": if let profile { stores.removeValue(forKey: profile) }
@@ -363,10 +371,11 @@ func apply(_ cmd: Object) {
       reply(serial, data?.base64EncodedString(), error)
     }
   case "clear":
-    guard let profile, let store = stores[profile] else {
+    guard let profile else {
       reply(serial)
       return
     }
+    let store = dataStore(profile, cmd["store"] as? String)
     let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
     let types =
       (cmd["cache"] as? Bool) == true

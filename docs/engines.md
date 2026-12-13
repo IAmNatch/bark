@@ -5,15 +5,24 @@ Both use the same service contracts so a new host can be tested without changing
 
 ## Switch engines in one window on macOS
 
-Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools.
-The local engine check starts blue in WebKit. Press ⌘T and choose **Open in Chromium** to turn it
-orange, then **Open in WebKit** to turn it blue again. Both actions are also in **Settings → General**.
-You can start with another page using `bun run dev:hybrid https://example.com/`.
+Beta builds on macOS 14 and later run Chromium and WebKit in one window. Sites open in Chromium. The
+streaming services in `apps/shell/src/engine/site-engines.ts` open in WebKit, because they play in full
+quality only through FairPlay. **Settings → General → Open this site in WebKit** moves the shown site
+either way, along with its tab. The choice is kept in `site-engines.json` in the browser's folder. Set
+`BARK_HYBRID=1` or `0` to turn this on or off in any build, including `bun run dev`.
+
+WebKit keeps each persistent profile's website data on disk, in a store whose UUID comes from the
+browser's folder and the profile (`storeIdOf`). Private profiles keep it in memory. Extensions run in
+Chromium tabs only. Sign-ins do not move between engines.
+
+Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools
+to try it on a throwaway profile. The local engine check starts orange in Chromium. Press ⌘T and choose
+**Open in WebKit** to turn it blue, then **Open in Chromium** to turn it orange again. Both actions
+are also in **Settings → General**. You can start with another page using
+`bun run dev:hybrid https://example.com/`. `bun run test:hybrid` runs the same window's smoke test.
 
 The switch reloads the HTTP or HTTPS address in the same tab, including its query and fragment.
-Save edits first. Form contents, playback position and sign-ins do not move between engines. Each
-engine keeps its own website data for this run. The default profile starts new tabs in WebKit unless
-you choose **Use Chromium for This Site**. Other profiles stay in Chromium. Extensions are disabled.
+Save edits first. Form contents, playback position and sign-ins do not move between engines.
 
 Electron runs for the lifetime of this window. It draws the sidebar and hosts Chromium pages
 with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
@@ -30,15 +39,12 @@ The preview uses a separate bundle ID (`dev.bark.hybrid`), a fresh temporary pro
 and in-memory WebKit storage. It disables updates, extensions, telemetry and agent control. Anything
 saved in this profile is disposable. The app is ad hoc signed for local testing only.
 
-### Before enabling the trial in a release
+### Still to verify on beta
 
-- Verify Apple signing, notarization, castLabs VMP signing and update installation on both Apple
-  Silicon and Intel. The regular release script continues to package the Electron-only entry point.
+- `scripts/pack-mac.sh` builds the universal WebKit addon and signs it with the app. Check
+  notarization, castLabs VMP signing and update installation on both Apple Silicon and Intel.
 - Check licensed titles with real accounts, including sound, seeking and full-screen playback.
-  Keep Chromium available for services that require Widevine.
-- Validate profile isolation, site-data deletion, permissions, downloads, extensions, crash recovery
-  and restoring sleeping tabs across both engines. Until then, keep the preview separate from user
-  profiles. Quit the preview and launch regular Bark to return to the production browser.
+- WebKit tabs do not download files, import cookies or run extensions yet.
 
 ## Start without Electron on macOS
 

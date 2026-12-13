@@ -1,4 +1,3 @@
-import { resolve } from "node:path"
 import { mkdirSync, statSync } from "node:fs"
 
 if (process.platform !== "darwin") throw new Error("The WebKit trial requires macOS and Swift")
@@ -9,29 +8,10 @@ const run = (cmd: string[]) => {
 	if (!result.success) process.exit(result.exitCode || 1)
 }
 const packaged = process.argv[2] === "--package"
+// The embedded addon is built with the shell (`scripts/build.ts`), for both architectures.
 if (packaged || process.argv[2] === "--hybrid") {
-	const node = Bun.spawnSync(["node", "-p", "process.execPath"]).stdout.toString().trim()
-	const include = resolve(node, "../../include/node")
-	if (
-		Math.max(time("native/webkit.swift"), time("native/embedded-webkit.c")) >
-		time("dist/embedded-webkit.node")
-	) {
-		run(["clang", "-I", include, "-c", "native/embedded-webkit.c", "-o", "dist/embedded-webkit.o"])
-		run([
-			"swiftc",
-			"-emit-library",
-			"-D",
-			"EMBEDDED",
-			"native/webkit.swift",
-			"dist/embedded-webkit.o",
-			"-Xlinker",
-			"-undefined",
-			"-Xlinker",
-			"dynamic_lookup",
-			"-o",
-			"dist/embedded-webkit.node",
-		])
-	}
+	if (!statSync("dist/embedded-webkit.node", { throwIfNoEntry: false }))
+		throw new Error("Run `bun run build` first: it builds the WebKit addon")
 } else if (Math.max(time("native/webkit.swift"), time("native/main.swift")) > time("dist/bark-webkit"))
 	run(["swiftc", "native/webkit.swift", "native/main.swift", "-o", "dist/bark-webkit"])
 const mark = await Bun.file("../../assets/brand/mark.svg").text()

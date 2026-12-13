@@ -1,11 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Cause, Effect, Layer } from "effect"
 import { app, crashReporter, dialog, nativeImage, safeStorage } from "electron"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { release } from "node:os"
 import { join } from "node:path"
 import { serveControl } from "./control/Control.ts"
 import { ElectronDesktop } from "./engine/electron/ElectronDesktop.ts"
 import { ElectronEngine } from "./engine/electron/ElectronEngine.ts"
+import { connectWebKit } from "./engine/electron/hybrid.ts"
 import { makeGate, MAX_STRAYS, STARTUP_LOG, startupFailureMessage } from "./failures.ts"
 import { quitWithoutAsking } from "./engine/electron/quitting.ts"
 import { SyncHost } from "./sync/vault.ts"
@@ -129,11 +131,23 @@ const requireKeyStore = async () => {
 }
 
 /**
- * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron.
- * BrowserRuntime consumes the page, window, UI and desktop services from @bark/engine.
+ * Whether sites can open in WebKit beside Chromium, in the same window (`engine/electron/hybrid.ts`): in
+ * beta builds on macOS 14 and later, where WebKit keeps a profile's website data on disk, when the build has
+ * the WebKit addon. `BARK_HYBRID=1` or `0` turns it on or off in any build.
+ */
+const hybridEngine =
+	process.platform === "darwin" &&
+	Number.parseInt(release(), 10) >= 23 &&
+	(process.env.BARK_HYBRID ?? (shell.beta ? "1" : "0")) === "1" &&
+	existsSync(join(import.meta.dirname, "embedded-webkit.node"))
+
+/**
+ * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron,
+ * with WebKit for the sites that open in it when `hybridEngine`. BrowserRuntime consumes the page, window,
+ * UI and desktop services from @bark/engine.
  */
 const Platform = Layer.mergeAll(
-	ElectronEngine,
+	hybridEngine ? connectWebKit(app.getPath("userData"), true).platform : ElectronEngine,
 	ElectronDesktop,
 	Layer.succeed(SyncHost, {
 		choose: async (create) => {

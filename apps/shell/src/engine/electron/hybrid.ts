@@ -1,5 +1,16 @@
-/** macOS trial. One Electron window owns the UI, overlay, WebContentsViews and WKWebViews. */
-import { Engine, UiHost, WindowHost, type HostWindow, type Session, type View } from "@bark/engine"
+/**
+ * Chromium and WebKit in one window on macOS. One Electron window owns the UI, overlay, WebContentsViews
+ * and WKWebViews. Chromium pages have positive ids and WebKit pages negative ones.
+ */
+import {
+	Engine,
+	type Extensions,
+	type HostWindow,
+	type Session,
+	UiHost,
+	type View,
+	WindowHost,
+} from "@bark/engine"
 import { Context, Effect, Layer, Stream } from "effect"
 import { join } from "node:path"
 import { createRequire } from "node:module"
@@ -47,7 +58,26 @@ const mixedWindow = (base: HostWindow, send: Send) => {
 	return host
 }
 
-export const connectWebKit = (root: string) => {
+/** Chromium's extensions, told only of Chromium's pages: their callbacks cannot act on a WKWebView. */
+const chromiumExtensions = (native: Extensions): Extensions => ({
+	...native,
+	tabAdded: (page, window) => {
+		if (page.id > 0) native.tabAdded(page, window)
+	},
+	tabSelected: (page) => {
+		if (page.id > 0) native.tabSelected(page)
+	},
+	tabRemoved: (page) => {
+		if (page.id > 0) native.tabRemoved(page)
+	},
+	menuItems: (page, request) => (page.id > 0 ? native.menuItems(page, request) : []),
+})
+
+/**
+ * `root` is the browser's folder. With `persistent`, WebKit keeps each persistent profile's website data
+ * on disk, as Chromium does; the trials keep it in memory.
+ */
+export const connectWebKit = (root: string, persistent = false) => {
 	const connect: (receive: (line: string) => void) => Send = createRequire(import.meta.url)(
 		"./embedded-webkit.node",
 	)
@@ -65,7 +95,7 @@ export const connectWebKit = (root: string) => {
 			const ui = yield* UiHost
 			const windows = yield* WindowHost
 			// Negative ids cannot collide with Electron's positive WebContents ids.
-			const webKit = yield* Layer.build(portablePlatform(transport, root, -1))
+			const webKit = yield* Layer.build(portablePlatform(transport, root, -1, persistent))
 			const kit = Context.get(webKit, Engine)
 			// Chromium draws all WebContentsViews in one compositor below AppKit's WKWebViews.
 			// Put the transparent overlay in a native WKWebView so it can cover either engine.
@@ -88,7 +118,6 @@ export const connectWebKit = (root: string) => {
 				}),
 				capabilities: {
 					...chrome.capabilities,
-					extensions: false,
 					get widevine() {
 						return chrome.capabilities.widevine
 					},
@@ -97,10 +126,9 @@ export const connectWebKit = (root: string) => {
 					Effect.gen(function* () {
 						const native = yield* chrome.createSession(options, handlers)
 						const web = yield* kit.createSession(options, handlers)
-						// Chromium extension callbacks cannot operate on a WKWebView.
 						const session: Session = {
 							...native,
-							extensions: web.extensions,
+							extensions: chromiumExtensions(native.extensions),
 							clearData: (origin) =>
 								native.clearData(origin).pipe(Effect.andThen(web.clearData(origin))),
 							clearCache: native.clearCache.pipe(Effect.andThen(web.clearCache)),

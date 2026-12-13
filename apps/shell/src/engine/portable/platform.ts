@@ -1,5 +1,6 @@
 import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { Channel } from "@bark/protocol/channels"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { Desktop, DesktopFailed } from "@bark/engine/desktop"
 import {
@@ -38,8 +39,28 @@ const noExtensions: Extensions = {
 	logs: () => [],
 }
 
-/** Owns native handles and their listeners for exactly one application lifetime. */
-export const portablePlatform = (transport: Transport, root: string, idStep: 1 | -1 = 1) =>
+/**
+ * The native website data store a profile keeps on disk: a UUID, as WebKit names its stores, the same each
+ * launch for the profile in this browser's folder, and different in another's (a development profile).
+ */
+export const storeIdOf = (root: string, profile: string) => {
+	const hex = createHash("sha256").update(`${root}\0${profile}`).digest("hex")
+	// Version 4 and the RFC 4122 variant, so it parses as any other UUID.
+	const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/**
+ * Owns native handles and their listeners for exactly one application lifetime. With `persistent`, a
+ * profile's persistent session keeps its website data on disk (`storeIdOf`); otherwise every session's data
+ * is in memory, gone when the app quits.
+ */
+export const portablePlatform = (
+	transport: Transport,
+	root: string,
+	idStep: 1 | -1 = 1,
+	persistent = false,
+) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const runFork = yield* FiberSet.makeRuntime()
@@ -49,6 +70,8 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
 			const uiPages = new Set<number>()
 			const owners = new Map<string, Set<View>>()
+			/** Each session's store on disk, or `null` for one in memory. */
+			const stores = new Map<string, string | null>()
 			let focused: HostWindow | undefined
 			let next = 0
 			const create = (profile: string | null) => {
@@ -67,7 +90,12 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 				pages.set(id, entry)
 				if (profile === null) uiPages.add(id)
 				if (profile !== null) owners.get(profile)?.add(entry.view)
-				transport.send({ op: "create", id, profile })
+				transport.send({
+					op: "create",
+					id,
+					profile,
+					store: profile === null ? null : (stores.get(profile) ?? null),
+				})
 				return entry.view
 			}
 			const receive = Event.matchOrElse(
@@ -116,13 +144,16 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 				processesGone: Stream.empty,
 				handleCertificates: () => Effect.void,
 				createPageView: (session) => create(session.profile),
-				createSession: ({ profile }) =>
+				createSession: ({ profile, storage }) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
 							const views = new Set<View>()
 							owners.set(profile, views)
+							const store =
+								persistent && storage === "Persistent" ? storeIdOf(root, profile) : null
+							stores.set(profile, store)
 							const clear = (cache: boolean, origin?: string) =>
-								transport.request({ op: "clear", profile, id: 0, origin, cache }).pipe(
+								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
 									Effect.asVoid,
 									Effect.mapError((cause) => new SessionFailed({ cause })),
 								)
@@ -145,6 +176,7 @@ export const portablePlatform = (transport: Transport, root: string, idStep: 1 |
 							Effect.sync(() => {
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
+								stores.delete(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
 					),

@@ -12,7 +12,7 @@ import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { EngineTrial, trialUrl } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
-import { portablePlatform } from "./platform.ts"
+import { portablePlatform, storeIdOf } from "./platform.ts"
 
 const withBrowser = async (
 	check: (
@@ -87,6 +87,14 @@ describe("Browser with no Electron runtime", () => {
 			}),
 		))
 
+	it("names one WebKit store per profile and browser folder", () => {
+		const store = storeIdOf("/profiles/bark", "default")
+		expect(store).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+		expect(storeIdOf("/profiles/bark", "default")).toBe(store)
+		expect(storeIdOf("/profiles/dev", "default")).not.toBe(store)
+		expect(storeIdOf("/profiles/bark", "work")).not.toBe(store)
+	})
+
 	it("only hands off web addresses without embedded credentials", () => {
 		for (const url of [
 			"file:///tmp/a",
@@ -115,22 +123,27 @@ describe("Browser with no Electron runtime", () => {
 					const target = "https://video.example/watch?id=123#chapter"
 					yield* original.loadAndWait(target)
 					const order = browser.state().tabs.map((t) => t.id)
-					expect(browser.state().engineTrial).toMatchObject({ current: "WebKit", sameWindow: true })
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "Chromium",
+						sameWindow: true,
+					})
+					expect(memory.live.has(original.id)).toBe(true)
 					browser.runUserAction("ShowSettings", "Ui")
 					expect(browser.state().overlay).toMatchObject({ _tag: "Settings" })
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					yield* Effect.yieldNow
 					expect(browser.state().overlay).toBeNull()
-					const chromium = browser.contentsOf(id)!
+					const webKit = browser.contentsOf(id)!
 					expect(original.isDestroyed()).toBe(true)
-					expect(memory.live.has(chromium.id)).toBe(true)
-					expect(chromium.url()).toBe(target)
-					expect(chromium.canGoBack()).toBe(true)
+					expect(memory.live.has(webKit.id)).toBe(false)
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(webKit.url()).toBe(target)
+					expect(webKit.canGoBack()).toBe(true)
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					yield* Effect.yieldNow
 					const back = browser.contentsOf(id)!
-					expect(chromium.isDestroyed()).toBe(true)
-					expect(memory.live.has(back.id)).toBe(false)
+					expect(webKit.isDestroyed()).toBe(true)
+					expect(memory.live.has(back.id)).toBe(true)
 					expect(browser.activeTabId()).toBe(id)
 					expect(browser.contentsOf(first)).toBe(other)
 					expect(browser.state().tabs.map((t) => t.id)).toEqual(order)
@@ -142,20 +155,38 @@ describe("Browser with no Electron runtime", () => {
 			{ trial: "Hybrid" },
 		))
 
-	it("applies hybrid site rules to exact origins and keeps private tabs in their own session", () =>
+	it("opens sites in Chromium, DRM sites in WebKit, and applies site rules to exact origins", () =>
 		withBrowser(
 			(browser, memory) =>
 				Effect.gen(function* () {
-					const url = "https://video.example/watch"
-					browser.openTab(url, true, "Today")
+					const streaming = browser.openTab("https://www.netflix.com/browse", true, "Today")
 					yield* Effect.yieldNow
-					browser.runUserAction("ToggleChromiumSite", "Ui")
+					expect(memory.live.has(browser.contentsOf(streaming)!.id)).toBe(false)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "WebKit",
+						siteEngine: "WebKit",
+					})
+					const url = "https://video.example/watch"
+					const first = browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					expect(memory.live.has(browser.contentsOf(first)!.id)).toBe(true)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "Chromium",
+						siteEngine: "Chromium",
+					})
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					yield* Effect.yieldNow
+					expect(browser.activeTabId()).toBe(first)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "WebKit",
+						siteEngine: "WebKit",
+					})
 					const other = browser.openTab("https://video.example:444/watch", true, "Today")
 					yield* Effect.yieldNow
-					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(browser.state().engineTrial?.current).toBe("Chromium")
 					browser.run({ _tag: "NavigateTab", id: other, input: url })
 					yield* Effect.yieldNow
-					expect(browser.state().engineTrial?.current).toBe("Chromium")
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
 					expect(browser.activeTabId()).toBe(other)
 					const routed = browser.contentsOf(other)!
 					expect(routed.url()).toBe(url)
@@ -165,19 +196,19 @@ describe("Browser with no Electron runtime", () => {
 					expect(routed.url()).toBe("https://video.example:444/watch")
 					const next = browser.openTab(url, true, "Today")
 					yield* Effect.yieldNow
-					expect(memory.live.has(browser.contentsOf(next)!.id)).toBe(true)
+					expect(memory.live.has(browser.contentsOf(next)!.id)).toBe(false)
 					browser.runUserAction("NewPrivateProfile", "Ui")
 					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
-					browser.openTab(url, true, "Today")
+					browser.openTab("https://private.example/", true, "Today")
 					yield* Effect.yieldNow
 					const count = memory.commands.filter((c) => c.op === "create").length
 					browser.runUserAction("OpenInOtherEngine", "Ui")
-					browser.runUserAction("ToggleChromiumSite", "Ui")
-					expect(browser.state().engineTrial).toMatchObject({ origin: null, preferChromium: false })
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					expect(browser.state().engineTrial).toMatchObject({ origin: null, siteEngine: null })
 					expect(memory.commands.filter((c) => c.op === "create")).toHaveLength(count)
 					browser.runUserAction("ClosePrivateProfile", "Ui")
 					while (browser.privateOnScreen()) yield* Effect.sleep(1)
-					expect(browser.state().engineTrial?.preferChromium).toBe(true)
+					expect(browser.state().engineTrial?.siteEngine).toBe("WebKit")
 				}),
 			{ trial: "Hybrid" },
 		))
@@ -193,7 +224,7 @@ describe("Browser with no Electron runtime", () => {
 					memory.emit({ _tag: "InPage", id: page.id, url: "https://video.example/watch#2" })
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					expect(opened).toEqual(["https://video.example/watch#2"])
-					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.runUserAction("ToggleSiteEngine", "Ui")
 					browser.run({ _tag: "NavigateTab", id: first, input: "https://video.example/next" })
 					expect(opened.at(-1)).toBe("https://video.example/next")
 					expect(page.url()).toBe("https://video.example/watch#2")
@@ -208,7 +239,7 @@ describe("Browser with no Electron runtime", () => {
 					browser.runUserAction("ClosePrivateProfile", "Ui")
 					while (browser.privateOnScreen()) yield* Effect.sleep(1)
 					browser.select(first)
-					browser.runUserAction("ToggleChromiumSite", "Ui")
+					browser.runUserAction("ToggleSiteEngine", "Ui")
 					browser.run({ _tag: "OpenTab", input: "https://video.example/reset" })
 					expect(opened).toHaveLength(2)
 				}),

@@ -3,7 +3,7 @@ import type { Rect } from "@bark/protocol"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
-	| { op: "create"; id: number; profile: string | null }
+	| { op: "create"; id: number; profile: string | null; store: string | null }
 	| { op: "window"; id: number; width: number; height: number; minWidth: number; minHeight: number }
 	| { op: "stack"; id: number; pages: number[] }
 	| { op: "bounds" | "frame"; id: number; rect: Rect }
@@ -32,7 +32,7 @@ export type Command =
 
 type Request =
 	| { op: "script"; id: number; code: string; world?: number }
-	| { op: "clear"; id: number; profile: string; origin?: string; cache: boolean }
+	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
 	| { op: "capture"; id: number; maxWidth?: number }
 
 const id = Schema.Int
