@@ -24,7 +24,7 @@ import {
 	type MessageBox,
 } from "@bark/engine/desktop"
 import type { HostWindow } from "@bark/engine"
-import { systemMemory } from "./memory.ts"
+import { processMemoryOf, systemMemory } from "./memory.ts"
 import { nativeWindow } from "./natives.ts"
 import { join } from "node:path"
 import {
@@ -212,6 +212,7 @@ export const ElectronDesktop = Layer.effect(
 		})
 		return Desktop.of({
 			memory: systemMemory,
+			processMemory: () => processMemoryOf(app.getAppMetrics()),
 			popup,
 			popupAppMenu,
 			choose: (window, sections) =>

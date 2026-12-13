@@ -3,6 +3,7 @@ import { Predicate, Schema } from "effect"
 import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
+import { MemorySaver } from "./memory-saver.ts"
 import { ProfileId } from "./profile.ts"
 import { ArcImport } from "./arc.ts"
 import { ChromiumImport } from "./chromium.ts"
@@ -209,6 +210,8 @@ export const BrowserState = Schema.Struct({
 	windowTranslucency: WindowTranslucency,
 	/** Whether ⌘Q asks before Bark quits (Settings ▸ General), as Arc and Dia do. */
 	confirmQuit: Schema.Boolean,
+	/** How eagerly background tabs sleep to free memory (Settings ▸ General). */
+	memorySaver: MemorySaver,
 	/** Where the address field searches what is not an address (Settings ▸ General). */
 	searchEngine: SearchEngine,
 	/** Bark's icon in the Dock, on macOS (Settings ▸ Appearance). */

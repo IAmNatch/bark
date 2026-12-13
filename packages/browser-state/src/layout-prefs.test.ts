@@ -7,6 +7,7 @@ const prefs: LayoutPrefs = {
 	addressBar: "Sidebar",
 	windowOpacity: 1,
 	confirmQuit: true,
+	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Custom", template: "https://search.example/?q=%s" },
 	windowButtonsShown: true,

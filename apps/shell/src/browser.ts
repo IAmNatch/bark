@@ -1022,6 +1022,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			windowOpacity: prefs.windowOpacity,
 			windowTranslucency: window.translucency(),
 			confirmQuit: prefs.confirmQuit,
+			memorySaver: prefs.memorySaver,
 			searchEngine: prefs.searchEngine,
 			appIcon: prefs.appIcon,
 			toast: overlayFits === "Toast" ? toast : null,
@@ -4363,20 +4364,35 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const manageTabs = () => {
 			if (tearingDown()) return
 			const current = new Set(profiles.flatMap(shownIdsOf))
-			const candidates: Array<LifecycleTab> = []
-			for (const open of tabs.values()) {
+			const pages = [...tabs.values()].flatMap((open) => {
 				const page = live(open)
-				if (!page) continue
+				return page ? [{ open, page, pid: page.processId?.() }] : []
+			})
+			// Pages of one site can share a renderer: each is given an even share of its process's memory.
+			const held = desktop.processMemory?.() ?? new Map<number, number>()
+			const sharing = new Map<number, number>()
+			for (const { pid } of pages) if (pid !== undefined) sharing.set(pid, (sharing.get(pid) ?? 0) + 1)
+			const shareOf = (pid: number | undefined) => {
+				const bytes = pid === undefined ? undefined : held.get(pid)
+				return bytes === undefined || pid === undefined ? undefined : bytes / (sharing.get(pid) ?? 1)
+			}
+			const candidates: Array<LifecycleTab> = pages.map(({ open, page, pid }) => {
 				const active = current.has(open.id) || isDriven(open.id)
-				candidates.push({
+				return {
 					id: open.id,
 					state: active ? "Active" : page.freezing?.isFrozen() ? "Frozen" : "Background",
 					lastShown: open.lastShown,
 					busy: !active && (open.waking !== null || page.isLoading() || inUse(open, page)),
 					canFreeze: page.freezing !== undefined,
-				})
-			}
-			const plan = planTabLifecycle(candidates, clock.currentTimeMillisUnsafe(), desktop.memory?.())
+					memory: shareOf(pid),
+				}
+			})
+			const plan = planTabLifecycle(
+				candidates,
+				clock.currentTimeMillisUnsafe(),
+				desktop.memory?.(),
+				prefs.memorySaver,
+			)
 			for (const id of plan.resume) tabs.get(id)?.contents?.freezing?.resume()
 			for (const id of plan.freeze) tabs.get(id)?.contents?.freezing?.freeze()
 			for (const id of plan.sleep) {
@@ -5051,6 +5067,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						window.setTranslucent(prefs.windowOpacity < 1)
 				},
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
+				SetMemorySaver: ({ mode }) => {
+					// A stricter mode applies now rather than at the next check.
+					if (changeLayout({ memorySaver: mode })) manageTabs()
+				},
 				SetBetaUpdates: ({ enabled }) => {
 					if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled })) return
 					updater.setBetaUpdates(enabled)

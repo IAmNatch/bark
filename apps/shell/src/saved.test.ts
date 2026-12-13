@@ -28,6 +28,7 @@ describe("savedLayout", () => {
 			addressBar: defaultAddressBar(process.platform),
 			windowOpacity: 1,
 			confirmQuit: true,
+			memorySaver: "Balanced",
 			betaUpdates: false,
 			searchEngine: { _tag: "Google" },
 			windowButtonsShown: true,
@@ -45,6 +46,7 @@ describe("savedLayout", () => {
 			addressBar: "Sidebar",
 			windowOpacity: 0.7,
 			confirmQuit: false,
+			memorySaver: "Maximum",
 			betaUpdates: true,
 			searchEngine: { _tag: "Custom", template: "https://example.com/?q=%s" },
 			windowButtonsShown: false,
@@ -98,6 +100,13 @@ describe("savedLayout", () => {
 			searchEngine: { _tag: "Custom", template: "javascript:alert('%s')" },
 		})
 		expect(savedLayout.read(text).searchEngine).toEqual({ _tag: "Google" })
+	})
+
+	it("saves memory as usual for a layout saved before Memory Saver, or with a mode this Bark does not know", () => {
+		const base = '"sidebarWidth":300,"sidebarVisible":true'
+		expect(savedLayout.read(`{${base}}`).memorySaver).toBe("Balanced")
+		expect(savedLayout.read(`{${base},"memorySaver":"Extreme"}`).memorySaver).toBe("Balanced")
+		expect(savedLayout.read(`{${base},"memorySaver":"Off"}`).memorySaver).toBe("Off")
 	})
 
 	it("asks before quitting for a layout saved before ⌘Q asked", () => {

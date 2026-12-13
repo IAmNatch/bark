@@ -10,9 +10,11 @@ import {
 	AppIcon,
 	clampSidebarWidth,
 	clampWindowOpacity,
+	DEFAULT_MEMORY_SAVER,
 	DEFAULT_SEARCH_ENGINE,
 	HistoryEntry,
 	isSearchTemplate,
+	MemorySaver,
 	SearchEngine,
 	type LiveFolder,
 	SIDEBAR_WIDTH,
@@ -34,6 +36,11 @@ const LayoutJson = Schema.fromJsonString(
 		windowOpacity: Schema.optionalKey(Schema.Finite),
 		/** Missing from a layout saved before ⌘Q asked: it asks. */
 		confirmQuit: Schema.optionalKey(Schema.Boolean),
+		/**
+		 * How eagerly tabs sleep. A string, so a mode a later Bark added falls back to the default rather than
+		 * losing the rest of the layout. Missing from a layout saved before: the default.
+		 */
+		memorySaver: Schema.optionalKey(Schema.String),
 		/** Only an explicit opt-in enables prereleases. */
 		betaUpdates: Schema.optionalKey(Schema.Boolean),
 		/** Missing from a layout saved before the search engine could be chosen: Google. */
@@ -49,6 +56,7 @@ const LayoutJson = Schema.fromJsonString(
 )
 const decodeLayout = Schema.decodeUnknownOption(LayoutJson)
 const isAppIcon = Schema.is(AppIcon)
+const isMemorySaver = Schema.is(MemorySaver)
 const DEFAULT_APP_ICON: AppIcon = "Default"
 
 /**
@@ -69,7 +77,7 @@ const searchEngineOf = (engine: SearchEngine | undefined): SearchEngine =>
 
 /**
  * The sidebar's width, whether it shows, where the address bar is, how solid the window's backdrop is,
- * whether ⌘Q asks before quitting, where the address field searches, off macOS whether the window's
+ * whether ⌘Q asks before quitting, how eagerly tabs sleep, where the address field searches, off macOS whether the window's
  * buttons show, and on macOS the Dock's icon, kept across launches.
  */
 export const savedLayout = {
@@ -82,6 +90,7 @@ export const savedLayout = {
 				addressBar: defaultAddressBar(process.platform),
 				windowOpacity: 1,
 				confirmQuit: true,
+				memorySaver: DEFAULT_MEMORY_SAVER,
 				betaUpdates: false,
 				searchEngine: DEFAULT_SEARCH_ENGINE,
 				windowButtonsShown: true,
@@ -93,6 +102,10 @@ export const savedLayout = {
 				addressBar: layout.addressBar ?? ADDRESS_BAR_BEFORE_CHOICE,
 				windowOpacity: clampWindowOpacity(layout.windowOpacity ?? 1),
 				confirmQuit: layout.confirmQuit ?? true,
+				memorySaver:
+					layout.memorySaver !== undefined && isMemorySaver(layout.memorySaver)
+						? layout.memorySaver
+						: DEFAULT_MEMORY_SAVER,
 				betaUpdates: layout.betaUpdates ?? false,
 				searchEngine: searchEngineOf(layout.searchEngine),
 				windowButtonsShown: layout.windowButtonsShown ?? true,

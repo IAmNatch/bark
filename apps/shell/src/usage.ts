@@ -134,6 +134,7 @@ const COUNTED = {
 	// Sent at each step of the slider as it is dragged.
 	SetWindowOpacity: false,
 	SetConfirmQuit: true,
+	SetMemorySaver: true,
 	SetBetaUpdates: false,
 	SetWindowButtonsShown: true,
 	SetSearchEngine: true,
@@ -151,6 +152,7 @@ const commandDetail = Match.type<ShellCommand>().pipe(
 	Match.tag("ZoomSite", ({ direction }) => ({ direction })),
 	Match.tag("SetThemeMode", ({ mode }) => ({ mode })),
 	Match.tag("SetArchiveAfter", ({ after }) => ({ after })),
+	Match.tag("SetMemorySaver", ({ mode }) => ({ mode })),
 	Match.tag("SplitWithTab", ({ side }) => ({ side })),
 	// The engine's name only: a custom one's template is the user's own.
 	Match.tag("SetSearchEngine", ({ engine }) => ({ engine: engine._tag })),

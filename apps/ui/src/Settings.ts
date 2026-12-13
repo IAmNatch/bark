@@ -18,6 +18,10 @@ import {
 	AppIcon,
 	AddressBarPlace,
 	ARCHIVE_AFTER,
+	MEMORY_SAVER,
+	MemorySaver,
+	memorySaverDescription,
+	memorySaverLabel,
 	ArchiveAfter,
 	archiveAfterLabel,
 	backdropOf,
@@ -178,6 +182,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
 	ClickedAddressBar: { place: AddressBarPlace },
 	ClickedArchiveAfter: { after: ArchiveAfter },
+	ClickedMemorySaver: { mode: MemorySaver },
 	ClickedTheme: { id: ThemeId },
 	ClickedDeleteTheme: { id: ThemeId },
 	ClickedThemeMode: { mode: ThemeMode },
@@ -597,6 +602,18 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 				"Archive",
 				"Find and reopen archived tabs.",
 				ActionButton(h, browser, "ShowArchive", "Open Archive"),
+			),
+			Row(
+				h,
+				"Memory Saver",
+				memorySaverDescription(browser.memorySaver),
+				Segmented(
+					h,
+					"Memory Saver",
+					MEMORY_SAVER.map((mode) => ({ value: mode, label: memorySaverLabel(mode) })),
+					browser.memorySaver,
+					(mode) => SettingsMessage.ClickedMemorySaver({ mode }),
+				),
 			),
 			Row(h, "Ask before quitting", null, [
 				Shortcut(h, "⌘Q", mac),
@@ -1895,6 +1912,10 @@ export const SettingsNoDeps = SettingsDef.make({
 				: $.run(send(ShellCommand.cases.SetAddressBar.make({ place }))),
 		ClickedArchiveAfter: ($, { after }) =>
 			$.run(send(ShellCommand.cases.SetArchiveAfter.make({ after }))),
+		ClickedMemorySaver: ($, { mode }) =>
+			$.model.browser?.memorySaver === mode
+				? $.model
+				: $.run(send(ShellCommand.cases.SetMemorySaver.make({ mode }))),
 		ClickedTheme: ($, { id }) => $.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
 		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
 		ClickedThemeMode: ($, { mode }) => $.run(send(ShellCommand.cases.SetThemeMode.make({ mode }))),

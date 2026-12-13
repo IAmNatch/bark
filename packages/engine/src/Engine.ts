@@ -230,6 +230,8 @@ export interface Page {
 	readonly isAudible: () => boolean
 	/** Additional activity that precludes automatic suspension, such as capture or unsaved edits. */
 	readonly isInUse?: () => boolean
+	/** The OS process its page renders in, on hosts that can say, to weigh its memory (`Desktop.processMemory`). */
+	readonly processId?: () => number | undefined
 	/**
 	 * Only on hosts that can suspend a page in place and resume it synchronously before use, without
 	 * taking over its debugger. Ordinary background throttling leaves the page running.

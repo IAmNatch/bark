@@ -1,6 +1,6 @@
 import { TabId } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
-import { type LifecycleTab, lifecyclePolicy, planTabLifecycle } from "./tab-lifecycle.ts"
+import { type LifecycleTab, lifecyclePolicy, planTabLifecycle, sleepOrder } from "./tab-lifecycle.ts"
 
 const minute = 60_000
 const now = 300 * minute
@@ -81,5 +81,46 @@ describe("tab lifecycle", () => {
 			resume: ["resume"],
 		})
 		expect(planTabLifecycle(tabs.slice(4), now).freeze).toEqual(["next"])
+	})
+
+	it("sleeps nothing with Memory Saver off until memory runs low", () => {
+		const tabs = Array.from({ length: 60 }, (_, i) => tab(String(i), 600))
+		expect(planTabLifecycle(tabs, now, large, "Off").sleep).toEqual([])
+		expect(planTabLifecycle(tabs, now, small, "Off").sleep).toEqual([])
+		expect(planTabLifecycle(tabs, now, critical, "Off").sleep).toHaveLength(6)
+	})
+
+	it("keeps half as many pages for half an hour with Memory Saver at its maximum", () => {
+		expect(lifecyclePolicy(large, "Maximum")).toMatchObject({ budget: 24, idle: 30 * minute })
+		expect(lifecyclePolicy(small, "Maximum")).toMatchObject({ budget: 4 })
+		const idle = [tab("seen", 31)]
+		expect(planTabLifecycle(idle, now, large, "Balanced").sleep).toEqual([])
+		expect(planTabLifecycle(idle, now, large, "Maximum").sleep).toEqual(["seen"])
+		expect(lifecyclePolicy(critical, "Maximum")).toEqual(lifecyclePolicy(critical, "Off"))
+	})
+
+	it("sleeps a heavy page seen a while ago before a light one seen a little earlier", () => {
+		const mib = 1024 ** 2
+		const tabs = [
+			tab("light-old", 40, { memory: 20 * mib }),
+			tab("heavy", 30, { memory: 400 * mib }),
+			tab("mid", 20, { memory: 100 * mib }),
+		]
+		expect(sleepOrder(tabs).map((each) => each.id)).toEqual(["heavy", "light-old", "mid"])
+		const over = [
+			...tabs,
+			...Array.from({ length: 6 }, (_, i) => tab(`active${i}`, 0, { state: "Active" })),
+		]
+		expect(planTabLifecycle(over, now, small).sleep).toEqual(["heavy", "light-old"])
+	})
+
+	it("takes a page it cannot measure to hold what Chrome assumes", () => {
+		const mib = 1024 ** 2
+		const tabs = [
+			tab("unknown", 30),
+			tab("small", 30, { memory: 10 * mib }),
+			tab("big", 30, { memory: 200 * mib }),
+		]
+		expect(sleepOrder(tabs).map((each) => each.id)).toEqual(["big", "unknown", "small"])
 	})
 })

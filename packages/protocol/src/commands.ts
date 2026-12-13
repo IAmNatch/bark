@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { ActionId } from "./actions.ts"
 import { SearchEngine } from "./address.ts"
 import { ArchiveAfter, ArchivedTabId } from "./archive.ts"
+import { MemorySaver } from "./memory-saver.ts"
 import { ThemeMode } from "./color.ts"
 import { ProfileIcon, ProfileId } from "./profile.ts"
 import { ArcSelection } from "./arc.ts"
@@ -298,6 +299,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetWindowOpacity: { opacity: Schema.Finite },
 	/** Whether ⌘Q asks before Bark quits. */
 	SetConfirmQuit: { confirm: Schema.Boolean },
+	/** How eagerly background tabs sleep to free memory. */
+	SetMemorySaver: { mode: MemorySaver },
 	/** Whether to include beta releases in update checks. */
 	SetBetaUpdates: { enabled: Schema.Boolean },
 	/** Off macOS, whether the sidebar draws the window's minimize, maximize and close. */

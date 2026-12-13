@@ -204,11 +204,20 @@ the services directly, as Electron does.
 
 The shell [plans background work](../apps/shell/src/tab-lifecycle.ts) across all profiles once a minute.
 `Desktop.memory` supplies physical and available bytes. A host without readings gets the 8 GiB policy
-with no pressure adjustment. The normal target is about 1.5 live pages per GiB, with a minimum of six
-and a maximum of 48. Protected pages count toward the target. Recently viewed pages get five minutes
-of grace. Even within budget, unused pages sleep after 30, 60 or 120 minutes depending on RAM.
-When available memory falls, the planner shortens those delays and raises the limit from two pages
-per pass to four or six.
+with no pressure adjustment. With Memory Saver at Balanced, the normal target is about 1.5 live pages
+per GiB, with a minimum of six and a maximum of 48. Protected pages count toward the target. Recently
+viewed pages get five minutes of grace. Even within budget, unused pages sleep after 30, 60 or 120
+minutes depending on RAM. Maximum halves the target (at least four), sleeps unused pages after 30
+minutes with two minutes of grace, and handles four pages per pass. Off sets no target and no delay.
+When available memory falls, in every mode, the planner shortens those delays and raises the limit
+from two pages per pass to four or six.
+
+Pages are put to sleep in the order Firefox's tab unloader uses (`sleepOrder`): each page's rank by
+how long ago it was shown is added to its rank by memory, and the lowest total goes first.
+`Page.processId` and `Desktop.processMemory` give a page's memory, an even share of its renderer's
+working set when pages share one. A host that cannot measure a page is taken to hold 80 MiB, as Chrome
+assumes. Chrome's own Memory Saver is in Chrome's code rather than Chromium's content layer, so
+Electron does not have it.
 
 `Page.isInUse` reports additional activity the host can observe. Hosts may provide `Page.freezing` if
 they can safely suspend a background page in place and resume it synchronously. A frozen page still

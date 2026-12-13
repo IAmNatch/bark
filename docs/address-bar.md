@@ -40,10 +40,18 @@ that host until Bark quits.
 As in Arc, a tab only has a page while it is needed. Favorites and Pinned tabs come back asleep at launch
 (and arrive asleep from an import), as their URL, title and icon, and load when first selected.
 
-Bark checks background tabs once a minute, starting with those you saw least recently. The number of
-pages it keeps live depends on physical memory and how much is still available. Under memory pressure
-it can put older pages to sleep sooner. Selecting a sleeping tab restores its history and shows the
-last snapshot while the page loads.
+Bark checks background tabs once a minute. The number of pages it keeps live depends on physical memory,
+how much is still available, and **Memory Saver** in Settings ▸ General:
+
+- **Off**: tabs sleep only when the computer runs low on memory, as in Firefox.
+- **Balanced** (the default): about 1.5 live pages per GB of memory, and a tab unseen for an hour (two
+  with 16 GB or more, half an hour with 4 GB) sleeps.
+- **Maximum**: half as many live pages, and a tab sleeps after 30 minutes unseen.
+
+When it has to choose, Bark puts to sleep first the tabs that hold the most memory and that you saw
+least recently, weighing the two as Firefox does, so one heavy page goes before several light ones.
+Under memory pressure, in any mode, it puts pages to sleep sooner. Selecting a sleeping tab restores its
+history and shows the last snapshot while the page loads.
 
 Every pane in a profile's current split stays awake, as do tabs an agent is driving. Bark also protects
 pages when it detects playback, capture, Picture in Picture, open developer tools or unsaved edits.
