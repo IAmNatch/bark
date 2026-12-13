@@ -225,6 +225,9 @@ export const makeView = (
 				}
 				bus.emit(PageEvent.NavigatedInPage({ url, mainFrame: true }))
 			},
+			Favicon: ({ icon }) => {
+				if (profile !== null) bus.emit(PageEvent.FaviconsChanged({ favicons: [icon] }))
+			},
 			Title: (event) => {
 				title = event.title
 				history = {

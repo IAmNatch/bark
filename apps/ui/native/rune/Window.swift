@@ -21,9 +21,104 @@ private final class Pages: NSView {
   }
 }
 
+// Bind to the window's display, including external displays. A generation
+// rejects ticks already in the pipe when a second toggle reverses the slide.
+private final class SidebarClock: NSObject {
+  private var stop: (() -> Void)?
+  private var start: CFTimeInterval = 0
+  private var duration: CFTimeInterval = 0
+  private var generation = 0
+
+  func run(_ cmd: Object) {
+    stop?()
+    stop = nil
+    duration = cmd.number("duration") / 1000
+    guard duration > 0 else { return }
+    generation = cmd["generation"] as? Int ?? 0
+    start = CACurrentMediaTime()
+    // A covered window may stop receiving ticks midway through the slide.
+    // Finish it once, so the next exposure starts at the saved layout.
+    let token = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) { [weak self] in
+      guard let self, self.generation == token, self.stop != nil else { return }
+      self.frame()
+    }
+    let hz = Float(max(1, content.window?.screen?.maximumFramesPerSecond ?? 60))
+    if #available(macOS 14.0, *) {
+      let link = content.displayLink(target: self, selector: #selector(frame))
+      link.preferredFrameRateRange = CAFrameRateRange(
+        minimum: min(60, hz), maximum: hz, preferred: hz)
+      link.add(to: .main, forMode: .common)
+      stop = { link.invalidate() }
+    } else {
+      let timer = Timer(timeInterval: 1 / Double(hz), repeats: true) { [weak self] _ in
+        self?.frame()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      stop = { timer.invalidate() }
+    }
+  }
+
+  @objc private func frame() {
+    let fraction = min(1, (CACurrentMediaTime() - start) / duration)
+    FileHandle.standardOutput.write(Data("sidebar-frame \(generation) \(fraction)\n".utf8))
+    if fraction >= 1 {
+      stop?()
+      stop = nil
+    }
+  }
+}
+
+private let sidebarClock = SidebarClock()
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
 private var mainId: Int?
+private var shortcuts = [String: String]()
+
+// Match the glyphs published by the Effect action registry. Asking for the
+// unshifted key also handles shifted digits and punctuation on other layouts.
+private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
+  let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+  guard flags.contains(.command) || flags.contains(.control) else { return false }
+  let special: [UInt16: String] = [48: "⇥", 51: "⌫", 123: "←", 124: "→"]
+  let unshifted =
+    flags.contains(.shift)
+    ? event.characters(byApplyingModifiers: []) : event.charactersIgnoringModifiers
+  guard var key = special[event.keyCode] ?? unshifted?.uppercased()
+  else { return false }
+  if id == mainId {
+    if flags == [.control, .option, .command] && key == "N" {
+      FileHandle.standardOutput.write(Data("little\n".utf8))
+      return true
+    }
+    if flags == .command || flags == .control, let n = Int(key), (1...9).contains(n) {
+      let target = flags == .command ? "tab" : "profile"
+      let index = flags == .command && n == 9 ? -1 : n - 1
+      FileHandle.standardOutput.write(Data("select-at \(target) \(index)\n".utf8))
+      return true
+    }
+  }
+  var prefix = ""
+  if flags.contains(.control) { prefix += "⌃" }
+  if flags.contains(.option) { prefix += "⌥" }
+  if flags.contains(.shift) { prefix += "⇧" }
+  if flags.contains(.command) { prefix += "⌘" }
+  if (prefix == "⌘" || prefix == "⇧⌘") && (key == "=" || key == "+") {
+    prefix = "⌘"
+    key = "+"
+  }
+  guard let action = shortcuts[prefix + key] else { return false }
+  if id != mainId
+    && ![
+      "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut",
+      "ActualSize",
+    ].contains(action)
+  {
+    return false
+  }
+  emit("Shortcut", id, ["key": action])
+  return true
+}
 
 @_cdecl("bark_attach")
 public func attach(_ pointer: UnsafeMutableRawPointer, _ render: RuneDriver) {
@@ -48,30 +143,9 @@ public func attach(_ pointer: UnsafeMutableRawPointer, _ render: RuneDriver) {
   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
     guard
       let id = event.window === content.window
-        ? mainId : windows.first(where: { $0.value.window === event.window })?.key,
-      let key = event.charactersIgnoringModifiers?.lowercased()
+        ? mainId : windows.first(where: { $0.value.window === event.window })?.key
     else { return event }
-    let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
-    if id == mainId && modifiers == [.command, .option] && key == "n" {
-      FileHandle.standardOutput.write(Data("little\n".utf8))
-      return nil
-    }
-    let action: String?
-    if modifiers == [.command, .shift] {
-      action = ["c": "CopyUrl", "+": "ZoomIn", "=": "ZoomIn"][key]
-    } else if modifiers == .command {
-      action =
-        [
-          "t": "NewTab", "l": "OpenLocation", "w": "CloseTab", "r": "Reload",
-          "[": "GoBack", "]": "GoForward", ",": "ShowSettings", "s": "ToggleSidebar",
-          "o": "OpenInTab", "=": "ZoomIn", "+": "ZoomIn", "-": "ZoomOut", "0": "ActualSize",
-        ][key]
-    } else {
-      return event
-    }
-    guard let action else { return event }
-    emit("Shortcut", id, ["key": action])
-    return nil
+    return shortcut(event, window: id) ? nil : event
   }
 }
 
@@ -94,6 +168,23 @@ public func command(_ json: UnsafePointer<CChar>) {
       FileHandle.standardError.write(Data("AppKit \(op) \(id) \(ms) ms\n".utf8))
     }
   }
+  if op == "testShortcut" && ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1",
+    let key = cmd["key"] as? String, let code = cmd["code"] as? UInt16,
+    let event = NSEvent.keyEvent(
+      with: .keyDown, location: .zero,
+      modifierFlags: key == "tab" ? .control : .command,
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: key,
+      charactersIgnoringModifiers: key,
+      isARepeat: false, keyCode: code)
+  {
+    _ = shortcut(event, window: id)
+    return
+  }
+  if op == "sidebarClock" {
+    sidebarClock.run(cmd)
+    return
+  }
   if op == "defaultSettings" {
     if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
       NSWorkspace.shared.open(url)
@@ -102,6 +193,7 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   if op == "window" && mainId == nil {
     mainId = id
+    shortcuts = cmd["shortcuts"] as? [String: String] ?? [:]
     window.contentMinSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
     func size() {
       let origin = window.contentRect(forFrameRect: window.frame).origin

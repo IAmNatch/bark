@@ -162,6 +162,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   let ui: Bool
   #if RUNE
     private lazy var popups = PagePopups(id)
+    private var iconNavigation = 0
   #endif
   #if EMBEDDED
   let container = WebSurface()
@@ -337,6 +338,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     answerKey()
+    #if RUNE
+      iconNavigation += 1
+    #endif
     emit("Start", id)
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -346,6 +350,34 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     emit("Title", id, ["title": webView.title ?? ""])
     emit("Finish", id)
+    #if RUNE
+      // Resolve declared icons inside the website's own session. An isolated
+      // world rasterizes a bounded PNG, respecting image/CORS restrictions.
+      guard !ui, let url = webView.url, ["http", "https"].contains(url.scheme) else { return }
+      let generation = iconNavigation
+      webView.callAsyncJavaScript(
+        """
+        const link = document.querySelector('link[rel~="icon" i][href]')
+        if (!link) return null
+        const src = new URL(link.href)
+        if (!['http:', 'https:', 'data:'].includes(src.protocol)) return null
+        const icon = new Image()
+        if (src.origin !== location.origin) icon.crossOrigin = 'anonymous'
+        icon.src = src.href
+        await icon.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 32
+        canvas.getContext('2d').drawImage(icon, 0, 0, 32, 32)
+        return canvas.toDataURL('image/png')
+        """, arguments: [:], in: nil, in: .defaultClient
+      ) { [weak self] result in
+        guard let self, self.iconNavigation == generation, self.view.url == url,
+          case .success(let value) = result, let icon = value as? String,
+          icon.hasPrefix("data:image/png;base64,"), icon.utf8.count < 16384
+        else { return }
+        emit("Favicon", self.id, ["icon": icon])
+      }
+    #endif
   }
   func fail(_ error: Error) {
     if (error as NSError).code != NSURLErrorCancelled {

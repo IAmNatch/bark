@@ -72,6 +72,18 @@ fn key_event(name: &str, flags: u32) -> KeyEvent {
     KeyEvent { key, mods }
 }
 
+// AppKit indexes UTF-16 code units. Rune uses UTF-8 byte offsets.
+fn byte_at_utf16(text: &str, units: usize) -> usize {
+    let mut consumed = 0;
+    for (offset, ch) in text.char_indices() {
+        consumed += ch.len_utf16();
+        if consumed > units {
+            return offset;
+        }
+    }
+    text.len()
+}
+
 // The two C strings are borrowed for this call. The layer remains alive until "dispose".
 pub unsafe extern "C" fn drive(
     id: i32,
@@ -104,6 +116,22 @@ pub unsafe extern "C" fn drive(
             }
             .expect("Rune Metal surface");
             host.runtime_mut().transparent = true;
+            // The first embedded runtime is the long-lived overlay. Resolve
+            // common fallback families before a user's first composed edit.
+            if hosts.is_empty() {
+                let start = std::time::Instant::now();
+                host.runtime_mut().text.measure(
+                    "あ漢 한 🙂",
+                    rune::TextStyle::new(13., 500.),
+                    scale,
+                );
+                if std::env::var_os("BARK_RUNE_MOTION_RUNS").is_some() {
+                    eprintln!(
+                        "Rune overlay fallback fonts {:.3} ms",
+                        start.elapsed().as_secs_f64() * 1000.
+                    );
+                }
+            }
             hosts.insert(id, host);
             return -1.;
         }
@@ -215,6 +243,47 @@ pub unsafe extern "C" fn drive(
             "up" => rt.pointer_up(x, y),
             "leave" => rt.pointer_leave(),
             "wheel" => rt.wheel_event(rune::WheelEvent::new(0., scale).precise(true).at(x, y)),
+            "hasField" | "start" | "end" => {
+                let Some(edit) = rt
+                    .state
+                    .focused
+                    .get()
+                    .and_then(|id| rt.state.edits.get(&id))
+                else {
+                    return 0.;
+                };
+                return match op {
+                    "start" => super::utf16_start(edit) as f64,
+                    "end" => super::utf16_end(edit) as f64,
+                    _ => 1.,
+                };
+            }
+            "caretX" => return rt.state.caret.get()[0] as f64,
+            "caretY" => return rt.state.caret.get()[1] as f64,
+            "caretHeight" => return rt.state.caret.get()[3] as f64,
+            "replace" => {
+                if let Some(edit) = rt
+                    .state
+                    .focused
+                    .get()
+                    .and_then(|id| rt.state.edits.get(&id))
+                {
+                    let range = byte_at_utf16(&edit.text, x as usize)
+                        ..byte_at_utf16(&edit.text, y as usize);
+                    rt.ime(rune::Ime::Select(range));
+                }
+            }
+            "mark" => {
+                let selection = (x >= 0.).then(|| {
+                    (
+                        byte_at_utf16(data, x as usize),
+                        byte_at_utf16(data, y as usize),
+                    )
+                });
+                rt.ime(rune::Ime::Preedit(data.to_owned(), selection, vec![]));
+            }
+            "commit" => rt.ime(rune::Ime::Commit(data.to_owned())),
+            "unmark" => rt.finish_composition(),
             "paste" => rt.paste(data),
             "key" => {
                 let ev = key_event(data, x as u32);
@@ -282,4 +351,23 @@ pub unsafe extern "C" fn drive(
         }
         -1.
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reconversion_and_marked_selection_preserve_surrogate_pairs() {
+        use rune::{Ime, TextEdit};
+        let mut edit = TextEdit::new("🌲かな!");
+        let target = byte_at_utf16(&edit.text, 2)..byte_at_utf16(&edit.text, 4);
+        edit.ime(&Ime::Select(target));
+        edit.ime(&Ime::Preedit("仮名".into(), Some((0, 6)), vec![]));
+        assert!(edit.is_composing());
+        assert_eq!(edit.text, "🌲かな!");
+        edit.ime(&Ime::Commit("仮名".into()));
+        assert_eq!(edit.text, "🌲仮名!");
+        assert_eq!(super::super::utf16_start(&edit), 4);
+        assert_eq!(super::super::utf16_end(&edit), 4);
+    }
 }

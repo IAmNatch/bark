@@ -53,7 +53,7 @@ const draggedOf = (browser: BrowserState | null): TabId | null =>
 	hasOverlay(browser, "SplitDrop") ? browser.overlay.tab : null
 
 /** How many panes the page would show with the dragged tab in it, or `null` when it has no room. */
-const panesWith = (browser: BrowserState, dragged: TabId): number | null => {
+export const panesWith = (browser: BrowserState, dragged: TabId): number | null => {
 	const shown = splitOf(browser.splits, browser.activeTabId)?.tabs ?? [browser.activeTabId]
 	if (shown.includes(dragged)) return shown.length
 	return shown.length >= MAX_SPLIT_TABS ? null : shown.length + 1

@@ -54,7 +54,9 @@ final class IntroEffects {
     CATransaction.commit()
     let prepare = phase == "Covering" || (phase == "Building" && !covered)
     covered = phase == "Covering"
-    if !replay || opening { layer.removeAnimation(forKey: "introCover") }
+    // A replacement panel can interrupt a replay before the cover fades in.
+    // Opacity and the radial mask both belong to the shared Metal layer.
+    if phase.isEmpty || !replay || opening { layer.removeAnimation(forKey: "introCover") }
     if prepare {
       if replay && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         let cover = CABasicAnimation(keyPath: "opacity")

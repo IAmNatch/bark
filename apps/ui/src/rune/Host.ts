@@ -11,6 +11,11 @@ export const Input = Schema.Struct({
 	id: Schema.Finite,
 	surface: Schema.optional(Schema.Int),
 	shift: Schema.optional(Schema.Boolean),
+	meta: Schema.optional(Schema.Boolean),
+	ctrl: Schema.optional(Schema.Boolean),
+	alt: Schema.optional(Schema.Boolean),
+	start: Schema.optional(Schema.Int),
+	end: Schema.optional(Schema.Int),
 	kind: Schema.Literals([
 		"pointerdown",
 		"change",
@@ -27,6 +32,8 @@ export const Input = Schema.Struct({
 		"keydown",
 		"blur",
 		"dragstart",
+		"dragenter",
+		"dragleave",
 		"dragover",
 		"dragend",
 		"drop",
@@ -119,8 +126,12 @@ function project(
 		const value = node.attrs.get(name)
 		if (value !== undefined) attrs[name] = value
 	}
+	if (node.tag === "img") {
+		const src = node.attrs.get("src")
+		if (src) attrs.src = src
+	}
 	if (node.has("favicon") && node.tag === "img") {
-		// The WebKit trial has no bark-icon resolver. Never fetch a site's icon outside its session.
+		// Keep a fallback when the profile cannot supply an icon.
 		const title =
 			node.parent?.attrs.get("aria-label") ??
 			node.parent?.children.find((child) => child.has("tab-title"))?.label()
@@ -210,7 +221,13 @@ export const runeHost = (
 			for (const child of root.children) dirty.add(child)
 			if (surface)
 				for (const n of live.values())
-					if (n.has("te-page-blank") || n.has("intro") || n.item?.attrs.welcome) dirty.add(n)
+					if (
+						n.has("te-page-blank") ||
+						n.has("settings-theme-swatch") ||
+						n.has("intro") ||
+						n.item?.attrs.welcome
+					)
+						dirty.add(n)
 		}
 		const next = styleEnvironment(state)
 		if (!Equal.equals(next, environment)) {
@@ -381,7 +398,20 @@ export const runeHost = (
 		commit()
 	}
 	let data: Readonly<Record<string, string>> = {}
-	const input = ({ id, kind, shift = false, x = 0, y = 0, rect, value }: Input): boolean => {
+	const input = ({
+		id,
+		kind,
+		shift = false,
+		meta = false,
+		ctrl = false,
+		alt = false,
+		start,
+		end,
+		x = 0,
+		y = 0,
+		rect,
+		value,
+	}: Input): boolean => {
 		const target = live.get(id)
 		if (!target) return false
 		// A queued press can outlive the pane that produced it. Finish any interaction
@@ -442,11 +472,14 @@ export const runeHost = (
 		const key = {
 			key: value,
 			shift,
+			meta,
+			ctrl,
+			alt,
 			composing: false,
 			shiftKey: shift,
-			altKey: false,
-			ctrlKey: false,
-			metaKey: false,
+			altKey: alt,
+			ctrlKey: ctrl,
+			metaKey: meta,
 			defaultPrevented: false,
 		}
 		let handled = false
@@ -486,8 +519,8 @@ export const runeHost = (
 						(value?.length ?? 0) < (target.attrs.get("value")?.length ?? 0)
 							? "deleteContentBackward"
 							: "insertText",
-					selectionStart: target.attrs.get("value")?.length ?? 0,
-					selectionEnd: target.attrs.get("value")?.length ?? 0,
+					selectionStart: start ?? target.attrs.get("value")?.length ?? 0,
+					selectionEnd: end ?? target.attrs.get("value")?.length ?? 0,
 				}) || handled
 			if (kind === "keydown" && value === "Escape") return fire("keydown", key) || dispatched
 			return dispatched
@@ -533,8 +566,9 @@ export const runeHost = (
 			refresh()
 			commit()
 		},
-		find: (name: string) => {
+		find: (name: string, checked?: boolean) => {
 			for (const n of live.values()) {
+				if (checked !== undefined && n.item?.attrs.checked !== (checked ? "1" : "0")) continue
 				if (!n.has(name) && n.item?.attrs.label !== name && n.item?.attrs.value !== name) continue
 				let p: Node | undefined = n
 				while (p && !p.item?.attrs.hidden) p = p.parent

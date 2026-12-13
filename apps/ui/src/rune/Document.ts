@@ -10,6 +10,7 @@ import { ModWindow } from "../ModWindow.ts"
 import { Overlay } from "../Overlay.ts"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
+import type { PictureStream } from "./Pictures.ts"
 import { offscreenInput } from "./offscreen.ts"
 
 // A document has its own subscriptions, element IDs, input focus and native layer.
@@ -20,6 +21,7 @@ export function runeDocument(
 	send: (channel: string, payload: typeof ShellCommand.Encoded | null) => void,
 	fixture?: string,
 	widgetDir?: string,
+	pictures?: PictureStream,
 ) {
 	let size = { width: 1, height: 1 }
 	let state: BrowserState | null = null
@@ -67,15 +69,20 @@ export function runeDocument(
 			const next = intro?.attrs.phase ?? ""
 			if (next !== phase) {
 				phase = next
-				control("introPhase", phase, {
-					duration: INTRO_BEATS.revealLength,
-					replay: intro?.attrs.class?.split(" ").includes("replay") ?? false,
-				})
+				control(
+					"introPhase",
+					phase === "Opening" && state?.overlay && state.overlay._tag !== "Intro" ? "" : phase,
+					{
+						duration: INTRO_BEATS.revealLength,
+						replay: intro?.attrs.class?.split(" ").includes("replay") ?? false,
+					},
+				)
 			}
 		}
 
 		replay?.update(patch)
 		write("surface " + id + " " + JSON.stringify(patch))
+		pictures?.patch(patch)
 	}
 	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)
 	let stop: (() => void) | undefined
@@ -114,6 +121,7 @@ export function runeDocument(
 		dispose: () => {
 			stop?.()
 			host.dispose()
+			pictures?.dispose()
 		},
 		mount(query: Readonly<Record<string, string>>) {
 			stop?.()
@@ -125,6 +133,8 @@ export function runeDocument(
 				const before = state?.overlay?._tag
 				const after = next.overlay?._tag
 				if (view === "overlay") {
+					if (phase === "Opening" && after && after !== "Intro" && before !== after)
+						control("introPhase", "")
 					if (measure && before !== after && before !== "Intro" && after !== "Intro")
 						control("measure", after ?? "Exit")
 					if (state === null || (before === undefined) !== (after === undefined))

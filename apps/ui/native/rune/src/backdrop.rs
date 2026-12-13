@@ -15,7 +15,7 @@ impl Gradients {
             if !item.attrs.contains_key("end") {
                 continue;
             }
-            let swatch = item.class("ob-swatch");
+            let swatch = item.class("ob-swatch") || item.class("settings-theme-swatch");
             if !swatch
                 && ![
                     "app",

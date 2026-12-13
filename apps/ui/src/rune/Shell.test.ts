@@ -1,10 +1,11 @@
 import { backdropOf, ProfileId, SplitId } from "@bark/protocol"
 import { Effect, Queue } from "effect"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { TestShell, testShell } from "../test-shell.ts"
-import { sidebar, selected as withSelection } from "./fixture.ts"
+import { documentFixture, sidebar, selected as withSelection } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
 import { grainOpacity } from "../theme.ts"
+import { splitDrag } from "./SplitDrag.ts"
 import { mountShell } from "./Shell.ts"
 
 it("patches only the changed rows and keeps presses bound across moves and removal", () =>
@@ -228,3 +229,49 @@ it("only changes grain during a drag and refreshes the ink when the scheme chang
 		expect(switched.put[0]?.attrs).toMatchObject({ scheme: "dark", grain: String(grainOpacity(0.3)) })
 		expect(switched.put[0]?.attrs["ink-text"]).not.toBe(first.attrs["ink-text"])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("previews the hovered split edge, clears on exit and sends only a valid edge drop", async () => {
+	const base = sidebar(5)
+	const tab = base.tabs[4]!.id
+	const state = { ...base, overlay: { _tag: "SplitDrop" as const, tab } }
+	const { doc, patches } = documentFixture("view=overlay", state)
+	const send = vi.fn()
+	const route = splitDrag(
+		() => doc,
+		() => state,
+		send,
+	)
+	const motion = (x: number, kind: "dragover" | "drop" = "dragover") =>
+		route({ id: 42, kind, value: "split-panes", x, rect: [260, 8, 1440, 900] })
+	try {
+		await vi.waitFor(() => expect(doc.find("split-drop-left")).toBeDefined())
+		motion(1)
+		await vi.waitFor(() => expect(doc.find("split-drop-preview")).toBeDefined())
+		const preview = () =>
+			patches
+				.flatMap((p) => {
+					const patch: Patch = JSON.parse(p)
+					return patch.put
+				})
+				.findLast((item) => item.attrs.class?.includes("split-drop-preview"))
+		expect(preview()?.attrs).toMatchObject({ left: "0", width: "720", height: "900" })
+		motion(1200)
+		await vi.waitFor(() => expect(preview()?.attrs.left).toBe("720"))
+		motion(720)
+		await vi.waitFor(() => expect(doc.find("split-drop-preview")).toBeUndefined())
+		motion(720, "drop")
+		motion(1300, "drop")
+		expect(send).toHaveBeenCalledExactlyOnceWith({ _tag: "SplitWithTab", id: tab, side: "Right" })
+		state.splits = [
+			{
+				id: SplitId.make("full"),
+				tabs: base.tabs.slice(0, 4).map((t) => t.id),
+				sizes: [0.25, 0.25, 0.25, 0.25],
+			},
+		]
+		motion(1, "drop")
+		expect(send).toHaveBeenCalledTimes(1)
+	} finally {
+		doc.dispose()
+	}
+})

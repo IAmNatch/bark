@@ -61,7 +61,7 @@ or Peek window. The Rune build skips Vite, the web UI and Electron.
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
 
-- Press ⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
+- Press ⌃⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
   the green window button to move its page into the main window.
 - A pinned tab's link to another site that opens in a new tab appears in Peek. WebKit supplies the
   configuration for [sized popup windows](../apps/ui/native/rune/Popups.swift) so the page can maintain
@@ -84,7 +84,17 @@ without an additional macOS App Sandbox entitlement.
 
 The trial supports the Bark kit and the eight Tessera controls exposed by the mod SDK. Custom DOM
 mounts, CSS, browser APIs and some control variants such as custom badge imagery have no native
-equivalent yet. The shell still uses monograms for site icons.
+equivalent yet.
+
+The website's own WebKit session resolves its declared favicon. The shell passes a small PNG through
+the [profile resource bridge](../apps/ui/src/rune/Pictures.ts). Rune uses a monogram when the site
+has no icon or the browser cannot read it. The same bridge supplies saved page snapshots and file
+thumbnails. App icons ship with the native renderer.
+
+The AppKit key monitor reads the [action registry](../packages/protocol/src/actions.ts) for menu
+shortcuts. ⌥⌘N creates a folder. Embedded editors send marked text and selections through Rune's
+input method support. A display link advances the sidebar and page together, starting a reversal
+from the current position. Reduce Motion applies the final position immediately.
 
 [Rune transitions](../apps/ui/native/rune/src/motion.rs) give popovers their own anchors and timings.
 Profile panes follow horizontal wheel input and settle on release. Reduce Motion skips the travel.
@@ -96,6 +106,7 @@ Progress, toggle and menu animations run in Rune without per-frame JavaScript up
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
   [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
+  It checks tab cycling, Find, sidebar reversal, favicon delivery and a Japanese input composition.
   Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
   state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
   rectangles and opacity at 144 Hz, including reversals and Reduce Motion.

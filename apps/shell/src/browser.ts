@@ -656,7 +656,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const introDeadline = yield* makeTimer
 		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
 		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET
-		let animation: ReturnType<typeof setInterval> | undefined
+		let cancelSidebar: (() => void) | undefined
 		/** The tab whose page is in its own full screen (a video's full screen button), filling the window. */
 		let fullScreenTab: TabId | null = null
 		/** Whether the window went full screen for that page, rather than already being so. */
@@ -1638,26 +1638,37 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const { layout, showTabs } = views
 
 		const stopAnimation = () => {
-			if (animation !== undefined) clearInterval(animation)
-			animation = undefined
+			cancelSidebar?.()
+			cancelSidebar = undefined
 		}
 
-		/**
-		 * Slides the tab's left edge to `target` on the curve the UI's CSS slides the sidebar on, from
-		 * wherever it is, so a second Cmd+S mid-way turns it around smoothly.
-		 */
+		/** A reversal starts at the last displayed position, even between display ticks. */
 		const animateTabLeft = (target: number) => {
 			stopAnimation()
 			const from = tabLeft
-			const start = performance.now()
-			animation = setInterval(() => {
-				if (tearingDown()) return stopAnimation()
-				const progress = Math.min(1, (performance.now() - start) / SIDEBAR_ANIMATION_MS)
-				tabLeft = from + (target - from) * sidebarEasing(progress)
-				// Only the tab moves: the UI's and the overlay's views keep their bounds.
+			const move = (progress: number) => {
+				if (tearingDown()) {
+					stopAnimation()
+					return tabLeft
+				}
+				tabLeft = progress === 1 ? target : from + (target - from) * sidebarEasing(progress)
 				views.slide()
 				if (progress === 1) stopAnimation()
+				return tabLeft
+			}
+			if (desktop.prefersReducedMotion() || from === target) {
+				move(1)
+				return
+			}
+			if (desktop.animateSidebar) {
+				cancelSidebar = desktop.animateSidebar(SIDEBAR_ANIMATION_MS, move)
+				return
+			}
+			const start = performance.now()
+			const timer = setInterval(() => {
+				move(Math.min(1, (performance.now() - start) / SIDEBAR_ANIMATION_MS))
 			}, 1000 / 120)
+			cancelSidebar = () => clearInterval(timer)
 		}
 
 		/** Moves navigation and the address to `place`, clamping `Unified` off macOS. */

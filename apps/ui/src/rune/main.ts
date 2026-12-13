@@ -2,11 +2,13 @@ import { openProfile } from "./profile.ts"
 import { trialUrl } from "../../../shell/src/engine/trial.ts"
 import { readFileSync } from "node:fs"
 import { runeDocument } from "./Document.ts"
-import { ModManifest, ShellCommand, hexOfHsl, type BrowserState } from "@bark/protocol"
+import { pictureResources } from "./Pictures.ts"
+import { ACTIONS, ModManifest, ShellCommand, hexOfHsl, type BrowserState } from "@bark/protocol"
 import { shownTheme, themeTokens } from "../theme.ts"
 import { wordsOf } from "../Toast.ts"
 import { offscreenInput } from "./offscreen.ts"
 import { Input } from "./Host.ts"
+import { splitDrag } from "./SplitDrag.ts"
 import { join } from "node:path"
 import { Channel } from "@bark/protocol/channels"
 import { Effect, Layer, Schedule, Schema, Option } from "effect"
@@ -29,15 +31,20 @@ const appearanceChanges = events<void>()
 let dark = false
 let reduceMotion = false
 let openIncoming: ((url: string) => void) | undefined
+let slideId = 0
+let sidebarTick: ((progress: number) => void) | undefined
+let selectAt: ((profile: boolean, index: number) => void) | undefined
 let popup: (() => void) | undefined
 let windowId: number | undefined
 let overlayId: number | undefined
 let toolbarId: number | undefined
 let secondaryWindow: number | undefined
 let toastProbe = ""
+let receivedIcon = false
 const decodeInput = Schema.decodeUnknownOption(Schema.fromJsonString(Input))
 const binary = join(import.meta.dirname, "release/bark-rune")
 const replay = smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(binary) : undefined
+let routeSplitDrag: ReturnType<typeof splitDrag> | undefined
 let input: ((event: typeof Input.Type) => boolean) | undefined
 const {
 	transport: web,
@@ -51,6 +58,16 @@ const {
 	}
 	if (line === "overlay-blur") {
 		if (overlayId !== undefined) documents.get(overlayId)?.windowBlur()
+		return true
+	}
+	if (line.startsWith("sidebar-frame ")) {
+		const [, generation, time] = line.split(" ")
+		if (Number(generation) === slideId) sidebarTick?.(Number(time))
+		return true
+	}
+	if (line.startsWith("select-at ")) {
+		const [, target, index] = line.split(" ")
+		selectAt?.(target === "profile", Number(index))
 		return true
 	}
 	if (line === "little") {
@@ -77,7 +94,10 @@ const {
 	const event = decodeInput(line.slice(6))
 	if (Option.isSome(event)) {
 		if (event.value.surface) documents.get(event.value.surface)?.input(event.value)
-		else input?.(event.value)
+		else {
+			routeSplitDrag?.(event.value)
+			input?.(event.value)
+		}
 	}
 	return true
 })
@@ -142,9 +162,23 @@ const presentToast = (state: BrowserState) => {
 	lastToast = next
 	leaving = false
 }
+const pictures = pictureResources((id, url) => dispatch({ _tag: "Resource", id, url }))
+const primaryPictures = pictures.stream((patch) => {
+	if (
+		smoke &&
+		patch.put.some(
+			(item) =>
+				item.attrs.imageData?.startsWith("data:image/png;") &&
+				item.attrs.src?.startsWith("bark-icon:"),
+		)
+	)
+		receivedIcon = true
+	write("patch " + JSON.stringify(patch))
+})
 const transport: Transport = {
 	...web,
 	send(cmd) {
+		if (cmd.op === "resource" && pictures.receive(cmd.id, cmd.mime, cmd.data)) return
 		if (cmd.op === "ui") {
 			const { id, query } = cmd
 			if (query.view === "overlay") overlayId = id
@@ -154,8 +188,13 @@ const transport: Transport = {
 			return
 		}
 		if (cmd.op === "window") {
-			if (windowId === undefined) windowId = cmd.id
-			else if (smoke) secondaryWindow = cmd.id
+			if (windowId === undefined) {
+				windowId = cmd.id
+				const shortcuts = Object.fromEntries(
+					ACTIONS.flatMap(({ id, shortcut }) => (shortcut ? [[shortcut, id]] : [])),
+				)
+				return write(JSON.stringify({ ...cmd, shortcuts }))
+			} else if (smoke) secondaryWindow = cmd.id
 		}
 		if (cmd.op === "create" && cmd.profile === null) {
 			const id = cmd.id
@@ -170,6 +209,7 @@ const transport: Transport = {
 						(channel, payload) => dispatch({ _tag: "Message", id, channel, payload }),
 						replay ? binary : undefined,
 						import.meta.dirname,
+						pictures.stream((patch) => write("surface " + id + " " + JSON.stringify(patch))),
 					),
 				)
 			}
@@ -221,6 +261,22 @@ const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefin
 				return false
 			}),
 			prefersReducedMotion: () => reduceMotion,
+			animateSidebar(duration, move) {
+				const generation = ++slideId
+				const clock = (ms: number) =>
+					write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
+				sidebarTick = (progress) => {
+					const left = move(progress)
+					if (progress < 1) write("sidebar " + left)
+				}
+				sidebarTick(0)
+				clock(duration)
+				return () => {
+					sidebarTick = undefined
+					clock(0)
+					write("sidebar end")
+				}
+			},
 			appearance: () => (dark ? "Dark" : "Light"),
 			appearanceChanges: appearanceChanges.stream,
 		}),
@@ -228,6 +284,10 @@ const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefin
 )
 const mainLoop = Effect.gen(function* () {
 	const browser = yield* Browser
+	selectAt = (profile, index) => {
+		if (profile) browser.selectProfileAt(index)
+		else browser.selectTabAt(index)
+	}
 	popup = () => {
 		const id = browser.activeTabId()
 		const url = id && browser.contentsOf(id)?.url()
@@ -243,9 +303,15 @@ const mainLoop = Effect.gen(function* () {
 	let scheme = ""
 	let rows = 0
 	let newTab = 0
+	routeSplitDrag = splitDrag(
+		() => (overlayId === undefined ? undefined : documents.get(overlayId)),
+		() => browser.state(),
+		(command) => browser.run(command),
+	)
 	input = yield* mountShell(
 		(patch) => {
 			write("patch " + JSON.stringify(patch))
+			primaryPictures.patch(patch)
 			if (smoke) {
 				replay?.update(patch)
 				for (const item of patch.put) {
@@ -296,7 +362,7 @@ const mainLoop = Effect.gen(function* () {
 		yield* wait(() => welcome.find("Get Started") !== undefined)
 		yield* Effect.sleep("900 millis")
 		welcome.click("Share anonymous usage")
-		yield* Effect.sleep("180 millis")
+		yield* wait(() => welcome.find("Share anonymous usage", false) !== undefined)
 		welcome.click("Get Started")
 		yield* wait(() => !browser.state().usageSharing && welcome.find("Dusk") !== undefined)
 		yield* Effect.sleep("700 millis")
@@ -343,6 +409,8 @@ const mainLoop = Effect.gen(function* () {
 		const page = id && browser.contentsOf(id)
 		if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== "WebKit")
 			return yield* Effect.die("Missing WebKit page in the Rune shell")
+		yield* wait(() => receivedIcon)
+		console.log("Native profile favicon delivered to Rune")
 		const second = browser.openTab("about:blank", true, "Today")
 		yield* wait(() => browser.activeTabId() === second && rows === 2)
 		const click = (id: number) => {
@@ -367,6 +435,22 @@ const mainLoop = Effect.gen(function* () {
 					() => browser.state().overlay === null && overlay.find("palette-input") === undefined,
 				)
 			})
+		const shortcut = (key: string, code: number) =>
+			write(JSON.stringify({ op: "testShortcut", id: windowId, key, code }))
+		shortcut("tab", 48)
+		yield* wait(() => browser.activeTabId() === second)
+		const first = browser.state().tabs[0]?.id === id
+		shortcut(first ? "1" : "9", first ? 18 : 25)
+		yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === 2)
+		shortcut("f", 3)
+		yield* wait(() => browser.state().overlay?._tag === "Find")
+		yield* dismiss()
+		shortcut("s", 1)
+		yield* wait(() => !browser.state().sidebarVisible)
+		yield* Effect.sleep("65 millis")
+		shortcut("s", 1)
+		yield* wait(() => browser.state().sidebarVisible && !sidebarTick)
+		console.log("Native tab cycling, numbered selection, Find and sidebar reversal passed")
 		browser.runUserAction("ZoomIn", "Ui")
 		yield* wait(() => toastProbe.includes("rise") || toastProbe.includes("reduced"))
 		const before = browser.state().toast
@@ -383,6 +467,12 @@ const mainLoop = Effect.gen(function* () {
 		yield* wait(() => toastProbe === "hidden")
 		overlay.key("rune.test")
 		yield* wait(() => overlay.find("rune.test") !== undefined)
+		write(JSON.stringify({ op: "control", id: overlayId, action: "testCompose" }))
+		yield* Effect.sleep("80 millis")
+		yield* check("rune.test")
+		write(JSON.stringify({ op: "control", id: overlayId, action: "testCommit" }))
+		yield* wait(() => overlay.find("rune.test仮名🌲") !== undefined)
+		console.log("Native marked text and Unicode commit passed")
 		overlay.key("Escape")
 		yield* wait(() => browser.state().overlay === null)
 		console.log("Palette interrupted the zoom toast")

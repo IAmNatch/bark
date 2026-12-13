@@ -12,6 +12,38 @@ const RISE: f32 = 0.46;
 const STAGGER: f32 = 0.05;
 const DOG: &str = include_str!("../../../../../assets/brand/mark-color.svg");
 
+// Keep the actions outside the scrolling region. Long profile lists and
+// import problems must still leave a way to continue or skip the step.
+pub(super) fn step(tree: &Tree, item: &Item, env: DrawEnv, max: f32) -> El {
+    let gap = item
+        .attrs
+        .get("gap")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(12.);
+    let mut body = col()
+        .key("onboarding-body")
+        .w_full()
+        .items_center()
+        .gap(gap)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .min_h(0.)
+        .max_h(max);
+    let mut footer = None;
+    for &id in &item.children {
+        let child = &tree.nodes[&id];
+        if !child.attrs.contains_key("hidden") {
+            if child.class("ob-footer") {
+                footer = Some(tree.element(id, env));
+            } else {
+                body = body.child(tree.element(id, env));
+            }
+        }
+    }
+    col().gap(gap).child(body).children(footer)
+}
+
 // The elapsed fraction is the x coordinate of the curve, not its parameter.
 // Leave y unclamped so both the ink and the blink can overshoot.
 fn bezier(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {

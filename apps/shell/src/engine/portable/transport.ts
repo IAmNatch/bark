@@ -61,6 +61,7 @@ export const Event = Schema.TaggedUnion({
 	Commit: { id, url: Schema.String },
 	InPage: { id, url: Schema.String },
 	Title: { id, title: Schema.String },
+	Favicon: { id, icon: Schema.String },
 	Finish: { id },
 	Crash: { id },
 	Focus: { id },

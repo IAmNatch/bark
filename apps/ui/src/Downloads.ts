@@ -334,6 +334,7 @@ const DownloadsNoDeps = DownloadsDef.make({
 			webStyle(
 				h.div
 					.class("dl-card", peek ? "peek" : "big")
+					.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
 					.attrs({ role: "dialog", "aria-label": "Downloads" }),
 				(paint) => paint.size(peek ? peekHeight(shown) : undefined),
 			)

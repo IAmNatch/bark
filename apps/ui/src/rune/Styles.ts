@@ -63,11 +63,19 @@ const recipes = new Map<string, ShellStyle>(
 		sidebar: { inset: [0, 8, 6, 8] },
 		titlebar: { ...strip, height: 44, inset: [6, 0, 0, 0], windowDrag: true },
 		"traffic-lights": { width: 70 },
+		"window-buttons": { layout: "row", height: 14, gap: 6, inset: [0, 0, 0, 10] },
+		"window-button": { width: 14, height: 14, radius: 7 },
 		spacer: { expand: true },
 		"icon-button": tool,
 		"address-button": tool,
 		"extension-action": tool,
-		"top-bar": { ...strip, height: TOP_BAR_HEIGHT + 10, windowDrag: true, radius: 10 },
+		"top-bar": {
+			...strip,
+			foreground: "text",
+			height: TOP_BAR_HEIGHT + 10,
+			windowDrag: true,
+			radius: 10,
+		},
 		"top-bar-end": strip,
 		extensions: strip,
 		"address-actions": strip,
@@ -155,7 +163,7 @@ const recipes = new Map<string, ShellStyle>(
 		"bottom-start": { layout: "row" },
 		bucket: tool,
 		"feedback-button": tool,
-		spaces: { ...strip, expand: true, justify: "center", margin: [0, 28, 0, 0] },
+		spaces: { ...strip, expand: true, margin: [0, 28, 0, 0] },
 		space: tool,
 		content: { expand: true },
 		"split-panes": { layout: "row", expand: true, align: "stretch" },
@@ -164,17 +172,49 @@ const recipes = new Map<string, ShellStyle>(
 		"agent-bar": action,
 		"update-bar": action,
 		"agent-stop": tool,
-		"empty-page": { expand: true, justify: "center", align: "center", gap: "md" },
-		"empty-search": { ...action, width: 340, background: "field" },
-		"empty-reopen": action,
+		"empty-page": {
+			expand: true,
+			justify: "center",
+			align: "center",
+			padding: 24,
+			radius: 10,
+			foreground: "text",
+		},
+		"empty-start": { align: "center", margin: [0, 0, 36, 0] },
+		"empty-title": { foreground: "muted", margin: [14, 0, 22, 0] },
+		"empty-search": {
+			...action,
+			height: 44,
+			radius: 11,
+			inset: [0, 10, 0, 14],
+			background: "key",
+			hover: "pressed",
+		},
+		"empty-reopen": { ...action, radius: 11, inset: [0, 10, 0, 14], margin: [6, 0, 0, 0] },
+		"empty-search-label": { expand: true },
+		"empty-reopen-label": { expand: true },
+		"empty-search-keys": { layout: "row", gap: 3 },
+		"page-waking": { expand: true, radius: 10 },
+		"page-waking-line": { height: 3, background: "line" },
 		"page-problem": {
 			expand: true,
+			padding: 16,
+			radius: 10,
 			justify: "center",
 			align: "center",
 			gap: "md",
 			background: "palette",
 		},
-		"page-problem-button": action,
+		"page-problem-title": { font: "heading" },
+		"page-problem-detail": { foreground: "muted" },
+		"page-problem-code": { font: "small", foreground: "muted" },
+		"page-problem-button": {
+			...action,
+			margin: [8, 0, 0, 0],
+			foreground: "text",
+			background: "key",
+			hover: "pressed",
+		},
 	} satisfies Record<string, ShellStyle>),
 )
 type Paint = Record<Color, string>
@@ -259,12 +299,13 @@ interface Computed {
 	classes: string[]
 	bar: boolean
 }
-// Resize patches only touch these four boxes. Descent through tab rows would make
+// Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
 export const sidebarGeometry = (classes: readonly string[], attrs: Attributes, width = SIDEBAR_WIDTH) => {
 	if (classes.includes("sidebar")) attrs.width = String(width)
 	else if (classes.includes("top-bar")) attrs.left ??= String(width)
 	else if (classes.includes("sidebar-edge")) attrs.left = String(width - 6)
+	else if (classes.includes("spaces")) attrs.room = String(Math.max(0, width - 140))
 	else if (classes.includes("favorites")) attrs.columns = String(Math.max(1, Math.floor((width - 8) / 60)))
 	else return false
 	return true
@@ -336,7 +377,7 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 		const classes = names.split(" ")
 		const has = (c: string) => classes.includes(c)
 		const inside = (c: string) => parent.classes.includes(c)
-		const bar = has("top-bar") || parent.bar
+		const bar = has("top-bar") || has("empty-page") || parent.bar
 		const recipe: { -readonly [K in keyof ShellStyle]: ShellStyle[K] } = {}
 		for (const name of classes) Object.assign(recipe, recipes.get(name))
 		if (has("address"))
@@ -383,7 +424,16 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 		}
 		if (has("copied") || (has("active") && (has("space") || has("address-button"))))
 			recipe.foreground = "accent"
-		if (has("open") || has("opening")) recipe.background = "hover"
+		if (has("profile-glyph") && inside("space")) delete recipe.foreground
+		if (el.tag === "button" && (has("open") || has("opening"))) recipe.background = "hover"
+		if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) {
+			recipe.height = has("favorites-zone") ? 48 : 36
+			recipe.radius = has("favorites-zone") ? 12 : 9
+			recipe.align = recipe.justify = "center"
+			recipe.foreground = "muted"
+			recipe.background = "key"
+			recipe.font = "small"
+		}
 		if (has("top-bar")) recipe.inset = [0, 4, 10, lights ? 68 : 4]
 		if (has("split-part") && has("focused")) recipe.background = "field"
 		if (has("favicon")) {
@@ -398,11 +448,51 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 		}
 		if (has("agent-orb"))
 			Object.assign(recipe, { width: 16, height: 16, radius: 8, background: "accent" })
+		if (el.tag === "kbd" && inside("empty-search-keys"))
+			Object.assign(recipe, {
+				height: 20,
+				inset: [0, 5, 0, 5],
+				radius: 5,
+				background: "key",
+				font: "small",
+				justify: "center",
+				align: "center",
+			})
 		if (inline) {
 			const style = decodeStyle(inline)
 			if (Option.isSome(style)) Object.assign(recipe, style.value)
 		}
 		const attrs = nativeStyle(recipe, bar)
+		if (has("window-button"))
+			attrs.fill = has("close") ? "#ff5f57" : has("zoom") ? "#28c840" : "ink-muted"
+		if (has("profile-viewport") || has("page-waking")) attrs.clip = "1"
+		if (has("favorites-zone") && !has("empty")) {
+			attrs.scroll = "1"
+			attrs.maxHeight = "164"
+		}
+		if (has("empty-page")) attrs.fill = "surface"
+		if (has("empty-start")) {
+			attrs.width = "100%"
+			attrs.maxWidth = "420"
+		}
+		if (has("empty-search") || has("empty-reopen")) attrs.width = "100%"
+		if (has("empty-title")) {
+			attrs.size = "15"
+			attrs.weight = "500"
+		}
+		if (
+			el.tag === "text" &&
+			(inside("page-problem-title") || inside("page-problem-detail") || inside("page-problem-code"))
+		) {
+			attrs.wrap = attrs.centerText = "1"
+			attrs.maxWidth = "400"
+		}
+		if (has("page-waking-snapshot") || has("page-waking-line")) {
+			attrs.absolute = "1"
+			attrs.width = "100%"
+			if (has("page-waking-snapshot")) attrs.height = "100%"
+			else attrs.progress = attrs.waiting = "1"
+		}
 		if (has("agent-orb")) attrs.pulse = "1"
 		for (const k of ["color", "size", "weight", "tracking"])
 			if (!attrs[k] && parent.attrs[k]) attrs[k] = parent.attrs[k]
@@ -439,6 +529,17 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 			if (inside("new-tab")) attrs.glyph = "new-tab-icon-plus"
 			if (has("close-morph")) attrs.glyph = inside("removes") ? "icon-minus" : "icon-close"
 			attrs.width = attrs.height = inside("clear") ? "12" : has("close-morph") ? "14" : "16"
+		}
+		if (has("profile-glyph") && inside("space")) {
+			attrs.width = attrs.height = inside("active") ? "17" : "15"
+		}
+		if (has("profile-emoji") && inside("space")) {
+			attrs.size = inside("active") ? "16" : "14"
+			if (!inside("active")) attrs.opacity = "0.6"
+		}
+		if (has("mark") && inside("empty-start")) {
+			attrs.width = attrs.height = "44"
+			attrs.color = "ink-accent"
 		}
 		if (el.tag === "hr") {
 			attrs.height = "1"

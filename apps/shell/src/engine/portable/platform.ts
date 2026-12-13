@@ -67,6 +67,7 @@ export const portablePlatform = (
 			| "appearance"
 			| "appearanceChanges"
 			| "nativeToasts"
+			| "animateSidebar"
 			| "prefersReducedMotion"
 			| "makeDefaultBrowser"
 			| "defaultBrowserRoute"
@@ -349,6 +350,7 @@ export const portablePlatform = (
 				version: "dev",
 				appearance: appearance?.appearance ?? (() => "Light"),
 				nativeToasts: appearance?.nativeToasts ?? false,
+				...(appearance?.animateSidebar && { animateSidebar: appearance.animateSidebar }),
 				prefersReducedMotion: appearance?.prefersReducedMotion ?? (() => false),
 				appearanceChanges: appearance?.appearanceChanges ?? Stream.empty,
 				resigned: Stream.empty,

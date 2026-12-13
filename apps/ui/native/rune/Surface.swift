@@ -262,6 +262,20 @@ final class SurfaceView: NSView {
   override func rightMouseDown(with event: NSEvent) { pointer("rightDown", event) }
   override func rightMouseUp(with event: NSEvent) { pointer("rightUp", event) }
   override func scrollWheel(with event: NSEvent) { pointer("wheel", event) }
+  private var marked = NSRange(location: NSNotFound, length: 0)
+  private var markedSelection = NSRange(location: NSNotFound, length: 0)
+  private var commandKey = false
+
+  override func resignFirstResponder() -> Bool {
+    if hasMarkedText() {
+      unmarkText()
+      inputContext?.discardMarkedText()
+    }
+    return super.resignFirstResponder()
+  }
+
+  override func doCommand(by selector: Selector) { commandKey = true }
+
   override func keyDown(with event: NSEvent) {
     let mods = event.modifierFlags
     let bits =
@@ -272,6 +286,11 @@ final class SurfaceView: NSView {
       123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp", 115: "Home",
       119: "End",
     ]
+    if mods.intersection([.command, .control]).isEmpty && call("hasField") == 1 {
+      commandKey = false
+      interpretKeyEvents([event])
+      if !commandKey { return }
+    }
     if mods.contains(.command), event.charactersIgnoringModifiers == "v" {
       if let text = NSPasteboard.general.string(forType: .string) { call("paste", 0, 0, text) }
     } else if let key = named[event.keyCode] ?? event.characters, !key.isEmpty {
@@ -349,6 +368,16 @@ final class SurfaceView: NSView {
         }
         return
       }
+      if Self.smoke && action == "testCompose" {
+        let missing = NSRange(location: NSNotFound, length: 0)
+        setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0), replacementRange: missing)
+        return
+      }
+      if Self.smoke && action == "testCommit" {
+        guard hasMarkedText() else { return }
+        insertText("仮名🌲", replacementRange: markedRange())
+        return
+      }
       // Synthetic pointer input may arrive in the same pipe batch as its target.
       if action == "click" || action == "step" {
         guard Self.smoke else { return }
@@ -376,5 +405,67 @@ extension SurfaceView: CAMetalDisplayLinkDelegate {
     metal.scheduled = drawable
     defer { metal.scheduled = nil }
     drawFrame(target: update.targetPresentationTimestamp)
+  }
+}
+
+extension SurfaceView: NSTextInputClient {
+  private func plain(_ value: Any) -> String {
+    (value as? NSAttributedString)?.string ?? (value as? String ?? "")
+  }
+  private func replace(_ range: NSRange) {
+    if range.location != NSNotFound && range != marked {
+      call("replace", CGFloat(range.location), CGFloat(NSMaxRange(range)))
+    }
+  }
+  func insertText(_ value: Any, replacementRange range: NSRange) {
+    let text = plain(value)
+    replace(range)
+    if hasMarkedText() || range.location != NSNotFound {
+      call("commit", 0, 0, text)
+    } else {
+      call("key", 0, 0, text)
+    }
+    marked = NSRange(location: NSNotFound, length: 0)
+    invalidate()
+  }
+  func setMarkedText(
+    _ value: Any, selectedRange selection: NSRange, replacementRange range: NSRange
+  ) {
+    let text = plain(value)
+    replace(range)
+    let start =
+      range.location != NSNotFound
+      ? range.location : (hasMarkedText() ? marked.location : selectedRange().location)
+    marked = NSRange(location: text.isEmpty ? NSNotFound : start, length: text.utf16.count)
+    let offset =
+      selection.location == NSNotFound ? marked.length : min(selection.location, marked.length)
+    let length = min(selection.length, marked.length - offset)
+    markedSelection = NSRange(location: start + offset, length: length)
+    call("mark", CGFloat(offset), CGFloat(offset + length), text)
+    invalidate()
+  }
+  func unmarkText() {
+    guard hasMarkedText() else { return }
+    marked = NSRange(location: NSNotFound, length: 0)
+    call("unmark")
+    invalidate()
+  }
+  func hasMarkedText() -> Bool { marked.length > 0 }
+  func markedRange() -> NSRange { marked }
+  func selectedRange() -> NSRange {
+    if hasMarkedText() { return markedSelection }
+    let start = Int(call("start"))
+    return NSRange(location: start, length: max(0, Int(call("end")) - start))
+  }
+  func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+  func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?)
+    -> NSAttributedString?
+  { nil }
+  func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+  func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    actualRange?.pointee = NSRange(location: selectedRange().location, length: 0)
+    let rect = NSRect(
+      x: call("caretX"), y: call("caretY"), width: 1, height: max(14, call("caretHeight")))
+    return window?.convertToScreen(convert(rect, to: nil)) ?? .zero
   }
 }

@@ -611,6 +611,9 @@ export const PaletteNoDeps = PaletteDef.make({
 												.attrs({
 													type: "text",
 													role: "combobox",
+													"data-completion": completion?.text.slice(
+														model.query.length,
+													),
 													"aria-label": "Search or enter URL",
 													"aria-autocomplete": "list",
 													"aria-expanded": "true",

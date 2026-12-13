@@ -1,8 +1,16 @@
-import { type BrowserState, CONTENT_INSET, pageTopOf, LITTLE_ARC_TOOLBAR_HEIGHT } from "@bark/protocol"
+import {
+	backdropOf,
+	type BrowserState,
+	CONTENT_INSET,
+	pageTopOf,
+	LITTLE_ARC_TOOLBAR_HEIGHT,
+} from "@bark/protocol"
 import { MENU_WIDTH, MENU_MARGIN, MENU_ROW_HEIGHT, MENU_SEPARATOR_HEIGHT } from "../menu-nav.ts"
+import { addressAnchor } from "../top-bar.ts"
+import { splitDragStyle } from "./SplitDrag.ts"
 import { welcomeStyle } from "./Welcome.ts"
 import type { Node } from "./Host.ts"
-import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { backdropPaint, nativeStyle, type ShellStyle } from "./Styles.ts"
 
 type Size = { width: number; height: number }
 export interface Surface {
@@ -16,15 +24,18 @@ const button: ShellStyle = {
 	height: 30,
 	radius: 7,
 	inset: [0, 7, 0, 7],
-	hover: "hover",
-	press: "pressed",
+	hover: "key",
+	press: "line",
 }
 const tool: ShellStyle = { ...button, width: 28, justify: "center", inset: undefined }
 const card: ShellStyle = { background: "palette", radius: 14, shadow: true, padding: 10, gap: 6 }
 const secondary: ShellStyle = { foreground: "muted", font: "small" }
-const recipes = new Map<string, ShellStyle>()
+// These recipes are shared by every row. Compile once, including across resizes.
+const buttonAttrs = nativeStyle(button, false)
+const recipes = new Map<string, ReturnType<typeof nativeStyle>>()
 function group(names: string, style: ShellStyle) {
-	for (const name of names.split(" ")) recipes.set(name, style)
+	const attrs = nativeStyle(style, false)
+	for (const name of names.split(" ")) recipes.set(name, attrs)
 }
 group("little-arc-toolbar", {
 	...row,
@@ -115,11 +126,66 @@ group("settings-switch", {
 	width: 34,
 	height: 21,
 	radius: 11,
-	background: "pressed",
+	background: "line",
 	layout: "row",
 	padding: 3,
 })
 group("settings-switch-knob", { width: 15, height: 15, radius: 8, background: "palette" })
+group(
+	"archive-after archive-after-choices prompt-glyphs settings-nav-head settings-nav-profile settings-store-field settings-store-head settings-status mod-companion mod-command mod-site mod-surfaces boost-heading boost-chips boost-code-header",
+	row,
+)
+group("archive-after-label feedback-status mod-copy settings-store-text boost-code-title", {
+	expand: true,
+})
+group("feedback-heading", { font: "heading", expand: true })
+group("settings-title settings-store-title", { font: "heading" })
+group("feedback-box", {
+	width: 17,
+	height: 17,
+	radius: 5,
+	align: "center",
+	justify: "center",
+	background: "line",
+})
+group("feedback-label", { ...row, expand: true, gap: 0 })
+group("feedback-attachments mod-settings mod-catalog boost-code", { gap: 8 })
+group("archive-empty dl-empty settings-empty", {
+	...secondary,
+	expand: true,
+	align: "center",
+	justify: "center",
+	gap: 6,
+})
+group("mod-tabs mod-section-line", { ...row, justify: "between" })
+group("mod-listing", { ...row, padding: 10, gap: 10, background: "field" })
+group("settings-tile settings-profile-icon", {
+	width: 32,
+	height: 32,
+	radius: 8,
+	justify: "center",
+	align: "center",
+	background: "key",
+})
+group("settings-theme", { ...row, radius: 8 })
+group("settings-theme-pick", { ...button, height: 42, expand: true })
+group("settings-theme-swatch", { width: 27, height: 27, radius: 14 })
+group("settings-app-icon", { layout: "column", align: "center", justify: "center", gap: 2, height: 78 })
+group("settings-app-icon-picture", { width: 50, height: 50 })
+group("settings-app-icon-check", {
+	background: "accent",
+	foreground: "palette",
+	width: 17,
+	height: 17,
+	radius: 9,
+	align: "center",
+	justify: "center",
+})
+group("settings-app-icon-name dl-kind dl-count", { font: "small" })
+group("dl-row", { ...row, height: 54, gap: 2 })
+group("dl-tile", { height: 172, gap: 4, padding: 6, background: "field", radius: 8 })
+group("dl-peek-footer", { ...row, justify: "end" })
+group("dl-thumb", { background: "key", radius: 8, align: "center", justify: "center" })
 group("find-bar", { ...row, background: "palette", radius: 10, padding: 4, fullHeight: true })
 
 const clamp = (value: number, limit: number) => Math.max(0, Math.min(value, limit))
@@ -129,12 +195,30 @@ export function panelStyle(
 	{ width: w, height: h }: Size,
 	state: BrowserState | null,
 ) {
-	const has = (name: string) => n.has(name)
+	const classes = n.style?.classes ?? []
+	const has = (name: string) => classes.includes(name)
 	const get = (name: string) => n.attrs.get(name)
 	const style = (s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
 	const at = (x: number, y: number) => Object.assign(a, { absolute: "1", left: String(x), top: String(y) })
 	const full = () => Object.assign(a, { width: "100%", height: "100%" })
 	if (welcomeStyle(n, a, w, h, state)) return
+	if (n.tag === "text") {
+		if (
+			n.parent?.tag === "p" ||
+			n.parent?.tag === "strong" ||
+			n.parent?.has("settings-row-detail") ||
+			n.parent?.has("settings-store-detail") ||
+			n.parent?.has("settings-row-label") ||
+			n.parent?.has("feedback-status") ||
+			n.parent?.has("archive-after-label")
+		)
+			a.wrap = "1"
+		for (const prop of ["color", "size", "weight", "tracking"]) {
+			const v = n.parent?.item?.attrs[prop]
+			if (v) a[prop] = v
+		}
+		return
+	}
 	const fraction = get("data-fraction")
 	if (fraction !== undefined) {
 		style({ height: 5, radius: 3, background: "line" })
@@ -161,9 +245,11 @@ export function panelStyle(
 		if (!n.children.length || has("leaving") || (has("palette-layer") && !has("open"))) a.hidden = "1"
 		return
 	}
+	if (splitDragStyle(n, a, w, h, state)) return
 	if (
+		(has("little-arc-address") && w < 640) ||
+		(has("little-arc-keys") && w < 550) ||
 		has("backdrop") ||
-		has("palette-completion") ||
 		has("site-arrow") ||
 		has("te-glow") ||
 		has("settings-measure") ||
@@ -176,17 +262,22 @@ export function panelStyle(
 		a.hidden = "1"
 		return
 	}
-	if (n.tag === "button" && !has("icon-button")) style(button)
-	for (const name of n.style?.classes ?? []) {
+	if (n.tag === "button" && !has("icon-button")) Object.assign(a, buttonAttrs)
+	for (const name of classes) {
 		const recipe = recipes.get(name)
-		if (recipe) style(recipe)
+		if (recipe) Object.assign(a, recipe)
 	}
-	if (n.tag === "text") {
-		for (const prop of ["color", "size", "weight", "tracking"]) {
-			const v = n.parent?.item?.attrs[prop]
-			if (v) a[prop] = v
-		}
-	}
+	if (has("little-arc-site") || has("dl-text") || has("settings-row-text") || has("mod-copy")) a.clip = "1"
+	if (
+		has("little-arc-title") ||
+		has("little-arc-address") ||
+		has("little-arc-toast") ||
+		has("toast-text") ||
+		has("palette-detail") ||
+		has("settings-theme-name") ||
+		n.parent?.has("feedback-label")
+	)
+		a.shrink = "1"
 	if (n.tag === "hr") {
 		delete a.grow
 		style({ height: 1, margin: [3, 0, 3, 0] })
@@ -198,24 +289,51 @@ export function panelStyle(
 		get("aria-pressed") === "true" ||
 		get("aria-selected") === "true"
 	)
-		a.fill = "ink-pressed"
+		a.fill = "ink-line"
 	if (get("aria-checked") === "true" && has("settings-switch")) {
 		a.fill = "ink-accent"
 		a.justify = "end"
 	}
 	if (has("settings-panel-title")) a.grow = "1"
-	if (has("settings-segment") && a.fill) a.color = "ink-palette"
+	if (has("selected") || has("primary") || has("chosen")) a.color = "ink-accent"
+	if (has("settings-row") && w < 660 && !has("settings-app-icon-chosen"))
+		style({ layout: "column", align: "stretch" })
+	if (has("settings-nav") && w < 760) a.width = "132"
+	if (n.parent?.has("settings-section") && has("settings-tile")) style({ width: 24, height: 24 })
+	if (has("settings-segmented") && !has("feedback-kinds") && w < 510) {
+		a.columns = "2"
+		a.axis = "column"
+	}
+	if (has("mod-listing")) delete a.height
+	if (has("mod-tabs") && w < 680) style({ layout: "column", align: "stretch" })
+	if (has("settings-themes") || has("settings-app-icons")) {
+		a.columns = String(
+			Math.max(
+				1,
+				Math.floor((Math.min(w, 836) - (w < 760 ? 196 : 242)) / (has("settings-themes") ? 172 : 95)),
+			),
+		)
+		a.gap = "6"
+	}
+	if (has("settings-theme-swatch") && state) {
+		const theme = state.themes.find((t) => t.id === get("data-theme"))
+		if (theme) Object.assign(a, backdropPaint(backdropOf(theme, state.appearance)))
+	}
+	if (has("settings-app-icon-hero")) style({ width: 64, height: 64 })
+	if (n.tag === "img" && n.parent?.has("settings-app-icon-picture")) style({ width: 50, height: 50 })
+	if (has("settings-app-icon-check")) at(33, 33)
+	if (has("feedback-box") && n.parent?.has("on")) style({ background: "accent", foreground: "palette" })
 	if (has("settings-group")) delete a.fill
 	if (has("settings-range")) style({ ...row, width: 180 })
 	if (n.tag === "option" && n.parent) {
 		const selected = n.parent.attrs.get("value") === get("value")
 		const open = n.parent.attrs.has("expanded")
-		style({ ...button, width: 146, background: selected ? "pressed" : "field" })
+		style({ ...button, width: 146, background: selected ? "line" : "field" })
 		if (!selected && !open) a.hidden = "1"
 		a.option = "1"
 		a.label = n.label()
 	}
-	if (has("prompt-card")) style({ gap: 8 })
+	if (has("prompt-card")) style({ gap: 10, padding: 4 })
 	if (has("prompt-buttons")) a.justify = "end"
 	if (has("site-row") && n.tag !== "button") {
 		delete a.hover
@@ -248,7 +366,16 @@ export function panelStyle(
 			panel(820, 610)
 			style({ layout: "row", align: "stretch" })
 			a.scroll = "1"
-		} else panel(600, has("feedback") ? 410 : 470, (w - 600) / 2, h * 0.15)
+		} else if (has("feedback")) {
+			panel(
+				600,
+				n.children.some((c) => c.has("feedback-attachments")) ? 330 : 264,
+				(w - 600) / 2,
+				h * 0.15,
+			)
+			style({ gap: 10, padding: 14 })
+			a.scroll = "1"
+		} else panel(600, 470, (w - 600) / 2, h * 0.15)
 	}
 	if (has("new-menu")) {
 		const height = 12 + n.children.reduce((sum, c) => sum + (c.tag === "hr" ? 7 : 30), 0)
@@ -267,12 +394,23 @@ export function panelStyle(
 	if (has("bark-menu-header")) a.height = "26"
 	if (has("bark-menu-rule")) a.height = String(MENU_SEPARATOR_HEIGHT - 6)
 	if (has("site-action") || has("site-round")) a.anchor = "1"
+	if (has("site-extensions")) {
+		a.columns = "5"
+		a.gap = "4"
+	}
+	if (has("site-secure")) style({ ...row, ...secondary })
+	if (has("site-pin")) {
+		at(36, 0)
+		style({ width: 20, height: 20, justify: "center", radius: 10, background: "palette" })
+	}
+	if (has("site-tile")) delete a.grow
 	if (has("site-popover")) {
+		const location = state ? addressAnchor(state, w) : undefined
 		panel(
 			344,
-			has("prompt-popover") ? 224 : 530,
-			(anchor?.x ?? w / 2) - 152,
-			(anchor?.y ?? 20) + (anchor?.height ?? 0) + 6,
+			has("prompt-popover") ? (overlay?._tag === "SignIn" ? 245 : 176) : 530,
+			(anchor?.x ?? location?.x ?? w / 2) - 152,
+			(anchor ? anchor.y + anchor.height : (location?.bottom ?? 20)) + 6,
 		)
 		a.scroll = "1"
 	}
@@ -311,8 +449,35 @@ export function panelStyle(
 	if (has("site-action"))
 		style({ ...button, expand: true, justify: "center", background: "field", height: 36 })
 
-	if (n.parent?.has("palette-input") && n.tag === "input") a.completion = "1"
-	if (has("palette-input")) a.justify = "center"
+	if (n.tag === "input" && get("role") === "combobox") {
+		a.navigate = "1"
+		const suffix = get("data-completion")
+		if (suffix) a.completion = suffix
+	}
+	if (has("palette-input")) {
+		a.justify = "center"
+		a.clip = "1"
+	}
+	// The prefix reserves the same glyph advance as the editable input underneath.
+	if (has("palette-completion")) {
+		at(0, 8)
+		style({ layout: "row", gap: 0 })
+		a.width = "100%"
+		a.inert = "1"
+	}
+	if (has("palette-typed")) a.opacity = "0"
+	if (has("palette-rest")) {
+		a.color = "ink-muted"
+		a.fill = "ink-line"
+		a.shrink = "1"
+	}
+	if (has("little-arc-toast") && w < 480) style({ gap: 3, inset: [0, 4, 0, 4] })
+	if (has("palette-detail")) a.maxWidth = String(Math.min(w * 0.28, 205))
+	if (has("palette-title") || has("peek-heading")) a.clip = "1"
+	if (has("archive-after") && w < 555) style({ layout: "column", align: "stretch" })
+	if (has("icon") && (n.parent?.has("settings-app-icon-check") || n.parent?.has("feedback-box")))
+		a.color = "ink-palette"
+	if (has("icon") && n.parent?.has("selected")) a.color = "ink-accent"
 	if (has("te-theme-delete")) at(18, 0)
 	if (has("te-dial")) {
 		a.range = get("aria-valuenow") ?? "0"
@@ -323,9 +488,45 @@ export function panelStyle(
 		a.progress = get("data-progress") ?? "0"
 		if (has("indeterminate")) a.waiting = "1"
 	}
+	if (has("dl-bucket") && anchor) {
+		at(anchor.x, anchor.y)
+		style({ width: anchor.width, height: anchor.height, justify: "center" })
+	}
 	if (has("dl-card")) {
-		panel(355, 420, 12, h - 440)
-		a.scroll = "1"
+		const height = Math.min(Number(get("data-height") ?? 620), Math.max(1, h - 62))
+		panel(
+			has("big") ? Math.min(780, w - 24) : (state?.sidebarWidth ?? 260) - 16,
+			height,
+			8,
+			h - height - 46,
+		)
+		style({ padding: 8, gap: 6 })
+	}
+	if (has("dl-grid") || has("dl-tile")) {
+		const available = Math.min(w - 24, 780) - 16
+		const columns = Math.max(1, Math.floor(available / 170))
+		if (has("dl-grid")) {
+			a.columns = String(columns)
+			style({ expand: true, gap: 6 })
+			a.scroll = "1"
+		} else a.width = String(Math.max(1, Math.floor((available - (columns - 1) * 6) / columns)))
+	}
+	if (has("dl-open")) {
+		style({ expand: true, height: 50 })
+		if (n.parent?.has("dl-tile")) style({ layout: "column", align: "stretch", height: 160 })
+	}
+	if (has("dl-round") && n.parent?.has("dl-tile")) at(8, 8)
+	if (has("dl-thumb")) {
+		const tile = n.parent?.parent?.has("dl-tile")
+		if (tile) {
+			a.width = "100%"
+			a.height = "112"
+		} else style({ width: 42, height: 42 })
+		a.clip = "1"
+	}
+	if (n.tag === "img" && n.parent?.has("dl-thumb")) {
+		at(0, 0)
+		full()
 	}
 	if (has("peek-card") && state?.peek) {
 		const { x, y, width, height } = state.peek.frame
@@ -355,7 +556,7 @@ export function panelStyle(
 			})
 		} else {
 			style({
-				height: n.tag === "textarea" ? 88 : 32,
+				height: n.tag === "textarea" ? (n.parent?.has("mod-editor") ? 228 : 105) : 32,
 				justify: "center",
 				radius: 6,
 				foreground: "text",
@@ -366,13 +567,20 @@ export function panelStyle(
 				a.range = get("value") ?? "0"
 				a.min = get("min") ?? "0"
 				a.step = get("step") ?? "1"
-			} else if (
-				n.parent?.has("palette-input") ||
-				n.parent?.has("find-bar") ||
-				has("profile-name-input")
-			)
-				a.autofocus = "1"
-			else style({ background: "field", padding: 5 })
+			} else {
+				const palette = n.parent?.has("palette-input")
+				const plain = palette || n.parent?.has("find-bar") || has("profile-name-input")
+				if (
+					plain ||
+					n.parent?.has("palette-field") ||
+					get("autocomplete") === "username" ||
+					(has("feedback-field") && n.tag === "input")
+				)
+					a.autofocus = "1"
+				if (n.tag === "textarea") style({ background: "key", padding: 8 })
+				else if (!plain) style({ background: "key", inset: [8, 7, 8, 7] })
+				else style({ inset: [8, 0, 8, 0] })
+			}
 		}
 	}
 }

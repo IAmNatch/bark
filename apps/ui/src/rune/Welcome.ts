@@ -57,8 +57,16 @@ export function welcomeStyle(
 	const parent = n.parent
 	const has = (name: string) => n.has(name)
 	if (has("intro")) {
+		// The intro may still be mounted during its exit. A replacement overlay
+		// owns the entire surface, including its pointer targets.
+		const phase = n.attrs.get("data-phase")
+		if (
+			(state?.overlay && state.overlay._tag !== "Intro") ||
+			(phase === "Opening" && n.item?.attrs.hidden)
+		)
+			a.hidden = "1"
 		Object.assign(a, beats, {
-			phase: n.attrs.get("data-phase"),
+			phase,
 			width: numeric(w),
 			height: numeric(h),
 			lift: numeric(Math.min(196, h / 2 - 64)),
@@ -73,6 +81,8 @@ export function welcomeStyle(
 	const ink = dark ? "#fbf7f2" : "#1c1c1e",
 		muted = dark ? "#fbf7f2ce" : "#1c1c1ec7"
 	const content = Math.max(1, Math.min(w - 48, 480))
+	const compact = h < 700
+	const top = Math.max(98, h / 2 - (compact ? 158 : 138))
 	const style = (s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
 	const place = (x: number, y: number) =>
 		Object.assign(a, { absolute: "1", left: numeric(x), top: numeric(y) })
@@ -84,16 +94,21 @@ export function welcomeStyle(
 		a.rise = String(Math.min(4, parent.children.indexOf(n)))
 	}
 	if (kind === "ob-step" && parent?.has("ob-welcome")) a.welcomeDelay = "1"
+	if (kind === "ob-step") {
+		const gap = compact ? 8 : 12
+		const footer = 42 + (compact ? 8 : 16)
+		a.gap = String(gap)
+		a.bodyHeight = numeric(Math.max(60, h - top - 48 - gap - footer))
+	}
+	if (compact && kind === "ob-footer") style({ margin: [4, 0, 4, 0] })
+	if (compact && kind === "ob-part") style({ inset: [6, 12, 6, 12] })
 	if (kind === "ob-layer") {
 		place(0, 0)
 		a.width = a.height = "100%"
 	}
 	if (kind === "ob") {
-		const top = Math.max(122, h / 2 - 138)
 		place((w - content) / 2, top)
 		a.width = numeric(content)
-		a.maxHeight = numeric(Math.max(100, h - top - 54))
-		a.scroll = "1"
 	}
 	if (
 		kind === "ob-step" ||

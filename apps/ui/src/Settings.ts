@@ -660,7 +660,9 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				webStyle(h.span.class("settings-theme-swatch"), (paint) => paint.swatch(backdrop)),
+				webStyle(h.span.class("settings-theme-swatch").attr("data-theme", theme.id), (paint) =>
+					paint.swatch(backdrop),
+				),
 				h.span.class("settings-theme-name").children(theme.name),
 			),
 		theme.origin !== "Preset" &&
@@ -762,7 +764,8 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 										alt: "",
 										draggable: "false",
 									}),
-									h.span.class("settings-app-icon-check").children(Icon(h, "check")),
+									id === chosen &&
+										h.span.class("settings-app-icon-check").children(Icon(h, "check")),
 								),
 								h.span.class("settings-app-icon-name").children(name),
 							),

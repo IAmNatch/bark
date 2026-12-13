@@ -1,6 +1,9 @@
 mod backdrop;
+mod fields;
+mod images;
 mod intro;
 mod motion;
+mod shell;
 mod surface;
 use backdrop::{Gradients, TILE};
 use raw_window_handle::RawWindowHandle;
@@ -30,6 +33,16 @@ unsafe extern "C" {
 
 include!(concat!(env!("OUT_DIR"), "/glyphs.rs"));
 type Id = u64;
+fn utf16_start(edit: &TextEdit) -> usize {
+    edit.text[..edit.anchor.min(edit.focus)]
+        .encode_utf16()
+        .count()
+}
+fn utf16_end(edit: &TextEdit) -> usize {
+    edit.text[..edit.anchor.max(edit.focus)]
+        .encode_utf16()
+        .count()
+}
 
 #[derive(Deserialize)]
 struct Item {
@@ -74,12 +87,16 @@ struct Tree {
     click: std::cell::Cell<Option<Id>>,
     patch_ms: std::cell::Cell<f64>,
     images: Option<ImageCache>,
+    pictures: HashMap<Id, rune::Image>,
+    echoes: HashMap<Id, fields::Echoes>,
+    caret: std::cell::Cell<[f32; 4]>,
     glyphs: RefCell<HashMap<String, Glyph>>,
     palette: HashMap<String, String>,
     ink_version: usize,
     grain: Option<Pixels>,
     pad: Option<(bool, Pixels)>,
     address_hover: bool,
+    sidebar_left: Option<f32>,
     pointer: [f32; 2],
     pointed_row: Option<Id>,
     dial: Option<(f32, Option<f32>)>,
@@ -103,11 +120,15 @@ impl Tree {
                 self.pointed_row = None;
             }
             self.nodes.remove(&id);
+            self.pictures.remove(&id);
             self.edits.remove(&id);
+            self.echoes.remove(&id);
             self.anchors.remove(&id);
         }
         for mut item in patch.put {
-            if item.class("intro") && self.intro.as_ref().is_none_or(|s| s.id != item.id) {
+            if item.class("intro") && item.attrs.contains_key("hidden") {
+                self.intro = None;
+            } else if item.class("intro") && self.intro.as_ref().is_none_or(|s| s.id != item.id) {
                 self.intro = Some(intro::Scene::new(&item, self.images.as_ref()))
             }
             if let Some(scene) = &mut self.intro {
@@ -146,8 +167,13 @@ impl Tree {
                     edit.anchor = 0;
                     edit
                 });
-                if (self.surface != 0 || item.attrs.contains_key("widgetField"))
+                if self.nodes.get(&item.id).and_then(|n| n.attrs.get("value"))
+                    != item.attrs.get("value")
                     && let Some(value) = item.attrs.get("value")
+                    && !self
+                        .echoes
+                        .get_mut(&item.id)
+                        .is_some_and(|queue| queue.accept(value))
                     && edit.text != *value
                     && !edit.is_composing()
                 {
@@ -167,6 +193,16 @@ impl Tree {
                 self.anchors
                     .entry(item.id)
                     .or_insert_with(|| Live::new([0.; 4]));
+            }
+            if item.tag == "img"
+                && (!self.pictures.contains_key(&item.id)
+                    || self.nodes.get(&item.id).and_then(|n| n.attrs.get("src"))
+                        != item.attrs.get("src"))
+            {
+                images::update(&item, self.images.as_ref(), &mut self.pictures);
+            }
+            if item.tag == "img" {
+                item.attrs.remove("imageData");
             }
             item.version = self.revision;
             self.nodes.insert(item.id, item);
@@ -198,10 +234,13 @@ impl Tree {
             if x >= l && x < l + w && y >= t && y < t + h {
                 println!(
                     "event {}",
-                    json!({"kind":kind,"id":id,"x":x-l,"y":y-t,"rect":rect})
+                    json!({"kind":kind,"id":id,"x":x-l,"y":y-t,"rect":rect,"value":if self.nodes[id].class("split-panes") {"split-panes"} else {""}})
                 );
-                break;
+                return;
             }
+        }
+        if kind == "dragover" {
+            println!("event {}", json!({"kind":kind,"id":0}));
         }
     }
 
@@ -224,7 +263,7 @@ impl Tree {
             attr(k).map(|name| self.palette.get(name).map(String::as_str).unwrap_or(name))
         };
         let color = |k: &str| ink(k).and_then(hex);
-        let target = if self.dragging && handles("drop") {
+        let target = if self.dragging && (handles("drop") || class("split-panes")) {
             let bounds = self
                 .anchors
                 .get(&id)
@@ -254,7 +293,8 @@ impl Tree {
                     let child = &self.nodes[n];
                     !(item.attrs.contains_key("layer") && attr("hidden").is_some())
                         && (!child.attrs.contains_key("hidden")
-                            || child.attrs.contains_key("layer"))
+                            || child.attrs.contains_key("layer")
+                            || (self.sidebar_left.is_some() && child.class("sidebar")))
                         && !(if self.address_hover {
                             child.class("address-title")
                         } else {
@@ -263,7 +303,13 @@ impl Tree {
                 })
                 .map(|&n| self.element(n, env))
         };
-        let mut el = if let Some(initial) = attr("monogram") {
+        let picture = self
+            .pictures
+            .get(&id)
+            .filter(|image| image.error().is_none());
+        let mut el = if let Some(image) = picture {
+            images::element(item, image)
+        } else if let Some(initial) = attr("monogram") {
             col().child(
                 text(initial.to_owned())
                     .font(TextStyle::new(10., 700.))
@@ -294,23 +340,16 @@ impl Tree {
                 .color(ink)
                 .on_edit(move |s: &mut Tree| s.edits.get_mut(&id).unwrap())
                 .on_input_change(move |s: &mut Tree, _| {
-                    s.event_value(id,"input",&s.edits[&id].text);
+                    let edit=&s.edits[&id];
+                    s.echoes.entry(id).or_default().record(&edit.text);
+                    println!("event {}",json!({"surface":s.surface,"id":id,"kind":"input","value":edit.text,"start":utf16_start(edit),"end":utf16_end(edit)}));
                 })
                 .on_input_key(move |s: &mut Tree, e, _| {
                     let edit=&s.edits[&id];
                     if edit.is_composing(){return false}
                     let node=&s.nodes[&id];
-                    let complete=node.attrs.contains_key("completion");
-                    let key=match e.key {
-                        Key::Up if complete=>"ArrowUp",
-                        Key::Down if complete=>"ArrowDown",
-                        Key::Tab if complete=>"Tab",
-                        Key::Right if complete && edit.focus==edit.text.len() && edit.anchor==edit.focus=>"ArrowRight",
-                        Key::Enter if node.tag!="textarea"=>"Enter",
-                        Key::Escape=>"Escape",
-                        _=>return false,
-                    };
-                    println!("event {}",json!({"surface":s.surface,"id":id,"kind":"keydown","value":key,"shift":e.mods.shift}));
+                    let Some(key) = fields::handled(node, edit, &e) else {return false};
+                    println!("event {}",json!({"surface":s.surface,"id":id,"kind":"keydown","value":key,"shift":e.mods.shift,"meta":e.mods.cmd,"alt":e.mods.alt,"ctrl":e.mods.ctrl,"start":utf16_start(edit),"end":utf16_end(edit)}));
                     true
                 })
         } else if let Some(svg) = attr("glyph")
@@ -346,6 +385,8 @@ impl Tree {
                 preview = preview.outline(2., 3., c)
             }
             preview
+        } else if class("ob-step") && let Some(max) = number("bodyHeight") {
+            intro::step(self, item, env, max)
         } else if class("profile-track") && !env.reduced_motion && let Some(span) = number("span") {
             self.sliding_track(item, env, span)
         } else if attr("virtual").is_some() && item.children.len() > 40 {
@@ -418,7 +459,9 @@ impl Tree {
             if !class("ob-window") && !class("ob-swatch") {
                 el = el.pixels(image)
             }
-        } else if let Some(fill) = color("fill") {
+        } else if let Some(fill) = color("fill")
+            && !(picture.is_some() && class("favicon"))
+        {
             el = el.fill(fill)
         }
         if class("te-page-blank") {
@@ -557,7 +600,8 @@ impl Tree {
         if let Some(g) = number("grow") {
             el = el.grow(g).min_w(0.).min_h(0.)
         }
-        if class("tab-title")
+        if attr("shrink").is_some()
+            || class("tab-title")
             || class("profile-header-name")
             || class("address-text")
             || class("address-title")
@@ -568,7 +612,12 @@ impl Tree {
             el = el.shrink().min_w(0.)
         }
         if class("top-bar") || class("sidebar-edge") || class("unified-bar") {
-            el = el.pin(number("left"), number("top"), number("right"), None);
+            let left = match self.sidebar_left {
+                Some(x) if class("top-bar") => Some(x),
+                Some(x) if class("sidebar-edge") => Some(x - 6.),
+                _ => number("left"),
+            };
+            el = el.pin(left, number("top"), number("right"), None);
         }
         if let Some(opacity) = number("opacity") {
             el = el.opacity(opacity)
@@ -944,7 +993,18 @@ impl Tree {
             Some("end") => el.justify_end(),
             _ => el,
         };
-        if let Some(x) = number("padding-left") {
+        if let Some(left) = self.sidebar_left
+            && class("sidebar")
+        {
+            el = el
+                .absolute(left - number("width").unwrap_or(left), 0.)
+                .h_full();
+        }
+        if let Some(left) = self.sidebar_left
+            && class("content")
+        {
+            el = el.pl(left)
+        } else if let Some(x) = number("padding-left") {
             el = el.pl(x)
         }
         if let Some(x) = number("padding-right") {
@@ -973,6 +1033,10 @@ impl Tree {
                 .offset(number("stepOffset").unwrap_or_default(), 0.)
                 .offset_motion(rune::Spring::new(0.28, 0.06))
         }
+        if attr("inert").is_some() {
+            el = el.inert().a11y_hidden();
+        }
+        el = shell::decorate(el, item, self, env);
         if let Some(scene) = &self.intro {
             el = scene.step_motion(item, el, env.reduced_motion)
         }
@@ -997,6 +1061,11 @@ impl Item {
 }
 
 fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
+    if let Some(id) = tree.focused.get()
+        && let Some(rect) = cx.caret(&id.to_string())
+    {
+        tree.caret.set(rect);
+    }
     tree.targets.borrow_mut().clear();
     if let Some(root) = tree.nodes.get(&0) {
         if let Some(color) = root
@@ -1191,6 +1260,12 @@ fn main() {
                                     + (decode + start.elapsed()).as_secs_f64() * 1000.,
                             );
                         }
+                    });
+                } else if let Some(value) = line.strip_prefix("sidebar ") {
+                    let left = value.parse::<f32>().ok();
+                    handle.update(move |tree, tx| {
+                        tx.instant();
+                        tree.sidebar_left = left;
                     });
                 } else if let Some(payload) = line.strip_prefix("surface ") {
                     let Some((id, data)) = payload.split_once(' ') else {
