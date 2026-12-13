@@ -105,6 +105,42 @@ func dataStore(_ profile: String, _ id: String?) -> WKWebsiteDataStore {
   stores[profile] = made
   return made
 }
+/// A cookie as both engines give and take it (`CookieDetails`): one for its host alone has no `domain`.
+func cookieDetails(_ cookie: HTTPCookie) -> [String: Any] {
+  let shared = cookie.domain.hasPrefix(".")
+  let host = shared ? String(cookie.domain.dropFirst()) : cookie.domain
+  var details: [String: Any] = [
+    "url": "\(cookie.isSecure ? "https" : "http")://\(host)\(cookie.path)",
+    "name": cookie.name, "value": cookie.value, "path": cookie.path,
+    "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly,
+    "sameSite": cookie.sameSitePolicy == .sameSiteStrict
+      ? "strict" : cookie.sameSitePolicy == .sameSiteLax ? "lax" : "unspecified",
+  ]
+  if shared { details["domain"] = cookie.domain }
+  if let expires = cookie.expiresDate { details["expirationDate"] = expires.timeIntervalSince1970 }
+  return details
+}
+/// The cookie `details` describe. Without a domain it is the URL's host's alone.
+func makeCookie(_ details: [String: Any]) -> HTTPCookie? {
+  guard let name = details["name"] as? String, let value = details["value"] as? String,
+    let url = (details["url"] as? String).flatMap({ URL(string: $0) })
+  else { return nil }
+  var properties: [HTTPCookiePropertyKey: Any] = [
+    .name: name, .value: value, .path: details["path"] as? String ?? "/", .originURL: url,
+  ]
+  if let domain = details["domain"] as? String { properties[.domain] = domain }
+  if details["secure"] as? Bool == true { properties[.secure] = "TRUE" }
+  if details["httpOnly"] as? Bool == true { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+  if let expires = details["expirationDate"] as? Double {
+    properties[.expires] = Date(timeIntervalSince1970: expires)
+  }
+  switch details["sameSite"] as? String {
+  case "lax": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
+  case "strict": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
+  default: break
+  }
+  return HTTPCookie(properties: properties)
+}
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   let id: Int
   let ui: Bool
@@ -393,6 +429,26 @@ func apply(_ cmd: Object) {
     } else {
       store.removeData(ofTypes: types, modifiedSince: .distantPast) { reply(serial) }
     }
+  case "cookies":
+    guard let profile else {
+      reply(serial, [Any]())
+      return
+    }
+    dataStore(profile, cmd["store"] as? String).httpCookieStore.getAllCookies { cookies in
+      reply(serial, cookies.map(cookieDetails))
+    }
+  case "setCookies":
+    guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
+      reply(serial)
+      return
+    }
+    let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
+    let group = DispatchGroup()
+    for cookie in list.compactMap(makeCookie) {
+      group.enter()
+      jar.setCookie(cookie) { group.leave() }
+    }
+    group.notify(queue: .main) { reply(serial) }
   case "resource":
     if let task = assets.requests.removeValue(forKey: id), let mime = cmd["mime"] as? String,
       let encoded = cmd["data"] as? String, let data = Data(base64Encoded: encoded)

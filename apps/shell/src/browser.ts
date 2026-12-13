@@ -444,6 +444,8 @@ const THEME_SAVE_DELAY_MS = 300
  * import adding a hundred tabs) goes as one state, and a lone change still goes at once.
  */
 const PUBLISH_INTERVAL_MS = 16
+/** The longest a page waits for its site's cookies from the other engine before it loads without them. */
+const CARRY_COOKIES_TIMEOUT = "2 seconds"
 /** How often to resample memory and reconsider background pages. */
 const LIFECYCLE_CHECK_MS = 60 * 1000
 /** The browsing history is written this long after it last changed. */
@@ -465,6 +467,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** In one window with both engines, the tabs whose page is WebKit's; the rest are Chromium's. */
 		const webKitTabs = new WeakSet<OpenTab>()
 		const pendingSwitches = new WeakMap<OpenTab, () => void>()
+		/** Tabs switching engine: their next page takes the site's cookies from the engine they leave. */
+		const switchingCookies = new WeakSet<OpenTab>()
 		const usesChromium = (open: OpenTab) => !webKitTabs.has(open)
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
@@ -3782,9 +3786,39 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.history = null
 			// Until its page commits, the history it wakes with is the one it closes with.
 			if (history !== null) open.committed = history
-			if (history === null) view.page.load(open.url)
-			else view.page.restore(history)
+			const url = history?.entries[history.index]?.url ?? open.url
+			const load = () => {
+				if (open.view !== view || view.page.isDestroyed()) return
+				if (history === null) view.page.load(url)
+				else view.page.restore(history)
+			}
+			const carry = carryCookies(open, url)
+			if (carry === undefined) load()
+			else
+				runFork(
+					carry.pipe(
+						Effect.timeout(CARRY_COOKIES_TIMEOUT),
+						Effect.catch((error) =>
+							Effect.logWarning("Could not carry cookies between engines", error),
+						),
+						Effect.andThen(Effect.sync(load)),
+					),
+				)
 			return view
+		}
+
+		/**
+		 * With both engines in the window, what the tab's new page needs of the other engine's cookies before
+		 * it loads: a tab switching engine brings the site's sign-in with it, replacing the older one; a WebKit
+		 * tab opening fills in what WebKit lacks, so a sign-in made in Chromium carries over without undoing
+		 * one made in WebKit. Chromium keeps its own: the other way, only a switch carries them.
+		 */
+		const carryCookies = (open: OpenTab, url: string) => {
+			if (!hybrid || !trialUrl(url)) return undefined
+			const to = engineOfTab(open)
+			const switching = switchingCookies.delete(open)
+			if (!switching && to === "Chromium") return undefined
+			return hybrid.carryCookies(open.profile.session, url, to, switching ? "Replace" : "Fill")
 		}
 
 		/** The woken tab's page has drawn: it covers its snapshot, with a background of its own. */
@@ -4574,6 +4608,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
 				if (!webKitTabs.delete(open)) webKitTabs.add(open)
+				switchingCookies.add(open)
 				open.url = url
 				open.committed = null
 				open.history = history

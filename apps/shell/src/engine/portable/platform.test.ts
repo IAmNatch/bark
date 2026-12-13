@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Context, Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
-import { Engine, PageEvent } from "@bark/engine"
+import { type CookieDetails, Engine, PageEvent, SessionFailed } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { join } from "node:path"
@@ -12,13 +12,25 @@ import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { EngineTrial, trialUrl } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
+import { carryCookies, cookiesForUrl } from "../cookies.ts"
 import { portablePlatform, storeIdOf } from "./platform.ts"
+
+/** A memory engine's cookies for a profile, as a session reads and sets them. */
+const jarOf = (engine: ReturnType<typeof memoryEngine>, profile: string) => ({
+	cookiesFor: (url: string) => Effect.succeed(cookiesForUrl(engine.jars.get(profile) ?? [], url)),
+	setCookie: (cookie: CookieDetails) =>
+		engine.transport.request({ op: "setCookies", id: 0, profile, store: null, cookies: [cookie] }).pipe(
+			Effect.asVoid,
+			Effect.mapError((cause) => new SessionFailed({ cause })),
+		),
+})
 
 const withBrowser = async (
 	check: (
 		browser: Browser["Service"],
 		memory: ReturnType<typeof memoryEngine>,
 		engine: Engine["Service"],
+		webKit: ReturnType<typeof memoryEngine>,
 	) => Effect.Effect<void>,
 	options: {
 		trial?: "Hybrid" | ((url: string) => void)
@@ -40,6 +52,15 @@ const withBrowser = async (
 							current: "Hybrid" as const,
 							isChromium: (view) => memory.live.has(view.page.id),
 							createWebKit: Context.get(context, Engine).createPageView,
+							carryCookies: (session, url, to, mode) => {
+								const [from, into] = to === "WebKit" ? [memory, webKit] : [webKit, memory]
+								return carryCookies(
+									jarOf(from, session.profile),
+									jarOf(into, session.profile),
+									url,
+									mode,
+								)
+							},
 						}
 					}),
 				)
@@ -52,7 +73,7 @@ const withBrowser = async (
 		await Effect.runPromise(
 			Effect.gen(function* () {
 				const browser = yield* Browser
-				yield* check(browser, memory, yield* Engine)
+				yield* check(browser, memory, yield* Engine, webKit)
 			}).pipe(Effect.provide(browserLayer), Effect.timeout("4 seconds")),
 		)
 		expect(memory.live.size).toBe(0)
@@ -209,6 +230,37 @@ describe("Browser with no Electron runtime", () => {
 					browser.runUserAction("ClosePrivateProfile", "Ui")
 					while (browser.privateOnScreen()) yield* Effect.sleep(1)
 					expect(browser.state().engineTrial?.siteEngine).toBe("WebKit")
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("carries a site's cookies into WebKit without undoing its sign-in, and back on a switch", () =>
+		withBrowser(
+			(browser, memory, _engine, webKit) =>
+				Effect.gen(function* () {
+					const login = (value: string, name = "login"): CookieDetails => ({
+						url: "https://www.netflix.com/",
+						name,
+						value,
+						domain: ".netflix.com",
+						path: "/",
+						secure: true,
+						httpOnly: true,
+						sameSite: "lax",
+					})
+					const valueIn = (engine: ReturnType<typeof memoryEngine>, name = "login") =>
+						engine.jars.get("default")?.find((cookie) => cookie.name === name)?.value
+					memory.jars.set("default", [login("chromium"), login("chromium", "locale")])
+					webKit.jars.set("default", [login("webkit")])
+					const id = browser.openTab("https://www.netflix.com/browse", true, "Today")
+					while (browser.contentsOf(id)?.url() !== "https://www.netflix.com/browse")
+						yield* Effect.sleep(1)
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(valueIn(webKit)).toBe("webkit")
+					expect(valueIn(webKit, "locale")).toBe("chromium")
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					while (browser.state().engineTrial?.current !== "Chromium") yield* Effect.sleep(1)
+					while (valueIn(memory) !== "webkit") yield* Effect.sleep(1)
 				}),
 			{ trial: "Hybrid" },
 		))

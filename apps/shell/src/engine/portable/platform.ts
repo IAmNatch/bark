@@ -20,6 +20,7 @@ import {
 import { constVoid } from "effect/Function"
 import { events, Event, type Transport } from "./transport.ts"
 import { makeView } from "./view.ts"
+import { cookiesForUrl, decodeCookies } from "../cookies.ts"
 
 const noExtensions: Extensions = {
 	provider: () => undefined,
@@ -164,8 +165,24 @@ export const portablePlatform = (
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
 								clearCache: clear(true),
-								setCookie: () =>
-									Effect.fail(new SessionFailed({ cause: "Cookie import unavailable" })),
+								setCookie: (cookie) =>
+									transport
+										.request({
+											op: "setCookies",
+											profile,
+											store,
+											id: 0,
+											cookies: [cookie],
+										})
+										.pipe(
+											Effect.asVoid,
+											Effect.mapError((cause) => new SessionFailed({ cause })),
+										),
+								cookiesFor: (url) =>
+									transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
+										Effect.map((reply) => cookiesForUrl(decodeCookies(reply), url)),
+										Effect.mapError((cause) => new SessionFailed({ cause })),
+									),
 								download: () => {},
 								fetch: () =>
 									Effect.fail(new SessionFailed({ cause: "Session fetch unavailable" })),

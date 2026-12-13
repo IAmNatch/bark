@@ -1,5 +1,6 @@
 import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
 import type { Rect } from "@bark/protocol"
+import type { CookieDetails } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
@@ -33,6 +34,14 @@ export type Command =
 type Request =
 	| { op: "script"; id: number; code: string; world?: number }
 	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
+	| { op: "cookies"; id: number; profile: string; store: string | null }
+	| {
+			op: "setCookies"
+			id: number
+			profile: string
+			store: string | null
+			cookies: ReadonlyArray<CookieDetails>
+	  }
 	| { op: "capture"; id: number; maxWidth?: number }
 
 const id = Schema.Int

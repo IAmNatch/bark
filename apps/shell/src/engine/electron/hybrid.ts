@@ -15,6 +15,7 @@ import { Context, Effect, Layer, Stream } from "effect"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 import { EngineTrial } from "../trial.ts"
+import { carryCookies } from "../cookies.ts"
 import { portablePlatform } from "../portable/platform.ts"
 import { webKitTransport } from "../webkit/bridge.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
@@ -100,12 +101,13 @@ export const connectWebKit = (root: string, persistent = false) => {
 			// Chromium draws all WebContentsViews in one compositor below AppKit's WKWebViews.
 			// Put the transparent overlay in a native WKWebView so it can cover either engine.
 			const overlay = Context.get(webKit, UiHost)
-			const sessions = new WeakMap<Session, Session>()
-			const nativeSession = (session: Session) => {
-				const native = sessions.get(session)
-				if (!native) throw new Error("Missing Chromium session")
-				return native
+			const sessions = new WeakMap<Session, { readonly native: Session; readonly web: Session }>()
+			const pairOf = (session: Session) => {
+				const pair = sessions.get(session)
+				if (!pair) throw new Error("Missing Chromium session")
+				return pair
 			}
+			const nativeSession = (session: Session) => pairOf(session).native
 			const { automation, ...base } = chrome
 			const engine = Engine.of({
 				...base,
@@ -134,7 +136,7 @@ export const connectWebKit = (root: string, persistent = false) => {
 							clearCache: native.clearCache.pipe(Effect.andThen(web.clearCache)),
 							clearSiteData: native.clearSiteData.pipe(Effect.andThen(web.clearSiteData)),
 						}
-						sessions.set(session, native)
+						sessions.set(session, { native, web })
 						return session
 					}),
 				createPageView: (session) => chrome.createPageView(nativeSession(session)),
@@ -157,6 +159,12 @@ export const connectWebKit = (root: string, persistent = false) => {
 					current: "Hybrid",
 					isChromium: (view) => view.page.id > 0,
 					createWebKit: kit.createPageView,
+					carryCookies: (session, url, to, mode) => {
+						const { native, web } = pairOf(session)
+						return to === "WebKit"
+							? carryCookies(native, web, url, mode)
+							: carryCookies(web, native, url, mode)
+					},
 				}),
 			)
 		}),

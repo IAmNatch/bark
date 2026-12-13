@@ -13,7 +13,14 @@ either way, along with its tab. The choice is kept in `site-engines.json` in the
 
 WebKit keeps each persistent profile's website data on disk, in a store whose UUID comes from the
 browser's folder and the profile (`storeIdOf`). Private profiles keep it in memory. Extensions run in
-Chromium tabs only. Sign-ins do not move between engines.
+Chromium tabs only.
+
+Chromium's cookies are the main copy (`engine/cookies.ts`). A tab that switches engine carries its
+site's cookies, the host's and its parent domains', into the other engine before the page loads, and
+replaces what that engine had. A tab that opens in WebKit first fills in the site's cookies WebKit
+lacks, without replacing any, so a sign-in made in Chromium carries over and one made in WebKit stays.
+Local storage and IndexedDB stay with each engine, and a sign-in that lives on another domain (Prime
+Video's on amazon.com) carries only once that domain's page switches.
 
 Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools
 to try it on a throwaway profile. The local engine check starts orange in Chromium. Press ⌘T and choose
@@ -22,7 +29,7 @@ are also in **Settings → General**. You can start with another page using
 `bun run dev:hybrid https://example.com/`. `bun run test:hybrid` runs the same window's smoke test.
 
 The switch reloads the HTTP or HTTPS address in the same tab, including its query and fragment.
-Save edits first. Form contents, playback position and sign-ins do not move between engines.
+Save edits first. Form contents and playback position do not move between engines.
 
 Electron runs for the lifetime of this window. It draws the sidebar and hosts Chromium pages
 with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
@@ -44,7 +51,7 @@ saved in this profile is disposable. The app is ad hoc signed for local testing 
 - `scripts/pack-mac.sh` builds the universal WebKit addon and signs it with the app. Check
   notarization, castLabs VMP signing and update installation on both Apple Silicon and Intel.
 - Check licensed titles with real accounts, including sound, seeking and full-screen playback.
-- WebKit tabs do not download files, import cookies or run extensions yet.
+- WebKit tabs do not download files or run extensions yet.
 
 ## Start without Electron on macOS
 
