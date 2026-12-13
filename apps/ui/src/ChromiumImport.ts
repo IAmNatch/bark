@@ -464,7 +464,5 @@ const ChromiumImportNoDeps = ChromiumImportDef.make({
 })
 
 export const ChromiumImport = ChromiumImportNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer).pipe(Layer.provideMerge(ShellBridge.layer)),
-	),
+	Component.provide(Layer.mergeAll(WaitForExit.layer, SendShellCommand.layer)),
 )

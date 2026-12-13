@@ -3,7 +3,7 @@ import { Locator, TestHost } from "@effect/ui/testing"
 import { Effect, Layer } from "effect"
 import { expect, it } from "vitest"
 import { SyncSettings } from "./SyncSettings.ts"
-import { TestHtmlHost } from "./test-shell.ts"
+import { TestHtmlHost, testShell } from "./test-shell.ts"
 
 it("requires a matching passphrase on creation and clears both fields on cancellation", () =>
 	Effect.gen(function* () {
@@ -34,4 +34,8 @@ it("requires a matching passphrase on creation and clears both fields on cancell
 		const field = root.get(Locator.attr("aria-label", "Sync passphrase"))
 		expect(field._tag === "Element" && field.props.value).toBe("")
 		expect(root.text()).toContain("original passphrase")
-	}).pipe(Effect.scoped, Effect.provide(Layer.merge(TestHost.layer(), TestHtmlHost)), Effect.runPromise))
+	}).pipe(
+		Effect.scoped,
+		Effect.provide(Layer.mergeAll(TestHost.layer(), TestHtmlHost, testShell())),
+		Effect.runPromise,
+	))

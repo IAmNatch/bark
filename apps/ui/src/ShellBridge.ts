@@ -14,7 +14,7 @@ import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
  *
  * BOUNDARY: its payloads arrive unparsed and are decoded with `@bark/protocol` in `browserStates` and `fromChannel`.
  */
-interface BarkPreload {
+export interface BarkPreload {
 	readonly sync?: (request: SyncRequest) => void
 	readonly observeAction?: (
 		profile: string,
@@ -104,6 +104,22 @@ const browserStates = (preload: BarkPreload) => {
 	)
 }
 
+export const bridgeFrom = (preload: BarkPreload) => {
+	return {
+		states: browserStates(preload),
+		sync: (request: SyncRequest) => preload.sync?.(request),
+		// The shell sends it while the palette is open, so it needs no asking.
+		histories: fromChannel(preload.onHistory, decodeHistory, () => undefined),
+		send: (command: ShellCommand) => Effect.sync(() => preload.send(encodeCommand(command))),
+		/**
+		 * Sends the command now, from inside a DOM event's own task. A Command's fiber starts in a later
+		 * task, and after a click Chromium draws a frame before it runs any, so `send` reaches the shell a
+		 * frame late; this is for the one command that has to be there first, selecting a clicked tab.
+		 */
+		sendNow: (command: ShellCommand) => preload.send(encodeCommand(command)),
+	}
+}
+
 /**
  * The shell, as the UI sees it: the browser's state as it changes, the profile's history for the command
  * palette, and a way to send it commands. Outside the shell (the page opened in a plain
@@ -115,23 +131,13 @@ export class ShellBridge extends Context.Service<ShellBridge>()("bark/ShellBridg
 		if (preload === undefined) {
 			return {
 				states: Stream.never,
+				sync: (_request: SyncRequest) => undefined,
 				histories: Stream.never,
 				send: (_command: ShellCommand) => Effect.void,
 				sendNow: (_command: ShellCommand) => undefined,
 			}
 		}
-		return {
-			states: browserStates(preload),
-			// The shell sends it while the palette is open, so it needs no asking.
-			histories: fromChannel(preload.onHistory, decodeHistory, () => undefined),
-			send: (command: ShellCommand) => Effect.sync(() => preload.send(encodeCommand(command))),
-			/**
-			 * Sends the command now, from inside a DOM event's own task. A Command's fiber starts in a later
-			 * task, and after a click Chromium draws a frame before it runs any, so `send` reaches the shell a
-			 * frame late; this is for the one command that has to be there first, selecting a clicked tab.
-			 */
-			sendNow: (command: ShellCommand) => preload.send(encodeCommand(command)),
-		}
+		return bridgeFrom(preload)
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make)

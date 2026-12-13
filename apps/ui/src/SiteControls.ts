@@ -731,6 +731,6 @@ export const SiteControls = SiteControlsNoDeps.pipe(
 			WaitForExit.layer,
 
 			SendShellCommand.layer,
-		).pipe(Layer.provideMerge(ShellBridge.layer)),
+		),
 	),
 )

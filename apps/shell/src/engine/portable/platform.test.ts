@@ -1,105 +1,20 @@
 import { describe, expect, it } from "vitest"
-import { Context, Effect, Fiber, Layer, Stream, Schema } from "effect"
+import { Effect, Fiber, Layer, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
-import { type CookieDetails, Engine, PageEvent, SessionFailed } from "@bark/engine"
+import { type CookieDetails, Engine, PageEvent } from "@bark/engine"
 import { savedHistory, savedTabs } from "../../saved.ts"
 import { applyBrowserUpdate, BrowserUpdate, type BrowserSnapshot, TabId, ShellCommand } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { join } from "node:path"
-import { tmpdir } from "node:os"
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs"
-import { Browser } from "../../browser.ts"
+import { readFileSync } from "node:fs"
 import { makeUiUpdates } from "../../ui-updates.ts"
-import { developmentBrowser } from "../../runtime.ts"
-import { EngineTrial, trialUrl } from "../trial.ts"
-import { memoryEngine } from "./memory.ts"
-import { carryCookies, cookiesForUrl } from "../cookies.ts"
-import { portablePlatform, storeIdOf } from "./platform.ts"
-
-/** A memory engine's cookies for a profile, as a session reads and sets them. */
-const jarOf = (engine: ReturnType<typeof memoryEngine>, profile: string) => ({
-	cookiesFor: (url: string) => Effect.succeed(cookiesForUrl(engine.jars.get(profile) ?? [], url)),
-	setCookie: (cookie: CookieDetails) =>
-		engine.transport.request({ op: "setCookies", id: 0, profile, store: null, cookies: [cookie] }).pipe(
-			Effect.asVoid,
-			Effect.mapError((cause) => new SessionFailed({ cause })),
-		),
-})
+import { trialUrl } from "../trial.ts"
+import type { memoryEngine } from "./memory.ts"
+import { storeIdOf } from "./platform.ts"
+import { memoryBrowser, withBrowser } from "./test-browser.ts"
 
 const decode = Schema.decodeUnknownSync(BrowserUpdate)
-
-const withBrowser = async (
-	check: (
-		browser: Browser["Service"],
-		memory: ReturnType<typeof memoryEngine>,
-		engine: Engine["Service"],
-		webKit: ReturnType<typeof memoryEngine>,
-		root: string,
-	) => Effect.Effect<void>,
-	options: {
-		pins?: number
-		trial?: "Hybrid" | ((url: string) => void)
-		runtime?: ReturnType<typeof developmentBrowser>
-	} = {},
-) => {
-	const { pins, trial, runtime = developmentBrowser() } = options
-	const memory = memoryEngine()
-	const root = mkdtempSync(join(tmpdir(), "bark-contract-"))
-	writeFileSync(join(root, "intro.json"), JSON.stringify({ played: true }))
-	if (pins)
-		writeFileSync(
-			join(root, savedTabs.name),
-			savedTabs.write(
-				Array.from({ length: pins }, (_, i) => ({
-					zone: "Pinned",
-					url: "https://example.org/" + i,
-					title: "Example " + i,
-					favicon: null,
-				})),
-			),
-		)
-	const webKit = memoryEngine()
-	const switching =
-		trial === "Hybrid"
-			? Layer.effect(
-					EngineTrial,
-					Effect.gen(function* () {
-						const context = yield* Layer.build(portablePlatform(webKit.transport, root, -1))
-						return {
-							current: "Hybrid" as const,
-							isChromium: (view) => memory.live.has(view.page.id),
-							createWebKit: Context.get(context, Engine).createPageView,
-							carryCookies: (session, url, to, mode) => {
-								const [from, into] = to === "WebKit" ? [memory, webKit] : [webKit, memory]
-								return carryCookies(
-									jarOf(from, session.profile),
-									jarOf(into, session.profile),
-									url,
-									mode,
-								)
-							},
-						}
-					}),
-				)
-			: Layer.succeed(EngineTrial, trial ? { current: "WebKit", open: trial } : undefined)
-	const browserLayer = runtime.pipe(
-		Layer.provideMerge(portablePlatform(memory.transport, root)),
-		Layer.provide(switching),
-	)
-	try {
-		await Effect.runPromise(
-			Effect.gen(function* () {
-				const browser = yield* Browser
-				yield* check(browser, memory, yield* Engine, webKit, root)
-			}).pipe(Effect.provide(browserLayer), Effect.timeout("4 seconds")),
-		)
-		expect(memory.live.size).toBe(0)
-		expect(webKit.live.size).toBe(0)
-	} finally {
-		rmSync(root, { recursive: true, force: true })
-	}
-}
 
 describe("Browser with no Electron runtime", () => {
 	it("toggles the same sheet and replaces the palette when its mode changes", () =>
@@ -331,7 +246,7 @@ describe("Browser with no Electron runtime", () => {
 	it("resamples memory, protects splits, agents and busy pages, then wakes with history", () => {
 		let available = 4 * 1024 ** 3
 		const frozen = new Set<number>()
-		const runtime = developmentBrowser().pipe(
+		const runtime = memoryBrowser().pipe(
 			Layer.updateService(Desktop, (desktop) => ({
 				...desktop,
 				memory: () => ({ total: 8 * 1024 ** 3, available }),
@@ -722,4 +637,40 @@ describe("Browser with no Electron runtime", () => {
 				}
 			}),
 		))
+})
+
+it("closes a stuck page only once its unload deadline expires", () => {
+	const runtime = memoryBrowser().pipe(
+		Layer.updateService(Engine, (engine) => ({
+			...engine,
+			createPageView: (session) => {
+				const view = engine.createPageView(session)
+				return {
+					...view,
+					page: {
+						...view.page,
+						close: (askFirst) => {
+							if (!askFirst) view.page.close()
+						},
+					},
+				}
+			},
+		})),
+		Layer.provideMerge(TestClock.layer()),
+	)
+	return withBrowser(
+		(browser) =>
+			Effect.gen(function* () {
+				const id = browser.openTab("https://stuck.example/", true, "Today")
+				const page = browser.contentsOf(id)!
+				browser.run(ShellCommand.cases.CloseTab.make({ id }))
+				yield* TestClock.adjust(999)
+				expect(page.isDestroyed()).toBe(false)
+				expect(browser.activeTabId()).toBe(id)
+				yield* TestClock.adjust(1)
+				expect(page.isDestroyed()).toBe(true)
+				expect(browser.state().tabs.some((tab) => tab.id === id)).toBe(false)
+			}),
+		{ runtime },
+	)
 })

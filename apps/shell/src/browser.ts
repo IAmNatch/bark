@@ -2560,7 +2560,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * closes, its tabs go with it and stay as they were saved.
 		 */
 		/** Tabs closing once their page has run its `beforeunload`, each with the deadline that closes it anyway. */
-		const unloading = new Map<TabId, ReturnType<typeof setTimeout>>()
+		const unloading = new Map<TabId, Fiber.Fiber<void>>()
 		/** Of those, the Favorites and Pinned tabs, which keep their place once their page goes (`rest`). */
 		const resting = new Set<TabId>()
 		// What runs on the system's timers, frame by frame or to a deadline, stops with the browser.
@@ -2570,7 +2570,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				for (const little of littleArcs.values()) clearInterval(little.growth)
 				for (const owner of sidePanels.keys()) closeSidePanel(owner)
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
-				for (const deadline of unloading.values()) clearTimeout(deadline)
+				for (const deadline of unloading.values()) deadline.interruptUnsafe()
 				unloading.clear()
 			}),
 		)
@@ -2604,10 +2604,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			unloading.set(
 				id,
-				setTimeout(() => {
-					unloading.delete(id)
-					finishClosing(id)
-				}, UNLOAD_DEADLINE_MS),
+				runFork(
+					Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
+						Effect.map(() => {
+							unloading.delete(id)
+							finishClosing(id)
+						}),
+					),
+				),
 			)
 			contents.close(true)
 		}
@@ -2618,7 +2622,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const resume = open && pendingSwitches.get(open)
 			if (open && resume) {
 				pendingSwitches.delete(open)
-				clearTimeout(unloading.get(id))
+				unloading.get(id)?.interruptUnsafe()
 				unloading.delete(id)
 				return resume()
 			}
@@ -2632,7 +2636,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const rest = (open: OpenTab) => {
 			const id = open.id
-			clearTimeout(unloading.get(id))
+			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
 			resting.delete(id)
 			const owner = open.profile
@@ -2707,7 +2711,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
-			clearTimeout(unloading.get(id))
+			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
 			resting.delete(id)
 			const owner = open.profile
@@ -3336,7 +3340,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const replacing = rewritten && previous !== null ? previous : undefined
 			changeHistory(
 				open.profile,
-				recordVisit(open.profile.history, { url, title, favicon: null }, Date.now(), replacing),
+				recordVisit(
+					open.profile.history,
+					{ url, title, favicon: null },
+					clock.currentTimeMillisUnsafe(),
+					replacing,
+				),
 			)
 		}
 
@@ -3615,7 +3624,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				beforeUnload: () => {
 					if (askToLeave()) return true
 					// Stay: a close waiting on the page is called off.
-					clearTimeout(unloading.get(open.id))
+					unloading.get(open.id)?.interruptUnsafe()
 					unloading.delete(open.id)
 					resting.delete(open.id)
 					pendingSwitches.delete(open)
@@ -4448,7 +4457,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}) => {
 			const title = submitted.title.trim().slice(0, MAX_FEEDBACK_TITLE)
 			if (!Overlay.guards.Feedback(overlay) || overlay.sending || title === "") return
-			overlay = Overlay.cases.Feedback.make({ sending: true, failed: false })
+			// A later sheet can have the same tag, even another submission in flight.
+			const submission = Overlay.cases.Feedback.make({ sending: true, failed: false })
+			overlay = submission
 			publish()
 			const bug = submitted.kind === "Bug"
 			// The tab under the sheet, as the user saw it while they wrote.
@@ -4473,11 +4484,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}).pipe(
 				Effect.match({
 					onSuccess: () => {
-						closeIfShowing("Feedback")
+						if (overlay === submission) closeOverlay()
 						showToast("SentFeedback")
 					},
 					onFailure: () => {
-						if (!Overlay.guards.Feedback(overlay)) return
+						if (overlay !== submission) return
 						overlay = Overlay.cases.Feedback.make({ sending: false, failed: true })
 						publish()
 					},
@@ -5100,7 +5111,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * The extensions' own storage stays: their settings and sign-ins are not browsing data.
 		 */
 		const clearBrowsingData = (owner: Profile, data: BrowsingData) => {
-			const since = clearedSince(data.range, Date.now())
+			const since = clearedSince(data.range, clock.currentTimeMillisUnsafe())
 			if (data.history) {
 				changeHistory(owner, forgetHistorySince(owner.history, since))
 				if (data.range === "AllTime") {

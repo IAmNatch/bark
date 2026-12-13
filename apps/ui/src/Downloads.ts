@@ -350,9 +350,5 @@ const DownloadsNoDeps = DownloadsDef.make({
 })
 
 export const Downloads = DownloadsNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(WaitToClose.layer, WaitForExit.layer, SendShellCommand.layer).pipe(
-			Layer.provideMerge(ShellBridge.layer),
-		),
-	),
+	Component.provide(Layer.mergeAll(WaitToClose.layer, WaitForExit.layer, SendShellCommand.layer)),
 )

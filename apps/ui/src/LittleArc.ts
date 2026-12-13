@@ -18,7 +18,7 @@ import {
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Layer, Schema, Stream } from "effect"
+import { Schema, Stream } from "effect"
 import { ModStrip } from "./app/Widget.ts"
 import { Icon } from "./Icon.ts"
 import { isMac, shortcutKeys } from "./keys.ts"
@@ -195,4 +195,4 @@ export const LittleArc = LittleArcDef.make({
 					Toolbar(h, browser, page, model.said, isMac(browser)),
 			)
 	},
-}).pipe(Component.provide(SendShellCommand.layer.pipe(Layer.provideMerge(ShellBridge.layer))))
+}).pipe(Component.provide(SendShellCommand.layer))

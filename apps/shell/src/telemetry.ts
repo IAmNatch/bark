@@ -63,7 +63,7 @@ const dropped = () => new Response("{}", { status: 200, headers: { "content-type
 
 /** A `fetch` made from a function, as `FetchHttpClient.Fetch` takes it. */
 const asFetch = (post: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) =>
-	Object.assign(post, { preconnect: globalThis.fetch.preconnect }) satisfies typeof globalThis.fetch
+	Object.assign(post, globalThis.fetch) satisfies typeof globalThis.fetch
 
 /**
  * `layer` posting with `fetch`, built on its own. `FetchHttpClient.layer` keeps the context it is built in

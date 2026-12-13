@@ -1,6 +1,7 @@
 import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { LittleArcId } from "@bark/protocol"
+import { ShellBridge } from "./ShellBridge.ts"
 import "./styles.css"
 
 const root = document.getElementById("app")
@@ -15,7 +16,8 @@ if (view !== null) document.documentElement.dataset.view = view
 const mount = Effect.gen(function* () {
 	if (view === "overlay") {
 		const { Overlay } = yield* Effect.promise(() => import("./Overlay.ts"))
-		return yield* Layer.launch(BrowserHost.mount(Overlay, {}, root))
+		const { IntroSound } = yield* Effect.promise(() => import("./IntroSound.ts"))
+		return yield* Layer.launch(BrowserHost.mount(Overlay, {}, root).pipe(Layer.provide(IntroSound.layer)))
 	}
 	if (view === "mod") {
 		const { ModWindow } = yield* Effect.promise(() => import("./ModWindow.ts"))
@@ -37,4 +39,4 @@ const mount = Effect.gen(function* () {
 	return yield* Layer.launch(BrowserHost.mount(App, {}, root))
 })
 
-Effect.runFork(mount)
+Effect.runFork(mount.pipe(Effect.provide(ShellBridge.layer)))

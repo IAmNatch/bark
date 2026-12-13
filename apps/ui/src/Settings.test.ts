@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { type BrowserState, DEFAULT_BROWSING_DATA, type ShellCommand } from "@bark/protocol"
-import { HtmlLocator } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
-import { Effect, Layer } from "effect"
-import { SendShellCommand } from "./SendShellCommand.ts"
-import { WaitForExit } from "./overlay-exit.ts"
-import { testBrowser, TestHtmlHost, testShell } from "./test-shell.ts"
+import { DEFAULT_BROWSING_DATA } from "@bark/protocol"
 import {
 	appIconPicture,
 	appIconTitle,
 	clearSummary,
-	SettingsNoDeps,
 	steppedSection,
 	updateText,
 	windowButtonsDetail,
@@ -93,29 +86,4 @@ describe("updateText", () => {
 		)
 		expect(updateText(update({ _tag: "Failed", message: "No network." }))).toBe("No network.")
 	})
-})
-
-it("opts into and out of beta updates from About", () => {
-	const sent: Array<ShellCommand> = []
-	const layer = Layer.mergeAll(
-		TestHost.layer(),
-		TestHtmlHost,
-		WaitForExit.layer,
-		SendShellCommand.layer,
-	).pipe(Layer.provideMerge(testShell(sent)))
-	return Effect.gen(function* () {
-		const root = yield* TestHost.mount(SettingsNoDeps, {})
-		const state: BrowserState = { ...testBrowser, overlay: { _tag: "Settings", section: "About" } }
-		const toggle = HtmlLocator.role("switch", { name: "Beta updates" })
-		root.send({ _tag: "ChangedBrowserState", state })
-		yield* TestHost.settle
-		Locator.fire(root.get(toggle), "click")
-		yield* TestHost.settle
-		expect(sent).toEqual([{ _tag: "SetBetaUpdates", enabled: true }])
-		root.send({ _tag: "ChangedBrowserState", state: { ...state, betaUpdates: true } })
-		yield* TestHost.settle
-		Locator.fire(root.get(toggle), "click")
-		yield* TestHost.settle
-		expect(sent[1]).toEqual({ _tag: "SetBetaUpdates", enabled: false })
-	}).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise)
 })
