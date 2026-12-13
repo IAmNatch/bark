@@ -3,7 +3,7 @@
  * the other when both share the window (`electron/hybrid.ts`). Tested with in-memory jars, without either engine.
  */
 import type { CookieDetails, Session } from "@bark/engine"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "")
 
@@ -47,15 +47,13 @@ const Cookie = Schema.Struct({
 	expirationDate: Schema.optionalKey(Schema.Finite),
 	sameSite: Schema.Literals(["unspecified", "no_restriction", "lax", "strict"]),
 })
-const decodeCookie = Schema.decodeUnknownOption(Cookie)
-
 /**
- * The cookies in a native reply, leaving out any that do not read as one.
+ * The cookies in a native reply. A reply that does not read whole fails rather than reading as fewer
+ * cookies: a jar read short would make `Fill` replace the cookies it missed.
  *
  * BOUNDARY: the WebKit host's reply to `cookies`.
  */
-export const decodeCookies = (value: unknown): ReadonlyArray<CookieDetails> =>
-	Array.isArray(value) ? value.flatMap((each) => Option.toArray(decodeCookie(each))) : []
+export const decodeCookies = Schema.decodeUnknownEffect(Schema.Array(Cookie))
 
 /**
  * Copies the cookies the URL's host would get from `from` into `into`: every one, replacing those `into`

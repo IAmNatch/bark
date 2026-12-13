@@ -1,4 +1,5 @@
 import type { CookieDetails } from "@bark/engine"
+import { Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
 import { cookieKey, cookiesForUrl, decodeCookies, missingCookies, sendsTo } from "./cookies.ts"
 
@@ -44,8 +45,9 @@ describe("Cookies across engines", () => {
 		expect(cookieKey(cookie({ domain: ".www.example.com" }))).not.toBe(cookieKey(fresh))
 	})
 
-	it("reads the cookies of a native reply and drops the rest", () => {
-		expect(decodeCookies([cookie({}), { name: "broken" }, 4])).toEqual([cookie({})])
-		expect(decodeCookies(null)).toEqual([])
+	it("reads a native reply whole or fails, never short", async () => {
+		expect(await Effect.runPromise(decodeCookies([cookie({})]))).toEqual([cookie({})])
+		for (const reply of [[cookie({}), { name: "broken" }], null])
+			expect(Exit.isFailure(await Effect.runPromiseExit(decodeCookies(reply)))).toBe(true)
 	})
 })

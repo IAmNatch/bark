@@ -447,9 +447,15 @@ func apply(_ cmd: Object) {
       reply(serial)
       return
     }
+    // One that does not convert fails the request, rather than reading as set.
+    let cookies = list.compactMap(makeCookie)
+    guard cookies.count == list.count else {
+      reply(serial, nil, invalid)
+      return
+    }
     let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
     let group = DispatchGroup()
-    for cookie in list.compactMap(makeCookie) {
+    for cookie in cookies {
       group.enter()
       jar.setCookie(cookie) { group.leave() }
     }

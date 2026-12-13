@@ -180,7 +180,8 @@ export const portablePlatform = (
 										),
 								cookiesFor: (url) =>
 									transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
-										Effect.map((reply) => cookiesForUrl(decodeCookies(reply), url)),
+										Effect.flatMap(decodeCookies),
+										Effect.map((cookies) => cookiesForUrl(cookies, url)),
 										Effect.mapError((cause) => new SessionFailed({ cause })),
 									),
 								download: () => {},
