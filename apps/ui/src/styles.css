@@ -17,8 +17,13 @@
 	 * contrast, and the same grain there reads twice as harsh.
 	 */
 	--grain-scale: 1;
-	/* Film grain: monochrome noise that an overlay blend turns into light and dark specks. */
-	--noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncG type='linear' slope='2.4' intercept='-0.7'/%3E%3CfeFuncB type='linear' slope='2.4' intercept='-0.7'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+	/*
+	 * Film grain: monochrome noise that an overlay blend turns into light and dark specks. It is a picture
+	 * at twice its size, not an SVG filter: WebKit (which draws the overlay in a hybrid build) renders a
+	 * filter in an image at one pixel per CSS pixel, and the grain came out coarse and harsh. The tiles in
+	 * `grain/` are the old `feTurbulence` filters as Chromium drew them on a 2x screen.
+	 */
+	--noise: url("./grain/noise.png");
 	--text: light-dark(#2c1a11, #f8ece2);
 	--text-muted: light-dark(rgb(44 26 17 / 68%), rgb(248 236 226 / 68%));
 	--line: color-mix(in srgb, var(--text) 12%, transparent);
@@ -6442,15 +6447,13 @@ button.arc-card:disabled:active {
 	--intro-eye-r: calc(var(--intro-mark) * 0.034531);
 	--intro-paper: light-dark(#f6eee4, #161413);
 	--intro-ink: light-dark(#1c1c1e, #fbf7f2);
-	/* Film grain: grey noise about mid-grey, which a hard-light blend turns into dark and light specks. */
-	--intro-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.25' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='2.2 0 0 0 -0.6 2.2 0 0 0 -0.6 2.2 0 0 0 -0.6 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 	/*
 	 * The same noise as three masks of hard specks, covering about a quarter, a half and three quarters
 	 * of the tile. Each holds the one before, so the opening's edge thins out evenly across them.
 	 */
-	--intro-specks-1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 40 0 0 0 -22.4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-	--intro-specks-2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 40 0 0 0 -20.0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-	--intro-specks-3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 40 0 0 0 -17.6'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+	--intro-specks-1: url("./grain/intro-specks-1.png");
+	--intro-specks-2: url("./grain/intro-specks-2.png");
+	--intro-specks-3: url("./grain/intro-specks-3.png");
 	position: fixed;
 	inset: 0;
 	z-index: 10;
@@ -6477,87 +6480,15 @@ button.arc-card:disabled:active {
 }
 
 /*
- * The colour: four soft fields, one from each corner, that flood out from behind the mark on their beat
- * and then drift. They leave the paper pale in the middle, where the mark is.
+ * The paper, its colour and its grain: one canvas over the whole cover (`IntroPaper.ts`), under the mark,
+ * which stays clean. `.intro`'s own background is the paper until its first frame, and without WebGL.
  */
-.intro-wash {
+.intro-paper {
 	position: absolute;
 	inset: 0;
-	animation: intro-bloom 1700ms var(--ease-out) var(--beat-bloom) both;
-}
-
-@keyframes intro-bloom {
-	from {
-		opacity: 0;
-		transform: scale(0.35);
-	}
-}
-
-.intro-field {
-	position: absolute;
-	width: 130vmax;
-	height: 130vmax;
-	margin: -65vmax;
-	border-radius: 50%;
-	corner-shape: round;
-	background: radial-gradient(
-		closest-side,
-		var(--field) 0%,
-		color-mix(in oklab, var(--field) 62%, transparent) 42%,
-		transparent 100%
-	);
-	animation: intro-drift 6s ease-in-out infinite alternate;
-}
-
-.field-1 {
-	--field: light-dark(#ffab73, #e2601c);
-	--drift: 7vmax 5vmax;
-	top: 0;
-	left: 0;
-}
-
-.field-2 {
-	--field: light-dark(#f98aa4, #d2387a);
-	--drift: -6vmax 8vmax;
-	top: 0;
-	left: 100%;
-	animation-duration: 7s;
-}
-
-.field-3 {
-	--field: light-dark(#ffd071, #dba31c);
-	--drift: -8vmax -5vmax;
-	top: 100%;
-	left: 100%;
-	animation-duration: 5.5s;
-}
-
-.field-4 {
-	--field: light-dark(#b3a1ff, #5a44e6);
-	--drift: 6vmax -7vmax;
-	top: 100%;
-	left: 0;
-	animation-duration: 6.5s;
-}
-
-@keyframes intro-drift {
-	to {
-		translate: var(--drift);
-		scale: 1.12;
-	}
-}
-
-/*
- * The grain, over the paper and its colour and under the mark, which stays clean: a tile of noise that
- * keeps still, as the grain of paper does. The colour moving under it is what brings it to life; grain
- * that itself changed a few times a second made everything on it look as if it moved at that rate.
- */
-.intro-grain {
-	position: absolute;
-	inset: 0;
-	background: var(--intro-noise) 0 0 / 256px 256px;
-	mix-blend-mode: hard-light;
-	opacity: calc(0.5 * var(--grain-scale));
+	width: 100%;
+	height: 100%;
+	display: block;
 	pointer-events: none;
 }
 
@@ -6764,11 +6695,6 @@ button.arc-card:disabled:active {
 		animation: none;
 	}
 
-	.intro-field {
-		animation: none;
-	}
-
-	.intro-wash,
 	.intro-whole,
 	.intro-name {
 		animation: intro-fade 400ms ease-out var(--beat-dot) both;
@@ -6820,7 +6746,6 @@ button.arc-card:disabled:active {
 
 .intro.settled .intro-dog,
 .intro.settled .intro-whole,
-.intro.settled .intro-wash,
 .intro.settled .intro-name {
 	animation: none;
 }
