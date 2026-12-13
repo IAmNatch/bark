@@ -116,6 +116,8 @@ export const NOTHING_SAVED: SavedProfile = {
 export type History = PageHistory
 
 export interface OpenTab {
+	/** Stable across restores, unlike the window-local tab id. Assigned on first sync. */
+	syncId?: string
 	readonly id: TabId
 	readonly profile: Profile
 	/** Its view, or `null` while it sleeps. */

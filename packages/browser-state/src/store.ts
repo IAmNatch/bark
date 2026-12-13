@@ -44,6 +44,7 @@ export type BrowserAction =
 	| { _tag: "Select"; id: TabId }
 	| { _tag: "Move"; id: TabId; zone: TabZone; index: number }
 	| { _tag: "SetPinned"; tree: PinnedTree; pin?: ReadonlyArray<TabId> }
+	| { _tag: "SyncPins"; tree: PinnedTree; removed: ReadonlySet<TabId> }
 	| { _tag: "Split"; id: TabId; side: SplitSide; splitId: SplitId }
 	| { _tag: "Separate"; id: SplitId }
 	| { _tag: "Resize"; id: SplitId; sizes: ReadonlyArray<number> }
@@ -231,6 +232,12 @@ export const reduce = (state: SidebarState, action: BrowserAction): SidebarState
 				next.order = state.order.map((row) => (pin.includes(row.id) ? withZone(row, "Pinned") : row))
 			next.pinnedTree = tree
 			settlePinned(next)
+		}),
+		Match.tag("SyncPins", ({ tree, removed }) => {
+			next.pinnedTree = tree
+			next.order = state.order.map((row) => (removed.has(row.id) ? withZone(row, "Today") : row))
+			settlePinned(next)
+			next.activeTabId ??= next.order[0]?.id ?? null
 		}),
 		Match.tag("Split", (a) => splitTab(next, a)),
 		Match.tag("Separate", ({ id }) => {

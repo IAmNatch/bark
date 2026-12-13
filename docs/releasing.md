@@ -1,19 +1,33 @@
 # Releasing
 
-Release from GitHub, with the **Release** workflow: `BARK_RELEASE_NOTES_FILE=notes.md bun run release 0.1.2`
-starts it (`scripts/release.sh`, after checking the version is new and newer than the latest release's), as
+For a stable release, use the **Release** workflow. `BARK_RELEASE_NOTES_FILE=notes.md bun run release 0.1.2`
+starts it (`scripts/release.sh`, after checking the version against both channels), as
 do Actions ▸ Release ▸ Run workflow and `gh workflow run release.yaml -f version=0.1.2 -f notes="$(cat notes.md)"`.
 It commits the version to `main` and tags `v0.1.2`, packs the Mac app for Apple Silicon and Intel on macOS
 runners (`scripts/pack-mac.sh`) and the Windows and Linux builds (`.github/workflows/desktop-builds.yaml`,
 `apps/shell/scripts/package.ts`), and publishes them all as one release on
 [bark-releases](https://github.com/Makisuo/bark-releases), only once every platform's build and update feed
-is there: the release becomes the latest one, whose feeds every installed Bark reads. The same notes then
+is there. It becomes the latest stable release. The same notes then
 go out as a release on this repo too, without the files, linking to the downloads. The notes are for
 Bark's users, not a list of commits: write what changed in Markdown. Then deploy barkbrowser.com,
 whose downloads link to that release, with `bun run deploy` in `apps/web` (signed in to Wrangler). The
 secrets it needs are listed at the top of `.github/workflows/release.yaml`. If a later job fails, fix it and
 run the workflow again for the same version: it finds the tag it pushed and builds that, rather than bumping
 again.
+
+## Beta releases
+
+Run `bun run release 0.1.32 --beta` or check **Publish a beta prerelease** in Actions. This tags the
+version on a separate commit and publishes a GitHub prerelease on both repositories. The version on
+`main`, the website's downloads and the stable feed stay unchanged. Skip the website deployment for betas.
+To retry a failed build, use the same version and channel.
+
+Use a new numeric version for every build across both channels. For example, after stable `0.1.31` and
+beta `0.1.32`, the next stable release could be `0.1.33`. The app shows **Beta** next to the version
+while the native updaters compare the numbers. A stable release containing the switch must reach existing
+users before they can opt in from [Settings](updates.md).
+
+## Release files
 
 Beside each file named for its version, a release carries the installers under names without it, which
 `https://github.com/Makisuo/bark-releases/releases/latest/download/<name>` always serves from the latest

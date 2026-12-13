@@ -32,10 +32,11 @@ export const UpdateState = Schema.Struct({
 })
 export type UpdateState = typeof UpdateState.Type
 
+/** An update check owns its feed until it finishes downloading or reports a result. */
+export const updateBusy = UpdateStatus.isAnyOf(["Checking", "Downloading"])
+
 /** What the sidebar's foot says about updates now, or `null` for nothing. */
-export const updateShown = (update: UpdateState): UpdateStatus | null => {
-	const { status } = update
-	if (status._tag === "Ready") return status
-	if (status._tag === "Idle" || !update.manual) return null
-	return status
-}
+export const updateShown = ({ status, manual }: UpdateState): UpdateStatus | null =>
+	UpdateStatus.matchOrElse(status, { Ready: (ready) => ready, Idle: () => null }, (other) =>
+		manual ? other : null,
+	)

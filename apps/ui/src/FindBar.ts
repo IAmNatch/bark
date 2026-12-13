@@ -11,7 +11,7 @@
  * Its field keeps what was typed in it, so ⌘F later opens on the last search and runs it again, as
  * Chrome's does. Closed, it fades as the site controls do (`SiteControls.ts`), then tells the shell.
  */
-import { BrowserState, type Overlay, ShellCommand } from "@bark/protocol"
+import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -52,7 +52,7 @@ type Find = Extract<Overlay, { readonly _tag: "Find" }>
 
 /** The find bar's search while it is open, which is all that says it is. */
 const findOf = (browser: BrowserState | null): Find | null =>
-	browser?.overlay?._tag === "Find" ? browser.overlay : null
+	hasOverlay(browser, "Find") ? browser.overlay : null
 
 const find = (text: string, forward: boolean) => send(ShellCommand.cases.FindInPage.make({ text, forward }))
 

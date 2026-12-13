@@ -5,6 +5,7 @@
  * (`preload.ts`) and tell the browser of a page's media (`media-preload.ts`).
  */
 import { privatePartition, profilePartition } from "./partition.ts"
+import { cookiesForUrl } from "../cookies.ts"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import {
 	Cause,
@@ -57,6 +58,7 @@ import { WIDGET_URL, type WindowTranslucency } from "@bark/protocol"
 import {
 	CaptureFailed,
 	type CertificateHandlers,
+	type CookieDetails,
 	type Download,
 	DownloadEvent,
 	Engine,
@@ -1062,6 +1064,11 @@ const createSession = (fs: FileSystem.FileSystem) => (options: SessionOptions, h
 					try: () => native.cookies.set(cookie),
 					catch: (cause) => new SessionFailed({ cause }),
 				}),
+			cookiesFor: (url) =>
+				Effect.tryPromise({
+					try: () => native.cookies.get({}),
+					catch: (cause) => new SessionFailed({ cause }),
+				}).pipe(Effect.map((cookies) => cookiesForUrl(cookies.map(cookieDetailsOf), url))),
 			download: (url) => native.downloadURL(url),
 			fetch: (url) =>
 				Effect.tryPromise({
@@ -1073,6 +1080,26 @@ const createSession = (fs: FileSystem.FileSystem) => (options: SessionOptions, h
 		yield* Effect.addFinalizer(() => Effect.sync(() => sessions.delete(session)))
 		return session
 	})
+
+/** An Electron cookie as one to set in either engine: one for its host alone has no `domain`. */
+const cookieDetailsOf = (cookie: Electron.Cookie): CookieDetails => {
+	const domain = cookie.domain ?? ""
+	const path = cookie.path ?? "/"
+	const secure = cookie.secure ?? false
+	const details = {
+		url: `${secure ? "https" : "http"}://${domain.replace(/^\./, "")}${path}`,
+		name: cookie.name,
+		value: cookie.value,
+		path,
+		secure,
+		httpOnly: cookie.httpOnly ?? false,
+		sameSite: cookie.sameSite,
+	}
+	const shared = cookie.hostOnly === true ? details : { ...details, domain }
+	return cookie.session === true || cookie.expirationDate === undefined
+		? shared
+		: { ...shared, expirationDate: cookie.expirationDate }
+}
 
 /** A page view of the session's, which asks the session's handlers to sign in and pick Bluetooth devices. */
 const createPageView = (session: Session): View => {

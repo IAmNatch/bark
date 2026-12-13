@@ -1,9 +1,10 @@
-import { Schema, Stream, Effect, Queue, type Cause } from "effect"
+import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
 import type { Rect } from "@bark/protocol"
+import type { CookieDetails } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
-	| { op: "create"; id: number; profile: string | null }
+	| { op: "create"; id: number; profile: string | null; store: string | null }
 	| { op: "window"; id: number; width: number; height: number; minWidth: number; minHeight: number }
 	| { op: "stack"; id: number; pages: number[] }
 	| { op: "bounds" | "frame"; id: number; rect: Rect }
@@ -32,7 +33,15 @@ export type Command =
 
 type Request =
 	| { op: "script"; id: number; code: string; world?: number }
-	| { op: "clear"; id: number; profile: string; origin?: string; cache: boolean }
+	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
+	| { op: "cookies"; id: number; profile: string; store: string | null }
+	| {
+			op: "setCookies"
+			id: number
+			profile: string
+			store: string | null
+			cookies: ReadonlyArray<CookieDetails>
+	  }
 	| { op: "capture"; id: number; maxWidth?: number }
 
 const id = Schema.Int
@@ -41,6 +50,7 @@ export const Event = Schema.TaggedUnion({
 	Failed: { id, message: Schema.String },
 	Start: { id },
 	Commit: { id, url: Schema.String },
+	InPage: { id, url: Schema.String },
 	Title: { id, title: Schema.String },
 	Finish: { id },
 	Crash: { id },
@@ -58,12 +68,14 @@ export const Event = Schema.TaggedUnion({
 })
 export type Event = typeof Event.Type
 
+export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
+
 export interface Transport {
 	readonly name: string
 	readonly isolatedWorlds: boolean
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
-	readonly request: (request: Request, signal: AbortSignal) => Promise<unknown>
+	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
 }

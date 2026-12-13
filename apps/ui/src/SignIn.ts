@@ -9,7 +9,7 @@
  * It leaves as the permission prompt does: it keeps showing what it last showed, with `leaving` on its
  * layer, until `styles.css` has animated it away, then tells the shell.
  */
-import { BrowserState, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
+import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -50,7 +50,7 @@ const UsernameInput = Html.ref("SignIn.username", "input")
 
 /** The request the prompt asks about while it is open. */
 const signInOf = (browser: BrowserState | null): SignInPrompt | null =>
-	browser?.overlay?._tag === "SignIn" ? browser.signIn : null
+	hasOverlay(browser, "SignIn") ? browser.signIn : null
 
 /** Sends what was typed for the request on screen, or cancels it; with none on screen, nothing. */
 const reply = (model: SignInModel, signIn: boolean) => {

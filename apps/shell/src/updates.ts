@@ -4,7 +4,7 @@
  * `scripts/pack-mac.sh` writes.
  *
  * Every feed is a static file uploaded with each release to the public releases repo and read from its
- * latest release, so no server of our own is needed:
+ * latest stable release or a specific beta tag, so no server of our own is needed:
  *
  * - On the Mac, `RELEASES.json` (Apple Silicon) or `RELEASES-x64.json` (Intel) in Squirrel.Mac's JSON format (`serverType: "json"`). Squirrel reads
  *   `currentRelease`; when it is not the running version and not older, it downloads the zip that
@@ -14,11 +14,11 @@
  *   `latest-linux-arm64.yml`, which electron-builder writes beside the builds (`scripts/package.ts`). It
  *   downloads the installer, AppImage or .deb they name, checks its SHA-512, and installs it when Bark quits.
  */
-import type { UpdateState, UpdateStatus } from "@bark/protocol"
+import { updateBusy, type UpdateState } from "@bark/protocol"
 import { Match } from "effect"
 
 /** Where Bark's releases are published (`.github/workflows/release.yaml`). */
-const RELEASES_REPO = "Makisuo/bark-releases"
+export const RELEASES_REPO = "Makisuo/bark-releases"
 /** The latest release's assets: GitHub redirects `latest/download` to the newest release's. */
 const LATEST = `https://github.com/${RELEASES_REPO}/releases/latest/download`
 
@@ -42,8 +42,6 @@ export type UpdateEvent =
 	/** A finished check's message (up to date, failed) has been shown long enough. */
 	| { readonly _tag: "Dismissed" }
 
-const busy = (status: UpdateStatus) => status._tag === "Checking" || status._tag === "Downloading"
-
 /**
  * The state after `event`. A downloaded update stays ready whatever comes after it: it installs on the
  * next relaunch. A quiet check never shows anything but that; one the user asked for says how it went.
@@ -55,8 +53,8 @@ export const stepUpdate = (state: UpdateState, event: UpdateEvent): UpdateState 
 			// A check started while one runs joins it, and is the user's if either was.
 			CheckStarted: ({ manual }) => ({
 				...state,
-				status: busy(state.status) ? state.status : { _tag: "Checking" as const },
-				manual: manual || (busy(state.status) && state.manual),
+				status: updateBusy(state.status) ? state.status : { _tag: "Checking" as const },
+				manual: manual || (updateBusy(state.status) && state.manual),
 			}),
 			Available: () => ({ ...state, status: { _tag: "Downloading" as const } }),
 			NotAvailable: () => ({
@@ -69,7 +67,9 @@ export const stepUpdate = (state: UpdateState, event: UpdateEvent): UpdateState 
 				status: state.manual ? { _tag: "Failed" as const, message } : { _tag: "Idle" as const },
 			}),
 			Dismissed: () =>
-				busy(state.status) ? state : { ...state, status: { _tag: "Idle" as const }, manual: false },
+				updateBusy(state.status)
+					? state
+					: { ...state, status: { _tag: "Idle" as const }, manual: false },
 		}),
 	)
 }
@@ -99,6 +99,19 @@ export const compareVersions = (a: string, b: string): number => {
 		if (difference !== 0) return difference
 	}
 	return 0
+}
+
+/** Mark beta builds in About and Restart to Update without changing the native version number. */
+export const versionLabel = (version: string, beta: boolean) => (beta ? `${version} Beta` : version)
+
+/** Both channels share one sequence of numeric versions. Ignore unrelated tags. */
+export const newestReleaseTag = (tags: ReadonlyArray<string>) => {
+	let newest: string | undefined
+	for (const tag of tags) {
+		if (!tag.startsWith("v") || !VERSION.test(tag.slice(1))) continue
+		if (newest === undefined || compareVersions(tag, newest) > 0) newest = tag
+	}
+	return newest
 }
 
 /**
@@ -169,7 +182,7 @@ export const feedFolderOf = (feedUrl: string): string => new URL(".", feedUrl).h
 export const isReadOnlyError = (message: string) => /read-only volume/i.test(message)
 
 /** Whether `url` is served from this machine: the only place `BARK_UPDATE_URL` may point a released Bark. */
-const isLoopback = (url: string) =>
+export const isLoopback = (url: string) =>
 	URL.canParse(url) &&
 	["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname) &&
 	["http:", "https:"].includes(new URL(url).protocol)

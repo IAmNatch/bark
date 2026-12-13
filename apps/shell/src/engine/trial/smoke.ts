@@ -1,0 +1,224 @@
+import { Effect, Schedule } from "effect"
+import { Engine, type HostWindow, type Page } from "@bark/engine"
+import { Browser } from "../../browser.ts"
+import { verifyBrowser } from "../smoke.ts"
+
+// Keep polling inside each smoke test's timeout. A script failure stops the test immediately.
+const untilTrue = Effect.repeat({ schedule: Schedule.spaced(30), until: (value: unknown) => value === true })
+const waitUntil = (ready: () => boolean) => Effect.sync(ready).pipe(untilTrue)
+
+const overlayPage = Effect.gen(function* () {
+	const browser = yield* Browser
+	const overlay = browser.window.views().find((v) => v.page.url().includes("view=overlay"))?.page
+	if (!overlay) return yield* Effect.die("Missing trial overlay")
+	return overlay
+})
+
+const localPage = Effect.fn("Trial.localPage")(function* (expected: "WebKit" | "Chromium") {
+	const browser = yield* Browser
+	while (true) {
+		const id = browser.activeTabId()
+		const page = id && browser.contentsOf(id)
+		if (page && !page.isLoading() && page.title().includes("Engine check")) {
+			if (
+				!page.url().endsWith("/test?one=1#fragment") ||
+				(yield* page.run("document.querySelector('h1').textContent")) !== expected
+			)
+				return yield* Effect.die(
+					"Expected " + expected + " at the original address, got " + page.title(),
+				)
+			console.log("Engine check identified", expected)
+			return page
+		}
+		yield* Effect.sleep(30)
+	}
+})
+
+const requestChromium = Effect.fn("Trial.requestChromium")(function* (
+	checkInput?: (overlay: Page) => Effect.Effect<void, unknown>,
+) {
+	const browser = yield* Browser
+	const overlay = yield* overlayPage
+	browser.runUserAction("NewTab", "Ui")
+	yield* overlay.run('!!document.querySelector(".palette-layer.open input")').pipe(untilTrue)
+	if (checkInput) yield* checkInput(overlay)
+	yield* overlay.run(`(() => {
+		const input = document.querySelector(".palette-layer.open input")
+		input.value="Chromium"
+		return input.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText"}))
+	})()`)
+	yield* overlay
+		.run(`Array.from(document.querySelectorAll(".palette-row")).some(row => {
+		if (!row.innerText.includes("Open in Chromium")) return false
+		row.click()
+		return true
+	})`)
+		.pipe(untilTrue)
+	console.log("Requested Chromium from the WebKit palette")
+})
+
+const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
+	const browser = yield* Browser
+	// A fresh profile may finish downloading the CDM after the normal startup deadline.
+	const engine = yield* Engine
+	if (engine.capabilities.widevine === "Pending") {
+		console.log("Waiting for the first Widevine download")
+		for (let i = 0; i < 60 && engine.capabilities.widevine === "Pending"; i++) yield* Effect.sleep(250)
+		if (engine.capabilities.widevine !== "Pending") yield* page.loadAndWait(page.url())
+	}
+	if (engine.capabilities.widevine === "Ready") {
+		const access = yield* page.run(`navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+			initDataTypes: ["cenc"], videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.42E01E"'}]
+		}]).then(async access => {
+			await access.createMediaKeys()
+			return access.keySystem
+		})`)
+		if (access !== "com.widevine.alpha") return yield* Effect.die("Widevine MediaKeys unavailable")
+		console.log("Chromium created Widevine MediaKeys")
+	} else console.warn("Widevine check skipped. The CDM has not loaded.")
+	browser.runUserAction("ShowSettings", "Ui")
+	const overlay = yield* overlayPage
+	yield* overlay
+		.run(`Array.from(document.querySelectorAll(".settings-button")).some(button => {
+		if (button.innerText !== "Open in WebKit" || button.disabled) return false
+		button.click()
+		return true
+	})`)
+		.pipe(untilTrue)
+})
+
+export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
+	Effect.gen(function* () {
+		const browser = yield* Browser
+		const testClick = (page: Page, input = false) =>
+			Effect.gen(function* () {
+				yield* page.run(
+					"window.clicked = false; document.addEventListener('click', e => { if(e.isTrusted) window.clicked = true }, {capture:true,once:true}); true",
+				)
+				for (let i = 0; i < 10; i++) {
+					yield* Effect.sleep(150)
+					let target: number
+					if (input) {
+						const x = yield* page.run(
+							"document.querySelector('.palette-layer.open input').getBoundingClientRect().x + 20",
+						)
+						const y = yield* page.run(
+							"document.querySelector('.palette-layer.open input').getBoundingClientRect().y + 10",
+						)
+						target = click(browser.window, Number(x), Number(y))
+					} else target = click(browser.window)
+					if (target !== 0) {
+						// AppKit reports the WebKit page id or 1 for Chromium’s shared compositor.
+						if (target !== (page.id < 0 ? page.id : 1)) continue
+						console.log("Window covered. Verified native hit target only for", page.title())
+						return
+					}
+					yield* Effect.sleep(100)
+					if (yield* page.run("window.clicked === true")) {
+						console.log("Native click reached", page.title())
+						return
+					}
+				}
+				return yield* Effect.die("Native click missed " + page.title())
+			})
+		// Sites open in Chromium until their rule says WebKit; changing it moves the shown tab.
+		const first = yield* localPage("Chromium")
+		yield* first.run("document.cookie = 'carried=chromium; path=/'; true")
+		browser.runUserAction("ToggleSiteEngine", "Ui")
+		yield* waitUntil(() => first.isDestroyed())
+		const source = yield* localPage("WebKit")
+		console.log("The site rule moved the tab to WebKit")
+		if (!(yield* source.run("document.cookie.includes('carried=chromium')")))
+			return yield* Effect.die("WebKit did not receive Chromium's cookie")
+		yield* source.run("document.cookie = 'carried=webkit; path=/'; true")
+		console.log("Chromium's cookie carried into WebKit")
+		// Native clicks require a visible window, including when a packaged app starts in the background.
+		browser.window.activate()
+		yield* testClick(source)
+		const id = browser.activeTabId()
+		yield* source.run("localStorage.setItem('test', 'wk'); true")
+		yield* requestChromium((overlay) => {
+			// A Chromium overlay can receive native clicks even when WebKit covers its pixels.
+			if (!overlay.url().startsWith("bark-ui://app/"))
+				return Effect.die("The palette must be in the native WebKit layer")
+			return testClick(overlay, true)
+		})
+		yield* waitUntil(() => source.isDestroyed())
+		const chrome = yield* localPage("Chromium")
+		if (!(yield* chrome.run("document.cookie.includes('carried=webkit')")))
+			return yield* Effect.die("Chromium did not receive WebKit's cookie")
+		console.log("WebKit's cookie carried back into Chromium")
+		yield* testClick(chrome)
+		if (browser.activeTabId() !== id || browser.state().tabs.length !== 1)
+			return yield* Effect.die("Chromium did not reuse the tab")
+		if (yield* chrome.run("localStorage.getItem('test') !== null"))
+			return yield* Effect.die("Chromium received WebKit storage")
+		yield* chrome.run("localStorage.setItem('test','chromium'); true")
+		yield* requestWebKit(chrome)
+		yield* waitUntil(() => chrome.isDestroyed())
+		const back = yield* localPage("WebKit")
+		yield* testClick(back)
+		if (
+			browser.activeTabId() !== id ||
+			browser.state().tabs.length !== 1 ||
+			!(yield* back.run("localStorage.getItem('test') === 'wk'"))
+		)
+			return yield* Effect.die("WebKit lost the tab or session")
+		console.log("WebKit → Chromium → WebKit passed in the same tab")
+		if (!id) return yield* Effect.die("Missing original tab")
+		// A new tab follows the site's rule, and can move to Chromium while the first stays in WebKit.
+		browser.run({ _tag: "OpenTab", input: back.url() })
+		const opened = yield* localPage("WebKit")
+		browser.runUserAction("OpenInOtherEngine", "Ui")
+		yield* waitUntil(() => opened.isDestroyed())
+		const second = yield* localPage("Chromium")
+		yield* testClick(second)
+		if (!(yield* second.run("localStorage.getItem('test') === 'chromium'")))
+			return yield* Effect.die("Chromium lost its session")
+		browser.run({ _tag: "SelectTab", id })
+		if (browser.contentsOf(id) !== back || second.isDestroyed())
+			return yield* Effect.die("Selecting a tab replaced a live page")
+		yield* testClick(back)
+		console.log("Site rule and switching between live tabs passed")
+		// The UI clears the origin in both sessions and reloads the initiating page.
+		yield* back.run("window.beforeClear = true")
+		yield* browser.clearSiteData(back)
+		while (back.isLoading() || (yield* back.run("window.beforeClear === true"))) yield* Effect.sleep(30)
+		yield* second.loadAndWait(second.url())
+		for (const page of [back, second]) {
+			if (!(yield* page.run("localStorage.getItem('test') === null")))
+				return yield* Effect.die("Clearing site data left storage in " + page.title())
+		}
+		console.log("Local site data cleared in both engines")
+	}).pipe(Effect.timeout("45 seconds"))
+
+export const checkWebKit = Effect.gen(function* () {
+	const browser = yield* Browser
+	const source = yield* localPage("WebKit")
+	yield* source.run("history.replaceState(null, '', '#updated'); true")
+	yield* waitUntil(() => source.url().endsWith("#updated"))
+	yield* source.run("history.replaceState(null, '', '#fragment'); true")
+	yield* waitUntil(() => source.url().endsWith("#fragment"))
+	const first = browser.activeTabId()
+	yield* verifyBrowser(performance.now())
+	yield* requestChromium()
+	yield* waitUntil(() => browser.activeTabId() !== null && browser.activeTabId() !== first)
+	const returnedTab = browser.activeTabId()
+	const returned = yield* localPage("WebKit")
+	browser.runUserAction("ToggleSiteEngine", "Ui")
+	browser.run({ _tag: "OpenTab", input: returned.url() })
+	if (browser.activeTabId() !== returnedTab) return yield* Effect.die("Site preference was ignored")
+	console.log("WebKit → Chromium → WebKit passed")
+}).pipe(Effect.timeout("45 seconds"))
+
+export const checkChromium = Effect.gen(function* () {
+	const browser = yield* Browser
+	const page = yield* localPage("Chromium")
+	const first = browser.activeTabId()
+	yield* requestWebKit(page)
+	yield* waitUntil(() => browser.activeTabId() !== first)
+	yield* localPage("Chromium")
+	console.log("Site rule reused the Chromium window")
+	for (const tab of browser.state().tabs) browser.close(tab.id)
+	yield* waitUntil(() => browser.window.isDestroyed())
+}).pipe(Effect.timeout("38 seconds"))

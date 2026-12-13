@@ -148,6 +148,7 @@ The browser's behaviour, one topic a file:
 - [Peek and Little Arc](docs/peek-and-little-arc.md): links in a card or a small window, and the default
   browser on each platform.
 - [Profiles](docs/profiles.md): profiles, the Private profile, and how profile files are written and read.
+- [Encrypted folder sync](docs/sync.md) across devices using a folder you choose.
 - [The command palette and history](docs/palette.md): the palette, inline completion, history, clearing
   browsing data and reopening closed tabs.
 - [The site controls and find in page](docs/site-controls.md): the popover, permission prompts, sign-ins,

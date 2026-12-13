@@ -5,6 +5,7 @@ import {
 	applyBrowserUpdate,
 	History,
 	ShellCommand,
+	type SyncRequest,
 } from "@bark/protocol"
 import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
 
@@ -14,6 +15,7 @@ import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
  * BOUNDARY: its payloads arrive unparsed and are decoded with `@bark/protocol` in `browserStates` and `fromChannel`.
  */
 interface BarkPreload {
+	readonly sync?: (request: SyncRequest) => void
 	readonly observeAction?: (
 		profile: string,
 		ephemeral: boolean,

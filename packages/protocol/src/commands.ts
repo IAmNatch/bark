@@ -298,6 +298,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetWindowOpacity: { opacity: Schema.Finite },
 	/** Whether ⌘Q asks before Bark quits. */
 	SetConfirmQuit: { confirm: Schema.Boolean },
+	/** Whether to include beta releases in update checks. */
+	SetBetaUpdates: { enabled: Schema.Boolean },
 	/** Off macOS, whether the sidebar draws the window's minimize, maximize and close. */
 	SetWindowButtonsShown: { shown: Schema.Boolean },
 	/** Searches with `engine` from now on; a `Custom` one that is not a search template is ignored. */

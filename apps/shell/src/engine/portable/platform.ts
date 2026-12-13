@@ -1,5 +1,6 @@
 import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { Channel } from "@bark/protocol/channels"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { Desktop, DesktopFailed } from "@bark/engine/desktop"
 import {
@@ -16,8 +17,10 @@ import {
 	WindowEvent,
 	WindowHost,
 } from "@bark/engine"
-import { events, type Event, type Transport } from "./transport.ts"
+import { constVoid } from "effect/Function"
+import { events, Event, type Transport } from "./transport.ts"
 import { makeView } from "./view.ts"
+import { cookiesForUrl, decodeCookies } from "../cookies.ts"
 
 const noExtensions: Extensions = {
 	provider: () => undefined,
@@ -37,8 +40,28 @@ const noExtensions: Extensions = {
 	logs: () => [],
 }
 
-/** Owns native handles and their listeners for exactly one application lifetime. */
-export const portablePlatform = (transport: Transport, root: string) =>
+/**
+ * The native website data store a profile keeps on disk: a UUID, as WebKit names its stores, the same each
+ * launch for the profile in this browser's folder, and different in another's (a development profile).
+ */
+export const storeIdOf = (root: string, profile: string) => {
+	const hex = createHash("sha256").update(`${root}\0${profile}`).digest("hex")
+	// Version 4 and the RFC 4122 variant, so it parses as any other UUID.
+	const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/**
+ * Owns native handles and their listeners for exactly one application lifetime. With `persistent`, a
+ * profile's persistent session keeps its website data on disk (`storeIdOf`); otherwise every session's data
+ * is in memory, gone when the app quits.
+ */
+export const portablePlatform = (
+	transport: Transport,
+	root: string,
+	idStep: 1 | -1 = 1,
+	persistent = false,
+) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const runFork = yield* FiberSet.makeRuntime()
@@ -48,10 +71,12 @@ export const portablePlatform = (transport: Transport, root: string) =>
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
 			const uiPages = new Set<number>()
 			const owners = new Map<string, Set<View>>()
+			/** Each session's store on disk, or `null` for one in memory. */
+			const stores = new Map<string, string | null>()
 			let focused: HostWindow | undefined
 			let next = 0
 			const create = (profile: string | null) => {
-				const id = ++next
+				const id = (next += idStep)
 				const entry = makeView(
 					transport,
 					id,
@@ -66,38 +91,41 @@ export const portablePlatform = (transport: Transport, root: string) =>
 				pages.set(id, entry)
 				if (profile === null) uiPages.add(id)
 				if (profile !== null) owners.get(profile)?.add(entry.view)
-				transport.send({ op: "create", id, profile })
+				transport.send({
+					op: "create",
+					id,
+					profile,
+					store: profile === null ? null : (stores.get(profile) ?? null),
+				})
 				return entry.view
 			}
-			const receive = (event: Event) => {
-				if (event._tag === "Resource") {
-					const url = new URL(event.url)
-					const resource = resources.get(url.protocol.slice(0, -1))
-					const missing = () => transport.send({ op: "resource", id: event.id, data: "", mime: "" })
-					if (!resource) return missing()
-					runFork(
-						resource(new Request(url)).pipe(
-							Effect.flatMap((response) =>
-								Effect.promise(async () => {
-									if (!response.ok) return missing()
-									transport.send({
-										op: "resource",
-										id: event.id,
-										mime:
-											response.headers.get("content-type") ??
-											"application/octet-stream",
-										data: Buffer.from(await response.arrayBuffer()).toString("base64"),
-									})
-								}),
-							),
-							Effect.catchCause(() => Effect.sync(missing)),
-						),
-					)
-					return
-				}
-				windows.get(event.id)?.(event)
-				pages.get(event.id)?.receive(event)
-			}
+			const receive = Event.matchOrElse(
+				{
+					Resource: ({ id, url }) => {
+						const address = new URL(url)
+						const resource = resources.get(address.protocol.slice(0, -1))
+						const missing = () => transport.send({ op: "resource", id, data: "", mime: "" })
+						if (!resource) return missing()
+						runFork(
+							Effect.gen(function* () {
+								const response = yield* resource(new Request(address))
+								if (!response.ok) return missing()
+								const bytes = yield* Effect.promise(() => response.arrayBuffer())
+								transport.send({
+									op: "resource",
+									id,
+									mime: response.headers.get("content-type") ?? "application/octet-stream",
+									data: Buffer.from(bytes).toString("base64"),
+								})
+							}).pipe(Effect.catchCause(() => Effect.sync(missing))),
+						)
+					},
+				},
+				(event) => {
+					windows.get(event.id)?.(event)
+					pages.get(event.id)?.receive(event)
+				},
+			)
 			const stop = transport.listen(receive)
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
@@ -117,21 +145,19 @@ export const portablePlatform = (transport: Transport, root: string) =>
 				processesGone: Stream.empty,
 				handleCertificates: () => Effect.void,
 				createPageView: (session) => create(session.profile),
-				createSession: ({ profile }) =>
+				createSession: ({ profile, storage }) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
 							const views = new Set<View>()
 							owners.set(profile, views)
+							const store =
+								persistent && storage === "Persistent" ? storeIdOf(root, profile) : null
+							stores.set(profile, store)
 							const clear = (cache: boolean, origin?: string) =>
-								Effect.tryPromise({
-									try: async (signal) => {
-										await transport.request(
-											{ op: "clear", profile, id: 0, origin, cache },
-											signal,
-										)
-									},
-									catch: (cause) => new SessionFailed({ cause }),
-								})
+								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
+									Effect.asVoid,
+									Effect.mapError((cause) => new SessionFailed({ cause })),
+								)
 							const session: Session = {
 								profile,
 								extensions: noExtensions,
@@ -139,8 +165,25 @@ export const portablePlatform = (transport: Transport, root: string) =>
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
 								clearCache: clear(true),
-								setCookie: () =>
-									Effect.fail(new SessionFailed({ cause: "Cookie import unavailable" })),
+								setCookie: (cookie) =>
+									transport
+										.request({
+											op: "setCookies",
+											profile,
+											store,
+											id: 0,
+											cookies: [cookie],
+										})
+										.pipe(
+											Effect.asVoid,
+											Effect.mapError((cause) => new SessionFailed({ cause })),
+										),
+								cookiesFor: (url) =>
+									transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
+										Effect.flatMap(decodeCookies),
+										Effect.map((cookies) => cookiesForUrl(cookies, url)),
+										Effect.mapError((cause) => new SessionFailed({ cause })),
+									),
 								download: () => {},
 								fetch: () =>
 									Effect.fail(new SessionFailed({ cause: "Session fetch unavailable" })),
@@ -151,6 +194,7 @@ export const portablePlatform = (transport: Transport, root: string) =>
 							Effect.sync(() => {
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
+								stores.delete(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
 					),
@@ -175,7 +219,7 @@ export const portablePlatform = (transport: Transport, root: string) =>
 				focusedWindow: () => focused,
 				hasFocus: () => focused !== undefined,
 				createWindow: (options) => {
-					const id = ++next
+					const id = (next += idStep)
 					const bus = events<WindowEvent>()
 					const views: View[] = []
 					let bounds = { x: 0, y: 0, ...options.size }
@@ -242,35 +286,41 @@ export const portablePlatform = (transport: Transport, root: string) =>
 						isDestroyed: () => closed,
 						isVisible: () => visible && !closed,
 					}
-					windows.set(id, (event) => {
-						if (event._tag === "Close") close()
-						if (event._tag === "Key") {
-							if (event.active) focused = host
-							else if (focused === host) focused = undefined
-							bus.emit(event.active ? WindowEvent.Focused() : WindowEvent.Blurred())
-						}
-						if (event._tag === "FullScreen") {
-							full = event.value
-							bus.emit(full ? WindowEvent.EnteredFullScreen() : WindowEvent.LeftFullScreen())
-						}
-						if (event._tag === "Size") {
-							bounds = { ...bounds, width: event.width, height: event.height }
-							resizing.forEach((listener) => listener())
-						}
-						if (event._tag === "Shortcut") {
-							const page = views.find((view) => uiPages.has(view.page.id))?.page
-							if (page)
+					const onWindow = Event.matchOrElse(
+						{
+							Close: close,
+							Key: ({ active }) => {
+								if (active) focused = host
+								else if (focused === host) focused = undefined
+								bus.emit(active ? WindowEvent.Focused() : WindowEvent.Blurred())
+							},
+							FullScreen: ({ value }) => {
+								full = value
+								bus.emit(
+									full ? WindowEvent.EnteredFullScreen() : WindowEvent.LeftFullScreen(),
+								)
+							},
+							Size: ({ width, height }) => {
+								bounds = { ...bounds, width, height }
+								resizing.forEach((listener) => listener())
+							},
+							Shortcut: ({ key }) => {
+								const page = views.find((view) => uiPages.has(view.page.id))?.page
+								if (!page) return
 								messages.emit({
 									channel: Channel.command,
 									message: {
 										page,
 										fromUiDocument: true,
 										fromMainFrame: true,
-										payload: { _tag: "RunAction", id: event.key },
+										payload: { _tag: "RunAction", id: key },
 									},
 								})
-						}
-					})
+							},
+						},
+						constVoid,
+					)
+					windows.set(id, onWindow)
 					transport.send({
 						op: "window",
 						id,

@@ -13,6 +13,7 @@ import {
 	type ArchivedTab,
 	ArchivedTabId,
 	BrowserState,
+	hasOverlay,
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -74,7 +75,7 @@ type H = Component.Helper<typeof ArchiveDef>
 const QueryInput = Html.ref("Archive.query", "input")
 const Row = Html.ref("Archive.row", "li")
 
-const isOpen = (browser: BrowserState | null) => browser?.overlay?._tag === "Archive"
+const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Archive")
 
 const restore = (id: ArchivedTabId) => send(ShellCommand.cases.RestoreArchivedTab.make({ id }))
 

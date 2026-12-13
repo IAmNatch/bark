@@ -7,6 +7,7 @@
  */
 import { tablerLicense, widgetCss } from "@bark/mod-ui/theme"
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
+import { join } from "node:path"
 
 const external: Array<string> = ["electron", "electron-chrome-extensions", "electron-chrome-web-store"]
 
@@ -142,6 +143,68 @@ if (process.platform === "darwin") {
 		console.warn("Could not build the Picture in Picture addon: it will stay off full-screen apps")
 	}
 
+	// The WebKit addon (`native/webkit.swift` and `native/embedded-webkit.c`, loaded by
+	// `src/engine/electron/hybrid.ts`), for sites that open in WebKit beside Chromium. Built again only once
+	// its sources change. Its C half needs Node's headers, from the `node` on the PATH; without them, or
+	// Swift's compiler, the browser builds anyway, with Chromium for every site.
+	const webKitSources = ["native/webkit.swift", "native/embedded-webkit.c"]
+	const modified = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+	if (Math.max(...webKitSources.map(modified)) > modified("dist/embedded-webkit.node")) {
+		const node = Bun.spawnSync(["node", "-p", "process.execPath"]).stdout.toString().trim()
+		const include = join(node, "../../include/node")
+		const webKitSlices = ARCHS.map((arch) => ({
+			arch,
+			object: `dist/embedded-webkit-${arch}.o`,
+			out: `dist/embedded-webkit-${arch}.node`,
+		}))
+		const webKit =
+			node !== "" &&
+			webKitSlices.every(
+				({ arch, object, out }) =>
+					ok([
+						"clang",
+						"-arch",
+						arch,
+						`-mmacosx-version-min=${MACOS}`,
+						"-I",
+						include,
+						"-c",
+						"native/embedded-webkit.c",
+						"-o",
+						object,
+					]) &&
+					ok([
+						"swiftc",
+						"-O",
+						"-target",
+						`${arch}-apple-macos${MACOS}`,
+						"-emit-library",
+						"-D",
+						"EMBEDDED",
+						"native/webkit.swift",
+						object,
+						"-Xlinker",
+						"-undefined",
+						"-Xlinker",
+						"dynamic_lookup",
+						"-o",
+						out,
+					]),
+			) &&
+			ok([
+				"lipo",
+				"-create",
+				...webKitSlices.map(({ out }) => out),
+				"-output",
+				"dist/embedded-webkit.node",
+			])
+		for (const { object, out } of webKitSlices) Bun.spawnSync(["rm", "-f", object, out])
+		if (!webKit) {
+			Bun.spawnSync(["rm", "-f", "dist/embedded-webkit.node"])
+			console.warn("Could not build the WebKit addon: every site will open in Chromium")
+		}
+	}
+
 	// The app icons' pictures for the Dock (`src/app-icon.ts`): Bark's own, light and dark, and each
 	// alternate, rendered from their Icon Composer documents by Xcode 26's ictool, and again only once a
 	// document changes. Without it the browser builds anyway, and the Dock keeps Bark's own icon.
@@ -169,24 +232,29 @@ if (process.platform === "darwin") {
 		? icons.every(({ source, name, rendition }) => {
 				const out = `dist/dock-icons/${name}.png`
 				if (existsSync(out) && statSync(out).mtimeMs > changedAt(source)) return true
-				// 256 pixels: the Dock at its largest (128 points), on a 2x screen.
-				return ok([
-					ictool,
-					source,
-					"--export-image",
-					"--output-file",
-					out,
-					"--platform",
-					"macOS",
-					"--rendition",
-					rendition,
-					"--width",
-					"256",
-					"--height",
-					"256",
-					"--scale",
-					"1",
-				])
+				// 256 pixels: the Dock at its largest (128 points), on a 2x screen. ictool draws the icon's
+				// shape edge to edge, but a Mac app icon's shape fills only 824 of its 1024 points, centred, and the
+				// Dock scales the whole picture to its tile: so draw the shape at 206 pixels and pad it, clear, to
+				// 256, or Bark's icon stands bigger than its neighbours.
+				return (
+					ok([
+						ictool,
+						source,
+						"--export-image",
+						"--output-file",
+						out,
+						"--platform",
+						"macOS",
+						"--rendition",
+						rendition,
+						"--width",
+						"206",
+						"--height",
+						"206",
+						"--scale",
+						"1",
+					]) && ok(["sips", "--padToHeightWidth", "256", "256", out, "--out", out])
+				)
 			})
 		: false
 	if (!rendered)

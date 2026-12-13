@@ -96,7 +96,7 @@ export {
 	MAX_FEEDBACK_SCREENSHOT,
 	MAX_FEEDBACK_TITLE,
 } from "./feedback.ts"
-export { UpdateState, UpdateStatus, updateShown } from "./updates.ts"
+export { UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
 export { MediaAction, MediaReport } from "./media.ts"
 export {
 	LITTLE_ARC_TOOLBAR_HEIGHT,
@@ -255,3 +255,4 @@ export {
 	MOD_FIELD,
 	parseMod,
 } from "./mod.ts"
+export { SyncRequest, SyncStatus, SyncPassphrase } from "./sync.ts"

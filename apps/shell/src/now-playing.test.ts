@@ -79,7 +79,8 @@ describe("nowPlayingOf", () => {
 			title: "Tab a",
 			artist: "",
 			site: "example.com",
-			artwork: "https://www.example.com/favicon.ico",
+			artwork: null,
+			favicon: "https://www.example.com/favicon.ico",
 			playing: true,
 			canPrevious: false,
 			canNext: false,
@@ -92,13 +93,14 @@ describe("nowPlayingOf", () => {
 			title: "Song",
 			artist: "Band",
 			artwork: "https://cdn.example.com/cover.jpg",
+			favicon: "https://www.example.com/favicon.ico",
 			playing: false,
 			canNext: true,
 		})
 	})
 
-	it("falls back to the icon for artwork it cannot serve", () => {
+	it("shows no artwork it cannot serve, and keeps the icon", () => {
 		const shown = nowPlayingOf({ ...tab("a", 1, false), media: report }, () => null)
-		expect(shown.artwork).toBe("https://www.example.com/favicon.ico")
+		expect(shown).toMatchObject({ artwork: null, favicon: "https://www.example.com/favicon.ico" })
 	})
 })

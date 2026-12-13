@@ -10,6 +10,7 @@
  */
 import {
 	BrowserState,
+	hasOverlay,
 	type PermissionPrompt as Prompt,
 	type PromptAnswer,
 	PromptId,
@@ -75,7 +76,7 @@ class WaitBeforeArming extends Command.Service<WaitBeforeArming>()("prompt/WaitB
 
 /** The request the prompt asks about while it is open. */
 const promptOf = (browser: BrowserState | null): Prompt | null =>
-	browser?.overlay?._tag === "PermissionPrompt" ? browser.prompt : null
+	hasOverlay(browser, "PermissionPrompt") ? browser.prompt : null
 
 /**
  * An origin as the prompt names it: its host, with the port when it has one. Only https goes without its

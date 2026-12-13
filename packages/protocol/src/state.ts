@@ -1,5 +1,6 @@
 /** `BrowserState`, the UI snapshot reconstructed from shell updates, and the window it draws. */
-import { Schema } from "effect"
+import { Predicate, Schema } from "effect"
+import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
 import { Archive } from "./archive.ts"
 import { ProfileId } from "./profile.ts"
@@ -78,6 +79,7 @@ export const DefaultBrowserRoute = Schema.Literals(["Direct", "Settings"])
 export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
 
 export const BrowserState = Schema.Struct({
+	sync: Schema.optional(SyncStatus),
 	/** Every profile, in the order they sit side by side in the sidebar. */
 	profiles: Schema.Array(Profile),
 	/** The profile on screen; `tabs`, `activeTabId`, `extensions` and `site` are all its. */
@@ -109,6 +111,21 @@ export const BrowserState = Schema.Struct({
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
 	supportsExtensions: Schema.Boolean,
+	/**
+	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
+	 * standalone trial's separate windows.
+	 */
+	engineTrial: Schema.optionalKey(
+		Schema.Struct({
+			/** The shown tab's engine. */
+			current: Schema.Literals(["WebKit", "Chromium"]),
+			sameWindow: Schema.Boolean,
+			/** The shown page's origin, when it is a web page whose engine can change. */
+			origin: Schema.NullOr(Schema.String),
+			/** The engine the origin's pages open in. */
+			siteEngine: Schema.NullOr(Schema.Literals(["WebKit", "Chromium"])),
+		}),
+	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */
 	themes: Schema.Array(Theme),
 	/** The theme the window shows: the active profile's, one of `themes`. */
@@ -163,6 +180,8 @@ export const BrowserState = Schema.Struct({
 	defaultBrowserRoute: DefaultBrowserRoute,
 	/** Bark's version and how its update is going (`updates.ts`). */
 	update: UpdateState,
+	/** Include prereleases when checking for updates (Settings ▸ About). */
+	betaUpdates: Schema.Boolean,
 	/**
 	 * Whether the user lets Bark send anonymous usage events (`telemetry.ts` in the shell). Never before they
 	 * have chosen (`usageAsked`).
@@ -197,9 +216,16 @@ export const BrowserState = Schema.Struct({
 })
 export type BrowserState = typeof BrowserState.Type
 
+/** Narrow both the browser and its overlay, including before the first state arrives. */
+export const hasOverlay = <Tag extends Overlay["_tag"]>(
+	state: BrowserState | null,
+	tag: Tag,
+): state is BrowserState & { readonly overlay: Extract<Overlay, { _tag: Tag }> } =>
+	Predicate.isTagged(state?.overlay, tag)
+
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>
-	state.overlay?._tag === "Palette" ? state.overlay.mode : null
+	hasOverlay(state, "Palette") ? state.overlay.mode : null
 
 /**
  * The window's buttons the sidebar draws: close, minimize and zoom, which leaves full screen on macOS and

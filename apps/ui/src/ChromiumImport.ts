@@ -8,6 +8,7 @@
  */
 import {
 	type BrowserState,
+	hasOverlay,
 	BrowserState as BrowserStateSchema,
 	type ChromiumBrowser,
 	ChromiumImport as ChromiumImportStage,
@@ -93,7 +94,7 @@ const Sheet = Html.ref("ChromiumImport.sheet", "div")
 const focusSheet = HtmlCommand.focus(Sheet, silent)
 
 const isOpen = (browser: BrowserState | null): browser is BrowserState =>
-	browser?.overlay?._tag === "ChromiumImport"
+	hasOverlay(browser, "ChromiumImport")
 
 /** How far the import is. The shell opens the sheet as it starts looking, so no word yet is that. */
 const stageOf = (browser: BrowserState): ChromiumImportStage =>

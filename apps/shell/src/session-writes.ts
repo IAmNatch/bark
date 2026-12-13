@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Semaphore } from "effect"
 import { makeTimer } from "./timers.ts"
 import type { Storage } from "./storage.ts"
 
@@ -10,6 +10,7 @@ export const makeSessionWriter = Effect.fnUntraced(function* (
 	enabled: () => boolean,
 	delayMs = 1000,
 ) {
+	const writes = yield* Semaphore.make(1)
 	const timer = yield* makeTimer
 	const cosmetic = yield* makeTimer
 	let revision = 0
@@ -21,33 +22,46 @@ export const makeSessionWriter = Effect.fnUntraced(function* (
 		timer.cancel()
 		cosmetic.cancel()
 	}
-	const save: Effect.Effect<void> = Effect.suspend(() => {
-		if (!enabled() || inFlight || revision === durable) return Effect.void
-		cancel()
-		const text = read()
-		const turn = revision
-		if (text === committed) {
-			durable = turn
-			return Effect.void
-		}
-		inFlight = true
-		return storage.save(file, text).pipe(
-			Effect.map((ok) => {
-				inFlight = false
-				// A synchronous flush can overtake this write during shutdown.
-				if (turn <= durable) return
-				if (ok) {
-					committed = text
+	// The journal can request a checkpoint while the ordinary delayed save is still running.
+	// Serialize them so the checkpoint reports the result of its own write.
+	const commit = (checkpoint: boolean): Effect.Effect<boolean> =>
+		writes.withPermit(
+			Effect.suspend(() => {
+				if (!enabled()) return Effect.succeed(false)
+				if (checkpoint) revision++
+				if (revision === durable) return Effect.succeed(true)
+				cancel()
+				const text = read()
+				const turn = revision
+				if (!checkpoint && text === committed) {
 					durable = turn
-					failures = 0
-				} else failures++
-				if (revision !== durable && enabled()) {
-					const delay = ok ? delayMs : Math.min(30000, 1000 * 2 ** Math.min(failures, 5))
-					timer.startIfIdle(delay, save)
+					return Effect.succeed(true)
 				}
+				inFlight = true
+				return storage.save(file, text).pipe(
+					Effect.map((ok) => {
+						// A synchronous flush can overtake this write during shutdown.
+						if (turn <= durable) return true
+						if (ok) {
+							committed = text
+							durable = turn
+							failures = 0
+						} else failures++
+						if (revision !== durable && enabled()) {
+							const delay = ok ? delayMs : Math.min(30000, 1000 * 2 ** Math.min(failures, 5))
+							timer.startIfIdle(delay, save)
+						}
+						return ok
+					}),
+					Effect.ensuring(
+						Effect.sync(() => {
+							inFlight = false
+						}),
+					),
+				)
 			}),
 		)
-	})
+	const save: Effect.Effect<void> = Effect.asVoid(commit(false))
 	return {
 		pending: () => revision !== durable,
 		restored: (text: string) => {
@@ -59,6 +73,7 @@ export const makeSessionWriter = Effect.fnUntraced(function* (
 			else timer.startIfIdle(delayMs, save)
 		},
 		save,
+		checkpoint: commit(true),
 		flush: () => {
 			cancel()
 			if (!enabled()) return

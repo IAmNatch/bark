@@ -61,6 +61,43 @@ describe("Session writes", () => {
 			yield* TestClock.adjust(30000)
 			expect(attempted).toEqual(["pin", "renamed"])
 		}).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
+	it("waits for the pending save and reports a failed sync checkpoint before retrying", () =>
+		Effect.gen(function* () {
+			const gate = yield* Deferred.make<boolean>()
+			const started = yield* Deferred.make<void>()
+			let text = "pin"
+			const attempted: string[] = []
+			const writer = yield* makeSessionWriter(
+				{
+					save: (_, value) => {
+						attempted.push(value)
+						if (attempted.length === 1)
+							return Deferred.succeed(started, undefined).pipe(
+								Effect.andThen(Deferred.await(gate)),
+							)
+						return Effect.succeed(attempted.length > 2)
+					},
+					saveNow: () => false,
+				},
+				"sidebar.json",
+				() => text,
+				() => true,
+			)
+			writer.changed()
+			const saving = yield* Effect.forkChild(writer.save)
+			yield* Deferred.await(started)
+			text = "pin with sync id"
+			const checkpoint = yield* Effect.forkChild(writer.checkpoint)
+			yield* Effect.yieldNow
+			expect(attempted).toEqual(["pin"])
+			yield* Deferred.succeed(gate, true)
+			yield* Fiber.join(saving)
+			expect(yield* Fiber.join(checkpoint)).toBe(false)
+			expect(writer.pending()).toBe(true)
+			yield* TestClock.adjust(2000)
+			expect(attempted).toEqual(["pin", text, text])
+			expect(writer.pending()).toBe(false)
+		}).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
 	it("flushes an undo even while a superseded write is still pending", () =>
 		Effect.gen(function* () {
 			const gate = yield* Deferred.make<boolean>()

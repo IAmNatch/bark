@@ -11,6 +11,10 @@ const encode = Schema.encodeSync(BrowserUpdate)
 const changes = (previous: BrowserSnapshot, next: BrowserState): BrowserUpdate | undefined => {
 	const before = previous.state
 	const changed = fields.filter((key) => !Equal.equals(before[key], next[key]))
+	// JSON transports drop undefined fields. Replace the projection when a field disappears,
+	// for example when a private profile must clear the public profile's sync status.
+	if (changed.some((key) => next[key] === undefined))
+		return { _tag: "Snapshot", revision: previous.revision + 1, state: next }
 	const reordered =
 		before.tabs.length !== next.tabs.length || next.tabs.some((row, i) => row.id !== before.tabs[i]?.id)
 	const byId = reordered ? new Map(before.tabs.map((row) => [row.id, row])) : undefined

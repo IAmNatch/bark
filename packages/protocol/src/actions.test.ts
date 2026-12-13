@@ -95,6 +95,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
+	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
 	appIcon: "Default",
 	...overrides,
@@ -171,6 +172,29 @@ describe("actionAvailable", () => {
 			"NewPullRequestsFolder",
 		] as const)
 			expect(actionAvailable(id, inPrivate)).toBe(false)
+	})
+
+	it("names the destination engine and offers site routing only from a supported host", () => {
+		const tabs = [tab("a", {})]
+		const open = actionOf("OpenInOtherEngine")
+		const trial = {
+			current: "WebKit",
+			origin: "https://a.example",
+			sameWindow: false,
+			siteEngine: "WebKit",
+		} as const
+		const webKit = browser(tabs, { engineTrial: trial })
+		const chromium = browser(tabs, { engineTrial: { ...trial, current: "Chromium" } })
+		const hybrid = browser(tabs, { engineTrial: { ...trial, current: "Chromium", sameWindow: true } })
+		expect(actionTitle(open, webKit)).toBe("Open in Chromium")
+		expect(actionTitle(open, hybrid)).toBe("Open in WebKit")
+		expect(actionAvailable("ToggleSiteEngine", webKit)).toBe(true)
+		expect(actionAvailable("ToggleSiteEngine", chromium)).toBe(false)
+		expect(actionAvailable("ToggleSiteEngine", hybrid)).toBe(true)
+		expect(actionAvailable(open.id, browser(tabs, {}))).toBe(false)
+		expect(actionAvailable(open.id, browser(tabs, { engineTrial: { ...trial, origin: null } }))).toBe(
+			false,
+		)
 	})
 
 	it("names the address bar's move by where it is now, offering Unified only off macOS", () => {

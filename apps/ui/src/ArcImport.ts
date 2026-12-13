@@ -19,6 +19,7 @@ import {
 	type ArcSelection,
 	type ArcSpace,
 	BrowserState,
+	hasOverlay,
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -108,8 +109,7 @@ type H = Component.Helper<typeof ArcImportDef>
 const Sheet = Html.ref("ArcImport.sheet", "div")
 const focusSheet = HtmlCommand.focus(Sheet, silent)
 
-const isOpen = (browser: BrowserState | null): browser is BrowserState =>
-	browser?.overlay?._tag === "ArcImport"
+const isOpen = (browser: BrowserState | null): browser is BrowserState => hasOverlay(browser, "ArcImport")
 
 /** How far the import is. The shell opens the sheet as it starts reading Arc, so no word yet is that. */
 const stageOf = (browser: BrowserState): ArcImportStage =>

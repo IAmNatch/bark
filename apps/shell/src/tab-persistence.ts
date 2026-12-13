@@ -74,6 +74,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 				title: titleOf(open),
 				favicon: open.favicon,
 			}
+			if (open.syncId !== undefined) tab = { ...tab, syncId: open.syncId }
 			// The Archive counts how long a Today tab went unseen, across launches too.
 			if (zone === "Today") tab = { ...tab, lastShown: open.lastShown }
 			if (each.activeTabId === id) tab = { ...tab, active: true }
@@ -184,7 +185,13 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 
 	/** Opens the profile's saved tabs, asleep, and its closed tabs, as they were written. */
 	const restore = Effect.fnUntraced(function* (each: Profile) {
-		const saved = savedTabs.read(yield* storage.load(join(each.dir, savedTabs.name), savedTabs.readable))
+		let whole = false
+		const text = yield* storage.load(join(each.dir, savedTabs.name), (contents) => {
+			const status = savedTabs.readable(contents)
+			whole = status === "Whole"
+			return status
+		})
+		const saved = savedTabs.read(text)
 		// The snapshots its tabs left last time, which they show as they wake; those of tabs gone since go.
 		const snapshotDir = join(each.dir, SNAPSHOT_DIR)
 		const snapshotNames = yield* storage.list(snapshotDir)
@@ -204,6 +211,7 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 		const entries = saved.map((entry) => {
 			if (!isSavedTab(entry)) return entry
 			const open = addTab(each, entry.zone, entry, Infinity)
+			if (entry.syncId !== undefined) open.syncId = entry.syncId
 			if (entry.lastShown !== undefined) open.lastShown = entry.lastShown
 			// It wakes where it was, with its Back and Forward.
 			if (entry.history !== undefined)
@@ -256,10 +264,18 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 				activeTabId: each.activeTabId ?? marked ?? first ?? null,
 			},
 		})
+		return whole
 	})
 
 	return {
 		register,
+		// Sync assigns durable ids even to unchanged tabs. Wait for older saves before writing them.
+		checkpoint: Effect.suspend(() =>
+			Effect.forEach(
+				profiles.filter((owner) => !owner.private),
+				(owner) => writers.get(owner)?.sidebar.checkpoint ?? Effect.succeed(false),
+			).pipe(Effect.map((results) => results.every(Boolean))),
+		),
 		changed,
 		historyChanged: (owner: Profile) => writers.get(owner)?.history.changed(),
 		cosmetic: (owner: Profile) => {

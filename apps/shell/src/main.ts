@@ -1,17 +1,22 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Cause, Effect, Layer } from "effect"
-import { app, crashReporter, dialog, nativeImage } from "electron"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { app, crashReporter, dialog, nativeImage, safeStorage } from "electron"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { release } from "node:os"
 import { join } from "node:path"
 import { serveControl } from "./control/Control.ts"
 import { ElectronDesktop } from "./engine/electron/ElectronDesktop.ts"
 import { ElectronEngine } from "./engine/electron/ElectronEngine.ts"
+import { connectWebKit } from "./engine/electron/hybrid.ts"
 import { makeGate, MAX_STRAYS, STARTUP_LOG, startupFailureMessage } from "./failures.ts"
 import { quitWithoutAsking } from "./engine/electron/quitting.ts"
+import { SyncHost } from "./sync/vault.ts"
 import { BrowserRuntime } from "./runtime.ts"
 import { IncomingLinks } from "./links.ts"
 import { listenForLinks } from "./electron-links.ts"
 import { installMenu } from "./menu.ts"
+import shell from "../package.json" with { type: "json" }
+import { versionLabel } from "./updates.ts"
 import { ElectronUpdater } from "./electron-updater.ts"
 import { chromeUserAgent } from "./user-agent.ts"
 
@@ -71,7 +76,7 @@ void app
 		// Bark's own version (from `package.json`) rather than Electron's, which the panel shows otherwise.
 		const about: Electron.AboutPanelOptionsOptions = {
 			applicationName: "Bark",
-			applicationVersion: app.getVersion(),
+			applicationVersion: versionLabel(app.getVersion(), shell.beta),
 			version: `Chromium ${process.versions.chrome}`,
 			copyright: `© ${new Date().getFullYear()} Bark`,
 		}
@@ -116,11 +121,71 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
 // A quit from the app starts the deadline once its windows have closed, after any `beforeunload` Stay.
 app.on("will-quit", startQuitDeadline)
 
+const requireKeyStore = async () => {
+	if (
+		!(await safeStorage.isAsyncEncryptionAvailable()) ||
+		(process.platform === "linux" &&
+			["unknown", "basic_text"].includes(safeStorage.getSelectedStorageBackend()))
+	)
+		throw new Error("Secure storage unavailable")
+}
+
 /**
- * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron.
- * BrowserRuntime consumes the page, window, UI and desktop services from @bark/engine.
+ * Whether sites can open in WebKit beside Chromium, in the same window (`engine/electron/hybrid.ts`): in
+ * beta builds on macOS 14 and later, where WebKit keeps a profile's website data on disk, when the build has
+ * the WebKit addon. `BARK_HYBRID=1` or `0` turns it on or off in any build.
  */
-const Platform = Layer.mergeAll(ElectronEngine, ElectronDesktop)
+const hybridEngine =
+	process.platform === "darwin" &&
+	Number.parseInt(release(), 10) >= 23 &&
+	(process.env.BARK_HYBRID ?? (shell.beta ? "1" : "0")) === "1" &&
+	existsSync(join(import.meta.dirname, "embedded-webkit.node"))
+
+/**
+ * The web engine the browser runs on, and the desktop it runs in: Chromium and macOS, by way of Electron,
+ * with WebKit for the sites that open in it when `hybridEngine`. BrowserRuntime consumes the page, window,
+ * UI and desktop services from @bark/engine.
+ */
+/**
+ * The engine with WebKit beside it, or Chromium alone when the addon will not load (a damaged install): the
+ * browser must still start, so it can update out of it.
+ */
+const engine = () => {
+	if (!hybridEngine) return ElectronEngine
+	try {
+		return connectWebKit(app.getPath("userData"), true).platform
+	} catch (error) {
+		console.error("Could not load WebKit; every site opens in Chromium", error)
+		return ElectronEngine
+	}
+}
+
+const Platform = Layer.mergeAll(
+	engine(),
+	ElectronDesktop,
+	Layer.succeed(SyncHost, {
+		choose: async (create) => {
+			const title = create
+				? "Create Bark Sync inside this folder"
+				: "Choose the folder containing Bark Sync"
+			const picked = await dialog.showOpenDialog({
+				title,
+				message: title,
+				buttonLabel: create ? "Create Bark Sync" : "Join Bark Sync",
+				properties: create ? ["openDirectory", "createDirectory"] : ["openDirectory"],
+			})
+			return picked.canceled ? undefined : picked.filePaths[0]
+		},
+		protect: async (text) => {
+			await requireKeyStore()
+			return safeStorage.encryptStringAsync(text)
+		},
+		unlock: async (wrapped) => {
+			await requireKeyStore()
+			return (await safeStorage.decryptStringAsync(wrapped)).result
+		},
+	}),
+)
 
 const Main = Layer.mergeAll(
 	Layer.effectDiscard(installMenu),

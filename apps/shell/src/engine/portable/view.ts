@@ -27,7 +27,7 @@ export const makeView = (
 	const queued: Command[] = []
 	let created = false
 	let creationFailed = false
-	const lifetime = new AbortController()
+	const disposed = Deferred.makeUnsafe<never, ViewFailed>()
 	let closed = false
 	let loading = false
 	let muted = false
@@ -53,7 +53,7 @@ export const makeView = (
 		if (closed) return
 		closed = true
 		loading = false
-		lifetime.abort()
+		Deferred.doneUnsafe(disposed, Effect.fail(new ViewFailed({ cause: "Page closed" })))
 		queued.length = 0
 		Deferred.doneUnsafe(ready, Effect.fail(new ViewFailed({ cause: "Closed before ready" })))
 		Deferred.doneUnsafe(loaded, Effect.void)
@@ -79,16 +79,12 @@ export const makeView = (
 		if (entry) navigate(entry.url, index)
 	}
 	// Even a query issued in the same tick as create must wait for the native handle.
-	const available = Deferred.await(ready).pipe(
-		Effect.andThen(() => (closed ? Effect.fail(new ViewFailed({ cause: "Page closed" })) : Effect.void)),
-	)
 	const request = (payload: Parameters<Transport["request"]>[0]) =>
-		available.pipe(
-			Effect.andThen(
-				Effect.tryPromise({
-					try: (signal) => transport.request(payload, AbortSignal.any([signal, lifetime.signal])),
-					catch: (cause) => new ViewFailed({ cause }),
-				}),
+		Deferred.await(ready).pipe(
+			Effect.andThen(() =>
+				closed
+					? Deferred.await(disposed)
+					: Effect.raceFirst(transport.request(payload), Deferred.await(disposed)),
 			),
 		)
 	const run = (code: string, world?: number) =>
@@ -217,6 +213,17 @@ export const makeView = (
 				history = { entries, index }
 				target = undefined
 				bus.emit(PageEvent.Navigated({ url }))
+			},
+			InPage: (event) => {
+				if (!url || url === event.url || loading) return
+				url = event.url
+				history = {
+					...history,
+					entries: history.entries.map((entry, i) =>
+						i === history.index ? { url, title } : entry,
+					),
+				}
+				bus.emit(PageEvent.NavigatedInPage({ url, mainFrame: true }))
 			},
 			Title: (event) => {
 				title = event.title

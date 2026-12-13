@@ -7,7 +7,15 @@
  * The page under the pointer's edge shows where the tab would go: a pane's worth of the page lit in the
  * accent. A split that already holds four tabs takes no more, and says so.
  */
-import { BrowserState, MAX_SPLIT_TABS, ShellCommand, SplitSide, splitOf, type TabId } from "@bark/protocol"
+import {
+	BrowserState,
+	hasOverlay,
+	MAX_SPLIT_TABS,
+	ShellCommand,
+	SplitSide,
+	splitOf,
+	type TabId,
+} from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Layer, Match, Schema, Stream } from "effect"
@@ -41,7 +49,7 @@ type H = Component.Helper<typeof SplitDropDef>
 
 /** The tab being dragged, while the page's edges take it. */
 const draggedOf = (browser: BrowserState | null): TabId | null =>
-	browser?.overlay?._tag === "SplitDrop" ? browser.overlay.tab : null
+	hasOverlay(browser, "SplitDrop") ? browser.overlay.tab : null
 
 /** How many panes the page would show with the dragged tab in it, or `null` when it has no room. */
 const panesWith = (browser: BrowserState, dragged: TabId): number | null => {

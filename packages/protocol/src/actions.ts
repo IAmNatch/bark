@@ -4,6 +4,8 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
+import { hasOverlay } from "./state.ts"
+import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
 
@@ -16,6 +18,8 @@ export const ActionId = Schema.Literals([
 	"CopyUrl",
 	"CopyMarkdownUrl",
 	"OpenInTab",
+	"OpenInOtherEngine",
+	"ToggleSiteEngine",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCache",
@@ -91,6 +95,8 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "DuplicateTab", title: "Duplicate Tab", shortcut: null },
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
+	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
+	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
@@ -218,6 +224,18 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"FindPrevious",
 				() => tab !== undefined,
 			),
+			Match.when(
+				"OpenInOtherEngine",
+				() => !inPrivate && tab !== undefined && state.engineTrial?.origin != null,
+			),
+			Match.when(
+				"ToggleSiteEngine",
+				() =>
+					!inPrivate &&
+					tab !== undefined &&
+					(state.engineTrial?.current === "WebKit" || state.engineTrial?.sameWindow === true) &&
+					state.engineTrial.origin !== null,
+			),
 			Match.when("ReopenClosedTab", () => state.closedTabs > 0),
 			Match.when("ClosePrivateProfile", () => state.profiles.some((each) => each.private)),
 			// The Private profile keeps nothing: no Archive, no theme of its own, nothing brought in from Arc,
@@ -234,7 +252,7 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				() => !inPrivate,
 			),
 			// Peek's page, kept as a tab; a Little Arc's moves into the main window before this is asked.
-			Match.when("OpenInTab", () => state.overlay?._tag === "Peek"),
+			Match.when("OpenInTab", () => hasOverlay(state, "Peek")),
 			// Favorites stay out of splits: their grid has no row to draw one in.
 			Match.when(
 				"SplitView",
@@ -257,16 +275,8 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 			// A check the user started already says how it goes at the sidebar's foot; a quiet one running is
 			// joined, and from then on says how it goes too. With an update ready, checking shows the sidebar,
 			// where Restart to Update is.
-			Match.when(
-				"CheckForUpdates",
-				() =>
-					!(
-						state.update.manual &&
-						(state.update.status._tag === "Checking" ||
-							state.update.status._tag === "Downloading")
-					),
-			),
-			Match.when("RestartToUpdate", () => state.update.status._tag === "Ready"),
+			Match.when("CheckForUpdates", () => !(state.update.manual && updateBusy(state.update.status))),
+			Match.when("RestartToUpdate", () => UpdateStatus.guards.Ready(state.update.status)),
 			// The Dock is macOS's: where the system draws the window's buttons, not Bark.
 			Match.when(
 				"ChangeAppIcon",
@@ -294,19 +304,36 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 }
 
 /** The action's name for the tab it would act on: `Unpin Tab` rather than `Pin or Unpin Tab`. */
-export const actionTitle = (action: Action, state: BrowserState): string => {
-	const zone = activeTabOf(state)?.zone
-	if (action.id === "TogglePin") return zone === "Pinned" ? "Unpin Tab" : "Pin Tab"
-	if (action.id === "ToggleFavorite")
-		return zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites"
-	if (action.id === "SwitchAddressBar")
-		return Match.value(nextAddressBar(state.addressBar, state.windowButtons === "Windows")).pipe(
+export const actionTitle = Match.fn((action: Action, _state: BrowserState) => action.id).pipe(
+	Match.when("OpenInOtherEngine", (_, action, state) =>
+		Match.value(state.engineTrial?.current).pipe(
+			Match.when("WebKit", () => "Open in Chromium"),
+			Match.when("Chromium", () => "Open in WebKit"),
+			Match.when(undefined, () => action.title),
+			Match.exhaustive,
+		),
+	),
+	Match.when("ToggleSiteEngine", (_id, _action, state) =>
+		state.engineTrial?.siteEngine === "WebKit"
+			? "Use Chromium for This Site"
+			: "Use WebKit for This Site",
+	),
+	Match.when("TogglePin", (_id, _action, state) =>
+		activeTabOf(state)?.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",
+	),
+	Match.when("ToggleFavorite", (_id, _action, state) =>
+		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
+	),
+	Match.when("SwitchAddressBar", (_id, _action, state) =>
+		Match.value(nextAddressBar(state.addressBar, state.windowButtons === "Windows")).pipe(
 			Match.when("Sidebar", () => "Move Address Bar to Sidebar"),
 			Match.when("TopBar", () => "Move Address Bar to Top"),
 			Match.when("Unified", () => "Use Unified Top Bar"),
 			Match.exhaustive,
-		)
-	if (action.id === "ToggleAgentControl")
-		return state.agent.enabled ? "Turn Off Agent Control" : "Turn On Agent Control"
-	return action.title
-}
+		),
+	),
+	Match.when("ToggleAgentControl", (_id, _action, state) =>
+		state.agent.enabled ? "Turn Off Agent Control" : "Turn On Agent Control",
+	),
+	Match.orElse((_, action) => action.title),
+)

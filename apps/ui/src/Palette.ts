@@ -15,6 +15,7 @@ import { styled } from "@bark/mod-ui/html-style"
 import {
 	type ActionId,
 	BrowserState,
+	hasOverlay,
 	History,
 	paletteModeOf,
 	modCommand,
@@ -104,6 +105,8 @@ const GLYPHS = {
 	CopyUrl: "link",
 	CopyMarkdownUrl: "link",
 	OpenInTab: "expand",
+	OpenInOtherEngine: "expand",
+	ToggleSiteEngine: "switch",
 	Reload: "reload",
 	ReloadWithoutCache: "reload",
 	ClearCache: "clear",
@@ -289,11 +292,11 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 				)
 	}
 	if (mode === before) {
-		const previous = $.model.browser?.overlay
+		const previous = $.model.browser
 		const next = $.evolve({ browser: state })
-		return previous?._tag === "Palette" &&
-			previous.mod &&
-			state.overlay?._tag === "Palette" &&
+		return hasOverlay(previous, "Palette") &&
+			previous.overlay.mod &&
+			hasOverlay(state, "Palette") &&
 			!state.overlay.mod
 			? next.run(HtmlCommand.focus(QueryInput, silent))
 			: next
@@ -532,7 +535,7 @@ export const PaletteNoDeps = PaletteDef.make({
 		BackMod: ($) => $.run(send(ShellCommand.cases.BackModCommand.make({}))),
 		DetachMod: ($) => {
 			const browser = $.model.browser
-			if (browser?.overlay?._tag !== "Palette" || !browser.overlay.mod) return $.model
+			if (!hasOverlay(browser, "Palette") || !browser.overlay.mod) return $.model
 			return $.run(
 				send(
 					ShellCommand.cases.OpenModCommand.make({
@@ -568,7 +571,7 @@ export const PaletteNoDeps = PaletteDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model)
-		const route = browser?.overlay?._tag === "Palette" ? browser.overlay.mod : undefined
+		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
 		return h.div
 			.class("palette-layer", open ? "open" : model.leaving !== null && "leaving")

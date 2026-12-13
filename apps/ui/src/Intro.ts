@@ -17,7 +17,7 @@
  * the last is done the dog comes back to the middle, and then the window opens through its eye. A press
  * or a key during the build skips to the first step.
  */
-import { BrowserState, Scheme, ShellCommand } from "@bark/protocol"
+import { BrowserState, hasOverlay, Scheme, ShellCommand } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
@@ -187,8 +187,8 @@ class WaitForOpening extends Command.Service<WaitForOpening>()("intro/WaitForOpe
 const started = send(ShellCommand.cases.StartedIntro.make({}))
 
 const changedBrowserState = IntroDef.update("ChangedBrowserState", ($, { state }) => {
-	const asked = state.overlay?._tag === "Intro"
-	const onboarding = state.overlay?._tag === "Intro" && state.overlay.onboarding
+	const asked = hasOverlay(state, "Intro")
+	const onboarding = asked && state.overlay.onboarding
 	const scheme = shownTheme(state).backdrop.scheme
 	// Asked for with the browser showing: the window is up, so it builds at once.
 	const rebuild = () =>
