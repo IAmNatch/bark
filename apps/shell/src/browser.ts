@@ -3801,7 +3801,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						Effect.catch((error) =>
 							Effect.logWarning("Could not carry cookies between engines", error),
 						),
-						Effect.andThen(Effect.sync(load)),
+						// Loaded anyway, but not over a navigation that started meanwhile (the address bar, an agent).
+						Effect.ensuring(
+							Effect.sync(() => {
+								if (view.page.url() === "" && !view.page.isLoading()) load()
+							}),
+						),
 					),
 				)
 			return view
@@ -3814,9 +3819,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * one made in WebKit. Chromium keeps its own: the other way, only a switch carries them.
 		 */
 		const carryCookies = (open: OpenTab, url: string) => {
+			const switching = switchingCookies.delete(open)
 			if (!hybrid || !trialUrl(url)) return undefined
 			const to = engineOfTab(open)
-			const switching = switchingCookies.delete(open)
 			if (!switching && to === "Chromium") return undefined
 			return hybrid.carryCookies(open.profile.session, url, to, switching ? "Replace" : "Fill")
 		}
@@ -4604,11 +4609,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const switchPage = (open: OpenTab, url: string) => {
 			if (unloading.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
+			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
+			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
 				if (!webKitTabs.delete(open)) webKitTabs.add(open)
-				switchingCookies.add(open)
+				if (carriesSignIn) switchingCookies.add(open)
 				open.url = url
 				open.committed = null
 				open.history = history
@@ -5492,6 +5499,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						extensions: {
 							createTab: (url, active) => {
 								const open = openTab(owner, url, active, "Today")
+								// The extension acts on the page it gets back, which only a Chromium page can be.
+								if (open.view === null) webKitTabs.delete(open)
 								return (open.view ?? wake(open)).page
 							},
 							// Called back too when told which of a background profile's tabs is active; an extension

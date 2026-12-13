@@ -176,7 +176,7 @@ describe("Browser with no Electron runtime", () => {
 			{ trial: "Hybrid" },
 		))
 
-	it("opens sites in Chromium, DRM sites in WebKit, and applies site rules to exact origins", () =>
+	it("opens sites in Chromium, DRM sites in WebKit, and applies site rules by host", () =>
 		withBrowser(
 			(browser, memory) =>
 				Effect.gen(function* () {
@@ -202,7 +202,7 @@ describe("Browser with no Electron runtime", () => {
 						current: "WebKit",
 						siteEngine: "WebKit",
 					})
-					const other = browser.openTab("https://video.example:444/watch", true, "Today")
+					const other = browser.openTab("https://player.example/watch", true, "Today")
 					yield* Effect.yieldNow
 					expect(browser.state().engineTrial?.current).toBe("Chromium")
 					browser.run({ _tag: "NavigateTab", id: other, input: url })
@@ -214,7 +214,7 @@ describe("Browser with no Electron runtime", () => {
 					expect(routed.canGoBack()).toBe(true)
 					routed.goBack()
 					yield* Effect.yieldNow
-					expect(routed.url()).toBe("https://video.example:444/watch")
+					expect(routed.url()).toBe("https://player.example/watch")
 					const next = browser.openTab(url, true, "Today")
 					yield* Effect.yieldNow
 					expect(memory.live.has(browser.contentsOf(next)!.id)).toBe(false)

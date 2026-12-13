@@ -113,8 +113,11 @@ func cookieDetails(_ cookie: HTTPCookie) -> [String: Any] {
     "url": "\(cookie.isSecure ? "https" : "http")://\(host)\(cookie.path)",
     "name": cookie.name, "value": cookie.value, "path": cookie.path,
     "secure": cookie.isSecure, "httpOnly": cookie.isHTTPOnly,
+    // WebKit reads `SameSite=None` as no policy, and sends a cookie without one cross-site, as None does.
     "sameSite": cookie.sameSitePolicy == .sameSiteStrict
-      ? "strict" : cookie.sameSitePolicy == .sameSiteLax ? "lax" : "unspecified",
+      ? "strict"
+      : cookie.sameSitePolicy == .sameSiteLax
+        ? "lax" : cookie.isSecure ? "no_restriction" : "unspecified",
   ]
   if shared { details["domain"] = cookie.domain }
   if let expires = cookie.expiresDate { details["expirationDate"] = expires.timeIntervalSince1970 }
@@ -422,7 +425,9 @@ func apply(_ cmd: Object) {
         return
       }
       store.fetchDataRecords(ofTypes: types) { records in
-        store.removeData(ofTypes: types, for: records.filter { $0.displayName == host }) {
+        // A record is named for its site (`netflix.com`), which the host may be a subdomain of.
+        let site = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
+        store.removeData(ofTypes: types, for: site) {
           reply(serial)
         }
       }

@@ -514,7 +514,7 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 							? "Open a web page outside the private profile to change its engine."
 							: "Open a web page in the default profile to try another engine."
 						: browser.engineTrial.sameWindow
-							? "Reload this tab in the other engine. Sign-ins stay with each engine."
+							? "Reload this tab in the other engine. It brings this site's cookies with it."
 							: "Open this page in a separate window. Sign-ins stay with each engine.",
 					ActionButton(h, browser, "OpenInOtherEngine"),
 				),
@@ -524,7 +524,7 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					? Row(
 							h,
 							"Open this site in WebKit",
-							`Pages from ${browser.engineTrial.origin} open in WebKit, which plays protected video in full quality. Sign-ins stay with each engine.`,
+							`Pages from ${browser.engineTrial.origin} open in WebKit, which plays protected video in full quality.`,
 							Switch(
 								h,
 								"Open this site in WebKit",

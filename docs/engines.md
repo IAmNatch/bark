@@ -51,7 +51,13 @@ saved in this profile is disposable. The app is ad hoc signed for local testing 
 - `scripts/pack-mac.sh` builds the universal WebKit addon and signs it with the app. Check
   notarization, castLabs VMP signing and update installation on both Apple Silicon and Intel.
 - Check licensed titles with real accounts, including sound, seeking and full-screen playback.
-- WebKit tabs do not download files or run extensions yet.
+- WebKit tabs do not download files or run extensions yet. With a WebKit tab shown, an extension's
+  button acts on the last Chromium tab.
+- The engine is chosen when a tab opens and when an address is typed. A link or redirect to a DRM site
+  inside a Chromium tab stays in Chromium.
+- Cookies are copied, not synced: a sign-out that only deletes cookies in one engine can come back from
+  the other when a WebKit tab fills in what it lacks.
+- Deleting a profile clears its WebKit data, but leaves the empty store's folder.
 
 ## Start without Electron on macOS
 

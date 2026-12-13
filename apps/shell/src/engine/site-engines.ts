@@ -33,7 +33,7 @@ const SiteEnginesJson = Schema.fromJsonString(
 )
 const decodeSiteEngines = Schema.decodeUnknownOption(SiteEnginesJson)
 
-/** The person's choices, by origin, over the defaults. */
+/** The person's choices, by site (`siteOf`), over the defaults. */
 export type SiteEngineChoices = ReadonlyMap<string, SiteEngine>
 
 export const savedSiteEngines = {
@@ -57,14 +57,19 @@ export const defaultEngineOf = (origin: string): SiteEngine => {
 	return DRM_SITES.some((site) => host === site || host.endsWith(`.${site}`)) ? "WebKit" : "Chromium"
 }
 
-export const engineOf = (choices: SiteEngineChoices, origin: string): SiteEngine =>
-	choices.get(origin) ?? defaultEngineOf(origin)
+/** What a choice is kept under: the host, with `www.` and `netflix.com` one site. */
+const siteOf = (origin: string) => hostOf(origin).replace(/^www\./, "")
 
-/** The choices with the origin moved to the other engine. A choice back to the default is forgotten. */
+export const engineOf = (choices: SiteEngineChoices, origin: string): SiteEngine =>
+	choices.get(siteOf(origin)) ?? defaultEngineOf(origin)
+
+/** The choices with the origin's site moved to the other engine. A choice back to the default is forgotten. */
 export const toggledEngine = (choices: SiteEngineChoices, origin: string): SiteEngineChoices => {
 	const next = new Map(choices)
+	const site = siteOf(origin)
+	if (site === "") return choices
 	const chosen: SiteEngine = engineOf(choices, origin) === "WebKit" ? "Chromium" : "WebKit"
-	if (chosen === defaultEngineOf(origin)) next.delete(origin)
-	else next.set(origin, chosen)
+	if (chosen === defaultEngineOf(origin)) next.delete(site)
+	else next.set(site, chosen)
 	return next
 }

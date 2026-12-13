@@ -17,6 +17,8 @@ describe("Site engines", () => {
 		expect(toggledEngine(webKit, "https://example.com").size).toBe(0)
 		const chromium = toggledEngine(new Map(), "https://www.netflix.com")
 		expect(engineOf(chromium, "https://www.netflix.com")).toBe("Chromium")
+		expect(engineOf(chromium, "https://netflix.com")).toBe("Chromium")
+		expect(engineOf(chromium, "http://netflix.com:8080")).toBe("Chromium")
 	})
 
 	it("reads back what it writes and starts empty from anything else", () => {

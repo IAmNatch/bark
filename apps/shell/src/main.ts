@@ -146,8 +146,22 @@ const hybridEngine =
  * with WebKit for the sites that open in it when `hybridEngine`. BrowserRuntime consumes the page, window,
  * UI and desktop services from @bark/engine.
  */
+/**
+ * The engine with WebKit beside it, or Chromium alone when the addon will not load (a damaged install): the
+ * browser must still start, so it can update out of it.
+ */
+const engine = () => {
+	if (!hybridEngine) return ElectronEngine
+	try {
+		return connectWebKit(app.getPath("userData"), true).platform
+	} catch (error) {
+		console.error("Could not load WebKit; every site opens in Chromium", error)
+		return ElectronEngine
+	}
+}
+
 const Platform = Layer.mergeAll(
-	hybridEngine ? connectWebKit(app.getPath("userData"), true).platform : ElectronEngine,
+	engine(),
 	ElectronDesktop,
 	Layer.succeed(SyncHost, {
 		choose: async (create) => {

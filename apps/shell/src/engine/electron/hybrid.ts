@@ -11,7 +11,7 @@ import {
 	type View,
 	WindowHost,
 } from "@bark/engine"
-import { Context, Effect, Layer, Stream } from "effect"
+import { Context, Effect, Exit, Layer, Stream } from "effect"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 import { EngineTrial } from "../trial.ts"
@@ -58,6 +58,14 @@ const mixedWindow = (base: HostWindow, send: Send) => {
 	registerWindow(host, window)
 	return host
 }
+
+/** Runs both, and fails with the first failure once both are done. */
+const both = <E>(first: Effect.Effect<void, E>, second: Effect.Effect<void, E>) =>
+	Effect.gen(function* () {
+		const ran = yield* Effect.exit(first)
+		const then = yield* Effect.exit(second)
+		return yield* Exit.isFailure(ran) ? ran : then
+	})
 
 /** Chromium's extensions, told only of Chromium's pages: their callbacks cannot act on a WKWebView. */
 const chromiumExtensions = (native: Extensions): Extensions => ({
@@ -131,10 +139,10 @@ export const connectWebKit = (root: string, persistent = false) => {
 						const session: Session = {
 							...native,
 							extensions: chromiumExtensions(native.extensions),
-							clearData: (origin) =>
-								native.clearData(origin).pipe(Effect.andThen(web.clearData(origin))),
-							clearCache: native.clearCache.pipe(Effect.andThen(web.clearCache)),
-							clearSiteData: native.clearSiteData.pipe(Effect.andThen(web.clearSiteData)),
+							// Both engines clear, whichever fails: data left in one would outlive the other's.
+							clearData: (origin) => both(native.clearData(origin), web.clearData(origin)),
+							clearCache: both(native.clearCache, web.clearCache),
+							clearSiteData: both(native.clearSiteData, web.clearSiteData),
 						}
 						sessions.set(session, { native, web })
 						return session
