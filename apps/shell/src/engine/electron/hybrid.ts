@@ -19,21 +19,70 @@ import { carryCookies } from "../cookies.ts"
 import { portablePlatform } from "../portable/platform.ts"
 import { webKitTransport } from "../webkit/bridge.ts"
 import { ElectronEngine } from "./ElectronEngine.ts"
-import { nativeWindow, registerWindow } from "./natives.ts"
+import { holesOf, type Placement } from "../webkit/holes.ts"
+import { nativeView, nativeWindow, registerView, registerWindow } from "./natives.ts"
 
 type Send = (command: string, parent?: Buffer) => number
 
-/** Keep the native sibling order in step with the single stack that Browser lays out. */
+/** The placements of the Chromium views Bark lays out, and what to tell when one changes. */
+const placements = new WeakMap<View, Placement>()
+const placementListeners = new Set<(view: View) => void>()
+
+/**
+ * The Chromium view, keeping its placement: AppKit draws every WKWebView over Chromium's one compositor, so a
+ * WKWebView under a Chromium view in the window's order needs a hole where it is (`holesOf`).
+ */
+const tracked = (view: View): View => {
+	const placement: Placement = { x: 0, y: 0, width: 0, height: 0, radius: 0, visible: true }
+	const changed = () => {
+		for (const tell of placementListeners) tell(wrapped)
+	}
+	const wrapped: View = {
+		...view,
+		setBounds: (bounds) => {
+			view.setBounds(bounds)
+			Object.assign(placement, bounds)
+			changed()
+		},
+		setVisible: (visible) => {
+			view.setVisible(visible)
+			placement.visible = visible
+			changed()
+		},
+		setBorderRadius: (radius) => {
+			view.setBorderRadius(radius)
+			placement.radius = radius
+			changed()
+		},
+	}
+	placements.set(wrapped, placement)
+	registerView(wrapped, nativeView(view))
+	return wrapped
+}
+
+/** Keep the native sibling order, and the holes it needs, in step with the single stack Browser lays out. */
 const mixedWindow = (base: HostWindow, send: Send) => {
 	const window = nativeWindow(base)
 	const views: View[] = []
 	const sync = () => {
-		if (!window.isDestroyed())
-			send(
-				JSON.stringify({ op: "stack", pages: views.map((view) => view.page.id) }),
-				window.getNativeWindowHandle(),
-			)
+		if (window.isDestroyed()) return void placementListeners.delete(resyncLater)
+		const pages = views.map((view) => ({ id: view.page.id, placement: placements.get(view) }))
+		send(
+			JSON.stringify({ op: "stack", pages: pages.map(({ id }) => id), holes: holesOf(pages) }),
+			window.getNativeWindowHandle(),
+		)
 	}
+	// A layout moves several views at once: their holes follow once it is done.
+	let pending = false
+	const resyncLater = (view: View) => {
+		if (pending || !views.includes(view)) return
+		pending = true
+		queueMicrotask(() => {
+			pending = false
+			sync()
+		})
+	}
+	placementListeners.add(resyncLater)
 	const host: HostWindow = {
 		...base,
 		views: () => [...views],
@@ -147,11 +196,12 @@ export const connectWebKit = (root: string, persistent = false) => {
 						sessions.set(session, { native, web })
 						return session
 					}),
-				createPageView: (session) => chrome.createPageView(nativeSession(session)),
+				createPageView: (session) => tracked(chrome.createPageView(nativeSession(session))),
 			})
 			return Context.make(Engine, engine).pipe(
 				Context.add(UiHost, {
-					createUiView: (role) => (role === "overlay" ? overlay.createUiView() : ui.createUiView()),
+					createUiView: (role) =>
+						role === "overlay" ? overlay.createUiView() : tracked(ui.createUiView()),
 					loadUi: (view, query) => (view.page.id < 0 ? overlay : ui).loadUi(view, query),
 					serveUi: (scheme, handler) => {
 						ui.serveUi(scheme, handler)

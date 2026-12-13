@@ -487,11 +487,49 @@ func barkEmit(_ json: UnsafePointer<CChar>)
 
 // Coordinates sent by Bark start at the top left. Leave hits outside the page to the
 // Chromium siblings (including the sidebar) underneath this transparent container.
+/// A Chromium view's place over a native surface, with its rounded corners.
+struct Hole {
+  let rect: NSRect
+  let radius: CGFloat
+  var path: CGPath {
+    let radius = min(radius, rect.width / 2, rect.height / 2)
+    return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+  }
+}
+
 final class WebSurface: NSView {
   override var isFlipped: Bool { true }
+  /// Where Chromium views stacked above this one are. AppKit draws every native surface over
+  /// Chromium's one compositor, so the surface is cut away there, and leaves their clicks to them.
+  var holes: [Hole] = [] { didSet { cutHoles() } }
   override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    if holes.contains(where: { $0.path.contains(local) }) { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
+  }
+  override func layout() {
+    super.layout()
+    cutHoles()
+  }
+  private func cutHoles() {
+    wantsLayer = true
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if holes.isEmpty {
+      layer.mask = nil
+      return
+    }
+    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+    mask.frame = layer.bounds
+    mask.fillRule = .evenOdd
+    let path = CGMutablePath()
+    path.addRect(layer.bounds)
+    for hole in holes { path.addPath(hole.path) }
+    mask.path = path
+    layer.mask = mask
   }
 }
 
@@ -540,12 +578,18 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
   }
   // The overlay parks below the sidebar when closed. Hide it there because AppKit
   // draws every native web surface over Electron's shared compositor.
+  let holes = cmd["holes"] as? [[[Double]]] ?? []
   for (index, id) in order.enumerated() {
     guard let tab = pages[id] else { continue }
     let surface = tab.container
     surface.isHidden = tab.ui && index == 0
     surface.frame = parent.bounds
     surface.autoresizingMask = [.width, .height]
+    surface.holes = (index < holes.count ? holes[index] : []).compactMap { hole in
+      hole.count == 5
+        ? Hole(rect: NSRect(x: hole[0], y: hole[1], width: hole[2], height: hole[3]), radius: hole[4])
+        : nil
+    }
     parent.addSubview(surface, positioned: .above, relativeTo: nil)
   }
   return 0

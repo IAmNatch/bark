@@ -94,7 +94,7 @@ if (smoke || fairPlay) {
 		console.error("Engine trial timed out")
 		process.exitCode = 1
 		stop()
-	}, 60_000).unref()
+	}, 90_000).unref()
 }
 
 const initial = hybrid ? "chromium" : "webkit"

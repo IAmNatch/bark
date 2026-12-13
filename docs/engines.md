@@ -34,6 +34,10 @@ Save edits first. Form contents and playback position do not move between engine
 Electron runs for the lifetime of this window. It draws the sidebar and hosts Chromium pages
 with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
 Electron composites its own views together, so an Electron overlay would be hidden behind WebKit.
+AppKit draws every WKWebView over Electron's views, whatever order Bark stacks them in, so each
+WKWebView is cut away, and leaves clicks, where a Chromium view stacked above it is
+(`src/engine/webkit/holes.ts`). A Chromium page in Peek shows through the overlay that draws its card, and
+through a WebKit tab under it, so any view can be over any other.
 
 ## Package a local preview
 
