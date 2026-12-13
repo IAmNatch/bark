@@ -39,6 +39,13 @@ export {
 	privateOnScreen,
 } from "./actions.ts"
 export {
+	DEFAULT_MEMORY_SAVER,
+	MEMORY_SAVER,
+	MemorySaver,
+	memorySaverDescription,
+	memorySaverLabel,
+} from "./memory-saver.ts"
+export {
 	Archive,
 	ARCHIVE_AFTER,
 	ArchiveAfter,

@@ -298,12 +298,12 @@ const mainLoop = Effect.gen(function* () {
 		welcome.click("Share anonymous usage")
 		yield* Effect.sleep("180 millis")
 		welcome.click("Get Started")
-		yield* wait(() => !browser.state().usageSharing && welcome.find("Midnight") !== undefined)
+		yield* wait(() => !browser.state().usageSharing && welcome.find("Dusk") !== undefined)
 		yield* Effect.sleep("700 millis")
-		welcome.click("Midnight")
+		welcome.click("Dusk")
 		yield* wait(() => {
 			const state = browser.state()
-			return state.themes.find((t) => t.id === state.themeId)?.name === "Midnight"
+			return state.themes.find((t) => t.id === state.themeId)?.name === "Dusk"
 		})
 		welcome.click("Continue")
 		yield* wait(() => welcome.find("Not Now") !== undefined)
@@ -330,7 +330,7 @@ const mainLoop = Effect.gen(function* () {
 			yield* wait(() => welcome.find("Get Started") !== undefined)
 			yield* Effect.sleep("850 millis")
 			welcome.key("Enter")
-			yield* wait(() => welcome.find("Midnight") !== undefined)
+			yield* wait(() => welcome.find("Dusk") !== undefined)
 			browser.run(ShellCommand.cases.CloseOverlay.make({}))
 			yield* wait(() => welcome.introPhase() === "")
 		}

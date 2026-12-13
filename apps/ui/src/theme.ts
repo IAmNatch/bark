@@ -14,6 +14,7 @@ import {
 	rgbOf,
 	type Theme,
 	type ThemeColor,
+	MIN_WINDOW_OPACITY,
 } from "@bark/protocol"
 import { luminanceOf } from "./contrast.ts"
 
@@ -99,6 +100,57 @@ export const grainOpacity = (grain: number) => grain * 0.55
  */
 export const accentOf = (backdrop: Backdrop): Hsl => accentFor(blendedColors(backdrop), backdrop.scheme)
 
+/** `color` laid over `background` at `alpha`, as the browser composites it. */
+const over = (color: ThemeColor, alpha: number, background: ThemeColor): ThemeColor => {
+	const fg = rgbOf(color)
+	const bg = rgbOf(background)
+	const mix = (pick: (rgb: typeof fg) => number) => pick(fg) * alpha + pick(bg) * (1 - alpha)
+	return hexOf({ r: mix((c) => c.r), g: mix((c) => c.g), b: mix((c) => c.b) })
+}
+
+const contrastOf = (a: ThemeColor, b: ThemeColor) => {
+	const [x, y] = [luminanceOf(a) + 0.05, luminanceOf(b) + 0.05]
+	return Math.max(x, y) / Math.min(x, y)
+}
+
+/** The palette's and the theme editor's surface: the colours' average, nearly white or nearly black. */
+const paletteOf = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
+	const base = hslOfHex(averageColor(colors))
+	const tint = Math.min(base.s, 0.35) * 0.6
+	return { h: base.h, s: tint, l: scheme === "Light" ? 0.985 : 0.16 }
+}
+
+/**
+ * What the accent is drawn on besides the palette (`styles.css`): each stop, with the light from above
+ * (`.backdrop::before`) and an active card (`--card`) on it, and seen through at the least window opacity
+ * against the opposite desktop under its veil.
+ */
+const accentSurfaces = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): ReadonlyArray<ThemeColor> => {
+	const light = scheme === "Light"
+	return [averageColor(colors), ...colors].flatMap((stop) => {
+		const glow = over("#ffffff", light ? 0.38 : 0.05, stop)
+		const through = over(stop, MIN_WINDOW_OPACITY, light ? "#000000" : "#ffffff")
+		return [
+			stop,
+			glow,
+			over("#ffffff", light ? 0.84 : 0.11, glow),
+			over(light ? "#ffffff" : "#000000", windowVeil(scheme, MIN_WINDOW_OPACITY), through),
+		]
+	})
+}
+
+/**
+ * Margins over WCAG's 3:1 for the sidebar and 4.5:1 for the palette, for the rounding of the colour
+ * into CSS.
+ */
+const SIDEBAR_CONTRAST = 3.1
+const PALETTE_CONTRAST = 4.6
+
+/**
+ * The accent: the liveliest colour, moved only as far towards black or white as this backdrop's own
+ * surfaces need, so a deep dark theme keeps a coloured accent instead of the near white the brightest
+ * possible stop would need.
+ */
 const accentFor = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 	const base = hslOfHex(averageColor(colors))
 	const lively = liveliest(colors)
@@ -108,12 +160,18 @@ const accentFor = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 			? { h: base.h, s: lively.s, l: light ? 0.3 : 0.8 }
 			: {
 					h: lively.h,
-					s: Math.max(lively.s, 0.5),
-					l: light ? clamp(lively.l, 0.36, 0.5) : clamp(lively.l, 0.62, 0.74),
+					s: light ? Math.max(lively.s, 0.5) : Math.max(lively.s, 0.6),
+					l: light ? clamp(lively.l, 0.36, 0.5) : clamp(lively.l, 0.62, 0.72),
 				}
-	// At least 3:1 on the sidebar (including dark cards), and 4.5:1 on the palette.
-	return fitLightness(accent, light ? 0 : 1, (hex) =>
-		light ? luminanceOf(hex) <= 0.105 : luminanceOf(hex) >= 0.59,
+	const palette = hexOfHsl(paletteOf(colors, scheme))
+	const surfaces = accentSurfaces(colors, scheme)
+	return fitLightness(
+		accent,
+		light ? 0 : 1,
+		(hex) =>
+			contrastOf(hex, palette) >= PALETTE_CONTRAST &&
+			contrastOf(hex, over(hex, 0.16, palette)) >= SIDEBAR_CONTRAST &&
+			surfaces.every((surface) => contrastOf(hex, surface) >= SIDEBAR_CONTRAST),
 	)
 }
 
@@ -125,8 +183,7 @@ export const themeTokens = (backdrop: Backdrop) => {
 	const tint = Math.min(base.s, 0.35)
 	const text: Hsl = light ? { h: base.h, s: tint, l: 0.12 } : { h: base.h, s: Math.min(tint, 0.3), l: 0.95 }
 	const accent = accentFor(colors, backdrop.scheme)
-	const palette = { h: base.h, s: tint * 0.6, l: light ? 0.985 : 0.16 }
-	return { colors, light, text, accent, palette }
+	return { colors, light, text, accent, palette: paletteOf(colors, backdrop.scheme) }
 }
 
 /** The theme the window shows, and the backdrop it shows in the system's current appearance. */

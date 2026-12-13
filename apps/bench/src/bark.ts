@@ -99,6 +99,8 @@ export interface Bark {
 	readonly uiPid: number
 	/** When Bark was started, on the bench's clock (`performance.now()`). */
 	readonly startedAt: number
+	/** The main process's pid. */
+	readonly pid: number
 	/**
 	 * Runs `run` under the CPU profilers of the UI's renderer and the main process, and gives back their
 	 * profiles as `.cpuprofile` JSON, which Chrome's DevTools and speedscope open.
@@ -147,12 +149,17 @@ const AttachedToTarget = Schema.Struct({
 })
 const decodeAttached = Schema.decodeUnknownOption(AttachedToTarget)
 
-/**
- * Bark's renderers and the memory of all its processes, from `ps -A -o pid=,ppid=,rss=,command=`: the
- * process `root` and every process under it.
- */
-export const processTree = (listing: string, root: number) => {
-	const rows = listing.split("\n").flatMap((line) => {
+export interface ProcessRow {
+	readonly pid: number
+	readonly ppid: number
+	/** Resident memory, in KB. */
+	readonly rss: number
+	readonly command: string
+}
+
+/** The rows of `ps -A -o pid=,ppid=,rss=,command=`. */
+export const processRows = (listing: string): ReadonlyArray<ProcessRow> =>
+	listing.split("\n").flatMap((line) => {
 		const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)
 		return match === null
 			? []
@@ -165,6 +172,9 @@ export const processTree = (listing: string, root: number) => {
 					},
 				]
 	})
+
+/** The process `root` and every process under it. */
+export const subtree = (rows: ReadonlyArray<ProcessRow>, root: number): ReadonlyArray<ProcessRow> => {
 	const inTree = new Set([root])
 	// Parents come before children in pid order only by chance, so this goes round until nothing joins.
 	for (let grew = true; grew;) {
@@ -175,7 +185,15 @@ export const processTree = (listing: string, root: number) => {
 				grew = true
 			}
 	}
-	const mine = rows.filter((row) => inTree.has(row.pid))
+	return rows.filter((row) => inTree.has(row.pid))
+}
+
+/**
+ * Bark's renderers and the memory of all its processes, from `ps -A -o pid=,ppid=,rss=,command=`: the
+ * process `root` and every process under it.
+ */
+export const processTree = (listing: string, root: number) => {
+	const mine = subtree(processRows(listing), root)
 	return {
 		renderers: mine.filter((row) => row.command.includes("--type=renderer")).length,
 		memoryMb: Math.round(mine.reduce((sum, row) => sum + row.rss, 0) / 1024),
@@ -244,12 +262,25 @@ const firstMatch = Effect.fn("Bark.firstMatch")(function* <E>(
 	)
 })
 
+/** What a run changes about how Bark starts. */
+export interface LaunchOptions {
+	/** Environment variables over the bench's own. */
+	readonly env?: Readonly<Record<string, string>>
+	/** Files written to the browser's folder before it starts, by name, such as `site-engines.json`. */
+	readonly files?: Readonly<Record<string, string>>
+}
+
 /** Starts Bark in a fresh profile seeded with `profiles`, for the length of the scope. */
-export const launch = Effect.fn("Bark.launch")(function* (profiles: ReadonlyArray<SeedProfile>) {
+export const launch = Effect.fn("Bark.launch")(function* (
+	profiles: ReadonlyArray<SeedProfile>,
+	options: LaunchOptions = {},
+) {
 	const fs = yield* FileSystem.FileSystem
 	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
 	const dir = yield* fs.makeTempDirectoryScoped({ prefix: "bark-bench-" })
 	yield* seed(dir, profiles)
+	for (const [name, text] of Object.entries(options.files ?? {}))
+		yield* fs.writeFileString(join(dir, name), text)
 
 	// BOUNDARY: `electron`'s main export is the path to its binary.
 	const electron = String(createRequire(join(SHELL_DIR, "package.json"))("electron"))
@@ -270,6 +301,7 @@ export const launch = Effect.fn("Bark.launch")(function* (profiles: ReadonlyArra
 					BARK_WINDOW: "",
 					BARK_EXTENSIONS: "",
 					ELECTRON_RUN_AS_NODE: "",
+					...options.env,
 				},
 				extendEnv: true,
 				stdout: "ignore",
@@ -593,6 +625,7 @@ export const launch = Effect.fn("Bark.launch")(function* (profiles: ReadonlyArra
 		profile,
 		uiPid,
 		startedAt,
+		pid: child.pid,
 		idleFrames: evaluate(ui, "window.__bench.refresh()", Numbers).pipe(
 			Effect.filterOrFail(
 				(times) => times.length > 60,

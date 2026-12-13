@@ -67,6 +67,8 @@ export interface SystemMemory {
 export interface DesktopDefinition {
 	/** A fresh sample when this host can measure memory. */
 	readonly memory?: () => SystemMemory | undefined
+	/** The memory each of the host's processes holds now, in bytes, by process id, when it can measure it. */
+	readonly processMemory?: () => ReadonlyMap<number, number>
 	/** Shows the menu at the pointer, or at `x`, `y` in `window`. */
 	readonly popup: (items: ReadonlyArray<MenuItem>, window?: HostWindow, x?: number, y?: number) => void
 	/**

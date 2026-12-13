@@ -25,3 +25,13 @@ export const systemMemory = (): SystemMemory => {
 		return { total: totalmem() }
 	}
 }
+
+/** Each process's working set, which Electron reports in KiB, in bytes by pid; a reading that is not a size is left out. */
+export const processMemoryOf = (metrics: ReadonlyArray<Pick<Electron.ProcessMetric, "pid" | "memory">>) =>
+	new Map(
+		metrics.flatMap(({ pid, memory }) =>
+			Number.isFinite(memory.workingSetSize) && memory.workingSetSize >= 0
+				? [[pid, memory.workingSetSize * 1024] as const]
+				: [],
+		),
+	)

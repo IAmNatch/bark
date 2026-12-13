@@ -369,6 +369,7 @@ export const pageOf = (contents: WebContents): Page => {
 		title: () => (contents.isDestroyed() ? "" : contents.getTitle()),
 		isLoading: () => !contents.isDestroyed() && contents.isLoading(),
 		isInUse: observeActivity(contents),
+		processId: () => (contents.isDestroyed() ? undefined : contents.getOSProcessId()),
 		isAudible: () => !contents.isDestroyed() && contents.isCurrentlyAudible(),
 		isMuted: () => !contents.isDestroyed() && contents.isAudioMuted(),
 		setMuted: alive((muted) => contents.setAudioMuted(muted)),

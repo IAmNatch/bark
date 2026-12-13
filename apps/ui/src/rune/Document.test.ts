@@ -106,7 +106,7 @@ it("waits for the Rune cover and preserves the privacy decision when skipping th
 		const privacy = doc.find("Share anonymous usage")!
 		doc.input({ id: privacy, kind: "click" })
 		key("Enter")
-		await vi.waitFor(() => expect(doc.find("Midnight")).toBeDefined())
+		await vi.waitFor(() => expect(doc.find("Dusk")).toBeDefined())
 		expect(commands).toContainEqual({ _tag: "SetUsageSharing", enabled: false })
 		expect(doc.input({ id: privacy, kind: "click" })).toBe(false)
 		doc.input({ id: doc.find("Start Browsing")!, kind: "click" })
@@ -158,7 +158,7 @@ it("imports only the Chromium data selected in native onboarding and can continu
 		)
 		state({ ...initial, chromiumImport: { _tag: "Importing", step: "Bookmarks" } })
 		await click("Continue")
-		await vi.waitFor(() => expect(doc.find("Midnight")).toBeDefined())
+		await vi.waitFor(() => expect(doc.find("Dusk")).toBeDefined())
 		expect(commands.filter((c) => c._tag === "ImportFromChromium")).toHaveLength(1)
 	} finally {
 		doc.dispose()

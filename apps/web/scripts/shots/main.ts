@@ -124,7 +124,7 @@ const launch = Effect.fn("Shots.launch")(function* (profile: string) {
 			],
 			{
 				cwd: SHELL_DIR,
-				env: { BARK_PROFILE_DIR: profile, BARK_WINDOW: "", BARK_UPDATES: "0" },
+				env: { BARK_PROFILE_DIR: profile, BARK_WINDOW: "", BARK_UPDATES: "0", BARK_CONTROL: "1" },
 				extendEnv: true,
 				stdout: "ignore",
 			},
@@ -247,6 +247,8 @@ const shots = Effect.gen(function* () {
 	const windowId = Number(/^window:(\d+):/.exec(sourceId)?.[1])
 	if (!Number.isInteger(windowId)) return yield* new ShotsError({ message: `no window id in ${sourceId}` })
 
+	// The UI's target can be found before its page has loaded.
+	yield* shown(ui, `document.querySelector(".sidebar") !== null`, "the UI never drew its sidebar")
 	yield* fs.remove(OUT_DIR, { recursive: true, force: true })
 	yield* fs.makeDirectory(OUT_DIR, { recursive: true })
 	// The pointer is wherever it was left, which may be over the window: nothing in the sidebar is to

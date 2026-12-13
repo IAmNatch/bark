@@ -88,7 +88,7 @@ const pace = (start: number, interval: number) =>
 	Effect.sleep(Math.max(0, interval - (performance.now() - start)))
 
 /** Opens each URL as a Today tab, one after another, and waits until they have all loaded. */
-const openToday = (bark: Bark, urls: ReadonlyArray<string>, interval = 0) =>
+export const openToday = (bark: Bark, urls: ReadonlyArray<string>, interval = 0) =>
 	Effect.gen(function* () {
 		for (const url of urls) {
 			const start = performance.now()
@@ -99,7 +99,7 @@ const openToday = (bark: Bark, urls: ReadonlyArray<string>, interval = 0) =>
 	})
 
 /** Closes the active profile's tabs that are not on the test site: the start page a new profile opens. */
-const closeStrays = (bark: Bark, site: string) =>
+export const closeStrays = (bark: Bark, site: string) =>
 	Effect.gen(function* () {
 		const state = yield* bark.state
 		for (const tab of state.tabs)

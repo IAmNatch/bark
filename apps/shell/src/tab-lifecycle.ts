@@ -1,8 +1,13 @@
 import type { SystemMemory } from "@bark/engine/desktop"
-import type { TabId } from "@bark/protocol"
+import { DEFAULT_MEMORY_SAVER, type MemorySaver, type TabId } from "@bark/protocol"
+import { Match } from "effect"
 
 const MINUTE = 60_000
 const GIB = 1024 ** 3
+const MIB = 1024 ** 2
+
+/** What a page is taken to hold when the host cannot measure it, as Chrome takes it. */
+const UNMEASURED = 80 * MIB
 
 /** Live pages share one budget across profiles. Frozen pages still own their renderers. */
 export interface LifecycleTab {
@@ -11,14 +16,18 @@ export interface LifecycleTab {
 	readonly lastShown: number
 	readonly busy: boolean
 	readonly canFreeze: boolean
+	/** Its share of its renderer's memory in bytes, or `undefined` when the host cannot measure it. */
+	readonly memory?: number
 }
 
 /**
  * Default to a mid-sized machine if the host has no reading. Capacity sets the usual working set,
  * while low headroom shortens the grace period and raises the limit on work in one pass. Cap the
- * pressure thresholds in bytes so a large machine with several GiB available is left alone.
+ * pressure thresholds in bytes so a large machine with several GiB available is left alone. Memory
+ * pressure applies in every mode; the mode sets what happens without it: `Off` sleeps nothing, `Balanced`
+ * keeps about 1.5 pages per GiB for an hour or two, and `Maximum` keeps half as many for half an hour.
  */
-export const lifecyclePolicy = (memory?: SystemMemory) => {
+export const lifecyclePolicy = (memory?: SystemMemory, saver: MemorySaver = DEFAULT_MEMORY_SAVER) => {
 	const sample = memory && Number.isFinite(memory.total) && memory.total > 0 ? memory : undefined
 	const total = sample?.total ?? 8 * GIB
 	const available = sample?.available
@@ -28,17 +37,56 @@ export const lifecyclePolicy = (memory?: SystemMemory) => {
 		return { budget: Math.max(2, Math.floor(budget / 4)), grace: MINUTE, idle: 5 * MINUTE, limit: 6 }
 	if (headroom <= Math.min(2 * GIB, total * 0.12))
 		return { budget: Math.floor(budget / 2), grace: 2 * MINUTE, idle: 20 * MINUTE, limit: 4 }
-	const idle = total <= 4 * GIB ? 30 : total >= 16 * GIB ? 120 : 60
-	return { budget, grace: 5 * MINUTE, idle: idle * MINUTE, limit: 2 }
+	return Match.value(saver).pipe(
+		Match.when("Off", () => ({ budget: Infinity, grace: 5 * MINUTE, idle: Infinity, limit: 2 })),
+		Match.when("Balanced", () => {
+			const idle = total <= 4 * GIB ? 30 : total >= 16 * GIB ? 120 : 60
+			return { budget, grace: 5 * MINUTE, idle: idle * MINUTE, limit: 2 }
+		}),
+		Match.when("Maximum", () => ({
+			budget: Math.max(4, Math.floor(budget / 2)),
+			grace: 2 * MINUTE,
+			idle: 30 * MINUTE,
+			limit: 4,
+		})),
+		Match.exhaustive,
+	)
+}
+
+/** How many of `values` come before `value`, by `before`: equal values share a rank. */
+const rankIn = (values: ReadonlyArray<number>, value: number, before: (a: number, b: number) => boolean) =>
+	values.reduce((count, other) => (before(other, value) ? count + 1 : count), 0)
+
+/**
+ * The tabs in the order they should sleep, as Firefox's tab unloader orders them: each tab's place by how
+ * long ago it was shown, added to its place by how much memory it holds, so a heavy page seen a while ago
+ * goes before a light one seen a little earlier. Ties go to the one shown longest ago, then input order.
+ */
+export const sleepOrder = (tabs: ReadonlyArray<LifecycleTab>): ReadonlyArray<LifecycleTab> => {
+	const shown = tabs.map((tab) => tab.lastShown)
+	const held = tabs.map((tab) => tab.memory ?? UNMEASURED)
+	const score = new Map(
+		tabs.map((tab, index) => [
+			tab,
+			rankIn(shown, tab.lastShown, (a, b) => a < b) +
+				rankIn(held, held[index] ?? UNMEASURED, (a, b) => a > b),
+		]),
+	)
+	return [...tabs].sort((a, b) => (score.get(a) ?? 0) - (score.get(b) ?? 0) || a.lastShown - b.lastShown)
 }
 
 /**
- * Sleep the least recently shown pages first, down to budget or past their idle deadline. A page
- * inside the budget can freeze sooner on hosts that support it. Resuming protected pages is urgent
- * and never consumes the pass's reclamation allowance.
+ * Sleep pages down to budget, heaviest and least recently shown first (`sleepOrder`), and those past their
+ * idle deadline. A page inside the budget can freeze sooner on hosts that support it. Resuming protected
+ * pages is urgent and never consumes the pass's reclamation allowance.
  */
-export const planTabLifecycle = (tabs: ReadonlyArray<LifecycleTab>, now: number, memory?: SystemMemory) => {
-	const { budget, grace, idle, limit } = lifecyclePolicy(memory)
+export const planTabLifecycle = (
+	tabs: ReadonlyArray<LifecycleTab>,
+	now: number,
+	memory?: SystemMemory,
+	saver: MemorySaver = DEFAULT_MEMORY_SAVER,
+) => {
+	const { budget, grace, idle, limit } = lifecyclePolicy(memory, saver)
 	const sleep: Array<TabId> = []
 	const freeze: Array<TabId> = []
 	const resume: Array<TabId> = []
@@ -52,7 +100,7 @@ export const planTabLifecycle = (tabs: ReadonlyArray<LifecycleTab>, now: number,
 			if (tab.state === "Frozen") resume.push(tab.id)
 		} else if (now - tab.lastShown >= grace) eligible.push(tab)
 	}
-	for (const tab of eligible.sort((a, b) => a.lastShown - b.lastShown)) {
+	for (const tab of sleepOrder(eligible)) {
 		if (sleep.length + freeze.length >= limit) break
 		if (live - sleep.length > budget || now - tab.lastShown >= idle) sleep.push(tab.id)
 		else if (tab.state === "Background" && tab.canFreeze) freeze.push(tab.id)
