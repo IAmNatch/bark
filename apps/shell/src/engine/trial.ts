@@ -1,26 +1,14 @@
-import type { PageHistory, Session, SessionFailed, View } from "@bark/engine"
-import { Context, type Effect } from "effect"
+import type { PageHistory } from "@bark/engine"
+import { Context } from "effect"
 
-/** Another engine beside the main one: separate trial windows, or WebKit pages in the same window. */
+/**
+ * The standalone trial's other window: the same browser in another engine, which an address is handed to
+ * (`trial/window.ts`). Engines that share one window register with the registry instead (`registry.ts`).
+ */
 export const EngineTrial = Context.Reference<
 	| {
 			readonly current: "WebKit" | "Chromium"
 			readonly open: (url: string) => void
-	  }
-	| {
-			readonly current: "Hybrid"
-			readonly isChromium: (view: View) => boolean
-			readonly createWebKit: (session: Session) => View
-			/**
-			 * Copies the cookies the URL's host would get from the other engine into `to`'s: every one,
-			 * replacing those `to` has (`Replace`), or only those it has none of (`Fill`).
-			 */
-			readonly carryCookies: (
-				session: Session,
-				url: string,
-				to: "WebKit" | "Chromium",
-				mode: "Replace" | "Fill",
-			) => Effect.Effect<void, SessionFailed>
 	  }
 	| undefined
 >("bark/EngineTrial", { defaultValue: () => undefined })

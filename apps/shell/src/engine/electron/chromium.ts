@@ -15,7 +15,8 @@ import { quitWithoutAsking } from "./quitting.ts"
 import { fairPlayDemo, serveCheck } from "../trial/check.ts"
 import { checkFairPlay } from "../trial/fairplay.ts"
 import { acceptPages, handoff, launcherProfile, smoke } from "../trial/window.ts"
-import { connectWebKit } from "./hybrid.ts"
+import { hybridPlatform } from "./hybrid.ts"
+import { NativeHost } from "../webkit/host.ts"
 import { checkChromium, checkHybrid } from "../trial/smoke.ts"
 
 // A packaged preview has no launcher. It must never open the user's release profile,
@@ -43,22 +44,23 @@ app.setPath("userData", profile)
 app.userAgentFallback = chromeUserAgent(app.userAgentFallback)
 process.once("disconnect", quitWithoutAsking)
 process.once("SIGTERM", quitWithoutAsking)
-const embedded = hybrid ? connectWebKit(profile) : undefined
-const platform = embedded?.platform ?? Layer.mergeAll(ElectronEngine, handoff("Chromium"))
+const platform = hybrid ? hybridPlatform(profile) : Layer.mergeAll(ElectronEngine, handoff("Chromium"))
 const runtime = developmentBrowser().pipe(Layer.provideMerge(Layer.mergeAll(platform, ElectronDesktop)))
 Effect.runPromise(
 	Effect.gen(function* () {
 		yield* installMenu
 		yield* acceptPages(app.isPackaged ? yield* Effect.promise(() => serveCheck(smoke)) : undefined)
-		if (embedded) {
+		const host = yield* Effect.serviceOption(NativeHost)
+		if (host._tag === "Some") {
 			if (smoke) {
 				const [first] = BaseWindow.getAllWindows()
-				yield* checkHybrid(embedded.clickAt, embedded.pressEscape)
+				yield* checkHybrid(host.value)
 				if (app.isPackaged && process.env.BARK_TRIAL_FAIRPLAY === "1") {
 					const browser = yield* Browser
 					const id = browser.activeTabId()
 					const page = id && browser.contentsOf(id)
-					if (!page || page.id >= 0) return yield* Effect.die("Expected the restored WebKit tab")
+					if (!page || browser.engineOfPage(page) !== host.value.engine)
+						return yield* Effect.die("Expected the restored WebKit tab")
 					page.load(fairPlayDemo)
 					yield* checkFairPlay
 				}

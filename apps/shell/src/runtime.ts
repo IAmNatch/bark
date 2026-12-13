@@ -11,11 +11,15 @@ import { GitHub } from "./github.ts"
 import { Haptics } from "./haptics.ts"
 import { Storage } from "./storage.ts"
 import { Telemetry, TelemetryExport } from "./telemetry.ts"
+import { EngineRegistry } from "./engine/registry.ts"
+import { EngineRouter } from "./engine/router.ts"
 import { Layer } from "effect"
 
 /** The same application graph runs in the packaged app and the engine tests. */
 export const BrowserRuntime = Browser.layer.pipe(
 	Layer.provide(ArchiveStore.layer),
+	Layer.provideMerge(EngineRouter.layer),
+	Layer.provideMerge(EngineRegistry.layer),
 	Layer.provideMerge(
 		Layer.mergeAll(
 			Arc.layer,
@@ -32,7 +36,10 @@ export const BrowserRuntime = Browser.layer.pipe(
 	Layer.provideMerge(NodeServices.layer),
 )
 
-/** A host under test supplies only Engine, WindowHost, UiHost and Desktop. */
+/**
+ * A host under test supplies only Engine, WindowHost, UiHost and Desktop, and the engines beside its own,
+ * if any (`EngineSetup`).
+ */
 export const developmentBrowser = (url = "about:blank") =>
 	BrowserRuntime.pipe(
 		Layer.provide(

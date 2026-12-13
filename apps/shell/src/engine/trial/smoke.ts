@@ -1,5 +1,8 @@
 import { Effect, Schedule } from "effect"
-import { Engine, type HostWindow, type Page } from "@bark/engine"
+import { Engine, type Page } from "@bark/engine"
+import { EngineId, ShellCommand } from "@bark/protocol"
+import { nativeIdOf } from "../portable/view.ts"
+import type { NativeHost } from "../webkit/host.ts"
 import { Browser } from "../../browser.ts"
 import { verifyBrowser } from "../smoke.ts"
 
@@ -87,12 +90,16 @@ const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
 		.pipe(untilTrue)
 })
 
-export const checkHybrid = (
-	click: (host: HostWindow, x?: number, y?: number) => number,
-	pressEscape: (host: HostWindow) => number,
-) =>
+export const checkHybrid = (host: NativeHost["Service"]) =>
 	Effect.gen(function* () {
 		const browser = yield* Browser
+		const click = host.clickAt
+		const pressEscape = host.pressEscape
+		/** Moves the shown page's site to `engine`, as Settings does. */
+		const setSiteEngine = (engine: "WebKit" | "Chromium") =>
+			browser.run(ShellCommand.cases.SetSiteEngine.make({ engine: EngineId.make(engine) }))
+		/** The engine a page is in, as the registry says. */
+		const engineOf = (page: Page) => browser.engineOfPage(page)
 		/** Clicks natively at `at` in the window, the palette's input or the middle; `page` must get it. */
 		const testClick = (page: Page, input = false, at?: { readonly x: number; readonly y: number }) =>
 			Effect.gen(function* () {
@@ -113,8 +120,8 @@ export const checkHybrid = (
 						target = click(browser.window, Number(x), Number(y))
 					} else target = click(browser.window)
 					if (target !== 0) {
-						// AppKit reports the WebKit page id or 1 for Chromium’s shared compositor.
-						if (target !== (page.id < 0 ? page.id : 1)) continue
+						// AppKit reports the WebKit host's id for the page, or 1 for Chromium’s compositor.
+						if (target !== (engineOf(page) === host.engine ? nativeIdOf(page) : 1)) continue
 						console.log("Window covered. Verified native hit target only for", page.title())
 						return
 					}
@@ -129,7 +136,7 @@ export const checkHybrid = (
 		// Sites open in Chromium until their rule says WebKit; changing it moves the shown tab.
 		const first = yield* localPage("Chromium")
 		yield* first.run("document.cookie = 'carried=chromium; path=/'; true")
-		browser.runUserAction("ToggleSiteEngine", "Ui")
+		setSiteEngine("WebKit")
 		yield* waitUntil(() => first.isDestroyed())
 		const source = yield* localPage("WebKit")
 		console.log("The site rule moved the tab to WebKit")
@@ -221,7 +228,7 @@ export const checkHybrid = (
 				const peeked = inPeek()
 				if (!peeked) return yield* Effect.die("Missing the page in Peek")
 				yield* waitUntil(() => !peeked.isLoading() && peeked.title().includes("Engine check"))
-				if ((peeked.id < 0 ? "WebKit" : "Chromium") !== engine)
+				if (engineOf(peeked) !== engine)
 					return yield* Effect.die("Peek's page should be " + engine + "'s")
 				const frame = browser.state().peek?.frame
 				if (!frame) return yield* Effect.die("Peek closed")
@@ -247,7 +254,7 @@ export const checkHybrid = (
 		yield* testClick(peeked)
 		console.log("Peek showed a Chromium page over Chromium and WebKit tabs, and kept it")
 		// With the site moved to WebKit, its page in Peek is WebKit's.
-		browser.runUserAction("ToggleSiteEngine", "Ui")
+		setSiteEngine("WebKit")
 		yield* waitUntil(() => peeked.isDestroyed())
 		yield* peekFrom(second, "WebKit")
 		yield* closesOnEscape
@@ -267,7 +274,7 @@ export const checkWebKit = Effect.gen(function* () {
 	yield* waitUntil(() => browser.activeTabId() !== null && browser.activeTabId() !== first)
 	const returnedTab = browser.activeTabId()
 	const returned = yield* localPage("WebKit")
-	browser.runUserAction("ToggleSiteEngine", "Ui")
+	browser.run(ShellCommand.cases.SetSiteEngine.make({ engine: EngineId.make("Chromium") }))
 	browser.run({ _tag: "OpenTab", input: returned.url() })
 	if (browser.activeTabId() !== returnedTab) return yield* Effect.die("Site preference was ignored")
 	console.log("WebKit → Chromium → WebKit passed")

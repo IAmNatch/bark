@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { serveControl } from "./control/Control.ts"
 import { ElectronDesktop } from "./engine/electron/ElectronDesktop.ts"
 import { ElectronEngine } from "./engine/electron/ElectronEngine.ts"
-import { connectWebKit } from "./engine/electron/hybrid.ts"
+import { hybridPlatform } from "./engine/electron/hybrid.ts"
 import { makeGate, MAX_STRAYS, STARTUP_LOG, startupFailureMessage } from "./failures.ts"
 import { quitWithoutAsking } from "./engine/electron/quitting.ts"
 import { SyncHost } from "./sync/vault.ts"
@@ -150,18 +150,20 @@ const hybridEngine =
  * The engine with WebKit beside it, or Chromium alone when the addon will not load (a damaged install): the
  * browser must still start, so it can update out of it.
  */
-const engine = () => {
-	if (!hybridEngine) return ElectronEngine
-	try {
-		return connectWebKit(app.getPath("userData"), true).platform
-	} catch (error) {
-		console.error("Could not load WebKit; every site opens in Chromium", error)
-		return ElectronEngine
-	}
-}
+const engine = hybridEngine
+	? hybridPlatform(app.getPath("userData"), true).pipe(
+			Layer.catchTag("HostStartFailed", (error) =>
+				Layer.unwrap(
+					Effect.logError("Could not load WebKit; every site opens in Chromium", error.cause).pipe(
+						Effect.as(ElectronEngine),
+					),
+				),
+			),
+		)
+	: ElectronEngine
 
 const Platform = Layer.mergeAll(
-	engine(),
+	engine,
 	ElectronDesktop,
 	Layer.succeed(SyncHost, {
 		choose: async (create) => {

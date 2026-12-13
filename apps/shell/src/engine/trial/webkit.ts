@@ -2,6 +2,8 @@ import { Effect, Layer } from "effect"
 import { join } from "node:path"
 import { developmentBrowser } from "../../runtime.ts"
 import { portablePlatform } from "../portable/platform.ts"
+import { EngineSetup } from "../registry.ts"
+import { EngineId } from "@bark/protocol"
 import { webKit } from "../webkit/bridge.ts"
 import { acceptPages, handoff, launcherProfile, smoke } from "./window.ts"
 import { checkFairPlay } from "./fairplay.ts"
@@ -13,7 +15,17 @@ const { transport, exited } = webKit(
 	join(import.meta.dirname, "../../ui/dist"),
 )
 const runtime = developmentBrowser().pipe(
-	Layer.provideMerge(Layer.mergeAll(portablePlatform(transport, launcherProfile()), handoff("WebKit"))),
+	Layer.provideMerge(
+		Layer.mergeAll(
+			portablePlatform(transport, launcherProfile()),
+			handoff("WebKit"),
+			// WebKit is this window's only engine, and the one its pages open in.
+			Layer.succeed(EngineSetup, {
+				primary: { id: EngineId.make("WebKit"), name: "WebKit" },
+				others: [],
+			}),
+		),
+	),
 )
 const fairPlay = process.env.BARK_TRIAL_FAIRPLAY === "1"
 const hostExit = Effect.promise(() => exited).pipe(
