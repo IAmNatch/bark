@@ -65,6 +65,7 @@ export const Event = Schema.TaggedUnion({
 	Resource: { id, url: Schema.String },
 	Found: { id, request: Schema.Int, found: Schema.Boolean },
 	Shortcut: { id, key: Schema.String },
+	KeyDown: { id, key: Schema.String },
 })
 export type Event = typeof Event.Type
 

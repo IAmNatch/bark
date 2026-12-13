@@ -144,6 +144,16 @@ func makeCookie(_ details: [String: Any]) -> HTTPCookie? {
   }
   return HTTPCookie(properties: properties)
 }
+/// A web page's view, which tells Bark of the keys it acts on (`PageHandlers.keyDown`). The page gets
+/// them too: WebKit hands a key to the page before it can say whether the page used it.
+final class PageWebView: WKWebView {
+  var keyDown: ((NSEvent) -> Void)?
+  override func keyDown(with event: NSEvent) {
+    keyDown?(event)
+    super.keyDown(with: event)
+  }
+}
+
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   let id: Int
   let ui: Bool
@@ -187,8 +197,15 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       config.userContentController.addUserScript(
         WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    let page = PageWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    view = page
     super.init()
+    if !ui {
+      // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
+      page.keyDown = { [weak self] event in
+        if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
+      }
+    }
     #if EMBEDDED
     container.addSubview(view)
     #endif
@@ -564,6 +581,20 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
       if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
+        window.sendEvent(event)
+      }
+    }
+    return 0
+  }
+  if op == "pressEscape", let pointer, ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+    // Exercise the key path from AppKit's first responder in the smoke window.
+    let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+    guard let window = parent.window else { return 0 }
+    for type: NSEvent.EventType in [.keyDown, .keyUp] {
+      if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+        keyCode: 53) {
         window.sendEvent(event)
       }
     }

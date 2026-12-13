@@ -227,5 +227,7 @@ export const connectWebKit = (root: string, persistent = false) => {
 			)
 		}),
 	).pipe(Layer.provide(ElectronEngine))
-	return { platform, clickAt }
+	const pressEscape = (host: HostWindow) =>
+		send(JSON.stringify({ op: "pressEscape" }), nativeWindow(host).getNativeWindowHandle())
+	return { platform, clickAt, pressEscape }
 }

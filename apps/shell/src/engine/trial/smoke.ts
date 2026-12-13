@@ -87,7 +87,10 @@ const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
 		.pipe(untilTrue)
 })
 
-export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
+export const checkHybrid = (
+	click: (host: HostWindow, x?: number, y?: number) => number,
+	pressEscape: (host: HostWindow) => number,
+) =>
 	Effect.gen(function* () {
 		const browser = yield* Browser
 		/** Clicks natively at `at` in the window, the palette's input or the middle; `page` must get it. */
@@ -230,8 +233,12 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 			})
 		// Over a Chromium tab, and over a WebKit one, from which Open in Tab keeps it.
 		yield* peekFrom(second, "Chromium")
-		browser.run({ _tag: "CloseOverlay" })
-		yield* waitUntil(() => browser.state().peek === null)
+		// Escape in the page closes Peek, in either engine.
+		const closesOnEscape = Effect.gen(function* () {
+			pressEscape(browser.window)
+			yield* waitUntil(() => browser.state().peek === null)
+		})
+		yield* closesOnEscape
 		const peeked = yield* peekFrom(back, "Chromium")
 		browser.run({ _tag: "OpenPeekInTab" })
 		const kept = browser.activeTabId()
@@ -243,7 +250,7 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 		browser.runUserAction("ToggleSiteEngine", "Ui")
 		yield* waitUntil(() => peeked.isDestroyed())
 		yield* peekFrom(second, "WebKit")
-		browser.run({ _tag: "CloseOverlay" })
+		yield* closesOnEscape
 		console.log("Peek showed a WebKit page over a Chromium tab")
 	}).pipe(Effect.timeout("80 seconds"))
 
