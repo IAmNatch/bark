@@ -123,6 +123,15 @@ func cookieDetails(_ cookie: HTTPCookie) -> [String: Any] {
   if let expires = cookie.expiresDate { details["expirationDate"] = expires.timeIntervalSince1970 }
   return details
 }
+/// Whether `cookie` is the one `details` name: the same name and path, and the same domain, or for one
+/// without a domain the same host alone.
+func sameCookie(_ cookie: HTTPCookie, _ details: [String: Any]) -> Bool {
+  guard cookie.name == details["name"] as? String, cookie.path == (details["path"] as? String ?? "/")
+  else { return false }
+  if let domain = details["domain"] as? String { return cookie.domain == domain }
+  let host = (details["url"] as? String).flatMap { URL(string: $0)?.host }
+  return !cookie.domain.hasPrefix(".") && cookie.domain == host
+}
 /// The cookie `details` describe. Without a domain it is the URL's host's alone.
 func makeCookie(_ details: [String: Any]) -> HTTPCookie? {
   guard let name = details["name"] as? String, let value = details["value"] as? String,
@@ -477,6 +486,28 @@ func apply(_ cmd: Object) {
       jar.setCookie(cookie) { group.leave() }
     }
     group.notify(queue: .main) { reply(serial) }
+  case "deleteCookies":
+    guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
+      reply(serial, nil, invalid)
+      return
+    }
+    let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
+    jar.getAllCookies { cookies in
+      // A cookie is the one described when its name, path and domain match, a host-only one by its host.
+      let doomed = cookies.filter { cookie in list.contains { sameCookie(cookie, $0) } }
+      let group = DispatchGroup()
+      for cookie in doomed {
+        group.enter()
+        jar.delete(cookie) { group.leave() }
+      }
+      group.notify(queue: .main) { reply(serial) }
+    }
+  case "shutdown":
+    for page in pages.values { page.dispose() }
+    pages.removeAll()
+    for host in windows.values { host.window.close() }
+    windows.removeAll()
+    stores.removeAll()
   case "resource":
     if let task = assets.requests.removeValue(forKey: id), let mime = cmd["mime"] as? String,
       let encoded = cmd["data"] as? String, let data = Data(base64Encoded: encoded)

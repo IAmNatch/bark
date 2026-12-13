@@ -1,10 +1,12 @@
-import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
+import { Context, Effect, FiberSet, Layer, Option, Queue, Stream } from "effect"
 import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { Desktop, DesktopFailed } from "@bark/engine/desktop"
 import {
 	Engine,
+	type EngineCapability,
+	type EngineDefinition,
 	ExtensionInstallFailed,
 	type Extensions,
 	type HostWindow,
@@ -19,8 +21,50 @@ import {
 } from "@bark/engine"
 import { constVoid } from "effect/Function"
 import { events, Event, type Transport } from "./transport.ts"
-import { makeView } from "./view.ts"
+import { makeView, nativeIdOf } from "./view.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
+import { adapterOf, capabilitiesOf } from "../registry.ts"
+import { registerSurface, type Surface } from "../surfaces.ts"
+import type { EngineId } from "@bark/protocol"
+
+/**
+ * A portable host's engine as an adapter for the registry: available until its transport stops, with
+ * `extra` declared beyond what the engine says of itself (`FairPlay` for WebKit), and each view it makes
+ * registered with its surface when it shares a window with other engines' views.
+ */
+export const portableAdapter = (
+	engine: EngineDefinition,
+	transport: Transport,
+	identity: {
+		readonly id: EngineId
+		readonly name: string
+		readonly extra: ReadonlyArray<EngineCapability>
+	},
+	surface?: (view: View) => Surface,
+) =>
+	adapterOf(
+		surface === undefined
+			? engine
+			: {
+					...engine,
+					createPageView: (session) => {
+						const view = engine.createPageView(session)
+						return registerSurface(view, surface(view))
+					},
+				},
+		{
+			id: identity.id,
+			name: identity.name,
+			capabilities: new Set([...capabilitiesOf(engine), ...identity.extra]),
+			isAvailable: () => !transport.isStopped(),
+			availability: Stream.callback<boolean>((queue) =>
+				Effect.acquireRelease(
+					Effect.sync(() => transport.onStop(() => Queue.offerUnsafe(queue, false))),
+					(stop) => Effect.sync(stop),
+				),
+			),
+		},
+	)
 
 const noExtensions: Extensions = {
 	provider: () => undefined,
@@ -56,16 +100,13 @@ export const storeIdOf = (root: string, profile: string) => {
  * profile's persistent session keeps its website data on disk (`storeIdOf`); otherwise every session's data
  * is in memory, gone when the app quits.
  */
-export const portablePlatform = (
-	transport: Transport,
-	root: string,
-	idStep: 1 | -1 = 1,
-	persistent = false,
-) =>
+export const portablePlatform = (transport: Transport, root: string, persistent = false) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const runFork = yield* FiberSet.makeRuntime()
 			const pages = new Map<number, ReturnType<typeof makeView>>()
+			/** The native id of a view this platform made, which its commands name it by. */
+			const nativeOf = (view: View) => nativeIdOf(view.page)
 			const windows = new Map<number, (event: Event) => void>()
 			const messages = events<{ channel: string; message: PageMessage }>()
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
@@ -76,7 +117,7 @@ export const portablePlatform = (
 			let focused: HostWindow | undefined
 			let next = 0
 			const create = (profile: string | null) => {
-				const id = (next += idStep)
+				const id = ++next
 				const entry = makeView(
 					transport,
 					id,
@@ -138,6 +179,9 @@ export const portablePlatform = (
 				version: transport.name,
 				capabilities: {
 					extensions: false,
+					askBeforeUnload: false,
+					devTools: false,
+					downloads: false,
 					isolatedWorlds: transport.isolatedWorlds,
 					pictureInPicture: false,
 					widevine: "Unsupported",
@@ -178,6 +222,19 @@ export const portablePlatform = (
 											Effect.asVoid,
 											Effect.mapError((cause) => new SessionFailed({ cause })),
 										),
+								removeCookie: (cookie) =>
+									transport
+										.request({
+											op: "deleteCookies",
+											profile,
+											store,
+											id: 0,
+											cookies: [cookie],
+										})
+										.pipe(
+											Effect.asVoid,
+											Effect.mapError((cause) => new SessionFailed({ cause })),
+										),
 								cookiesFor: (url) =>
 									transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
 										Effect.flatMap(decodeCookies),
@@ -203,7 +260,7 @@ export const portablePlatform = (
 				createUiView: () => create(null),
 				loadUi: (view, query) =>
 					pages
-						.get(view.page.id)
+						.get(nativeOf(view) ?? Number.NaN)
 						?.loadUi(
 							"bark-ui://app/index.html" +
 								(query ? "?" + new URLSearchParams(query).toString() : ""),
@@ -219,7 +276,7 @@ export const portablePlatform = (
 				focusedWindow: () => focused,
 				hasFocus: () => focused !== undefined,
 				createWindow: (options) => {
-					const id = (next += idStep)
+					const id = ++next
 					const bus = events<WindowEvent>()
 					const views: View[] = []
 					let bounds = { x: 0, y: 0, ...options.size }
@@ -230,7 +287,11 @@ export const portablePlatform = (
 					const closing: Array<() => void> = []
 					const resizing: Array<() => void> = []
 					const stack = () =>
-						transport.send({ op: "stack", id, pages: views.map((v) => v.page.id) })
+						transport.send({
+							op: "stack",
+							id,
+							pages: views.flatMap((view) => nativeOf(view) ?? []),
+						})
 					const close = () => {
 						if (closed || !guards.every((guard) => guard())) return
 						closing.forEach((listener) => listener())
@@ -305,7 +366,9 @@ export const portablePlatform = (
 								resizing.forEach((listener) => listener())
 							},
 							Shortcut: ({ key }) => {
-								const page = views.find((view) => uiPages.has(view.page.id))?.page
+								const page = views.find((view) =>
+									uiPages.has(nativeOf(view) ?? Number.NaN),
+								)?.page
 								if (!page) return
 								messages.emit({
 									channel: Channel.command,

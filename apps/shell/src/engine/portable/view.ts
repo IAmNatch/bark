@@ -7,7 +7,7 @@ import {
 	PageEvent,
 	type PageHandlers,
 	type PageHistory,
-	PageId,
+	allocatePageId,
 	type PageMessage,
 	ScriptFailed,
 	type View,
@@ -15,6 +15,13 @@ import {
 } from "@bark/engine"
 import { events, type Command, Event, type Transport } from "./transport.ts"
 
+/** Each portable page's id in its native host, which only the portable adapter speaks of. */
+const nativeIds = new WeakMap<Page, number>()
+
+/** The page's id in its native host, if a portable host made it. */
+export const nativeIdOf = (page: Page): number | undefined => nativeIds.get(page)
+
+/** `id` is the page's id in its native host; its page id is the browser's own (`allocatePageId`). */
 export const makeView = (
 	transport: Transport,
 	id: number,
@@ -107,7 +114,7 @@ export const makeView = (
 		domReady: Effect.suspend(() => Deferred.await(loaded)),
 	}
 	const page: Page = {
-		id: PageId.make(id),
+		id: allocatePageId(),
 		events: bus.stream,
 		handle: (next) => {
 			handlers = next
@@ -181,6 +188,7 @@ export const makeView = (
 		startDrag: () => {},
 		invalidate: () => {},
 	}
+	nativeIds.set(page, id)
 	const view: View = {
 		page,
 		ready: Deferred.await(ready),

@@ -1,7 +1,7 @@
 import type { CookieDetails } from "@bark/engine"
 import { Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
-import { cookieKey, cookiesForUrl, decodeCookies, missingCookies, sendsTo } from "./cookies.ts"
+import { cookieKey, cookiesForUrl, decodeCookies, sendsTo } from "./cookies.ts"
 
 const cookie = (overrides: Partial<CookieDetails>): CookieDetails => ({
 	url: "https://www.example.com/",
@@ -37,12 +37,12 @@ describe("Cookies across engines", () => {
 		])
 	})
 
-	it("fills only the cookies the other jar lacks", () => {
-		const fresh = cookie({ value: "fresh" })
-		const stale = cookie({ value: "stale" })
-		const extra = cookie({ name: "extra" })
-		expect(missingCookies([stale, extra], [fresh])).toEqual([extra])
-		expect(cookieKey(cookie({ domain: ".www.example.com" }))).not.toBe(cookieKey(fresh))
+	it("knows a cookie by name, domain, host-only, path and partition, not by value", () => {
+		const base = cookie({})
+		expect(cookieKey(cookie({ value: "other" }))).toBe(cookieKey(base))
+		expect(cookieKey(cookie({ domain: ".www.example.com" }))).not.toBe(cookieKey(base))
+		expect(cookieKey(cookie({ path: "/account" }))).not.toBe(cookieKey(base))
+		expect(cookieKey(cookie({ partitionKey: "https://top.example" }))).not.toBe(cookieKey(base))
 	})
 
 	it("reads a native reply whole or fails, never short", async () => {

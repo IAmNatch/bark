@@ -26,7 +26,10 @@ describe("WebKit replies", () => {
 				const request = transport.request(script)
 				const first = yield* Effect.forkChild(Effect.flip(request))
 				yield* TestClock.adjust("15 seconds")
-				expect((yield* Fiber.join(first)).cause).toBe("WebKit request timed out")
+				expect((yield* Fiber.join(first)).cause).toMatchObject({
+					_tag: "ProtocolError",
+					message: "Request timed out",
+				})
 				const second = yield* Effect.forkChild(request)
 				yield* TestClock.adjust(0)
 				receive(result(1, 1))
@@ -54,7 +57,9 @@ describe("WebKit replies", () => {
 				})
 				receive(result(1, 42))
 				transport.quit()
-				expect((yield* Effect.flip(transport.request(script))).cause).toBe("WebKit stopped")
+				expect((yield* Effect.flip(transport.request(script))).cause).toMatchObject({
+					_tag: "HostExited",
+				})
 			}).pipe(Effect.timeout("2 seconds")),
 		))
 })

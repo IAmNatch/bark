@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Effect, Option, Schema } from "effect"
+import { HostExited, ProtocolError } from "@bark/engine"
+import { EngineId } from "@bark/protocol"
 import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
+
+const WEBKIT = EngineId.make("WebKit")
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
@@ -9,20 +13,20 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 export const webKit = (executable: string, assets: string) => {
 	// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
 	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "inherit"] })
-	const { transport, receive } = webKitTransport(
+	const { transport, receive, quit } = webKitTransport(
 		(line) => child.stdin.write(line + "\n"),
 		() => child.stdin.end(),
 	)
-	child.stdin.on("error", transport.quit)
+	child.stdin.on("error", () => quit(new HostExited({ engine: WEBKIT, code: undefined })))
 	createInterface({ input: child.stdout }).on("line", receive)
 	const exited = new Promise<number>((resolve) => {
 		child.once("exit", (code) => {
-			transport.quit()
+			quit(new HostExited({ engine: WEBKIT, code: code ?? undefined }))
 			resolve(code ?? 1)
 		})
 		child.once("error", (error) => {
 			console.error(error)
-			transport.quit()
+			quit(new HostExited({ engine: WEBKIT, code: undefined }))
 			resolve(1)
 		})
 	})
@@ -35,13 +39,17 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
 	const listeners = new Set<(event: Event) => void>()
+	const stopListeners = new Set<() => void>()
 	let next = 0
-	let stopped = false
-	const quit = () => {
-		if (stopped) return
-		stopped = true
+	/** Why the host stopped, once it has: quit on purpose, or gone (`HostExited`). */
+	let stopped: HostExited | undefined
+	const quit = (why = new HostExited({ engine: WEBKIT, code: 0 })) => {
+		if (stopped !== undefined) return
+		stopped = why
 		stop()
-		for (const resume of pending.values()) resume(failed("WebKit stopped"))
+		for (const resume of pending.values()) resume(failed(why))
+		for (const listener of stopListeners) listener()
+		stopListeners.clear()
 	}
 	const dispatch = Event.matchOrElse(
 		{
@@ -54,7 +62,7 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	)
 	const receive = (line: string) =>
 		Option.match(decode(line), {
-			onNone: () => console.warn("Invalid WebKit event"),
+			onNone: () => console.warn(new ProtocolError({ engine: WEBKIT, message: "Invalid event" })),
 			onSome: dispatch,
 		})
 	const transport: Transport = {
@@ -67,11 +75,11 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			}
 		},
 		send: (cmd) => {
-			if (!stopped) write(JSON.stringify(cmd))
+			if (stopped === undefined) write(JSON.stringify(cmd))
 		},
 		request: (request) =>
 			Effect.suspend(() => {
-				if (stopped) return failed("WebKit stopped")
+				if (stopped !== undefined) return failed(stopped)
 				const serial = ++next
 				return Effect.callback<unknown, RequestFailed>((resume) => {
 					// The embedded host can reply during the write.
@@ -84,12 +92,24 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 				}).pipe(
 					Effect.timeoutOrElse({
 						duration: "15 seconds",
-						orElse: () => failed("WebKit request timed out"),
+						orElse: () =>
+							failed(new ProtocolError({ engine: WEBKIT, message: "Request timed out" })),
 					}),
 					Effect.ensuring(Effect.sync(() => pending.delete(serial))),
 				)
 			}),
-		quit,
+		quit: () => quit(),
+		isStopped: () => stopped !== undefined,
+		onStop: (listener) => {
+			if (stopped !== undefined) {
+				listener()
+				return () => {}
+			}
+			stopListeners.add(listener)
+			return () => {
+				stopListeners.delete(listener)
+			}
+		},
 	}
-	return { transport, receive }
+	return { transport, receive, quit }
 }

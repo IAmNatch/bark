@@ -18,7 +18,7 @@ import {
 	type PageHistory,
 	type PageHandlers,
 	PageEvent,
-	PageId,
+	allocatePageId,
 	ScriptFailed,
 } from "@bark/engine"
 import { Channel } from "@bark/protocol/channels"
@@ -359,7 +359,7 @@ export const pageOf = (contents: WebContents): Page => {
 			if (!contents.isDestroyed()) command(...args)
 		}
 	const page: Page = {
-		id: PageId.make(contents.id),
+		id: allocatePageId(),
 		events: eventsOf(contents),
 		handle: (next) => {
 			handlers = next

@@ -1059,9 +1059,16 @@ const createSession = (fs: FileSystem.FileSystem) => (options: SessionOptions, h
 				try: () => native.clearCache(),
 				catch: (cause) => new SessionFailed({ cause }),
 			}),
-			setCookie: (cookie) =>
+			setCookie: ({ partitionKey, ...cookie }) =>
+				partitionKey === undefined
+					? Effect.tryPromise({
+							try: () => native.cookies.set(cookie),
+							catch: (cause) => new SessionFailed({ cause }),
+						})
+					: Effect.fail(new SessionFailed({ cause: "Partitioned cookies cannot be set" })),
+			removeCookie: (cookie) =>
 				Effect.tryPromise({
-					try: () => native.cookies.set(cookie),
+					try: () => native.cookies.remove(cookie.url, cookie.name),
 					catch: (cause) => new SessionFailed({ cause }),
 				}),
 			cookiesFor: (url) =>
@@ -1516,6 +1523,9 @@ const Pages = Layer.effect(
 			processesGone,
 			capabilities: {
 				extensions: true,
+				askBeforeUnload: true,
+				devTools: true,
+				downloads: true,
 				isolatedWorlds: true,
 				pictureInPicture: true,
 				get widevine() {

@@ -12,6 +12,7 @@ export const memoryEngine = () => {
 	/** Each profile's cookies, as a native store would keep them. */
 	const jars = new Map<string, Array<CookieDetails>>()
 	let delayed = false
+	let stopped = false
 	const emit = (event: Event) => {
 		for (const listener of listeners) listener(event)
 	}
@@ -54,9 +55,21 @@ export const memoryEngine = () => {
 				const jar = (jars.get(request.profile) ?? []).filter((each) => !replaced.has(cookieKey(each)))
 				jars.set(request.profile, [...jar, ...request.cookies])
 			}
+			if (request.op === "deleteCookies") {
+				const removed = new Set(request.cookies.map(cookieKey))
+				jars.set(
+					request.profile,
+					(jars.get(request.profile) ?? []).filter((each) => !removed.has(cookieKey(each))),
+				)
+			}
 			return Effect.succeed(null)
 		},
-		quit: () => live.clear(),
+		quit: () => {
+			stopped = true
+			live.clear()
+		},
+		isStopped: () => stopped,
+		onStop: () => () => {},
 	}
 	return {
 		transport,

@@ -26,9 +26,17 @@ import type {
 import { Context, Data, Effect, type Option, Schema, type Scope, Stream } from "effect"
 import type { MenuItem } from "./Desktop.ts"
 
-/** A page's id, which the engine gives it for as long as it lives (also once destroyed). */
+/**
+ * A page's id, the same for as long as it lives (also once destroyed), and unique across every engine in
+ * the process. An engine's own ids for its pages (a WebContents id, a native host's view id) stay inside
+ * its adapter: a page id says nothing of which engine the page is in.
+ */
 export const PageId = Schema.Int.pipe(Schema.brand("PageId"))
 export type PageId = typeof PageId.Type
+
+let lastPageId = 0
+/** A new page's id: every engine's adapter takes its pages' ids from here. */
+export const allocatePageId = (): PageId => PageId.make(++lastPageId)
 
 export interface CookieDetails {
 	readonly url: string
@@ -40,6 +48,11 @@ export interface CookieDetails {
 	readonly httpOnly: boolean
 	readonly expirationDate?: number
 	readonly sameSite: "unspecified" | "no_restriction" | "lax" | "strict"
+	/**
+	 * The top-level site a partitioned cookie (CHIPS) is kept for; none for one every site shares. Part of
+	 * the cookie's identity: the same name in two partitions is two cookies.
+	 */
+	readonly partitionKey?: string
 }
 
 interface Rectangle {
@@ -667,6 +680,8 @@ export interface Session {
 	/** Empties the HTTP cache. */
 	readonly clearCache: Effect.Effect<void, SessionFailed>
 	readonly setCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
+	/** Deletes the cookie with the same identity (name, domain, host-only, path, partition) as `cookie`. */
+	readonly removeCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
 	/**
 	 * The cookies the session would send the URL's host on any path: its own, and its parent domains'. A
 	 * cookie for the host only has no `domain`; one for a domain and its subdomains has it, with its dot.
@@ -732,6 +747,10 @@ export interface EngineDefinition {
 
 export interface EngineCapabilities {
 	readonly extensions: boolean
+	/** Whether a page's `beforeunload` is asked before it closes (`Page.close`), and can keep it. */
+	readonly askBeforeUnload: boolean
+	readonly devTools: boolean
+	readonly downloads: boolean
 	readonly isolatedWorlds: boolean
 	readonly pictureInPicture: boolean
 	readonly widevine: "Unsupported" | "Pending" | "Ready"
@@ -788,3 +807,5 @@ export const forEachEvent = <A, E, R>(
 	Stream.runForEach(events, (event) =>
 		handle(event).pipe(Effect.catchDefect((defect) => Effect.logError(`${what} failed`, defect))),
 	)
+
+export * from "./Adapter.ts"

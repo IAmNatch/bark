@@ -28,6 +28,8 @@ export type Command =
 			id: number
 	  }
 	| { op: "retire"; id: number; profile: string }
+	/** The host closes every page and window, and forgets every store: it is being let go. */
+	| { op: "shutdown"; id: number }
 	| { op: "resource"; id: number; mime: string; data: string }
 	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
 
@@ -36,7 +38,7 @@ type Request =
 	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
 	| { op: "cookies"; id: number; profile: string; store: string | null }
 	| {
-			op: "setCookies"
+			op: "setCookies" | "deleteCookies"
 			id: number
 			profile: string
 			store: string | null
@@ -79,6 +81,10 @@ export interface Transport {
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
+	/** Whether the host has stopped: quit, or gone by itself. */
+	readonly isStopped: () => boolean
+	/** Calls `listener` once the host stops; gives back how to stop listening. */
+	readonly onStop: (listener: () => void) => () => void
 }
 
 /** Each subscriber gets all future events. Late readers also see the terminal event. */
