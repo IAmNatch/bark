@@ -21,20 +21,22 @@ tracks its own revision independently of the store. A missing revision or invali
 
 Beta builds on macOS 14 and later run Chromium and WebKit in one window. Sites open in Chromium. The
 streaming services in `apps/shell/src/engine/site-engines.ts` open in WebKit, because they play in full
-quality only through FairPlay. **Settings → General → Open this site in WebKit** moves the shown site
-either way, along with its tab. The choice is kept in `site-engines.json` in the browser's folder. Set
+quality only through FairPlay. **Settings → General → Open this site in** picks the engine for the
+shown site, and moves its tab. The command bar offers the same choice as **Use WebKit for This Site**
+or **Use Chromium for This Site**, one entry per other engine. The choice is kept in `site-engines.json` in the browser's folder. Set
 `BARK_HYBRID=1` or `0` to turn this on or off in any build, including `bun run dev`.
 
 WebKit keeps each persistent profile's website data on disk, in a store whose UUID comes from the
 browser's folder and the profile (`storeIdOf`). Private profiles keep it in memory. Extensions run in
 Chromium tabs only.
 
-Chromium's cookies are the main copy (`engine/cookies.ts`). A tab that switches engine carries its
-site's cookies, the host's and its parent domains', into the other engine before the page loads, and
-replaces what that engine had. A tab that opens in WebKit first fills in the site's cookies WebKit
-lacks, without replacing any, so a sign-in made in Chromium carries over and one made in WebKit stays.
-Local storage and IndexedDB stay with each engine, and a sign-in that lives on another domain (Prime
-Video's on amazon.com) carries only once that domain's page switches.
+Cookies are synced per site, the host's and its parent domains', before a page loads (see
+[Cookies across engines](#cookies-across-engines)). A tab that switches engine makes the new engine's
+cookies for its site match the old one's, deletions included. A tab that opens in an engine brings in
+what changed in the engines that visited the site since the last sync, so a sign-in made in either
+engine carries over and a sign-out does too. Local storage, IndexedDB, service workers and caches stay
+with each engine, and a sign-in that lives on another domain (Prime Video's on amazon.com) carries
+only once that domain's page opens in the other engine.
 
 Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools
 to try it on a throwaway profile. The local engine check starts orange in Chromium. Press ⌘T and choose
@@ -50,8 +52,81 @@ with Widevine support. The command bar and Settings use a transparent WKWebView 
 Electron composites its own views together, so an Electron overlay would be hidden behind WebKit.
 AppKit draws every WKWebView over Electron's views, whatever order Bark stacks them in, so each
 WKWebView is cut away, and leaves clicks, where a Chromium view stacked above it is
-(`src/engine/webkit/holes.ts`). A Chromium page in Peek shows through the overlay that draws its card, and
+(`src/engine/holes.ts`). A Chromium page in Peek shows through the overlay that draws its card, and
 through a WebKit tab under it, so any view can be over any other.
+
+## The engine seam
+
+Engines plug in behind [`EngineAdapter`](../packages/engine/src/Adapter.ts). An adapter has an id, a
+name and a set of declared capabilities (`Extensions`, `FairPlay`, `CookieDelete`, `ClearOrigin` and so
+on). It reports whether it is available now and as a stream, opens a session per profile, and creates
+pages. Each page handle carries its engine's id and capabilities. Page ids come from one global
+counter (`allocatePageId`), so they never say which engine made the page. A native host keeps its
+own ids out of sight (`nativeIdOf` in the portable adapter).
+
+The pieces, all under `apps/shell/src/engine/`:
+
+- [`EngineRegistry`](../apps/shell/src/engine/registry.ts) holds the primary engine (the one that runs
+  Bark's UI, Chromium in Electron) and any others from `EngineSetup`. `resolve(preferred, requirements)`
+  returns the preferred engine if it is available and has every required capability, else the first
+  one that does, else `EngineUnavailable`. The site's saved preference is never overwritten by what
+  was resolved: a site set to WebKit opens in Chromium while WebKit is down, and in WebKit again once
+  it is back. `openProfile` opens a session in each available engine.
+- [`ProfileState`](../apps/shell/src/engine/profile-state.ts) is one profile across engines. `clear`
+  runs a `ClearRequest` (`Origin`, `AllSites`, `Everything`, `Cache`) against every engine's store. An
+  engine that lacks the capability fails with `UnsupportedOperation` rather than reporting success, and
+  the stores that failed come back together in `ClearFailed` after the rest are cleared.
+- [`EngineRouter`](../apps/shell/src/engine/router.ts) opens a page as one flow: resolve the engine,
+  retire the old page, create the new one, let the browser attach it, sync cookies, load, and wait for
+  the first commit. It annotates its spans and logs with the engine, an opaque profile id, the page id
+  and the operation, never a cookie value or a full address.
+- [Surfaces](../apps/shell/src/engine/surfaces.ts) say how each view is drawn: `Composited` by
+  Electron, or `Native` by a host that draws over it. `mixedWindow` stacks every view in one order and
+  tells each native host which of its views to show and which holes to cut.
+- [`NativeHost`](../apps/shell/src/engine/webkit/host.ts) is the embedded WebKit host, acquired and
+  released in a layer. If it fails to start, `main.ts` falls back to Electron alone.
+
+Engine-specific behavior is decided by capabilities, not engine names: an extension-created tab
+requires `Extensions`, so it opens in Chromium whatever the site's preference; extensions see only
+pages in an engine that declares `Extensions`; a switch asks before unloading only when the old engine
+declares `BeforeUnload`. Site preferences (`site-engines.ts`) store an engine id per origin, and keep
+ids of engines that are not installed.
+
+Failures are typed: `HostStartFailed`, `HostExited`, `ProtocolError`, `UnsupportedOperation`,
+`ViewCreationFailed`, `MigrationFailed` and `EngineUnavailable`.
+
+### Cookies across engines
+
+[`makeCookieSync`](../apps/shell/src/engine/cookie-sync.ts) runs only when the source declares
+`CookieRead` and the target declares `CookieRead`, `CookieWrite` and `CookieDelete`. A cookie's
+identity includes its partition. Syncs for one site run one at a time.
+
+- **Mirror**, used when a tab switches engine, makes the target equal the source for the site,
+  deleting what the source lacks.
+- **Merge**, used when a page opens, brings in cookies that are new or changed in the source since the
+  last sync between those two engines, and deletes the ones the source deleted since then. Cookies the
+  target set on its own stay.
+
+Every cookie is tried. Failed writes and deletes come back as one `MigrationFailed` with counts, and
+the page loads anyway after a warning. The router gives the sync two seconds.
+
+### Add an out-of-process engine
+
+An engine that runs in its own process and speaks the JSON-line protocol in
+[`portable/transport.ts`](../apps/shell/src/engine/portable/transport.ts) needs no changes to the
+browser, the registry or the router:
+
+1. Write a layer that starts the process with `Effect.acquireRelease` and provides a `Transport`
+   (with `isStopped` and `onStop`) and a `NativeSurfaceHost` that forwards `stack` to it. Fail with
+   `HostStartFailed` if it cannot start, and quit the transport with `HostExited` when it exits.
+2. Build the engine with `portablePlatform(transport, root, persistent)` and wrap it with
+   `portableAdapter(engine, transport, { id, name, extra }, surface)`, where `extra` lists capabilities
+   the engine adds, such as `FairPlay`, and `surface` registers each view as `Surface.Native`.
+3. Add the adapter to `EngineSetup.others`, as [`hybrid.ts`](../apps/shell/src/engine/electron/hybrid.ts)
+   does for WebKit. It appears in Settings and the command bar, can be chosen per site and is skipped
+   while it is unavailable.
+
+An in-process engine implements `EngineAdapter` directly; `adapterOf` builds one from an `Engine`.
 
 ## Package a local preview
 
@@ -73,8 +148,8 @@ saved in this profile is disposable. The app is ad hoc signed for local testing 
   button acts on the last Chromium tab.
 - The engine is chosen when a tab opens and when an address is typed. A link or redirect to a DRM site
   inside a Chromium tab stays in Chromium.
-- Cookies are copied, not synced: a sign-out that only deletes cookies in one engine can come back from
-  the other when a WebKit tab fills in what it lacks.
+- Sync baselines live in memory, so the first sync after a restart merges without knowing what was
+  deleted before it. Partitioned (CHIPS) cookies are not carried.
 - Deleting a profile clears its WebKit data, but leaves the empty store's folder.
 
 ## Start without Electron on macOS
