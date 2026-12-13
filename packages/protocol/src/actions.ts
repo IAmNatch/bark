@@ -4,6 +4,8 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
+import type { ShellCommand } from "./commands.ts"
+import type { EngineChoice } from "./engines.ts"
 import { hasOverlay } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
@@ -19,7 +21,7 @@ export const ActionId = Schema.Literals([
 	"CopyMarkdownUrl",
 	"OpenInTab",
 	"OpenInOtherEngine",
-	"ToggleSiteEngine",
+	"SetSiteEngine",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCache",
@@ -96,7 +98,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
 	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
-	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
+	{ id: "SetSiteEngine", title: "Choose Site Engine…", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
@@ -229,12 +231,8 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				() => !inPrivate && tab !== undefined && state.engineTrial?.origin != null,
 			),
 			Match.when(
-				"ToggleSiteEngine",
-				() =>
-					!inPrivate &&
-					tab !== undefined &&
-					(state.engineTrial?.current === "WebKit" || state.engineTrial?.sameWindow === true) &&
-					state.engineTrial.origin !== null,
+				"SetSiteEngine",
+				() => !inPrivate && tab !== undefined && siteEnginesOf(state).length > 1,
 			),
 			Match.when("ReopenClosedTab", () => state.closedTabs > 0),
 			Match.when("ClosePrivateProfile", () => state.profiles.some((each) => each.private)),
@@ -305,19 +303,10 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 
 /** The action's name for the tab it would act on: `Unpin Tab` rather than `Pin or Unpin Tab`. */
 export const actionTitle = Match.fn((action: Action, _state: BrowserState) => action.id).pipe(
-	Match.when("OpenInOtherEngine", (_, action, state) =>
-		Match.value(state.engineTrial?.current).pipe(
-			Match.when("WebKit", () => "Open in Chromium"),
-			Match.when("Chromium", () => "Open in WebKit"),
-			Match.when(undefined, () => action.title),
-			Match.exhaustive,
-		),
-	),
-	Match.when("ToggleSiteEngine", (_id, _action, state) =>
-		state.engineTrial?.siteEngine === "WebKit"
-			? "Use Chromium for This Site"
-			: "Use WebKit for This Site",
-	),
+	Match.when("OpenInOtherEngine", (_, action, state) => {
+		const other = otherEngineOf(state)
+		return other === undefined ? action.title : `Open in ${other.name}`
+	}),
 	Match.when("TogglePin", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",
 	),
@@ -337,3 +326,40 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 	),
 	Match.orElse((_, action) => action.title),
 )
+
+/**
+ * The engines the shown page's site can be set to open in, with the one it opens in now among them; none
+ * where its engine cannot change (no web page, the Private profile, or the Chromium window of the trial,
+ * which keeps no site choices).
+ */
+export const siteEnginesOf = (state: BrowserState): ReadonlyArray<EngineChoice> => {
+	const trial = state.engineTrial
+	if (trial === undefined || trial.origin === null || trial.siteEngine === null) return []
+	return trial.engines
+}
+
+/** The engine Open in Other Browser Engine moves the shown tab to: the next one after its own. */
+export const otherEngineOf = (state: BrowserState): EngineChoice | undefined => {
+	const trial = state.engineTrial
+	if (trial === undefined) return undefined
+	const at = trial.engines.findIndex((engine) => engine.id === trial.current)
+	const next = trial.engines[(at + 1) % trial.engines.length]
+	return next?.id === trial.current ? undefined : next
+}
+
+/**
+ * What running the action can send, each with its title: the action itself, or for `SetSiteEngine` one
+ * command for each engine the site does not open in yet, so the palette offers them by name.
+ */
+export const actionCommands = (
+	action: Action,
+	state: BrowserState,
+): ReadonlyArray<{ readonly title: string; readonly command: ShellCommand }> =>
+	action.id === "SetSiteEngine"
+		? siteEnginesOf(state)
+				.filter((engine) => engine.id !== state.engineTrial?.siteEngine)
+				.map((engine) => ({
+					title: `Use ${engine.name} for This Site`,
+					command: { _tag: "SetSiteEngine", engine: engine.id } as const,
+				}))
+		: [{ title: actionTitle(action, state), command: { _tag: "RunAction", id: action.id } as const }]

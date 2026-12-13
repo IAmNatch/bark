@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { ACTIONS, actionAvailable, actionOf, actionTitle, privateOnScreen } from "./actions.ts"
+import {
+	ACTIONS,
+	actionAvailable,
+	actionCommands,
+	actionOf,
+	actionTitle,
+	otherEngineOf,
+	privateOnScreen,
+	siteEnginesOf,
+} from "./actions.ts"
+import { ShellCommand } from "./commands.ts"
+import { EngineId } from "./engines.ts"
 import {
 	extensionIdOf,
 	type BrowserState,
@@ -177,24 +188,60 @@ describe("actionAvailable", () => {
 	it("names the destination engine and offers site routing only from a supported host", () => {
 		const tabs = [tab("a", {})]
 		const open = actionOf("OpenInOtherEngine")
+		const setSite = actionOf("SetSiteEngine")
+		const engines = [
+			{ id: EngineId.make("Chromium"), name: "Chromium" },
+			{ id: EngineId.make("WebKit"), name: "WebKit" },
+		]
 		const trial = {
-			current: "WebKit",
+			current: EngineId.make("WebKit"),
 			origin: "https://a.example",
 			sameWindow: false,
-			siteEngine: "WebKit",
-		} as const
+			siteEngine: EngineId.make("WebKit"),
+			engines,
+		}
 		const webKit = browser(tabs, { engineTrial: trial })
-		const chromium = browser(tabs, { engineTrial: { ...trial, current: "Chromium" } })
-		const hybrid = browser(tabs, { engineTrial: { ...trial, current: "Chromium", sameWindow: true } })
+		// The trial's Chromium window keeps no site choices.
+		const chromium = browser(tabs, {
+			engineTrial: { ...trial, current: EngineId.make("Chromium"), siteEngine: null },
+		})
+		const hybrid = browser(tabs, {
+			engineTrial: { ...trial, current: EngineId.make("Chromium"), sameWindow: true },
+		})
 		expect(actionTitle(open, webKit)).toBe("Open in Chromium")
 		expect(actionTitle(open, hybrid)).toBe("Open in WebKit")
-		expect(actionAvailable("ToggleSiteEngine", webKit)).toBe(true)
-		expect(actionAvailable("ToggleSiteEngine", chromium)).toBe(false)
-		expect(actionAvailable("ToggleSiteEngine", hybrid)).toBe(true)
+		expect(actionAvailable("SetSiteEngine", webKit)).toBe(true)
+		expect(actionAvailable("SetSiteEngine", chromium)).toBe(false)
+		expect(actionAvailable("SetSiteEngine", hybrid)).toBe(true)
+		expect(actionCommands(setSite, hybrid)).toEqual([
+			{
+				title: "Use Chromium for This Site",
+				command: ShellCommand.cases.SetSiteEngine.make({ engine: EngineId.make("Chromium") }),
+			},
+		])
 		expect(actionAvailable(open.id, browser(tabs, {}))).toBe(false)
 		expect(actionAvailable(open.id, browser(tabs, { engineTrial: { ...trial, origin: null } }))).toBe(
 			false,
 		)
+	})
+
+	it("offers every engine but the site's own, for any number of engines", () => {
+		const engines = ["Chromium", "WebKit", "Third"].map((id) => ({ id: EngineId.make(id), name: id }))
+		const state = browser([tab("a", {})], {
+			engineTrial: {
+				current: EngineId.make("WebKit"),
+				origin: "https://a.example",
+				sameWindow: true,
+				siteEngine: EngineId.make("WebKit"),
+				engines,
+			},
+		})
+		expect(siteEnginesOf(state)).toHaveLength(3)
+		expect(actionCommands(actionOf("SetSiteEngine"), state).map(({ title }) => title)).toEqual([
+			"Use Chromium for This Site",
+			"Use Third for This Site",
+		])
+		expect(otherEngineOf(state)?.id).toBe("Third")
 	})
 
 	it("names the address bar's move by where it is now, offering Unified only off macOS", () => {

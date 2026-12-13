@@ -106,7 +106,7 @@ const GLYPHS = {
 	CopyMarkdownUrl: "link",
 	OpenInTab: "expand",
 	OpenInOtherEngine: "expand",
-	ToggleSiteEngine: "switch",
+	SetSiteEngine: "switch",
 	Reload: "reload",
 	ReloadWithoutCache: "reload",
 	ClearCache: "clear",
@@ -277,7 +277,7 @@ const commandFor = (item: PaletteItem, browser: BrowserState): ShellCommand => {
 			}),
 		ModCommand: ({ url }) => open(url),
 		OpenHistory: ({ entry }) => open(entry.url),
-		RunAction: ({ action }) => ShellCommand.cases.RunAction.make({ id: action.id }),
+		RunAction: ({ command }) => command,
 	})
 }
 

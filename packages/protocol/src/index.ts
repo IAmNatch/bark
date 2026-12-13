@@ -9,6 +9,7 @@ export * from "./tab.ts"
 export * from "./state.ts"
 export * from "./browser-update.ts"
 export * from "./commands.ts"
+export * from "./engines.ts"
 
 export {
 	DEFAULT_SEARCH_ENGINE,
@@ -35,8 +36,11 @@ export {
 	actionAvailable,
 	ActionId,
 	actionOf,
+	actionCommands,
 	actionTitle,
+	otherEngineOf,
 	privateOnScreen,
+	siteEnginesOf,
 } from "./actions.ts"
 export {
 	Archive,

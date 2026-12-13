@@ -18,6 +18,7 @@ import { Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Site } from "./si
 import { Scheme, Theme, ThemeId, WindowTranslucency } from "./theme.ts"
 import { TabId } from "./tab-id.ts"
 import { Toast } from "./toast.ts"
+import { EngineChoice, EngineId } from "./engines.ts"
 import { UpdateState } from "./updates.ts"
 import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split, AgentState } from "./tab.ts"
 
@@ -112,18 +113,20 @@ export const BrowserState = Schema.Struct({
 	signIn: Schema.NullOr(SignInPrompt),
 	supportsExtensions: Schema.Boolean,
 	/**
-	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
+	 * Present when pages can open in more than one engine: several in one window (the registry's), or the
 	 * standalone trial's separate windows.
 	 */
 	engineTrial: Schema.optionalKey(
 		Schema.Struct({
 			/** The shown tab's engine. */
-			current: Schema.Literals(["WebKit", "Chromium"]),
+			current: EngineId,
 			sameWindow: Schema.Boolean,
 			/** The shown page's origin, when it is a web page whose engine can change. */
 			origin: Schema.NullOr(Schema.String),
-			/** The engine the origin's pages open in. */
-			siteEngine: Schema.NullOr(Schema.Literals(["WebKit", "Chromium"])),
+			/** The engine the origin's pages open in: the person's choice, or the site's default. */
+			siteEngine: Schema.NullOr(EngineId),
+			/** The engines a site can be set to open in, in the order to offer them. */
+			engines: Schema.Array(EngineChoice),
 		}),
 	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */

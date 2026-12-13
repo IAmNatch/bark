@@ -10,8 +10,8 @@ import {
 	type Action,
 	ACTIONS,
 	actionAvailable,
+	actionCommands,
 	type ActionId,
-	actionTitle,
 	type ArchivedTab,
 	type BrowserState,
 	type History,
@@ -19,6 +19,7 @@ import {
 	providerControl,
 	resolveInput,
 	searchUrl,
+	type ShellCommand,
 	splitOf,
 	type Tab,
 } from "@bark/protocol"
@@ -45,7 +46,8 @@ export type PaletteItem = Data.TaggedEnum<{
 		readonly keywords: ReadonlyArray<string>
 	}
 	ModCommand: { readonly title: string; readonly url: string; readonly name: string }
-	RunAction: { readonly action: Action; readonly title: string }
+	/** One of the browser's actions, and what running it sends (`actionCommands`). */
+	RunAction: { readonly action: Action; readonly title: string; readonly command: ShellCommand }
 }>
 export const PaletteItem = Data.taggedEnum<PaletteItem>()
 
@@ -102,6 +104,7 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ShowShortcuts", ["hotkeys", "keybindings"]],
 	["SendFeedback", ["bug", "report", "idea", "feature", "request", "suggest", "contact", "support"]],
 	["OpenInOtherEngine", ["switch engine", "reopen"]],
+	["SetSiteEngine", ["switch engine", "webkit", "chromium", "safari"]],
 	["ShowSettings", ["preferences", "prefs", "options", "config"]],
 	["ClearBrowsingData", ["delete history", "clear history", "cookies", "cache", "privacy"]],
 	["ToggleFullScreen", ["fullscreen"]],
@@ -256,8 +259,10 @@ export const paletteSections = (
 	)
 	const actions = splitting
 		? []
-		: ACTIONS.filter((action) => actionAvailable(action.id, browser)).map((action) =>
-				PaletteItem.RunAction({ action, title: actionTitle(action, browser) }),
+		: ACTIONS.filter((action) => actionAvailable(action.id, browser)).flatMap((action) =>
+				actionCommands(action, browser).map(({ title, command }) =>
+					PaletteItem.RunAction({ action, title, command }),
+				),
 			)
 	const suggestions = [
 		...section(

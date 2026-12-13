@@ -30,6 +30,7 @@ import {
 	DEFAULT_BROWSING_DATA,
 	DEFAULT_PROFILE_ID,
 	drawsOwnButtons,
+	EngineId,
 	type Extension,
 	ExtensionInstall,
 	extensionIdOf,
@@ -48,6 +49,7 @@ import {
 	SearchEngine,
 	SettingsSection,
 	ShellCommand,
+	siteEnginesOf,
 	type Theme,
 	ThemeId,
 	ThemeMode,
@@ -176,6 +178,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedSection: { section: SettingsSection },
 	PressedSectionKey: { key: Schema.String },
 	ClickedAction: { id: ActionId },
+	ClickedSiteEngine: { engine: EngineId },
 	ClickedAddressBar: { place: AddressBarPlace },
 	ClickedArchiveAfter: { after: ArchiveAfter },
 	ClickedTheme: { id: ThemeId },
@@ -519,30 +522,22 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					ActionButton(h, browser, "OpenInOtherEngine"),
 				),
 			browser.engineTrial &&
-				actionAvailable("ToggleSiteEngine", browser) &&
-				(browser.engineTrial.sameWindow
-					? Row(
-							h,
-							"Open this site in WebKit",
-							`Pages from ${browser.engineTrial.origin} open in WebKit, which plays protected video in full quality.`,
-							Switch(
-								h,
-								"Open this site in WebKit",
-								browser.engineTrial.siteEngine === "WebKit",
-								SettingsMessage.ClickedAction({ id: "ToggleSiteEngine" }),
-							),
-						)
-					: Row(
-							h,
-							"Use Chromium for this site",
-							`Open addresses for ${browser.engineTrial.origin} from the command bar in Chromium until you close this window.`,
-							Switch(
-								h,
-								"Use Chromium for this site",
-								browser.engineTrial.siteEngine === "Chromium",
-								SettingsMessage.ClickedAction({ id: "ToggleSiteEngine" }),
-							),
-						)),
+				browser.engineTrial.siteEngine !== null &&
+				actionAvailable("SetSiteEngine", browser) &&
+				Row(
+					h,
+					"Open this site in",
+					browser.engineTrial.sameWindow
+						? `Pages from ${browser.engineTrial.origin} open in this engine, and this tab moves with them.`
+						: `Addresses for ${browser.engineTrial.origin} from the command bar open in this engine until you close this window.`,
+					Segmented(
+						h,
+						"Open this site in",
+						siteEnginesOf(browser).map((engine) => ({ value: engine.id, label: engine.name })),
+						browser.engineTrial.siteEngine,
+						(engine) => SettingsMessage.ClickedSiteEngine({ engine }),
+					),
+				),
 			...SearchRows(h, browser, model),
 		]),
 		Group(h, "Layout", [
@@ -1889,6 +1884,7 @@ export const SettingsNoDeps = SettingsDef.make({
 			return $.evolve({ section }).run(HtmlCommand.focus(SectionTab.at(section), silent))
 		},
 		ClickedAction: ($, { id }) => $.run(runAction(id)),
+		ClickedSiteEngine: ($, { engine }) => $.run(send(ShellCommand.cases.SetSiteEngine.make({ engine }))),
 		ClickedAddressBar: ($, { place }) =>
 			$.model.browser?.addressBar === place
 				? $.model

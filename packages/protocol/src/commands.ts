@@ -35,6 +35,7 @@ import { SplitId, SplitSide } from "./split.ts"
 import { TabId } from "./tab-id.ts"
 import { TabZone, GroupId } from "./tab.ts"
 import { AppIcon, WindowButton, AppMenu, HapticPattern } from "./state.ts"
+import { EngineId } from "./engines.ts"
 
 export const ShellCommand = Schema.TaggedUnion({
 	OpenTab: { input: Schema.String },
@@ -77,6 +78,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	EditTabName: { id: TabId },
 	/** Runs one of the browser's actions (`actions.ts`), on the active tab when it needs one. */
 	RunAction: { id: ActionId },
+	/** Opens the shown page's site in `engine` from now on, and moves its tab there. */
+	SetSiteEngine: { engine: EngineId },
 	OpenPalette: { mode: PaletteMode },
 	/** Opens the site controls under the button at `anchor`, or closes them when they are open. */
 	OpenSiteControls: { anchor: Rect },
