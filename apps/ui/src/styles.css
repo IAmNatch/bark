@@ -1669,9 +1669,25 @@ ul {
 	}
 }
 
+/*
+ * A row's close button takes no room until the row is hovered or focused, so the title runs to the row's
+ * end rather than stopping short of an invisible button.
+ */
+.tab > .tab-close {
+	width: 0;
+	margin-right: 4px;
+	overflow: hidden;
+}
+
 .tab:hover .tab-close,
 .tab:focus-within .tab-close {
 	opacity: 1;
+}
+
+.tab:hover > .tab-close,
+.tab:focus-within > .tab-close {
+	width: 24px;
+	margin-right: 6px;
 }
 
 .tab-close:hover {
@@ -1833,8 +1849,11 @@ ul {
 	margin-right: 4px;
 }
 
-/* Each tab's close shows on its own part, not across the whole row. */
+/* Each tab's close shows on its own part, not across the whole row, and takes no room until it does. */
 .split-row.tab .split-part:not(:hover, :focus-within) .tab-close {
+	width: 0;
+	margin-right: 2px;
+	overflow: hidden;
 	opacity: 0;
 }
 
@@ -7905,19 +7924,6 @@ button.arc-card:disabled:active {
 .tab-sound:hover {
 	background: var(--hover);
 	color: var(--text);
-}
-
-/* The close button takes the speaker's place on hover, so the row keeps its width for the title. */
-.tab:has(.tab-sound) .tab-close {
-	width: 0;
-	margin-right: 4px;
-	overflow: hidden;
-}
-
-.tab:has(.tab-sound):hover .tab-close,
-.tab:has(.tab-sound):focus-within .tab-close {
-	width: 24px;
-	margin-right: 6px;
 }
 
 /*
