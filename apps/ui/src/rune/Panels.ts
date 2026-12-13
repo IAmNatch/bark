@@ -7,6 +7,7 @@ import {
 } from "@bark/protocol"
 import { MENU_WIDTH, MENU_MARGIN, MENU_ROW_HEIGHT, MENU_SEPARATOR_HEIGHT } from "../menu-nav.ts"
 import { addressAnchor } from "../top-bar.ts"
+import { siteStyle, sitePaint } from "./Site.ts"
 import { splitDragStyle } from "./SplitDrag.ts"
 import { welcomeStyle } from "./Welcome.ts"
 import type { Node } from "./Host.ts"
@@ -57,26 +58,23 @@ group("little-arc-toast", {
 group("little-arc-open peek-open settings-button prompt-button", { ...button, background: "field" })
 group("little-arc-keys new-menu-shortcut palette-keys", { ...row, gap: 2, ...secondary })
 group(
-	"little-arc-site palette-input palette-title new-menu-title bark-menu-label peek-heading site-row-text site-secure te-themes te-wave settings-panel settings-row-text dl-text spacer",
+	"little-arc-site palette-input palette-title new-menu-title bark-menu-label peek-heading te-themes te-wave settings-panel settings-row-text dl-text spacer",
 	{ expand: true },
 )
-group(
-	"little-arc-address peek-address site-row-state palette-detail palette-hint settings-row-detail dl-detail",
-	secondary,
-)
+group("little-arc-address peek-address palette-detail palette-hint settings-row-detail dl-detail", secondary)
 group("palette-field", { ...row, height: 46, inset: [0, 8, 0, 8] })
-group("palette-results site-scroll settings-content dl-list arc-list", { expand: true, gap: 2 })
+group("palette-results settings-content dl-list arc-list", { expand: true, gap: 2 })
 group("palette-row settings-section", { ...button, height: 36, gap: 9 })
 group("new-menu-row", { ...button, height: 30, gap: 9 })
 group("bark-menu-row", { ...button, height: MENU_ROW_HEIGHT })
 group("bark-menu-check", { width: 16 })
-group("bark-menu-header site-heading palette-heading settings-group-title", {
+group("bark-menu-header palette-heading settings-group-title", {
 	...secondary,
 	height: 22,
 	justify: "center",
 })
 group(
-	"site-actions site-footer site-zoom prompt-buttons te-modes te-row te-themes te-pad-buttons te-dials settings-segmented settings-row-control settings-panel-head dl-header dl-open arc-footer arc-header arc-card-head feedback-foot feedback-head icon-picker-title mod-titlebar",
+	"prompt-buttons te-modes te-row te-themes te-pad-buttons te-dials settings-segmented settings-row-control settings-panel-head dl-header dl-open arc-footer arc-header arc-card-head feedback-foot feedback-head icon-picker-title mod-titlebar",
 	row,
 )
 group("peek-header", { ...row, height: 44, inset: [0, 8, 0, 12] })
@@ -90,8 +88,7 @@ group("site-tile", {
 	background: "field",
 	font: "small",
 })
-group("site-row", { ...button, height: 38 })
-group("site-round te-mode te-pad-button te-page find-button icon-choice settings-icon-button dl-round", tool)
+group("te-mode te-pad-button te-page find-button icon-choice settings-icon-button dl-round", tool)
 group("te-pad", { height: 198, radius: 10 })
 group("te-pad-buttons te-modes", { ...row, gap: 1, background: "palette", radius: 8 })
 group("te-theme", { width: 32, height: 32 })
@@ -132,10 +129,10 @@ group("settings-switch", {
 })
 group("settings-switch-knob", { width: 15, height: 15, radius: 8, background: "palette" })
 group(
-	"archive-after archive-after-choices prompt-glyphs settings-nav-head settings-nav-profile settings-store-field settings-store-head settings-status mod-companion mod-command mod-site mod-surfaces boost-heading boost-chips boost-code-header",
+	"archive-after archive-after-choices prompt-glyphs settings-nav-head settings-nav-profile settings-store-field settings-store-head settings-status mod-companion mod-command mod-site mod-surfaces",
 	row,
 )
-group("archive-after-label feedback-status mod-copy settings-store-text boost-code-title", {
+group("archive-after-label feedback-status mod-copy settings-store-text", {
 	expand: true,
 })
 group("feedback-heading", { font: "heading", expand: true })
@@ -149,7 +146,7 @@ group("feedback-box", {
 	background: "line",
 })
 group("feedback-label", { ...row, expand: true, gap: 0 })
-group("feedback-attachments mod-settings mod-catalog boost-code", { gap: 8 })
+group("feedback-attachments mod-settings mod-catalog", { gap: 8 })
 group("archive-empty dl-empty settings-empty", {
 	...secondary,
 	expand: true,
@@ -213,7 +210,7 @@ export function panelStyle(
 			n.parent?.has("archive-after-label")
 		)
 			a.wrap = "1"
-		for (const prop of ["color", "size", "weight", "tracking"]) {
+		for (const prop of ["color", "size", "weight", "tracking", "family"]) {
 			const v = n.parent?.item?.attrs[prop]
 			if (v) a[prop] = v
 		}
@@ -235,7 +232,10 @@ export function panelStyle(
 	}
 	if (has("overlay") || has("little-arc") || has("mod-window")) {
 		full()
-		if (has("overlay")) delete a.fill
+		if (has("overlay")) {
+			delete a.fill
+			sitePaint(a)
+		}
 		return
 	}
 	if (n.parent?.has("overlay")) {
@@ -246,6 +246,7 @@ export function panelStyle(
 		return
 	}
 	if (splitDragStyle(n, a, w, h, state)) return
+	if (siteStyle(n, a, w, h, overlay ?? null)) return
 	if (
 		(has("little-arc-address") && w < 640) ||
 		(has("little-arc-keys") && w < 550) ||
@@ -335,10 +336,6 @@ export function panelStyle(
 	}
 	if (has("prompt-card")) style({ gap: 10, padding: 4 })
 	if (has("prompt-buttons")) a.justify = "end"
-	if (has("site-row") && n.tag !== "button") {
-		delete a.hover
-		delete a.press
-	}
 	if (has("te-dials")) a.gap = "18"
 	if (
 		has("palette-backdrop") ||
@@ -393,22 +390,21 @@ export function panelStyle(
 	}
 	if (has("bark-menu-header")) a.height = "26"
 	if (has("bark-menu-rule")) a.height = String(MENU_SEPARATOR_HEIGHT - 6)
-	if (has("site-action") || has("site-round")) a.anchor = "1"
 	if (has("site-extensions")) {
-		a.columns = "5"
-		a.gap = "4"
+		a.columns = "4"
+		a.gap = "8"
+		style({ margin: [0, 6, 2, 6] })
 	}
-	if (has("site-secure")) style({ ...row, ...secondary })
 	if (has("site-pin")) {
 		at(36, 0)
 		style({ width: 20, height: 20, justify: "center", radius: 10, background: "palette" })
 	}
 	if (has("site-tile")) delete a.grow
-	if (has("site-popover")) {
+	if (has("prompt-popover")) {
 		const location = state ? addressAnchor(state, w) : undefined
 		panel(
 			344,
-			has("prompt-popover") ? (overlay?._tag === "SignIn" ? 245 : 176) : 530,
+			overlay?._tag === "SignIn" ? 245 : 176,
 			(anchor?.x ?? location?.x ?? w / 2) - 152,
 			(anchor ? anchor.y + anchor.height : (location?.bottom ?? 20)) + 6,
 		)
@@ -446,8 +442,6 @@ export function panelStyle(
 		if (get("aria-pressed") === "true") a.selected = "1"
 	}
 	if (has("te-theme")) delete a.fill
-	if (has("site-action"))
-		style({ ...button, expand: true, justify: "center", background: "field", height: 36 })
 
 	if (n.tag === "input" && get("role") === "combobox") {
 		a.navigate = "1"
@@ -535,7 +529,6 @@ export function panelStyle(
 	}
 	if (
 		has("palette-results") ||
-		has("site-scroll") ||
 		has("settings-content") ||
 		has("settings-nav") ||
 		has("dl-list") ||

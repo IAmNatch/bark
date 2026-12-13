@@ -374,7 +374,7 @@ const ZapRow = (h: H, boost: Boost | null) => {
 					h,
 					"zap",
 					"Zap",
-					zapped === 0 ? "Click things on the page to hide them" : `${zapped} hidden`,
+					zapped === 0 ? "Click an element to hide it" : `${zapped} hidden`,
 				),
 			),
 		zapped > 0 &&

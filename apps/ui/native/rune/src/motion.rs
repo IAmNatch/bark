@@ -29,6 +29,12 @@ impl Item {
             (enter(0.94, 0.9, 1., 5.), 0.17, 0.04, 0.11)
         } else if has("bark-menu") || self.attrs.contains_key("actions") {
             (enter(0.96, 0., 0., -3.), 0.15, 0., 0.10)
+        } else if let Some(tip) = self
+            .attrs
+            .get("siteCard")
+            .and_then(|v| v.parse::<f32>().ok())
+        {
+            (enter(0.92, tip, 0., -1.), 0.22, 0., 0.15)
         } else if has("site-popover") || has("icon-picker") {
             (enter(0.955, 0.5, 0., -5.), 0.18, 0.04, 0.12)
         } else if has("te-popover") {

@@ -369,3 +369,109 @@ it.each(["meta", "ctrl"])(
 		}
 	},
 )
+
+it("anchors Site Controls at the trigger and keeps the footer outside the scroll viewport", async () => {
+	const { doc, patches } = documentFixture("view=overlay", {
+		...sidebar(1),
+		site: {
+			origin: "https://example.org",
+			muted: false,
+			zoom: 100,
+			boost: null,
+			boostHost: "example.org",
+			permissions: {
+				Camera: "Ask",
+				Microphone: "Ask",
+				Location: "Ask",
+				Notifications: "Ask",
+				Apps: "Ask",
+			},
+		},
+		supportsExtensions: false,
+		overlay: { _tag: "SiteControls", anchor: { x: 425, y: 43, width: 28, height: 28 } },
+	})
+	try {
+		doc.resize({ width: 500, height: 480 })
+		await vi.waitFor(() => expect(doc.find("More Site Controls")).toBeDefined())
+		const attrs = (name: string) => projected(patches).get(doc.find(name)!)?.attrs
+		expect(attrs("site-popover")).toMatchObject({
+			width: "304",
+			left: "188",
+			top: "88",
+			tip: "251",
+			maxHeight: "380",
+		})
+		expect(attrs("site-popover")?.height).toBeUndefined()
+		expect(attrs("site-popover")?.scroll).toBeUndefined()
+		expect(attrs("site-scroll")).toMatchObject({ scroll: "1", shrink: "1" })
+		expect(attrs("site-arrow")).toMatchObject({ left: "233", top: "-14", inert: "1" })
+		expect(attrs("site-footer")?.height).toBe("45")
+		expect(attrs("site-row-icon")).toMatchObject({ width: "40", height: "40", round: "1" })
+		expect(attrs("boost-row-button")).toMatchObject({ height: "52", gap: "12" })
+		doc.resize({ width: 900, height: 800 })
+		expect(attrs("site-popover")).toMatchObject({ left: "287", tip: "152", maxHeight: "700" })
+		expect(attrs("site-arrow")?.left).toBe("134")
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("updates permission icons, state text and action feedback in an open site panel", async () => {
+	const initial = {
+		...sidebar(1),
+		site: {
+			origin: "https://example.org",
+			muted: false,
+			zoom: 100,
+			boost: null,
+			boostHost: "example.org",
+			permissions: {
+				Camera: "Ask",
+				Microphone: "Ask",
+				Location: "Ask",
+				Notifications: "Ask",
+				Apps: "Ask",
+			},
+		},
+		overlay: { _tag: "SiteControls", anchor: { x: 160, y: 40, width: 28, height: 28 } },
+	} as const
+	const { doc, patches, commands, state } = documentFixture("view=overlay", initial)
+	try {
+		const click = (name: string) => doc.input({ kind: "click", id: doc.find(name)! })
+		const icon = (label: string) => {
+			const items = projected(patches)
+			return items.get(items.get(doc.find(label)!)!.children[0]!)?.attrs
+		}
+		await vi.waitFor(() => expect(doc.find("Camera, Ask")).toBeDefined())
+		expect(icon("Camera, Ask")?.fill).toBe("siteWell")
+		click("Camera, Ask")
+		await vi.waitFor(() =>
+			expect(commands).toContainEqual({
+				_tag: "SetSitePermission",
+				permission: "Camera",
+				setting: "Allow",
+			}),
+		)
+		state({
+			...initial,
+			site: {
+				...initial.site,
+				permissions: { ...initial.site.permissions, Camera: "Allow", Microphone: "Block" },
+			},
+		})
+		await vi.waitFor(() => expect(doc.find("Camera, Allowed")).toBeDefined())
+		expect(icon("Camera, Allowed")?.fill).toBe("ink-text")
+		expect(icon("Microphone, Blocked")?.fill).toBe("siteBlockedFill")
+		click("Sound, On")
+		click("Zoom In")
+		click("boost-row-button")
+		click("Copy Link")
+		await vi.waitFor(() => expect(doc.find("Copied")).toBeDefined())
+		expect(commands).toContainEqual({ _tag: "ToggleSiteMuted" })
+		expect(commands).toContainEqual({ _tag: "ZoomSite", direction: "In" })
+		expect(commands).toContainEqual({ _tag: "ZapElements" })
+		expect(icon("Copied")?.confirm).toBe("1")
+	} finally {
+		doc.dispose()
+	}
+})

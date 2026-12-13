@@ -316,21 +316,23 @@ impl Tree {
                     .color(color("color").unwrap_or(rune::Color::WHITE)),
             )
         } else if let Some(value) = &item.text {
-            let label=text(value.clone());
- let label=if attr("wrap").is_some(){label.wrap()}else{label.truncate()};
- let label=if attr("centerText").is_some(){label.align(rune::Align::Center)}else{label};
- label
-                .shrink()
-                .color(color("color").unwrap_or_else(|| hex("#222").unwrap()))
-                .font(
-                    TextStyle::new(
-                        number("size").unwrap_or(13.),
-                        number("weight").unwrap_or(500.),
-                    )
-                    .tracking(number("tracking").unwrap_or(0.)),
-                )
+            let mut font = TextStyle::new(number("size").unwrap_or(13.), number("weight").unwrap_or(500.))
+                .tracking(number("tracking").unwrap_or(0.));
+            match attr("family") {
+                Some("font-serif") => font.family = rune::Family::Named("New York, Georgia"),
+                Some("font-mono") => font.family = rune::Family::SystemMono,
+                Some("font-rounded") => font.family = rune::Family::Named("SF Pro Rounded, Arial Rounded MT Bold"),
+                Some("font-original") => font.italic = true,
+                _ => {}
+            }
+            let label = text(value.clone());
+            let label = if attr("wrap").is_some() { label.wrap() } else { label.truncate() };
+            let label = if attr("centerText").is_some() { label.align(rune::Align::Center) } else {label};
+            label.shrink().color(color("color").unwrap_or_else(|| hex("#222").unwrap())).font(font)
         } else if let Some(edit) = self.edits.get(&id) {
-            let mut field=text_input(edit,TextStyle::new(number("size").unwrap_or(13.),500.));
+            let mut font = TextStyle::new(number("size").unwrap_or(13.),500.);
+            if attr("family")==Some("font-mono") { font.family = rune::Family::SystemMono; }
+            let mut field = text_input(edit, font);
             if item.tag!="textarea" { field=field.single_line(); }
             if attr("type")==Some("password") { field=field.secure(); }
             if (self.surface==0 && attr("widgetField").is_none()) || attr("autofocus").is_some(){ field=field.autofocus(); }
@@ -486,7 +488,28 @@ impl Tree {
         if class("te-handle") || (class("te-swatch") && attr("selected").is_some()) {
             el = el.border(2., rune::Color::WHITE)
         }
-        if attr("panel").is_some() {
+        if class("site-scroll") || class("boost-code") {
+            el = el.scroll_edge_fade(14.).scroll_margin(14.);
+        }
+        if attr("siteCard").is_some() {
+            let surface = color("fill").unwrap_or(rune::Color::WHITE);
+            let dark = self.palette.get("scheme").is_some_and(|s| s == "dark");
+            el = el
+                .gradient(
+                    surface,
+                    surface.mix(rune::Color::BLACK, if dark { 0.11 } else { 0.028 }),
+                )
+                .shadow(
+                    10.,
+                    28.,
+                    rune::Color::BLACK.alpha(if dark { 0.28 } else { 0.17 }),
+                )
+                .border_gradient(
+                    0.7,
+                    rune::Color::WHITE.alpha(if dark { 0.18 } else { 0.9 }),
+                    rune::Color::BLACK.alpha(0.12),
+                );
+        } else if attr("panel").is_some() {
             el = el
                 .shadow(8., 30., hex("#00000028").unwrap())
                 .border(1., hex("#88888830").unwrap());
@@ -551,22 +574,39 @@ impl Tree {
         }
         if let Some(mode) = attr("switch") {
             let on = mode == "on";
+            let boost = class("boost-switch");
+            let (width, height, inset) = if boost {
+                (36., 22., 3.)
+            } else {
+                (28., 16., 2.)
+            };
+            let size = height - 2. * inset;
             let thumb = col()
                 .key("switch-thumb")
-                .w(12.)
-                .h(12.)
-                .radius(6.)
-                .offset(if on { 14. } else { 2. }, 2.)
-                .fill(rune::Color::WHITE);
-            if !class("ob-part-usage") {
+                .w(size)
+                .h(size)
+                .radius(size / 2.)
+                .offset(if on { width - size - inset } else { inset }, inset)
+                .fill(if boost {
+                    token("ink-palette")
+                } else {
+                    rune::Color::WHITE
+                });
+            if !class("ob-part-usage") && !boost {
                 el = el.child(col().grow(1.));
             }
+            let track = match (boost, on) {
+                (true, true) => "ink-text",
+                (true, false) => "siteWellHover",
+                (false, true) => "ink-accent",
+                (false, false) => "ink-muted",
+            };
             el = el.child(
                 row()
-                    .w(28.)
-                    .h(16.)
-                    .radius(8.)
-                    .fill(token(if on { "ink-accent" } else { "ink-muted" }))
+                    .w(width)
+                    .h(height)
+                    .radius(height / 2.)
+                    .fill(token(track))
                     .child(thumb),
             );
         }
@@ -623,7 +663,10 @@ impl Tree {
             el = el.opacity(opacity)
         }
         if let Some(r) = number("radius") {
-            el = el.radius(r).continuous_corners()
+            el = el.radius(r);
+            if attr("round").is_none() {
+                el = el.continuous_corners();
+            }
         }
         if attr("shadow").is_some() {
             el = el.shadow(
@@ -636,6 +679,17 @@ impl Tree {
                 })
                 .unwrap(),
             );
+        }
+        if class("site-action") {
+            el = el.border_gradient(
+                0.7,
+                rune::Color::WHITE.alpha(0.19),
+                rune::Color::BLACK.alpha(0.13),
+            );
+        } else if class("site-footer")
+            && let Some(line) = self.palette.get("ink-line").and_then(|v| hex(v))
+        {
+            el = el.border_sides([1., 0., 0., 0.], line);
         }
         if class("drop-before") || class("drop-after") || class("drop-onto") {
             let c = color("color").unwrap();
