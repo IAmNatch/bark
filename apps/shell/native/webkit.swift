@@ -144,6 +144,16 @@ func makeCookie(_ details: [String: Any]) -> HTTPCookie? {
   }
   return HTTPCookie(properties: properties)
 }
+/// A web page's view, which tells Bark of the keys it acts on (`PageHandlers.keyDown`). The page gets
+/// them too: WebKit hands a key to the page before it can say whether the page used it.
+final class PageWebView: WKWebView {
+  var keyDown: ((NSEvent) -> Void)?
+  override func keyDown(with event: NSEvent) {
+    keyDown?(event)
+    super.keyDown(with: event)
+  }
+}
+
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
   let id: Int
   let ui: Bool
@@ -187,8 +197,15 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       config.userContentController.addUserScript(
         WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    let page = PageWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    view = page
     super.init()
+    if !ui {
+      // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
+      page.keyDown = { [weak self] event in
+        if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
+      }
+    }
     #if EMBEDDED
     container.addSubview(view)
     #endif
@@ -487,11 +504,49 @@ func barkEmit(_ json: UnsafePointer<CChar>)
 
 // Coordinates sent by Bark start at the top left. Leave hits outside the page to the
 // Chromium siblings (including the sidebar) underneath this transparent container.
+/// A Chromium view's place over a native surface, with its rounded corners.
+struct Hole {
+  let rect: NSRect
+  let radius: CGFloat
+  var path: CGPath {
+    let radius = min(radius, rect.width / 2, rect.height / 2)
+    return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+  }
+}
+
 final class WebSurface: NSView {
   override var isFlipped: Bool { true }
+  /// Where Chromium views stacked above this one are. AppKit draws every native surface over
+  /// Chromium's one compositor, so the surface is cut away there, and leaves their clicks to them.
+  var holes: [Hole] = [] { didSet { cutHoles() } }
   override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    if holes.contains(where: { $0.path.contains(local) }) { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
+  }
+  override func layout() {
+    super.layout()
+    cutHoles()
+  }
+  private func cutHoles() {
+    wantsLayer = true
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if holes.isEmpty {
+      layer.mask = nil
+      return
+    }
+    let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+    mask.frame = layer.bounds
+    mask.fillRule = .evenOdd
+    let path = CGMutablePath()
+    path.addRect(layer.bounds)
+    for hole in holes { path.addPath(hole.path) }
+    mask.path = path
+    layer.mask = mask
   }
 }
 
@@ -531,6 +586,20 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
     }
     return 0
   }
+  if op == "pressEscape", let pointer, ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+    // Exercise the key path from AppKit's first responder in the smoke window.
+    let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
+    guard let window = parent.window else { return 0 }
+    for type: NSEvent.EventType in [.keyDown, .keyUp] {
+      if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+        keyCode: 53) {
+        window.sendEvent(event)
+      }
+    }
+    return 0
+  }
   guard op == "stack" else { apply(cmd); return 0 }
   guard let pointer, let order = cmd["pages"] as? [Int] else { return 0 }
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
@@ -540,12 +609,18 @@ public func barkApply(_ json: UnsafePointer<CChar>, _ pointer: UnsafeMutableRawP
   }
   // The overlay parks below the sidebar when closed. Hide it there because AppKit
   // draws every native web surface over Electron's shared compositor.
+  let holes = cmd["holes"] as? [[[Double]]] ?? []
   for (index, id) in order.enumerated() {
     guard let tab = pages[id] else { continue }
     let surface = tab.container
     surface.isHidden = tab.ui && index == 0
     surface.frame = parent.bounds
     surface.autoresizingMask = [.width, .height]
+    surface.holes = (index < holes.count ? holes[index] : []).compactMap { hole in
+      hole.count == 5
+        ? Hole(rect: NSRect(x: hole[0], y: hole[1], width: hole[2], height: hole[3]), radius: hole[4])
+        : nil
+    }
     parent.addSubview(surface, positioned: .above, relativeTo: nil)
   }
   return 0

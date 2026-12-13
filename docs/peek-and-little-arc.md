@@ -6,9 +6,10 @@ it; **Open in Tab** (⌘O) keeps the page, history and all, as a Today tab. Link
 (subdomains count: `mail.google.com` and `docs.google.com` are one site), ⌘-clicks, popups and tabs an agent
 drives open as they always did. The page is a view of its own over the overlay view, which draws the card's frame. A page in Peek
 whose renderer crashes would leave the card blank, so it becomes a Today tab instead, which says it
-crashed, with Reload. Where WebKit shares the window with Chromium (macOS beta builds), Peek's page is
-WebKit's: the overlay there is a WKWebView, which AppKit draws over every Chromium page, so only a WKWebView
-stacked above it shows in the card. It takes the sign-ins WebKit lacks from Chromium before it loads.
+crashed, with Reload. Where WebKit shares the window with Chromium (macOS beta builds), Peek's page opens
+in the engine its site does, as a tab would ([Engines](engines.md)); a WebKit page takes the sign-ins WebKit
+lacks from Chromium before it loads. Escape in a WebKit page closes Peek too, though the page sees the key as
+well: WebKit cannot hold a key back from the page, as Chromium can.
 
 Links from other apps open in **Little Arc**: a small window of its own, in the profile on screen, with
 Back, Forward, Reload, the page's title, Copy Link and **Open in Bark**, which moves the page into the

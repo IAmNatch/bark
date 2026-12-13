@@ -293,6 +293,10 @@ export const makeView = (
 			Resource: () => {},
 			Result: () => {},
 			Shortcut: () => {},
+			// The page has the key already: WebKit cannot hold it back for the handler, as Chromium can.
+			KeyDown: ({ key }) => {
+				if (profile !== null) handlers.keyDown?.(key)
+			},
 		})
 	}
 	return { view, receive, loadUi: (url: string) => send({ op: "ui", id, url }) }

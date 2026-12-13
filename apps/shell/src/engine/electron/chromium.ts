@@ -53,7 +53,7 @@ Effect.runPromise(
 		if (embedded) {
 			if (smoke) {
 				const [first] = BaseWindow.getAllWindows()
-				yield* checkHybrid(embedded.clickAt)
+				yield* checkHybrid(embedded.clickAt, embedded.pressEscape)
 				if (app.isPackaged && process.env.BARK_TRIAL_FAIRPLAY === "1") {
 					const browser = yield* Browser
 					const id = browser.activeTabId()

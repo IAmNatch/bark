@@ -4086,9 +4086,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const openPeek = (owner: Profile, url: string, opener: TabId) => {
 			dropPeek()
-			// With both engines in the window, AppKit draws the overlay's WKWebView, and the card in it, over
-			// every Chromium page, and it takes their clicks: only a WKWebView stacked above it shows in the card.
-			const view = hybrid ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
+			// With both engines in the window, the page opens in the engine its site does, as a tab would.
+			const webKit = hybrid !== undefined && engineForAddress(url) === "WebKit"
+			const view = webKit ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
 			view.setBorderRadius(10)
 			const contents = view.page
 			const current = () => peek?.view === view
@@ -4143,10 +4143,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openOverlay(Overlay.cases.Peek.make({}), false)
 			contents.focus()
 			// A WebKit page takes the sign-ins WebKit lacks from Chromium, as a WebKit tab does when it opens.
-			const carry =
-				hybrid && trialUrl(url)
-					? hybrid.carryCookies(owner.session, url, "WebKit", "Fill")
-					: undefined
+			const carry = webKit ? hybrid.carryCookies(owner.session, url, "WebKit", "Fill") : undefined
 			loadCarrying(contents, carry, () => {
 				if (current() && !contents.isDestroyed()) contents.load(url)
 			})

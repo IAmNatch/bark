@@ -87,7 +87,10 @@ const requestWebKit = Effect.fn("Trial.requestWebKit")(function* (page: Page) {
 		.pipe(untilTrue)
 })
 
-export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) => number) =>
+export const checkHybrid = (
+	click: (host: HostWindow, x?: number, y?: number) => number,
+	pressEscape: (host: HostWindow) => number,
+) =>
 	Effect.gen(function* () {
 		const browser = yield* Browser
 		/** Clicks natively at `at` in the window, the palette's input or the middle; `page` must get it. */
@@ -192,37 +195,64 @@ export const checkHybrid = (click: (host: HostWindow, x?: number, y?: number) =>
 				return yield* Effect.die("Clearing site data left storage in " + page.title())
 		}
 		console.log("Local site data cleared in both engines")
-		// A Pinned tab's link to another site floats in Peek. AppKit draws the overlay's WKWebView, with
-		// Peek's card, over every Chromium page, so the page in the card must show and take clicks above it.
-		const pinned = browser.state().tabs.find((tab) => browser.contentsOf(tab.id) === second)?.id
-		if (!pinned) return yield* Effect.die("Missing the Chromium tab")
-		browser.run({ _tag: "SelectTab", id: pinned })
-		browser.run({ _tag: "MoveTab", id: pinned, zone: "Pinned", index: 0 })
+		// A Pinned tab's link to another site floats in Peek, in the engine of the site it opens, over a tab
+		// of either engine. AppKit draws every WKWebView over Chromium's one compositor, so the overlay's
+		// WKWebView, and a WebKit tab under it, must leave Peek's Chromium page showing and taking clicks.
+		const tabOf = (page: Page) =>
+			browser.state().tabs.find((tab) => browser.contentsOf(tab.id) === page)?.id
 		const elsewhere = second.url().replace("//127.0.0.1:", "//localhost:")
-		yield* second.run(`(() => {
-			const link = document.body.appendChild(document.createElement("a"))
-			link.href = ${JSON.stringify(elsewhere)}
-			link.target = "_blank"
-			link.click()
-			return true
-		})()`)
-		const inPeek = () =>
-			browser.window.views().find((view) => view.page.url().startsWith(elsewhere))?.page
-		yield* waitUntil(() => browser.state().peek !== null && inPeek() !== undefined)
-		const peeked = inPeek()
-		if (!peeked) return yield* Effect.die("Missing the page in Peek")
-		yield* waitUntil(() => !peeked.isLoading() && peeked.title().includes("Engine check"))
-		if (peeked.id >= 0) return yield* Effect.die("Peek's page must be WebKit's to show over the overlay")
-		const frame = browser.state().peek?.frame
-		if (!frame) return yield* Effect.die("Peek closed")
-		yield* testClick(peeked, false, { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 + 20 })
+		const peekFrom = (opener: Page, engine: "WebKit" | "Chromium") =>
+			Effect.gen(function* () {
+				const id = tabOf(opener)
+				if (!id) return yield* Effect.die("Missing the tab Peek opens from")
+				browser.run({ _tag: "SelectTab", id })
+				if (!browser.state().tabs.some((tab) => tab.id === id && tab.zone === "Pinned"))
+					browser.run({ _tag: "MoveTab", id, zone: "Pinned", index: 0 })
+				yield* opener.run(`(() => {
+					const link = document.body.appendChild(document.createElement("a"))
+					link.href = ${JSON.stringify(elsewhere)}
+					link.target = "_blank"
+					link.click()
+					return true
+				})()`)
+				const inPeek = () =>
+					browser.window.views().find((view) => view.page.url().startsWith(elsewhere))?.page
+				yield* waitUntil(() => browser.state().peek !== null && inPeek() !== undefined)
+				const peeked = inPeek()
+				if (!peeked) return yield* Effect.die("Missing the page in Peek")
+				yield* waitUntil(() => !peeked.isLoading() && peeked.title().includes("Engine check"))
+				if ((peeked.id < 0 ? "WebKit" : "Chromium") !== engine)
+					return yield* Effect.die("Peek's page should be " + engine + "'s")
+				const frame = browser.state().peek?.frame
+				if (!frame) return yield* Effect.die("Peek closed")
+				yield* testClick(peeked, false, {
+					x: frame.x + frame.width / 2,
+					y: frame.y + frame.height / 2,
+				})
+				return peeked
+			})
+		// Over a Chromium tab, and over a WebKit one, from which Open in Tab keeps it.
+		yield* peekFrom(second, "Chromium")
+		// Escape in the page closes Peek, in either engine.
+		const closesOnEscape = Effect.gen(function* () {
+			pressEscape(browser.window)
+			yield* waitUntil(() => browser.state().peek === null)
+		})
+		yield* closesOnEscape
+		const peeked = yield* peekFrom(back, "Chromium")
 		browser.run({ _tag: "OpenPeekInTab" })
 		const kept = browser.activeTabId()
-		if (kept === null || kept === pinned || browser.contentsOf(kept) !== peeked || peeked.isDestroyed())
+		if (kept === null || browser.contentsOf(kept) !== peeked || peeked.isDestroyed())
 			return yield* Effect.die("Open in Tab did not keep Peek's page")
 		yield* testClick(peeked)
-		console.log("Peek showed and kept a page over a Pinned Chromium tab")
-	}).pipe(Effect.timeout("55 seconds"))
+		console.log("Peek showed a Chromium page over Chromium and WebKit tabs, and kept it")
+		// With the site moved to WebKit, its page in Peek is WebKit's.
+		browser.runUserAction("ToggleSiteEngine", "Ui")
+		yield* waitUntil(() => peeked.isDestroyed())
+		yield* peekFrom(second, "WebKit")
+		yield* closesOnEscape
+		console.log("Peek showed a WebKit page over a Chromium tab")
+	}).pipe(Effect.timeout("80 seconds"))
 
 export const checkWebKit = Effect.gen(function* () {
 	const browser = yield* Browser
