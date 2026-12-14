@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	bark-rune Helper (Renderer).app, Chromium's renderer processes, under the hardened runtime: V8 compiles a
+	page's scripts to code it runs, so it needs to JIT, as Chrome's renderer helper does. Library validation
+	stays on: it loads only the framework, signed with the app. (`scripts/pack-rune.sh`)
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

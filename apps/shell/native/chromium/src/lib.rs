@@ -10,8 +10,9 @@
 //! knows (a script's value, a picture of it) goes through the DevTools protocol, which the browser
 //! process speaks without code of ours in the renderer.
 //!
-//! The framework is loaded from `Frameworks/` beside the executable's folder, as in an app bundle, and
-//! the same executable runs Chromium's helper processes (`child`). CEF shares the main thread's run
+//! The framework is loaded from `Frameworks/` beside the executable's folder, as in an app bundle. In
+//! Bark.app Chromium's helper processes run from `bark-rune Helper.app` and its variants beside it, sandboxed
+//! (`helper/`); a bare executable, as a workspace run builds, runs them as itself (`child`), unsandboxed. CEF shares the main thread's run
 //! loop: it asks for its work to be done (`on_schedule_message_pump_work`) and the main queue does it.
 
 use cef::*;
@@ -34,6 +35,19 @@ fn framework() -> Option<PathBuf> {
         .parent()?
         .join("../Frameworks/Chromium Embedded Framework.framework");
     path.exists().then(|| path.canonicalize().ok()).flatten()
+}
+
+/// The helper Chromium runs its other processes with in an app bundle: `bark-rune Helper.app` beside
+/// the framework (`scripts/pack-rune.sh`). CEF names it after this executable, and Chromium takes a
+/// renderer's and the GPU process's variant, `bark-rune Helper (Renderer).app` and `(GPU)`, from that
+/// name. `None` for a bare executable, as a workspace run builds, which is its own helper (`child`).
+fn helper() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let name = format!("{} Helper", exe.file_name()?.to_string_lossy());
+    let path = framework()?
+        .parent()?
+        .join(format!("{name}.app/Contents/MacOS/{name}"));
+    path.exists().then_some(path)
 }
 
 /// Loads the framework, once. `false` when this build has none beside it.
@@ -687,13 +701,28 @@ fn start(root: &str) -> bool {
     let Some(framework) = framework() else {
         return false;
     };
-    let exe = std::env::current_exe().unwrap_or_default();
+    // In Bark.app the helpers run sandboxed, each entering the sandbox before it loads the framework,
+    // and CEF finds them by this executable's name (`helper`): a path given to it would run every
+    // process from that one helper, not the variant each kind needs (a renderer's may JIT). A bare
+    // executable runs its helpers as itself, which cannot enter the sandbox.
+    let bundled = helper().is_some();
+    let subprocess = if bundled {
+        PathBuf::new()
+    } else {
+        std::env::current_exe().unwrap_or_default()
+    };
+    // The app the helpers belong to: `Frameworks` is in its `Contents`.
+    let bundle = bundled
+        .then(|| framework.parent()?.parent()?.parent().map(PathBuf::from))
+        .flatten()
+        .unwrap_or_default();
     let root = PathBuf::from(root);
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: i32::from(!bundled),
         external_message_pump: 1,
         command_line_args_disabled: 1,
-        browser_subprocess_path: CefString::from(exe.to_string_lossy().as_ref()),
+        browser_subprocess_path: CefString::from(subprocess.to_string_lossy().as_ref()),
+        main_bundle_path: CefString::from(bundle.to_string_lossy().as_ref()),
         framework_dir_path: CefString::from(framework.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         persist_session_cookies: 1,
@@ -2796,17 +2825,17 @@ wrap_app! {
             }
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
-            // by every run in the workspace, would ask for the login password each time. Only an app
-            // bundle, which is signed and stays the same app, uses the keychain.
-            let bundled = std::env::current_exe()
-                .is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/"));
-            if !bundled {
+            // by every run in the workspace, would ask for the login password each time. Only Bark.app,
+            // which is signed and stays the same app, uses the keychain.
+            if helper().is_none() {
                 line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
+            // `AperitifHelpers` would run Chromium's processes from helper apps of another set of
+            // names ("bark-rune Helper (Aperitif …)") than the ones CEF lays out and Bark.app has.
             line.append_switch_with_value(
                 Some(&CefString::from("disable-features")),
                 Some(&CefString::from(
-                    "Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater",
+                    "Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater,AperitifHelpers",
                 )),
             );
         }

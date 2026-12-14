@@ -46,6 +46,8 @@ Application identity (or `BARK_SIGN_IDENTITY`) and notarizes nothing. Without it
 `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` when they name an API key, and with the `asc` tool's saved
 sign-in otherwise. It needs Xcode 26 or later (the icon is an Icon Composer document), Rust (with
 `x86_64-apple-darwin` for `--arch x64`), Bun and Google Chrome (which renders the installer's background).
+The shell's build downloads the Chromium Embedded Framework for the arch packed (`cef_macos_aarch64` or
+`cef_macos_x86_64` in `apps/shell/dist/rune/cef`), and the app carries that one.
 
 Try a packed app with a profile of its own, so it neither takes nor changes the one in Application Support,
 and quit any installed Bark first (both are `dev.bark.browser` to macOS):
@@ -62,13 +64,21 @@ Contents/
                                 what macOS says when a page asks for the camera, microphone or location
   MacOS/Bark                    the launcher (apps/shell/native/launcher.swift)
   MacOS/bark-node               Node 24, from nodejs.org, checked against its SHASUMS256
-  MacOS/bark-rune               the native window (apps/ui/native/rune)
+  MacOS/bark-rune               the native window (apps/ui/native/rune), and Chromium's browser process
   Frameworks/libBarkNative.dylib  its Swift half
+  Frameworks/Chromium Embedded Framework.framework
+                                Chromium (CEF 158), which bark-rune loads at run time
+  Frameworks/bark-rune Helper.app, bark-rune Helper (GPU).app, (Renderer).app, (Plugin).app, (Alerts).app
+                                Chromium's other processes, one small executable in each
+                                (apps/shell/native/chromium/helper)
   Resources/app/main.js         the shell, with its helpers, the intro's sound and grain beside it
   Resources/bark                the command line tool (apps/cli), which Install Command Line Tool… links
   Resources/dock-icons/         the app icons' pictures for the Dock
   Resources/Assets.car, Bark.icns  the icon, for macOS 26 and for older macOS
 ```
+
+The app is about 566 MB on disk and its update zip about 231 MB (arm64), of which Chromium is 340 MB and
+135 MB: without it they were about 226 MB and 97 MB.
 
 Bark is two processes: the shell, in the Node the app carries, and the native window it starts and keeps
 up, starting it again if it crashes. The launcher is what macOS opens. It takes the link or file that
@@ -81,7 +91,23 @@ updates itself.
 Everything is signed inside out with the hardened runtime and a timestamp. `bark-rune` and the app carry
 `apps/shell/macos/Bark.entitlements`: the camera, the microphone and the location, which pages ask for.
 `bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`), and `bark`
-Bun's JIT entitlements (`apps/cli/entitlements.plist`). Pages run in WebKit's own processes, which need
-nothing of the app. The Rune app keeps no passkeys of its own (WebKit's are Safari's, and USB security keys
+Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
+need nothing of the app. Chromium's run in the helpers, each signed on its own: `bark-rune Helper
+(Renderer)` with `allow-jit`, for V8 (`apps/shell/macos/helper-renderer.entitlements`), `bark-rune Helper
+(GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), and the rest, which run the network,
+storage and audio services and the GPU process when SwiftShader is off, with nothing. None needs
+`allow-unsigned-executable-memory` or `disable-library-validation`: the helpers load only the framework,
+signed with the app. The framework and its `Libraries/` are signed too, before the helpers.
+
+Chromium finds the helpers by the name of the executable that starts it (CEF's rule), which is why they are
+`bark-rune Helper`: Chromium takes a renderer's helper, and the GPU process's when SwiftShader may run,
+from that name by adding ` (Renderer)` or ` (GPU)`, and a path given to it instead would run every kind
+from one helper. `bark-chromium` turns off Chromium's `AperitifHelpers`, which would look for a further set
+(`bark-rune Helper (Aperitif …)`) that CEF does not lay out. Each helper enters Chromium's sandbox before it
+loads the framework (`libcef_sandbox.dylib`), and is `LSUIElement`, so none shows in the Dock. In Bark.app
+Chromium keeps its cookie key in the login keychain as "Bark Chromium Safe Storage". An item the signed app
+made it reads without asking, also after an update (the item trusts the Developer ID and `bark-rune`'s
+identifier); an item something else made, such as an older workspace build, asks the person once. The bare
+executable of a workspace run uses a stand-in key instead. The Rune app keeps no passkeys of its own (WebKit's are Safari's, and USB security keys
 go through `bark-security-key`), so it needs no keychain group, and with it no provisioning profile;
 `apps/shell/macos/Bark.provisionprofile` is what one would embed if that changes.

@@ -44,6 +44,7 @@ import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
 import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
+import { appBundle, nativeBinary } from "./bundle.ts"
 import type { NativeEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
@@ -51,11 +52,9 @@ import { checkDownloads } from "../engine/trial/downloads.ts"
 import { checkPages } from "../engine/trial/pages.ts"
 
 /**
- * The installed app this runs from, when this is `Bark.app/Contents/Resources/app/main.js`
- * (`scripts/pack-rune.sh`): its version, baked in by `scripts/rune.ts`, and its resources. Run from the
- * workspace it is `undefined`, and Bark says it is "dev".
+ * The installed app this runs from (`bundle.ts`): its version, baked in by `scripts/rune.ts`, and its
+ * resources. Run from the workspace it is `undefined`, and Bark says it is "dev".
  */
-const appBundle = /^(.+\.app)\/Contents\/Resources\/app$/.exec(import.meta.dirname)?.[1]
 const packaged =
 	appBundle === undefined
 		? undefined
@@ -63,16 +62,11 @@ const packaged =
 				version: process.env.BARK_VERSION ?? "dev",
 				resourcesPath: join(appBundle, "Contents", "Resources"),
 			}
-/** The native process: beside the launcher in the app (`Contents/MacOS`), or where Cargo built it. */
-const binary =
-	appBundle === undefined
-		? join(import.meta.dirname, "release/bark-rune")
-		: join(appBundle, "Contents", "MacOS", "bark-rune")
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
  */
-const bundled = existsSync(binary) && realpathSync(binary).includes(".app/Contents/")
+const bundled = existsSync(nativeBinary) && realpathSync(nativeBinary).includes(".app/Contents/")
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
 /**
@@ -117,7 +111,7 @@ const launch = (
 		const axAnswers = new Map<number, string>()
 		let receivedIcon = false
 		const replay =
-			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(binary) : undefined
+			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(nativeBinary) : undefined
 		let input: ((event: typeof Input.Type) => boolean) | undefined
 		/** Takes what the native process said that is the shell's; the rest is the page engine's. */
 		const heard = (said: RuneLine) =>
@@ -324,7 +318,7 @@ const launch = (
 								id,
 								write,
 								(channel, payload) => dispatch({ _tag: "Message", id, channel, payload }),
-								replay ? binary : undefined,
+								replay ? nativeBinary : undefined,
 								import.meta.dirname,
 								pictures.stream((patch) =>
 									write("surface " + id + " " + JSON.stringify(patch)),
@@ -1095,7 +1089,9 @@ const launch = (
 	}).pipe(
 		Effect.scoped,
 		// The run's own native process and its window's appearance; a restart has new ones.
-		Effect.provide(Layer.mergeAll(NativeBridge.layer(binary, incoming.deliver), SystemAppearance.layer)),
+		Effect.provide(
+			Layer.mergeAll(NativeBridge.layer(nativeBinary, incoming.deliver), SystemAppearance.layer),
+		),
 	)
 
 /** What the native side's lines do once the browser is up (`mainLoop`). */
@@ -1117,7 +1113,7 @@ interface Running {
 
 /** The native process's alert for `askNow`, which blocks until it is answered: what it printed. */
 function askAtOnce(alert: string) {
-	const asked = spawnSync(binary, ["--ask", alert], { encoding: "utf8" })
+	const asked = spawnSync(nativeBinary, ["--ask", alert], { encoding: "utf8" })
 	return asked.status === 0 ? asked.stdout : undefined
 }
 

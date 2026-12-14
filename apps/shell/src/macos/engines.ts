@@ -1,14 +1,16 @@
 /**
  * The engines this build of Bark for macOS has, in its order: the first is the browser's engine. Chromium
- * is there where the native process was built with it, whose framework is then beside the executable's
- * folder (`scripts/rune.ts`); WebKit always is.
+ * is there where the native process was built with it, whose framework is then in `Frameworks` beside the
+ * native process's folder: `Contents/Frameworks` in the app (`scripts/pack-rune.sh`), `dist/rune/Frameworks`
+ * in the workspace (`scripts/rune.ts`), as `bark-chromium` looks for it. WebKit always is.
  */
 import type { EngineName } from "@bark/engine"
 import { existsSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { nativeBinary } from "./bundle.ts"
 
 const chromiumBuilt = existsSync(
-	join(import.meta.dirname, "Frameworks/Chromium Embedded Framework.framework"),
+	join(dirname(nativeBinary), "../Frameworks/Chromium Embedded Framework.framework"),
 )
 
 export const builtEngines: ReadonlyArray<EngineName> = chromiumBuilt ? ["Chromium", "WebKit"] : ["WebKit"]

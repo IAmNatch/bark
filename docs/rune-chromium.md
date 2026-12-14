@@ -56,16 +56,32 @@ process has its folder removed whole. A download the shell starts with no Chromi
 open goes to WebKit. `cef::shutdown()` does not return in CEF 158: quitting closes every page and flushes
 each profile's cookies, then gives Chromium a second before the process ends.
 macOS gives the camera, microphone and location only to an app whose bundle says why it uses them, so
-the bare executable refuses them unasked, in Chromium as in WebKit: asking a person waits for stage 3's
-bundle.
+the bare executable refuses them unasked, in Chromium as in WebKit; Bark.app asks the person.
 
-## Stage 3: an app bundle, the sandbox and signing
+## Stage 3: an app bundle, the sandbox and signing (done)
 
-Chromium runs unsandboxed (`no_sandbox`) from the bare executable, which is its own helper. A release
-needs the bundle layout CEF expects: `Bark Helper.app` and its GPU, Renderer and Plugin variants in
-`Contents/Frameworks`, the framework beside them, the sandbox on, and every helper signed with its own
-entitlements. Packaging (`scripts/pack-rune.sh`) does not yet carry the framework: an installed Bark runs WebKit alone
-until this stage adds the framework and the helpers to it.
+Bark.app carries Chromium as the workspace build does, and Chromium is its engine
+([What is in Bark.app](releasing.md#what-is-in-barkapp)). `scripts/pack-rune.sh` copies the framework the
+build downloaded for the arch packed into `Contents/Frameworks`, and beside it the helper apps CEF lays out
+on macOS: `bark-rune Helper.app` and its GPU, Renderer, Plugin and Alerts variants, each running
+[a small executable](../apps/shell/native/chromium/helper/src/main.rs) that enters Chromium's sandbox, loads
+the framework and hands the process to Chromium. It signs the framework, its libraries and each helper
+with the hardened runtime, the Renderer and the GPU helper with `allow-jit`, and checks each.
+
+`bark-chromium` tells the two apart by the helper beside the framework: in Bark.app the helpers run
+sandboxed, found by CEF's name for them, and Chromium uses the keychain; the bare executable of a workspace
+run is its own helper, unsandboxed, with a stand-in key (`use-mock-keychain`). `macos/engines.ts` looks
+for the framework in `Frameworks` beside the native process's folder, so the shell finds it in both.
+
+The smoke run passes against the packed app's own Node and native process (both engines, each alone; run
+at once, Chromium's Picture in Picture check can miss its 10 seconds there as in the workspace). To run it,
+build the smoke bundles (`BARK_RUNE_INPUT=offscreen bun run dev --smoke`), copy `smoke-launcher.js`,
+`smoke-main.js` and `check.html` from `apps/shell/dist/rune` into a copy of the app's `Resources/app`, link
+the repo's `packages` four folders above that, and run `Bark.app/Contents/MacOS/bark-node
+…/smoke-launcher.js` with `BARK_UPDATES=0`.
+
+Not yet checked: notarization itself (the dry run signs and verifies every piece), and an Intel app, which
+the same steps pack from the `cef` crate's x86_64 download.
 
 ## Stage 4: Widevine
 
