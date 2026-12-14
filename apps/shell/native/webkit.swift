@@ -15,7 +15,11 @@ func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {
 }
 func reply(_ id: Int, _ value: Any? = nil, _ error: Error? = nil) {
   var result: Object = ["value": value ?? NSNull()]
-  if let error { result["error"] = error.localizedDescription }
+  // What a page's script threw, rather than WebKit's words for there having been an exception.
+  if let error {
+    result["error"] =
+      (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
+  }
   if !JSONSerialization.isValidJSONObject(result) {
     result = ["value": NSNull(), "error": "Unsupported JavaScript result"]
   }
@@ -92,6 +96,7 @@ final class PageWebView: WKWebView {
     /// WebKit's menu for what was pressed, about to open: Bark's link items go in (`LinkMenu`).
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
       super.willOpenMenu(menu, with: event)
+      if agentClosesMenu(self, menu) { return }
       LinkMenu.shared.customise(menu)
     }
     /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
@@ -1000,7 +1005,9 @@ func apply(_ cmd: Object) {
     pages[id] = Tab(id, profile, cmd["store"] as? String, cmd["keyScript"] as? String)
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
-  case "dispose": pages.removeValue(forKey: id)?.dispose()
+  case "dispose":
+    agentForget(id)
+    pages.removeValue(forKey: id)?.dispose()
   case "retire":
     if let profile, let store = stores.removeValue(forKey: profile) { transfers.retire(store) }
   case "frame":
@@ -1023,6 +1030,7 @@ func apply(_ cmd: Object) {
     }
   case "credentials", "trust", "external", "permission": _ = answerPage(op, cmd)
   case "devtools": tab?.openInspector()
+  case "agent": agentRequest(id, cmd, serial)
   case "testClick": tab?.testClick(cmd)
   case "buttons":
     for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {

@@ -52,10 +52,22 @@ fn main() {
     println!("cargo:rerun-if-changed=Desktop.swift");
     println!("cargo:rerun-if-changed=PageEngine.swift");
     println!("cargo:rerun-if-changed=Reader.swift");
+    println!("cargo:rerun-if-changed=Agent.swift");
+    // The Swift half is built for the arch the Rust half is, and for the oldest macOS Bark runs on
+    // (`MACOSX_DEPLOYMENT_TARGET`, as `scripts/rune.ts` sets it), not only the Mac that builds it.
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "aarch64" => "arm64".to_string(),
+        other => other.to_string(),
+    };
+    let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".into());
+    let target = format!("{arch}-apple-macos{minimum}");
     let status = Command::new("swiftc")
         .args([
             "-emit-library",
             "-O",
+            "-target",
+            &target,
             webkit,
             "Window.swift",
             "Intro.swift",
@@ -66,6 +78,7 @@ fn main() {
             "Desktop.swift",
             "PageEngine.swift",
             "Reader.swift",
+            "Agent.swift",
             "-D",
             "RUNE",
             "-o",

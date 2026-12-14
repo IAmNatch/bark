@@ -187,11 +187,19 @@ export const shownTheme = (browser: BrowserState | null): { theme: Theme; backdr
 }
 
 /**
+ * How solid the window's backdrop is drawn: the chosen opacity where the window shows the desktop through
+ * it, and solid where it cannot, which would show only the window's own plain background.
+ */
+export const shownWindowOpacity = (
+	browser: Pick<BrowserState, "windowOpacity" | "windowTranslucency"> | null,
+): number => (browser?.windowTranslucency === "Live" ? browser.windowOpacity : 1)
+
+/**
  * A white or black veil just behind the controls. At window opacity p, even a black desktop
  * behind a light stop of brightness b must give (1 - veil) * p * b + veil >= b. For Dark,
  * use the complementary brightness of the brightest neutral stop over a white desktop.
  */
-const windowVeil = (scheme: Scheme, opacity: number) => {
+export const windowVeil = (scheme: Scheme, opacity: number) => {
 	const limit = scheme === "Light" ? 0.7 : 0.74
 	return (limit * (1 - opacity)) / (1 - limit * opacity)
 }

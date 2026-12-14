@@ -1,6 +1,6 @@
 import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
 import type { HostFeature, Rect } from "@bark/protocol"
-import type { CookieDetails } from "@bark/engine"
+import type { CookieDetails, DevTools } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
@@ -13,10 +13,12 @@ export type Command =
 			minWidth: number
 			minHeight: number
 			fullScreenable?: boolean
+			/** The desktop shows, blurred, through the window's clear backdrop (Settings ▸ Window opacity). */
+			translucent?: boolean
 	  }
 	| { op: "stack"; id: number; pages: number[] }
 	| { op: "bounds" | "frame"; id: number; rect: Rect }
-	| { op: "visible" | "buttons" | "fullscreen" | "mute"; id: number; value: boolean }
+	| { op: "visible" | "buttons" | "fullscreen" | "mute" | "translucent"; id: number; value: boolean }
 	| { op: "radius" | "zoom"; id: number; value: number }
 	| { op: "background" | "clipboard"; id: number; value: string }
 	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }
@@ -52,6 +54,8 @@ export type Command =
 	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
 	| PageCommand
 	| DownloadCommand
+	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
+	| { op: "agent"; id: number; action: "watch"; value: false }
 
 /**
  * What the shell says of a download. A download is no page's or window's, so `id` is 0 and `download`
@@ -95,6 +99,26 @@ type Request =
 			cookies: ReadonlyArray<CookieDetails>
 	  }
 	| { op: "capture"; id: number; maxWidth?: number }
+	| AgentRequest
+
+/**
+ * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of
+ * the table in `docs/rune-extensions-and-agents.md`. `DevToolsFailed` names what a host cannot do.
+ */
+type AgentRequest = { readonly op: "agent"; readonly id: number } & AgentFields
+export interface AgentFields {
+	readonly action: string
+	readonly [field: string]: AgentValue
+}
+/** A field of an agent request, as JSON. */
+export type AgentValue =
+	| string
+	| number
+	| boolean
+	| null
+	| undefined
+	| ReadonlyArray<AgentValue>
+	| { readonly [field: string]: AgentValue }
 
 const id = Schema.Int
 /**
@@ -235,6 +259,25 @@ export const Event = Schema.TaggedUnion({
 		state: Schema.Literals(["Completed", "Cancelled", "Interrupted"]),
 		message: Schema.optional(Schema.String),
 	},
+	/**
+	 * A page an agent drives (`watch`) asks with `alert`, `confirm` or `prompt`, and waits for the agent's
+	 * answer instead of showing it. `prompt` is the text a prompt starts with.
+	 */
+	Dialog: {
+		id,
+		kind: Schema.Literals(["alert", "confirm", "prompt"]),
+		message: Schema.String,
+		prompt: Schema.optional(Schema.String),
+	},
+	DialogClosed: { id },
+	/** An agent's script (`run_code`) makes a request, `payload` as JSON, answered with `serial`. */
+	Call: { id, serial: Schema.Int, tag: Schema.String, payload: Schema.String },
+	/** An agent's script logged something. */
+	Console: {
+		id,
+		level: Schema.Literals(["debug", "info", "warning", "error"]),
+		message: Schema.String,
+	},
 })
 export type Event = typeof Event.Type
 
@@ -259,6 +302,25 @@ export interface Transport {
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
+	/**
+	 * How agent control drives the host's pages (`engine/webkit/devtools.ts`): a page's `DevTools` over
+	 * `ask`, which sends the page's host an agent request. None on a host whose pages cannot be driven.
+	 */
+	readonly drive?: (
+		id: number,
+		ask: (fields: AgentFields) => Effect.Effect<unknown, RequestFailed>,
+		/** Says, without waiting, that the page's dialogs show again. */
+		release: () => void,
+	) => PageDriver
+}
+
+/** What drives one page for agent control. */
+export interface PageDriver {
+	readonly devTools: DevTools
+	/** The page's events that are the driver's: its dialogs. */
+	readonly receive: (event: Event) => void
+	/** The page closed. */
+	readonly close: () => void
 }
 
 /** Each subscriber gets all future events. Late readers also see the terminal event. */

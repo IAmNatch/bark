@@ -29,12 +29,14 @@ Bark is a macOS browser in the spirit of Arc, with a vertical sidebar of tabs. I
 - **[Importing](docs/importing.md)** tabs, sign-ins and extensions from Arc, and bookmarks and history
   from Chrome and its kind.
 - **[Agents](docs/agents.md)**: a control API, the `bark` CLI and an MCP server, so agents browse in tabs
-  of their own while you watch. The Rune app does not serve agents yet.
+  of their own while you watch, in the Rune app's WebKit pages too.
 
 ## Download
 
-Releases are being moved to the Rune app. Earlier builds, with their notes, are on
-[bark-releases](https://github.com/Makisuo/bark-releases/releases). See [barkbrowser.com](https://barkbrowser.com)
+Download Bark for Mac (Apple Silicon or Intel, macOS 13 or later) from
+[bark-releases](https://github.com/Makisuo/bark-releases/releases), open the disk image and drag Bark to
+Applications. It updates itself from then on ([Updates](docs/updates.md)). Coming from the Electron Bark,
+your sidebar, profiles and themes carry over, but sites are signed out. See [barkbrowser.com](https://barkbrowser.com)
 for more. Report bugs and ask for features on
 [bark-releases](https://github.com/Makisuo/bark-releases/issues/new/choose).
 
@@ -51,7 +53,8 @@ bun run dev
 This builds Rune and opens Bark. Use `bun run build` and then `bun run start` to launch
 the compiled shell without rebuilding. First launch plays the intro and opens onboarding. Press ⌘T
 and choose **Welcome to Bark…** to revisit it. You can also pass a URL, for example `bun run dev https://example.com/`. The profile lives in
-`~/Library/Application Support/Bark Rune`. Set `BARK_PROFILE_DIR` to choose another directory.
+`~/Library/Application Support/Bark Rune` when run from the workspace, and in `~/Library/Application Support/Bark` in the
+installed app. Set `BARK_PROFILE_DIR` to choose another directory.
 
 See [The Rune host](docs/engines.md) for how the host works and how to run its tests.
 
@@ -88,10 +91,12 @@ to measure rendering at a simulated 144 Hz.
 
 Environment variables for development:
 
-- `BARK_PROFILE_DIR`: use this directory as the profile instead of `~/Library/Application Support/Bark Rune`.
+- `BARK_PROFILE_DIR`: use this directory as the profile instead of `~/Library/Application Support/Bark Rune` (`Bark` in the installed app).
 - `BARK_WINDOW`: `background` shows the window without focus, `hidden` never shows it.
 - `BARK_RUNE_INPUT=offscreen`: in `bun run dev --smoke`, replay input against a copy of the Rune tree, so
   the window can stay hidden.
+- `BARK_UPDATE_URL`: read updates from a feed on this machine (`http://127.0.0.1:8000/RELEASES.json`), to
+  try one; `BARK_UPDATES=0` turns updates off. Both only matter in the installed app.
 - `BARK_TELEMETRY=0` or `1`: force anonymous telemetry (including the daily count) off or on.
 - `BARK_EVENTS_URL`: send telemetry to this endpoint instead of `https://events.barkbrowser.com`.
 
@@ -106,8 +111,9 @@ that the sidebar store builds without a host. `bun run test:rune` and the Rust t
 
 ## Releases
 
-Releases are being moved to the Rune app, and there is no release workflow until its packager lands. See
-[docs/releasing.md](docs/releasing.md).
+`scripts/release.sh <version> [--beta]` starts the Release workflow, which packs, signs and notarizes the
+app for both arches and publishes it with its update feeds. `scripts/release.sh <version> --dry-run` packs a
+signed, unnotarized app here. See [docs/releasing.md](docs/releasing.md).
 
 ## Docs
 
@@ -139,7 +145,7 @@ The browser's behaviour, one topic a file:
 - [Updates](docs/updates.md): how Bark updates itself.
 - [Feedback](docs/feedback.md): the feedback sheet, and how reports become GitHub issues.
 - [Usage data](docs/privacy-and-telemetry.md): what is sent, when the user is asked, and the events proxy.
-- [Releasing](docs/releasing.md): where releases stand.
+- [Releasing](docs/releasing.md): cutting a release, packing on a Mac, and what is in Bark.app.
 - [The landing page](docs/site.md): `apps/web`, its screenshots, privacy page and deploy.
 - [The Rune host](docs/engines.md): how Bark is drawn, its WebKit pages, and how to check them.
 

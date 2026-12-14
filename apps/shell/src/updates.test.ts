@@ -3,13 +3,11 @@ import { describe, expect, it } from "vitest"
 import {
 	compareVersions,
 	DEFAULT_FEED_URL,
-	feedFolderOf,
+	designatedRequirementOf,
 	feedUrlOf,
-	type Installation,
 	installProblem,
-	isReadOnlyError,
+	offeredUpdate,
 	releasesFeed,
-	routeOf,
 	stepUpdate,
 	type UpdateEvent,
 	zipUrlOf,
@@ -102,11 +100,6 @@ describe("installProblem", () => {
 		expect(installProblem("/Applications/Bark.app/Contents/Resources/app")).toBeUndefined()
 		expect(installProblem("/Users/ada/Applications/Bark.app/Contents/Resources/app")).toBeUndefined()
 	})
-
-	it("recognizes Squirrel's read-only volume error", () => {
-		expect(isReadOnlyError("Cannot update while running on a read-only volume")).toBe(true)
-		expect(isReadOnlyError("The network connection was lost.")).toBe(false)
-	})
 })
 
 describe("feedUrlOf", () => {
@@ -145,50 +138,8 @@ describe("feedUrlOf", () => {
 	})
 })
 
-describe("feedFolderOf", () => {
-	it("reads electron-updater's feeds from the folder the Mac's is in", () => {
-		expect(feedFolderOf(DEFAULT_FEED_URL)).toBe(
-			"https://github.com/Makisuo/bark-releases/releases/latest/download/",
-		)
-		expect(feedFolderOf("http://localhost:8000/RELEASES.json")).toBe("http://localhost:8000/")
-	})
-})
-
-describe("routeOf", () => {
-	const at = (where: Partial<Installation>): Installation => ({
-		platform: "linux",
-		appImage: undefined,
-		packageType: undefined,
-		installed: false,
-		...where,
-	})
-
-	it("updates the Mac app with Squirrel", () => {
-		expect(routeOf(at({ platform: "darwin" }))._tag).toBe("Squirrel")
-	})
-
-	it("updates Windows only where the installer put Bark", () => {
-		expect(routeOf(at({ platform: "win32", installed: true }))._tag).toBe("Nsis")
-		expect(routeOf(at({ platform: "win32" }))).toEqual({
-			_tag: "Cannot",
-			message: expect.stringMatching(/portable/),
-		})
-	})
-
-	it("updates an AppImage, or Bark installed from the .deb, but not the tarball", () => {
-		expect(routeOf(at({ appImage: "/home/ada/Bark.AppImage" }))._tag).toBe("AppImage")
-		// An AppImage's Bark is updated as one, whatever else it says.
-		expect(routeOf(at({ appImage: "/home/ada/Bark.AppImage", packageType: "deb" }))._tag).toBe("AppImage")
-		expect(routeOf(at({ packageType: "deb" }))._tag).toBe("Deb")
-		expect(routeOf(at({ appImage: "" }))).toEqual({
-			_tag: "Cannot",
-			message: expect.stringMatching(/tarball/),
-		})
-	})
-})
-
 describe("releasesFeed", () => {
-	it("names the release Squirrel.Mac should update to, with its zip", () => {
+	it("names the release to update to, with its zip, as Squirrel.Mac reads it", () => {
 		const url = zipUrlOf("Makisuo/bark-releases", "0.1.3", "arm64")
 		const feed = releasesFeed("0.1.3", url, new Date("2026-12-03T10:00:00Z"), "Faster tabs")
 		expect(url).toBe(
@@ -213,5 +164,45 @@ describe("releasesFeed", () => {
 
 	it("refuses a version Squirrel could not compare", () => {
 		expect(() => releasesFeed("0.1", "https://example.com/a.zip", new Date(0), "")).toThrow(/0\.1/)
+	})
+})
+
+describe("offeredUpdate", () => {
+	const url = zipUrlOf("Makisuo/bark-releases", "0.1.3", "arm64")
+	const feed = releasesFeed("0.1.3", url, new Date("2026-12-03T10:00:00Z"), "")
+
+	it("offers the feed's release when it is newer than the running Bark", () => {
+		expect(offeredUpdate(feed, "0.1.2", DEFAULT_FEED_URL)).toEqual({ version: "0.1.3", url })
+		expect(offeredUpdate(feed, "0.1.3", DEFAULT_FEED_URL)).toBeUndefined()
+		expect(offeredUpdate(feed, "0.2.0", DEFAULT_FEED_URL)).toBeUndefined()
+	})
+
+	it("offers nothing when the feed names no release of its own version", () => {
+		expect(offeredUpdate({ ...feed, currentRelease: "0.1.4" }, "0.1.2", DEFAULT_FEED_URL)).toBeUndefined()
+	})
+
+	it("downloads over HTTPS, or from this machine only with a feed on it", () => {
+		const local = releasesFeed("0.1.3", "http://127.0.0.1:8000/Bark-0.1.3-arm64.zip", new Date(0), "")
+		const plain = releasesFeed("0.1.3", "http://example.com/Bark.zip", new Date(0), "")
+		expect(offeredUpdate(local, "0.1.2", "http://127.0.0.1:8000/RELEASES.json")?.url).toBe(
+			"http://127.0.0.1:8000/Bark-0.1.3-arm64.zip",
+		)
+		expect(offeredUpdate(local, "0.1.2", DEFAULT_FEED_URL)).toBeUndefined()
+		expect(offeredUpdate(plain, "0.1.2", "http://127.0.0.1:8000/RELEASES.json")).toBeUndefined()
+	})
+})
+
+describe("designatedRequirementOf", () => {
+	it("reads the requirement codesign prints for a Developer ID app", () => {
+		const printed =
+			'designated => identifier "dev.bark.browser" and anchor apple generic and certificate leaf[subject.OU] = S6GNBR7Z39\n'
+		expect(designatedRequirementOf(printed)).toBe(
+			'identifier "dev.bark.browser" and anchor apple generic and certificate leaf[subject.OU] = S6GNBR7Z39',
+		)
+	})
+
+	it("has none for an app signed ad hoc, or not at all", () => {
+		expect(designatedRequirementOf('designated => cdhash H"0123abcd"\n')).toBeUndefined()
+		expect(designatedRequirementOf("")).toBeUndefined()
 	})
 })

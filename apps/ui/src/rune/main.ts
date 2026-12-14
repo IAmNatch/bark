@@ -38,8 +38,10 @@ import type { WebKitExit } from "../../../shell/src/engine/webkit/bridge.ts"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
+import { serveControl } from "../../../shell/src/control/Control.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
+import { MacUpdater } from "../../../shell/src/mac-updater.ts"
 import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
@@ -49,9 +51,49 @@ import { acceptPages, smoke } from "../../../shell/src/engine/trial/window.ts"
 import { checkDownloads } from "../../../shell/src/engine/trial/downloads.ts"
 import { checkPages } from "../../../shell/src/engine/trial/pages.ts"
 
-const profileDirectory = openProfile(smoke)
-/** What this host lacks beside what the portable platform never has: nothing here serves agents or updates Bark. */
-const HOST_LIMITS: ReadonlyArray<HostFeature> = ["AgentControl", "Updates"]
+/**
+ * The installed app this runs from, when this is `Bark.app/Contents/Resources/app/main.js`
+ * (`scripts/pack-rune.sh`): its version, baked in by `scripts/rune.ts`, and its resources. Run from the
+ * workspace it is `undefined`, and Bark says it is "dev".
+ */
+const appBundle = /^(.+\.app)\/Contents\/Resources\/app$/.exec(import.meta.dirname)?.[1]
+const packaged =
+	appBundle === undefined
+		? undefined
+		: {
+				version: process.env.BARK_VERSION ?? "dev",
+				resourcesPath: join(appBundle, "Contents", "Resources"),
+			}
+/** The native process: beside the launcher in the app (`Contents/MacOS`), or where Cargo built it. */
+const binary =
+	appBundle === undefined
+		? join(import.meta.dirname, "release/bark-rune")
+		: join(appBundle, "Contents", "MacOS", "bark-rune")
+const profileDirectory = (() => {
+	try {
+		return openProfile(smoke, packaged !== undefined)
+	} catch (error) {
+		// The installed app has no terminal to say it in: the native process's alert says why it goes.
+		if (packaged !== undefined && error instanceof Error)
+			askAtOnce(
+				JSON.stringify({
+					kind: "warning",
+					message: "Bark could not open your profile",
+					detail: error.message,
+					buttons: ["Quit"],
+					defaultButton: 0,
+					cancelButton: null,
+					checkbox: null,
+				}),
+			)
+		throw error
+	}
+})()
+/**
+ * What this host lacks beside what the portable platform never has: nothing. Agents drive its WebKit
+ * pages (`engine/webkit/devtools.ts`, `Agent.swift`) through the control socket (`control/Control.ts`).
+ */
+const HOST_LIMITS: ReadonlyArray<HostFeature> = []
 /**
  * What the native host's pages do of what a portable host otherwise lacks (`PageEngine.swift`): WebKit's
  * inspector, `view-source:` pages, the site's camera, microphone and location asked of the browser, and
@@ -68,7 +110,6 @@ const address = process.argv[2]
 const start = address && trialUrl(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 const decodeInput = Schema.decodeUnknownOption(Schema.fromJsonString(Input))
-const binary = join(import.meta.dirname, "release/bark-rune")
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
@@ -79,6 +120,13 @@ const bundled = existsSync(binary) && realpathSync(binary).includes(".app/Conten
  * own menus open in a Little Arc: each waits for the browser, through a restart too.
  */
 const incoming = linkInbox()
+// The links that launched the app, which its launcher heard before the native process was up
+// (`native/launcher.swift`), one `open-url` or `open-file` line each.
+for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
+	const link = linkFromOtherApp(line)
+	if (link !== undefined) incoming.deliver(link)
+}
+delete process.env.BARK_LAUNCH_LINKS
 /** What the native process last said of whether Bark is the default browser. */
 let defaultBrowser = false
 
@@ -436,9 +484,15 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			web.send(cmd)
 		},
 	}
-	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, incoming).pipe(
+	const runtime = developmentBrowser(
+		"about:blank",
+		smoke ? emptyImports : undefined,
+		incoming,
+		MacUpdater,
+	).pipe(
 		Layer.provideMerge(
 			portablePlatform(transport, profileDirectory, 1, !smoke, {
+				...(packaged && { packaged }),
 				// A smoke run asks no one anything: it keeps the stand-ins.
 				...(!smoke && {
 					...nativeDesktop(write, ask, askAtOnce),
@@ -504,6 +558,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 	const mainLoop = Effect.gen(function* () {
 		const browser = yield* Browser
 		const desktop = yield* Desktop
+		// The socket agents and the `bark` command connect to, while agent control is on.
+		yield* serveControl
 		// From here what nothing else caught is logged in the browser, which reports it as it does its own
 		// errors, when the user shares usage (`telemetry.ts`).
 		const runFork = Effect.runForkWith(yield* Effect.context<never>())
@@ -1081,7 +1137,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 }
 
 /** The native process's alert for `askNow`, which blocks until it is answered: what it printed. */
-const askAtOnce = (alert: string) => {
+function askAtOnce(alert: string) {
 	const asked = spawnSync(binary, ["--ask", alert], { encoding: "utf8" })
 	return asked.status === 0 ? asked.stdout : undefined
 }

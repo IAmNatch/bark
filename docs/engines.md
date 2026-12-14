@@ -25,8 +25,9 @@ Run `bun run dev` with Bun, Node 24, a current Rust toolchain and the Xcode comm
 build. The launcher accepts an HTTP or HTTPS address. A fresh profile starts with the native [intro and onboarding](intro.md). Press ⌘T to open the palette, ⌘L to change
 location and ⌘S to toggle the sidebar.
 
-Normal launches store settings and tabs in `~/Library/Application Support/Bark Rune` or
-`BARK_PROFILE_DIR`. One process at a time can open that directory. On macOS 14 and later each
+Runs from the workspace store settings and tabs in `~/Library/Application Support/Bark Rune`, the
+installed app in `~/Library/Application Support/Bark` (the Electron app's folder, whose files it reads:
+[Updates](updates.md#from-the-electron-bark)), and either in `BARK_PROFILE_DIR` when it is set. One process at a time can open that directory. On macOS 14 and later each
 persistent profile uses its own WebKit website data store. Older systems keep website data in memory.
 `bun run dev --smoke` starts a local check page and discards its temporary profile on quit.
 
@@ -165,8 +166,12 @@ What this engine does not do is named in `PORTABLE_LIMITS`, less what the host's
 | `AgentControl`     | Agents drive a tab through the DevTools protocol, which a WebKit page does not speak.     |
 | `Updates`          | There is no signed app bundle to replace.                                                 |
 
-The window's opacity is not offered either (`translucency` is `Unsupported`): Rune's window is made
-opaque before the browser has read the setting, and Rune draws the backdrop solid.
+The window's opacity (Settings ▸ Appearance) is `Live`. Rune's window is always made clear, and the
+window draws its theme as a wash at the chosen opacity (`windowOpacity` on the `app` part,
+[`main.rs`](../apps/ui/native/rune/src/main.rs)), with a veil of the scheme's paper behind the
+sidebar's text. Below solid, [`Window.swift`](../apps/ui/native/rune/Window.swift) puts the sidebar
+material (`NSVisualEffectView`, behind window) under Rune's Metal layer, so the desktop shows through
+blurred. Pages, the intro and onboarding stay opaque.
 
 WebKit has no public API for the following, which are done by names it keeps to itself. Each is asked
 for with `responds(to:)` first, so a system update that drops one costs the feature and not a crash:
