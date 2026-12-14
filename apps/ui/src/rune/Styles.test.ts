@@ -120,9 +120,9 @@ it("keeps open overlay layers transparent and native drop targets reachable", ()
 	expect(attrs("split-drop open").fill).toBeUndefined()
 	expect(attrs("palette-layer open").fill).toBeUndefined()
 	expect(attrs("bucket open", "button").fill).toBe("ink-hover")
-	expect(attrs("favorites-zone empty")).toMatchObject({ height: "48", align: "center" })
+	expect(attrs("favorites-zone empty")).toMatchObject({ height: "44", align: "center" })
 	expect(attrs("favorites-zone").scroll).toBe("1")
-	expect(attrs("pinned-zone empty")).toMatchObject({ height: "36", align: "center" })
+	expect(attrs("pinned-zone empty")).toMatchObject({ height: "38", align: "center" })
 	expect(attrs("profile-viewport").clip).toBe("1")
 	expect(attrs("window-button close", "button")).toMatchObject({
 		width: "14",

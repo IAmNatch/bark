@@ -22,7 +22,7 @@ const nested = (
 it("sizes a tab row from its rule and takes the close button out of it until it is pointed at", () => {
 	const compute = compileStyles(environment)
 	const row = compute(part("tab", "li"))
-	expect(row.attrs).toMatchObject({ height: "36", radius: "9", hover: "ink-hover", hot: "1", fades: "1" })
+	expect(row.attrs).toMatchObject({ height: "38", radius: "9", hover: "ink-hover", hot: "1", fades: "1" })
 	const select = compute(part("tab-select", "button"), row)
 	expect(select.attrs).toMatchObject({ gap: "10", "padding-left": "10", "padding-right": "4", grow: "1" })
 	// The title runs to the row's end and fades over its last 16 points, as its mask does.
@@ -102,7 +102,7 @@ it("draws a Favorite's tile in its icon's colour, and in the theme's accent with
 		)
 	const rest = tile("favorite")
 	expect(rest.attrs).toMatchObject({
-		height: "48",
+		height: "44",
 		radius: "12",
 		corners: "round",
 		fill: "ink-field",
@@ -157,12 +157,12 @@ it("gives the theme the roles its Favorites and the agent's orb are painted in",
 it("opens the empty zones as dashed targets and lets the Favorites scroll with room for the halo", () => {
 	const compute = compileStyles(environment)
 	expect(compute(part("favorites-zone empty")).attrs).toMatchObject({
-		height: "48",
+		height: "44",
 		radius: "12",
 		dash: "1.5 ink-line 3 3",
 	})
 	expect(compute(part("favorites-zone empty")).attrs.fill).toBeUndefined()
-	expect(compute(part("pinned-zone empty")).attrs).toMatchObject({ height: "36", radius: "9" })
+	expect(compute(part("pinned-zone empty")).attrs).toMatchObject({ height: "38", radius: "9" })
 	const zone = compute(part("favorites-zone")).attrs
 	expect(zone).toMatchObject({
 		scroll: "1",
@@ -177,7 +177,7 @@ it("opens the empty zones as dashed targets and lets the Favorites scroll with r
 it("ends the divider's line under Clear and pins Clear past its end", () => {
 	const compute = compileStyles(environment)
 	const divider = compute(part("divider"))
-	expect(divider.attrs).toMatchObject({ height: "21", "margin-left": "10", "margin-right": "10" })
+	expect(divider.attrs).toMatchObject({ height: "15", "margin-left": "10", "margin-right": "10" })
 	expect(compute(part("", "hr"), divider).attrs).toMatchObject({
 		yields: "48",
 		fill: "ink-line",
@@ -187,7 +187,7 @@ it("ends the divider's line under Clear and pins Clear past its end", () => {
 	expect(clear.attrs).toMatchObject({ pin: "- 1.5 -8 1.5", reveal: "1", size: "11", hover: "ink-pressed" })
 	expect(compute(part("icon icon-clear", "span"), clear).attrs).toMatchObject({ width: "12", height: "12" })
 	const fresh = compute(part("new-tab", "button"))
-	expect(fresh.attrs).toMatchObject({ height: "36", color: "ink-muted", hoverColor: "ink-text" })
+	expect(fresh.attrs).toMatchObject({ height: "38", color: "ink-muted", hoverColor: "ink-text" })
 	expect(compute(part("icon icon-plus", "span"), fresh).attrs.glyph).toBe("new-tab-icon-plus")
 	expect(compute(part("new-tab opening", "button")).attrs).toMatchObject({
 		fill: "ink-hover",
@@ -229,7 +229,7 @@ it("draws a group's rail and dot in its colour and a split's parts as equal colu
 it("styles folders and live folders from their rules", () => {
 	const compute = compileStyles(environment)
 	const header = compute(part("pinned-folder-header"))
-	expect(header.attrs).toMatchObject({ height: "36", radius: "9", hover: "ink-hover" })
+	expect(header.attrs).toMatchObject({ height: "38", radius: "9", hover: "ink-hover" })
 	const toggle = compute(part("pinned-folder-toggle", "button"), header)
 	expect(toggle.attrs).toMatchObject({ "padding-left": "10", "padding-right": "10", gap: "10" })
 	expect(compute(part("icon icon-folder", "span"), toggle).attrs.color).toBe("ink-muted")

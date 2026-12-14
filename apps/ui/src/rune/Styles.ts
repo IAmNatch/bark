@@ -700,6 +700,8 @@ export const compileStyles = ({
 			const glyph = classes.find((c) => c.startsWith("icon-") || c.startsWith("glyph-") || c === "mark")
 			if (glyph) attrs.glyph = glyph === "glyph-private" ? "icon-private" : glyph
 			attrs.width = attrs.height = inside("address-not-secure") ? "12" : "16"
+			// `.titlebar .icon-button`: Arc's toolbar glyphs, a size up from the sidebar's.
+			if (inside("icon-button") && closest("titlebar", 2)) attrs.width = attrs.height = "20"
 			const own = tabGlyph(part)
 			if (own?.glyph) attrs.glyph = own.glyph
 			if (own?.size) attrs.width = attrs.height = String(own.size)

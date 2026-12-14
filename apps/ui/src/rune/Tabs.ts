@@ -9,17 +9,19 @@ import { fromOklab, toOklab } from "../oklab.ts"
 import { ringOf } from "../theme.ts"
 import type { ShellStyle } from "./Styles.ts"
 
-const row: ShellStyle = { layout: "row", height: 36, radius: 9 }
+// Arc's rows: 14 type on a 38 row, 40 apart.
+const row: ShellStyle = { layout: "row", height: 38, radius: 9, size: 14 }
 /** A row's button: its icon and name, filling the row. */
 const select: ShellStyle = { layout: "row", gap: 10, expand: true, fullHeight: true, radius: 9 }
 // A field sets its one line at the top of its box, 1.3 of its size tall: this much above centres it.
-const LINE = (26 - 13 * 1.3) / 2
+const LINE = (26 - 14 * 1.3) / 2
 /** A name being typed in place: `.tab-name-input` and `.pinned-folder-input`. */
 const field: ShellStyle = {
 	expand: true,
 	height: 26,
 	inset: [LINE, 6, LINE, 6],
 	radius: 6,
+	size: 14,
 	background: "palette",
 	foreground: "text",
 	ring: "accent",
@@ -39,7 +41,7 @@ export const tabRecipes = {
 		height: 32,
 		gap: 9,
 		inset: [0, 8, 0, 8],
-		margin: [2, 0, 4, 0],
+		margin: [0, 0, 2, 0],
 		radius: 8,
 		foreground: "muted",
 		hover: "hover",
@@ -53,7 +55,7 @@ export const tabRecipes = {
 	"favorites-zone": { margin: [0, 0, 10, 0] },
 	favorites: { gap: 8 },
 	"favorite-select": {
-		height: 48,
+		height: 44,
 		radius: 12,
 		// A squircle's halo, spread 5 out, squares off at the corners and shows as a box behind the ring.
 		corners: "round",
@@ -65,9 +67,10 @@ export const tabRecipes = {
 	"favorite-rename": {
 		layout: "row",
 		gap: 10,
-		height: 36,
+		height: 38,
 		inset: [0, 6, 0, 10],
 		margin: [6, 0, 0, 0],
+		size: 14,
 		radius: 9,
 		background: "card",
 		shadow: "card",
@@ -78,7 +81,7 @@ export const tabRecipes = {
 	tab: { ...row, hover: "hover" },
 	"tab-select": { ...select, inset: [0, 4, 0, 10] },
 	"tab-title": { expand: true },
-	"tab-rename": { layout: "row", gap: 10, expand: true, height: 36, inset: [0, 6, 0, 10] },
+	"tab-rename": { layout: "row", gap: 10, expand: true, height: 38, inset: [0, 6, 0, 10] },
 	"tab-name-input": field,
 	"tab-close": { ...button, width: 24, height: 24, margin: [0, 6, 0, 0], radius: 6, reveal: true },
 	"tab-sound": { ...button, width: 22, height: 22, radius: 6 },
@@ -126,7 +129,7 @@ export const tabRecipes = {
 	"live-folder-items": { inset: [0, 0, 0, 12] },
 	"live-folder-item-glyph": { layout: "row", justify: "center", width: 16, height: 16 },
 	"live-folder-empty": { inset: [6, 10, 8, 10], foreground: "muted", size: 12 },
-	divider: { layout: "row", height: 21, margin: [2, 10, 2, 10] },
+	divider: { layout: "row", height: 15, margin: [2, 10, 2, 10] },
 	clear: {
 		layout: "row",
 		gap: 3,
@@ -282,7 +285,7 @@ export const styleTab = ({ tag, has, inside, closest }: Part, recipe: Recipe) =>
 		}
 	}
 	if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) {
-		recipe.height = has("favorites-zone") ? 48 : 36
+		recipe.height = has("favorites-zone") ? 44 : 38
 		recipe.radius = has("favorites-zone") ? 12 : 9
 		recipe.align = recipe.justify = "center"
 	} else if (has("favorites-zone")) {
