@@ -136,6 +136,7 @@ impl Tree {
                         .effect(super::metal::RING)
                         .effect_bleed(super::metal::BLOOM)
                         .effect_data(super::metal::data(color, radius, width))
+                        .cycle(super::metal::turn())
                         .inert()
                         .a11y_hidden(),
                 );

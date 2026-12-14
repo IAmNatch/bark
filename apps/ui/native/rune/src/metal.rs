@@ -3,6 +3,11 @@
 //! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
 //! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
 //! its own shader. A frame with no ring in it is Rune's own, drawn by `Frame::draw_ui`.
+//!
+//! The sweep turns once in six seconds, 2° a frame at `PACE`, so the slot asks for frames at that
+//! pace (`turn`) rather than the display's: a 120 Hz window otherwise never rests while a
+//! Favorite is open. Rune asks for none while the ring is out of sight, the window covered, or
+//! motion reduced.
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
 
@@ -12,6 +17,8 @@ pub const RING: u32 = 0x6d65_7461;
 const TURN: f64 = 6.;
 /// `--sheen` under `prefers-reduced-motion`: 315deg.
 const STILL: f32 = 315. / 360.;
+/// Frames a second while a ring turns.
+const PACE: f32 = 30.;
 /// How far a glint's bloom reaches past the band, in points (`El::effect_bleed` of the slot).
 pub const BLOOM: f32 = 6.;
 /// One draw's uniforms: seven `vec4`s, at the offsets a dynamic uniform binding may take.
@@ -248,12 +255,23 @@ impl Gpu {
     }
 }
 
-/// The compositor that draws the rings, and whether the last frame had one turning.
+/// The compositor that draws the rings, and whether the last frame had one.
 #[derive(Default)]
 pub struct Metal {
     gpu: Option<Gpu>,
-    turning: bool,
     drew: bool,
+}
+
+/// The slot's clock: a stepped loop that changes nothing but wakes the window `PACE` times a
+/// second, each frame drawing the sweep where `Runtime::t` has turned it.
+pub fn turn() -> rune::Cycle {
+    rune::Cycle {
+        period: TURN as f32,
+        phase: 0.,
+        stops: &[(0., 1.), (1., 1.)],
+        still: 1.,
+        fps: PACE,
+    }
 }
 
 /// The slot's payload (`El::effect_data`): its colour as sRGB bytes, its radius and its width.
@@ -272,7 +290,6 @@ impl<S: 'static> Compositor<S> for Metal {
                 .filter(|i| i.params[1] == KIND_EFFECT)
                 .count() as u64;
         self.drew = rings > 0;
-        self.turning = self.drew && !f.rt.reduced_motion;
         if rings == 0 {
             f.draw_ui();
             return;
@@ -343,11 +360,52 @@ impl<S: 'static> Compositor<S> for Metal {
         );
     }
 
-    fn animating(&self) -> bool {
-        self.turning
-    }
-
     fn draws_own(&self) -> bool {
         self.drew
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Runtime};
+
+    fn ringed() -> Runtime<super::super::Tree> {
+        let node = |value: serde_json::Value| serde_json::from_value::<super::super::Item>(value);
+        let mut tree = super::super::Tree::default();
+        tree.apply(super::super::Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})).unwrap(),
+                node(serde_json::json!({"id":1,"tag":"div","children":[],
+                    "attrs":{"metal":"2 14 2 #3478f6","width":"40","height":"40"}}))
+                .unwrap(),
+            ],
+            drop: vec![],
+        });
+        Runtime::new(tree, super::super::view, (320., 240.), Env::new(false, 2.))
+    }
+
+    #[test]
+    fn a_turning_ring_wakes_its_window_at_its_pace_and_lets_it_rest_between() {
+        let mut rt = ringed();
+        for _ in 0..8 {
+            rt.frame(1. / 120.);
+        }
+        assert!(!rt.frame(1. / 120.), "the ring keeps no display link running");
+        let wake = rt.wake_deadline().expect("the ring's next frame") - rt.clock;
+        assert!(
+            wake > 1. / 60. && wake <= 1. / super::PACE as f64 + 1e-6,
+            "next frame in {wake}s"
+        );
+    }
+
+    #[test]
+    fn a_ring_held_still_for_reduced_motion_asks_for_no_frames() {
+        let mut rt = ringed();
+        rt.set_system_reduced_motion(true);
+        for _ in 0..8 {
+            rt.frame(1. / 120.);
+        }
+        assert!(!rt.frame(1. / 120.));
+        assert_eq!(rt.wake_deadline(), None);
     }
 }

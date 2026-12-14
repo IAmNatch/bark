@@ -257,6 +257,7 @@ pub unsafe extern "C" fn drive(
             }
 
             let frame = host.frame();
+            super::rate::surface(id, frame.drew);
             let rt = host.runtime_mut();
             super::reader::sync(id, rt);
             if let Some(text) = copied(rt) {

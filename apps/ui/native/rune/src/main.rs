@@ -11,6 +11,7 @@ mod metal;
 mod motion;
 mod paint;
 mod pseudo;
+mod rate;
 mod reader;
 mod select;
 mod shell;
@@ -1574,6 +1575,7 @@ fn main() {
         app
     };
     app.on_frame_drawn(move |rt| {
+        rate::window();
         let focused = rt
             .state
             .edits
