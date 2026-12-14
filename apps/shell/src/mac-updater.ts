@@ -45,17 +45,28 @@ const FEED_TIMEOUT = "30 seconds"
 /** Where updates are downloaded and unpacked before they install. */
 const UPDATES_DIR = join(homedir(), "Library", "Caches", "dev.bark.browser", "Updates")
 
+/** How long, in tenths of a second, the installer waits for what Bark started once Bark has gone. */
+const CHILDREN_WAIT = 100
+
 /** Why an update did not go through, in words for the user. */
 class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: string }> {}
 
 /**
  * Installs the update once Bark has gone: `$1` is Bark's process, `$2` the new app, `$3` the app to
- * replace, `$4` `1` to open it after. The new app is copied beside the old first, so the swap is two
- * renames on one volume, and the old one goes back if the second fails. Its arguments are never part of
- * the script, so no path can change what it runs.
+ * replace, `$4` `1` to open it after. Bark is more than that process: what it started from the app (its
+ * window's, `bark-rune`) is asked first, while Bark is still there to be its parent, and waited for too,
+ * though no longer than `CHILDREN_WAIT` tenths of a second; one still running from the old app would be
+ * what `open` brings to the front, in place of the new one. The new app is copied beside the old
+ * first, so the swap is two renames on one volume, and the old one goes back if the second fails. Its
+ * arguments are never part of the script, so no path can change what it runs.
  */
-const INSTALL_SCRIPT = `
+export const INSTALL_SCRIPT = `
+children="$(pgrep -P "$1" | grep -vx "$$")"
 while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+waited=0
+for child in $children; do
+  while kill -0 "$child" 2>/dev/null && [ "$waited" -lt ${CHILDREN_WAIT} ]; do sleep 0.1; waited=$((waited + 1)); done
+done
 stage="$(dirname "$3")/.Bark-update-$$"
 mkdir "$stage" || exit 1
 if ! ditto "$2" "$stage/Bark.app" || ! mv "$3" "$stage/old.app"; then rm -rf "$stage"; exit 1; fi
