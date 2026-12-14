@@ -12,7 +12,13 @@ const keyRequest = Schema.TaggedStruct("SecurityKey", {
 	origin: Schema.String,
 	request: Schema.String,
 })
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
+const parse = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+const decode = Schema.decodeUnknownOption(Schema.Union([Event, keyRequest]))
+const decodeEvent = Schema.decodeUnknownOption(Event)
+/** What a line of Chromium's pages says: every one names the engine (`src/chromium.rs`). */
+const fromChromium = Schema.is(Schema.Struct({ engine: Schema.Literal("chromium") }))
+/** What Chromium's pages do of what the platform otherwise lacks (`Transport.features`). */
+const CHROMIUM_FEATURES = ["DevTools", "SitePermissions", "PictureInPicture"] as const
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
 
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
@@ -39,7 +45,7 @@ export const webKit = (executable: string, assets: string, handleLine?: (line: s
 	const write = (line: string) => {
 		if (child.stdin.writable) child.stdin.write(line + "\n")
 	}
-	const { transport, receive, dispatch, ask } = webKitTransport(write, () => child.stdin.end())
+	const { transport, receive, dispatch, ask, chromium } = webKitTransport(write, () => child.stdin.end())
 	child.stdin.on("error", transport.quit)
 	createInterface({ input: child.stdout }).on("line", (line) => {
 		if (!handleLine?.(line)) receive(line)
@@ -56,15 +62,23 @@ export const webKit = (executable: string, assets: string, handleLine?: (line: s
 		})
 	})
 	const exited = exit.then(({ code }) => code ?? 1)
-	return { transport, exit, exited, write, dispatch, ask }
+	return { transport, exit, exited, write, dispatch, ask, chromium }
 }
 
-/** The standalone child and the embedded WKWebView use the same commands and native events. */
+/**
+ * One native process's pipe, which WebKit's pages, the host's windows and views, and Chromium's pages share.
+ * A request's answer finds its asker by serial, whichever sent it. Every line of Chromium's names its engine,
+ * and goes to Chromium's channel (`chromium`) alone; every other is WebKit's and the host's (`transport`),
+ * where WebKit's own words are put in the browser's (`netError`, `certificateError`). Every command and
+ * request sent on Chromium's channel names its engine and the folder its data is in, and the native side
+ * gives Chromium nothing else.
+ */
 export const webKitTransport = (write: (line: string) => void, stop: () => void) => {
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
 	const listeners = new Set<(event: Event) => void>()
+	const chromiumListeners = new Set<(event: Event) => void>()
 	const readers = new Map<number, ReturnType<typeof securityKeys>>()
 	let next = 0
 	let stopped = false
@@ -85,8 +99,8 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			for (const listener of listeners) listener(event)
 		},
 	)
-	const receive = (line: string) =>
-		Option.match(decode(line), {
+	const fromWebKit = (value: unknown) =>
+		Option.match(decode(value), {
 			onNone: () => console.warn("Invalid WebKit event"),
 			onSome: (event) => {
 				if (event._tag === "SecurityKey") {
@@ -105,13 +119,30 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 					const { code, message } = netError(event.message, event.domain, event.code)
 					return dispatch({ _tag: "Failed", id: event.id, message, code })
 				}
-				// Chromium's pages (negative ids) name the error themselves, with no code of the system's.
-				if (event._tag === "Certificate" && event.id >= 0) {
+				if (event._tag === "Certificate") {
 					const { code, ...asked } = event
 					return dispatch({ ...asked, error: certificateError(code) })
 				}
 				dispatch(event)
 			},
+		})
+	const toChromium = (value: unknown) =>
+		Option.match(decodeEvent(value), {
+			onNone: () => console.warn("Invalid Chromium event"),
+			onSome: Event.matchOrElse(
+				{
+					Result: ({ id, value, error }) =>
+						pending.get(id)?.(error === undefined ? Effect.succeed(value) : failed(error)),
+				},
+				(event) => {
+					for (const listener of chromiumListeners) listener(event)
+				},
+			),
+		})
+	const receive = (line: string) =>
+		Option.match(parse(line), {
+			onNone: () => console.warn("Invalid native line"),
+			onSome: (value) => (fromChromium(value) ? toChromium(value) : fromWebKit(value)),
 		})
 	/**
 	 * Sends `request` and waits for the native side's answer to it, however long that takes: what it asks
@@ -162,5 +193,29 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			),
 		quit,
 	}
-	return { transport, receive, dispatch, ask: call }
+	/** Chromium's pages, whose data is in `root`: an engine's channel, which never quits the process. */
+	const chromium = (root: string): Transport => ({
+		name: "Chromium",
+		isolatedWorlds: true,
+		keepsPages: false,
+		features: CHROMIUM_FEATURES,
+		listen: (listener) => {
+			chromiumListeners.add(listener)
+			return () => {
+				chromiumListeners.delete(listener)
+			}
+		},
+		send: (cmd) => {
+			if (!stopped) write(JSON.stringify({ ...cmd, engine: "chromium", root }))
+		},
+		request: (request) =>
+			call({ ...request, engine: "chromium", root }).pipe(
+				Effect.timeoutOrElse({
+					duration: "15 seconds",
+					orElse: () => failed("Chromium request timed out"),
+				}),
+			),
+		quit: () => {},
+	})
+	return { transport, receive, dispatch, ask: call, chromium }
 }

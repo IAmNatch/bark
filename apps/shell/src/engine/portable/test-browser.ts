@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { Context, Effect, FileSystem, Layer } from "effect"
-import { type CookieDetails, Engine, SessionFailed } from "@bark/engine"
+import { Effect, FileSystem, Layer } from "effect"
+import { Engine } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import { savedTabs } from "../../saved.ts"
 import { join } from "node:path"
@@ -13,19 +13,9 @@ import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { EngineTrial } from "../trial.ts"
 import { memoryEngine } from "./memory.ts"
-import { carryCookies, cookiesForUrl } from "../cookies.ts"
-import { portablePlatform } from "./platform.ts"
+import { type HostAppearance, PageIds, pageIds, portableEngine, portableHost } from "./platform.ts"
+import { chromiumFrom, hybridEngine, webKitFrom } from "../chromium/hybrid.ts"
 import type { Transport } from "./transport.ts"
-
-/** A memory engine's cookies for a profile, as a session reads and sets them. */
-const jarOf = (engine: ReturnType<typeof memoryEngine>, profile: string) => ({
-	cookiesFor: (url: string) => Effect.succeed(cookiesForUrl(engine.jars.get(profile) ?? [], url)),
-	setCookie: (cookie: CookieDetails) =>
-		engine.transport.request({ op: "setCookies", id: 0, profile, store: null, cookies: [cookie] }).pipe(
-			Effect.asVoid,
-			Effect.mapError((cause) => new SessionFailed({ cause })),
-		),
-})
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
 export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1]) =>
@@ -58,7 +48,7 @@ export const withBrowser = <E>(
 		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
 		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
-		desktop?: Parameters<typeof portablePlatform>[4]
+		desktop?: HostAppearance
 		/** What the host's pages do of what the platform otherwise lacks (`Transport.features`). */
 		features?: Transport["features"]
 	} = {},
@@ -83,41 +73,35 @@ export const withBrowser = <E>(
 				),
 			)
 		const webKit = memoryEngine()
-		const switching =
+		const transport = options.features
+			? { ...memory.transport, features: options.features }
+			: memory.transport
+		const host = portableHost(transport, root, false, options.desktop)
+		// Chromium is the memory engine on the host's channel, and WebKit the other on a channel of its own,
+		// composed as the Rune host composes them (`hybridEngine`).
+		const engines =
 			trial === "Hybrid"
-				? Layer.effect(
-						EngineTrial,
-						Effect.gen(function* () {
-							const context = yield* Layer.build(portablePlatform(webKit.transport, root, -1))
-							return {
-								current: "Hybrid" as const,
-								isChromium: (view) => memory.live.has(view.page.id),
-								createWebKit: Context.get(context, Engine).createPageView,
-								carryCookies: (session, url, to, mode) => {
-									const [from, into] = to === "WebKit" ? [memory, webKit] : [webKit, memory]
-									return carryCookies(
-										jarOf(from, session.profile),
-										jarOf(into, session.profile),
-										url,
-										mode,
-									)
-								},
-							}
-						}),
+				? hybridEngine.pipe(
+						Layer.provide(
+							Layer.merge(
+								chromiumFrom(portableEngine(transport, root)),
+								webKitFrom(
+									portableEngine(webKit.transport, root).pipe(
+										Layer.provide(Layer.succeed(PageIds, pageIds(-1))),
+									),
+								),
+							),
+						),
 					)
-				: Layer.succeed(EngineTrial, trial ? { current: "WebKit", open: trial } : undefined)
-		const browserLayer = runtime.pipe(
-			Layer.provideMerge(
-				portablePlatform(
-					options.features ? { ...memory.transport, features: options.features } : memory.transport,
-					root,
-					1,
-					false,
-					options.desktop,
-				),
-			),
-			Layer.provide(switching),
-		)
+				: portableEngine(transport, root).pipe(
+						Layer.merge(
+							Layer.succeed(
+								EngineTrial,
+								trial ? { current: "WebKit", open: trial } : undefined,
+							),
+						),
+					)
+		const browserLayer = runtime.pipe(Layer.provideMerge(engines.pipe(Layer.provideMerge(host))))
 		yield* Effect.gen(function* () {
 			const browser = yield* Browser
 			yield* check(browser, memory, yield* Engine, webKit, root, yield* Desktop)

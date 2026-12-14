@@ -97,7 +97,6 @@ describe("WebKit replies", () => {
 		}
 		said({ ...untrusted, serial: 1, code: -67843 })
 		said({ ...untrusted, serial: 2 })
-		said({ ...untrusted, id: -7, serial: 5, error: "net::ERR_CERT_DATE_INVALID" })
 		said({ _tag: "SignIn", id: 7, serial: 3, host: "a.example:8080", realm: "Staff", proxy: false })
 		said({ _tag: "External", id: 7, serial: 4, url: "mailto:a@b.example", source: "", mainFrame: true })
 		said({ _tag: "Open", id: 7, url: "https://a.example/", disposition: "BackgroundTab" })
@@ -110,7 +109,6 @@ describe("WebKit replies", () => {
 		expect(heard).toEqual([
 			{ ...untrusted, serial: 1, error: "net::ERR_CERT_AUTHORITY_INVALID" },
 			{ ...untrusted, serial: 2, error: "net::ERR_CERT_INVALID" },
-			{ ...untrusted, id: -7, serial: 5, error: "net::ERR_CERT_DATE_INVALID" },
 			{ _tag: "SignIn", id: 7, serial: 3, host: "a.example:8080", realm: "Staff", proxy: false },
 			{ _tag: "External", id: 7, serial: 4, url: "mailto:a@b.example", source: "", mainFrame: true },
 			{ _tag: "Open", id: 7, url: "https://a.example/", disposition: "BackgroundTab" },

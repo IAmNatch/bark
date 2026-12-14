@@ -1,131 +1,174 @@
 import { describe, expect, it } from "vitest"
-import { Context, Effect, Layer } from "effect"
-import { Engine, type SessionHandlers } from "@bark/engine"
-import { ProfileId } from "@bark/protocol"
+import { Effect } from "effect"
 import { EngineTrial } from "../trial.ts"
-import { memoryEngine } from "../portable/memory.ts"
-import { portablePlatform } from "../portable/platform.ts"
-import { chromiumHybrid, chromiumRoot, chromiumTransport, withoutChromium } from "./hybrid.ts"
+import type { Event } from "../portable/transport.ts"
+import { withBrowser } from "../portable/test-browser.ts"
+import { webKitTransport } from "../webkit/bridge.ts"
 
-const handlers: SessionHandlers = {
-	requestPermission: () => Effect.succeed(false),
-	checkPermission: () => false,
-	chooseDisplay: () => Effect.succeedNone,
-	chooseDevice: () => Effect.succeedNone,
-	confirmPairing: () => Effect.succeed(false),
-	signIn: () => Effect.succeedNone,
-	download: () => {},
-	extensions: {
-		createTab: () => {
-			throw new Error("No tabs here")
-		},
-		selectTab: () => {},
-		removeTab: () => {},
-		createWindow: () => {},
-		approveInstall: () => Effect.succeed(false),
-	},
+const until = (ready: () => boolean) =>
+	Effect.gen(function* () {
+		while (!ready()) yield* Effect.sleep(1)
+	})
+
+/** A native pipe that keeps what the shell wrote, and the two channels over it. */
+const pipe = () => {
+	const written: Array<Record<string, unknown>> = []
+	const connection = webKitTransport(
+		// BOUNDARY: what the shell wrote, read back as the native side would.
+		(line) => void written.push(JSON.parse(line)),
+		() => {},
+	)
+	const heard = { webKit: [] as Array<Event>, chromium: [] as Array<Event> }
+	connection.transport.listen((event) => heard.webKit.push(event))
+	const chromium = connection.chromium("/bark/Chromium")
+	chromium.listen((event) => heard.chromium.push(event))
+	return {
+		written,
+		chromium,
+		heard,
+		say: (line: Readonly<Record<string, unknown>>) => connection.receive(JSON.stringify(line)),
+	}
 }
 
-describe("Chromium beside WebKit", () => {
-	it("names Chromium in what makes its pages and asks of its sessions, and hears only its own pages", () => {
-		const memory = memoryEngine()
-		const chromium = chromiumTransport(memory.transport, "/bark/Chromium")
-		const heard: Array<number> = []
-		chromium.listen((event) => heard.push(event.id))
-		chromium.send({ op: "create", id: -1, profile: "default", store: null })
+describe("one native pipe, a channel for each engine", () => {
+	it("names Chromium and its folder on everything sent on Chromium's channel, whatever it is", () => {
+		const { written, chromium } = pipe()
+		const named = { engine: "chromium", root: "/bark/Chromium" }
 		chromium.send({ op: "bounds", id: -1, rect: { x: 0, y: 0, width: 10, height: 10 } })
-		expect(memory.commands).toEqual([
-			{
-				op: "create",
-				id: -1,
-				profile: "default",
-				store: null,
-				engine: "chromium",
-				root: "/bark/Chromium",
-			},
-			{ op: "bounds", id: -1, rect: { x: 0, y: 0, width: 10, height: 10 } },
+		chromium.send({ op: "permission", id: -1, serial: 1, value: true })
+		chromium.send({ op: "downloadCancel", id: 0, download: 3 })
+		expect(written).toEqual([
+			{ op: "bounds", id: -1, rect: { x: 0, y: 0, width: 10, height: 10 }, ...named },
+			{ op: "permission", id: -1, serial: 1, value: true, ...named },
+			{ op: "downloadCancel", id: 0, download: 3, ...named },
 		])
-		// A WebKit page's, a window's and the app's are WebKit's platform's to hear.
-		memory.emit({ _tag: "Focus", id: 1 })
-		memory.emit({ _tag: "Resigned", id: 0 })
-		memory.emit({ _tag: "Focus", id: -1 })
-		expect(heard).toEqual([-1, -1])
-		expect(chromium.name).toBe("Chromium")
 	})
 
-	it("names Chromium in a download the shell starts, and keeps Chromium's events from WebKit's pages", () => {
-		const memory = memoryEngine()
-		chromiumTransport(memory.transport, "/bark/Chromium").send({
-			op: "download",
-			id: 0,
+	it("gives each event to the engine that names it, whatever its id", () => {
+		const { heard, say } = pipe()
+		say({ _tag: "Focus", id: -1, engine: "chromium" })
+		say({
+			_tag: "Download",
+			id: 4,
 			profile: "default",
-			store: null,
-			url: "https://example.com/file.zip",
+			url: "https://a.example/f",
+			name: "f",
+			engine: "chromium",
 		})
-		expect(memory.commands).toEqual([
-			{
-				op: "download",
-				id: 0,
-				profile: "default",
-				store: null,
-				url: "https://example.com/file.zip",
-				engine: "chromium",
-				root: "/bark/Chromium",
-			},
-		])
-		const heard: Array<number> = []
-		withoutChromium(memory.transport).listen((event) => heard.push(event.id))
-		memory.emit({ _tag: "Focus", id: 1 })
-		memory.emit({ _tag: "Resigned", id: 0 })
-		memory.emit({ _tag: "DownloadDone", id: -4, state: "Completed" })
-		expect(heard).toEqual([1, 0])
+		// The host's picture requests count down too: they are the host's, and never Chromium's.
+		say({ _tag: "Resource", id: -1, url: "bark-icon:tab" })
+		say({ _tag: "Focus", id: 2 })
+		expect(heard.chromium.map((event) => `${event._tag} ${event.id}`)).toEqual(["Focus -1", "Download 4"])
+		expect(heard.webKit.map((event) => `${event._tag} ${event.id}`)).toEqual(["Resource -1", "Focus 2"])
 	})
 
-	it("opens a session's pages in Chromium, and in WebKit as the other engine", () =>
-		Effect.runPromise(
-			Effect.scoped(
+	it("puts WebKit's words in the browser's only for WebKit's pages", () => {
+		const { heard, say } = pipe()
+		const untrusted = {
+			_tag: "Certificate",
+			serial: 1,
+			url: "https://a.example/",
+			fingerprint: "",
+			mainFrame: true,
+		}
+		say({ ...untrusted, id: 2, error: "untrusted", code: -67843 })
+		say({ ...untrusted, id: -1, error: "net::ERR_CERT_DATE_INVALID", engine: "chromium" })
+		expect(heard.webKit).toMatchObject([{ error: "net::ERR_CERT_AUTHORITY_INVALID" }])
+		expect(heard.chromium).toMatchObject([{ error: "net::ERR_CERT_DATE_INVALID" }])
+	})
+
+	it("answers a request on Chromium's channel from the pipe's one table", async () => {
+		const { written, chromium, say } = pipe()
+		const asked = Effect.runPromise(
+			chromium.request({ op: "cookies", id: 0, profile: "default", store: null }),
+		)
+		expect(written[0]).toMatchObject({ op: "cookies", engine: "chromium", root: "/bark/Chromium" })
+		say({ _tag: "Result", id: written[0]?.serial, value: [], engine: "chromium" })
+		expect(await asked).toEqual([])
+	})
+})
+
+describe("Chromium beside WebKit", () => {
+	it("opens a session's pages in Chromium, and a site whose rule says so in WebKit", () =>
+		withBrowser(
+			(browser, memory, engine, webKit) =>
 				Effect.gen(function* () {
-					const memory = memoryEngine()
-					const root = "/bark"
-					const context = yield* Layer.build(
-						chromiumHybrid(memory.transport, root, false).pipe(
-							Layer.provideMerge(portablePlatform(memory.transport, root, 1, false)),
-						),
+					const trial = yield* EngineTrial
+					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					const inChromium = browser.openTab("https://a.example/", true, "Today")
+					const inWebKit = browser.openTab("https://www.netflix.com/", true, "Today")
+					yield* until(
+						() =>
+							browser.contentsOf(inChromium) !== undefined &&
+							browser.contentsOf(inWebKit) !== undefined,
 					)
-					const engine = Context.get(context, Engine)
-					const trial = Context.get(context, EngineTrial)
-					if (trial?.current !== "Hybrid") return expect.fail("No hybrid engine trial")
-					const session = yield* engine.createSession(
-						{
-							profile: ProfileId.make("default"),
-							storage: "Persistent",
-							extensionsPath: undefined,
-							preinstall: [],
-							borrowedExtensionsPath: undefined,
-						},
-						handlers,
-					)
-					const chromium = engine.createPageView(session)
-					const webKit = trial.createWebKit(session)
-					expect(chromium.page.id).toBeLessThan(0)
-					expect(webKit.page.id).toBeGreaterThan(0)
-					expect(trial.isChromium(chromium)).toBe(true)
-					expect(trial.isChromium(webKit)).toBe(false)
-					const creates = memory.commands.filter((command) => command.op === "create")
-					expect(creates).toEqual([
-						{
-							op: "create",
-							id: chromium.page.id,
-							profile: "default",
-							store: null,
-							engine: "chromium",
-							root: chromiumRoot(root),
-						},
-						{ op: "create", id: webKit.page.id, profile: "default", store: null },
-					])
-					yield* chromium.ready
-					expect(engine.version).toBe("Chromium and Memory")
+					expect(memory.live.has(browser.contentsOf(inChromium)!.id)).toBe(true)
+					expect(webKit.live.has(browser.contentsOf(inWebKit)!.id)).toBe(true)
+					expect(engine.version).toBe("Memory and Memory")
 				}),
-			),
+			{ trial: "Hybrid" },
+		))
+
+	it("asks about an untrusted certificate in either engine, and answers each once on its own channel", () => {
+		let asked = 0
+		return withBrowser(
+			(browser, memory, _engine, webKit) =>
+				Effect.gen(function* () {
+					const inChromium = browser.openTab("https://bad.example/", true, "Today")
+					const inWebKit = browser.openTab("https://www.netflix.com/", true, "Today")
+					yield* until(
+						() =>
+							browser.contentsOf(inChromium) !== undefined &&
+							browser.contentsOf(inWebKit) !== undefined,
+					)
+					const untrusted = (id: number, url: string) =>
+						({
+							_tag: "Certificate",
+							id,
+							serial: 1,
+							url,
+							error: "net::ERR_CERT_DATE_INVALID",
+							fingerprint: "sha256/abc",
+							mainFrame: true,
+						}) as const
+					memory.emit(untrusted(browser.contentsOf(inChromium)!.id, "https://bad.example/"))
+					webKit.emit(untrusted(browser.contentsOf(inWebKit)!.id, "https://www.netflix.com/"))
+					const trusts = (on: typeof memory) => on.commands.filter((each) => each.op === "trust")
+					yield* until(() => trusts(memory).length === 1 && trusts(webKit).length === 1)
+					expect(trusts(memory)).toMatchObject([{ serial: 1, value: true }])
+					expect(trusts(webKit)).toMatchObject([{ serial: 1, value: true }])
+					expect(asked).toBe(2)
+				}),
+			{
+				trial: "Hybrid",
+				desktop: {
+					ask: (_, box) => {
+						asked += 1
+						return Effect.succeed(box.buttons?.indexOf("Visit Anyway") ?? 0)
+					},
+				},
+			},
+		)
+	})
+
+	it("starts a download in Chromium while it has a page of the profile open, and in WebKit otherwise", () =>
+		withBrowser(
+			(browser, memory, _engine, webKit) =>
+				Effect.gen(function* () {
+					const session = browser.sessionOf(undefined)
+					if (session === undefined) return yield* Effect.die("No session")
+					const downloads = (on: typeof memory) =>
+						on.commands.filter((each) => each.op === "download")
+					const id = browser.openTab("https://a.example/", true, "Today")
+					yield* until(() => browser.contentsOf(id) !== undefined)
+					session.download("https://a.example/one.zip")
+					expect(downloads(memory)).toHaveLength(1)
+					// With every Chromium page of the profile closed, Chromium has nothing to download in.
+					for (const tab of browser.state().tabs) browser.contentsOf(tab.id)?.close()
+					session.download("https://a.example/two.zip")
+					expect(downloads(webKit)).toHaveLength(1)
+					expect(downloads(memory)).toHaveLength(1)
+				}),
+			{ trial: "Hybrid" },
 		))
 })

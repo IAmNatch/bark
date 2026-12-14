@@ -40,8 +40,19 @@ import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
-import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
-import { chromiumHybrid, withoutChromium } from "../../../shell/src/engine/chromium/hybrid.ts"
+import {
+	PageIds,
+	pageIds,
+	portableEngine,
+	portableHost,
+	portableLimits,
+} from "../../../shell/src/engine/portable/platform.ts"
+import {
+	chromiumFrom,
+	chromiumRoot,
+	hybridEngine,
+	webKitFrom,
+} from "../../../shell/src/engine/chromium/hybrid.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
@@ -75,6 +86,11 @@ const binary = join(import.meta.dirname, "release/bark-rune")
  * puts the framework beside it (`scripts/rune.ts`).
  */
 const chromium = existsSync(join(import.meta.dirname, "Frameworks/Chromium Embedded Framework.framework"))
+/**
+ * The browser's engine: Chromium, with WebKit beside it for the sites whose rule says so, where the native
+ * process has it, unless `BARK_ENGINE=webkit` asks for WebKit alone (a smoke run of WebKit's pages).
+ */
+const engine: "Chromium" | "WebKit" = chromium && process.env.BARK_ENGINE !== "webkit" ? "Chromium" : "WebKit"
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
@@ -160,6 +176,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 		write,
 		dispatch,
 		ask,
+		chromium: chromiumChannel,
 	} = webKit(binary, "rune", (line) => {
 		// The native side could not read a patch, so its tree is behind this one: it gets the whole tree.
 		if (line === "patch-lost") {
@@ -442,9 +459,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			web.send(cmd)
 		},
 	}
-	// Chromium's pages and downloads are its own platform's to hear (`chromiumHybrid`).
-	const webKitTransport = chromium ? withoutChromium(transport) : transport
-	const webKitPlatform = portablePlatform(webKitTransport, profileDirectory, 1, !smoke, {
+	const host = portableHost(transport, profileDirectory, !smoke, {
 		// A smoke run asks no one anything: it keeps the stand-ins.
 		...(!smoke && {
 			...nativeDesktop(write, ask, askAtOnce),
@@ -505,10 +520,27 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 		appearance: appearance.current,
 		appearanceChanges: appearance.changes,
 	})
-	// With Chromium beside it, the browser's engine is Chromium's, and WebKit's pages are the other engine's.
-	const platform = chromium
-		? chromiumHybrid(transport, profileDirectory, !smoke).pipe(Layer.provideMerge(webKitPlatform))
-		: webKitPlatform
+	// WebKit's pages share the host's channel; Chromium's have their own, and count their ids down so a
+	// window stacks pages of both.
+	const webKitPages = portableEngine(transport, profileDirectory, !smoke)
+	const engines =
+		engine === "Chromium"
+			? hybridEngine.pipe(
+					Layer.provide(
+						Layer.merge(
+							chromiumFrom(
+								portableEngine(
+									chromiumChannel(chromiumRoot(profileDirectory)),
+									chromiumRoot(profileDirectory),
+									!smoke,
+								).pipe(Layer.provide(Layer.succeed(PageIds, pageIds(-1)))),
+							),
+							webKitFrom(webKitPages),
+						),
+					),
+				)
+			: webKitPages
+	const platform = engines.pipe(Layer.provideMerge(host))
 	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, incoming).pipe(
 		Layer.provideMerge(platform),
 	)

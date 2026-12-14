@@ -98,7 +98,7 @@ export const portableLimits = (
  * `Browser.requestQuit`, which may ask first, and the Dock's and the system's to `Desktop.quit`. Its quits
  * are guarded (`Desktop.guardQuit`), and "Ask before quitting" works there.
  */
-export interface HostQuits {
+interface HostQuits {
 	/** Whether a quit asks the guards: not one on a signal, or after the host has gone, with nobody to answer. */
 	readonly asked: () => boolean
 	/**
@@ -112,147 +112,139 @@ export interface HostQuits {
 const QUIT_HOLD = "2 seconds"
 
 /**
- * Owns native handles and their listeners for exactly one application lifetime. With `persistent`, a
- * profile's persistent session keeps its website data on disk (`storeIdOf`); otherwise every session's data
- * is in memory, gone when the app quits.
+ * The ids of what one native channel shows: windows, the UI's own views and pages. Every id on a channel is
+ * its own, so an event finds the one thing it is about. A host and the engine whose pages share its channel
+ * share one; an engine on a channel of its own may count the other way (`pageIds(-1)`), so that a window can
+ * stack pages of both by id.
+ */
+export class PageIds extends Context.Service<PageIds, { readonly next: () => number }>()("bark/PageIds") {}
+
+/** Ids counting up from 1, or down from -1. */
+export const pageIds = (step: 1 | -1 = 1) => {
+	let last = 0
+	return PageIds.of({ next: () => (last += step) })
+}
+
+/**
+ * Every profile's site zooms (`zoom.ts`), shared by the engines of one browser: a site made another size is
+ * that size in each engine's pages, and they all hear of it (`changes`).
+ */
+class SiteZoomStore extends Context.Service<
+	SiteZoomStore,
+	{
+		/** A profile's session opens in one engine; another's open of the same profile shares its zooms. */
+		readonly open: (profile: string, lasting: boolean) => SiteZooms
+		/** An engine's session of the profile closed: once all have, what would not outlive them goes. */
+		readonly close: (profile: string) => void
+		/** A site of a profile was given another size. */
+		readonly changes: (listener: (profile: string, site: string) => void) => () => void
+	}
+>()("bark/SiteZoomStore") {}
+
+/** The zoom store of a browser whose profiles are in `root`, kept on disk only when `persistent`. */
+const siteZoomStore = (root: string, persistent: boolean) => {
+	const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
+	const listeners = new Set<(profile: string, site: string) => void>()
+	const open = new Map<string, number>()
+	return SiteZoomStore.of({
+		open: (profile, lasting) => {
+			open.set(profile, (open.get(profile) ?? 0) + 1)
+			const sites = zooms.open(profile, lasting)
+			return {
+				of: sites.of,
+				site: sites.site,
+				set: (url, zoom) => {
+					const site = sites.site(url)
+					const moved = sites.set(url, zoom)
+					if (moved && site !== undefined) for (const listener of listeners) listener(profile, site)
+					return moved
+				},
+			}
+		},
+		close: (profile) => {
+			const left = (open.get(profile) ?? 1) - 1
+			if (left > 0) return void open.set(profile, left)
+			open.delete(profile)
+			zooms.close(profile)
+		},
+		changes: (listener) => {
+			listeners.add(listener)
+			return () => void listeners.delete(listener)
+		},
+	})
+}
+
+/** What a host's own desktop does in place of this one's stand-ins (`portableHost`). */
+export type HostAppearance = Partial<
+	Pick<
+		DesktopDefinition,
+		| "appearance"
+		| "appearanceChanges"
+		| "nativeToasts"
+		| "animateSidebar"
+		| "prefersReducedMotion"
+		| "isDefaultBrowser"
+		| "makeDefaultBrowser"
+		| "defaultBrowserRoute"
+		| "setDockIcon"
+		| "drawsMenus"
+		| "unsupported"
+		| "ask"
+		| "askNow"
+		| "askWithCheckbox"
+		| "choose"
+		| "pickFile"
+		| "share"
+		| "writePng"
+		| "openPath"
+		| "reveal"
+		| "trash"
+		| "thumbnail"
+		| "downloadFinished"
+	>
+> & { readonly downloads?: string; readonly quits?: HostQuits }
+
+/**
+ * The native host of a browser on this platform: its windows, the UI's own views, the desktop, and the ids
+ * and site zooms its engines share (`PageIds`, `SiteZoomStore`). It owns the channel's lifetime: closing it
+ * quits the native process. Pages are an engine's (`portableEngine`).
  *
  * `appearance` is what the host's own desktop does in place of this one's stand-ins, what else it lacks
- * (`unsupported`, added to what this desktop never has), the folder its `downloads` go to when that is
- * not one inside `root`, and how its own `quits` come here, when they do.
+ * (`unsupported`, added to what this desktop never has), the folder its `downloads` go to when that is not
+ * one inside `root`, and how its own `quits` come here, when they do. With `persistent`, site zooms are kept
+ * on disk.
  */
-export const portablePlatform = (
+export const portableHost = (
 	transport: Transport,
 	root: string,
-	idStep: 1 | -1 = 1,
 	persistent = false,
-	appearance?: Partial<
-		Pick<
-			DesktopDefinition,
-			| "appearance"
-			| "appearanceChanges"
-			| "nativeToasts"
-			| "animateSidebar"
-			| "prefersReducedMotion"
-			| "isDefaultBrowser"
-			| "makeDefaultBrowser"
-			| "defaultBrowserRoute"
-			| "setDockIcon"
-			| "drawsMenus"
-			| "unsupported"
-			| "ask"
-			| "askNow"
-			| "askWithCheckbox"
-			| "choose"
-			| "pickFile"
-			| "share"
-			| "writePng"
-			| "openPath"
-			| "reveal"
-			| "trash"
-			| "thumbnail"
-			| "downloadFinished"
-		>
-	> & { readonly downloads?: string; readonly quits?: HostQuits },
+	appearance?: HostAppearance,
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
 			const runFork = yield* FiberSet.makeRuntime()
-			const pages = new Map<number, ReturnType<typeof makeView>>()
+			const ids = pageIds()
+			const views = new Map<number, ReturnType<typeof makeView>>()
 			const windows = new Map<number, (event: Event) => void>()
 			const messages = events<{ channel: string; message: PageMessage }>()
 			/** The app stopped being the active one (`Desktop.resigned`). */
 			const resigned = events<void>()
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
-			const uiPages = new Set<number>()
-			const owners = new Map<string, Set<View>>()
-			/** Each session's store on disk, or `null` for one in memory. */
-			const stores = new Map<string, string | null>()
-			/** What each open session does with a download that starts in its profile. */
-			const downloadHandlers = new Map<string, SessionHandlers["download"]>()
-			const downloads = makeDownloads(
-				transport,
-				(profile) => downloadHandlers.get(profile),
-				(id) => pages.get(id)?.view.page,
-			)
-			/** What each open session answers its pages, and the profile of each page that has one. */
-			const sessions = new Map<string, SessionHandlers>()
-			const profiles = new Map<number, string>()
-			const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
-			/**
-			 * Each open session's zooms. A site made another size is that size in every page of the profile on
-			 * it, and no other page changes.
-			 */
-			const siteZooms = new Map<string, SiteZooms>()
-			const zoomsOf = (profile: string): SiteZooms | undefined => {
-				const sites = siteZooms.get(profile)
-				return (
-					sites && {
-						of: sites.of,
-						site: sites.site,
-						set: (url, zoom) => {
-							const changed = sites.set(url, zoom)
-							const site = sites.site(url)
-							if (changed)
-								for (const [id, entry] of pages)
-									if (
-										profiles.get(id) === profile &&
-										sites.site(entry.view.page.url()) === site
-									)
-										entry.resize()
-							return changed
-						},
-					}
-				)
-			}
-			let certificates: CertificateHandlers | undefined
-			const questions = makeQuestions(
-				transport,
-				runFork,
-				(id) => {
-					const page = pages.get(id)?.view.page
-					const handlers = sessions.get(profiles.get(id) ?? "")
-					return page === undefined || handlers === undefined ? undefined : { page, handlers }
-				},
-				() => certificates,
-			)
-			let focused: HostWindow | undefined
-			let next = 0
-			const create = (profile: string | null) => {
-				const id = (next += idStep)
+			const createUi = () => {
+				const id = ids.next()
 				const entry = makeView(
 					transport,
 					id,
-					profile,
+					null,
 					(channel, message) => messages.emit({ channel, message }),
-					() => {
-						pages.delete(id)
-						profiles.delete(id)
-						uiPages.delete(id)
-						if (profile !== null) owners.get(profile)?.delete(entry.view)
-					},
-					profile === null ? undefined : zoomsOf(profile),
+					() => views.delete(id),
 				)
-				pages.set(id, entry)
-				if (profile === null) uiPages.add(id)
-				else profiles.set(id, profile)
-				if (profile !== null) owners.get(profile)?.add(entry.view)
-				transport.send({
-					op: "create",
-					id,
-					profile,
-					store: profile === null ? null : (stores.get(profile) ?? null),
-				})
+				views.set(id, entry)
+				transport.send({ op: "create", id, profile: null, store: null })
 				return entry.view
 			}
 			const receive = Event.matchOrElse(
 				{
-					Download: downloads.started,
-					DownloadProgress: downloads.progressed,
-					DownloadDone: downloads.ended,
-					SignIn: questions.signIn,
-					Certificate: questions.certificate,
-					External: questions.external,
-					Permission: questions.permission,
 					Resigned: () => resigned.emit(undefined),
 					Resource: ({ id, url }) => {
 						const address = new URL(url)
@@ -276,107 +268,20 @@ export const portablePlatform = (
 				},
 				(event) => {
 					windows.get(event.id)?.(event)
-					pages.get(event.id)?.receive(event)
+					views.get(event.id)?.receive(event)
 				},
 			)
 			const stop = transport.listen(receive)
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					stop()
-					for (const { view } of pages.values()) view.page.close()
+					for (const { view } of views.values()) view.page.close()
 					transport.quit()
 				}),
 			)
-			const features = transport.features ?? []
-			const engine = Engine.of({
-				version: transport.name,
-				capabilities: {
-					extensions: false,
-					isolatedWorlds: transport.isolatedWorlds,
-					pictureInPicture: features.includes("PictureInPicture"),
-					// WebKit plays protected media through FairPlay, which needs no module of its own, and has no
-					// Widevine.
-					widevine: "Unsupported",
-					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
-				},
-				processesGone: Stream.empty,
-				handleCertificates: (handlers) =>
-					Effect.acquireRelease(
-						Effect.sync(() => {
-							certificates = handlers
-						}),
-						() =>
-							Effect.sync(() => {
-								if (certificates === handlers) certificates = undefined
-							}),
-					),
-				createPageView: (session) => create(session.profile),
-				createSession: ({ profile, storage }, handlers) =>
-					Effect.acquireRelease(
-						Effect.sync(() => {
-							const views = new Set<View>()
-							owners.set(profile, views)
-							const store =
-								persistent && storage === "Persistent" ? storeIdOf(root, profile) : null
-							stores.set(profile, store)
-							siteZooms.set(profile, zooms.open(profile, store !== null))
-							downloadHandlers.set(profile, handlers.download)
-							sessions.set(profile, handlers)
-							const clear = (cache: boolean, origin?: string) =>
-								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
-									Effect.asVoid,
-									Effect.mapError((cause) => new SessionFailed({ cause })),
-								)
-							const cookiesFor = (url: string) =>
-								transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
-									Effect.flatMap(decodeCookies),
-									Effect.map((cookies) => cookiesForUrl(cookies, url)),
-									Effect.mapError((cause) => new SessionFailed({ cause })),
-								)
-							const session: Session = {
-								profile,
-								extensions: noExtensions,
-								ready: Effect.void,
-								clearData: (origin) => clear(false, origin),
-								clearSiteData: clear(false),
-								clearCache: clear(true),
-								setCookie: (cookie) =>
-									transport
-										.request({
-											op: "setCookies",
-											profile,
-											store,
-											id: 0,
-											cookies: [cookie],
-										})
-										.pipe(
-											Effect.asVoid,
-											Effect.mapError((cause) => new SessionFailed({ cause })),
-										),
-								cookiesFor,
-								download: (url) =>
-									transport.send({ op: "download", id: 0, profile, store, url }),
-								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
-								fetch: sessionFetch(cookiesFor),
-							}
-							return session
-						}),
-						() =>
-							Effect.sync(() => {
-								for (const view of owners.get(profile) ?? []) view.page.close()
-								owners.delete(profile)
-								stores.delete(profile)
-								siteZooms.delete(profile)
-								zooms.close(profile)
-								downloadHandlers.delete(profile)
-								sessions.delete(profile)
-								transport.send({ op: "retire", id: 0, profile })
-							}),
-					),
-			})
 			const ui = UiHost.of({
-				createUiView: () => create(null),
-				loadUi: (view, query) => pages.get(view.page.id)?.loadUi(query),
+				createUiView: createUi,
+				loadUi: (view, query) => views.get(view.page.id)?.loadUi(query),
 				serveUi: (scheme, handler) => resources.set(scheme, handler),
 				messages: (channel) =>
 					messages.stream.pipe(
@@ -384,13 +289,14 @@ export const portablePlatform = (
 						Stream.map((event) => event.message),
 					),
 			})
+			let focused: HostWindow | undefined
 			const windowHost = WindowHost.of({
 				focusedWindow: () => focused,
 				hasFocus: () => focused !== undefined,
 				createWindow: (options) => {
-					const id = (next += idStep)
+					const id = ids.next()
 					const bus = events<WindowEvent>()
-					const views: View[] = []
+					const shown: View[] = []
 					let bounds = { x: 0, y: 0, ...options.size }
 					let visible = false
 					let closed = false
@@ -400,7 +306,7 @@ export const portablePlatform = (
 					const closing: Array<() => void> = []
 					const resizing: Array<() => void> = []
 					const stack = () =>
-						transport.send({ op: "stack", id, pages: views.map((v) => v.page.id) })
+						transport.send({ op: "stack", id, pages: shown.map((v) => v.page.id) })
 					const close = () => {
 						if (closed || !guards.every((guard) => guard())) return
 						closing.forEach((listener) => listener())
@@ -420,19 +326,19 @@ export const portablePlatform = (
 						beforeClose: (fn) => closing.push(fn),
 						onResize: (fn) => resizing.push(fn),
 						addView: (view, index) => {
-							const at = views.indexOf(view)
-							if (at >= 0) views.splice(at, 1)
-							views.splice(index ?? views.length, 0, view)
+							const at = shown.indexOf(view)
+							if (at >= 0) shown.splice(at, 1)
+							shown.splice(index ?? shown.length, 0, view)
 							stack()
 						},
 						removeView: (view) => {
-							const at = views.indexOf(view)
+							const at = shown.indexOf(view)
 							if (at >= 0) {
-								views.splice(at, 1)
+								shown.splice(at, 1)
 								stack()
 							}
 						},
-						views: () => [...views],
+						views: () => [...shown],
 						contentSize: () => bounds,
 						contentBounds: () => bounds,
 						setContentBounds: (rect) => {
@@ -488,7 +394,7 @@ export const portablePlatform = (
 								resizing.forEach((listener) => listener())
 							},
 							Shortcut: ({ key }) => {
-								const page = views.find((view) => uiPages.has(view.page.id))?.page
+								const page = shown.find((view) => views.has(view.page.id))?.page
 								if (!page) return
 								messages.emit({
 									channel: Channel.command,
@@ -597,10 +503,206 @@ export const portablePlatform = (
 				makeDefaultBrowser: appearance?.makeDefaultBrowser ?? Effect.succeed(false),
 				defaultBrowserRoute: appearance?.defaultBrowserRoute ?? "Direct",
 			})
-			return Context.make(Engine, engine).pipe(
-				Context.add(WindowHost, windowHost),
+			return Context.make(WindowHost, windowHost).pipe(
 				Context.add(UiHost, ui),
 				Context.add(Desktop, desktop),
+				Context.add(PageIds, ids),
+				Context.add(SiteZoomStore, siteZoomStore(root, persistent)),
 			)
 		}),
+	)
+
+/**
+ * One engine's pages and sessions over `transport`, which carries only what is this engine's: its pages'
+ * events, its downloads and its questions (`downloads.ts`, `questions.ts`). Its pages take ids from the
+ * `PageIds` it is given and their zooms from the `SiteZoomStore`, both the host's (`portableHost`) unless
+ * provided otherwise. Closing it closes its pages, and leaves the native process to the host.
+ *
+ * With `persistent`, a profile's persistent session keeps its website data on disk under `root`
+ * (`storeIdOf`); otherwise every session's data is in memory, gone when the app quits.
+ */
+export const portableEngine = (transport: Transport, root: string, persistent = false) =>
+	Layer.effect(
+		Engine,
+		Effect.gen(function* () {
+			const runFork = yield* FiberSet.makeRuntime()
+			const ids = yield* PageIds
+			const zooms = yield* SiteZoomStore
+			const pages = new Map<number, ReturnType<typeof makeView>>()
+			const owners = new Map<string, Set<View>>()
+			/** Each session's store on disk, or `null` for one in memory. */
+			const stores = new Map<string, string | null>()
+			/** What each open session does with a download that starts in its profile. */
+			const downloadHandlers = new Map<string, SessionHandlers["download"]>()
+			const downloads = makeDownloads(
+				transport,
+				(profile) => downloadHandlers.get(profile),
+				(id) => pages.get(id)?.view.page,
+			)
+			/** What each open session answers its pages, and the profile of each page that has one. */
+			const sessions = new Map<string, SessionHandlers>()
+			const profiles = new Map<number, string>()
+			/** Each open session's zooms. */
+			const siteZooms = new Map<string, SiteZooms>()
+			// A site made another size, in this engine or another, is that size in every page of the profile on it.
+			const unzoom = zooms.changes((profile, site) => {
+				for (const [id, entry] of pages)
+					if (
+						profiles.get(id) === profile &&
+						siteZooms.get(profile)?.site(entry.view.page.url()) === site
+					)
+						entry.resize()
+			})
+			let certificates: CertificateHandlers | undefined
+			const questions = makeQuestions(
+				transport,
+				runFork,
+				(id) => {
+					const page = pages.get(id)?.view.page
+					const handlers = sessions.get(profiles.get(id) ?? "")
+					return page === undefined || handlers === undefined ? undefined : { page, handlers }
+				},
+				() => certificates,
+			)
+			const create = (profile: string) => {
+				const id = ids.next()
+				const entry = makeView(
+					transport,
+					id,
+					profile,
+					() => {},
+					() => {
+						pages.delete(id)
+						profiles.delete(id)
+						owners.get(profile)?.delete(entry.view)
+					},
+					siteZooms.get(profile),
+				)
+				pages.set(id, entry)
+				profiles.set(id, profile)
+				owners.get(profile)?.add(entry.view)
+				transport.send({ op: "create", id, profile, store: stores.get(profile) ?? null })
+				return entry.view
+			}
+			const receive = Event.matchOrElse(
+				{
+					Download: downloads.started,
+					DownloadProgress: downloads.progressed,
+					DownloadDone: downloads.ended,
+					SignIn: questions.signIn,
+					Certificate: questions.certificate,
+					External: questions.external,
+					Permission: questions.permission,
+				},
+				(event) => pages.get(event.id)?.receive(event),
+			)
+			const stop = transport.listen(receive)
+			yield* Effect.addFinalizer(() =>
+				Effect.sync(() => {
+					stop()
+					unzoom()
+					for (const { view } of pages.values()) view.page.close()
+				}),
+			)
+			const features = transport.features ?? []
+			return Engine.of({
+				version: transport.name,
+				capabilities: {
+					extensions: false,
+					isolatedWorlds: transport.isolatedWorlds,
+					pictureInPicture: features.includes("PictureInPicture"),
+					// WebKit plays protected media through FairPlay, which needs no module of its own, and neither
+					// engine here has Widevine.
+					widevine: "Unsupported",
+					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
+				},
+				processesGone: Stream.empty,
+				handleCertificates: (handlers) =>
+					Effect.acquireRelease(
+						Effect.sync(() => {
+							certificates = handlers
+						}),
+						() =>
+							Effect.sync(() => {
+								if (certificates === handlers) certificates = undefined
+							}),
+					),
+				createPageView: (session) => create(session.profile),
+				createSession: ({ profile, storage }, handlers) =>
+					Effect.acquireRelease(
+						Effect.sync(() => {
+							owners.set(profile, new Set<View>())
+							const store =
+								persistent && storage === "Persistent" ? storeIdOf(root, profile) : null
+							stores.set(profile, store)
+							siteZooms.set(profile, zooms.open(profile, store !== null))
+							downloadHandlers.set(profile, handlers.download)
+							sessions.set(profile, handlers)
+							const clear = (cache: boolean, origin?: string) =>
+								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
+									Effect.asVoid,
+									Effect.mapError((cause) => new SessionFailed({ cause })),
+								)
+							const cookiesFor = (url: string) =>
+								transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
+									Effect.flatMap(decodeCookies),
+									Effect.map((cookies) => cookiesForUrl(cookies, url)),
+									Effect.mapError((cause) => new SessionFailed({ cause })),
+								)
+							const session: Session = {
+								profile,
+								extensions: noExtensions,
+								ready: Effect.void,
+								clearData: (origin) => clear(false, origin),
+								clearSiteData: clear(false),
+								clearCache: clear(true),
+								setCookie: (cookie) =>
+									transport
+										.request({
+											op: "setCookies",
+											profile,
+											store,
+											id: 0,
+											cookies: [cookie],
+										})
+										.pipe(
+											Effect.asVoid,
+											Effect.mapError((cause) => new SessionFailed({ cause })),
+										),
+								cookiesFor,
+								download: (url) =>
+									transport.send({ op: "download", id: 0, profile, store, url }),
+								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
+								fetch: sessionFetch(cookiesFor),
+							}
+							return session
+						}),
+						() =>
+							Effect.sync(() => {
+								for (const view of owners.get(profile) ?? []) view.page.close()
+								owners.delete(profile)
+								stores.delete(profile)
+								siteZooms.delete(profile)
+								zooms.close(profile)
+								downloadHandlers.delete(profile)
+								sessions.delete(profile)
+								transport.send({ op: "retire", id: 0, profile })
+							}),
+					),
+			})
+		}),
+	)
+
+/**
+ * A browser on this platform with one engine: the host (`portableHost`) and its engine's pages
+ * (`portableEngine`) over one channel.
+ */
+export const portablePlatform = (
+	transport: Transport,
+	root: string,
+	persistent = false,
+	appearance?: HostAppearance,
+) =>
+	portableEngine(transport, root, persistent).pipe(
+		Layer.provideMerge(portableHost(transport, root, persistent, appearance)),
 	)
