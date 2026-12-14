@@ -38,9 +38,10 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
 2. **Done: the control socket is served from the Rune shell** (`serveControl` in
    `apps/ui/src/rune/main.ts`), and `AgentControl` is no longer one of its `HOST_LIMITS`. `control`'s tests
    are back and pass, with `engine/webkit/devtools.test.ts` for the mapping.
-3. **Not done: `bark` in the bundle.** `scripts/pack-rune.sh` should put the CLI at
-   `Contents/Resources/bark`, and `dist/rune/shot-stage.js` (the 3D stage, which `scripts/rune.ts` now
-   builds) beside `main.js` in `Contents/Resources/app`.
+3. **Done: `bark` in the bundle.** `scripts/pack-rune.sh` puts the CLI at `Contents/Resources/bark`, and
+   `dist/rune/shot-stage.js` (the 3D stage, which `scripts/rune.ts` builds) and `bark-security-key` beside
+   `main.js` in `Contents/Resources/app`. **Install Command Line Tool…** and **Turn On Agent Control** are
+   in the View menu.
 4. **Verified with the CLI end to end** against `bun run dev` on a profile of its own (`BARK_PROFILE_DIR`):
    `snapshot -i` (both iframes, one cross-origin), `click`, `fill`, `fill-form` (text, checkbox, select,
    date), `type`, `press` (`Meta+a`, `Enter`, `Shift+Tab`), `select`, `hover`, `scroll`, `wait`, alerts,
