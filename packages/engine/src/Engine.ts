@@ -641,10 +641,23 @@ export type SidePanelRequest = Data.TaggedEnum<{
 }>
 export const SidePanelRequest = Data.taggedEnum<SidePanelRequest>()
 
-/** An extension's toolbar popup: a small window of its own over the browser's. */
+/**
+ * An extension's toolbar popup: a small window of its own over the browser's, or, with `shown`, a view the
+ * browser puts over its window itself, hanging from the button that opened it.
+ */
 export interface ExtensionPopup {
 	readonly extension: string
 	readonly page: Page
+	readonly shown?: {
+		readonly view: View
+		/** The button it hangs from, and which way it opens from it (`ExtensionAction`). */
+		readonly anchor: Rect
+		readonly alignment: ExtensionAction["alignment"]
+		/** The size its page asks for, as Chrome sizes a popup to its content. */
+		readonly size: Size
+		/** Closes it as it closes when it loses the focus: unless it is held (`hold`). */
+		readonly dismiss: () => void
+	}
 	/** Keeps it open when it loses the focus, as it otherwise closes. */
 	readonly hold: () => void
 	readonly close: () => void

@@ -6,12 +6,14 @@
  */
 import type { EngineCapabilities } from "@bark/engine"
 import { Option, Schema } from "effect"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { installMedia } from "../media-page.ts"
 import { installSound } from "./sound-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
 import { chromiumDevTools } from "./devtools.ts"
+import { chromiumExtensions } from "./extensions.ts"
 
 /** Where Chromium keeps its profiles' data, in the browser's folder. */
 const chromiumRoot = (root: string) => join(root, "Chromium")
@@ -30,10 +32,75 @@ const decodeWidevine = Schema.decodeUnknownOption(
 	),
 )
 
-/** What Chromium is as an engine of a portable host: whether it plays Widevine's protected media now. */
+/**
+ * The Chrome version the Chrome Web Store is told when Bark downloads an extension, which is the one the
+ * `cef` crate's framework is (`native/chromium/Cargo.toml`): the store sends the newest version that runs
+ * on it.
+ */
+const CHROME_VERSION = "158.0.8127.108"
+
+/**
+ * The script the next page made runs before each document's own, beside the media player's: a popup's
+ * (`createView` below). A page is made at once as its view is, so nothing else is made meanwhile.
+ */
+let nextScript: string | undefined
+
+/** What each profile does with a tab an extension opened (`ExtensionTab` in `extensions.rs`). */
+const openers = new Map<string, (url: string) => void>()
+
+const ExtensionTab = Schema.TaggedStruct("ExtensionTab", {
+	profile: Schema.String,
+	url: Schema.String,
+})
+const decodeExtensionTab = Schema.decodeUnknownOption(Schema.fromJsonString(ExtensionTab))
+
+/** The user data folders of the browsers whose native messaging hosts Bark's Chromium takes, on macOS. */
+const OTHER_BROWSERS = [
+	"Google/Chrome",
+	"Chromium",
+	"Arc/User Data",
+	"BraveSoftware/Brave-Browser",
+	"Microsoft Edge",
+]
+
+/**
+ * What Chromium is as an engine of a portable host: whether it plays Widevine's protected media now,
+ * and Chrome's extensions, run by Chrome's own extension system in each profile (`extensions.ts`).
+ */
 const chromiumHooks: EngineHooks = {
 	get widevine() {
 		return widevine
+	},
+	extensions: ({ options, handlers, root, request, createView, runFork }) => {
+		openers.set(options.profile, (url) => {
+			handlers.createTab(url, true)
+		})
+		return chromiumExtensions({
+			profile: options.profile,
+			folder: options.extensionsPath ?? join(root, "Extensions"),
+			borrowed: options.borrowedExtensionsPath,
+			preinstall: options.preinstall,
+			request,
+			createView: (script) => {
+				nextScript = script
+				try {
+					return createView()
+				} finally {
+					nextScript = undefined
+				}
+			},
+			nativeHosts: {
+				// Chrome's own place for them in its user data folder, which is Bark's Chromium folder.
+				folder: join(chromiumRoot(root), "NativeMessagingHosts"),
+				from: OTHER_BROWSERS.map((folder) =>
+					join(homedir(), "Library", "Application Support", folder, "NativeMessagingHosts"),
+				),
+			},
+			approveInstall: handlers.approveInstall,
+			chromeVersion: CHROME_VERSION,
+			locale: Intl.DateTimeFormat().resolvedOptions().locale,
+			runFork,
+		})
 	},
 }
 
@@ -64,13 +131,25 @@ export const chromium: NativeEngine<"Chromium"> = {
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
 	fields: (root) => ({ root: chromiumRoot(root) }),
 	// Every page runs the media player's and the sound's script (`bark-chromium` installs it as it makes
-	// the page).
+	// the page), after a popup's own (`createView` above).
 	connect: () => ({
-		create: () => ({ mediaScript }),
+		create: () => ({
+			mediaScript: nextScript === undefined ? mediaScript : `${nextScript}\n${mediaScript}`,
+		}),
+		// Where Widevine is, or a tab an extension opened, which opens as a tab of Bark's in its profile.
 		extra: (line) => {
 			const said = decodeWidevine(line)
-			if (Option.isSome(said)) widevine = said.value.state
-			return Option.isSome(said)
+			if (Option.isSome(said)) {
+				widevine = said.value.state
+				return true
+			}
+			return Option.match(decodeExtensionTab(line), {
+				onNone: () => false,
+				onSome: ({ profile, url }) => {
+					openers.get(profile)?.(url)
+					return true
+				},
+			})
 		},
 	}),
 }

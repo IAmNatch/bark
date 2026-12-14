@@ -20,6 +20,8 @@ mod sound;
 
 use cef::*;
 use serde_json::{Value, json};
+
+mod extensions;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
@@ -776,6 +778,7 @@ pub fn shutdown() {
     for id in ids {
         dispose(id);
     }
+    extensions::shutdown();
     let sweepers: Vec<i64> =
         with(|state| state.sweepers.keys().copied().collect()).unwrap_or_default();
     for id in sweepers {
@@ -921,6 +924,11 @@ fn apply(cmd: &Value, view: *mut c_void) {
             session(op, cmd, serial)
         }
         "download" => start_download(cmd),
+        "extensions" => {
+            if let Some(serial) = serial {
+                extensions::request(cmd, serial)
+            }
+        }
         "downloadTo" | "downloadPause" | "downloadResume" | "downloadCancel" => {
             let Some(download) = cmd.get("download").and_then(Value::as_i64) else {
                 return;
@@ -1190,6 +1198,7 @@ fn dispose(id: i64) {
 
 /// The profile is gone: its session, and every download of its that is not done.
 fn retire(profile: &str) {
+    extensions::retire(profile);
     let keys: Vec<u32> = with(|state| {
         state.contexts.remove(profile);
         state.known.remove(profile);
@@ -2611,7 +2620,9 @@ fn fingerprint(info: &Sslinfo) -> String {
 }
 
 /// The schemes a page goes to itself; any other is a link another app opens.
-const WEB_SCHEMES: [&str; 14] = [
+const WEB_SCHEMES: [&str; 15] = [
+    // An extension's own pages: its popup, its options, a page it opens in a tab.
+    "chrome-extension",
     "http",
     "https",
     "about",

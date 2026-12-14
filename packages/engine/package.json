@@ -5,7 +5,8 @@
 	"type": "module",
 	"exports": {
 		".": "./src/Engine.ts",
-		"./desktop": "./src/Desktop.ts"
+		"./desktop": "./src/Desktop.ts",
+		"./extension-manifest": "./src/ExtensionManifest.ts"
 	},
 	"scripts": {
 		"typecheck": "effect-tsgo tsrs --noEmit",

@@ -54,7 +54,7 @@ Installing an extension asks first, as Chrome does, whether it comes from the We
 from Settings: "Add “Dark Reader”?", with what it can do in Chrome's words (read and change your data on
 all websites or on the sites it names, read your browsing history, manage your downloads, …) and Add
 Extension or Cancel. The lines come from its manifest's permissions, host permissions and where its content
-scripts run (`apps/shell/src/extension-manifest.ts`); a permission Chrome installs without a word says
+scripts run (`packages/engine/src/ExtensionManifest.ts`); a permission Chrome installs without a word says
 nothing, and one Bark has no words for is named as it is. Settings downloads the extension before asking
 and deletes it again on Cancel. The store's button asks through `electron-chrome-web-store`'s
 `beforeInstall`. Extensions an agent installs (it asks in its own dialog), Arc's that an import brings

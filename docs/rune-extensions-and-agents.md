@@ -4,7 +4,8 @@ The Electron build had both. Its extensions came from `electron-chrome-extension
 control spoke the DevTools protocol to Chromium pages. Rune's pages are WKWebViews, so neither carries over.
 This is the plan to bring both back on WebKit. Agent control is back (below), in WebKit's tabs and, since
 Chromium came back as an engine ([Chromium in Rune](rune-chromium.md)), in Chromium's through the real
-protocol; extensions are not yet: `platform.ts` answers "Extensions unavailable".
+protocol. Chrome extensions are back on Chromium pages ([Extensions](extensions.md)); on WebKit pages they
+are not yet, and the plan for them below stands.
 
 ## Agent control
 

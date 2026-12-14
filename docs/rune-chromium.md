@@ -128,10 +128,16 @@ The two limits:
 
 ## Stage 5: extensions and agents
 
-CEF's Chrome-style browsers load Chrome extensions. Bark's `Extensions` contract
-(`packages/engine/src/Engine.ts`) comes back on Chromium pages through CEF's extension support:
-installing from the Chrome Web Store, toolbar actions and popups, and native messaging, as
-`docs/extensions.md` described them in the Electron build (in history at `87926c9`).
+Extensions are back on Chromium pages (done, with limits). CEF 158 has no extension API of its own, and
+every Bark page is an Alloy-style browser, which Chrome's extension system runs content scripts in but
+keeps out of its windows and toolbar. `bark-chromium` keeps a hidden Chrome-style `chrome://extensions`
+page per profile (`native/chromium/src/extensions.rs`) and loads, lists, turns on or off and removes
+extensions through `chrome.developerPrivate` and `chrome.management` there. The shell installs from the
+Chrome Web Store itself, shows a toolbar popup as a Chromium view over the window, finds tab ids with an
+extension of its own, opens what an extension opens as Bark tabs, and copies other browsers' native
+messaging hosts. [Extensions](extensions.md) has the whole of it: what works, what was checked, and what
+cannot work (`action.onClicked`, `activeTab`, badges, context menus, side panels, `tabs.query` from a
+worker, updates).
 
 Agents (done): agent control drives a Chromium tab through the page's own DevTools protocol, as the
 Electron build's `webContents.debugger` did, and a WebKit tab through WebKit's equivalents as before

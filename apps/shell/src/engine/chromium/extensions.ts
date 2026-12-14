@@ -1,0 +1,462 @@
+/**
+ * A profile's Chrome extensions on Chromium's pages (`docs/extensions.md`). Chrome's own extension system
+ * runs them, and `bark-chromium` reaches it through a hidden `chrome://extensions` page of the profile's
+ * (`native/chromium/src/extensions.rs`): it lists them, loads one from its folder, turns one on or off and
+ * removes one. Installing from the Chrome Web Store is the shell's: it downloads the package, asks the
+ * person, unpacks it into the profile's extensions folder with the store's key in its manifest (so it keeps
+ * its store id) and has Chrome load that folder. A toolbar button opens the extension's popup in a page of
+ * the profile's that the browser puts over its window (`ExtensionPopup.shown`), told of Bark's tabs
+ * (`popup-script.ts`), as Bark's pages are no tabs of Chrome's windows; Bark's own small extension finds
+ * the ids Chrome's extensions know those tabs by (`tab-ids.ts`).
+ */
+import {
+	type ExtensionAction,
+	ExtensionInstallFailed,
+	type ExtensionInstallRequest,
+	type ExtensionPopup,
+	type Extensions,
+	type HostWindow,
+	type Page,
+	ScriptFailed,
+	type View,
+} from "@bark/engine"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { manifestIcon, manifestName } from "@bark/engine/extension-manifest"
+import { events, type ExtensionsRequest, type RequestFailed } from "../portable/transport.ts"
+import { readCrx, readZip } from "./crx.ts"
+import { type PopupTabs, popupScript } from "./popup-script.ts"
+import { ASK, TAB_IDS_ID, TAB_IDS_VERSION, tabIdsFiles } from "./tab-ids.ts"
+
+/** What a profile's extensions need of the Chromium engine they run in. */
+export interface ChromiumExtensionsHost {
+	readonly profile: string
+	/** Where the extensions installed in this profile are unpacked, each `<id>/<version>`. */
+	readonly folder: string
+	/** Another profile's folder whose extensions it loads too, without changing them (the Private profile). */
+	readonly borrowed: string | undefined
+	/** Store ids it installs as it starts, without asking, when it has not got them. */
+	readonly preinstall: ReadonlyArray<string>
+	/** Asks `bark-chromium`. */
+	// BOUNDARY: its answer, which is decoded here.
+	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
+	/** A page of the profile's, out of any window, that runs `script` before each document's own. */
+	readonly createView: (script: string) => View
+	/** Whether to install what the person is shown (`ExtensionHandlers.approveInstall`). */
+	readonly approveInstall: (request: ExtensionInstallRequest) => Effect.Effect<boolean>
+	/** The Chrome version the Web Store is told, which some extensions need at least. */
+	readonly chromeVersion: string
+	readonly locale: string
+	/**
+	 * Native messaging (`runtime.connectNative`): the folder Chrome looks in for the hosts' manifests, and
+	 * the other browsers' folders whose manifests it takes, as their apps installed them there.
+	 */
+	readonly nativeHosts: { readonly folder: string; readonly from: ReadonlyArray<string> }
+	/** Runs what is started and not waited for (removing one), for as long as the profile's session. */
+	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
+}
+
+/** A folder as Chrome lists it (`prettifiedPath`), with the home folder as `~`, made whole again. */
+const fullPath = (path: string) =>
+	path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** An extension Chrome has, as `extensions.rs` lists it. */
+const Installed = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	version: Schema.String,
+	enabled: Schema.Boolean,
+	path: Schema.NullOr(Schema.String),
+})
+type Installed = typeof Installed.Type
+const decodeList = Schema.decodeUnknownEffect(Schema.Array(Installed))
+const decodeTab = Schema.decodeUnknownOption(Schema.Int)
+const Measured = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
+const decodeMeasured = Schema.decodeUnknownOption(Measured)
+const PopupManifest = Schema.Struct({
+	action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
+	browser_action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
+	page_action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
+})
+const decodePopupManifest = Schema.decodeUnknownOption(PopupManifest)
+
+/** The page a toolbar button opens, as its manifest names it; none for one that only hears the click. */
+export const popupOf = (manifest: unknown): string | undefined => {
+	const decoded = Option.getOrUndefined(decodePopupManifest(manifest))
+	const popup =
+		decoded?.action?.default_popup ??
+		decoded?.browser_action?.default_popup ??
+		decoded?.page_action?.default_popup
+	return popup === undefined || popup === "" ? undefined : popup.replace(/^\/+/, "")
+}
+
+/** Chrome's bounds for a popup: it is sized to its content, within these. */
+const POPUP_MIN = 25
+const POPUP_MAX = { width: 800, height: 600 }
+
+/** The size the popup's content asks for, measured as it would lay out with nothing to fill. */
+const MEASURE = `(() => {
+	const root = document.documentElement
+	const width = root.style.width
+	root.style.width = "fit-content"
+	const size = { width: Math.ceil(root.getBoundingClientRect().width), height: Math.ceil(Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0)) }
+	root.style.width = width
+	return size
+})()`
+
+/** Whether the popup was told of Bark's tabs (`popup-script.ts`): its `tabs.query` is not Chrome's own. */
+const TOLD = `!String(globalThis.chrome?.tabs?.query).includes("[native code]")`
+
+const clamp = (value: number, max: number) => Math.min(max, Math.max(POPUP_MIN, Math.round(value)))
+
+/** The Web Store's address of a package, for the Chrome version Bark's is. */
+const packageUrl = (id: string, chromeVersion: string) =>
+	"https://clients2.google.com/service/update2/crx?response=redirect&acceptformat=crx2,crx3" +
+	`&prodversion=${chromeVersion}&x=${encodeURIComponent(`id=${id}&uc`)}`
+
+// BOUNDARY: a file of the extension's, or `undefined` when it has none there.
+const readText = (path: string) => {
+	try {
+		return readFileSync(path, "utf8")
+	} catch {
+		return undefined
+	}
+}
+
+/** The manifest in an extension's folder, as it wrote it, or `undefined` when there is none to read. */
+// BOUNDARY: the manifest as the extension wrote it; its readers decode it.
+const manifestIn = (folder: string): unknown => {
+	const text = readText(join(folder, "manifest.json"))
+	if (text === undefined) return undefined
+	try {
+		return JSON.parse(text)
+	} catch {
+		return undefined
+	}
+}
+
+/** The profile's extensions on Chromium, and what starts them (`ready`). */
+export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
+	let installed: ReadonlyArray<Installed> = []
+	const changes = events<void>()
+	const popups = events<ExtensionPopup>()
+	/** The pages of the profile's tabs, as the browser tells them (`tabAdded`), and the one selected. */
+	const tabs = new Set<Page>()
+	let selected: Page | undefined
+	let open: { readonly extension: string; readonly view: View } | undefined
+	/** Whether Chrome has Bark's own extension, which it is not listed with (`tab-ids.ts`). */
+	let tabIdsLoaded = false
+	const failed = (id: string) => (cause: unknown) => new ExtensionInstallFailed({ id, cause })
+	const files = Layer.merge(NodeServices.layer, FetchHttpClient.layer)
+
+	/** What Chrome has now, which every reader of the list sees from then on. */
+	const refresh = (answer: unknown) =>
+		decodeList(answer).pipe(
+			Effect.map((list) => {
+				const before = JSON.stringify(installed)
+				tabIdsLoaded = list.some((each) => each.id === TAB_IDS_ID)
+				// Chrome's own extensions (its PDF viewer, say) and Bark's are no extensions of the person's.
+				installed = list.flatMap((each) =>
+					each.path === null || each.id === TAB_IDS_ID
+						? []
+						: [{ ...each, path: fullPath(each.path) }],
+				)
+				if (JSON.stringify(installed) !== before) changes.emit()
+				return installed
+			}),
+		)
+	const list = host.request({ action: "list" }).pipe(Effect.flatMap(refresh))
+	const load = (path: string) => host.request({ action: "load", path }).pipe(Effect.flatMap(refresh))
+
+	/** The folder of each extension in `root`, its newest version's: `<id>/<version>`. */
+	const foldersIn = (root: string) =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem
+			if (!(yield* fs.exists(root))) return []
+			const ids = (yield* fs.readDirectory(root)).filter(
+				(name) => /^[a-p]{32}$/.test(name) && name !== TAB_IDS_ID,
+			)
+			return yield* Effect.forEach(ids, (id) =>
+				fs.readDirectory(join(root, id)).pipe(
+					Effect.map((versions) =>
+						versions
+							.filter((name) => !name.startsWith("."))
+							.toSorted()
+							.at(-1),
+					),
+					Effect.map((version) => (version === undefined ? [] : [join(root, id, version)])),
+					Effect.orElseSucceed(() => []),
+				),
+			).pipe(Effect.map((each) => each.flat()))
+		})
+
+	/** Writes Bark's own extension into the profile's folder and has Chrome load it, if it has not. */
+	const startTabIds = Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem
+		const folder = join(host.folder, TAB_IDS_ID, TAB_IDS_VERSION)
+		yield* fs.makeDirectory(folder, { recursive: true })
+		for (const [name, text] of Object.entries(tabIdsFiles))
+			yield* fs.writeFileString(join(folder, name), text)
+		if (!tabIdsLoaded) yield* load(folder)
+	}).pipe(Effect.ignore({ log: "Warn", message: "Bark's extension of tab ids did not load" }))
+
+	/**
+	 * Gives Chrome the native messaging hosts the person's apps installed for other browsers: a host's
+	 * manifest names its program and the extensions allowed to start it, the same in every browser. Each is
+	 * taken again as Bark starts, so it follows the app's updates; one only Bark has is left alone.
+	 */
+	const startNativeHosts = Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem
+		const { folder, from } = host.nativeHosts
+		yield* fs.makeDirectory(folder, { recursive: true })
+		for (const source of from) {
+			if (!(yield* fs.exists(source))) continue
+			for (const name of yield* fs.readDirectory(source))
+				if (name.endsWith(".json"))
+					yield* fs.copyFile(join(source, name), join(folder, name)).pipe(Effect.ignore)
+		}
+	}).pipe(Effect.ignore({ log: "Warn", message: "The native messaging hosts were not copied" }))
+
+	/** Downloads `id` from the store and unpacks it, with its key, into a folder of its own. */
+	const unpack = (id: string) =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem
+			const response = yield* HttpClient.get(packageUrl(id, host.chromeVersion)).pipe(
+				Effect.flatMap(HttpClientResponse.filterStatusOk),
+				Effect.timeout("2 minutes"),
+			)
+			const bytes = new Uint8Array(yield* response.arrayBuffer)
+			const { crx, entries, manifest } = yield* Effect.try(() => {
+				const crx = readCrx(bytes)
+				const entries = readZip(crx.zip)
+				const text = entries.find((entry) => entry.name === "manifest.json")?.data
+				// BOUNDARY: the manifest as the store packed it.
+				const manifest: unknown =
+					text === undefined ? undefined : JSON.parse(new TextDecoder().decode(text))
+				return { crx, entries, manifest }
+			})
+			if (crx.id !== id) return yield* Effect.fail(`The store sent ${crx.id} for ${id}`)
+			if (!isRecord(manifest)) return yield* Effect.fail("The package has no manifest")
+			const version = typeof manifest["version"] === "string" ? manifest["version"] : "0"
+			const folder = join(host.folder, id, `${version}_0`)
+			yield* fs.remove(folder, { recursive: true, force: true })
+			for (const entry of entries) {
+				// Chrome refuses an unpacked folder with its store signatures in it.
+				if (entry.name.startsWith("_metadata/") || entry.name === "manifest.json") continue
+				const path = join(folder, entry.name)
+				yield* fs.makeDirectory(join(path, ".."), { recursive: true })
+				yield* fs.writeFile(path, entry.data)
+			}
+			const keyed = { ...manifest, key: Buffer.from(crx.publicKey).toString("base64") }
+			yield* fs.makeDirectory(folder, { recursive: true })
+			yield* fs.writeFileString(join(folder, "manifest.json"), JSON.stringify(keyed, null, 2))
+			return { folder, manifest }
+		})
+
+	/** Removes every folder of `id`'s but `keep`, and its own folder when nothing is left in it. */
+	const discard = (id: string, keep?: string) =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem
+			const root = join(host.folder, id)
+			if (!(yield* fs.exists(root))) return
+			for (const version of yield* fs.readDirectory(root))
+				if (join(root, version) !== keep)
+					yield* fs.remove(join(root, version), { recursive: true, force: true })
+			if ((yield* fs.readDirectory(root)).length === 0) yield* fs.remove(root, { recursive: true })
+		}).pipe(Effect.ignore({ log: "Warn", message: "An extension's files were left behind" }))
+
+	const install = (id: string, options?: { readonly ask: boolean }) =>
+		Effect.gen(function* () {
+			if (installed.some((each) => each.id === id)) return true
+			const { folder, manifest } = yield* unpack(id).pipe(Effect.mapError(failed(id)))
+			const name =
+				manifestName(manifest, host.locale, (locale) =>
+					readText(join(folder, "_locales", locale, "messages.json")),
+				) ?? id
+			const approved = options?.ask === true ? yield* host.approveInstall({ id, name, manifest }) : true
+			if (!approved) {
+				yield* discard(id)
+				return false
+			}
+			yield* startTabIds
+			yield* startNativeHosts
+			const now = yield* load(folder).pipe(
+				Effect.mapError(failed(id)),
+				Effect.tapError(() => discard(id)),
+			)
+			if (!now.some((each) => each.id === id))
+				return yield* failed(id)(`Chrome loaded ${name} under another id`)
+			yield* discard(id, folder)
+			return true
+		}).pipe(Effect.provide(files), Effect.withSpan("ChromiumExtensions.install", { attributes: { id } }))
+
+	/** The id extensions know a page by, as Bark's own extension finds it there; none if it has not. */
+	const tabIdOf = (page: Page) =>
+		page.run(ASK).pipe(
+			Effect.map((answer) => Option.getOrUndefined(decodeTab(answer))),
+			Effect.orElseSucceed(() => undefined),
+		)
+
+	const closePopup = () => {
+		const shown = open
+		open = undefined
+		if (shown !== undefined && !shown.view.page.isDestroyed()) shown.view.page.close()
+	}
+
+	const activate = (_ui: Page, action: ExtensionAction) =>
+		Effect.gen(function* () {
+			// The button's own menu is Chrome's toolbar's, which Bark's pages are outside of.
+			if (action.menu) return
+			const extension = installed.find((each) => each.id === action.id)
+			if (extension === undefined || extension.path === null)
+				return yield* new ScriptFailed({ cause: `No extension ${action.id}` })
+			const popup = popupOf(manifestIn(extension.path))
+			// Chrome sends `action.onClicked` from its toolbar, which Bark's pages are outside of.
+			if (popup === undefined)
+				return yield* new ScriptFailed({
+					cause: `${extension.name} has no popup, and its button's click (action.onClicked) cannot reach it from Bark`,
+				})
+			if (open?.extension === extension.id) return closePopup()
+			closePopup()
+			const pages = [...tabs].filter((page) => !page.isDestroyed())
+			const ids = yield* Effect.forEach(pages, tabIdOf, { concurrency: "unbounded" })
+			const active = selected === undefined ? undefined : ids[pages.indexOf(selected)]
+			const known: PopupTabs = {
+				active,
+				all: ids.flatMap((id) => (id === undefined ? [] : [id])),
+				...(selected !== undefined && { url: selected.url(), title: selected.title() }),
+			}
+			const view = host.createView(popupScript(known))
+			// Laid out as wide as it may be and as short, then measured as it asks: its height is its content's.
+			view.setBounds({ x: 0, y: 0, width: POPUP_MAX.width, height: POPUP_MIN })
+			open = { extension: extension.id, view }
+			const url = `chrome-extension://${extension.id}/${popup}`
+			yield* view.page.loadAndWait(url)
+			// A new page's scripts go in as its first document loads, and may miss it: the popup then loads
+			// again, with them in.
+			const told = yield* view.page.run(TOLD).pipe(Effect.orElseSucceed(() => true))
+			if (told === false) yield* view.page.loadAndWait(url)
+			const measured = Option.getOrUndefined(
+				decodeMeasured(yield* view.page.run(MEASURE).pipe(Effect.orElseSucceed(() => undefined))),
+			)
+			let held = false
+			const close = () => {
+				if (open?.view === view) closePopup()
+				else if (!view.page.isDestroyed()) view.page.close()
+			}
+			popups.emit({
+				extension: extension.id,
+				page: view.page,
+				shown: {
+					view,
+					anchor: action.anchor,
+					alignment: action.alignment,
+					size: {
+						width: clamp(measured?.width ?? POPUP_MAX.width, POPUP_MAX.width),
+						height: clamp(measured?.height ?? POPUP_MAX.height, POPUP_MAX.height),
+					},
+					dismiss: () => {
+						if (!held) close()
+					},
+				},
+				hold: () => {
+					held = true
+				},
+				close,
+				isOpen: () => !view.page.isDestroyed(),
+			})
+		}).pipe(Effect.withSpan("ChromiumExtensions.activate", { attributes: { id: action.id } }))
+
+	const iconCache = new Map<string, Uint8Array | null>()
+	const extensions: Extensions = {
+		provider: (provider) => {
+			if (provider !== "1password") return undefined
+			const id = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+			return {
+				id,
+				setupPage: `chrome-extension://${id}/app/app.html#/page/welcome`,
+				helpUrl: "https://support.1password.com/additional-browsers/",
+			}
+		},
+		activate,
+		list: () => installed.filter((each) => each.enabled),
+		has: (id) => installed.some((each) => each.id === id),
+		icon: (id, size) => {
+			const key = `${id}:${size}`
+			const cached = iconCache.get(key)
+			if (cached !== undefined) return cached ?? undefined
+			const path = installed.find((each) => each.id === id)?.path
+			const file = path === undefined || path === null ? null : manifestIcon(manifestIn(path), size)
+			let icon: Uint8Array | null = null
+			if (path !== undefined && path !== null && file !== null && file.endsWith(".png"))
+				try {
+					icon = new Uint8Array(readFileSync(join(path, file)))
+				} catch {
+					icon = null
+				}
+			iconCache.set(key, icon)
+			return icon ?? undefined
+		},
+		install,
+		uninstall: (id) => {
+			const removing = host
+				.request({ action: "remove", extension: id })
+				.pipe(
+					Effect.andThen(list),
+					Effect.andThen(discard(id)),
+					Effect.provide(files),
+					Effect.ignore({ log: "Warn", message: "Removing an extension failed" }),
+				)
+			host.runFork(removing)
+		},
+		changes: changes.stream,
+		tabAdded: (page: Page, _window: HostWindow) => {
+			tabs.add(page)
+		},
+		tabSelected: (page) => {
+			selected = page
+		},
+		tabRemoved: (page) => {
+			tabs.delete(page)
+			if (selected === page) selected = undefined
+		},
+		// Chrome's `contextMenus` items are its own menu's, which Bark's pages do not show.
+		menuItems: () => [],
+		popups: popups.stream,
+		// Chrome's side panel is a part of its window that Bark's pages are outside of.
+		sidePanels: Stream.empty,
+		logs: () => [],
+	}
+
+	/**
+	 * Starts the profile's extensions: those Chrome already has, those in its folder it lost, the lender's,
+	 * and those it starts with. Without any, Chrome is not asked, and no hidden page is made for it.
+	 */
+	const ready = Effect.gen(function* () {
+		const own = yield* foldersIn(host.folder)
+		const borrowed = host.borrowed === undefined ? [] : yield* foldersIn(host.borrowed)
+		if (own.length === 0 && borrowed.length === 0 && host.preinstall.length === 0) return
+		const known = yield* list
+		yield* startTabIds
+		yield* startNativeHosts
+		const loaded = new Set(known.flatMap((each) => (each.path === null ? [] : [each.path])))
+		for (const folder of [...own, ...borrowed])
+			if (!loaded.has(folder))
+				yield* load(folder).pipe(Effect.ignore({ log: "Warn", message: `Loading ${folder} failed` }))
+		for (const id of host.preinstall)
+			yield* install(id).pipe(Effect.ignore({ log: "Warn", message: `Installing ${id} failed` }))
+	}).pipe(
+		Effect.provide(files),
+		Effect.ignore({ log: "Warn", message: "The profile's extensions did not start" }),
+		Effect.withSpan("ChromiumExtensions.ready"),
+	)
+
+	return { extensions, ready }
+}
