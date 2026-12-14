@@ -363,10 +363,7 @@ On macOS they share a process. UI messages and requests for profile resources st
 and go only to chrome subscribers. The [isolation test](../apps/shell/src/engine/portable/views.test.ts)
 uses two independent transports and creates the overlay before the main UI.
 
-To add a page engine to this native host, implement `NativeEngine` in a separate adapter folder
-and `PageHost` in its own Swift module. Use `EngineHooks` for the engine's storage identifiers,
-runtime versions, extension support and process reports. Select them in the two entry points and the native build.
-Keep the existing browser, UI and desktop services. To add a desktop, supply its window and desktop
+To add a desktop, supply its window and desktop
 services and report capabilities independently of the platform name. Test each combination with
 [the browser contracts](../apps/shell/src/engine/portable/platform.test.ts) and run native smoke
 tests on the target system.
@@ -375,6 +372,31 @@ For an asynchronous host, see [the portable adapter](../apps/shell/src/engine/po
 and its [in-memory transport](../apps/shell/src/engine/portable/memory.ts). Allocate a view ID immediately,
 acknowledge it with `Ready` or `Failed`, and deliver events in order. The adapter buffers commands
 until readiness and discards queued work on close.
+
+### Add an engine
+
+Use [WebKit](../apps/shell/src/engine/webkit/) as a working example. Keep the existing browser,
+UI and desktop services.
+
+1. **Connect the pages.** For the native process, implement [`NativeEngine`](../apps/shell/src/engine/portable/native.ts)
+   in a new adapter folder. Declare the supported page features and whether the engine keeps hidden
+   pages alive. The [process adapter](../apps/shell/src/engine/portable/process.ts) owns the child
+   process, matches requests to replies and reports its exit. An engine with a separate process or
+   protocol can instead implement [`PageTransportDefinition`](../apps/shell/src/engine/portable/transport.ts)
+   directly. Deliver events in order.
+2. **Describe the engine.** Provide [`EngineHooks`](../apps/shell/src/engine/portable/platform.ts)
+   for profile storage IDs, runtime versions, extensions, Widevine and process reports.
+   Omit unsupported hooks. See [WebKit’s hooks](../apps/shell/src/engine/webkit/engine.ts).
+3. **Connect the window.** On macOS, implement [`PageHost`](../apps/shell/native/macos/Host.swift)
+   in a separate Swift module, as [`WebKitPages`](../apps/shell/native/webkit/Pages.swift) does.
+   [Rune’s window](../apps/ui/native/rune/Window.swift) stacks the supplied views alongside its UI.
+   Register the module in the [native build](../apps/shell/native/macos/build.sh) and select the
+   provider in [Compose.swift](../apps/shell/native/macos/Compose.swift).
+4. **Wire the services together.** Select the adapter in the [macOS entry point](../apps/shell/src/macos/main.ts).
+   The [host](../apps/shell/src/macos/Rune.ts) supplies `PageTransport`, `ChromeTransport` and
+   `PortableHost` (profile folder, persistence and view ID step) to `portableLayers(hooks, desktop)`.
+   For hosts that use a single trusted transport for both pages and chrome, `portablePlatform`
+   combines them with `oneLine`.
 
 ## Tab lifecycle
 
