@@ -354,6 +354,34 @@ and its [in-memory transport](../apps/shell/src/engine/portable/memory.ts). Allo
 acknowledge it with `Ready` or `Failed`, and deliver events in order. The adapter buffers commands
 until readiness and discards queued work on close.
 
+### Add an engine
+
+A new page engine on the portable adapter plugs into four seams. [WebKit](../apps/shell/src/engine/webkit/)
+is the worked example.
+
+- **Its pages' line.** Implement `PageTransportDefinition` in
+  [the transport](../apps/shell/src/engine/portable/transport.ts): `send` takes page commands, `request`
+  answers questions such as a capture, and `listen` delivers `Event`s in order. Set `features` to the
+  `HostFeature`s the engine provides, and `keepsPages` when it keeps a page's state while hidden.
+  [`webKit`](../apps/shell/src/engine/webkit/bridge.ts) runs the native process in a scope that ends it,
+  and reports how the process exited as a `ProcessExit` ([process.ts](../apps/shell/src/engine/process.ts)).
+- **The window around them.** `ChromeTransportDefinition` carries windows, stacking, the UI documents and
+  the Dock. A host whose chrome shares the engine's process, as Rune's does, can serve both from one
+  line with `oneLine`. Otherwise it provides `PageTransport` and `ChromeTransport` separately.
+- **What the engine is.** `EngineHooks` in [the platform](../apps/shell/src/engine/portable/platform.ts)
+  supplies extensions, Widevine, runtime versions for About Bark, how a profile names its store on disk
+  and which processes went. Leave out anything the engine lacks. [webkit/engine.ts](../apps/shell/src/engine/webkit/engine.ts)
+  is the reference. Pass its features to `portableLimits` so Bark hides what the engine cannot do.
+- **Composition.** `portableLayers(hooks, desktop)` builds `Engine`, `WindowHost`, `UiHost` and
+  `Desktop` over `PortableViews`. Provide it `PageTransport`, `ChromeTransport` and `PortableHost`
+  (the profile folder, persistence and the view ID step), as [the Rune entry](../apps/ui/src/rune/main.ts) does.
+  For a single transport, `portablePlatform` does all of this.
+
+In Rune's native process the window composites page views through `PageViewProvider` in
+[Window.swift](../apps/ui/native/rune/Window.swift). Another engine adds its own provider beside
+`WebKitPages` in [PageEngine.swift](../apps/ui/native/rune/PageEngine.swift) and sets `pageViews` to it.
+Window.swift does not depend on WebKit.
+
 ## Tab lifecycle
 
 The shell [plans background work](../apps/shell/src/tab-lifecycle.ts) across all profiles once a minute.
