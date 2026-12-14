@@ -280,6 +280,7 @@ export const runeHost = (
 		renamed(parent)
 	}
 	let anchor: BrowserState["overlay"] = null
+	let appearance: BrowserState["appearance"] | undefined
 	const refresh = () => live.forEach((node) => dirty.add(node))
 	// A flush that asked for a view transition of the tabs' arrangement numbers the tab lists it
 	// draws, so the native side glides their rows to their new places instead of landing them.
@@ -311,17 +312,13 @@ export const runeHost = (
 			else paint = themePaint(inputs)
 			colors = inputs
 			for (const child of root.children) dirty.add(child)
-			if (surface)
-				for (const n of live.values())
-					if (
-						n.has("te-page-blank") ||
-						n.has("settings-theme-swatch") ||
-						n.has("te-swatch") ||
-						n.has("intro") ||
-						n.item?.attrs.welcome
-					)
-						dirty.add(n)
+			// A surface's parts read the theme themselves (`panelStyle`), so every one is drawn again;
+			// one that comes out the same sends nothing.
+			if (surface) refresh()
 		}
+		// And some read the system's appearance too, which a theme of one scheme does not show.
+		if (surface && state?.appearance !== appearance) refresh()
+		appearance = state?.appearance
 		const next = styleEnvironment(state)
 		if (!Equal.equals(next, environment)) {
 			environment = next

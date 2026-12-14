@@ -2,7 +2,7 @@
  * The desktop of a portable host (`Desktop`): stand-ins for what its host does not do itself, the paths
  * of its profile, and the app's quit, which the browser may guard and hold.
  */
-import { Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect"
+import { Deferred, Effect, FiberSet, Layer, Stream } from "effect"
 import { join } from "node:path"
 import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/desktop"
 import { ChromeTransport, events } from "./transport.ts"
@@ -65,6 +65,9 @@ export type HostDesktop = Partial<
 		| "reveal"
 		| "trash"
 		| "thumbnail"
+		| "pixels"
+		| "memory"
+		| "processMemory"
 		| "downloadFinished"
 	>
 > & {
@@ -157,7 +160,9 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				downloadFinished: host.downloadFinished ?? (() => {}),
 				setDockIcon: host.setDockIcon ?? (() => false),
 				thumbnail: host.thumbnail ?? (() => Effect.succeedNone),
-				pixels: () => Option.none(),
+				pixels: host.pixels ?? (() => Effect.succeedNone),
+				...(host.memory && { memory: host.memory }),
+				...(host.processMemory && { processMemory: host.processMemory }),
 				guardQuit: (guard) => void quitGuards.push(guard),
 				beforeQuit: (listener) => void beforeQuit.push(listener),
 				willQuit: (listener) => void willQuit.push(listener),

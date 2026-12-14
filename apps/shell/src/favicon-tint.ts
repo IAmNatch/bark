@@ -12,28 +12,29 @@ import { largestIcoImage, mainColorOf, svgColorOf } from "./favicon-color.ts"
 const SAMPLE = 32
 
 const colorOfBytes = (
-	pixelsOf: (image: Uint8Array) => Option.Option<Uint8Array>,
+	pixelsOf: (image: Uint8Array) => Effect.Effect<Option.Option<Uint8Array>>,
 	bytes: Uint8Array,
 	type: string,
-): ThemeColor | null => {
-	const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart()
-	if (type.includes("svg") || head.startsWith("<")) return svgColorOf(new TextDecoder().decode(bytes))
-	const pixels = pixelsOf(bytes)
-	if (Option.isSome(pixels)) return mainColorOf(pixels.value, "bgra")
-	// The desktop decodes PNG and JPEG; an `.ico` on macOS is read here.
-	const ico = largestIcoImage(bytes)
-	if (ico === null) return null
-	if (ico._tag === "Pixels") return mainColorOf(ico.rgba, "rgba")
-	const png = pixelsOf(ico.bytes)
-	return Option.isSome(png) ? mainColorOf(png.value, "bgra") : null
-}
+): Effect.Effect<ThemeColor | null> =>
+	Effect.gen(function* () {
+		const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart()
+		if (type.includes("svg") || head.startsWith("<")) return svgColorOf(new TextDecoder().decode(bytes))
+		const pixels = yield* pixelsOf(bytes)
+		if (Option.isSome(pixels)) return mainColorOf(pixels.value, "bgra")
+		// The desktop decodes PNG and JPEG; an `.ico` on macOS is read here.
+		const ico = largestIcoImage(bytes)
+		if (ico === null) return null
+		if (ico._tag === "Pixels") return mainColorOf(ico.rgba, "rgba")
+		const png = yield* pixelsOf(ico.bytes)
+		return Option.isSome(png) ? mainColorOf(png.value, "bgra") : null
+	})
 
 /** The main colour of the icon at `src` (a web or `data:` URL), or `null` when it cannot be read. */
 export const tintOfIcon = (
 	session: Session,
 	src: string,
 	/** The desktop's decoding of an image to BGRA pixels (`Desktop.pixels`). */
-	pixels: (image: Uint8Array, size: number) => Option.Option<Uint8Array>,
+	pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>,
 ) =>
 	Effect.gen(function* () {
 		const response = src.startsWith("data:")
@@ -41,7 +42,7 @@ export const tintOfIcon = (
 			: yield* session.fetch(src)
 		if (!response.ok) return null
 		const bytes = new Uint8Array(yield* Effect.tryPromise(() => response.arrayBuffer()))
-		return colorOfBytes(
+		return yield* colorOfBytes(
 			(image) => pixels(image, SAMPLE),
 			bytes,
 			response.headers.get("content-type") ?? "",

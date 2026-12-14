@@ -53,6 +53,7 @@ fn main() {
     println!("cargo:rerun-if-changed=PageEngine.swift");
     println!("cargo:rerun-if-changed=Reader.swift");
     println!("cargo:rerun-if-changed=Agent.swift");
+    println!("cargo:rerun-if-changed=Menu.swift");
     // The Swift half is built for the arch the Rust half is, and for the oldest macOS Bark runs on
     // (`MACOSX_DEPLOYMENT_TARGET`, as `scripts/rune.ts` sets it), not only the Mac that builds it.
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
@@ -79,6 +80,7 @@ fn main() {
             "PageEngine.swift",
             "Reader.swift",
             "Agent.swift",
+            "Menu.swift",
             "-D",
             "RUNE",
             "-o",

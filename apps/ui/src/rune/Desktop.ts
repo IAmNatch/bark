@@ -1,15 +1,17 @@
 /**
  * The system services of Bark's desktop contract that AppKit answers under Rune (`native/rune/Desktop.swift`):
  * alerts, the file picker, the share sheet, the Finder, files' pictures, pictures on the clipboard and
- * pictures from the web. Each goes to the native process as one line; what a person answers comes back when
- * they answer.
+ * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each
+ * goes to the native process as one line; what a person answers comes back when they answer.
  */
 import { Effect, Option, Schema } from "effect"
 import {
 	DesktopFailed,
 	type DesktopDefinition,
 	type MessageBox,
+	type SystemMemory,
 } from "../../../../packages/engine/src/Desktop.ts"
+import type { SyncPlatform } from "../../../shell/src/sync/vault.ts"
 
 type NativeDesktop = Pick<
 	DesktopDefinition,
@@ -24,6 +26,9 @@ type NativeDesktop = Pick<
 	| "reveal"
 	| "trash"
 	| "thumbnail"
+	| "pixels"
+	| "memory"
+	| "processMemory"
 	| "downloadFinished"
 >
 
@@ -66,6 +71,64 @@ const pathOf = (answer: Effect.Effect<unknown, unknown>, what: string) =>
 		() => Option.none<string>(),
 		what,
 	)
+
+/** What the native side measures of memory (`memorySample` in `Desktop.swift`): bytes, by process id. */
+const MemorySample = Schema.Struct({
+	total: Schema.Finite,
+	available: Schema.optional(Schema.Finite),
+	processes: Schema.Record(Schema.String, Schema.Finite),
+})
+const decodeMemory = Schema.decodeUnknownOption(MemorySample)
+
+/** How long a memory sample stands before the next read asks for another. */
+const MEMORY_SAMPLE_MS = 10_000
+
+/**
+ * The last memory sample, read at once as Memory Saver reads it, and asked for again once it is older than
+ * `MEMORY_SAMPLE_MS`: what the next read sees. Until the first comes back there is none.
+ */
+export const memorySampler = (
+	// BOUNDARY: the native side's answer, decoded here.
+	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+	now: () => number = Date.now,
+) => {
+	let system: SystemMemory | undefined
+	let processes: ReadonlyMap<number, number> = new Map()
+	let asked = Number.NEGATIVE_INFINITY
+	const refresh = () => {
+		if (now() - asked < MEMORY_SAMPLE_MS) return
+		asked = now()
+		Effect.runFork(
+			request({ op: "memory", id: 0 }).pipe(
+				Effect.map(decodeMemory),
+				Effect.tap((sample) =>
+					Effect.sync(() => {
+						if (Option.isNone(sample)) return
+						const { total, available } = sample.value
+						system = available === undefined ? { total } : { total, available }
+						processes = new Map(
+							Object.entries(sample.value.processes).map(([pid, bytes]) => [
+								Number(pid),
+								bytes,
+							]),
+						)
+					}),
+				),
+				Effect.ignore,
+			),
+		)
+	}
+	return {
+		memory: () => {
+			refresh()
+			return system
+		},
+		processMemory: () => {
+			refresh()
+			return processes
+		},
+	}
+}
 
 /** What AppKit is told of an alert. */
 const alertOf = (box: MessageBox, checkbox: string | null) => ({
@@ -156,6 +219,17 @@ export const nativeDesktop = (
 			pathOf(quick("thumbnail", { value: path, size }), "thumbnail").pipe(
 				Effect.map(Option.map((base64) => new Uint8Array(Buffer.from(base64, "base64")))),
 			),
+		pixels: (image, size) =>
+			pathOf(quick("pixels", { value: Buffer.from(image).toString("base64"), size }), "pixels").pipe(
+				Effect.map((answer) =>
+					Option.filter(
+						Option.map(answer, (base64) => new Uint8Array(Buffer.from(base64, "base64"))),
+						// Anything else is no picture of that size.
+						(pixels) => pixels.length === size * size * 4,
+					),
+				),
+			),
+		...memorySampler(request),
 		downloadFinished: (path) => send("downloadFinished", { value: path }),
 	}
 }
@@ -180,3 +254,40 @@ export const webPicture = (
 		),
 		"picture",
 	)
+
+/**
+ * What Bark Sync asks of the Mac (`Desktop.swift`): the folder its vault is in, and its key sealed with a
+ * key the Keychain keeps, which never comes here. A request that fails (the native process is gone, the
+ * Keychain refused) rejects, and the sync says it could not.
+ */
+export const nativeSync = (
+	// BOUNDARY: the native side's answer, decoded here.
+	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+): SyncPlatform => {
+	const text = (fields: Readonly<Record<string, unknown>>) =>
+		Effect.runPromise(
+			request({ id: 0, ...fields }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String))),
+		)
+	return {
+		choose: (create) => {
+			const title = create
+				? "Create Bark Sync inside this folder"
+				: "Choose the folder containing Bark Sync"
+			return Effect.runPromise(
+				request({
+					op: "chooseFolder",
+					id: 0,
+					title,
+					message: title,
+					button: create ? "Create Bark Sync" : "Join Bark Sync",
+					create,
+				}).pipe(
+					Effect.flatMap(decodePath),
+					Effect.map((path) => path ?? undefined),
+				),
+			)
+		},
+		protect: async (plain) => Buffer.from(await text({ op: "syncProtect", value: plain }), "base64"),
+		unlock: (wrapped) => text({ op: "syncUnlock", value: wrapped.toString("base64") }),
+	}
+}

@@ -4,6 +4,7 @@ import { Deferred, Effect, Option, Schema } from "effect"
 import type { ProcessExit } from "../process.ts"
 import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
+import { installMedia } from "./media-page.ts"
 import { Event, type PageTransportDefinition, RequestFailed } from "../portable/transport.ts"
 import { WEBKIT_FEATURES } from "./engine.ts"
 import { webKitDevTools } from "./devtools.ts"
@@ -17,6 +18,8 @@ const keyRequest = Schema.TaggedStruct("SecurityKey", {
 })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
+/** The page's own handle on its handler, taken before the page's scripts can replace `window.webkit`. */
+const mediaScript = `(() => { const handler = window.webkit.messageHandlers.barkMedia; (${installMedia.toString()})()((channel, payload) => handler.postMessage({ channel, payload })) })()`
 
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
 const KEPT_STDERR = 20
@@ -163,9 +166,10 @@ export const webKitTransport = (
 		},
 		send: (cmd) => {
 			if (stopped) return
-			if (cmd.op === "create" && cmd.profile !== null && securityKeysAvailable) {
+			if (cmd.op === "create" && cmd.profile !== null) {
+				if (!securityKeysAvailable) return write(JSON.stringify({ ...cmd, mediaScript }))
 				readers.set(cmd.id, securityKeys(device))
-				return write(JSON.stringify({ ...cmd, keyScript }))
+				return write(JSON.stringify({ ...cmd, keyScript, mediaScript }))
 			}
 			if (cmd.op === "dispose") {
 				readers.get(cmd.id)?.cancel()

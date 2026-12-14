@@ -13,6 +13,7 @@ import {
 	Engine,
 	type EngineCapabilities,
 	type EngineDefinition,
+	type ProcessGone,
 	ExtensionInstallFailed,
 	type Extensions,
 	ScriptFailed,
@@ -21,7 +22,8 @@ import {
 	SessionFailed,
 	type View,
 } from "@bark/engine"
-import { Event, oneLine, PageTransport, RequestFailed, type Transport } from "./transport.ts"
+import { Event, events, oneLine, PageTransport, RequestFailed, type Transport } from "./transport.ts"
+import { makePageMenus } from "./page-menu.ts"
 import { portableAutomation } from "./automation.ts"
 import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
@@ -68,7 +70,10 @@ export interface EngineHooks {
 	 * unless the engine names its stores its own way.
 	 */
 	readonly storeIdOf?: (root: string, profile: string) => string
-	/** The engine's processes that went (a renderer that crashed); none for an engine that does not say. */
+	/**
+	 * The engine's processes that went, for an engine that tells of more than its pages' renderers; by
+	 * default, the renderer of each page whose host says it crashed (`Crash`).
+	 */
 	readonly processesGone?: EngineDefinition["processesGone"]
 }
 
@@ -79,9 +84,10 @@ const hashedStore = (root: string, profile: string) =>
 /**
  * What a page of this platform's cannot do that the UI offers (`view.ts`), unless its host's pages say
  * they can (`PageTransport.features`): developer tools, `view-source:` pages, asking the browser before a
- * page uses the camera, the microphone or the location, and Picture in Picture. Of the site permissions
- * a link for another app is asked of the browser on every host. No host here shows a page's
- * notifications, so none offers them.
+ * page uses the camera, the microphone or the location, Picture in Picture, and Chrome extensions, which no
+ * portable host installs yet (`docs/rune-extensions-and-agents.md`). Of the site permissions a link for
+ * another app is asked of the browser on every host. No host here shows a page's notifications, so none
+ * offers them.
  */
 const ENGINE_LIMITS = [
 	"DevTools",
@@ -89,6 +95,7 @@ const ENGINE_LIMITS = [
 	"SitePermissions",
 	"PictureInPicture",
 	"WebNotifications",
+	"Extensions",
 ] as const
 
 /**
@@ -133,6 +140,9 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 			)
 			/** What each open session answers its pages. */
 			const sessions = new Map<string, SessionHandlers>()
+			const pageMenus = makePageMenus(transport)
+			/** A page's renderer that went unasked (`Engine.processesGone`). */
+			const renderersGone = events<ProcessGone>()
 			const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
 			/**
 			 * Each open session's zooms. A site made another size is that size in every page of the profile on
@@ -191,6 +201,12 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 						Certificate: questions.certificate,
 						External: questions.external,
 						Permission: questions.permission,
+						MenuItem: pageMenus.chosen,
+						// A page's own renderer, which crash recovery reloads.
+						Crash: ({ id, reason }) => {
+							if (views.entry(id) !== undefined)
+								renderersGone.emit({ process: "Renderer", reason: reason ?? "crashed" })
+						},
 					},
 					constVoid,
 				),
@@ -208,7 +224,7 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 					widevine: hooks.widevine ?? "Unsupported",
 					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
 				},
-				processesGone: hooks.processesGone ?? Stream.empty,
+				processesGone: hooks.processesGone ?? renderersGone.stream,
 				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
 				...(transport.drive !== undefined && {
 					automation: portableAutomation(
@@ -276,6 +292,7 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 									transport.send({ op: "download", id: 0, profile, store, url }),
 								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
 								fetch: sessionFetch(cookiesFor),
+								setPageMenu: (menu) => pageMenus.set(profile, menu),
 							}
 							return session
 						}),
@@ -288,6 +305,7 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 								zooms.close(profile)
 								downloadHandlers.delete(profile)
 								sessions.delete(profile)
+								pageMenus.forget(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
 					),

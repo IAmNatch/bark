@@ -179,6 +179,11 @@ func followWindow(_ view: NSView) {
 // only as strongly as the setting says, so under that the sidebar's material blurs the desktop, as
 // AppKit's own sidebars do. It sits in Rune's view under its Metal layer and every page: a layer of
 // a lower zPosition composites below its siblings whatever order AppKit sorts them in.
+// The theme's light or dark scheme (`presentScheme` in `rune/main.ts`), which the AppKit parts Bark
+// draws take in place of the system's: the sidebar's blur, alerts and choosers. Never the window's
+// own, whose views would then hide the system's appearance from `Pages`, which reports it.
+var themeAppearance: NSAppearance?
+
 private enum Vibrancy {
   // Seen, never pressed: a press falls through to Rune's view, which owns the sidebar.
   private final class Blur: NSVisualEffectView {
@@ -195,6 +200,7 @@ private enum Vibrancy {
     }
     guard view == nil else { return }
     let blur = Blur(frame: parent.bounds)
+    blur.appearance = themeAppearance
     blur.material = .sidebar
     blur.blendingMode = .behindWindow
     blur.state = .followsWindowActiveState
@@ -204,6 +210,8 @@ private enum Vibrancy {
     blur.layer?.zPosition = -1
     view = blur
   }
+
+  static func follow() { view?.appearance = themeAppearance }
 }
 
 // winit centres a new window on the screen its first frame falls on, the primary display, which
@@ -264,16 +272,28 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
     key = "+"
   }
   guard let action = shortcuts[prefix + key] else { return false }
-  if id != mainId
-    && ![
-      "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut",
-      "ActualSize",
-    ].contains(action)
-  {
-    return false
-  }
+  if id != mainId && !windowActions.contains(action) { return false }
   emit("Shortcut", id, ["key": action])
   return true
+}
+
+/// What a window of its own (a Little Arc, Peek) runs on its own page; its other keys are the page's.
+private let windowActions: Set<String> = [
+  "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut", "ActualSize",
+]
+
+/// An action chosen in the menu bar (`Menu.swift`): run as its shortcut would be, in the window in
+/// front when that window runs it, and in Bark's otherwise.
+func runMenuAction(_ action: String) {
+  guard let main = mainId else { return }
+  let front = NSApp.keyWindow
+  if front !== content.window, windowActions.contains(action),
+    let id = windows.first(where: { $0.value.window === front })?.key
+  {
+    emit("Shortcut", id, ["key": action])
+    return
+  }
+  emit("Shortcut", main, ["key": action])
 }
 
 @_cdecl("bark_attach")
@@ -343,6 +363,10 @@ public func command(_ json: UnsafePointer<CChar>) {
       isARepeat: false, keyCode: code)
   {
     _ = shortcut(event, window: id)
+    return
+  }
+  if op == "appMenu" {
+    AppMenu.shared.install(cmd)
     return
   }
   if op == "sidebarClock" {
@@ -454,6 +478,9 @@ public func command(_ json: UnsafePointer<CChar>) {
   case "focusWindow": window.makeKeyAndOrderFront(nil)
   case "translucent":
     if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }
+  case "scheme":
+    themeAppearance = NSAppearance(named: cmd["dark"] as? Bool == true ? .darkAqua : .aqua)
+    Vibrancy.follow()
   case "close": Leaving.close(window)
   case "terminate": Leaving.answer(cmd["value"] as? Bool == true)
   case "maximize": window.zoom(nil)

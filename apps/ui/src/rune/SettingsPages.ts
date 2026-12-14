@@ -100,10 +100,10 @@ const recipes = new Map<string, Attributes>(
 		"settings-popular": part({ layout: "row", gap: 10, padding: 13 }),
 		"settings-clear-foot": part({ layout: "row", gap: 12 }),
 		"settings-about": part({ layout: "row", gap: 14, margin: [0, 0, 20, 0] }),
-		// `--cedar` under the mark, whatever the theme.
+		// `--cedar` under the mark, in the theme's hue.
 		"settings-about-mark": part(
 			{ width: 48, height: 48, radius: 12, align: "center", justify: "center" },
-			{ fill: "#c2542d", color: "#ffffff" },
+			{ fill: "cedar", color: "#ffffff" },
 		),
 		"settings-about-text": part({ gap: 2 }),
 		"settings-about-name": part({ size: 16, weight: 650 }),
@@ -183,9 +183,11 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 		delete a.fill
 		a.color = "ink-muted"
 	}
-	// `.mod-listing:hover .mod-listing-action:not(.installed)`: white on the accent.
+	// `.mod-listing:hover .mod-listing-action:not(.installed)`: the palette on the accent, which is light
+	// on a dark theme.
 	if (has("mod-listing-action") && !has("installed")) a.groupFill = "ink-accent"
-	if (has("icon") && inside("mod-listing-action") && !n.parent?.has("installed")) a.hoverColor = "#ffffff"
+	if (has("icon") && inside("mod-listing-action") && !n.parent?.has("installed"))
+		a.hoverColor = "ink-palette"
 	if (
 		has("icon") &&
 		!inside("settings-tile") &&

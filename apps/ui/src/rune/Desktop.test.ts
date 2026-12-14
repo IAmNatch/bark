@@ -2,7 +2,7 @@ import { Deferred, Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
-import { NATIVE_REQUEST_TIMEOUT, nativeDesktop, webPicture } from "./Desktop.ts"
+import { memorySampler, NATIVE_REQUEST_TIMEOUT, nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
 const window = {} as HostWindow
@@ -214,4 +214,123 @@ describe("nativeDesktop", () => {
 				yield* Fiber.interrupt(asked)
 			}).pipe(Effect.provide(TestClock.layer())),
 		))
+})
+
+describe("Pictures as pixels under Rune", () => {
+	it("are decoded by the native side at the size asked, and none when it cannot", async () => {
+		const square = Buffer.alloc(2 * 2 * 4, 7).toString("base64")
+		const { desktop, requests } = native((request) =>
+			Effect.succeed(request.size === 2 ? square : Buffer.alloc(3).toString("base64")),
+		)
+		const png = new Uint8Array([137, 80, 78, 71])
+		const pixels = await Effect.runPromise(desktop.pixels(png, 2))
+		expect(Option.getOrThrow(pixels)).toEqual(new Uint8Array(16).fill(7))
+		expect(requests).toEqual([
+			{ op: "pixels", id: 0, value: Buffer.from(png).toString("base64"), size: 2 },
+		])
+		// Bytes of the wrong size are no picture of that size.
+		expect(Option.isNone(await Effect.runPromise(desktop.pixels(png, 3)))).toBe(true)
+		const failing = native(() => Effect.fail("gone"))
+		expect(Option.isNone(await Effect.runPromise(failing.desktop.pixels(png, 2)))).toBe(true)
+	})
+})
+
+describe("Memory under Rune", () => {
+	it("is the last sample, asked for again once it is ten seconds old", async () => {
+		let now = 0
+		let samples = 0
+		const sampler = memorySampler(
+			() => {
+				samples++
+				return Effect.succeed({
+					total: 16e9,
+					available: 4e9 * samples,
+					processes: { "501": 3e8, "502": 1e8 },
+				})
+			},
+			() => now,
+		)
+		// The first read asks, and sees an answer that came at once.
+		expect(sampler.memory()).toEqual({ total: 16e9, available: 4e9 })
+		expect(sampler.processMemory()).toEqual(
+			new Map([
+				[501, 3e8],
+				[502, 1e8],
+			]),
+		)
+		expect(samples).toBe(1)
+		now = 10_000
+		sampler.memory()
+		await Effect.runPromise(Effect.yieldNow)
+		expect(samples).toBe(2)
+		expect(sampler.memory()).toEqual({ total: 16e9, available: 8e9 })
+	})
+
+	it("is none until an answer that comes later, and none from a native side that cannot say", async () => {
+		const answer = Deferred.makeUnsafe<unknown>()
+		const later = memorySampler(() => Deferred.await(answer))
+		expect(later.memory()).toBeUndefined()
+		Deferred.doneUnsafe(answer, Effect.succeed({ total: 8e9, processes: {} }))
+		await Effect.runPromise(Effect.yieldNow)
+		expect(later.memory()).toEqual({ total: 8e9 })
+
+		const sampler = memorySampler(() => Effect.succeed({ nonsense: true }))
+		sampler.memory()
+		await Effect.runPromise(Effect.yieldNow)
+		expect(sampler.memory()).toBeUndefined()
+		expect(sampler.processMemory().size).toBe(0)
+	})
+})
+
+describe("nativeSync", () => {
+	/** A Mac that seals by reversing, as the Keychain's key would, and keeps what it was asked. */
+	const mac = (folder: string | null) => {
+		const requests: Array<Readonly<Record<string, unknown>>> = []
+		const sync = nativeSync((request) => {
+			requests.push(request)
+			const value = String(request.value ?? "")
+			if (request.op === "chooseFolder") return Effect.succeed(folder)
+			if (request.op === "syncProtect")
+				return Effect.succeed(Buffer.from([...value].toReversed().join("")).toString("base64"))
+			if (request.op === "syncUnlock")
+				return Effect.succeed([...Buffer.from(value, "base64").toString()].toReversed().join(""))
+			return Effect.fail("Unknown request")
+		})
+		return { sync, requests }
+	}
+
+	it("asks AppKit for a folder to create Bark Sync in, or the one to join", async () => {
+		const { sync, requests } = mac("/Users/me/Dropbox")
+		expect(await sync.choose(true)).toBe("/Users/me/Dropbox")
+		expect(await mac(null).sync.choose(false)).toBeUndefined()
+		expect(requests).toEqual([
+			{
+				op: "chooseFolder",
+				id: 0,
+				title: "Create Bark Sync inside this folder",
+				message: "Create Bark Sync inside this folder",
+				button: "Create Bark Sync",
+				create: true,
+			},
+		])
+	})
+
+	it("seals the vault's key with the Mac's, and opens it again", async () => {
+		const { sync, requests } = mac(null)
+		const sealed = await sync.protect("secret settings")
+		expect(sealed.toString()).toBe("sgnittes terces")
+		expect(await sync.unlock(sealed)).toBe("secret settings")
+		expect(requests.map(({ op }) => op)).toEqual(["syncProtect", "syncUnlock"])
+	})
+
+	it("fails when the Keychain refuses or the answer is no text", async () => {
+		const refused = nativeSync(() =>
+			Effect.fail("The user name or passphrase you entered is not correct."),
+		)
+		await expect(refused.protect("secret")).rejects.toBe(
+			"The user name or passphrase you entered is not correct.",
+		)
+		const garbled = nativeSync(() => Effect.succeed(42))
+		await expect(garbled.unlock(Buffer.from("x"))).rejects.toMatchObject({ _tag: "SchemaError" })
+	})
 })

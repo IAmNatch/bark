@@ -5,9 +5,11 @@
 //
 // macOS sends the link or web page that launched Bark to the process it launched, as an Apple event,
 // before that process could hand it on: so this one takes it, as an app, and passes it to the shell
-// (`BARK_LAUNCH_LINKS`, one `open-url` or `open-file` line each, as `bark-rune` says them). It shows
-// nothing, and goes once the window's process has taken over as Bark (or after a while, if it never
-// does), so links after that go there.
+// (`BARK_LAUNCH_LINKS`, one `open-url` or `open-file` line each, as `bark-rune` says them). One that
+// arrives after the shell has started goes down a pipe that is the shell's standard input, as a line
+// of the same kind (`BARK_LAUNCH_LINKS_STDIN`). It shows nothing, and goes once the window's process
+// has taken over as Bark (or after a while, if it never does), so links after that go there; what it
+// wrote stays in the pipe for the shell to read.
 import AppKit
 
 let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
@@ -17,18 +19,27 @@ let giveUpAfter: TimeInterval = 60
 final class Launcher: NSObject, NSApplicationDelegate {
   private var links: [String] = []
   private var shell: Process?
+  /// The shell's standard input, for the links that arrive once it has started.
+  private let late = Pipe()
 
   func application(_ application: NSApplication, open urls: [URL]) {
     for url in urls {
       let line = url.isFileURL ? "open-file \(url.path)" : "open-url \(url.absoluteString)"
       // One line each: a link or a path that would break it is no link.
-      if !line.contains(where: { $0 == "\n" || $0 == "\r" }) { links.append(line) }
+      guard !line.contains(where: { $0 == "\n" || $0 == "\r" }) else { continue }
+      if shell == nil {
+        links.append(line)
+      } else {
+        // A shell that has gone reads nothing: the link goes with it.
+        try? late.fileHandleForWriting.write(contentsOf: Data("\(line)\n".utf8))
+      }
     }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     var environment = ProcessInfo.processInfo.environment
     environment["BARK_LAUNCH_LINKS"] = links.joined(separator: "\n")
+    environment["BARK_LAUNCH_LINKS_STDIN"] = "1"
     let process = Process()
     process.executableURL = contents.appendingPathComponent("MacOS/bark-node")
     // Arguments given to the app (`open --args`, or this run from a terminal) go to the shell, which
@@ -37,6 +48,7 @@ final class Launcher: NSObject, NSApplicationDelegate {
       [contents.appendingPathComponent("Resources/app/main.js").path]
       + CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
     process.environment = environment
+    process.standardInput = late
     process.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }
     do {
       try process.run()
@@ -61,13 +73,17 @@ final class Launcher: NSObject, NSApplicationDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + giveUpAfter) { self.leave() }
   }
 
-  /// Goes, leaving the shell running: it is not this process's to stop.
+  /// Goes, leaving the shell running: it is not this process's to stop. The shell reads to the end of
+  /// what was written to it, and its pipe then ends.
   private func leave() {
     shell?.terminationHandler = nil
+    try? late.fileHandleForWriting.close()
     exit(0)
   }
 }
 
+// A shell gone before a late link is written to it must not take this process with it.
+signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 // Bark's Dock icon and menus are the window's process's: this one has none.
 app.setActivationPolicy(.prohibited)

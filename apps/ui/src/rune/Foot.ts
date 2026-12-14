@@ -35,7 +35,8 @@ const button: ShellStyle = {
 const MEDIA_PILE = "90 8 6"
 /** What the players fade by for each one in front of them, and the shadow they fan out under. */
 const MEDIA_FADE = "0.28"
-const MEDIA_LIFT = "6 18 #421e0c1f|#0000004d"
+// `--site-edge` at 0.6 is Bark's `#421e0c1f`, in the theme's hue.
+const MEDIA_LIFT = "6 18 edge@0.6|#0000004d"
 /** `.bottom-bar`: the downloads and feedback at its start are this much wider than the plus at its end. */
 const BAR_LEAD = 28
 

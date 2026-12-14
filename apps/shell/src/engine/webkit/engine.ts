@@ -5,6 +5,7 @@
  */
 import type { HostFeature } from "@bark/protocol"
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import type { EngineHooks } from "../portable/platform.ts"
 
 /**
@@ -30,8 +31,30 @@ export const WEBKIT_FEATURES: ReadonlyArray<HostFeature> = [
 	"PictureInPicture",
 ]
 
-/** WebKit's hooks: its own store names, and no Widevine (FairPlay needs no module of its own). */
+/** The system's WebKit, whose version is the engine's: pages are drawn by the one macOS carries. */
+const WEBKIT_INFO = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
+
+/** The build of WebKit an `Info.plist` names (`CFBundleVersion`), or none when it names none. */
+export const webKitBuild = (plist: string): string | undefined =>
+	/<key>CFBundleVersion<\/key>\s*<string>([^<]{1,64})<\/string>/.exec(plist)?.[1]
+
+/** What the pages and the shell run on, for diagnostics: the system's WebKit, where it can be read, and Node. */
+const runtimeVersions = (): Readonly<Record<string, string>> => {
+	let webkit: string | undefined
+	try {
+		webkit = webKitBuild(readFileSync(WEBKIT_INFO, "utf8"))
+	} catch {
+		// Off macOS, or a system that keeps it elsewhere: the version is not known.
+	}
+	return { ...(webkit !== undefined && { webkit }), node: process.versions.node }
+}
+
+/**
+ * WebKit's hooks: its own store names, the system's WebKit and Node for diagnostics, and no Widevine
+ * (FairPlay needs no module of its own).
+ */
 export const webKitEngine: EngineHooks = {
 	storeIdOf,
 	widevine: "Unsupported",
+	runtimeVersions: runtimeVersions(),
 }

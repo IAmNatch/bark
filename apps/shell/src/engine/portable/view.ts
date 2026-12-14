@@ -1,4 +1,5 @@
-import { Deferred, Effect, Match, Option } from "effect"
+import { Deferred, Effect, Match, Option, Schema } from "effect"
+import { MediaAction } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import {
 	CaptureFailed,
@@ -23,10 +24,18 @@ import {
 	type ViewCommand,
 } from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
+import { sessionAction } from "../webkit/media-page.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
 const FAILED = -2
 const ABORTED = -3
+
+const decodeMediaAction = Schema.decodeUnknownOption(MediaAction)
+
+/** What a web page's own script may tell the shell (`media-page.ts`); the rest is the UI's alone. */
+const PAGE_CHANNELS: ReadonlySet<string> = new Set([Channel.media, Channel.backToTab])
+/** What the browser's own UI tells the shell. */
+const UI_CHANNELS: ReadonlySet<string> = new Set([Channel.command, Channel.ready, Channel.sync])
 
 /** What marks an entry's `state` as a page this host kept, and not another engine's own. */
 const KEPT = "portable:"
@@ -101,6 +110,8 @@ export const makeView = (
 	let own = 1
 	let title = ""
 	let url = ""
+	/** The process the page renders in, as its host last said (`Commit`). */
+	let pid: number | undefined
 	let handlers: PageHandlers = {}
 	let history: PageHistory = { entries: [], index: -1 }
 	/** `history` as its owner reads it, and the `history` that was made from. */
@@ -202,14 +213,15 @@ export const makeView = (
 			world,
 			...(gesture === true && { gesture }),
 		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
+	/** Bytes the host sent as base64, or none when it sent nothing (a page that shows nothing). */
+	const bytesOf = (value: unknown) =>
+		typeof value === "string" && value !== ""
+			? Option.some(new Uint8Array(Buffer.from(value, "base64")))
+			: Option.none()
 	const capture = (maxWidth?: number) =>
 		request({ op: "capture", id, maxWidth }).pipe(
 			Effect.mapError((cause) => new CaptureFailed({ cause })),
-			Effect.map((value) =>
-				typeof value === "string"
-					? Option.some(new Uint8Array(Buffer.from(value, "base64")))
-					: Option.none(),
-			),
+			Effect.map(bytesOf),
 		)
 	/** A request of agent control's (`Agent.swift`), once the page's host has it. */
 	const agent = (fields: AgentFields) =>
@@ -239,6 +251,7 @@ export const makeView = (
 		isDestroyed: frame.isDestroyed,
 		isLoading: () => loading,
 		isAudible: () => audible,
+		processId: () => pid,
 		isMuted: () => muted,
 		setMuted: (value) => {
 			muted = value
@@ -284,8 +297,13 @@ export const makeView = (
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
 		close,
+		// A web page hears only the media player's buttons, which its host runs in it (`media-page.ts`).
 		send: (channel, payload) => {
-			if (profile === null) send({ op: "message", id, channel, payload })
+			if (profile === null) return send({ op: "message", id, channel, payload })
+			if (channel !== Channel.mediaAction) return
+			Option.map(decodeMediaAction(payload), (action) =>
+				send({ op: "mediaAction", id, value: sessionAction(action) }),
+			)
 		},
 		find: (text, forward) => {
 			findId++
@@ -327,7 +345,14 @@ export const makeView = (
 		setVisible: (value) => send({ op: "visible", id, value }),
 		setBorderRadius: (value) => send({ op: "radius", id, value }),
 		setBackgroundColor: (value) => send({ op: "background", id, value }),
-		captureTop: () => Effect.succeedNone,
+		// The browser's own UI is no page's: its colour is the theme's.
+		captureTop: (height) =>
+			profile === null
+				? Effect.succeedNone
+				: request({ op: "captureTop", id, height }).pipe(
+						Effect.mapError((cause) => new CaptureFailed({ cause })),
+						Effect.map(bytesOf),
+					),
 	}
 	const receive = (event: Event) => {
 		if (closed || creationFailed) return
@@ -348,6 +373,7 @@ export const makeView = (
 			// how; one that cannot say went to a new entry.
 			Commit: (event) => {
 				url = event.url
+				if (event.pid !== undefined) pid = event.pid
 				title = ""
 				history =
 					target === undefined
@@ -418,6 +444,7 @@ export const makeView = (
 				settled()
 			},
 			Crash: () => {
+				pid = undefined
 				if (audible) {
 					audible = false
 					bus.emit(PageEvent.AudioChanged({ audible }))
@@ -454,17 +481,13 @@ export const makeView = (
 								},
 					),
 				),
+			// The host drops a page's media report from any frame but its main one (`webkit.swift`).
 			Message: (event) => {
-				if (
-					profile === null &&
-					(event.channel === Channel.command ||
-						event.channel === Channel.ready ||
-						event.channel === Channel.sync)
-				)
+				if ((profile === null ? UI_CHANNELS : PAGE_CHANNELS).has(event.channel))
 					deliver(event.channel, {
 						page,
 						fromMainFrame: true,
-						fromUiDocument: true,
+						fromUiDocument: profile === null,
 						payload: event.payload,
 					})
 			},
@@ -476,6 +499,8 @@ export const makeView = (
 			Resource: () => {},
 			Result: () => {},
 			Shortcut: () => {},
+			// What it runs is the session's (`page-menu.ts`).
+			MenuItem: () => {},
 			// A download is its profile's session's, whichever page it came from (`downloads.ts`).
 			// What a page asks its session or the browser is answered where those are known (`platform.ts`).
 			SignIn: () => {},

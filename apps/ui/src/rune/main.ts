@@ -18,9 +18,11 @@ import type { Input } from "./Host.ts"
 import { splitDrag } from "./SplitDrag.ts"
 import { join } from "node:path"
 import { homedir } from "node:os"
-import { nativeDesktop, webPicture } from "./Desktop.ts"
+import { nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
+import { installAppMenu } from "./app-menu.ts"
 import { systemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "./Styles.ts"
+import { shownTheme } from "../theme.ts"
 import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
 import { Channel } from "@bark/protocol/channels"
 import { Cause, Effect, Exit, FiberSet, Layer, Schedule, Schema, Option } from "effect"
@@ -43,10 +45,11 @@ import { serveControl } from "../../../shell/src/control/Control.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { MacUpdater } from "../../../shell/src/mac-updater.ts"
+import { SyncHost } from "../../../shell/src/sync/vault.ts"
 import { portableLayers, portableLimits } from "../../../shell/src/engine/portable/platform.ts"
 import { PortableHost } from "../../../shell/src/engine/portable/views.ts"
 import { WEBKIT_FEATURES, webKitEngine } from "../../../shell/src/engine/webkit/engine.ts"
-import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
+import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import {
 	ChromeTransport,
 	type ChromeTransportDefinition,
@@ -123,6 +126,9 @@ for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
 	if (link !== undefined) incoming.deliver(link)
 }
 delete process.env.BARK_LAUNCH_LINKS
+// And those it heard once the shell had started, down the shell's standard input.
+if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
+delete process.env.BARK_LAUNCH_LINKS_STDIN
 /** What the native process last said of whether Bark is the default browser. */
 let defaultBrowser = false
 
@@ -316,8 +322,19 @@ const launch = (restarted: boolean) =>
 				},
 				onHistory: () => () => {},
 			},
-			(state) => presentToast(state),
+			(state) => {
+				presentScheme(state)
+				presentToast(state)
+			},
 		)
+		/** The theme's scheme, which the AppKit parts Bark draws (the sidebar's blur, alerts, choosers) take. */
+		let lastScheme: string | undefined
+		const presentScheme = (state: BrowserState) => {
+			const scheme = shownTheme(state).backdrop.scheme
+			if (windowId === undefined || scheme === lastScheme) return
+			lastScheme = scheme
+			write(JSON.stringify({ op: "scheme", id: windowId, dark: scheme === "Dark" }))
+		}
 		let lastToast = ""
 		let leaving = false
 		const presentToast = (state: BrowserState) => {
@@ -350,6 +367,8 @@ const launch = (restarted: boolean) =>
 				palette: paint["ink-palette"],
 				top: paint.sheet,
 				bottom: paint["sheet-end"],
+				rim: paint.rim,
+				edge: paint.edge,
 			})
 			if (next !== lastToast) write(next)
 			lastToast = next
@@ -482,6 +501,8 @@ const launch = (restarted: boolean) =>
 			incoming,
 			MacUpdater,
 		).pipe(
+			// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
+			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 			Layer.provideMerge(
 				portableLayers(webKitEngine, {
 					...(packaged && { packaged }),
@@ -577,6 +598,8 @@ const launch = (restarted: boolean) =>
 			const desktop = yield* Desktop
 			// The socket agents and the `bark` command connect to, while agent control is on.
 			yield* serveControl
+			// The menu bar's menus, which follow the browser (`app-menu.ts`).
+			yield* installAppMenu(write)
 			// From here what nothing else caught is logged in the browser, which reports it as it does its own
 			// errors, when the user shares usage (`telemetry.ts`).
 			const runFork = Effect.runForkWith(yield* Effect.context<never>())

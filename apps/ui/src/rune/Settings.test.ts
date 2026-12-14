@@ -165,7 +165,11 @@ it("names what its parts do under the pointer as their `:hover` rules do", async
 		// would light a dark sheet's button, whose two fills are the same.
 		const buttons = named("settings-button")
 		const open = buttons.find((item) => item.attrs.disabled === undefined)?.attrs
-		expect(open).toMatchObject({ fill: "#ffffff|#ffffff1a", hoverFill: "ink-key", pressScale: "0.96" })
+		expect(open).toMatchObject({
+			fill: "ink-palette+#ffffff@0.2|#ffffff1a",
+			hoverFill: "ink-key",
+			pressScale: "0.96",
+		})
 		expect(open?.hover).toBeUndefined()
 		const shut = buttons.find((item) => item.attrs.disabled !== undefined)?.attrs
 		expect(shut).toMatchObject({ opacity: "0.46" })

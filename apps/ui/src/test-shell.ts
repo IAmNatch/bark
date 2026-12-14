@@ -38,7 +38,6 @@ export const testBrowser: BrowserState = {
 	signIn: null,
 	arcImport: null,
 	chromiumImport: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
