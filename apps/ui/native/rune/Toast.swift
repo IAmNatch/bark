@@ -254,12 +254,9 @@ final class ToastSurface: NSView {
     CATransaction.setDisableActions(true)
     // `--site-surface-*` under `--site-rim` and `--site-edge`.
     tint.colors = [color("top", "#fff9f3f7").cgColor, foot.cgColor]
-    tint.borderColor =
-      (dark ? NSColor(srgbRed: 1, green: 226 / 255, blue: 208 / 255, alpha: 0.2)
-      : NSColor(white: 1, alpha: 0.85)).cgColor
-    edge.borderColor =
-      (dark ? NSColor(white: 0, alpha: 0.5)
-      : NSColor(srgbRed: 66 / 255, green: 30 / 255, blue: 12 / 255, alpha: 0.2)).cgColor
+    // Both in the theme's colour, as the shell sends them; Bark's own where it sends none.
+    tint.borderColor = color("rim", dark ? "#ffe2d033" : "#ffffffd9").cgColor
+    edge.borderColor = color("edge", dark ? "#00000080" : "#421e0c33").cgColor
     check.layer?.backgroundColor = foot.cgColor
     dot.backgroundColor = color("accent", "#167247").cgColor
     CATransaction.commit()

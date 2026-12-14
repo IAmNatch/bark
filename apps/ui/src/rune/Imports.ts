@@ -1,11 +1,13 @@
 import { type BrowserState, hexOfHsl } from "@bark/protocol"
 import type { Node } from "./Host.ts"
-import { sitePaint } from "../site-paint.ts"
+import { siteTurn, themedSitePaint } from "../site-paint.ts"
+import { averageColor, blendedColors, shownTheme } from "../theme.ts"
 
 /**
  * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: every
- * `.arc-*` rule of `styles.css`, part by part, with the sizes, colours and shadows that rule has. The
- * sheet wears no theme on the web: its colours are the root's, which follow the system's appearance.
+ * `.arc-*` rule of `styles.css`, part by part, with the sizes, colours and shadows that rule has. Its
+ * surface is the site surface in the theme's scheme and colour, as every other sheet Rune draws; the cards
+ * keep the colours of the browsers they bring in, and the Import key its cedar.
  */
 
 type Attrs = Record<string, string>
@@ -60,41 +62,50 @@ const saturate = (rgb: Rgb, amount: number): Rgb => {
 	return [luma + (rgb[0] - luma) * amount, luma + (rgb[1] - luma) * amount, luma + (rgb[2] - luma) * amount]
 }
 
-/** `--arc-*` on `.arc-layer` and the root tokens the sheet uses, for a light and a dark system. */
-const paints = (dark: boolean) => {
-	const text: Rgb = dark ? [248, 236, 226] : [44, 26, 17]
-	const site = sitePaint(!dark)
-	// `--site-shadow`'s three drops, under `--site-rim` inside the edge and `--site-edge` outside it.
-	const drop: Rgb = dark ? [0, 0, 0] : [40, 18, 8]
-	const [near, mid, far] = (dark ? [0.28, 0.32, 0.46] : [0.08, 0.13, 0.22]).map((alpha) =>
-		hexOf(drop, alpha),
-	)
+/** `--arc-*` on `.arc-layer` and the root tokens the sheet uses, in the theme's scheme and colour. */
+const paints = (state: BrowserState | null) => {
+	const { backdrop } = shownTheme(state)
+	const dark = backdrop.scheme === "Dark"
+	const solid = averageColor(blendedColors(backdrop))
+	// Bark's warm browns, turned to the theme's hue as the site surface is.
+	const turn = siteTurn(!dark, solid)
+	const site = themedSitePaint(!dark, solid)
+	const text = rgbOf(turn(dark ? "#f8ece2" : "#2c1a11"))
 	return {
+		dark,
+		turn,
 		text,
 		sheet: site.sheet,
 		sheetEnd: site["sheet-end"],
 		well: site.well,
 		quiet: site.tile,
 		quietHover: site["tile-hover"],
+		// `--site-rim` inside the edge and `--site-edge` outside it, over `--site-shadow`'s three drops.
 		sheetShadow: [
-			`0 0 0 0.5 ${dark ? "#ffe2d033" : "#ffffffd9"} inset`,
-			`0 0 0 0.5 ${dark ? "#00000080" : "#421e0c33"}`,
-			`0 1 2 0 ${near}`,
-			`0 8 22 0 ${mid}`,
-			`0 28 64 0 ${far}`,
+			`0 0 0 0.5 ${site.rim} inset`,
+			`0 0 0 0.5 ${site.edge}`,
+			`0 1 2 0 ${site["drop-near"]}`,
+			`0 8 22 0 ${site["drop-mid"]}`,
+			`0 28 64 0 ${site["drop-far"]}`,
 		].join(";"),
 		ink: hexOf(text),
 		muted: hexOf(text, 0.68),
-		scrim: dark ? "#0803018a" : "#3a1e1047",
-		card: dark ? "#ffece014" : "#ffffff",
-		cardEdge: dark ? "#ffece01a" : "#421e0c1a",
-		cardShadow: dark ? "#00000033" : "#421e0c12",
-		tile: dark ? "#f6ebe2" : "#ffffff",
-		tileEdge: dark ? "#00000066" : "#421e0c21",
-		ring: dark ? "#f8ece247" : "#2c1a113d",
+		scrim: turn(dark ? "#0803018a" : "#3a1e1047"),
+		card: turn(dark ? "#ffece014" : "#ffffff"),
+		cardEdge: turn(dark ? "#ffece01a" : "#421e0c1a"),
+		cardShadow: dark ? "#00000033" : turn("#421e0c12"),
+		tile: turn(dark ? "#f6ebe2" : "#ffffff"),
+		tileEdge: dark ? "#00000066" : turn("#421e0c21"),
+		ring: turn(dark ? "#f8ece247" : "#2c1a113d"),
 		glow: dark ? 0.46 : 0.55,
-		focus: dark ? "#ffc071" : "#903719",
+		focus: turn(dark ? "#ffc071" : "#903719"),
 	}
+}
+// The sheet's paint for the state it was last drawn in: every part of it asks.
+let painted: { readonly state: BrowserState | null; readonly paint: ReturnType<typeof paints> } | undefined
+const paintOf = (state: BrowserState | null) => {
+	if (painted === undefined || painted.state !== state) painted = { state, paint: paints(state) }
+	return painted.paint
 }
 
 /** The first part up from `n` (itself included) that has one of `names`. */
@@ -140,8 +151,8 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 	const inside = (name: string) => Boolean(parent?.has(name))
 	const arc = n.style?.classes.some((name) => name.startsWith("arc-")) ?? false
 	if (!arc && !parent?.item?.attrs.arc) return false
-	const dark = state?.appearance === "Dark"
-	const p = paints(dark)
+	const p = paintOf(state)
+	const dark = p.dark
 	a.arc = dark ? "dark" : "light"
 	const own = new Set<string>()
 	const set = (attrs: Readonly<Record<string, string | number>>) => {
@@ -233,13 +244,14 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 			const start = hexOf(mix(rgbOf(CEDAR), rgbOf(AMBER), 0.3 / 1.05))
 			set({ linear: `150 ${start} 0 ${CEDAR} 0.75`, color: "#ffffff", pop: 1 })
 			set({
-				shadows:
-					"0 1 0 0 #ffffff4d inset;0 0 0 0.5 #00000024 inset;0 1 1 0 #421e0c1a;0 8 20 0 #c2542d57",
+				shadows: `0 1 0 0 #ffffff4d inset;0 0 0 0.5 #00000024 inset;0 1 1 0 ${p.turn("#421e0c1a")};0 8 20 0 #c2542d57`,
 			})
 		} else {
 			// The app icon in small: the mark in ink on a white tile.
 			set({ fill: p.tile, color: "#1c1c1e" })
-			set({ shadows: `0 0 0 0.5 ${p.tileEdge};0 1 1 0 #421e0c14;0 8 20 0 #421e0c29` })
+			set({
+				shadows: `0 0 0 0.5 ${p.tileEdge};0 1 1 0 ${p.turn("#421e0c14")};0 8 20 0 ${p.turn("#421e0c29")}`,
+			})
 		}
 	}
 	if (has("arc-title")) {
@@ -319,7 +331,7 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 	if (has("arc-swatch")) {
 		box(40, 13)
 		set({ linear: fill(), color: hexOf(tone(rgbOf(ink))) })
-		set({ shadows: "0 1 0 0 #ffffff52 inset;0 0 0 0.5 #0000001f inset;0 1 2 0 #421e0c29" })
+		set({ shadows: `0 1 0 0 #ffffff52 inset;0 0 0 0.5 #0000001f inset;0 1 2 0 ${p.turn("#421e0c29")}` })
 		if (has("monogram")) set({ size: 17, weight: 700, leading: 1, family: "rounded" })
 		else set({ size: 20, weight: 500, leading: 1 })
 		if (off) set({ opacity: 0.9 })
@@ -359,7 +371,7 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 	if (has("arc-tile")) {
 		box(big ? 32 : 26, big ? 10 : 8)
 		// Favicons are drawn for a light page, so their tiles stay light in the dark.
-		set({ fill: p.tile, shadows: `0 0 0 0.5 ${p.tileEdge};0 1 1.5 0 #421e0c1a` })
+		set({ fill: p.tile, shadows: `0 0 0 0.5 ${p.tileEdge};0 1 1.5 0 ${p.turn("#421e0c1a")}` })
 		if (chip && off) set({ opacity: 0.9 })
 	}
 	if (has("arc-tile-letter")) {

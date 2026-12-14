@@ -141,7 +141,7 @@ impl Tree {
             menu = menu.fill(top).gradient(top, bottom);
         }
         let list = a11y::Kind::default();
-        let menu = paint::elevate(a11y::describe(menu, item, list), "site", dark)
+        let menu = self.elevate(a11y::describe(menu, item, list), "site", dark)
             .anchored_fit(id.to_string(), Side::Bottom, Align::Start, 4.)
             // Closing hands the keyboard back to the select.
             .focus_return(id.to_string());
