@@ -1,7 +1,7 @@
 import { LittleArcId, type BrowserState, type ShellCommand, type SyncRequest } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { Renderer } from "@effect/ui"
-import { Deferred, Effect } from "effect"
+import { Deferred, Effect, Exit, FiberHandle, Scope } from "effect"
 import { PALETTE_EXIT_MS } from "../overlay-exit.ts"
 import { INTRO_BEATS } from "../introBeats.ts"
 import { IntroSound } from "../IntroSound.ts"
@@ -113,8 +113,12 @@ export function runeDocument(
 		pictures?.patch(patch)
 	}
 	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)
-	let stop: (() => void) | undefined
-	let remounts = 0
+	/**
+	 * The document's own scope, closed as it is disposed: its mount runs in it, one at a time, and a new
+	 * mount takes the place of the one before.
+	 */
+	const scope = Scope.makeUnsafe()
+	const run = Effect.runSync(Scope.provide(FiberHandle.makeRuntime<never, never, void>(), scope))
 	const doc = {
 		check: (name: string) => {
 			const key = host.find(name)
@@ -154,17 +158,19 @@ export function runeDocument(
 			if (channel === Channel.history) receiveHistory?.(payload)
 		},
 		dispose: () => {
-			stop?.()
+			Effect.runFork(Scope.close(scope, Exit.void))
 			host.dispose()
 			pictures?.dispose()
 		},
 		mount(query: Readonly<Record<string, string>>) {
-			stop?.()
 			const view = query.view
 			const name = query.id ?? ""
 			const measure = process.env.BARK_TRIAL_SMOKE === "1" && process.env.BARK_RUNE_MOTION_RUNS
-			state = null
-			syncState = (next) => {
+			const start = () => {
+				state = null
+				syncState = receive
+			}
+			const receive = (next: BrowserState) => {
 				const before = state?.overlay?._tag
 				const after = next.overlay?._tag
 				if (view === "overlay") {
@@ -188,6 +194,7 @@ export function runeDocument(
 				} else state = next
 			}
 			const program = Effect.gen(function* () {
+				yield* Effect.sync(start)
 				if (view === "little")
 					yield* Renderer.mount(LittleArc, { id: LittleArcId.make(name) }, host.root)
 				else if (view === "mod")
@@ -196,27 +203,30 @@ export function runeDocument(
 				else return yield* Effect.die("Unknown Rune document " + view)
 				return yield* Effect.never
 			})
-			const fiber = Effect.runFork(
-				program.pipe(
-					Effect.provide(host.layer),
-					Effect.provideService(ShellBridge, bridge),
-					Effect.provideService(IntroSound, {
-						ready,
-						play: Effect.sync(() => control("introSound", "play")),
-						fade: Effect.sync(() => control("introSound", "fade")),
-					}),
-					Effect.scoped,
+			const mounted = program.pipe(
+				Effect.provide(host.layer),
+				Effect.provideService(ShellBridge, bridge),
+				Effect.provideService(IntroSound, {
+					ready,
+					play: Effect.sync(() => control("introSound", "play")),
+					fade: Effect.sync(() => control("introSound", "fade")),
+				}),
+				Effect.scoped,
+			)
+			// Each mount asked for has its own tries. One that fails is mounted once more from the start in
+			// its own fiber, `REMOUNTS` times, before saying it failed.
+			const attempt = (remounts: number): Effect.Effect<void> =>
+				mounted.pipe(
 					Effect.catchDefect((error) =>
-						Effect.sync(() => {
+						Effect.suspend(() => {
 							console.error("Rune document", view, error)
-							// Once more from the start, before saying it failed.
-							if (remounts++ < REMOUNTS) doc.mount(query)
-							else failed?.(view ?? "", error)
+							if (remounts < REMOUNTS) return attempt(remounts + 1)
+							failed?.(view ?? "", error)
+							return Effect.void
 						}),
 					),
-				),
-			)
-			stop = () => fiber.interruptUnsafe()
+				)
+			run(attempt(0))
 		},
 	}
 	return doc

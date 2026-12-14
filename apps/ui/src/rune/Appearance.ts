@@ -7,29 +7,23 @@
  * report hears of it at once, and reads again.
  */
 import type { Scheme } from "@bark/protocol"
-import { type Cause, Effect, Queue, Stream } from "effect"
+import { type Cause, Deferred, Effect, Queue, Stream } from "effect"
 
 export const systemAppearance = () => {
 	const listeners = new Set<Queue.Queue<void, Cause.Done>>()
 	let scheme: Scheme | undefined
-	let settle = () => {}
-	const known = new Promise<void>((resolve) => {
-		settle = resolve
-	})
+	const reported = Deferred.makeUnsafe<void>()
 	return {
 		/** What the window last said, and Light until it has. */
 		current: (): Scheme => scheme ?? "Light",
-		/** Settles at the first report: until then `current` is a guess. */
-		known,
-		/** Takes a line of the native process's. Whether it was a report, which is then heard. */
-		report: (line: string) => {
-			if (line !== "appearance Dark" && line !== "appearance Light") return false
-			const next = line === "appearance Dark" ? "Dark" : "Light"
-			if (next === scheme) return true
+		/** Done at the first report: until then `current` is a guess. */
+		known: Deferred.await(reported),
+		/** Takes what the window reported (`appearance` in `Lines.ts`), which is then heard if it changed. */
+		report: (next: Scheme) => {
+			Deferred.doneUnsafe(reported, Effect.void)
+			if (next === scheme) return
 			scheme = next
-			settle()
 			for (const queue of listeners) Queue.offerUnsafe(queue, undefined)
-			return true
 		},
 		/** Each change, after the report that already came, if one has. */
 		changes: Stream.callback<void>((queue) =>
