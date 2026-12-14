@@ -94,6 +94,7 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  * - `QuitConfirmation`: being asked before ⌘Q quits.
  * - `AppIcon`: changing the icon in the Dock.
  * - `Updates`: checking for a newer Bark and installing it.
+ * - `Extensions`: Chrome extensions: adding them, their buttons, and bringing them over from Arc.
  */
 export const HostFeature = Schema.Literals([
 	"DevTools",
@@ -106,6 +107,7 @@ export const HostFeature = Schema.Literals([
 	"QuitConfirmation",
 	"AppIcon",
 	"Updates",
+	"Extensions",
 ])
 export type HostFeature = typeof HostFeature.Type
 
@@ -141,7 +143,6 @@ export const BrowserState = Schema.Struct({
 	 * `SignIn` overlay for it, before any permission prompt: the page shows nothing until it is answered.
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
-	supportsExtensions: Schema.Boolean,
 	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
 	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */

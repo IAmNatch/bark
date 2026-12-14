@@ -388,7 +388,7 @@ describe("Browser on the portable host", () => {
 	it("queues work until ready, handles crashes, and never resurrects a closed page", () =>
 		withBrowser((browser, memory, engine) =>
 			Effect.gen(function* () {
-				expect(browser.state().supportsExtensions).toBe(false)
+				expect(browser.state().unsupported).toContain("Extensions")
 				expect(engine.automation).toBeUndefined()
 				memory.delayViews()
 				const url = "https://first.example/"
@@ -1567,7 +1567,7 @@ describe("What a portable host's page asks the browser", () => {
 	it("says what a host's pages and desktop add to the platform", () => {
 		expect(portableLimits()).toEqual(PORTABLE_LIMITS)
 		const rune = portableLimits(["DevTools", "ViewSource", "SitePermissions", "PictureInPicture"], true)
-		expect(rune).toEqual(["WebNotifications"])
+		expect(rune).toEqual(["WebNotifications", "Extensions"])
 	})
 
 	it("hears the window go to the Dock and the app stop being the active one", () =>

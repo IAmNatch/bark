@@ -458,6 +458,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			...new Set<HostFeature>([
 				...(engine.capabilities.unsupported ?? []),
 				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
+				...(engine.capabilities.extensions ? [] : ["Extensions" as const]),
 				...(desktop.unsupported ?? []),
 			]),
 		]
@@ -916,7 +917,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				.map(({ id, name, version }) => ({ id, name, version, pinned: profile.pinned.has(id) })),
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
-			supportsExtensions: engine.capabilities.extensions,
 			// Left out by a host that can do everything, so its state is as it always was.
 			...(unsupported.length > 0 && { unsupported }),
 			themes: allThemes(themes),

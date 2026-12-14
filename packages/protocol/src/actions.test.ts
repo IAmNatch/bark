@@ -72,7 +72,6 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	site: null,
 	prompt: null,
 	signIn: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
@@ -176,10 +175,12 @@ describe("actionAvailable", () => {
 		expect(actionSupported("OpenDevTools", { unsupported: ["Sound", "SitePermissions"] })).toBe(true)
 	})
 
-	it("offers Add Extension only to an engine that runs extensions", () => {
+	it("offers Add Extension only to a host that runs extensions, and Bark Store everywhere", () => {
 		expect(actionAvailable("AddExtension", browser([], {}))).toBe(true)
-		expect(actionAvailable("AddExtension", browser([], { supportsExtensions: false }))).toBe(false)
-		expect(actionAvailable("ManageExtensions", browser([], { supportsExtensions: false }))).toBe(true)
+		const rune = browser([], { unsupported: ["Extensions"] })
+		expect(actionSupported("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("ManageExtensions", rune)).toBe(true)
 	})
 
 	it("offers Close Private Profile only while there is one, and keeps it from what would keep its things", () => {

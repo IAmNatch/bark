@@ -62,7 +62,8 @@ export const storeIdOf = (root: string, profile: string) => {
 /**
  * What a page of this platform's cannot do that the UI offers (`view.ts`), unless its host's pages say
  * they can (`Transport.features`): developer tools, `view-source:` pages, asking the browser before a
- * page uses the camera, the microphone or the location, and Picture in Picture. Of the site permissions
+ * page uses the camera, the microphone or the location, Picture in Picture, and Chrome extensions, which no
+ * portable host installs yet (`docs/rune-extensions-and-agents.md`). Of the site permissions
  * a link for another app is asked of the browser on every host. No host here shows a page's
  * notifications, so none offers them.
  */
@@ -72,6 +73,7 @@ const ENGINE_LIMITS = [
 	"SitePermissions",
 	"PictureInPicture",
 	"WebNotifications",
+	"Extensions",
 ] as const
 
 /** What this desktop does only where its host says so: changing the Dock's icon (`setDockIcon`). */
