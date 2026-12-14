@@ -15,6 +15,7 @@
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
 #   Contents/Frameworks/libBarkWebKit.dylib, its Swift half.
 #   Contents/Resources/app/          main.js and what it loads beside it: the widget and haptics helpers,
+#                                    the styled shots' 3D stage (shot-stage.js),
 #                                    the USB security key helper, widget.js, the intro's sound and grain.
 #   Contents/Resources/dock-icons/   the app icons' pictures for the Dock; Resources/bark, the command line
 #                                    tool; Bark.icns and Assets.car, the app's icon.
@@ -157,7 +158,7 @@ WEBKIT_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkWebKit\.dylib/ { print $
 cp $WEBKIT_LIB $C/Frameworks/libBarkWebKit.dylib
 install_name_tool -id @rpath/libBarkWebKit.dylib $C/Frameworks/libBarkWebKit.dylib
 install_name_tool -change $WEBKIT_LIB @executable_path/../Frameworks/libBarkWebKit.dylib $C/MacOS/bark-rune
-cp $DIST/{main.js,widget.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
+cp $DIST/{main.js,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
 cp $WORK/cli/bark $C/Resources/bark
