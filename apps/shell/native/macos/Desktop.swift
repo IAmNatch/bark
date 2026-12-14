@@ -6,6 +6,8 @@ import QuickLookThumbnailing
 import Security
 import UniformTypeIdentifiers
 
+// Apply the theme to the sidebar blur, alerts and choosers. Keep the system appearance on
+// the window itself so pages can still observe changes to it.
 public var themeAppearance: NSAppearance?
 
 // The system services Bark's desktop contract asks of AppKit (`macos/Desktop.ts`): alerts, the file

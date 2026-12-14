@@ -591,7 +591,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 				else browser.selectTabAt(index)
 			}
 			openLink = openMenuLink(browser, incoming.deliver)
-			menuAction = (id) => browser.runUserAction(id, "Ui")
+			menuAction = (id) => browser.runUserAction(id, "Menu")
 			let logSession = 0,
 				compact = 0,
 				openFocus = 0

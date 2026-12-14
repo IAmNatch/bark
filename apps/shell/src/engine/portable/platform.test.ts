@@ -10,6 +10,7 @@ import {
 	BrowserUpdate,
 	type BrowserSnapshot,
 	type Download,
+	ModManifest,
 	TabId,
 	ShellCommand,
 } from "@bark/protocol"
@@ -85,6 +86,92 @@ describe("Browser on the portable host", () => {
 				},
 			),
 	)
+
+	it("reserves only Little Arc keys and routes menu actions to its focused page", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const { page } = yield* loadedTab(browser, "https://a.example/")
+					const windows = () => memory.commands.filter((cmd) => cmd.op === "window")
+					const main = windows().find((cmd) => cmd.role === "main")!
+					memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
+					const little = windows().find((cmd) => cmd.role === "little")!
+					expect([...little.shortcuts].sort()).toEqual(
+						["⌘O", "⌘W", "⌘R", "⇧⌘C", "⌘[", "⌘]", "⌘+", "⌘-", "⌘0"].sort(),
+					)
+					const target = memory.commands.findLast((cmd) => cmd.op === "create")!.id
+					expect(target).not.toBe(page.id)
+					memory.emit({ _tag: "Key", id: little.id, active: true })
+					browser.runUserAction("Reload", "Menu")
+					expect(memory.commands.findLast((cmd) => cmd.op === "reload")?.id).toBe(target)
+					memory.emit({ _tag: "Shortcut", id: little.id, key: "⌘O" })
+					yield* until(() => browser.state().littleArcs.length === 0)
+					expect(browser.contentsOf(browser.activeTabId()!)?.id).toBe(target)
+				}),
+			{ desktop: { prefersReducedMotion: () => true }, features: ["DevTools"] },
+		))
+
+	it("uses numbered keys for tabs and profiles and keeps private URLs out of Little Arcs", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const firstProfile = browser.state().activeProfileId
+				yield* loadedTab(browser, "https://a.example/")
+				yield* loadedTab(browser, "https://b.example/")
+				const order = browser.state().tabs.map((tab) => tab.id)
+				const main = memory.commands.find((cmd) => cmd.op === "window")!
+				const press = (key: string) => memory.emit({ _tag: "Shortcut", id: main.id, key })
+				press("⌘2")
+				expect(browser.activeTabId()).toBe(order[1])
+				press("⌘1")
+				expect(browser.activeTabId()).toBe(order[0])
+				press("⌘9")
+				expect(browser.activeTabId()).toBe(order.at(-1))
+				browser.runUserAction("NewProfile", "Ui")
+				yield* until(() => browser.state().activeProfileId !== firstProfile)
+				press("⌃1")
+				expect(browser.state().activeProfileId).toBe(firstProfile)
+				browser.runUserAction("NewPrivateProfile", "Ui")
+				yield* until(() => browser.privateOnScreen())
+				browser.openTab("https://private.example/", true, "Today")
+				yield* until(() => browser.state().tabs.some((tab) => tab.title === "private.example"))
+				press("⌃⌥⌘N")
+				expect(memory.commands.filter((cmd) => cmd.op === "window")).toEqual([main])
+			}),
+		))
+
+	it("reserves only close in a detached mod and leaves the active tab alone", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const { id } = yield* loadedTab(browser, "https://a.example/")
+				const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(ModManifest))(
+					readFileSync(
+						join(
+							import.meta.dirname,
+							"../../../../../packages/mod-ui/examples/focus/bark.focus.bark.json",
+						),
+						"utf8",
+					),
+				)
+				const profile = browser.state().activeProfileId
+				browser.run({ _tag: "SaveMod", profile, manifest })
+				yield* until(() => browser.state().mods.some((mod) => mod.manifest.id === manifest.id))
+				browser.run({
+					_tag: "OpenModCommand",
+					profile,
+					id: manifest.id,
+					command: "sessions",
+					detach: true,
+				})
+				const panel = memory.commands
+					.filter((cmd) => cmd.op === "window")
+					.find((cmd) => cmd.role === "mod")!
+				expect(panel.shortcuts).toEqual(["⌘W"])
+				memory.emit({ _tag: "Key", id: panel.id, active: true })
+				memory.emit({ _tag: "Shortcut", id: panel.id, key: "⌘W" })
+				expect(memory.commands).toContainEqual({ op: "close", id: panel.id })
+				expect(browser.activeTabId()).toBe(id)
+			}),
+		))
 
 	it("toggles the same sheet and replaces the palette when its mode changes", () =>
 		withBrowser((browser) =>

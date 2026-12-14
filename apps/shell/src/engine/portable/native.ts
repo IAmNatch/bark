@@ -1,3 +1,4 @@
+import { constVoid } from "effect/Function"
 import type { EngineHooks } from "./platform.ts"
 import { Effect, Option, Schema } from "effect"
 import { Event, PAGE_CHANNELS, RequestFailed, type Transport } from "./transport.ts"
@@ -54,6 +55,36 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 		stop()
 		for (const resume of pending.values()) resume(failed(engine.name + " stopped"))
 	}
+	const translate = (event: PageEvent) => pageEvents.dispatch(pages?.translate?.(event) ?? event)
+	const route = Event.matchOrElse(
+		{
+			Result: ({ id, error, value }) =>
+				pending.get(id)?.(error === undefined ? Effect.succeed(value) : failed(error)),
+			Key: chromeEvents.dispatch,
+			Size: chromeEvents.dispatch,
+			FullScreen: chromeEvents.dispatch,
+			Maximized: chromeEvents.dispatch,
+			Minimized: chromeEvents.dispatch,
+			Resigned: chromeEvents.dispatch,
+			Shortcut: chromeEvents.dispatch,
+			Close: (event) => {
+				// The native protocol uses Close for both pages and windows. IDs never overlap.
+				chromeEvents.dispatch(event)
+				pageEvents.dispatch(event)
+			},
+			// Only the in-process UI may publish commands or fetch privileged profile resources.
+			Message: (event) => {
+				if (PAGE_CHANNELS.has(event.channel)) pageEvents.dispatch(event)
+			},
+			Resource: constVoid,
+			Start: translate,
+			Commit: translate,
+			Crash: translate,
+			Failed: translate,
+			Certificate: translate,
+		},
+		pageEvents.dispatch,
+	)
 	const receive = (line: string) => {
 		if (stopped) return
 		const decoded = decode(line)
@@ -61,40 +92,7 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 			if (!pages?.extra?.(line)) console.warn("Invalid native event")
 			return
 		}
-		const event = decoded.value
-		switch (event._tag) {
-			case "Result":
-				pending.get(event.id)?.(
-					event.error === undefined ? Effect.succeed(event.value) : failed(event.error),
-				)
-				return
-			case "Key":
-			case "Size":
-			case "FullScreen":
-			case "Maximized":
-			case "Minimized":
-			case "Resigned":
-			case "Shortcut":
-				return chromeEvents.dispatch(event)
-			case "Close":
-				// The native protocol uses Close for both pages and windows. IDs never overlap.
-				chromeEvents.dispatch(event)
-				return pageEvents.dispatch(event)
-			// Only the in-process UI may publish commands or fetch privileged profile resources.
-			case "Message":
-				if (PAGE_CHANNELS.has(event.channel)) pageEvents.dispatch(event)
-				return
-			case "Resource":
-				return
-			case "Start":
-			case "Commit":
-			case "Crash":
-			case "Failed":
-			case "Certificate":
-				return pageEvents.dispatch(pages?.translate?.(event) ?? event)
-			default:
-				pageEvents.dispatch(event)
-		}
+		route(decoded.value)
 	}
 	/**
 	 * Sends `request` and waits for the native side's answer to it, however long that takes: what it asks

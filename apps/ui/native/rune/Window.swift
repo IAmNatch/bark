@@ -180,10 +180,6 @@ func followWindow(_ view: NSView) {
 // only as strongly as the setting says, so under that the sidebar's material blurs the desktop, as
 // AppKit's own sidebars do. It sits in Rune's view under its Metal layer and every page: a layer of
 // a lower zPosition composites below its siblings whatever order AppKit sorts them in.
-// The theme's light or dark scheme (`presentScheme` in `macos/Rune.ts`), which the AppKit parts Bark
-// draws take in place of the system's: the sidebar's blur, alerts and choosers. Never the window's
-// own, whose views would then hide the system's appearance from `Pages`, which reports it.
-
 private enum Vibrancy {
   // Seen, never pressed: a press falls through to Rune's view, which owns the sidebar.
   private final class Blur: NSVisualEffectView {

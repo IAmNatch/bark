@@ -118,8 +118,7 @@ export class PortableViews extends Context.Service<PortableViews, PortableViewsD
 				if (isViewEvent(event) && !uiPages.has(event.id)) pages.get(event.id)?.receive(event)
 			})
 			const stopChrome = chrome.listen((event) => {
-				if (event._tag !== "Crash" && isViewEvent(event) && uiPages.has(event.id))
-					pages.get(event.id)?.receive(event)
+				if (isViewEvent(event) && uiPages.has(event.id)) pages.get(event.id)?.receive(event)
 			})
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {

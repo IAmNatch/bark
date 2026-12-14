@@ -146,9 +146,12 @@ export class CommandLineTool extends Context.Service<CommandLineTool>()("bark/Co
 		})
 
 		return {
-			install: Effect.fn("CommandLineTool.installBundled")(function* (resources: string) {
-				const binary = join(resources, process.platform === "win32" ? "bark.exe" : "bark")
-				if (process.platform !== "darwin") return { linked: false, path: binary }
+			install: Effect.fn("CommandLineTool.installBundled")(function* (
+				resources: string,
+				platform: string,
+			) {
+				const binary = join(resources, platform === "win32" ? "bark.exe" : "bark")
+				if (platform !== "darwin") return { linked: false, path: binary }
 				yield* install(binary)
 				return { linked: true, path: CLI_LINK }
 			}),

@@ -39,6 +39,11 @@ it("keeps two independent transports isolated even when the overlay is created f
 			expect(main.title()).toBe("")
 			pages.emit({ _tag: "Title", id: tab.id, title: "Document" })
 			expect(tab.title()).toBe("Document")
+			chrome.emit({ _tag: "Commit", id: main.id, url: "about:blank", pid: 42 })
+			pages.emit({ _tag: "Crash", id: main.id })
+			expect(main.processId?.()).toBe(42)
+			chrome.emit({ _tag: "Crash", id: main.id })
+			expect(main.processId?.()).toBeUndefined()
 			yield* Effect.flip(overlay.run("1"))
 			expect(request).not.toHaveBeenCalled()
 		}).pipe(Effect.provide(host)),

@@ -404,6 +404,18 @@ const PageAction = Schema.Literals([
 ])
 type PageAction = typeof PageAction.Type
 const isPageAction = Schema.is(PageAction)
+// Menu actions may target a Little Arc even when its page keeps the corresponding keystroke.
+const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
+	"OpenInTab",
+	"CloseTab",
+	"Reload",
+	"CopyUrl",
+	"GoBack",
+	"GoForward",
+	"ZoomIn",
+	"ZoomOut",
+	"ActualSize",
+])
 /** Chrome Web Store ids to install at startup if missing, comma separated: a dev and test convenience. */
 /** Where Add Extension… goes: the Chrome Web Store's extensions, which install into the profile on screen. */
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
@@ -546,7 +558,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			for (const { id, shortcut } of ACTIONS) {
 				if (!shortcut || !actionSupported(id, { unsupported })) continue
 				if (role === "mod" && id !== "CloseTab") continue
-				if (role === "little" && !isPageAction(id) && id !== "OpenInTab") continue
+				if (role === "little" && !littleArcShortcuts.has(id)) continue
 				bind(shortcut, () => runUserAction(id, "Ui", true))
 			}
 			if (role === "main") {
@@ -2502,7 +2514,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							"The bark command comes with the installed app",
 							"In this workspace, run it with “bun apps/cli/src/main.ts” or build it with “bun run build” in apps/cli.",
 						)
-					const cli = yield* commandLineTool.install(desktop.resourcesPath)
+					const cli = yield* commandLineTool.install(desktop.resourcesPath, desktop.platform)
 					if (!cli.linked)
 						return yield* notify(
 							"The bark command comes with Bark",
