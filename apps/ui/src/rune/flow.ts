@@ -12,6 +12,9 @@ import type { Input, Patch } from "./Host.ts"
 import { mountShell } from "./Shell.ts"
 import { waitFor } from "./wait-for.ts"
 
+/** Keep Vitest's assertion diagnostics while the Rune patch arrives. */
+export const waitForPatch = <A>(check: () => A) => Effect.promise(() => waitFor(check))
+
 type Outgoing = Parameters<Parameters<typeof runeDocument>[2]>
 type Item = Patch["put"][number]
 
@@ -110,15 +113,16 @@ const mount = (browser: Browser["Service"], memory: ReturnType<typeof memoryEngi
 		doc.mount({ view: "overlay" })
 
 		const control = (name: string) =>
-			waitFor(() => {
+			waitForPatch(() => {
 				const id = doc.find(name)
 				if (id === undefined) throw new Error("Missing overlay control: " + name)
 				return id
 			})
-		const interact = async (name: string, event: Omit<typeof Input.Type, "id">) => {
-			const id = await control(name)
-			if (!doc.input({ ...event, id })) throw new Error("Unhandled " + event.kind + " on " + name)
-		}
+		const interact = (name: string, event: Omit<typeof Input.Type, "id">) =>
+			Effect.gen(function* () {
+				const id = yield* control(name)
+				if (!doc.input({ ...event, id })) throw new Error("Unhandled " + event.kind + " on " + name)
+			})
 		return {
 			browser,
 			memory,
@@ -128,14 +132,15 @@ const mount = (browser: Browser["Service"], memory: ReturnType<typeof memoryEngi
 				capture(name + "-shell", shell.nodes)
 				capture(name + "-overlay", overlay.nodes)
 			},
-			clickShell: async (label: string) => {
-				const id = await waitFor(() => {
-					const item = [...shell.nodes.values()].find((n) => n.attrs.label === label)
-					if (!item) throw new Error("Missing shell control: " + label)
-					return item.id
-				})
-				if (!input({ id, kind: "click" })) throw new Error("Unhandled click on " + label)
-			},
+			clickShell: (label: string) =>
+				Effect.gen(function* () {
+					const id = yield* waitForPatch(() => {
+						const item = [...shell.nodes.values()].find((n) => n.attrs.label === label)
+						if (!item) throw new Error("Missing shell control: " + label)
+						return item.id
+					})
+					if (!input({ id, kind: "click" })) throw new Error("Unhandled click on " + label)
+				}),
 			action: (id: Parameters<typeof browser.runUserAction>[0]) => browser.runUserAction(id, "Ui"),
 			control,
 			press: (name: string, value: string) => interact(name, { kind: "keydown", value }),
@@ -145,15 +150,11 @@ const mount = (browser: Browser["Service"], memory: ReturnType<typeof memoryEngi
 	})
 
 /** A fresh browser, temporary profile and both Rune surfaces for one independent flow. */
-export const runeFlow = (
-	steps: (flow: Effect.Success<ReturnType<typeof mount>>) => Promise<void>,
-	options?: Parameters<typeof withBrowser>[1],
+export const runeFlow = <E>(
+	steps: (flow: Effect.Success<ReturnType<typeof mount>>) => Effect.Effect<void, E>,
+	options?: Parameters<typeof withBrowser<E>>[1],
 ) =>
 	withBrowser(
-		(browser, memory) =>
-			mount(browser, memory).pipe(
-				Effect.flatMap((flow) => Effect.promise(() => steps(flow))),
-				Effect.scoped,
-			),
+		(browser, memory) => mount(browser, memory).pipe(Effect.flatMap(steps), Effect.scoped),
 		options,
 	)

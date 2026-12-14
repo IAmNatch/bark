@@ -34,10 +34,13 @@ Found a security problem? Don't open an issue: report it privately, as [SECURITY
 ## Testing browser interactions
 
 Run `bun run test:play` for the Effect UI Play suite. Add a file filter or a test name to run
-one interaction, e.g. `bun run test:play Preferences -t "custom search"`. The combined
+one interaction, e.g. `bun run test:play Preferences -t "custom search"`. While editing, use
+`bun run test:play:watch Preferences -t "custom search"` to keep Vitest running and rerun
+that interaction on changes. Press `r` to rerun manually or `q` to quit. The combined
 `bun run test:rune` command and the regular Vitest run both include these tests.
 
 - Write each interaction as an independent `Effect.gen` in `apps/ui/src/*.play.test.ts`.
+  Play tests run concurrently, so keep mutable fixtures inside each test.
   Seed the smallest state that makes the interaction possible. Use `HtmlLocator.role` with
   the control's accessible name where available.
 - For a component or sheet, [runPlay](apps/ui/src/test-play.ts) supplies a scoped test host,
@@ -45,11 +48,18 @@ one interaction, e.g. `bun run test:play Preferences -t "custom search"`. The co
   `yield* HtmlPlay.make(Component, props)`. Check the command and what the person sees after
   the reply. Advance `TestClock` for delayed actions. See [Popovers](apps/ui/src/Popovers.play.test.ts).
 - For changes to browser state, [withBrowserPlay](apps/ui/src/test-browser-play.ts) connects
-  the sidebar and overlay to the same temporary profile through separate bridges. Use
+  the sidebar and overlay to the same temporary profile through separate bridges. Single-session
+  tests keep profile saves in memory. Pass `{ storage: "Disk" }` to inspect saved files.
+  Restart tests and custom runtimes use their own disk storage by default. Use
   `yield* publish` after a browser change. For asynchronous file operations use `publishUntil`
   with a predicate on the resulting state or view. Keep input outside the predicate so it runs
   once. See [Sidebar flows](apps/ui/src/SidebarFlows.play.test.ts) and [Downloads](apps/ui/src/Downloads.play.test.ts).
-- For a delayed or failed service, supply a layer to `memoryBrowser`. The
+- To check persistence, pass an `afterRestart` Effect callback in the third argument to
+  `withBrowserPlay`. The first browser quits before the next engine and both views start
+  from the same temporary profile. See [First launch](apps/ui/src/FirstLaunch.play.test.ts)
+  for an import fixture and [Live folders](apps/ui/src/LiveFolders.play.test.ts) for a GitHub fixture.
+- For a delayed or failed service, pass Effect layers in the `services` option or supply a
+  layer to `memoryBrowser`. The
   [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
   and wait for the submission fiber to finish before checking the result.
 - Run `bun run test:rune` for headless Rune tests. Use [runeFlow](apps/ui/src/rune/flow.ts) to

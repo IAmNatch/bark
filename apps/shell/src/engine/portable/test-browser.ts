@@ -2,9 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Effect, FileSystem, Layer } from "effect"
 import { Engine, type EngineName, EngineTrial } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
-import { savedTabs } from "../../saved.ts"
-import { savedSiteEngines } from "../../site-engines.ts"
+import type { History } from "@bark/protocol"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { savedHistory, savedTabs } from "../../saved.ts"
+import { savedSiteEngines } from "../../site-engines.ts"
+import { Storage, isInside } from "../../storage.ts"
 import { emptyImports } from "../trial/empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
 import { GitHub } from "../../github.ts"
@@ -18,6 +21,51 @@ import { nativeLayers, portablePlatform } from "./platform.ts"
 import { chromium as chromiumEngine } from "../chromium/engine.ts"
 import type { NativeEngine } from "./native.ts"
 import type { Transport } from "./transport.ts"
+
+/**
+ * A fresh overlay for profile documents in a single browser session. Read seeded files
+ * from the temporary directory and keep subsequent saves in memory. Downloads, snapshots
+ * and other file operations still use the real filesystem.
+ */
+export const volatileProfiles = Layer.effect(
+	Storage,
+	Storage.useSync((disk) => {
+		const documents = new Map<string, string>()
+		const sealed = new Set<string>()
+		const saveNow = (path: string, text: string) => {
+			for (const dir of sealed) if (isInside(path, dir)) return false
+			documents.set(path, text)
+			return true
+		}
+		const forget = (dir: string) => {
+			for (const path of documents.keys()) if (isInside(path, dir)) documents.delete(path)
+		}
+		return Storage.of({
+			...disk,
+			load: (path, readable) =>
+				Effect.suspend(() => {
+					const text = documents.get(path)
+					return text === undefined && existsSync(path)
+						? disk.load(path, readable)
+						: Effect.succeed(text)
+				}),
+			saveNow,
+			save: (path, text) => Effect.sync(() => saveNow(path, text)),
+			read: (path) =>
+				Effect.suspend(() =>
+					documents.has(path) ? Effect.succeed(documents.get(path)) : disk.read(path),
+				),
+			seal: (dir) => {
+				sealed.add(dir)
+				disk.seal(dir)
+			},
+			remove: (path) =>
+				Effect.sync(() => documents.delete(path)).pipe(Effect.andThen(disk.remove(path))),
+			removeDirectory: (dir) =>
+				Effect.sync(() => forget(dir)).pipe(Effect.andThen(disk.removeDirectory(dir))),
+		})
+	}),
+).pipe(Layer.provide(Storage.layer))
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
 export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1]) =>
@@ -34,6 +82,15 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 		...services,
 	})
 
+type BrowserCheck<E> = (
+	browser: Browser["Service"],
+	memory: ReturnType<typeof memoryEngine>,
+	engine: Engine["Service"],
+	root: string,
+	desktop: Desktop["Service"],
+	chromium: ReturnType<typeof memoryEngine>,
+) => Effect.Effect<void, E>
+
 /**
  * Each contract gets fresh stores and pages. Close the engines before removing the profile.
  *
@@ -44,16 +101,12 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
  * and WebKit's pages. Otherwise `chromium` carries nothing.
  */
 export const withBrowser = <E>(
-	check: (
-		browser: Browser["Service"],
-		memory: ReturnType<typeof memoryEngine>,
-		engine: Engine["Service"],
-		root: string,
-		desktop: Desktop["Service"],
-		chromium: ReturnType<typeof memoryEngine>,
-	) => Effect.Effect<void, E>,
+	check: BrowserCheck<E>,
 	options: {
+		/** Rebuild the engine and browser over the same files after the first scope closes. */
+		afterRestart?: BrowserCheck<E>
 		pins?: number
+		history?: History
 		firstRun?: boolean
 		/** The engines the platform has, the browser's first: one, or Chromium then WebKit. */
 		engines?: readonly [EngineName] | readonly ["Chromium", "WebKit"]
@@ -71,8 +124,6 @@ export const withBrowser = <E>(
 ) =>
 	Effect.gen(function* () {
 		const { pins, trial, runtime = memoryBrowser() } = options
-		const memory = memoryEngine()
-		const chromium = memoryEngine()
 		const fs = yield* FileSystem.FileSystem
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
@@ -82,6 +133,8 @@ export const withBrowser = <E>(
 				join(root, savedSiteEngines.name),
 				savedSiteEngines.write(new Map(Object.entries(options.siteEngines))),
 			)
+		if (options.history)
+			yield* fs.writeFileString(join(root, savedHistory.name), savedHistory.write(options.history))
 		if (pins)
 			yield* fs.writeFileString(
 				join(root, savedTabs.name),
@@ -94,44 +147,54 @@ export const withBrowser = <E>(
 					})),
 				),
 			)
-		const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
-		/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
-		const webKitEngine: NativeEngine<"WebKit"> = {
-			name: "WebKit",
-			isolatedWorlds: host.isolatedWorlds,
-			features: host.features,
+		for (const run of [check, options.afterRestart]) {
+			if (!run) continue
+			const memory = memoryEngine()
+			const chromium = memoryEngine()
+			const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
+			/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
+			const webKitEngine: NativeEngine<"WebKit"> = {
+				name: "WebKit",
+				isolatedWorlds: host.isolatedWorlds,
+				features: host.features,
+			}
+			const adapters = (options.engines ?? []).map((name) =>
+				name === "Chromium"
+					? { engine: chromiumEngine, pages: chromium }
+					: { engine: webKitEngine, pages: memory },
+			)
+			const line = options.engines && memoryNative(memory, adapters)
+			const platform = line
+				? nativeLayers({
+						chrome: host,
+						host: { root, persistent: false, idStep: 1 },
+						engines: adapters.map(({ engine }) => line.pages(engine, root)),
+						desktop: options.desktop,
+					})
+				: portablePlatform(host, root, 1, false, options.desktop)
+			const browserLayer = runtime.pipe(
+				Layer.provideMerge(platform),
+				// A trial window of WebKit, whose other engine is another app.
+				Layer.provideMerge(
+					trial ? Layer.succeed(EngineTrial, { current: "WebKit", open: trial }) : Layer.empty,
+				),
+			)
+			yield* Effect.gen(function* () {
+				const browser = yield* Browser
+				const desktop = yield* Desktop
+				yield* run(browser, memory, yield* Engine, root, desktop, chromium)
+				if (run === check && options.afterRestart) {
+					desktop.quit()
+					yield* desktop.quitGone
+				}
+			}).pipe(Effect.provide(browserLayer))
+			line?.close()
+			for (const each of [memory, chromium])
+				if (each.live.size || each.subscriberCount())
+					return yield* Effect.die(
+						new Error(
+							`After shutdown: ${each.live.size} pages and ${each.subscriberCount()} listeners still live`,
+						),
+					)
 		}
-		const adapters = (options.engines ?? []).map((name) =>
-			name === "Chromium"
-				? { engine: chromiumEngine, pages: chromium }
-				: { engine: webKitEngine, pages: memory },
-		)
-		const line = options.engines && memoryNative(memory, adapters)
-		const platform = line
-			? nativeLayers({
-					chrome: host,
-					host: { root, persistent: false, idStep: 1 },
-					engines: adapters.map(({ engine }) => line.pages(engine, root)),
-					desktop: options.desktop,
-				})
-			: portablePlatform(host, root, 1, false, options.desktop)
-		const browserLayer = runtime.pipe(
-			Layer.provideMerge(platform),
-			// A trial window of WebKit, whose other engine is another app.
-			Layer.provideMerge(
-				trial ? Layer.succeed(EngineTrial, { current: "WebKit", open: trial }) : Layer.empty,
-			),
-		)
-		yield* Effect.gen(function* () {
-			const browser = yield* Browser
-			yield* check(browser, memory, yield* Engine, root, yield* Desktop, chromium)
-		}).pipe(Effect.provide(browserLayer))
-		line?.close()
-		for (const line of [memory, chromium])
-			if (line.live.size || line.subscriberCount())
-				return yield* Effect.die(
-					new Error(
-						`After shutdown: ${line.live.size} pages and ${line.subscriberCount()} listeners still live`,
-					),
-				)
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.timeout("4 seconds"), Effect.runPromise)
