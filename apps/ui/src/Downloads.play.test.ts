@@ -3,7 +3,7 @@ import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
-import { publish, withBrowserPlay } from "./test-browser-play.ts"
+import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const url = "https://files.example/notes.txt"
@@ -27,7 +27,11 @@ it("cancels a partial download and retries from the same bucket without duplicat
 			expect(retry).toBeDefined()
 			expect(retry).not.toBe(id)
 			expect(downloads.arrive(retry!)).toBe(true)
-			yield* publish
+			// The file is moved into place outside the test clock before Bark publishes completion.
+			yield* publishUntil(
+				"the retried file to land",
+				() => browser.state().downloads[0]?.state === "Completed",
+			)
 			expect(browser.state().downloads).toMatchObject([{ url, state: "Completed" }])
 			yield* play.expect(button("Retry")).toBeAbsent()
 			yield* play.click(Locator.attr("title", "notes.txt"))

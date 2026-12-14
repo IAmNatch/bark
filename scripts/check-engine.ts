@@ -1,6 +1,6 @@
 import { isBuiltin } from "node:module"
 import { dirname, relative, resolve } from "node:path"
-import { parseSync } from "oxc-parser"
+import { parseSync, Visitor } from "oxc-parser"
 
 // Check every source file, including type-only dependencies that disappear from the bundle.
 // The macOS entry point wires the renderer, engine and desktop together.
@@ -14,8 +14,10 @@ const roots = [
 	"packages/control/src",
 ]
 const layer = (file: string) => {
+	if (file.startsWith("packages/mod-ui/examples/") && file.endsWith(".bark.json")) return "mod-ui"
 	if (file === "apps/shell/src/macos/main.ts") return "entry"
-	if (file === "apps/ui/src/rune/flow.ts") return "integration-test"
+	if (file === "apps/ui/src/rune/flow.ts" || file === "apps/ui/src/test-browser-play.ts")
+		return "integration-test"
 	if (
 		file === "apps/shell/src/macos/Rune.ts" ||
 		file === "apps/shell/src/macos/NativeBridge.ts" ||
@@ -24,6 +26,7 @@ const layer = (file: string) => {
 		return "host"
 	if (file === "apps/shell/src/sync/host.ts") return "sync-host"
 	if (file.startsWith("apps/shell/src/macos/")) return "desktop"
+	if (/^apps\/shell\/src\/(windows|linux)\//.test(file)) return "desktop/" + file.split("/")[3]
 	if (file.startsWith("apps/shell/src/engine/trial/") || file.endsWith("/test-browser.ts")) return "trial"
 	if (file.startsWith("apps/shell/src/engine/")) {
 		const adapter = file.split("/")[4]
@@ -31,10 +34,10 @@ const layer = (file: string) => {
 			? "portable"
 			: "adapter/" + adapter
 	}
-	if (file.startsWith("apps/shell/")) return "browser"
+	if (file.startsWith("apps/shell/src/")) return "browser"
 	if (file.startsWith("apps/ui/src/rune/")) return "rune"
-	if (file.startsWith("apps/ui/")) return "ui"
-	if (file.startsWith("packages/")) return file.split("/")[1]
+	if (file.startsWith("apps/ui/src/")) return "ui"
+	if (/^packages\/[^/]+\/src\//.test(file)) return file.split("/")[1]
 	return undefined
 }
 const allowed = new Map<string, ReadonlyArray<string>>([
@@ -49,6 +52,7 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["integration-test", ["browser", "portable", "trial", "ui", "rune"]],
 ])
 const errors: string[] = []
+const shared = new Set(["ui", "browser-state", "protocol", "engine", "mod-ui"])
 const scan = new Bun.Transpiler({ loader: "ts" })
 for (const root of roots) {
 	for await (const name of new Bun.Glob("**/*.ts").scan(root)) {
@@ -66,10 +70,23 @@ for (const root of roots) {
 			),
 			...scan.scanImports(source).map((entry) => entry.path),
 		])
+		// The bundler drops inline import types. Reject computed paths that cannot be checked.
+		new Visitor({
+			TSImportType: ({ source }) => {
+				if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
+				else errors.push(file + " has an unresolved type import")
+			},
+			ImportExpression: ({ source }) => {
+				if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
+				else errors.push(file + " has a computed import")
+			},
+		}).visit(parsed.program)
 		for (const specifier of imports) {
 			if (
 				specifier === "electron" ||
-				(isBuiltin(specifier) && ["ui", "browser-state", "protocol", "engine"].includes(from))
+				(shared.has(from) &&
+					(isBuiltin(specifier) ||
+						/^(?:bun(?:$|:)|@effect\/platform-(?:node|bun)(?:$|[-/]))/.test(specifier)))
 			) {
 				errors.push(file + " imports " + specifier)
 				continue
@@ -78,10 +95,9 @@ for (const root of roots) {
 			const target = relative(process.cwd(), Bun.resolveSync(specifier, resolve(dirname(file))))
 			const to = layer(target)
 			if (
-				!to ||
 				to === from ||
 				to === "protocol" ||
-				allowed.get(from.startsWith("adapter/") ? "adapter" : from)?.includes(to)
+				(to && allowed.get(from.split("/")[0] ?? from)?.includes(to))
 			)
 				continue
 			errors.push(file + " imports " + target)
@@ -90,17 +106,22 @@ for (const root of roots) {
 }
 
 // Swift modules are compiled separately on the Mac. Also catch a direct framework import on Linux.
-for (const [root, forbidden] of [
-	["apps/ui/native/rune", ["WebKit", "BarkPages"]],
-	["apps/shell/native/macos", ["WebKit", "BarkPages", "BarkRune"]],
-	["apps/shell/native/webkit", ["BarkRune", "BarkDesktop"]],
-] as const) {
+const swiftImport =
+	/^\s*(?:(?:@\w+|public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/gm
+for (const root of ["apps/ui/native/rune", "apps/shell/native"]) {
 	for await (const name of new Bun.Glob("**/*.swift").scan(root)) {
 		const file = root + "/" + name
 		if (file === "apps/shell/native/macos/Compose.swift") continue
+		const desktop = name.startsWith("macos/")
+		const renderer = root === "apps/ui/native/rune"
 		const source = await Bun.file(file).text()
-		for (const module of forbidden) {
-			if (new RegExp(`\\bimport\\s+${module}\\b`).test(source)) errors.push(file + " imports " + module)
+		for (const [, module] of source.matchAll(swiftImport)) {
+			// The desktop, engine and renderer each compile against BarkHost alone.
+			if (
+				(module === "WebKit" && (desktop || renderer)) ||
+				(module?.startsWith("Bark") && (module !== "BarkHost" || name === "macos/Host.swift"))
+			)
+				errors.push(file + " imports " + module)
 		}
 	}
 }

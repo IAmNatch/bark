@@ -1,10 +1,19 @@
 import { constVoid } from "effect/Function"
 import type { EngineHooks } from "./platform.ts"
 import { Effect, Option, Schema } from "effect"
-import { Event, PAGE_CHANNELS, RequestFailed, type Transport } from "./transport.ts"
+import {
+	type Command,
+	Event,
+	PAGE_CHANNELS,
+	RequestFailed,
+	type PageTransportDefinition,
+} from "./transport.ts"
 
 type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" | "Certificate" }>
-type PageCapabilities = Pick<Transport, "name" | "isolatedWorlds" | "features" | "keepsPages" | "drive">
+type PageCapabilities = Pick<
+	PageTransportDefinition,
+	"name" | "isolatedWorlds" | "features" | "keepsPages" | "drive"
+>
 
 /** A page adapter can extend creation and translate engine events. The host owns the pipe,
  * request IDs, desktop dialogs and trusted UI messages. Each launch gets fresh adapter state.
@@ -113,10 +122,10 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 				}
 			}).pipe(Effect.ensuring(Effect.sync(() => pending.delete(serial))))
 		})
-	const transport: Transport = {
+	const transport: PageTransportDefinition = {
 		...capabilities,
 		listen: pageEvents.listen,
-		send: (cmd) => {
+		send: (cmd: Command) => {
 			if (stopped) return
 			// In-process documents and their state never cross the page pipe.
 			if (cmd.op === "createUi" || cmd.op === "ui" || cmd.op === "message" || cmd.op === "resource")

@@ -2,7 +2,7 @@ import { Channel } from "@bark/protocol/channels"
 import { Effect, Fiber } from "effect"
 import { constVoid } from "effect/Function"
 import { TestClock } from "effect/testing"
-import { expect, it } from "vitest"
+import { expect, expectTypeOf, it } from "vitest"
 import { nativeTransport, type NativeEngine } from "./native.ts"
 import type { Event } from "./transport.ts"
 
@@ -28,10 +28,9 @@ it("keeps privileged UI traffic off the native pipe, even for an existing UI id"
 	const ui: Event[] = []
 	host.chromeEvents.listen((event) => ui.push(event))
 	const message = { channel: Channel.command, payload: "private", id: 7 }
-	host.transport.send({ op: "createUi", role: "overlay", id: 7 })
-	host.transport.send({ op: "ui", query: {}, id: 7 })
+	type PageOp = Parameters<typeof host.transport.send>[0]["op"]
+	expectTypeOf<Extract<PageOp, "createUi" | "ui" | "resource" | "window" | "stack">>().toBeNever()
 	host.transport.send({ op: "message", ...message })
-	host.transport.send({ op: "resource", id: 7, mime: "image/png", data: "private" })
 	expect(lines).toEqual([])
 	const events = [
 		{ _tag: "Message", ...message },
