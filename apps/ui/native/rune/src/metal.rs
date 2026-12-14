@@ -13,7 +13,7 @@ const TURN: f64 = 6.;
 /// `--sheen` under `prefers-reduced-motion`: 315deg.
 const STILL: f32 = 315. / 360.;
 /// How far a glint's bloom reaches past the band, in points (`El::effect_bleed` of the slot).
-pub const BLOOM: f32 = 9.;
+pub const BLOOM: f32 = 6.;
 /// One draw's uniforms: seven `vec4`s, at the offsets a dynamic uniform binding may take.
 const SIZE: u64 = 112;
 const STRIDE: u64 = 256;
@@ -98,26 +98,27 @@ fn glint(t: f32) -> f32 {
     ) + vec2f(1e-5));
     let n = normalize(vec3f(grad * s, lift));
     // The tube's curve bends what it reflects: a turn of the sweep either side of the crest.
-    let bent = fract(t + s * 0.035);
+    let bent = fract(t + s * 0.015);
     var rgb = sweep(u.color.rgb, bent);
     // A key light from the top left, as the window's light falls: a soft diffuse term, a
     // sharp highlight along the crest, and the edges dimming as the tube turns away.
     let light = normalize(vec3f(-0.45, -0.6, 0.66));
-    let diffuse = 0.78 + 0.32 * max(dot(n, light), 0.0);
+    let diffuse = 0.88 + 0.16 * max(dot(n, light), 0.0);
     let h = normalize(light + vec3f(0.0, 0.0, 1.0));
-    let spec = pow(max(dot(n, h), 0.0), 48.0);
-    let occlusion = 0.72 + 0.28 * lift;
+    let spec = pow(max(dot(n, h), 0.0), 90.0);
+    let occlusion = 0.84 + 0.16 * lift;
     let g = glint(t);
-    rgb = rgb * diffuse * occlusion + vec3f(spec * 0.55) + vec3f(g * lift * lift * 0.35);
+    rgb = rgb * diffuse * occlusion + vec3f(spec * 0.22) + vec3f(g * lift * lift * 0.1);
     rgb = min(rgb, vec3f(1.0));
 
     // The bloom: light from the glints spilling either side of the band, falling off with
     // the distance from it. Drawn under the band and added to what lies beneath.
     let reach = max(u.light.x, 1.0);
-    let off = max(outer, -inner) ;
-    let d = max(off, 0.0) / reach;
-    let bloom = g * exp(-d * d * 5.0) * (1.0 - band) * 0.42;
-    let glow = mix(u.color.rgb, vec3f(1.0), 0.65);
+    // Mostly outward: the card under the ring takes only a little of it.
+    let inward = select(1.0, 0.3, inner < 0.0);
+    let d = max(max(outer, -inner), 0.0) / reach;
+    let bloom = g * exp(-d * d * 6.0) * (1.0 - band) * 0.16 * inward;
+    let glow = mix(u.color.rgb, vec3f(1.0), 0.35);
 
     var lit = rgb;
     var halo = glow;
