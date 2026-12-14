@@ -108,6 +108,12 @@ export interface HostQuits {
 	readonly answered: (going: boolean) => void
 }
 
+/** The installed app a host runs from: its version, and the folder with what it carries (the `bark` it links). */
+export interface PackagedApp {
+	readonly version: string
+	readonly resourcesPath: string
+}
+
 /** The longest a quit waits for what it was asked to hold for (`Desktop.holdQuit`), as Electron's does. */
 const QUIT_HOLD = "2 seconds"
 
@@ -152,7 +158,12 @@ export const portablePlatform = (
 			| "thumbnail"
 			| "downloadFinished"
 		>
-	> & { readonly downloads?: string; readonly quits?: HostQuits },
+	> & {
+		readonly downloads?: string
+		readonly quits?: HostQuits
+		/** The installed app this runs from, when it does (`PackagedApp`); otherwise a run from the workspace. */
+		readonly packaged?: PackagedApp
+	},
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
@@ -550,9 +561,9 @@ export const portablePlatform = (
 			const desktop = Desktop.of({
 				path: (name) =>
 					name === "downloads" ? (appearance?.downloads ?? join(root, "Downloads")) : root,
-				resourcesPath: root,
-				isPackaged: false,
-				version: "dev",
+				resourcesPath: appearance?.packaged?.resourcesPath ?? root,
+				isPackaged: appearance?.packaged !== undefined,
+				version: appearance?.packaged?.version ?? "dev",
 				appearance: appearance?.appearance ?? (() => "Light"),
 				nativeToasts: appearance?.nativeToasts ?? false,
 				...(appearance?.animateSidebar && { animateSidebar: appearance.animateSidebar }),

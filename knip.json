@@ -16,7 +16,7 @@
 			"entry": ["src/rune/main.ts"]
 		},
 		"apps/shell": {
-			"entry": ["scripts/rune.ts", "src/engine/trial/launcher.ts"]
+			"entry": ["src/engine/trial/launcher.ts"]
 		}
 	},
 	"rules": {
