@@ -17,6 +17,8 @@ export interface MediaTab {
 	readonly heardAt: number | null
 	/** What its page said of its media, or `null` when it has said nothing. */
 	readonly media: MediaReport | null
+	/** When `media` came, in milliseconds since the epoch. */
+	readonly mediaAt: number
 }
 
 /** Whether the tab is playing: making sound, or its page says so through a quiet passage. */
@@ -70,5 +72,10 @@ export const nowPlayingOf = (tab: MediaTab, artwork: (src: string) => string | n
 		muted: tab.muted,
 		canPrevious: media?.canPrevious === true,
 		canNext: media?.canNext === true,
+		position: media?.position ?? 0,
+		positionAt: tab.mediaAt,
+		duration: media?.duration ?? null,
+		rate: media?.rate ?? 1,
+		video: media?.video === true,
 	}
 }

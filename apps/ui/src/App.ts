@@ -27,11 +27,11 @@ import {
 	MIN_PANE_WIDTH,
 	paletteModeOf,
 	splitOf,
+	supports,
 	clearedToday,
 	type Profile,
 	Rect,
 	ShellCommand,
-	type MediaAction,
 	type PinnedFolder,
 	type Tab,
 	TabId,
@@ -78,7 +78,7 @@ import {
 	UnifiedBar,
 	WindowButtons,
 } from "./app/Bars.ts"
-import { MediaStack } from "./app/Media.ts"
+import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
@@ -523,7 +523,14 @@ const Sidebar = (h: H, model: AppModel) => {
 					),
 				AgentBar(h, model),
 				browser !== null && UpdateBar(h, browser.update),
-				browser !== null && browser.nowPlaying.length > 0 && MediaStack(h, browser.nowPlaying),
+				browser !== null &&
+					browser.nowPlaying.length > 0 &&
+					MediaPlayers(h, {
+						props: {
+							players: browser.nowPlaying,
+							pictureInPicture: supports(browser, "PictureInPicture"),
+						},
+					}),
 				h.footer.class("bottom-bar").children(
 					h.div
 						.class("bottom-start")
@@ -615,9 +622,6 @@ const UpdateBar = (h: H, update: UpdateState) => {
 		}),
 	)
 }
-
-const controlMedia = (id: TabId, action: MediaAction) =>
-	send(ShellCommand.cases.ControlMedia.make({ id, action }))
 
 const AppNoDeps = AppDef.make({
 	init: () => ({
@@ -722,13 +726,6 @@ const AppNoDeps = AppDef.make({
 		ClickedCloseTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
 		ClickedRemoveTab: ($, { id }) => $.run(send(ShellCommand.cases.RemoveTab.make({ id }))),
 		ClickedTabSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
-		ClickedMediaPlayer: ($, { id }) => $.run(send(ShellCommand.cases.SelectTab.make({ id }))),
-		ClickedMediaPlay: ($, { id }) => $.run(controlMedia(id, "Play")),
-		ClickedMediaPause: ($, { id }) => $.run(controlMedia(id, "Pause")),
-		ClickedMediaPrevious: ($, { id }) => $.run(controlMedia(id, "PreviousTrack")),
-		ClickedMediaNext: ($, { id }) => $.run(controlMedia(id, "NextTrack")),
-		ClickedMediaSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
-		ClickedMediaClose: ($, { id }) => $.run(send(ShellCommand.cases.DismissMedia.make({ id }))),
 		MiddleClickedTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
 		RightClickedTab: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowTabMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),

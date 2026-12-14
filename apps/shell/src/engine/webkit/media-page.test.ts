@@ -23,6 +23,9 @@ const page = (top = true) => {
 		muted = false
 		volume = 1
 		isConnected = true
+		currentTime = 0
+		duration = Number.NaN
+		playbackRate = 1
 		readonly listeners = new Map<string, Array<() => void>>()
 		addEventListener(type: string, listener: () => void) {
 			this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
@@ -64,6 +67,7 @@ const page = (top = true) => {
 			this.#state = value
 		}
 		setActionHandler(_action: MediaSessionAction, _handler: MediaSessionActionHandler | null) {}
+		setPositionState(_state?: MediaPositionState) {}
 	}
 	let exits = 0
 	class Document {
@@ -97,6 +101,10 @@ const page = (top = true) => {
 		const run = window[Symbol.for("bark.mediaAction")]
 		if (typeof run === "function") run(action)
 	}
+	const seek = (to: unknown) => {
+		const run = window[Symbol.for("bark.mediaSeek")]
+		if (typeof run === "function") run(to)
+	}
 	const later = (ms = 0) => {
 		clock += ms
 		for (const run of timers.splice(0)) run()
@@ -106,6 +114,7 @@ const page = (top = true) => {
 		session,
 		document,
 		act,
+		seek,
 		later,
 		fire,
 		exits: () => exits,
@@ -146,6 +155,10 @@ describe("The media page script", () => {
 					canPause: false,
 					canPrevious: false,
 					canNext: true,
+					position: 0,
+					duration: null,
+					rate: 1,
+					video: false,
 				},
 			],
 		])
@@ -169,6 +182,47 @@ describe("The media page script", () => {
 		expect(posts.at(-1)).toMatchObject(["media", { playing: false }])
 		act("play")
 		expect(song.paused).toBe(false)
+	})
+
+	it("reports where the element is and how long it runs, and seeks it", async () => {
+		const { posts, seek, video } = page()
+		const film = video()
+		film.currentTime = 12.5
+		film.duration = 300
+		film.playbackRate = 1.5
+		await film.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject([
+			"media",
+			{ position: 12.5, duration: 300, rate: 1.5, video: true },
+		])
+		seek(90)
+		seek(-4)
+		seek("ten")
+		expect(film.currentTime).toBe(90)
+		film.duration = Number.POSITIVE_INFINITY
+		film.emit("durationchange")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { duration: null }])
+	})
+
+	it("counts on from the session's position state, and seeks through its seekto handler", async () => {
+		const { posts, session, seek, later, audio } = page()
+		const asked: Array<MediaSessionActionDetails> = []
+		session.setActionHandler("seekto", (details) => asked.push(details))
+		session.playbackState = "playing"
+		later(1000)
+		session.setPositionState({ position: 30, duration: 200, playbackRate: 2 })
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { position: 30, duration: 200, rate: 2 }])
+		const song = audio()
+		later(500)
+		await song.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { position: 31 }])
+		seek(45)
+		expect(asked).toEqual([{ action: "seekto", seekTime: 45 }])
+		expect(song.currentTime).toBe(0)
 	})
 
 	it("reports nothing of a frame inside the page", async () => {

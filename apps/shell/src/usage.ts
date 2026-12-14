@@ -55,6 +55,9 @@ const COUNTED = {
 	ToggleSiteMuted: true,
 	ToggleTabMuted: true,
 	ControlMedia: true,
+	// Sent at each step of the progress bar as it is dragged.
+	SeekMedia: false,
+	PictureInPictureMedia: true,
 	DismissMedia: false,
 	ZoomSite: true,
 	CreateBoost: true,

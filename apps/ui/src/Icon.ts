@@ -65,6 +65,8 @@ export type Glyph =
 	| "pause-solid"
 	| "previous"
 	| "next"
+	| "skip-back"
+	| "skip-forward"
 	| "space"
 	| "new-tab"
 	| "archive"

@@ -358,6 +358,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       "const act = window[Symbol.for('bark.mediaAction')]; if (typeof act === 'function') act(action)",
       arguments: ["action": action], in: nil, in: .page, completionHandler: nil)
   }
+  /// The media player's progress bar: seeks the page's media to `seconds` in (`media-page.ts`).
+  func mediaSeek(_ seconds: Double) {
+    guard !ui, seconds.isFinite, seconds >= 0 else { return }
+    view.callAsyncJavaScript(
+      "const seek = window[Symbol.for('bark.mediaSeek')]; if (typeof seek === 'function') seek(seconds)",
+      arguments: ["seconds": seconds], in: nil, in: .page, completionHandler: nil)
+  }
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
@@ -1040,6 +1047,7 @@ func apply(_ cmd: Object) {
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
+  case "mediaSeek": if let seconds = (cmd["value"] as? NSNumber)?.doubleValue { tab?.mediaSeek(seconds) }
   case "dispose":
     agentForget(id)
     pages.removeValue(forKey: id)?.dispose()

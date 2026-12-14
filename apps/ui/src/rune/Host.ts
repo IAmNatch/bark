@@ -164,6 +164,8 @@ function project(
 		const value = node.attrs.get(name)
 		if (value !== undefined) attrs[name] = value
 	}
+	// A slider the shell's styles made (`dressFoot`) is where its input's value says.
+	if (attrs.range !== undefined && attrs.value !== undefined) attrs.range = attrs.value
 	if (node.tag === "input" || node.tag === "textarea") {
 		// What the editor itself enforces. A component sets `readonly` as an attribute or as a property.
 		const limit = node.attrs.get("maxlength")

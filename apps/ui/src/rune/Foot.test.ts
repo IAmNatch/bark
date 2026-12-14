@@ -18,16 +18,27 @@ const styles = () => {
 
 it("piles the media players at the sidebar's foot on an opaque card", () => {
 	const attrs = styles()
-	expect(attrs("media-stack stacked")).toMatchObject({ pile: "90 8 6", pileFill: "ink-card solid" })
-	expect(attrs("media-player playing")).toMatchObject({ height: "90", radius: "12", shadow: "card" })
-	// The mute button keeps to the card's edge, out of the row the track buttons are centred in.
-	expect(attrs("media-controls", "button.media-button sound").pin).toBe("- 0 0 -")
+	expect(attrs("media-stack stacked")).toMatchObject({ pile: "116 8 6", pileFill: "ink-card solid" })
+	expect(attrs("media-player playing")).toMatchObject({ height: "116", radius: "12", shadow: "card" })
+	// Picture in Picture and mute keep to the card's edges, out of the row the track buttons are centred in.
+	expect(attrs("media-controls", "button.media-button start").pin).toBe("0 0 - -")
+	expect(attrs("media-controls", "button.media-button end").pin).toBe("- 0 0 -")
 	expect(attrs("media-controls", "button.media-button primary")).toMatchObject({
-		width: "28",
-		radius: "14",
+		width: "30",
+		radius: "15",
 		fill: "ink-text@0.08",
 	})
 	expect(attrs("media-title", "text.").fade).toBe("16")
+	// Going to the tab draws no box over the artwork and title; the close button is in the card, no shadow.
+	expect(attrs("media-player", "media-head", "button.media-open").hover).toBeUndefined()
+	expect(attrs("media-player", "media-head", "button.media-close")).toMatchObject({ reveal: "1" })
+	expect(attrs("media-player", "media-head", "button.media-close").shadow).toBeUndefined()
+	// The progress bar is a range input, drawn thin.
+	expect(attrs("media-timeline", "input.media-seek")).toMatchObject({
+		range: "0",
+		step: "1",
+		slider: "3 9",
+	})
 	for (const scheme of ["Light", "Dark"] as const) {
 		const paint = themePaint({ backdrop: backdropOf(PRESET_THEMES[0]!, scheme), page: null })
 		expect(paint.solid).toMatch(/^#[0-9a-f]{6}$/)
@@ -37,14 +48,14 @@ it("piles the media players at the sidebar's foot on an opaque card", () => {
 
 it("dims a paused player's picture, which the rule reaches through the button round it", () => {
 	const attrs = styles()
-	const tile = ["media-open", "media-artwork", "media-tile"]
+	const tile = ["media-head", "media-open", "media-artwork", "media-tile"]
 	expect(attrs("media-player playing", ...tile).opacity).toBeUndefined()
 	expect(attrs("media-player", ...tile).opacity).toBe("0.9")
 })
 
 it("lays the tab's icon as a blur under a player's artwork, which the host fetches", () => {
 	const attrs = styles()
-	const tile = ["media-open", "media-artwork", "media-tile"]
+	const tile = ["media-head", "media-open", "media-artwork", "media-tile"]
 	expect(attrs("media-player playing", ...tile, "img.media-haze")).toMatchObject({
 		pin: "0 0 0 0",
 		fit: "cover",
@@ -54,7 +65,7 @@ it("lays the tab's icon as a blur under a player's artwork, which the host fetch
 		saturate: "1.40",
 	})
 	const art = attrs("media-player playing", ...tile, "img.media-art")
-	expect(art).toMatchObject({ pin: "0 0 0 0", fit: "cover", remote: "256", width: "38", height: "38" })
+	expect(art).toMatchObject({ pin: "0 0 0 0", fit: "cover", remote: "256", width: "40", height: "40" })
 	expect(art.saturate).toBeUndefined()
 	expect(attrs("media-player playing", ...tile, "img.media-icon").saturate).toBeUndefined()
 	// `.media-player:not(.playing) .media-tile` also takes the colour out of all three.

@@ -33,6 +33,8 @@ export type Command =
 	| { op: "message"; id: number; channel: string; payload: unknown }
 	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
 	| { op: "mediaAction"; id: number; value: "play" | "pause" | "previoustrack" | "nexttrack" }
+	/** The sidebar's media player seeking a tab's page to a time in seconds (`media-page.ts`). */
+	| { op: "mediaSeek"; id: number; value: number }
 	| {
 			op:
 				| "dispose"
