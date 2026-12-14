@@ -20,6 +20,8 @@ interface Scene {
 	readonly driving: readonly OpenTab[]
 	readonly sidePanel: View | undefined
 	readonly peek: View | undefined
+	/** An extension's toolbar popup, over everything, where the browser placed it. */
+	readonly popup: View | undefined
 	readonly overlayShown: boolean
 	readonly overlayFits: "Window" | "FindBar" | "Toast"
 	readonly splitDrop: boolean
@@ -35,13 +37,14 @@ const layerOrder = <A>(layers: {
 	overlay: A
 	overlayShown: boolean
 	peek?: A
+	popup?: A
 	panel?: A
 	full?: A
 	background: readonly A[]
 	shown: readonly A[]
 	capturing: readonly A[]
 }) => {
-	const { ui, overlay, overlayShown, peek, panel, full, background, shown, capturing } = layers
+	const { ui, overlay, overlayShown, peek, popup, panel, full, background, shown, capturing } = layers
 	const order: A[] = []
 	if (!overlayShown) order.push(overlay)
 	order.push(...capturing, ui, ...background, ...shown.filter((view) => view !== full))
@@ -49,6 +52,7 @@ const layerOrder = <A>(layers: {
 	if (full !== undefined) order.push(full)
 	if (overlayShown) order.push(overlay)
 	if (peek !== undefined) order.push(peek)
+	if (popup !== undefined) order.push(popup)
 	return order
 }
 
@@ -79,6 +83,7 @@ export const makeViewReconciler = (
 			overlay,
 			overlayShown: scene.overlayShown,
 			peek: scene.peek,
+			popup: scene.popup,
 			panel: scene.sidePanel,
 			full: scene.shown.find((tab) => tab.id === scene.fullScreen)?.view ?? undefined,
 			background,

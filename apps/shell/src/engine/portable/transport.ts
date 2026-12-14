@@ -137,7 +137,19 @@ type Request =
 	| { op: "capture"; id: number; maxWidth?: number }
 	/** The page's top `height` points across its width, as BGRA pixels at the screen's scale, in base64. */
 	| { op: "captureTop"; id: number; height: number }
+	| ({ op: "extensions"; id: 0; profile: string; store: string | null } & ExtensionsRequest)
 	| AgentRequest
+
+/**
+ * What is asked of a profile's Chrome extensions, on an engine that runs them (`extensions.rs` in
+ * `bark-chromium`): the list, loading the unpacked extension in a folder (answered with the list),
+ * removing one, turning one on or off, and the id extensions know one of the profile's pages by.
+ */
+export type ExtensionsRequest =
+	| { readonly action: "list" }
+	| { readonly action: "load"; readonly path: string }
+	| { readonly action: "remove"; readonly extension: string }
+	| { readonly action: "enable"; readonly extension: string; readonly enabled: boolean }
 
 /**
  * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of

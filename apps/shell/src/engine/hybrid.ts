@@ -56,7 +56,8 @@ const hybridEngine = Layer.effectContext(
 			// Agent control drives the browser's own pages, which are Chromium's.
 			...(chromium.automation !== undefined && { automation: chromium.automation }),
 			capabilities: {
-				extensions: chromium.capabilities.extensions && webKit.capabilities.extensions,
+				// Chrome's extensions run on Chromium's pages, and a WebKit page goes without them.
+				extensions: chromium.capabilities.extensions,
 				isolatedWorlds: chromium.capabilities.isolatedWorlds && webKit.capabilities.isolatedWorlds,
 				pictureInPicture:
 					chromium.capabilities.pictureInPicture || webKit.capabilities.pictureInPicture,

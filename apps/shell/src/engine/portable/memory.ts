@@ -1,6 +1,6 @@
 import { Channel } from "@bark/protocol/channels"
 import type { CookieDetails } from "@bark/engine"
-import { Effect } from "effect"
+import { Effect, Match } from "effect"
 import { appendFileSync, writeFileSync } from "node:fs"
 import { cookieKey } from "../cookies.ts"
 import { type Command, type Event, RequestFailed, type Transport } from "./transport.ts"
@@ -123,6 +123,14 @@ export const memoryEngine = () => {
 			if (request.op === "script")
 				return Effect.fail(new RequestFailed({ cause: "No JavaScript runtime in the memory engine" }))
 			if (request.op === "cookies") return Effect.succeed(jars.get(request.profile) ?? [])
+			// No extensions in memory: none listed, and none loads.
+			if (request.op === "extensions")
+				return Match.value(request).pipe(
+					Match.when({ action: "load" }, (): Effect.Effect<unknown, RequestFailed> =>
+						Effect.fail(new RequestFailed({ cause: "No extensions in the memory engine" })),
+					),
+					Match.orElse(() => Effect.succeed([])),
+				)
 			if (request.op === "setCookies") {
 				const replaced = new Set(request.cookies.map(cookieKey))
 				const jar = (jars.get(request.profile) ?? []).filter((each) => !replaced.has(cookieKey(each)))

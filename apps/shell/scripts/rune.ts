@@ -123,7 +123,6 @@ const app = await Bun.build({
 	// The icons a mod's widget names are drawn from Tabler's artwork, which the bundle carries.
 	banner: `/*! Tabler Icons\n${tablerLicense}*/`,
 	define: {
-		"process.env.BARK_EXTENSIONS": '""',
 		"process.env.BARK_TRIAL_SMOKE": smoke ? '"1"' : '"0"',
 		// The version an installed Bark says it is (`Desktop.version`); a run from the workspace says "dev".
 		"process.env.BARK_VERSION": JSON.stringify(shell.version),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { installWarnings, manifestIcon, manifestName, nameLocales } from "./extension-manifest.ts"
+import { installWarnings, manifestIcon, manifestName, nameLocales } from "./ExtensionManifest.ts"
 
 describe("installWarnings", () => {
 	it("says an extension that runs everywhere can read and change everything, once", () => {

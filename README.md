@@ -29,9 +29,9 @@ and WebKit's for sites that play their video through FairPlay.
   or ask your agent to make one.
 - **[Importing](docs/importing.md)** tabs and sign-ins from Arc, and bookmarks and history from Chrome
   and its kind.
-- Chrome extensions are not in the Rune app yet: Bark offers no extension buttons, Web Store installs or
-  Arc extension import until WebKit's `WKWebExtension` is wired up
-  ([the plan](docs/rune-extensions-and-agents.md)). Mods from the [Bark Store](docs/mods.md) work.
+- **[Chrome extensions](docs/extensions.md)** on Chromium pages: installed from the Chrome Web Store or
+  from Arc, with toolbar popups and native messaging. WebKit pages run none, and what Chrome draws itself
+  (badges, context menus, side panels) is not there.
 - **[Agents](docs/agents.md)**: a control API, the `bark` CLI and an MCP server, so agents browse in tabs
   of their own while you watch, in the Rune app's WebKit pages too.
 

@@ -182,7 +182,7 @@ import {
 	urlOf,
 } from "./browser-model.ts"
 import { makeDownloads } from "./downloads.ts"
-import { installWarnings } from "./extension-manifest.ts"
+import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
 import { Feedback } from "./feedback.ts"
@@ -749,6 +749,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		>()
 		const activateExtension = (action: ExtensionAction) =>
 			profile.session.extensions.activate(ui.page, action)
+		/**
+		 * The extension popup the browser shows over its window (`ExtensionPopup.shown`), until it closes
+		 * itself, its button is clicked again, or the person presses a page or goes to another tab.
+		 */
+		let extensionPopup: { readonly popup: ExtensionPopup; readonly view: View } | undefined
 		/** The profile on screen. Set once the profiles are made below, before anything reads it. */
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
@@ -1704,6 +1709,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
 				sidePanel: sidePanels.get(profile)?.view,
 				peek: peek?.view,
+				popup: extensionPopup?.view,
 				overlayShown:
 					overlay !== null || overlayExiting || (overlayFits === "Toast" && !desktop.nativeToasts),
 				overlayFits,
@@ -1727,6 +1733,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 		)
 		const { layout, showTabs } = views
+
+		/** The popup on screen loses the focus: it closes, unless an agent holds it (`ExtensionPopup.hold`). */
+		const dismissExtensionPopup = () => extensionPopup?.popup.shown?.dismiss()
+
+		/**
+		 * Puts the popup over the window, hanging from its button: below it, and opening to the left of its
+		 * right edge (`bottom left`) or to the right of its left edge (`bottom right`), within the window.
+		 */
+		const showExtensionPopup = (popup: ExtensionPopup) => {
+			const shown = popup.shown
+			if (shown === undefined || tearingDown()) return
+			const before = extensionPopup
+			extensionPopup = undefined
+			if (before !== undefined && before.popup !== popup) before.popup.close()
+			const { view, anchor, alignment, size } = shown
+			const content = window.contentSize()
+			const x = Match.value(alignment).pipe(
+				Match.when("bottom left", () => anchor.x + anchor.width - size.width),
+				Match.when("bottom right", () => anchor.x),
+				Match.exhaustive,
+			)
+			const y = anchor.y + anchor.height + 4
+			view.setBorderRadius(10)
+			view.setBounds({
+				x: Math.max(CONTENT_INSET, Math.min(x, content.width - size.width - CONTENT_INSET)),
+				y,
+				width: size.width,
+				height: Math.max(1, Math.min(size.height, content.height - y - CONTENT_INSET)),
+			})
+			extensionPopup = { popup, view }
+			watch(view.page, (event) =>
+				Effect.sync(() => {
+					// It closed itself (`window.close()`), or its button closed it.
+					if (Predicate.isTagged(event, "Destroyed") && extensionPopup?.view === view) {
+						extensionPopup = undefined
+						layout()
+					}
+				}),
+			)
+			layout()
+			view.page.focus()
+		}
 
 		const stopAnimation = () => {
 			cancelSidebar?.()
@@ -1807,6 +1855,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === undefined) return
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
 			if (finding?.tab !== id) closeIfShowing("Find")
+			if (profile.activeTabId !== id) dismissExtensionPopup()
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
@@ -2048,6 +2097,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === profile) return
 			// Peek floats over a tab of the profile on screen, and goes with it.
 			closeIfShowing("Peek")
+			dismissExtensionPopup()
 			showProfile(next)
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
@@ -3969,7 +4019,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// come this way too, and must not move the user's focus.
 					MouseDown: () =>
 						Effect.sync(() => {
-							if (!isDriven(open.id)) focusPane(open.id)
+							if (isDriven(open.id)) return
+							dismissExtensionPopup()
+							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
 					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open, view)),
@@ -5104,7 +5156,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					closeIfShowing("SiteControls")
 					void runFork(
 						activateExtension(action).pipe(
-							Effect.catch((error) => Effect.logWarning("Extension activation failed", error)),
+							Effect.catch((error) =>
+								Effect.logWarning("Extension activation failed", error).pipe(
+									// Why it did nothing, which the engine says (a button only Chrome's toolbar can click).
+									Effect.andThen(
+										notify(
+											"The extension did not open",
+											typeof error.cause === "string"
+												? error.cause
+												: "Its button did nothing.",
+										),
+									),
+								),
+							),
 						),
 					)
 				},
@@ -5536,9 +5600,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				adding: null,
 			}
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
-			if (!isPrivate && engine.capabilities.extensions)
+			if (engine.capabilities.extensions)
 				yield* Stream.runForEach(profileSession.extensions.popups, (popup) =>
 					Effect.sync(() => {
+						showExtensionPopup(popup)
+						if (isPrivate) return
 						for (const listener of popupListeners) listener(profileSession, popup, scope)
 					}),
 				).pipe(Effect.forkIn(scope))
