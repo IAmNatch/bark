@@ -37,8 +37,6 @@ type H = Component.Helper<typeof ToastDef>
 /** What a toast says, and its glyph; a Little Arc's toolbar says the same (`LittleArc.ts`). */
 export const wordsOf = ({ kind, zoom }: ToastState): { readonly glyph: Glyph; readonly text: string } =>
 	Match.value(kind).pipe(
-		Match.when("OpeningChromium", () => ({ glyph: "expand" as const, text: "Opening in Chromium…" })),
-		Match.when("OpeningWebKit", () => ({ glyph: "expand" as const, text: "Opening in WebKit…" })),
 		Match.when("CopiedUrl", () => ({ glyph: "link" as const, text: "Copied URL" })),
 		Match.when("CopiedMarkdownUrl", () => ({ glyph: "link" as const, text: "Copied URL as Markdown" })),
 		Match.when("CopiedScreenshot", () => ({

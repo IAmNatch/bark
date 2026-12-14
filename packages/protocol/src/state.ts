@@ -142,21 +142,6 @@ export const BrowserState = Schema.Struct({
 	supportsExtensions: Schema.Boolean,
 	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
 	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
-	/**
-	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
-	 * standalone trial's separate windows.
-	 */
-	engineTrial: Schema.optionalKey(
-		Schema.Struct({
-			/** The shown tab's engine. */
-			current: Schema.Literals(["WebKit", "Chromium"]),
-			sameWindow: Schema.Boolean,
-			/** The shown page's origin, when it is a web page whose engine can change. */
-			origin: Schema.NullOr(Schema.String),
-			/** The engine the origin's pages open in. */
-			siteEngine: Schema.NullOr(Schema.Literals(["WebKit", "Chromium"])),
-		}),
-	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */
 	themes: Schema.Array(Theme),
 	/** The theme the window shows: the active profile's, one of `themes`. */

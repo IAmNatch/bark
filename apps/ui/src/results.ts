@@ -101,7 +101,6 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ShowDownloads", ["files"]],
 	["ShowShortcuts", ["hotkeys", "keybindings"]],
 	["SendFeedback", ["bug", "report", "idea", "feature", "request", "suggest", "contact", "support"]],
-	["OpenInOtherEngine", ["switch engine", "reopen"]],
 	["ShowSettings", ["preferences", "prefs", "options", "config"]],
 	["ClearBrowsingData", ["delete history", "clear history", "cookies", "cache", "privacy"]],
 	["ToggleFullScreen", ["fullscreen"]],
