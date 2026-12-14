@@ -243,7 +243,7 @@ if [[ $ARCH == $HOST_ARCH ]]; then
 fi
 
 # --- Updates: the notarized app, zipped, and its feed ----------------------------------------------
-# An update downloads the zip of the app (apps/shell/src/mac-updater.ts), not the DMG, and the zip holds a
+# An update downloads the zip of the app (apps/shell/src/macos/Updater.ts), not the DMG, and the zip holds a
 # notarized app with its ticket stapled: notarize a zip of the app, staple the app, zip it again. The
 # installer below is then made from the stapled app. A dry run zips the signed app unnotarized.
 UPDATE_ZIP=$ROOT/release/Bark-$VERSION-$ARCH.zip

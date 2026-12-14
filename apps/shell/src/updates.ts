@@ -1,5 +1,5 @@
 /**
- * The pure part of Bark's updates (`mac-updater.ts` runs them): how the state moves with what the updater
+ * The pure part of Bark's updates (`macos/Updater.ts` runs them): how the state moves with what the updater
  * reports, versions, where Bark looks, what a feed offers, and the feed `scripts/pack-rune.sh` writes.
  *
  * The feed is a static file uploaded with each release to the public releases repo and read from its

@@ -191,7 +191,7 @@ Bark combines the page capabilities with those of the desktop and UI. The same l
 the palette, shortcuts and settings. WebKit supplies a page inspector and an
 [automation driver](../apps/shell/src/engine/webkit/devtools.ts). Rune has no UI inspector.
 An engine without a driver disables agent control. WebKit does not offer site notifications
-through this adapter. The installed app uses the [macOS updater](../apps/shell/src/mac-updater.ts).
+through this adapter. The installed app uses the [macOS updater](../apps/shell/src/macos/Updater.ts).
 
 The window's opacity (Settings ▸ Appearance) is `Live`. Rune's window is always made clear, and the
 window draws its theme as a wash at the chosen opacity (`windowOpacity` on the `app` part,

@@ -26,7 +26,7 @@ own (`releases/latest/download/RELEASES.json` on Apple Silicon, `RELEASES-x64.js
 in Squirrel.Mac's JSON format: `currentRelease` names the newest version, and the release of that version
 names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update-feed.ts`).
 
-`apps/shell/src/mac-updater.ts` downloads the zip when its version is newer than the running one, into
+`apps/shell/src/macos/Updater.ts` downloads the zip when its version is newer than the running one, into
 `~/Library/Caches/dev.bark.browser/Updates`, unpacks it with `ditto`, and installs it only if:
 
 - its code signature is valid, deep and strict, and meets the running app's designated requirement

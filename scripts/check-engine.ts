@@ -16,7 +16,11 @@ const roots = [
 const layer = (file: string) => {
 	if (file === "apps/shell/src/macos/main.ts") return "entry"
 	if (file === "apps/ui/src/rune/flow.ts") return "integration-test"
-	if (file === "apps/shell/src/macos/Rune.ts" || file === "apps/shell/src/macos/NativeBridge.ts")
+	if (
+		file === "apps/shell/src/macos/Rune.ts" ||
+		file === "apps/shell/src/macos/NativeBridge.ts" ||
+		file === "apps/shell/src/macos/Updater.ts"
+	)
 		return "host"
 	if (file === "apps/shell/src/sync/host.ts") return "sync-host"
 	if (file.startsWith("apps/shell/src/macos/")) return "desktop"

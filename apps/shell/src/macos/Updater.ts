@@ -11,7 +11,7 @@
  * `BARK_UPDATE_URL` reads a feed on this machine instead (to try an update) and `BARK_UPDATES=0` turns
  * updates off.
  */
-import { resolveUpdateFeed, Updater } from "./updater.ts"
+import { resolveUpdateFeed, Updater } from "../updater.ts"
 import { spawn } from "node:child_process"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -20,7 +20,7 @@ import { updateBusy, type UpdateState } from "@bark/protocol"
 import { Data, Effect, FiberSet, FileSystem, Layer, Schedule, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { makeTimer } from "./timers.ts"
+import { makeTimer } from "../timers.ts"
 import {
 	designatedRequirementOf,
 	feedUrlOf,
@@ -30,7 +30,7 @@ import {
 	UpdateFeed,
 	versionLabel,
 	type UpdateEvent,
-} from "./updates.ts"
+} from "../updates.ts"
 
 /** How long after launch the first quiet check waits, so it does not slow the window opening. */
 const FIRST_CHECK_AFTER = "30 seconds"

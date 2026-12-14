@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { INSTALL_SCRIPT } from "./mac-updater.ts"
+import { INSTALL_SCRIPT } from "./Updater.ts"
 
 /** Runs the installer as Bark's quit does, and gives how long it took, in milliseconds. */
 const install = (bark: number, update: string, app: string) => {
@@ -12,7 +12,8 @@ const install = (bark: number, update: string, app: string) => {
 	return { status: ran.status, ms: performance.now() - started }
 }
 
-describe("the update's installer", () => {
+// Exercise the real ditto copy and app swap in the macOS CI job.
+describe.runIf(process.platform === "darwin")("the update's installer", () => {
 	it("swaps the app only once Bark and what it started have gone", () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
 		try {
