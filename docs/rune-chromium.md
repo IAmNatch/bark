@@ -1,9 +1,11 @@
 # Chromium in Rune (stages)
 
 The Electron build drew its pages with Chromium. Rune drew them with WebKit alone until Chromium came
-back through the Chromium Embedded Framework (CEF), beside WebKit in the same window. How Chromium pages
-work now is in [The Rune host](engines.md#pages-in-chromium). This page lists what they lack and the
-order the rest arrives in.
+back through the Chromium Embedded Framework (CEF), as an engine of its own that a platform lists among
+those it has: macOS lists Chromium then WebKit, in one window, and a platform with Chromium alone (a
+Windows host, say) would list it by itself ([Add a host](engines.md#add-a-host)). How Chromium pages work
+now is in [The Rune host](engines.md#pages-in-chromium). This page lists what they lack and the order the
+rest arrives in.
 
 Stock CEF is used, not a Chromium fork such as Helium or ungoogled-chromium. Neither of those ships a CEF
 build, so using one means building CEF from Chromium's source with its patches: about 100 GB and hours a
@@ -13,7 +15,9 @@ shows which of Chromium's calls the switches in `bark-chromium` leave.
 
 ## Stage 1: pages (done)
 
-CEF in the native process, Chromium as the browser's engine with WebKit beside it by site, navigation and
+CEF in the native process, on its own tagged channel of the native line (`"engine": "chromium"`, as
+WebKit's is `"engine": "webkit"`), Chromium as the browser's engine with WebKit for the sites whose rule
+names it, navigation and
 history, titles, favicons, Find, zoom, muting, printing, Developer Tools, scripts and isolated worlds,
 snapshots, crashes, links opened in a new tab or window (a popup, and a plain link pressed with ⌘, ⇧⌘, ⇧
 or the middle button), `view-source:` pages, a page's `alert`, `confirm`, `prompt` and the question
