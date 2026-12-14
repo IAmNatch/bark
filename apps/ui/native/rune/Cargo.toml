@@ -41,7 +41,7 @@ accesskit_macos = "0.27.2"
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
 default = ["chromium"]
 chromium = ["dep:bark-chromium"]
-windows-bootstrap = ["chromium","bark-chromium/windows-bootstrap"]
+windows-bootstrap = ["chromium", "bark-chromium/windows-bootstrap"]
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
