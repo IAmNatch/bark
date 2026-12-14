@@ -305,8 +305,15 @@ Start with [the contracts](../packages/engine/src/Engine.ts) and
 Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`, as
 [the macOS host](../apps/shell/src/macos/Rune.ts) does. Supply updates and incoming links at launch.
 
+The portable host takes separate `PageTransport` and `ChromeTransport` services.
+The first carries page and session commands. The second carries UI, window and desktop commands.
+On macOS they share a process. UI messages and requests for profile resources stay in process
+and go only to chrome subscribers. The [isolation test](../apps/shell/src/engine/portable/views.test.ts)
+uses two independent transports and creates the overlay before the main UI.
+
 To add a page engine to this native host, implement `NativeEngine` in a separate adapter folder
-and `PageHost` in its own Swift module. Select them in the two entry points and the native build.
+and `PageHost` in its own Swift module. Use `EngineHooks` for the engine's storage identifiers,
+runtime versions, extension support and process reports. Select them in the two entry points and the native build.
 Keep the existing browser, UI and desktop services. To add a desktop, supply its window and desktop
 services and report capabilities independently of the platform name. Test each combination with
 [the browser contracts](../apps/shell/src/engine/portable/platform.test.ts) and run native smoke

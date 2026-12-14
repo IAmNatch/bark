@@ -45,7 +45,9 @@ export const nativeProcess = (
 		const write = (line: string) => {
 			if (child.stdin.writable) child.stdin.write(line + "\n")
 		}
-		const { transport, receive, dispatch, ask } = nativeTransport(engine, write, () => child.stdin.end())
+		const { transport, receive, chromeEvents, ask } = nativeTransport(engine, write, () =>
+			child.stdin.end(),
+		)
 		child.stdin.on("error", transport.quit)
 		;(yield* lines(child.stdout)).on("line", (line) => {
 			if (!handleLine?.(line)) receive(line)
@@ -59,5 +61,5 @@ export const nativeProcess = (
 			console.error(error)
 			went({ code: 1, signal: null, stderr: [...said, String(error)] })
 		})
-		return { transport, exit: Deferred.await(gone), write, dispatch, ask }
+		return { transport, exit: Deferred.await(gone), write, chromeEvents, ask }
 	})

@@ -239,7 +239,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 			transport: web,
 			exit,
 			write,
-			dispatch,
+			chromeEvents: { dispatch, listen },
 			ask,
 		} = yield* nativeProcess(engine, binary, "rune", (line) => {
 			const link = linkFromOtherApp(line)
@@ -388,7 +388,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 			write("patch " + JSON.stringify(patch))
 		})
 		const chrome: ChromeTransportDefinition = {
-			listen: web.listen,
+			listen,
 			quit() {
 				stopped = true
 				web.quit()

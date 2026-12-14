@@ -21,13 +21,30 @@ export interface NativeEngine extends PageCapabilities {
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
+// A shared native process still has distinct recipients for UI state and page events.
+const eventBus = () => {
+	const listeners = new Set<(event: Event) => void>()
+	return {
+		listen: (listener: (event: Event) => void) => {
+			listeners.add(listener)
+			return () => {
+				listeners.delete(listener)
+			}
+		},
+		dispatch: (event: Event) => {
+			for (const listener of listeners) listener(event)
+		},
+	}
+}
+
 export const nativeTransport = (engine: NativeEngine, write: (line: string) => void, stop: () => void) => {
 	const { connect, hooks: _hooks, ...capabilities } = engine
 	const pages = connect?.(write)
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
-	const listeners = new Set<(event: Event) => void>()
+	const pageEvents = eventBus()
+	const chromeEvents = eventBus()
 	let next = 0
 	let stopped = false
 	const quit = () => {
@@ -37,15 +54,6 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 		stop()
 		for (const resume of pending.values()) resume(failed(engine.name + " stopped"))
 	}
-	const dispatch = Event.matchOrElse(
-		{
-			Result: ({ id, value, error }) =>
-				pending.get(id)?.(error === undefined ? Effect.succeed(value) : failed(error)),
-		},
-		(event) => {
-			for (const listener of listeners) listener(event)
-		},
-	)
 	const receive = (line: string) => {
 		if (stopped) return
 		const decoded = decode(line)
@@ -55,9 +63,26 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 		}
 		const event = decoded.value
 		switch (event._tag) {
+			case "Result":
+				pending.get(event.id)?.(
+					event.error === undefined ? Effect.succeed(event.value) : failed(event.error),
+				)
+				return
+			case "Key":
+			case "Size":
+			case "FullScreen":
+			case "Maximized":
+			case "Minimized":
+			case "Resigned":
+			case "Shortcut":
+				return chromeEvents.dispatch(event)
+			case "Close":
+				// The native protocol uses Close for both pages and windows. IDs never overlap.
+				chromeEvents.dispatch(event)
+				return pageEvents.dispatch(event)
 			// Only the in-process UI may publish commands or fetch privileged profile resources.
 			case "Message":
-				if (PAGE_CHANNELS.has(event.channel)) dispatch(event)
+				if (PAGE_CHANNELS.has(event.channel)) pageEvents.dispatch(event)
 				return
 			case "Resource":
 				return
@@ -66,9 +91,9 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 			case "Crash":
 			case "Failed":
 			case "Certificate":
-				return dispatch(pages?.translate?.(event) ?? event)
+				return pageEvents.dispatch(pages?.translate?.(event) ?? event)
 			default:
-				dispatch(event)
+				pageEvents.dispatch(event)
 		}
 	}
 	/**
@@ -92,12 +117,7 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 		})
 	const transport: Transport = {
 		...capabilities,
-		listen: (listener) => {
-			listeners.add(listener)
-			return () => {
-				listeners.delete(listener)
-			}
-		},
+		listen: pageEvents.listen,
 		send: (cmd) => {
 			if (stopped) return
 			// In-process documents and their state never cross the page pipe.
@@ -119,5 +139,5 @@ export const nativeTransport = (engine: NativeEngine, write: (line: string) => v
 			),
 		quit,
 	}
-	return { transport, receive, dispatch, ask: call }
+	return { transport, receive, chromeEvents, ask: call }
 }

@@ -25,6 +25,8 @@ it("keeps privileged UI traffic off the native pipe, even for an existing UI id"
 	const host = nativeTransport(minimal, (line) => lines.push(line), constVoid)
 	const heard: Event[] = []
 	host.transport.listen((event) => heard.push(event))
+	const ui: Event[] = []
+	host.chromeEvents.listen((event) => ui.push(event))
 	const message = { channel: Channel.command, payload: "private", id: 7 }
 	host.transport.send({ op: "createUi", role: "overlay", id: 7 })
 	host.transport.send({ op: "ui", query: {}, id: 7 })
@@ -37,11 +39,18 @@ it("keeps privileged UI traffic off the native pipe, even for an existing UI id"
 	] as const
 	for (const event of events) host.receive(JSON.stringify(event))
 	expect(heard).toEqual([])
-	for (const event of events) host.dispatch(event)
-	expect(heard).toEqual(events)
+	expect(ui).toEqual([])
+	for (const event of events) host.chromeEvents.dispatch(event)
+	expect(ui).toEqual(events)
+	expect(heard).toEqual([])
+	const shortcut = { _tag: "Shortcut", id: 2, key: "⌘S" }
+	host.receive(JSON.stringify(shortcut))
+	expect(ui.at(-1)).toEqual(shortcut)
+	expect(heard).toEqual([])
 	const media = { _tag: "Message", id: 8, channel: Channel.media, payload: { title: "Song" } }
 	host.receive(JSON.stringify(media))
-	expect(heard.at(-1)).toEqual(media)
+	expect(heard).toEqual([media])
+	expect(ui).toEqual([...events, shortcut])
 })
 
 it("routes interleaved desktop and script replies without exposing them to the page adapter", () =>
