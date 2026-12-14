@@ -41,7 +41,7 @@ export const electronHolding = (
 		: undefined
 }
 
-export function openProfile(smoke: boolean, packaged: boolean) {
+function openProfile(smoke: boolean, packaged: boolean) {
 	const supplied = process.env.BARK_PROFILE_DIR
 	if (smoke && (!process.send || !supplied)) throw new Error("Smoke runs need a throwaway launcher profile")
 	const root = supplied

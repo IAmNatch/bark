@@ -8,7 +8,7 @@ import { Cause, Clock, Context, Effect, Layer, type Scope } from "effect"
 import type { ProcessExit } from "../engine/process.ts"
 
 /** How many crashes Bark starts again after within `RESTART_WINDOW_MS`; one more and it quits. */
-export const RESTARTS = 3
+const RESTARTS = 3
 export const RESTART_WINDOW_MS = 60_000
 
 /**
