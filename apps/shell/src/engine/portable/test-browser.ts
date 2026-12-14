@@ -3,8 +3,10 @@ import { Effect, FileSystem, Layer } from "effect"
 import { Engine } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import type { History } from "@bark/protocol"
-import { savedHistory, savedTabs } from "../../saved.ts"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { savedHistory, savedTabs } from "../../saved.ts"
+import { Storage, isInside } from "../../storage.ts"
 import { emptyImports } from "../trial/empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
 import { GitHub } from "../../github.ts"
@@ -15,6 +17,51 @@ import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
 import { portablePlatform } from "./platform.ts"
 import type { Transport } from "./transport.ts"
+
+/**
+ * A fresh overlay for profile documents in a single browser session. Read seeded files
+ * from the temporary directory and keep subsequent saves in memory. Downloads, snapshots
+ * and other file operations still use the real filesystem.
+ */
+export const volatileProfiles = Layer.effect(
+	Storage,
+	Storage.useSync((disk) => {
+		const documents = new Map<string, string>()
+		const sealed = new Set<string>()
+		const saveNow = (path: string, text: string) => {
+			for (const dir of sealed) if (isInside(path, dir)) return false
+			documents.set(path, text)
+			return true
+		}
+		const forget = (dir: string) => {
+			for (const path of documents.keys()) if (isInside(path, dir)) documents.delete(path)
+		}
+		return Storage.of({
+			...disk,
+			load: (path, readable) =>
+				Effect.suspend(() => {
+					const text = documents.get(path)
+					return text === undefined && existsSync(path)
+						? disk.load(path, readable)
+						: Effect.succeed(text)
+				}),
+			saveNow,
+			save: (path, text) => Effect.sync(() => saveNow(path, text)),
+			read: (path) =>
+				Effect.suspend(() =>
+					documents.has(path) ? Effect.succeed(documents.get(path)) : disk.read(path),
+				),
+			seal: (dir) => {
+				sealed.add(dir)
+				disk.seal(dir)
+			},
+			remove: (path) =>
+				Effect.sync(() => documents.delete(path)).pipe(Effect.andThen(disk.remove(path))),
+			removeDirectory: (dir) =>
+				Effect.sync(() => forget(dir)).pipe(Effect.andThen(disk.removeDirectory(dir))),
+		})
+	}),
+).pipe(Layer.provide(Storage.layer))
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
 export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1]) =>

@@ -18,6 +18,7 @@ import type { ChildProcessSpawner } from "effect/process"
 
 /** The same application graph runs in Bark Rune and the engine tests. */
 const browserRuntime = ({
+	storage = Storage.layer,
 	feedback = Feedback.layer,
 	arc = Arc.layer,
 	chromium = Chromium.layer,
@@ -39,7 +40,7 @@ const browserRuntime = ({
 		),
 		Layer.provide(TelemetryExport),
 		Layer.provideMerge(Telemetry.layer),
-		Layer.provideMerge(Storage.layer),
+		Layer.provideMerge(storage),
 		Layer.provideMerge(NodeServices.layer),
 	)
 

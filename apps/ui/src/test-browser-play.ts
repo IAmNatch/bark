@@ -8,7 +8,7 @@ import { overlayHost } from "./test-play.ts"
 import { App } from "./App.ts"
 import { Overlay } from "./Overlay.ts"
 import { bridgeFrom, ShellBridge } from "./ShellBridge.ts"
-import { withBrowser, memoryBrowser } from "../../shell/src/engine/portable/test-browser.ts"
+import { withBrowser, memoryBrowser, volatileProfiles } from "../../shell/src/engine/portable/test-browser.ts"
 import type { memoryEngine } from "../../shell/src/engine/portable/memory.ts"
 import type { Browser } from "../../shell/src/browser.ts"
 
@@ -70,9 +70,10 @@ type PlayOptions<E> = Pick<
 	NonNullable<Parameters<typeof withBrowser>[1]>,
 	"desktop" | "features" | "history"
 > & {
+	readonly storage?: "Memory" | "Disk"
 	readonly afterRestart?: PlaySteps<E>
 	readonly runtime?: ReturnType<typeof memoryBrowser>
-	readonly services?: Parameters<typeof memoryBrowser>[0]
+	readonly services?: Omit<NonNullable<Parameters<typeof memoryBrowser>[0]>, "storage">
 }
 
 const runSteps =
@@ -87,11 +88,17 @@ const runSteps =
 export const withBrowserPlay = <E>(
 	steps: PlaySteps<E>,
 	mode: "Memory" | "FirstLaunch" = "Memory",
-	{ services, runtime = memoryBrowser(services), afterRestart, ...options }: PlayOptions<E> = {},
+	{ services, storage = "Memory", runtime, afterRestart, ...options }: PlayOptions<E> = {},
 ) =>
 	withBrowser(runSteps(steps), {
 		afterRestart: afterRestart && runSteps(afterRestart),
 		...options,
 		firstRun: mode === "FirstLaunch",
-		runtime: runtime.pipe(Layer.provideMerge(TestClock.layer())),
+		runtime: (
+			runtime ??
+			memoryBrowser({
+				storage: afterRestart || storage === "Disk" ? undefined : volatileProfiles,
+				...services,
+			})
+		).pipe(Layer.provideMerge(TestClock.layer())),
 	})

@@ -1,14 +1,13 @@
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Deferred, Effect, Layer } from "effect"
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it } from "vitest"
 import { memoryBrowser } from "../../shell/src/engine/portable/test-browser.ts"
 import { SyncHost, type SyncPlatform } from "../../shell/src/sync/host.ts"
-import { connect } from "../../shell/src/sync/vault.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -18,10 +17,15 @@ it("recovers from choosing the wrong sync folder, joins the existing vault and d
 }) => {
 	const root = mkdtempSync(join(tmpdir(), "bark-play-sync-"))
 	onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-	const source = join(root, "source")
+	const empty = join(root, "empty")
 	const shared = join(root, "shared")
-	mkdirSync(source)
-	mkdirSync(shared)
+	mkdirSync(empty)
+	// Empty v1 vault created by connect(..., phrase, true). Joining it still runs
+	// the real key derivation and authenticates a header from an existing version.
+	const phrase = "only a test phrase"
+	const header = "YEHB1K+S95/x2zecL6ocdgwedlxi4F0BSPHgyA6jD2ShgNwMISTLuFJoqMzqX1TP94x4OA=="
+	mkdirSync(join(shared, "Bark Sync"), { recursive: true })
+	writeFileSync(join(shared, "Bark Sync", "vault-v1"), Buffer.from(header, "base64"))
 	const secrets = new Map<string, string>()
 	const choice = Deferred.makeUnsafe<string>()
 	let first = true
@@ -38,11 +42,9 @@ it("recovers from choosing the wrong sync folder, joins the existing vault and d
 		},
 		unlock: async (token) => secrets.get(token.toString("hex")) ?? "",
 	}
-	const phrase = "only a test phrase"
 	return withBrowserPlay(
 		({ play }, browser) =>
 			Effect.gen(function* () {
-				yield* Effect.promise(() => connect(source, syncHost, shared, phrase, true))
 				browser.runUserAction("ShowSettings", "Ui")
 				yield* publish
 				yield* play.click(HtmlLocator.role("tab", { name: "Profiles" }))
@@ -58,7 +60,7 @@ it("recovers from choosing the wrong sync folder, joins the existing vault and d
 				yield* submit
 				yield* play.expect(button("Join existing sync")).toBeDisabled()
 				yield* play.expect(Locator.text("Syncing…")).toExist()
-				yield* Deferred.succeed(choice, source)
+				yield* Deferred.succeed(choice, empty)
 				yield* publishUntil("failed join", () => !!browser.state().sync?.problem)
 				expect(browser.state().sync).toMatchObject({ busy: false, connected: false })
 				yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Couldn’t join/)
