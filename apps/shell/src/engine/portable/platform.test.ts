@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 import { Deferred, Effect, Fiber, Layer, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
-import { type Download as EngineDownload, DownloadEvent, Engine, PageEvent } from "@bark/engine"
+import {
+	type CookieDetails,
+	type Download as EngineDownload,
+	DownloadEvent,
+	Engine,
+	PageEvent,
+} from "@bark/engine"
 import { savedHistory, savedTabs } from "../../saved.ts"
 import {
 	actionAvailable,
@@ -29,10 +35,11 @@ import { makeView } from "./view.ts"
 
 const decode = Schema.decodeUnknownSync(BrowserUpdate)
 
-describe("Browser on the portable host", () => {
+describe("Browser with no Electron runtime", () => {
 	it("toggles the same sheet and replaces the palette when its mode changes", () =>
 		withBrowser((browser) =>
 			Effect.sync(() => {
+				expect(browser.state().engineTrial).toBeUndefined()
 				for (const action of [
 					"ShowSettings",
 					"ShowShortcuts",
@@ -74,6 +81,173 @@ describe("Browser on the portable host", () => {
 		}
 		expect(trialUrl("http://localhost:3000/path?q=1#test")?.href).toBe(
 			"http://localhost:3000/path?q=1#test",
+		)
+	})
+
+	it("replaces only the active page and preserves navigable history in both directions", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = browser.openTab("https://first.example/", true, "Today")
+					const id = browser.openTab("https://video.example/start", true, "Today")
+					const original = browser.contentsOf(id)!
+					const other = browser.contentsOf(first)
+					yield* Effect.yieldNow
+					const target = "https://video.example/watch?id=123#chapter"
+					yield* original.loadAndWait(target)
+					const order = browser.state().tabs.map((t) => t.id)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "Chromium",
+						sameWindow: true,
+					})
+					expect(memory.live.has(original.id)).toBe(true)
+					browser.runUserAction("ShowSettings", "Ui")
+					expect(browser.state().overlay).toMatchObject({ _tag: "Settings" })
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* Effect.yieldNow
+					expect(browser.state().overlay).toBeNull()
+					const webKit = browser.contentsOf(id)!
+					expect(original.isDestroyed()).toBe(true)
+					expect(memory.live.has(webKit.id)).toBe(false)
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(webKit.url()).toBe(target)
+					expect(webKit.canGoBack()).toBe(true)
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* Effect.yieldNow
+					const back = browser.contentsOf(id)!
+					expect(webKit.isDestroyed()).toBe(true)
+					expect(memory.live.has(back.id)).toBe(true)
+					expect(browser.activeTabId()).toBe(id)
+					expect(browser.contentsOf(first)).toBe(other)
+					expect(browser.state().tabs.map((t) => t.id)).toEqual(order)
+					expect(back.url()).toBe(target)
+					back.goBack()
+					yield* Effect.yieldNow
+					expect(back.url()).toBe("https://video.example/start")
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("opens sites in Chromium, DRM sites in WebKit, and applies site rules by host", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const streaming = browser.openTab("https://www.netflix.com/browse", true, "Today")
+					yield* Effect.yieldNow
+					expect(memory.live.has(browser.contentsOf(streaming)!.id)).toBe(false)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "WebKit",
+						siteEngine: "WebKit",
+					})
+					const url = "https://video.example/watch"
+					const first = browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					expect(memory.live.has(browser.contentsOf(first)!.id)).toBe(true)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "Chromium",
+						siteEngine: "Chromium",
+					})
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					yield* Effect.yieldNow
+					expect(browser.activeTabId()).toBe(first)
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "WebKit",
+						siteEngine: "WebKit",
+					})
+					const other = browser.openTab("https://player.example/watch", true, "Today")
+					yield* Effect.yieldNow
+					expect(browser.state().engineTrial?.current).toBe("Chromium")
+					browser.run({ _tag: "NavigateTab", id: other, input: url })
+					yield* Effect.yieldNow
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(browser.activeTabId()).toBe(other)
+					const routed = browser.contentsOf(other)!
+					expect(routed.url()).toBe(url)
+					expect(routed.canGoBack()).toBe(true)
+					routed.goBack()
+					yield* Effect.yieldNow
+					expect(routed.url()).toBe("https://player.example/watch")
+					const next = browser.openTab(url, true, "Today")
+					yield* Effect.yieldNow
+					expect(memory.live.has(browser.contentsOf(next)!.id)).toBe(false)
+					browser.runUserAction("NewPrivateProfile", "Ui")
+					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.openTab("https://private.example/", true, "Today")
+					yield* Effect.yieldNow
+					const count = memory.commands.filter((c) => c.op === "create").length
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					expect(browser.state().engineTrial).toMatchObject({ origin: null, siteEngine: null })
+					expect(memory.commands.filter((c) => c.op === "create")).toHaveLength(count)
+					browser.runUserAction("ClosePrivateProfile", "Ui")
+					while (browser.privateOnScreen()) yield* Effect.sleep(1)
+					expect(browser.state().engineTrial?.siteEngine).toBe("WebKit")
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("carries a site's cookies into WebKit without undoing its sign-in, and back on a switch", () =>
+		withBrowser(
+			(browser, memory, _engine, webKit) =>
+				Effect.gen(function* () {
+					const login = (value: string, name = "login"): CookieDetails => ({
+						url: "https://www.netflix.com/",
+						name,
+						value,
+						domain: ".netflix.com",
+						path: "/",
+						secure: true,
+						httpOnly: true,
+						sameSite: "lax",
+					})
+					const valueIn = (engine: ReturnType<typeof memoryEngine>, name = "login") =>
+						engine.jars.get("default")?.find((cookie) => cookie.name === name)?.value
+					memory.jars.set("default", [login("chromium"), login("chromium", "locale")])
+					webKit.jars.set("default", [login("webkit")])
+					const id = browser.openTab("https://www.netflix.com/browse", true, "Today")
+					while (browser.contentsOf(id)?.url() !== "https://www.netflix.com/browse")
+						yield* Effect.sleep(1)
+					expect(browser.state().engineTrial?.current).toBe("WebKit")
+					expect(valueIn(webKit)).toBe("webkit")
+					expect(valueIn(webKit, "locale")).toBe("chromium")
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					while (browser.state().engineTrial?.current !== "Chromium") yield* Effect.sleep(1)
+					while (valueIn(memory) !== "webkit") yield* Effect.sleep(1)
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("routes only opted-in origins and never hands off a private tab", async () => {
+		const opened: string[] = []
+		await withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = browser.openTab("https://video.example/watch", true, "Today")
+					yield* Effect.yieldNow
+					const page = browser.contentsOf(first)!
+					memory.emit({ _tag: "InPage", id: page.id, url: "https://video.example/watch#2" })
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(opened).toEqual(["https://video.example/watch#2"])
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					browser.run({ _tag: "NavigateTab", id: first, input: "https://video.example/next" })
+					expect(opened.at(-1)).toBe("https://video.example/next")
+					expect(page.url()).toBe("https://video.example/watch#2")
+					browser.run({ _tag: "OpenTab", input: "https://video.example:444/next" })
+					expect(browser.activeTabId()).not.toBe(first)
+					browser.runUserAction("NewPrivateProfile", "Ui")
+					while (!browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.run({ _tag: "OpenTab", input: "https://video.example/private" })
+					yield* Effect.yieldNow
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					expect(browser.state().engineTrial?.origin).toBeNull()
+					browser.runUserAction("ClosePrivateProfile", "Ui")
+					while (browser.privateOnScreen()) yield* Effect.sleep(1)
+					browser.select(first)
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					browser.run({ _tag: "OpenTab", input: "https://video.example/reset" })
+					expect(opened).toHaveLength(2)
+				}),
+			{ trial: (url) => opened.push(url) },
 		)
 	})
 
@@ -169,7 +343,7 @@ describe("Browser on the portable host", () => {
 	})
 	it("keeps all pins before a batch of removals, without Today or navigation history", () =>
 		withBrowser(
-			(browser, _memory, _engine, root) =>
+			(browser, _memory, _engine, _webKit, root) =>
 				Effect.gen(function* () {
 					const [first, second] = browser.state().tabs
 					const page = browser.contentsOf(first!.id)!
@@ -613,7 +787,7 @@ describe("What a portable host cannot do", () => {
 		const folder = (desktop?: { downloads: string }) => {
 			let found = ""
 			return withBrowser(
-				(_browser, _memory, _engine, _root, host) =>
+				(_browser, _memory, _engine, _webKit, _root, host) =>
 					Effect.sync(() => {
 						found = host.path("downloads")
 					}),
@@ -832,7 +1006,7 @@ describe("A portable host's downloads", () => {
 		memory.commands.flatMap((each) => (each.op === "downloadTo" ? [each] : []))
 
 	it("arrive beside their place, and take their name in Downloads once they are whole", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const tab = browser.openTab("https://files.example/", true, "Today")
 				const page = browser.contentsOf(tab)!
@@ -862,7 +1036,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("leave nothing behind when the connection drops, and download again on Retry", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const profile = browser.session().profile
 				const file = join(root, "Downloads", "notes.txt")
@@ -891,7 +1065,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("stop and lose their file when cancelled from the bucket", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const id = memory.downloads.start({ profile: browser.session().profile, url })
 				memory.downloads.arrive(id, 4)
@@ -908,7 +1082,7 @@ describe("A portable host's downloads", () => {
 	it("hold a file that runs code, unwritten, until the person keeps it", () => {
 		const answer = Deferred.makeUnsafe<number>()
 		return withBrowser(
-			(browser, memory, _engine, root) =>
+			(browser, memory, _engine, _webKit, root) =>
 				Effect.gen(function* () {
 					const id = memory.downloads.start({
 						profile: browser.session().profile,
@@ -945,7 +1119,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("are a private profile's while it is open, in its store, and stop as it closes", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				browser.runUserAction("NewPrivateProfile", "Ui")
 				while (!browser.privateOnScreen()) yield* Effect.sleep(1)
@@ -975,7 +1149,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("go on when the page they came from closes", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const tab = browser.openTab("https://files.example/", true, "Today")
 				const page = browser.contentsOf(tab)!
@@ -992,7 +1166,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("show how far they are under the app's icon, and leave the window for the Finder once whole", () =>
-		withBrowser((browser, memory, _engine, root) =>
+		withBrowser((browser, memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const bar = () =>
 					memory.commands.flatMap((each) =>
@@ -1057,7 +1231,7 @@ describe("A portable host's downloads", () => {
 	}
 
 	it("pause where they are, resume from there, and say each change", () =>
-		withBrowser((_browser, _memory, _engine, root) =>
+		withBrowser((_browser, _memory, _engine, _webKit, root) =>
 			Effect.gen(function* () {
 				const { memory, items } = carrying(root)
 				const id = memory.downloads.start({ profile: "default", url, content: "0123456789" })
@@ -1093,7 +1267,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("end, cut off, when the host cannot resume what a pause stopped", () =>
-		withBrowser((_browser, _memory, _engine, root) =>
+		withBrowser((_browser, _memory, _engine, _webKit, root) =>
 			Effect.sync(() => {
 				const { memory, items } = carrying(root)
 				const id = memory.downloads.start({ profile: "default", url, resumable: false })
@@ -1105,7 +1279,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("keep their file in the folder whatever name the site gives, and replace what a crash left", () =>
-		withBrowser((_browser, _memory, _engine, root) =>
+		withBrowser((_browser, _memory, _engine, _webKit, root) =>
 			Effect.sync(() => {
 				const { memory, items } = carrying(root)
 				writeFileSync(join(root, "evil.sh.part"), "left by a crash")
@@ -1119,7 +1293,7 @@ describe("A portable host's downloads", () => {
 		))
 
 	it("are cancelled when their session is closed, or does not say where they go", () =>
-		withBrowser((_browser, _memory, _engine, root) =>
+		withBrowser((_browser, _memory, _engine, _webKit, root) =>
 			Effect.sync(() => {
 				const closed = carrying(root)
 				const unheard = closed.memory.downloads.start({ profile: "closed", url })
@@ -1163,7 +1337,7 @@ describe("A portable host's quit", () => {
 	it("stops at a guard, then tells who started, saves and holds, and goes once", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(_browser, _memory, _engine, _webKit, _root, desktop) =>
 				Effect.gen(function* () {
 					let allowed = false
 					desktop.guardQuit(() => {
@@ -1199,7 +1373,7 @@ describe("A portable host's quit", () => {
 	it("answers a quit that comes while the last one holds as that one goes", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(_browser, _memory, _engine, _webKit, _root, desktop) =>
 				Effect.gen(function* () {
 					const release = yield* Deferred.make<void>()
 					desktop.beforeQuit(() => told.push("before"))
@@ -1219,7 +1393,7 @@ describe("A portable host's quit", () => {
 	it("asks no guard on a signal, with nobody to answer", () => {
 		const { told, desktop: host } = routed(false)
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(_browser, _memory, _engine, _webKit, _root, desktop) =>
 				Effect.gen(function* () {
 					desktop.guardQuit(() => {
 						told.push("guard")
@@ -1235,7 +1409,7 @@ describe("A portable host's quit", () => {
 	})
 
 	it("is not guarded on a host with nothing to ask with, and still saves first", () =>
-		withBrowser((_browser, _memory, _engine, _root, desktop) =>
+		withBrowser((_browser, _memory, _engine, _webKit, _root, desktop) =>
 			Effect.sync(() => {
 				const told: Array<string> = []
 				desktop.guardQuit(() => false)
@@ -1571,7 +1745,7 @@ describe("What a portable host's page asks the browser", () => {
 	})
 
 	it("hears the window go to the Dock and the app stop being the active one", () =>
-		withBrowser((browser, memory, _engine, _root, desktop) =>
+		withBrowser((browser, memory, _engine, _webKit, _root, desktop) =>
 			Effect.gen(function* () {
 				const windowId = memory.commands.find((each) => each.op === "window")?.id
 				if (windowId === undefined) return expect(windowId).toBeDefined()

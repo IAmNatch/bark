@@ -56,7 +56,7 @@ const withBrowserPlay = <E>(
 		views: Effect.Success<ReturnType<typeof mount>>,
 		browser: Browser["Service"],
 	) => Effect.Effect<void, E, TestHost.TestHost>,
-	mode: "Memory" | "FirstLaunch" = "Memory",
+	mode: "Memory" | "Hybrid" | "FirstLaunch" = "Memory",
 ) =>
 	withBrowser(
 		(browser, memory) =>
@@ -67,6 +67,7 @@ const withBrowserPlay = <E>(
 			),
 		{
 			firstRun: mode === "FirstLaunch",
+			trial: mode === "Hybrid" ? "Hybrid" : undefined,
 			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
 		},
 	)
@@ -85,24 +86,30 @@ it("starts onboarding on a fresh profile and skips only the build on a key press
 		"FirstLaunch",
 	))
 
-it("opens a tab and updates the overlay", () =>
-	withBrowserPlay(({ app, play }, browser) =>
-		Effect.gen(function* () {
-			yield* app.click(HtmlLocator.role("button", { name: "New Tab" }))
-			yield* publish
-			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
-			const url = "https://example.org/test"
-			yield* play.type(field, url)
-			yield* play.keydown(field, "Enter")
-			yield* publish
+it.each(["Memory", "Hybrid"] as const)("opens a tab through the %s engine and updates the overlay", (mode) =>
+	withBrowserPlay(
+		({ app, play }, browser) =>
+			Effect.gen(function* () {
+				yield* app.click(HtmlLocator.role("button", { name: "New Tab" }))
+				yield* publish
+				const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+				const url = mode === "Hybrid" ? "https://www.netflix.com/browse" : "https://example.org/test"
+				yield* play.type(field, url)
+				yield* play.keydown(field, "Enter")
+				yield* publish
 
-			yield* TestClock.adjust(PALETTE_EXIT_MS)
-			expect(browser.state().tabs.map((t) => t.url)).toContain(url)
-			expect(browser.state().overlay).toBeNull()
-			yield* play.expect(HtmlLocator.role("dialog", { name: "Command Bar" })).toHaveAttribute("inert")
-			yield* play.expect(field).toHaveValue("")
-		}),
-	))
+				yield* TestClock.adjust(PALETTE_EXIT_MS)
+				expect(browser.state().tabs.map((t) => t.url)).toContain(url)
+				expect(browser.state().overlay).toBeNull()
+				if (mode === "Hybrid") expect(browser.state().engineTrial?.current).toBe("WebKit")
+				yield* play
+					.expect(HtmlLocator.role("dialog", { name: "Command Bar" }))
+					.toHaveAttribute("inert")
+				yield* play.expect(field).toHaveValue("")
+			}),
+		mode,
+	),
+)
 
 it("opens feedback from the sidebar and cancels without sending", () =>
 	withBrowserPlay(({ app, play, commands }, browser) =>
