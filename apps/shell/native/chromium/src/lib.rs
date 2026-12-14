@@ -976,8 +976,9 @@ fn submit(id: i64) {
 
 /// What became of a page Chromium made.
 enum Made {
-    /// The shell's from now on, with where it was sent while Chromium made it.
-    Live(Option<String>),
+    /// The shell's from now on, with where it was sent while Chromium made it, and the media player's
+    /// script it runs in every document, when the shell gave it one.
+    Live(Option<String>, Option<String>),
     Close(Option<Container>),
 }
 
@@ -1015,7 +1016,7 @@ fn made(id: i64, browser: Browser) {
                     _observer: observer,
                 },
             );
-            Made::Live(making.url)
+            Made::Live(making.url, string(&making.cmd, "mediaScript"))
         }
         making => {
             let container = making.map(|making| making.container);
@@ -1024,10 +1025,28 @@ fn made(id: i64, browser: Browser) {
         }
     });
     match outcome {
-        Some(Made::Live(url)) => {
+        Some(Made::Live(url, media)) => {
             emit("Ready", id, json!({}));
-            if let (Some(url), Some(frame)) = (url, browser.main_frame()) {
-                frame.load_url(Some(&CefString::from(url.as_str())));
+            let load = move |browser: &Browser| {
+                if let (Some(url), Some(frame)) = (url, browser.main_frame()) {
+                    frame.load_url(Some(&CefString::from(url.as_str())));
+                }
+            };
+            match media {
+                // Its first page runs the script too: it loads once the script is in.
+                Some(script) => install_media(
+                    id,
+                    script,
+                    Box::new(move |id| {
+                        let browser =
+                            with(|state| state.pages.get(&id).map(|page| page.browser.clone()))
+                                .flatten();
+                        if let Some(browser) = browser {
+                            load(&browser)
+                        }
+                    }),
+                ),
+                None => load(&browser),
             }
         }
         // Closed once CEF is done making it: it goes on with the browser after `on_after_created`.
@@ -1212,12 +1231,103 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 capture(id, serial, cmd.get("maxWidth").and_then(Value::as_f64))
             }
         }
+        // The sidebar's media player's buttons, and its progress bar (`media-page.ts`).
+        "mediaAction" => {
+            let action = string(cmd, "value").unwrap_or_default();
+            if ["play", "pause", "previoustrack", "nexttrack"].contains(&action.as_str()) {
+                media_call(id, "mediaAction", json!(action))
+            }
+        }
+        "mediaSeek" => {
+            let seconds = cmd.get("value").and_then(Value::as_f64);
+            if let Some(seconds) = seconds.filter(|seconds| seconds.is_finite() && *seconds >= 0.) {
+                media_call(id, "mediaSeek", json!(seconds))
+            }
+        }
         _ => {
             if let Some(serial) = serial {
                 reply(serial, Err(format!("Chromium pages do not do {op} yet")))
             }
         }
     }
+}
+
+/// The binding the media player's script tells the shell through (`media-page.ts`, `engine.ts`).
+const MEDIA_BINDING: &str = "__barkMedia";
+/// The longest media report the shell is given, as WebKit's pages give it.
+const MEDIA_REPORT_LIMIT: usize = 65536;
+
+/// Gives the page `id` the media player's script, in every document from its next on, with the binding it
+/// speaks through; then `next`, whether or not the page took it.
+fn install_media(id: i64, script: String, next: Box<dyn FnOnce(i64)>) {
+    // Chromium puts a binding in a document, and runs a document's scripts, only for an agent that has the
+    // page's runtime and page domains on.
+    devtools(
+        id,
+        "Runtime.enable",
+        json!({}),
+        Box::new(move |id, _| {
+            devtools(
+                id,
+                "Runtime.addBinding",
+                json!({ "name": MEDIA_BINDING }),
+                Box::new(move |id, _| {
+                    devtools(
+                        id,
+                        "Page.enable",
+                        json!({}),
+                        Box::new(move |id, _| {
+                            devtools(
+                                id,
+                                "Page.addScriptToEvaluateOnNewDocument",
+                                json!({ "source": script }),
+                                Box::new(move |id, _| next(id)),
+                            )
+                        }),
+                    )
+                }),
+            )
+        }),
+    );
+}
+
+/// What the media player's script said, as the page's `Message` on the channel it names. The page's own
+/// scripts can call the binding too, so the shell decodes what it says before using it.
+fn media_said(id: i64, said: &str) {
+    if said.len() > MEDIA_REPORT_LIMIT {
+        return;
+    }
+    let Ok(said) = serde_json::from_str::<Value>(said) else {
+        return;
+    };
+    match said.get("channel").and_then(Value::as_str) {
+        Some("media") => {
+            if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
+                emit("Message", id, json!({ "channel": "bark:media", "payload": report }))
+            }
+        }
+        Some("backToTab") => emit(
+            "Message",
+            id,
+            json!({ "channel": "bark:back-to-tab", "payload": null }),
+        ),
+        _ => {}
+    }
+}
+
+/// Runs the media player's `call` with `argument` through its script in the page, as a person's press:
+/// a page's handler may play, which Chromium lets only a gesture do.
+fn media_call(id: i64, call: &str, argument: Value) {
+    let expression = format!(
+        "(() => {{ const run = window[Symbol.for({})]; if (typeof run === 'function') run({argument}) }})()",
+        json!(format!("bark.{call}")),
+    );
+    devtools(
+        id,
+        "Runtime.evaluate",
+        json!({ "expression": expression, "userGesture": true }),
+        Box::new(|_, _| {}),
+    );
 }
 
 /// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`, exactly
@@ -3176,6 +3286,27 @@ wrap_dev_tools_message_observer! {
             };
             // Answered outside CEF's call, so what follows may send the page another message.
             later(0, Box::new(move || then(id, answer)));
+        }
+
+        fn on_dev_tools_event(
+            &self,
+            browser: Option<&mut Browser>,
+            method: Option<&CefString>,
+            params: Option<&[u8]>,
+        ) {
+            if method.map(text).as_deref() != Some("Runtime.bindingCalled") {
+                return;
+            }
+            let Some(id) = page_of(browser) else { return };
+            let Some(params) = params.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+            else {
+                return;
+            };
+            if params.get("name").and_then(Value::as_str) != Some(MEDIA_BINDING) {
+                return;
+            }
+            let said = params.get("payload").and_then(Value::as_str).unwrap_or_default().to_owned();
+            later(0, Box::new(move || media_said(id, &said)));
         }
 
         fn on_dev_tools_agent_detached(&self, browser: Option<&mut Browser>) {

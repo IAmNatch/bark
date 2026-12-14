@@ -1,6 +1,7 @@
 # The Rune host
 
-The shipping combination is macOS, Rune and WebKit. The in-memory host runs the same
+The shipping combination is macOS, Rune, and Chromium with WebKit beside it ([Pages in Chromium](#pages-in-chromium)).
+`BARK_ENGINE=webkit`, or a build without Chromium, runs WebKit alone. The in-memory host runs the same
 [browser](../apps/shell/src/browser.ts) in tests. It can exercise other desktop configurations.
 There is no production Windows or Linux host in this tree.
 
@@ -15,11 +16,12 @@ There is no production Windows or Linux host in this tree.
 - The [portable host](../apps/shell/src/engine/portable/platform.ts) handles view lifetimes,
   readiness and sessions. The [native transport](../apps/shell/src/engine/portable/native.ts)
   matches replies to requests. The [WebKit adapter](../apps/shell/src/engine/webkit/bridge.ts)
-  declares page capabilities, translates errors and manages its credential helper.
+  declares page capabilities, translates errors and manages its credential helper. The
+  [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) declares Chromium's.
 - The [macOS entry point](../apps/shell/src/macos/main.ts) selects the renderer and engine.
   [Swift composition](../apps/shell/native/macos/Compose.swift) supplies the corresponding
-  [page host](../apps/shell/native/macos/Host.swift). The build compiles the desktop, Rune
-  and WebKit as separate Swift modules. The desktop routes commands and stacks opaque views.
+  [page host](../apps/shell/native/macos/Host.swift). The build compiles the desktop, Rune,
+  WebKit and Chromium as separate Swift modules. The desktop routes commands and stacks opaque views.
   [Rune](../apps/ui/native/rune/Window.swift) implements `RendererHost`. It receives a predicate
   for accessibility traversal and has no access to the page engine’s commands or the desktop module.
 
@@ -189,6 +191,88 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - A load that fails shows Bark's error page under Chromium's name for the failure
   ([`errors.ts`](../apps/shell/src/engine/webkit/errors.ts)). A stopped load shows nothing.
 
+### Pages in Chromium
+
+Bark builds Chromium into the native process through the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef)
+(CEF 158, by the [`cef`](https://crates.io/crates/cef) crate). The first build downloads it into
+`apps/shell/dist/rune/cef` (about 150 MB, 500 MB unpacked), and [the build](../apps/shell/scripts/rune.ts)
+puts the framework in `dist/rune/Frameworks`, as an app bundle has it. Chromium is the Rune crate's default
+feature, and `.cargo/config.toml` keeps every Cargo run's download in that one folder, which CI caches.
+`BARK_CHROMIUM=0` builds WebKit alone (`--no-default-features`), and its smoke run checks WebKit alone.
+
+Chromium is an engine as WebKit is ([Add an engine](#add-an-engine)), in pieces of its own:
+
+- [`BarkChromium`](../apps/shell/native/chromium/Pages.swift), a Swift module, is its `PageHost`:
+  each page is a container view that the desktop stacks, rounds, hides and focuses as it does a
+  `WKWebView`, with Chromium's own view filling it. `HybridPages` puts it beside `WebKitPages`
+  ([`Compose.swift`](../apps/shell/native/macos/Compose.swift), in a build with Chromium) and sends a
+  command to Chromium when it says `"engine": "chromium"`, and to WebKit otherwise. Rune's `isPage`
+  covers the container, which is an accessibility element of role group, so a reader stops at it.
+- [`bark-chromium`](../apps/shell/native/chromium/src/lib.rs), a Rust crate, holds CEF. The Rune binary
+  links it behind its `chromium` feature and calls only `child` (Chromium's helper processes run from the
+  same executable, `--type=…`), `install` once the window is up, and `shutdown` through `rune::fast_exit`.
+  It reaches the window only through the `@_cdecl` functions of `BarkChromium`, and Rune has no access to
+  its commands. `NSApp` is given `CefAppProtocol`'s methods at runtime, since the class is winit's.
+- The icon fetcher and the check of what the app says it uses a permission for are in `BarkHost`
+  ([`Icons.swift`](../apps/shell/native/macos/Icons.swift)), so each engine's module uses them without
+  importing the other.
+- The [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) is its `NativeEngine` and
+  `EngineHooks`. The [macOS entry point](../apps/shell/src/macos/main.ts) picks Chromium when the
+  framework is beside the executable, unless `BARK_ENGINE=webkit`.
+
+The browser does not know which engine a page is in. The host (windows, UI, desktop) is one, and each
+engine is an engine layer over its own page line ([`platform.ts`](../apps/shell/src/engine/portable/platform.ts)):
+WebKit's is `portableEngine` over the host's page line, and Chromium's `besideEngine` over a line of its
+own, whose page ids count the other way (`PortableViews.beside`). [`hybrid.ts`](../apps/shell/src/engine/hybrid.ts)
+names them `ChromiumEngine` and `WebKitEngine` and composes the two (`chromiumBesideWebKit`). Chromium is
+the browser's `Engine`, and WebKit the other engine of `EngineTrial`, so each site opens in the engine its
+rule names ([`site-engines.ts`](../apps/shell/src/site-engines.ts)). Streaming sites whose DRM plays at full
+quality only through FairPlay open in WebKit. Moving a site to the other engine moves its tab with it, and
+carries the site's cookies along. What concerns a profile's data (clearing it, its certificates, a mod's
+page menu) reaches both. The tests build the same layers over memory lines
+([`test-browser.ts`](../apps/shell/src/engine/portable/test-browser.ts), `trial: "Hybrid"`).
+
+Both engines share the native process's one line ([`native.ts`](../apps/shell/src/engine/portable/native.ts)):
+
+- Every command and request on Chromium's line says `"engine": "chromium"` and the folder its data is in
+  (`root`); every line Chromium sends back says `"engine": "chromium"`. A line without it is WebKit's or
+  the host's, and a line that names Chromium never speaks for a window or the UI.
+- Requests are answered under their serial from one table, and an answer counts only from a line of the
+  engine that was asked, so no answer can settle the other engine's request.
+- Chromium's page ids count down from -1 so that the host's `stack` has one id for each page, WebKit's
+  or Chromium's. Nothing is routed by an id's sign. A download's id is CEF's own (`item.id()`), and one
+  Chromium refuses counts from 2³¹. Questions are numbered by each engine, each answered on the line that
+  asked it, and an answer counts only if it names the page that asked (`answerPage` in WebKit too).
+
+Natively, CEF runs in Rune's run loop with an external message pump.
+
+- Each profile has its own request context: on disk under `Chromium/<store>` in the profile folder for
+  a persistent profile, and in memory for a private one.
+- Back and Forward are Chromium's, and each commit and move within a document says how it stepped along
+  them, as WebKit's do.
+- A script's value, an isolated world and a picture of the page go through the DevTools protocol, which
+  the browser process speaks without code of Bark's in the renderer.
+- Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
+  shell. A page's icon is found as a WebKit page's is: the page says where its icons may be, and Swift
+  fetches the first that is a picture (`fetchIcon`), SVG too. A search in a window that is not key is
+  stepped to its first match, which Chromium otherwise leaves unmarked. A session's cookies are read and
+  set for carrying a sign-in between engines.
+- Downloads, signing in to a server, untrusted certificates, links for other apps, and the camera,
+  microphone and location are asked of the shell as a WebKit page asks them
+  ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts),
+  [`downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). Each engine has its own downloads
+  and questions, so nothing is answered twice. A download the shell starts goes to Chromium while the
+  session has a Chromium page open, and to WebKit otherwise. What else a site asks of Chromium
+  (notifications, the clipboard, MIDI, the screen) is refused. Chromium's own sign-in prompt is off
+  (`disable-chrome-login-prompt`), since CEF asks the shell only without it.
+- Clearing a site's data or the cache goes through the DevTools protocol of an open page of the
+  profile, which clears it for the whole profile.
+- Chromium's calls to Google are switched off where a switch does it: background networking, component
+  updates, sync, translation, optimization hints, Media Router, and autofill's server.
+
+What Chromium pages do not do yet, and what the next stages bring, is in
+[Chromium in Rune](rune-chromium.md).
+
 Bark combines the page capabilities with those of the desktop and UI. The same list controls
 the palette, shortcuts and settings. WebKit supplies a page inspector and an
 [automation driver](../apps/shell/src/engine/webkit/devtools.ts). Rune has no UI inspector.
@@ -294,6 +378,12 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 - `BARK_RUNE_INPUT=offscreen bun run test:rune:native` replays pointer input against a copy of the current
   Rune tree when macOS suspends drawing of a covered window. It still runs the AppKit and WebKit
   surfaces. This misses AppKit's routing of the mouse to Metal.
+- `bun run dev --smoke` checks each engine on a profile and check site of its own
+  ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts)): Chromium, with WebKit beside it,
+  and WebKit alone. Offscreen the two run at once; on screen they take turns, since a press goes to the
+  window in front. Each line says which engine it is of (`[chromium]`, `[webkit]`).
+  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener, and Find selecting its match, are
+  checked in WebKit alone (see [Chromium in Rune](rune-chromium.md)).
 - `BARK_RUNE_MOTION_RUNS=4 bun run dev --smoke` alternates keyboard skips and full playback
   on a temporary profile, with a pointer skip during each onboarding replay. It also measures
   the overlay, popovers, Little Arc and mod surfaces. The report separates
@@ -383,8 +473,9 @@ until readiness and discards queued work on close.
 
 ### Add an engine
 
-Use [WebKit](../apps/shell/src/engine/webkit/) as a working example. Keep the existing browser,
-UI and desktop services.
+Use [WebKit](../apps/shell/src/engine/webkit/) as a working example, and
+[Chromium](#pages-in-chromium) for an engine beside another on one line. Keep the existing browser, UI and
+desktop services.
 
 1. **Connect the pages.** For the native process, implement [`NativeEngine`](../apps/shell/src/engine/portable/native.ts)
    in a new adapter folder. Declare the supported page features and whether the engine keeps hidden
@@ -404,7 +495,9 @@ UI and desktop services.
    The [host](../apps/shell/src/macos/Rune.ts) supplies `PageTransport`, `ChromeTransport` and
    `PortableHost` (profile folder, persistence and view ID step) to `portableLayers(hooks, desktop)`.
    For hosts that use a single trusted transport for both pages and chrome, `portablePlatform`
-   combines them with `oneLine`.
+   combines them with `oneLine`. An engine beside the host's on the same native line is a `TaggedEngine`:
+   `nativeTransport` gives it a line of its own (`beside`), and `besideEngine` an engine layer over it,
+   which `portableLayers` takes composed with the first (`engine/hybrid.ts`).
 
 ## Tab lifecycle
 

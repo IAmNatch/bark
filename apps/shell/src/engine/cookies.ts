@@ -1,6 +1,6 @@
 /**
  * Cookies as both engines give and take them (`CookieDetails`), for carrying a site's sign-in from one to
- * the other when both share the window (`electron/hybrid.ts`). Tested with in-memory jars, without either engine.
+ * the other when both share the window (`engine/hybrid.ts`). Tested with in-memory jars, without either engine.
  */
 import type { CookieDetails, Session } from "@bark/engine"
 import { Effect, Schema } from "effect"

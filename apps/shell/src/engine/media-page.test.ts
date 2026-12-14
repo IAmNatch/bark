@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { sessionAction } from "../portable/media.ts"
+import { sessionAction } from "./portable/media.ts"
 import { installMedia } from "./media-page.ts"
 
 type Listener = (event: { readonly target: unknown }) => void

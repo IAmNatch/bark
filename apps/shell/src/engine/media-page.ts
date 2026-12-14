@@ -1,7 +1,7 @@
 /**
  * The sidebar's media player and Picture in Picture's back-to-tab button, from inside a tab's page: what
- * Electron's tab preload (`media-preload.ts`) did, as a script WebKit runs in the page's own world before
- * the page's scripts (`webkit/Pages.swift`). It tells the shell what the page is playing, from its Media
+ * Electron's tab preload (`media-preload.ts`) did, as a script each engine runs in the page's own world
+ * before the page's scripts (`webkit/Pages.swift`, and Chromium's `Page.addScriptToEvaluateOnNewDocument`). It tells the shell what the page is playing, from its Media
  * Session, and runs the player's buttons through the handlers the page gave the session, or, for play and
  * pause without one, on the media elements it has seen play.
  *
@@ -15,7 +15,7 @@
 /** What the page tells the shell: `media` with a report, or `backToTab`. */
 type Post = (channel: "media" | "backToTab", payload?: unknown) => void
 
-/** WebKit installs this function by source at document start. Keep it self-contained. */
+/** Each engine installs this function by source at document start. Keep it self-contained. */
 export const installMedia = () => (post: Post) => {
 	/**
 	 * Calls the listener when a video leaves Picture in Picture through the player's back-to-tab button.

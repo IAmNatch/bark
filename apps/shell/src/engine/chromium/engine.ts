@@ -4,6 +4,7 @@
  * shell stamps everything it sends them with the tag and the folder Chromium keeps its data in.
  */
 import { join } from "node:path"
+import { installMedia } from "../media-page.ts"
 import type { NativeEngine, TaggedEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
 
@@ -20,6 +21,12 @@ export const chromiumRoot = (root: string) => join(root, "Chromium")
 const chromiumHooks: EngineHooks = { widevine: "Unsupported" }
 
 /**
+ * The sidebar's media player in the page (`media-page.ts`), told through the binding Chromium gives the
+ * page's world (`Runtime.addBinding`), with the binding taken before the page's own scripts run.
+ */
+const mediaScript = `(() => { const send = window.__barkMedia; (${installMedia.toString()})()((channel, payload) => send(JSON.stringify({ channel, payload }))) })()`
+
+/**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, and
  * Picture in Picture. It keeps nothing of a page that closes, and agent control does not drive it.
  */
@@ -29,6 +36,8 @@ export const chromium: NativeEngine = {
 	keepsPages: false,
 	hooks: chromiumHooks,
 	features: ["DevTools", "SitePermissions", "PictureInPicture"],
+	// Every page runs the media player's script (`bark-chromium` installs it as it makes the page).
+	connect: () => ({ create: () => ({ mediaScript }) }),
 }
 
 /** Chromium beside another engine on the native process's line, told apart by `CHROMIUM_TAG`. */

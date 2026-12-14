@@ -9,7 +9,7 @@ Stock CEF is used, not a Chromium fork such as Helium or ungoogled-chromium. Nei
 build, so using one means building CEF from Chromium's source with its patches: about 100 GB and hours a
 build, again for every security release. Helium's own patches are GPL-3.0, which does not fit Bark's MIT
 licence. ungoogled-chromium's are BSD and could be applied in a custom CEF build later, once a network log
-shows which of Chromium's calls the switches in `chromium.rs` leave.
+shows which of Chromium's calls the switches in `bark-chromium` leave.
 
 ## Stage 1: pages (done)
 
@@ -53,13 +53,14 @@ bundle.
 Chromium runs unsandboxed (`no_sandbox`) from the bare executable, which is its own helper. A release
 needs the bundle layout CEF expects: `Bark Helper.app` and its GPU, Renderer and Plugin variants in
 `Contents/Frameworks`, the framework beside them, the sandbox on, and every helper signed with its own
-entitlements. Packaging is being finished on another branch. This stage adds the helpers to it.
+entitlements. Packaging (`scripts/pack-rune.sh`) does not yet carry the framework: an installed Bark runs WebKit alone
+until this stage adds the framework and the helpers to it.
 
 ## Stage 4: Widevine
 
 CEF has no Widevine. Sites that need it (Spotify, most streaming sites outside the FairPlay list in
 `site-engines.ts`) play nothing in Chromium until they are moved to WebKit. Widevine needs a CDM that the
-component updater fetches, which `chromium.rs` turns off, and a VMP signature on the app from castlabs'
+component updater fetches, which `bark-chromium` turns off, and a VMP signature on the app from castlabs'
 EVS for anything above the lowest quality. The Electron build used castlabs' Electron. Here it means
 letting the component updater fetch only the Widevine CDM, and signing the bundle with EVS in the release
 build.
