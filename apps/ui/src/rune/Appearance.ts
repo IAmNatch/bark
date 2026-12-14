@@ -7,7 +7,7 @@
  * report hears of it at once, and reads again.
  */
 import type { Scheme } from "@bark/protocol"
-import { type Cause, Deferred, Effect, Queue, Stream } from "effect"
+import { type Cause, Context, Deferred, Effect, Layer, Queue, Stream } from "effect"
 
 export const systemAppearance = () => {
 	const listeners = new Set<Queue.Queue<void, Cause.Done>>()
@@ -37,4 +37,13 @@ export const systemAppearance = () => {
 			),
 		),
 	}
+}
+
+/** The system's appearance as one run's native window reports it (`systemAppearance`). */
+export class SystemAppearance extends Context.Service<
+	SystemAppearance,
+	ReturnType<typeof systemAppearance>
+>()("bark/rune/SystemAppearance") {
+	/** A fresh one for each run: a new window reports again as it attaches. */
+	static readonly layer = Layer.effect(SystemAppearance, Effect.sync(systemAppearance))
 }

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readlinkSync } from "node:fs"
 import { homedir, hostname } from "node:os"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { Context, Data, Effect, Layer } from "effect"
 
 /**
  * The profile's folder in Application Support when `BARK_PROFILE_DIR` names none. The installed app keeps
@@ -65,4 +66,25 @@ export function openProfile(smoke: boolean, packaged: boolean) {
 	}
 	process.once("exit", () => lock.close())
 	return root
+}
+
+/** The profile could not be opened: another Bark has it, or its folder cannot be written. */
+export class ProfileFailed extends Data.TaggedError("ProfileFailed")<{ readonly message: string }> {}
+
+/**
+ * The profile this Bark has to itself for as long as it runs (`openProfile`): its folder, locked, which
+ * every run of the browser on a native process keeps, through a restart too.
+ */
+export class ProfileLock extends Context.Service<ProfileLock, { readonly directory: string }>()(
+	"bark/rune/ProfileLock",
+) {
+	static readonly layer = (smoke: boolean, packaged: boolean) =>
+		Layer.effect(
+			ProfileLock,
+			Effect.try({
+				try: () => ProfileLock.of({ directory: openProfile(smoke, packaged) }),
+				catch: (error) =>
+					new ProfileFailed({ message: error instanceof Error ? error.message : String(error) }),
+			}),
+		)
 }

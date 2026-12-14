@@ -1,4 +1,4 @@
-import { openProfile } from "./profile.ts"
+import { ProfileFailed, ProfileLock } from "./profile.ts"
 import { trialUrl } from "../../../shell/src/engine/trial.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { runeDocument } from "./Document.ts"
@@ -20,24 +20,24 @@ import { join } from "node:path"
 import { homedir } from "node:os"
 import { nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
 import { installAppMenu } from "./app-menu.ts"
-import { systemAppearance } from "./Appearance.ts"
+import { SystemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "./Styles.ts"
 import { shownTheme } from "../theme.ts"
 import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
 import { Channel } from "@bark/protocol/channels"
-import { Cause, Effect, Exit, FiberSet, Layer, Schedule, Schema, Option } from "effect"
+import { Cause, Effect, Exit, FiberSet, Layer, Option, Ref, Schedule, Schema } from "effect"
 import { spawnSync } from "node:child_process"
 import {
 	budget,
+	CrashReports,
 	crashed,
 	describeExit,
 	RESTART_WINDOW_MS,
-	RESTARTS,
-	supervise,
+	RuneSupervisor,
 	type Outcome,
 } from "./Supervisor.ts"
-import type { ProcessExit } from "../../../shell/src/engine/process.ts"
-import { parseLine, RuneLine } from "./Lines.ts"
+import { RuneLine } from "./Lines.ts"
+import { NativeBridge } from "./NativeBridge.ts"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
@@ -56,7 +56,6 @@ import {
 	PageTransport,
 } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
-import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
 import { acceptPages, smoke } from "../../../shell/src/engine/trial/window.ts"
 import { checkDownloads } from "../../../shell/src/engine/trial/downloads.ts"
 import { checkPages } from "../../../shell/src/engine/trial/pages.ts"
@@ -79,26 +78,6 @@ const binary =
 	appBundle === undefined
 		? join(import.meta.dirname, "release/bark-rune")
 		: join(appBundle, "Contents", "MacOS", "bark-rune")
-const profileDirectory = (() => {
-	try {
-		return openProfile(smoke, packaged !== undefined)
-	} catch (error) {
-		// The installed app has no terminal to say it in: the native process's alert says why it goes.
-		if (packaged !== undefined && error instanceof Error)
-			askAtOnce(
-				JSON.stringify({
-					kind: "Warning",
-					message: "Bark could not open your profile",
-					detail: error.message,
-					buttons: ["Quit"],
-					defaultButton: 0,
-					cancelButton: null,
-					checkbox: null,
-				}),
-			)
-		throw error
-	}
-})()
 /**
  * What this host lacks beside what the portable platform never has: nothing. Agents drive its WebKit
  * pages (`engine/webkit/devtools.ts`, `Agent.swift`) through the control socket (`control/Control.ts`).
@@ -129,42 +108,8 @@ delete process.env.BARK_LAUNCH_LINKS
 // And those it heard once the shell had started, down the shell's standard input.
 if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
 delete process.env.BARK_LAUNCH_LINKS_STDIN
-/** What the native process last said of whether Bark is the default browser. */
-let defaultBrowser = false
-
-/** How many failures nothing else caught are logged; past it they are let go, so one that repeats does not flood. */
-const MAX_STRAYS = 20
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
-/**
- * Logs a failure that escaped everything else. Until a browser is up it goes to the console; then through
- * the browser's logger, which reports it when the user shares usage (`telemetry.ts`).
- */
-const logToConsole = (what: string, cause: Cause.Cause<unknown>) =>
-	Effect.runSync(Effect.logError(what, cause))
-let logStray = logToConsole
-/** Logs how the native process went, the same way. */
-const exitToConsole = (exit: ProcessExit) => console.error(describeExit(exit))
-let logExit = exitToConsole
-const strays = budget(MAX_STRAYS, Number.POSITIVE_INFINITY)
-/** BOUNDARY: whatever was thrown or rejected with. */
-const stray = (what: string, error: unknown) => {
-	// A smoke run fails on one, as it always has.
-	if (smoke) {
-		console.error(what, error)
-		process.exit(1)
-	}
-	if (!strays(Date.now())) return
-	try {
-		logStray(what, Cause.die(error))
-	} catch {
-		// Logging it failed too: there is nothing left to tell, and throwing here would end the process.
-	}
-}
-process.on("uncaughtException", (error) => stray("Uncaught exception", error))
-process.on("unhandledRejection", (reason) => stray("Unhandled rejection", reason))
-/** Quits the browser running now without asking, saving first. */
-let quitCurrent: (() => void) | undefined
 /**
  * How long the person may take over macOS's question whether Bark is to be the default browser: past it
  * the native side is taken to be stuck, and Bark is not the default.
@@ -175,25 +120,23 @@ const DEFAULT_BROWSER_ANSWER = "2 minutes"
  * One run of the browser on a native process of its own, until the browser quits or the process goes.
  * `restarted` when the last one crashed: the browser comes back as it was saved.
  */
-const launch = (restarted: boolean) =>
+const launch = (restarted: boolean, defaultBrowser: Ref.Ref<boolean>) =>
 	Effect.gen(function* () {
+		const reports = yield* CrashReports
+		const supervisor = yield* RuneSupervisor
+		const profile = yield* ProfileLock
+		const native = yield* NativeBridge
+		const appearance = yield* SystemAppearance
 		const documents = new Map<number, ReturnType<typeof runeDocument>>()
-		const appearance = systemAppearance()
 		/** A quit on a signal, or after the native process has gone: nobody is there to answer a question. */
 		let unasked = false
-		/** ⌘Q and the menu's Quit, which the browser may ask about first. */
-		let askToQuit: (() => void) | undefined
-		/** Every other quit: the Dock's, the system's, a signal's. */
-		let leave: (() => void) | undefined
+		/** What the browser does for the native side's lines, once it is up (`mainLoop`). */
+		let running: Running | undefined
 		let reduceMotion = false
 		/** The native window is up and reads commands (`bark_attach`). */
 		let attached = false
 		let slideId = 0
 		let sidebarTick: ((progress: number) => void) | undefined
-		let selectAt: ((profile: boolean, index: number) => void) | undefined
-		let popup: (() => void) | undefined
-		/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
-		let openLink: ReturnType<typeof openMenuLink> | undefined
 		let windowId: number | undefined
 		let overlayId: number | undefined
 		let toolbarId: number | undefined
@@ -204,7 +147,6 @@ const launch = (restarted: boolean) =>
 		let receivedIcon = false
 		const replay =
 			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(binary) : undefined
-		let routeSplitDrag: ReturnType<typeof splitDrag> | undefined
 		let input: ((event: typeof Input.Type) => boolean) | undefined
 		/** Takes what the native process said that is the shell's; the rest is the page engine's. */
 		const heard = (said: RuneLine) =>
@@ -219,9 +161,9 @@ const launch = (restarted: boolean) =>
 				SidebarFrame: ({ generation, time }) => {
 					if (generation === slideId) sidebarTick?.(time)
 				},
-				SelectAt: ({ target, index }) => selectAt?.(target === "profile", index),
-				Little: () => popup?.(),
-				Link: ({ place, page, address }) => openLink?.(place, page, address),
+				SelectAt: ({ target, index }) => running?.selectAt(target === "profile", index),
+				Little: () => running?.popup(),
+				Link: ({ place, page, address }) => running?.openLink(place, page, address),
 				Motion: ({ reduce }) => {
 					reduceMotion = reduce
 				},
@@ -238,43 +180,18 @@ const launch = (restarted: boolean) =>
 				},
 				// The native process asks before it quits (`Leaving` in `Window.swift`). Before there is a browser
 				// there is nothing to save.
-				QuitAsked: () => (askToQuit ?? quitNow)(),
-				Quit: () => (leave ?? quitNow)(),
+				QuitAsked: () => (running?.askToQuit ?? quitNow)(),
+				Quit: () => (running?.leave ?? quitNow)(),
 				Event: ({ input: event }) => {
 					if (event.surface) documents.get(event.surface)?.input(event)
 					else {
-						routeSplitDrag?.(event)
+						running?.routeSplitDrag(event)
 						input?.(event)
 					}
 				},
 			})
-		const {
-			transport: web,
-			exit,
-			write,
-			dispatch,
-			ask,
-		} = yield* webKit(binary, "rune", (line) => {
-			const link = linkFromOtherApp(line)
-			if (link !== undefined || line.startsWith("open-url ") || line.startsWith("open-file ")) {
-				if (link !== undefined) incoming.deliver(link)
-				return true
-			}
-			return Option.match(parseLine(line), {
-				onNone: () => false,
-				onSome: Exit.match({
-					onSuccess: (said) => {
-						heard(said)
-						return true
-					},
-					onFailure: (cause) => {
-						if (strays(Date.now()))
-							logStray("Unreadable line from Bark's native process: " + line, cause)
-						return true
-					},
-				}),
-			})
-		})
+		const { web, exit, write, dispatch, ask } = native
+		yield* native.hear(heard)
 
 		/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
 		const answerQuit = (going: boolean) =>
@@ -297,10 +214,8 @@ const launch = (restarted: boolean) =>
 		const resyncs = budget(RESYNCS, RESTART_WINDOW_MS)
 		const resync = (send: () => void) => {
 			if (resyncs(Date.now())) send()
-			else stray("Rune keeps losing patches", new Error("No more snapshots sent this minute"))
+			else reports.stray("Rune keeps losing patches", new Error("No more snapshots sent this minute"))
 		}
-		/** What a document that failed twice does: the overlay goes, and a toast says so (`showFailure`). */
-		let showFailure: (() => void) | undefined
 
 		// Browser creates the main UI first, then the transparent overlay. Keep the primary
 		// page identity for the state publisher and command checks, without creating a WKWebView.
@@ -452,8 +367,8 @@ const launch = (restarted: boolean) =>
 									write("surface " + id + " " + JSON.stringify(patch)),
 								),
 								(view, error) => {
-									stray("Rune document " + view + " failed", error)
-									showFailure?.()
+									reports.stray("Rune document " + view + " failed", error)
+									running?.showFailure()
 								},
 							),
 						)
@@ -532,13 +447,9 @@ const launch = (restarted: boolean) =>
 										duration: "3 seconds",
 										orElse: () => Effect.succeed(false),
 									}),
-									Effect.tap((yes) =>
-										Effect.sync(() => {
-											defaultBrowser = yes
-										}),
-									),
+									Effect.tap((yes) => Ref.set(defaultBrowser, yes)),
 								)
-							: Effect.succeed(defaultBrowser),
+							: Ref.get(defaultBrowser),
 					),
 					// macOS asks the person, who takes their time; one that never answers is no default browser.
 					makeDefaultBrowser: askedYes({ op: "makeDefaultBrowser", id: 0 }).pipe(
@@ -582,7 +493,7 @@ const launch = (restarted: boolean) =>
 							Layer.succeed(PageTransport, PageTransport.of(web)),
 							Layer.succeed(ChromeTransport, ChromeTransport.of(chrome)),
 							Layer.succeed(PortableHost, {
-								root: profileDirectory,
+								root: profile.directory,
 								persistent: !smoke,
 								idStep: 1,
 							}),
@@ -591,8 +502,6 @@ const launch = (restarted: boolean) =>
 				),
 			),
 		)
-		/** Done once the browser's quit has gone ahead, saving what it was held for (`Desktop.quitGone`). */
-		let quitGone: Effect.Effect<void> = Effect.void
 		const mainLoop = Effect.gen(function* () {
 			const browser = yield* Browser
 			const desktop = yield* Desktop
@@ -602,32 +511,41 @@ const launch = (restarted: boolean) =>
 			yield* installAppMenu(write)
 			// From here what nothing else caught is logged in the browser, which reports it as it does its own
 			// errors, when the user shares usage (`telemetry.ts`).
-			const runFork = Effect.runForkWith(yield* Effect.context<never>())
-			logStray = (what, cause) => void runFork(Effect.logError(what, cause))
-			logExit = (exit) =>
-				void runFork(
-					Effect.logError(describeExit(exit)).pipe(
-						Effect.annotateLogs({ code: exit.code ?? "none", signal: exit.signal ?? "none" }),
-					),
-				)
-			showFailure = () => {
-				browser.run(ShellCommand.cases.CloseOverlay.make({}))
-				browser.showToast("WindowFailed")
-			}
-			leave = desktop.quit
-			quitGone = desktop.quitGone
-			// A smoke run has nobody to answer "Quit Bark?".
-			askToQuit = smoke ? desktop.quit : browser.requestQuit
-			selectAt = (profile, index) => {
-				if (profile) browser.selectProfileAt(index)
-				else browser.selectTabAt(index)
-			}
-			openLink = openMenuLink(browser, incoming.deliver)
-			popup = () => {
-				const id = browser.activeTabId()
-				const url = id && browser.contentsOf(id)?.url()
-				if (url && /^https?:/.test(url)) incoming.deliver(url)
-			}
+			yield* reports.throughBrowser
+			// What the native side's lines do now that there is a browser; until it is gone.
+			yield* Effect.acquireRelease(
+				Effect.sync(() => {
+					running = {
+						showFailure: () => {
+							browser.run(ShellCommand.cases.CloseOverlay.make({}))
+							browser.showToast("WindowFailed")
+						},
+						leave: desktop.quit,
+						quitGone: desktop.quitGone,
+						// A smoke run has nobody to answer "Quit Bark?".
+						askToQuit: smoke ? desktop.quit : browser.requestQuit,
+						selectAt: (profile, index) => {
+							if (profile) browser.selectProfileAt(index)
+							else browser.selectTabAt(index)
+						},
+						openLink: openMenuLink(browser, incoming.deliver),
+						popup: () => {
+							const id = browser.activeTabId()
+							const url = id && browser.contentsOf(id)?.url()
+							if (url && /^https?:/.test(url)) incoming.deliver(url)
+						},
+						routeSplitDrag: splitDrag(
+							() => (overlayId === undefined ? undefined : documents.get(overlayId)),
+							() => browser.state(),
+							(command) => browser.run(command),
+						),
+					}
+				}),
+				() =>
+					Effect.sync(() => {
+						running = undefined
+					}),
+			)
 			let logSession = 0,
 				compact = 0,
 				openFocus = 0
@@ -638,11 +556,6 @@ const launch = (restarted: boolean) =>
 			let scheme = ""
 			let rows = 0
 			let newTab = 0
-			routeSplitDrag = splitDrag(
-				() => (overlayId === undefined ? undefined : documents.get(overlayId)),
-				() => browser.state(),
-				(command) => browser.run(command),
-			)
 			// The window says how the system looks as it attaches, before it can draw anything: the first
 			// picture is in the right scheme, rather than Light until the report comes.
 			yield* appearance.known
@@ -1029,7 +942,7 @@ const launch = (restarted: boolean) =>
 				yield* check("Log session")
 				yield* dismiss()
 				console.log("Native mod command returned to the new tab widget")
-				popup()
+				running?.popup()
 				yield* wait(
 					() =>
 						toolbarId !== undefined &&
@@ -1119,7 +1032,7 @@ const launch = (restarted: boolean) =>
 				console.log("Peek promoted the same live page and released input to the palette")
 				const source = browser.activeTabId()
 				const previousToolbar = toolbarId
-				popup()
+				running?.popup()
 				yield* wait(
 					() =>
 						toolbarId !== previousToolbar &&
@@ -1172,9 +1085,9 @@ const launch = (restarted: boolean) =>
 		/** Quits without a question, saving first when there is a browser to save. */
 		const quitUnasked = () => {
 			unasked = true
-			;(leave ?? quitNow)()
+			;(running?.leave ?? quitNow)()
 		}
-		quitCurrent = quitUnasked
+		yield* supervisor.quitsWith(quitUnasked)
 		// The documents are this run's: they go with it.
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
@@ -1190,11 +1103,12 @@ const launch = (restarted: boolean) =>
 						Effect.gen(function* () {
 							// Gone without being asked to: a crash, reported in the browser before it saves and goes.
 							const crash = !stopped && crashed(gone)
-							if (crash) logExit(gone)
+							if (crash) reports.exit(gone)
 							// However the native process went, what the browser saves on a quit is saved, and what
 							// the quit holds for (the crash's report among it) is sent before this run ends.
+							const gonePast = running?.quitGone ?? Effect.void
 							quitUnasked()
-							yield* Effect.suspend(() => quitGone)
+							yield* gonePast
 							if (smoke) return yield* Effect.die(describeExit(gone))
 							return crash
 								? { _tag: "Crashed" as const, exit: gone }
@@ -1206,15 +1120,26 @@ const launch = (restarted: boolean) =>
 		)
 	}).pipe(
 		Effect.scoped,
-		Effect.ensuring(
-			Effect.sync(() => {
-				quitCurrent = undefined
-				// The browser is gone: until the next is up, what escapes goes to the console.
-				logStray = logToConsole
-				logExit = exitToConsole
-			}),
-		),
+		// The run's own native process and its window's appearance; a restart has new ones.
+		Effect.provide(Layer.mergeAll(NativeBridge.layer(binary, incoming.deliver), SystemAppearance.layer)),
 	)
+
+/** What the native side's lines do once the browser is up (`mainLoop`). */
+interface Running {
+	/** What a document that failed twice does: the overlay goes, and a toast says so. */
+	readonly showFailure: () => void
+	/** Every other quit: the Dock's, the system's, a signal's. */
+	readonly leave: () => void
+	/** Done once the browser's quit has gone ahead, saving what it was held for (`Desktop.quitGone`). */
+	readonly quitGone: Effect.Effect<void>
+	/** ⌘Q and the menu's Quit, which the browser may ask about first. */
+	readonly askToQuit: () => void
+	readonly selectAt: (profile: boolean, index: number) => void
+	readonly popup: () => void
+	/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
+	readonly openLink: ReturnType<typeof openMenuLink>
+	readonly routeSplitDrag: ReturnType<typeof splitDrag>
+}
 
 /** The native process's alert for `askNow`, which blocks until it is answered: what it printed. */
 function askAtOnce(alert: string) {
@@ -1222,41 +1147,39 @@ function askAtOnce(alert: string) {
 	return asked.status === 0 ? asked.stdout : undefined
 }
 
-/** Whether Bark is quitting for good: a signal, or the launcher gone. Nothing is started again. */
-let stopping = false
-for (const signal of ["SIGTERM", "SIGINT", "disconnect"] as const)
-	process.once(signal, () => {
-		stopping = true
-		quitCurrent?.()
-	})
-const restarts = budget(RESTARTS, RESTART_WINDOW_MS)
 const ran = await Effect.runPromiseExit(
-	supervise(
-		launch,
-		(exit, restarting) =>
-			Effect.sync(() =>
-				console.error(
-					describeExit(exit) +
-						(restarting
-							? "\nStarting Bark's window again."
-							: stopping
-								? ""
-								: "\nIt keeps crashing, so Bark quits."),
-				),
+	Effect.gen(function* () {
+		const supervisor = yield* RuneSupervisor
+		/** What the native process last said of whether Bark is the default browser, through a restart too. */
+		const defaultBrowser = yield* Ref.make(false)
+		return yield* supervisor.run((restarted) => launch(restarted, defaultBrowser))
+	}).pipe(
+		Effect.scoped,
+		Effect.provide(
+			Layer.mergeAll(RuneSupervisor.layer, ProfileLock.layer(smoke, packaged !== undefined)).pipe(
+				Layer.provideMerge(CrashReports.layer(smoke)),
 			),
-		(now) => !stopping && restarts(now),
+		),
 	),
 )
 if (Exit.isFailure(ran)) {
 	// The browser could not start, or failed: said on the console, and by an alert in the installed app,
 	// which has no terminal. What failed once it was up was reported in it too (`mainLoop`).
-	logToConsole("Bark failed", ran.cause)
-	if (packaged !== undefined && !smoke)
+	Effect.runSync(Effect.logError("Bark failed", ran.cause))
+	const profileFailed = Cause.findErrorOption(ran.cause).pipe(
+		Option.filter((error) => error instanceof ProfileFailed),
+	)
+	// A profile another Bark has is said even in a smoke run of the installed app, as it always was.
+	if (packaged !== undefined && (!smoke || Option.isSome(profileFailed)))
 		askAtOnce(
 			JSON.stringify({
 				kind: "Warning",
-				message: "Bark quit unexpectedly",
-				detail: Cause.pretty(ran.cause).split("\n")[0] ?? "",
+				message: Option.isSome(profileFailed)
+					? "Bark could not open your profile"
+					: "Bark quit unexpectedly",
+				detail: Option.isSome(profileFailed)
+					? profileFailed.value.message
+					: (Cause.pretty(ran.cause).split("\n")[0] ?? ""),
 				buttons: ["Quit"],
 				defaultButton: 0,
 				cancelButton: null,
