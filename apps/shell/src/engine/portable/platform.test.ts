@@ -1571,7 +1571,7 @@ describe("What a portable host's page asks the browser", () => {
 	})
 
 	it("hears the window go to the Dock and the app stop being the active one", () =>
-		withBrowser((browser, memory, _engine, _webKit, _root, desktop) =>
+		withBrowser((browser, memory, _engine, _root, desktop) =>
 			Effect.gen(function* () {
 				const windowId = memory.commands.find((each) => each.op === "window")?.id
 				if (windowId === undefined) return expect(windowId).toBeDefined()
