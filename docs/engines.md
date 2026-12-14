@@ -25,8 +25,9 @@ Run `bun run dev` with Bun, Node 24, a current Rust toolchain and the Xcode comm
 build. The launcher accepts an HTTP or HTTPS address. A fresh profile starts with the native [intro and onboarding](intro.md). Press ⌘T to open the palette, ⌘L to change
 location and ⌘S to toggle the sidebar.
 
-Normal launches store settings and tabs in `~/Library/Application Support/Bark Rune` or
-`BARK_PROFILE_DIR`. One process at a time can open that directory. On macOS 14 and later each
+Runs from the workspace store settings and tabs in `~/Library/Application Support/Bark Rune`, the
+installed app in `~/Library/Application Support/Bark` (the Electron app's folder, whose files it reads:
+[Updates](updates.md#from-the-electron-bark)), and either in `BARK_PROFILE_DIR` when it is set. One process at a time can open that directory. On macOS 14 and later each
 persistent profile uses its own WebKit website data store. Older systems keep website data in memory.
 `bun run dev --smoke` starts a local check page and discards its temporary profile on quit.
 
