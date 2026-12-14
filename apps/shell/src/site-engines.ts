@@ -23,6 +23,10 @@ const DRM_SITES: ReadonlyArray<string> = [
 	"hulu.com",
 	"peacocktv.com",
 	"paramountplus.com",
+	// Music and anime players that refuse a Chromium with no Widevine module at all, as Bark's is.
+	"spotify.com",
+	"tidal.com",
+	"crunchyroll.com",
 ]
 
 const SiteEnginesJson = Schema.fromJsonString(
