@@ -289,6 +289,8 @@ public func attach(
   toast.surface = content
   parent.addSubview(toast)
   WindowTree.install(shell: parent, stack: content, toast: toast)
+  // Rune's view hears the pointer whoever has the keyboard (`Pointer.swift`).
+  PointerRelay.install(on: parent)
   content.publishAppearance()
   func publishMotion() {
     toast.updateMotion()

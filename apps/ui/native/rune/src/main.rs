@@ -1770,6 +1770,18 @@ mod tests {
     use super::{Gradients, Line, Patch, Tree, read};
     use serde_json::json;
 
+    unsafe extern "C" {
+        fn bark_pointer_check() -> i32;
+    }
+
+    // AppKit gives a mouse-moved event to the first responder only, which a page or a surface is
+    // once clicked: Rune's view then saw no move, and nothing it drew lit up under the pointer.
+    #[test]
+    fn rune_hears_the_pointer_while_a_page_or_a_surface_has_the_keyboard() {
+        // SAFETY: the check builds its own views and touches no window or shared state.
+        assert_eq!(unsafe { bark_pointer_check() }, 0);
+    }
+
     fn put(nodes: serde_json::Value) -> Patch {
         Patch {
             put: serde_json::from_value(nodes).unwrap(),
