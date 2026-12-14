@@ -9,7 +9,8 @@ import { join } from "node:path"
 import { makeDownloads } from "../portable/downloads.ts"
 import { Event } from "../portable/transport.ts"
 import { makeView } from "../portable/view.ts"
-import { webKit, webKitBuild } from "./bridge.ts"
+import { webKitBuild, webKitEngine } from "./engine.ts"
+import { webKit } from "./bridge.ts"
 import { nativeTransport } from "../portable/native.ts"
 
 const webKitTransport = (write: (line: string) => void, stop: () => void) =>
@@ -329,7 +330,6 @@ describe("WebKit's version", () => {
 </dict>`
 		expect(webKitBuild(plist)).toBe("21624.5.1.11.3")
 		expect(webKitBuild("<dict></dict>")).toBeUndefined()
-		const { transport } = webKitTransport(constVoid, constVoid)
-		expect(transport.runtimeVersions?.node).toBe(process.versions.node)
+		expect(webKitEngine.runtimeVersions?.node).toBe(process.versions.node)
 	})
 })

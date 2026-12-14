@@ -4,9 +4,9 @@
  * wait there (`pageMenu`), and the one chosen comes back by its key (`MenuItem`).
  */
 import type { PageMenu } from "@bark/engine"
-import type { Transport } from "./transport.ts"
+import type { PageTransportDefinition } from "./transport.ts"
 
-export const makePageMenus = (transport: Transport) => {
+export const makePageMenus = (transport: PageTransportDefinition) => {
 	/** What each item chosen runs, by its key: keys are never used again, so a stale one runs nothing. */
 	const runs = new Map<number, () => void>()
 	/** Each profile's keys, for its items to go when they are replaced. */

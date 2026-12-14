@@ -1,16 +1,15 @@
+import type { EngineHooks } from "./platform.ts"
 import { Effect, Option, Schema } from "effect"
 import { Event, PAGE_CHANNELS, RequestFailed, type Transport } from "./transport.ts"
 
 type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" | "Certificate" }>
-type PageCapabilities = Pick<
-	Transport,
-	"name" | "isolatedWorlds" | "features" | "runtimeVersions" | "keepsPages" | "drive"
->
+type PageCapabilities = Pick<Transport, "name" | "isolatedWorlds" | "features" | "keepsPages" | "drive">
 
 /** A page adapter can extend creation and translate engine events. The host owns the pipe,
  * request IDs, desktop dialogs and trusted UI messages. Each launch gets fresh adapter state.
  */
 export interface NativeEngine extends PageCapabilities {
+	readonly hooks?: EngineHooks
 	readonly connect?: (write: (line: string) => void) => {
 		readonly create?: (id: number) => Readonly<Record<string, string>> | undefined
 		readonly dispose?: (id: number) => void
@@ -23,7 +22,7 @@ export interface NativeEngine extends PageCapabilities {
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Event))
 
 export const nativeTransport = (engine: NativeEngine, write: (line: string) => void, stop: () => void) => {
-	const { connect, ...capabilities } = engine
+	const { connect, hooks: _hooks, ...capabilities } = engine
 	const pages = connect?.(write)
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()

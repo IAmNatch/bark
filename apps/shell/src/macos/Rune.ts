@@ -39,9 +39,14 @@ import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { MacUpdater } from "../mac-updater.ts"
 import { SyncHost } from "../sync/host.ts"
-import { portablePlatform } from "../engine/portable/platform.ts"
+import { portableLayers } from "../engine/portable/platform.ts"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
-import type { Transport } from "../engine/portable/transport.ts"
+import { PortableHost } from "../engine/portable/views.ts"
+import {
+	ChromeTransport,
+	PageTransport,
+	type ChromeTransportDefinition,
+} from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { nativeProcess } from "../engine/portable/process.ts"
 import type { NativeEngine } from "../engine/portable/native.ts"
@@ -271,7 +276,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 		let stopped = false
 		const quitNow = () => {
 			answerQuit(true)
-			transport.quit()
+			chrome.quit()
 		}
 		/** The shell's own tree, for sending again (`resync`). */
 		let shell: { readonly resync: () => void } | undefined
@@ -382,8 +387,8 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 				receivedIcon = true
 			write("patch " + JSON.stringify(patch))
 		})
-		const transport: Transport = {
-			...web,
+		const chrome: ChromeTransportDefinition = {
+			listen: web.listen,
 			quit() {
 				stopped = true
 				web.quit()
@@ -452,7 +457,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 					const pages = cmd.pages.slice(cmd.pages.indexOf(main) + 1)
 					return write(JSON.stringify({ ...cmd, pages }))
 				}
-				web.send(cmd)
+				write(JSON.stringify(cmd))
 			},
 		}
 		const runtime = developmentBrowser(
@@ -464,7 +469,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 			// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
 			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 			Layer.provideMerge(
-				portablePlatform(transport, profileDirectory, 1, !smoke, {
+				portableLayers(engine.hooks, {
 					...(packaged && { packaged }),
 					// A smoke run asks no one anything: it keeps the stand-ins.
 					...(!smoke && {
@@ -539,7 +544,19 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 					},
 					appearance: appearance.current,
 					appearanceChanges: appearance.changes,
-				}),
+				}).pipe(
+					Layer.provide(
+						Layer.mergeAll(
+							Layer.succeed(PageTransport, PageTransport.of(web)),
+							Layer.succeed(ChromeTransport, ChromeTransport.of(chrome)),
+							Layer.succeed(PortableHost, {
+								root: profileDirectory,
+								persistent: !smoke,
+								idStep: 1,
+							}),
+						),
+					),
+				),
 			),
 		)
 		/** Done once the browser's quit has gone ahead, saving what it was held for (`Desktop.quitGone`). */
@@ -1076,7 +1093,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 					return yield* Effect.die("Missing secondary window")
 				const another = documents.get(toolbarId)
 				yield* wait(() => another?.find("little-arc-open") !== undefined)
-				web.send({ op: "maximize", id: secondaryWindow })
+				chrome.send({ op: "maximize", id: secondaryWindow })
 				yield* wait(() => browser.state().littleArcs.length === 0 && browser.activeTabId() !== source)
 				console.log("Little Arc zoom promoted its page")
 				const active = browser.activeTabId()
@@ -1128,7 +1145,7 @@ const launch = (engine: NativeEngine, restarted: boolean) =>
 				for (const doc of documents.values()) doc.dispose()
 			}),
 		)
-		yield* Effect.addFinalizer(() => Effect.sync(transport.quit))
+		yield* Effect.addFinalizer(() => Effect.sync(chrome.quit))
 		return yield* mainLoop.pipe(
 			Effect.map((): Outcome => ({ _tag: "Quit" })),
 			Effect.raceFirst(

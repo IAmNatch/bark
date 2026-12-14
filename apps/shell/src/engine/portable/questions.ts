@@ -7,7 +7,7 @@
  */
 import type { CertificateHandlers, Page, SessionHandlers } from "@bark/engine"
 import { Effect, Option } from "effect"
-import type { Event, Transport } from "./transport.ts"
+import type { Event, PageTransportDefinition } from "./transport.ts"
 
 type Asked<Tag extends Event["_tag"]> = Extract<Event, { readonly _tag: Tag }>
 
@@ -16,7 +16,7 @@ type Asked<Tag extends Event["_tag"]> = Extract<Event, { readonly _tag: Tag }>
  * `certificates` what the browser said of certificates, once it has (`Engine.handleCertificates`).
  */
 export const makeQuestions = (
-	transport: Transport,
+	transport: PageTransportDefinition,
 	run: (effect: Effect.Effect<void>) => void,
 	askerOf: (id: number) => { readonly page: Page; readonly handlers: SessionHandlers } | undefined,
 	certificates: () => CertificateHandlers | undefined,

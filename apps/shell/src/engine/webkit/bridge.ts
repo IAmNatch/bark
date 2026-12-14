@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { WEBKIT_FEATURES, webKitEngine } from "./engine.ts"
 import { Option, Schema } from "effect"
 import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
@@ -18,31 +18,13 @@ const keyScript = `(${installSecurityKeys.toString()})()(request => window.webki
 /** The page's own handle on its handler, taken before the page's scripts can replace `window.webkit`. */
 const mediaScript = `(() => { const handler = window.webkit.messageHandlers.barkMedia; (${installMedia.toString()})()((channel, payload) => handler.postMessage({ channel, payload })) })()`
 
-/** The system's WebKit, whose version is the engine's: pages are drawn by the one macOS carries. */
-const WEBKIT_INFO = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
-
-/** The build of WebKit an `Info.plist` names (`CFBundleVersion`), or none when it names none. */
-export const webKitBuild = (plist: string): string | undefined =>
-	/<key>CFBundleVersion<\/key>\s*<string>([^<]{1,64})<\/string>/.exec(plist)?.[1]
-
-/** What the pages and the shell run on, for diagnostics: the system's WebKit, where it can be read, and Node. */
-const runtimeVersions = (): Readonly<Record<string, string>> => {
-	let webkit: string | undefined
-	try {
-		webkit = webKitBuild(readFileSync(WEBKIT_INFO, "utf8"))
-	} catch {
-		// Off macOS, or a system that keeps it elsewhere: the version is not known.
-	}
-	return { ...(webkit !== undefined && { webkit }), node: process.versions.node }
-}
-
 /** Only this adapter knows what WebKit implements and how it reports native failures. */
 export const webKit: NativeEngine = {
 	name: "WebKit",
 	isolatedWorlds: true,
 	keepsPages: true,
-	runtimeVersions: runtimeVersions(),
-	features: ["DevTools", "ViewSource", "SitePermissions", "PictureInPicture"],
+	hooks: webKitEngine,
+	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
 	connect(write) {
 		const device = securityKeyDevice()

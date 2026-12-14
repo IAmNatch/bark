@@ -10,7 +10,7 @@
 import { type Download, DownloadEvent, type Page } from "@bark/engine"
 import { mkdirSync, renameSync, rmSync } from "node:fs"
 import { basename, dirname } from "node:path"
-import { events, type Event, type Transport } from "./transport.ts"
+import { events, type Event, type PageTransportDefinition } from "./transport.ts"
 
 type DownloadState = ReturnType<Download["state"]>
 type Ended = Extract<Event, { readonly _tag: "DownloadDone" }>["state"]
@@ -50,7 +50,7 @@ const discard = (path: string) => {
  * its name.
  */
 export const makeDownloads = (
-	transport: Transport,
+	transport: PageTransportDefinition,
 	handlerOf: (profile: string) => ((download: Download) => void) | undefined,
 	pageOf: (id: number) => Page | undefined,
 ) => {
