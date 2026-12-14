@@ -1,6 +1,6 @@
 import { type BrowserState, splitOf, SPLIT_GAP } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
-import { Effect } from "effect"
+import { Effect, FiberHandle } from "effect"
 import { IDLE, quiet, shownOffset, wheel, SWIPE_QUIET_MS, type SwipeState, type SwipeStep } from "../swipe.ts"
 import { App } from "../App.ts"
 import { AppMessage } from "../app/def.ts"
@@ -17,14 +17,10 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 		const root = yield* Renderer.mount(App, {}, host.root).pipe(Effect.provide(host.layer))
 		browser = () => root.model()?.browser ?? null
 		let gesture: SwipeState = IDLE
-		let timer: ReturnType<typeof setTimeout> | undefined
-		let release: ReturnType<typeof setTimeout> | undefined
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				clearTimeout(timer)
-				clearTimeout(release)
-			}),
-		)
+		// The gesture's quiet wait and the slide's release, each replacing the one before, in the shell's scope.
+		const quietly = yield* FiberHandle.makeRuntime<never, never, void>()
+		const releasing = yield* FiberHandle.makeRuntime<never, never, void>()
+		const after = (ms: number, then: () => void) => Effect.delay(Effect.sync(then), ms)
 		const swipe = (state: BrowserState, dx: number, dy: number) => {
 			const index = state.profiles.findIndex((p) => p.id === state.activeProfileId)
 			if (index < 0 || state.profiles.length < 2) return
@@ -32,7 +28,7 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 			const apply = ({ state: next, outcome }: SwipeStep) => {
 				gesture = next
 				if (outcome._tag === "Follow") {
-					clearTimeout(release)
+					releasing(Effect.void)
 					host.slide({
 						origin: index,
 						position: index - shownOffset(outcome.offset, ctx) / ctx.width,
@@ -41,17 +37,16 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 					return
 				}
 				if (outcome._tag !== "Land") return
-				clearTimeout(release)
 				host.slide({ origin: index, position: outcome.index, settle: true })
-				release = setTimeout(() => host.slide(), 380)
+				releasing(after(380, () => host.slide()))
 				if (outcome.index === index) return
 				const target = state.profiles[outcome.index]
 				if (target && browser()?.activeProfileId === state.activeProfileId)
 					root.send(AppMessage.SwipedToProfile({ id: target.id }))
 			}
-			clearTimeout(timer)
+			quietly(Effect.void)
 			apply(wheel(gesture, { dx, dy, at: performance.now() }, ctx))
-			timer = setTimeout(() => apply(quiet(gesture, ctx)), SWIPE_QUIET_MS)
+			quietly(after(SWIPE_QUIET_MS, () => apply(quiet(gesture, ctx))))
 		}
 		const input = (event: typeof Input.Type) => {
 			const state = browser()

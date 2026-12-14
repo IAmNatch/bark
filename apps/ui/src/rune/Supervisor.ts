@@ -4,7 +4,8 @@
  * the window comes back with its tabs, which load again. A process that keeps crashing is let go, so
  * Bark quits with an error rather than flashing a window again and again.
  */
-import type { WebKitExit } from "../../../shell/src/engine/webkit/bridge.ts"
+import { Clock, Effect } from "effect"
+import type { ProcessExit } from "../../../shell/src/engine/process.ts"
 
 /** How many crashes Bark starts again after within `RESTART_WINDOW_MS`; one more and it quits. */
 export const RESTARTS = 3
@@ -25,14 +26,14 @@ export const budget = (limit: number, windowMs: number) => {
 }
 
 /** How one run of the browser on a native process ended. */
-export type Outcome = { readonly _tag: "Quit" } | { readonly _tag: "Crashed"; readonly exit: WebKitExit }
+export type Outcome = { readonly _tag: "Quit" } | { readonly _tag: "Crashed"; readonly exit: ProcessExit }
 
 /** Whether the native process went without being asked to: a signal, or an exit code other than 0. */
-export const crashed = ({ code, signal }: Pick<WebKitExit, "code" | "signal">) =>
+export const crashed = ({ code, signal }: Pick<ProcessExit, "code" | "signal">) =>
 	signal !== null || code !== 0
 
 /** What a crash says: how the process went, and the last it said. */
-export const describeExit = ({ code, signal, stderr }: WebKitExit) =>
+export const describeExit = ({ code, signal, stderr }: ProcessExit) =>
 	[
 		`Bark's native process (bark-rune) exited ${signal === null ? `with code ${code}` : `on ${signal}`}`,
 		...(stderr.length === 0 ? [] : ["Its last lines:", ...stderr.map((line) => "  " + line)]),
@@ -40,21 +41,22 @@ export const describeExit = ({ code, signal, stderr }: WebKitExit) =>
 
 /**
  * Runs `launch` until a run ends in a quit. After a crash, `report` hears of it and, while `allowed` says
- * so, the browser is launched again (`launch(true)`). Ends with the crash it gave up on, if it did.
+ * so at the time on the `Clock`, the browser is launched again (`launch(true)`). Ends with the crash it
+ * gave up on, if it did.
  */
-export const supervise = async (
-	launch: (restarted: boolean) => Promise<Outcome>,
-	report: (exit: WebKitExit, restarting: boolean) => void,
+export const supervise = <E, R>(
+	launch: (restarted: boolean) => Effect.Effect<Outcome, E, R>,
+	report: (exit: ProcessExit, restarting: boolean) => Effect.Effect<void>,
 	allowed: (now: number) => boolean = budget(RESTARTS, RESTART_WINDOW_MS),
-	now: () => number = Date.now,
-): Promise<WebKitExit | undefined> => {
-	let restarted = false
-	for (;;) {
-		const outcome = await launch(restarted)
-		if (outcome._tag === "Quit") return undefined
-		const again = allowed(now())
-		report(outcome.exit, again)
-		if (!again) return outcome.exit
-		restarted = true
-	}
-}
+): Effect.Effect<ProcessExit | undefined, E, R> =>
+	Effect.gen(function* () {
+		let restarted = false
+		for (;;) {
+			const outcome = yield* launch(restarted)
+			if (outcome._tag === "Quit") return undefined
+			const again = allowed(yield* Clock.currentTimeMillis)
+			yield* report(outcome.exit, again)
+			if (!again) return outcome.exit
+			restarted = true
+		}
+	})

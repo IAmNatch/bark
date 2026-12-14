@@ -1,7 +1,8 @@
 import { Deferred, Effect, Fiber, Option } from "effect"
+import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
-import { nativeDesktop } from "./Desktop.ts"
+import { NATIVE_REQUEST_TIMEOUT, nativeDesktop, webPicture } from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
 const window = {} as HostWindow
@@ -193,4 +194,24 @@ describe("nativeDesktop", () => {
 			cause: "The file doesn’t exist.",
 		})
 	})
+
+	it("gives up on a native side that never answers what asks nobody, but waits for a person", () =>
+		Effect.runPromise(
+			Effect.gen(function* () {
+				const { desktop } = native(() => Effect.never)
+				const thumbnail = yield* Effect.forkChild(desktop.thumbnail("/tmp/report.pdf", 64))
+				const trash = yield* Effect.forkChild(Effect.flip(desktop.trash("/tmp/report.pdf")))
+				const picture = yield* Effect.forkChild(
+					webPicture(() => Effect.never, "https://a.test/i.png", 64),
+				)
+				const asked = yield* Effect.forkChild(desktop.ask(window, box))
+				yield* TestClock.adjust(NATIVE_REQUEST_TIMEOUT)
+				expect(yield* Fiber.join(thumbnail)).toEqual(Option.none())
+				expect(yield* Fiber.join(trash)).toMatchObject({ _tag: "DesktopFailed" })
+				expect(yield* Fiber.join(picture)).toEqual(Option.none())
+				yield* TestClock.adjust("1 hour")
+				expect(asked.pollUnsafe()).toBeUndefined()
+				yield* Fiber.interrupt(asked)
+			}).pipe(Effect.provide(TestClock.layer())),
+		))
 })
