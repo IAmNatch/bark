@@ -9,7 +9,15 @@ import {
 	TOP_BAR_HEIGHT,
 } from "@bark/protocol"
 import { activeTab } from "../tabs.ts"
-import { shownTheme, themeTokens, blendedColors, grainOpacity, averageColor } from "../theme.ts"
+import {
+	shownTheme,
+	shownWindowOpacity,
+	themeTokens,
+	blendedColors,
+	grainOpacity,
+	averageColor,
+	windowVeil,
+} from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
 import { mixOklab, mixSrgb } from "./mix.ts"
@@ -361,6 +369,7 @@ export const styleEnvironment = (browser: BrowserState | null) => {
 export const paintEnvironment = (browser: BrowserState | null) => ({
 	backdrop: shownTheme(browser).backdrop,
 	page: browser?.addressBar === "TopBar" ? activeTab(browser)?.color : null,
+	opacity: shownWindowOpacity(browser),
 })
 
 // A picker preview needs only the gradient. Building text and toolbar roles
@@ -376,8 +385,10 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	return attrs
 }
 
+type ThemePaintInputs = Omit<ReturnType<typeof paintEnvironment>, "opacity"> & { readonly opacity?: number }
+
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
-export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironment>) => {
+export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) => {
 	const tokens = themeTokens(backdrop)
 	const ink = palette(tokens)
 	const bar = { ...ink }
@@ -414,6 +425,13 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 	attrs["ink-shine"] = tokens.light ? mixSrgb(ink.accent, 0.6, "#ffffff") : "#ffffff"
 	// `.window-button:disabled`: a drawn window button with nothing to do.
 	attrs["window-idle"] = tokens.light ? "#0000001f" : "#ffffff2e"
+	// Settings ▸ Appearance ▸ Window opacity: the window draws its theme this strongly, over the desktop
+	// (`windowOpacity`), and the sidebar shields its text with a veil of the scheme's paper (`--veil`).
+	attrs.windowOpacity = String(opacity)
+	attrs["window-veil"] = transparent(
+		tokens.light ? "#ffffff" : "#000000",
+		windowVeil(backdrop.scheme, opacity),
+	)
 	attrs.surface = page ?? (tokens.light ? "#ffffff" : "#1c1c1e")
 	// `--backdrop-solid`, and a card on it (`.media-player`): opaque, so what lies behind a card that
 	// covers another does not show through it.
@@ -580,6 +598,8 @@ export const compileStyles = ({
 						: "#febc2e"
 		// `.sidebar > *` and `.window-buttons`: `-webkit-app-region: no-drag`, the gaps in them too.
 		if ((inside("sidebar") && !has("titlebar")) || has("window-buttons")) attrs.drag = "none"
+		// `.sidebar`: a veil over the see-through window, clear while the window is solid (`themePaint`).
+		if (has("sidebar")) attrs.fill = "window-veil"
 		// `.titlebar` is a flex row: in the narrowest sidebar the lights' room and the buttons all give.
 		if (inside("titlebar") && (has("traffic-lights") || has("icon-button"))) attrs.shrink = "1"
 		// `.app::before`: with the top bar on, the bar and the page read as one floating card.

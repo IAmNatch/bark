@@ -21,7 +21,8 @@ use backdrop::{Gradients, TILE};
 use raw_window_handle::RawWindowHandle;
 use rune::Live;
 use rune::{
-    App, AppSpec, Chrome, Cx, El, GrowthSpec, ScrollSpec, TextStyle, col, color::hex, row, text,
+    App, AppSpec, Chrome, Cx, El, GrowthSpec, ScrollSpec, TextStyle, WindowOptions, col, color::hex, row,
+    text,
 };
 use rune::{Cursor, ImageCache, Phase};
 use rune::{Key, Pixels, TextEdit};
@@ -710,7 +711,7 @@ impl Tree {
                     .clip_rounded(0.)
                     .child(pinned().pixels(image))
                     .children(veil)
-                    .layer_opacity(number("backdrop").unwrap_or(1.));
+                    .layer_opacity(item.strength().unwrap_or(1.));
                 wrap = wrap.child(
                     pinned()
                         .key("wash")
@@ -1443,10 +1444,17 @@ impl Item {
     fn class(&self, c: &str) -> bool {
         self.tokens("class")(c)
     }
-    // The theme's picture when the part shows it as a wash (`backdrop` under 1) over what
+    // How strongly the part shows its theme: a part's `backdrop`, or the window's own opacity
+    // (`windowOpacity`, Settings ▸ Appearance), under which the desktop shows through the
+    // window's clear Metal layer.
+    fn strength(&self) -> Option<f32> {
+        let named = |key: &str| self.attrs.get(key)?.parse::<f32>().ok();
+        named("backdrop").or_else(|| named("windowOpacity").filter(|_| self.class("app")))
+    }
+    // The theme's picture when the part shows it as a wash (its `strength` under 1) over what
     // is behind it, and not as its own opaque fill.
     fn wash(&self, grain_scale: f32) -> Option<&Pixels> {
-        let strength = self.attrs.get("backdrop")?.parse::<f32>().ok()?;
+        let strength = self.strength()?;
         let picture = self.gradient.as_ref().filter(|_| strength < 1.)?;
         Some(picture.at(grain_scale))
     }
@@ -1584,6 +1592,12 @@ fn main() {
     };
     let app = App::new(spec)
         .args(args)
+        // A clear window, so a theme drawn under full strength (`windowOpacity`) lets the
+        // desktop through, blurred by the vibrancy `Window.swift` puts behind Rune's layer.
+        .window_options(WindowOptions {
+            transparent: true,
+            ..WindowOptions::default()
+        })
         .font_smoothing(SMOOTHING)
         .compositor(metal::Metal::default())
         .chrome(Chrome {
@@ -1786,6 +1800,32 @@ mod tests {
         assert!(matches!(read("sidebar 12".into(), &mut gradients), Line::Sidebar(Some(12.))));
         assert!(matches!(read("click 9".into(), &mut gradients), Line::Click(9)));
         assert!(matches!(read(r#"{"op":"show"}"#.into(), &mut gradients), Line::Command(_)));
+    }
+
+    #[test]
+    fn the_window_washes_its_theme_over_the_desktop_below_full_opacity() {
+        let mut gradients = Gradients::default();
+        let window = |class: &str, opacity: &str, gradients: &mut Gradients| {
+            let patch = gradients
+                .decode(
+                    &json!({"put": [{"id": 1, "tag": "div", "children": [], "attrs": {
+                        "class": class, "scheme": "light", "fill": "#f4e6d8", "end": "#ead2bf",
+                        "windowOpacity": opacity,
+                    }}], "drop": []})
+                    .to_string(),
+                )
+                .unwrap();
+            patch.put.into_iter().next().unwrap()
+        };
+        let clear = window("app", "0.4", &mut gradients);
+        assert_eq!(clear.strength(), Some(0.4));
+        assert!(clear.wash(1.).is_some());
+        // Solid, it draws its picture as its own fill.
+        assert!(window("app", "1", &mut gradients).wash(1.).is_none());
+        // The opacity is the main window's: a Little Arc window takes the same table and stays solid.
+        let little = window("little-arc", "0.4", &mut gradients);
+        assert_eq!(little.strength(), None);
+        assert!(little.wash(1.).is_none());
     }
 
     #[test]

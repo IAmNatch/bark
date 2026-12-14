@@ -175,6 +175,56 @@ func followWindow(_ view: NSView) {
     axis(frame.minY, frame.height, room.height - frame.maxY, .minYMargin, .height, .maxYMargin))
 }
 
+// Settings ▸ Appearance ▸ Window opacity. Rune's window is clear (`main.rs`) and draws its theme
+// only as strongly as the setting says, so under that the sidebar's material blurs the desktop, as
+// AppKit's own sidebars do. It sits in Rune's view under its Metal layer and every page: a layer of
+// a lower zPosition composites below its siblings whatever order AppKit sorts them in.
+private enum Vibrancy {
+  // Seen, never pressed: a press falls through to Rune's view, which owns the sidebar.
+  private final class Blur: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+  }
+  private static var view: NSVisualEffectView?
+
+  static func show(_ on: Bool, in parent: NSView) {
+    if !on {
+      view?.removeFromSuperview()
+      view = nil
+      return
+    }
+    guard view == nil else { return }
+    let blur = Blur(frame: parent.bounds)
+    blur.material = .sidebar
+    blur.blendingMode = .behindWindow
+    blur.state = .followsWindowActiveState
+    blur.autoresizingMask = [.width, .height]
+    blur.wantsLayer = true
+    parent.addSubview(blur, positioned: .below, relativeTo: nil)
+    blur.layer?.zPosition = -1
+    view = blur
+  }
+}
+
+// winit centres a new window on the screen its first frame falls on, the primary display, which
+// need not be the one in use: Bark opened from the Dock on a second display came up on the other,
+// out of sight. It opens on the screen the pointer is on instead, and inside what that screen
+// leaves free of the menu bar and the Dock.
+private func placeOnActiveScreen(_ window: NSWindow) {
+  let pointer = NSEvent.mouseLocation
+  guard
+    let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
+      ?? NSScreen.main
+  else { return }
+  let room = screen.visibleFrame
+  if window.screen == screen && room.contains(window.frame) { return }
+  var frame = window.frame
+  frame.size.width = min(frame.width, room.width)
+  frame.size.height = min(frame.height, room.height)
+  frame.origin = NSPoint(x: room.midX - frame.width / 2, y: room.midY - frame.height / 2)
+  window.setFrame(frame, display: false)
+}
+
 private let sidebarClock = SidebarClock()
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
@@ -305,6 +355,8 @@ public func command(_ json: UnsafePointer<CChar>) {
     mainId = id
     shortcuts = cmd["shortcuts"] as? [String: String] ?? [:]
     window.contentMinSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
+    if let shell = content.superview { Vibrancy.show(cmd["translucent"] as? Bool == true, in: shell) }
+    placeOnActiveScreen(window)
     func size() {
       let origin = window.contentRect(forFrameRect: window.frame).origin
       emit(
@@ -400,6 +452,8 @@ public func command(_ json: UnsafePointer<CChar>) {
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   case "focusWindow": window.makeKeyAndOrderFront(nil)
+  case "translucent":
+    if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }
   case "close": Leaving.close(window)
   case "terminate": Leaving.answer(cmd["value"] as? Bool == true)
   case "maximize": window.zoom(nil)

@@ -13,10 +13,12 @@ export type Command =
 			minWidth: number
 			minHeight: number
 			fullScreenable?: boolean
+			/** The desktop shows, blurred, through the window's clear backdrop (Settings ▸ Window opacity). */
+			translucent?: boolean
 	  }
 	| { op: "stack"; id: number; pages: number[] }
 	| { op: "bounds" | "frame"; id: number; rect: Rect }
-	| { op: "visible" | "buttons" | "fullscreen" | "mute"; id: number; value: boolean }
+	| { op: "visible" | "buttons" | "fullscreen" | "mute" | "translucent"; id: number; value: boolean }
 	| { op: "radius" | "zoom"; id: number; value: number }
 	| { op: "background" | "clipboard"; id: number; value: string }
 	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }

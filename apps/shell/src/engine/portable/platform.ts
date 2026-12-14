@@ -454,8 +454,9 @@ export const portablePlatform = (
 						isFullScreen: () => full,
 						setFullScreen: (value) => transport.send({ op: "fullscreen", id, value }),
 						setButtonsVisible: (value) => transport.send({ op: "buttons", id, value }),
-						setTranslucent: () => {},
-						translucency: () => "Unsupported",
+						// The host's window is always clear; this puts the desktop's blur behind it or not.
+						setTranslucent: (value) => transport.send({ op: "translucent", id, value }),
+						translucency: () => "Live",
 						minimize: () => transport.send({ op: "minimize", id }),
 						toggleMaximized: () => transport.send({ op: "maximize", id }),
 						setProgress: (progress) =>
@@ -522,6 +523,7 @@ export const portablePlatform = (
 						minWidth: options.minimumSize.width,
 						minHeight: options.minimumSize.height,
 						fullScreenable: options.fullScreenable ?? true,
+						translucent: options.translucent === true,
 					})
 					return host
 				},
