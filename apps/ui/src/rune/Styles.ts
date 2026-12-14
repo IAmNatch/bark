@@ -403,6 +403,12 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 		bar.pressed = transparent(wash, 0.14)
 		bar.accent = bar.text
 		bar.card = bar.pressed
+	} else if (tokens.light) {
+		// With no page colour known the bar and the start page are the white `surface`, on which the
+		// sidebar's white washes vanish: the start page's field, its keys and every hover with them. They
+		// take the ink's, as a near-white page's bar does.
+		bar.hover = transparent("#000000", 0.05)
+		bar.pressed = transparent("#000000", 0.09)
 	}
 	const attrs = backdropPaint(backdrop, tokens.colors)
 	for (const [role, value] of Object.entries(ink)) attrs["ink-" + role] = value

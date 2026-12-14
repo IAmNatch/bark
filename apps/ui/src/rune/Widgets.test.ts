@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for.ts"
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -603,7 +604,7 @@ it("splits a real helper's output into lines and reports its exit", async () => 
 	const lines: string[] = []
 	const gone = vi.fn()
 	helperProcess(dir)({ line: (line) => lines.push(line), gone })
-	await vi.waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
+	await waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
 	// The last words had no newline, so they were never a message.
 	expect(lines).toEqual(["one", "two"])
 	rmSync(dir, { recursive: true, force: true })
@@ -615,7 +616,7 @@ it("stops reading a real helper that never ends its line", async () => {
 	const lines: string[] = []
 	const gone = vi.fn()
 	const helper = helperProcess(dir)({ line: (line) => lines.push(line), gone })
-	await vi.waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
+	await waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
 	expect(lines).toEqual([])
 	helper.kill()
 	rmSync(dir, { recursive: true, force: true })
@@ -625,7 +626,7 @@ it("reports a helper that cannot be started as gone", async () => {
 	vi.useRealTimers()
 	const gone = vi.fn()
 	helperProcess(join(tmpdir(), "bark-no-such-widget-dir"))({ line: () => {}, gone })
-	await vi.waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
+	await waitFor(() => expect(gone).toHaveBeenCalled(), 5000)
 })
 
 /** A view drawn by the real host, with scripted helpers behind its widgets and the patches it wrote. */
@@ -685,7 +686,7 @@ it("sizes the palette to a command's header and the box its manifest asked for",
 		{ width: 1440, height: 900 },
 	)
 	try {
-		await vi.waitFor(() => expect(all).toHaveLength(1))
+		await waitFor(() => expect(all).toHaveLength(1))
 		const [sheet] = classed(drawn(), "palette")
 		// 48 of header over the command's 120, centred, with nothing of the sheet's own around them.
 		expect(sheet?.attrs).toMatchObject({ width: "600", height: "168", left: "420", clip: "1" })
@@ -742,12 +743,12 @@ it.each([
 	vi.useRealTimers()
 	const { all, doc, state, open } = modWindow(view())
 	try {
-		await vi.waitFor(() => expect(all).toHaveLength(1))
+		await waitFor(() => expect(all).toHaveLength(1))
 		all[0]?.say(tree(...button(1, "Log")))
-		await vi.waitFor(() => expect(doc.find("Log")).toBeDefined())
+		await waitFor(() => expect(doc.find("Log")).toBeDefined())
 		state(change(open))
-		await vi.waitFor(() => expect(all[0]?.killed).toBe(true))
-		await vi.waitFor(() => expect(doc.find("Log")).toBeUndefined())
+		await waitFor(() => expect(all[0]?.killed).toBe(true))
+		await waitFor(() => expect(doc.find("Log")).toBeUndefined())
 		expect(all).toHaveLength(1)
 	} finally {
 		doc.dispose()
@@ -758,12 +759,12 @@ it("stops a view's helper on a profile switch, and the next profile's view start
 	vi.useRealTimers()
 	const { all, doc, state, open } = modWindow(view())
 	try {
-		await vi.waitFor(() => expect(all).toHaveLength(1))
+		await waitFor(() => expect(all).toHaveLength(1))
 		all[0]?.say(tree(...button(1, "Log")))
-		await vi.waitFor(() => expect(doc.find("Log")).toBeDefined())
+		await waitFor(() => expect(doc.find("Log")).toBeDefined())
 		state({ ...open, activeProfileId: ProfileId.make("work") })
-		await vi.waitFor(() => expect(all[0]?.killed).toBe(true))
-		await vi.waitFor(() => expect(all).toHaveLength(2))
+		await waitFor(() => expect(all[0]?.killed).toBe(true))
+		await waitFor(() => expect(all).toHaveLength(2))
 		// Nothing of the first profile's view is carried over: the helper starts from its source.
 		expect(doc.find("Log")).toBeUndefined()
 		expect(all[1]?.sent[0]).toContain('"start"')
@@ -778,16 +779,16 @@ it("replaces a view's helper when the mod is installed again, and stops it with 
 	const mod = view()
 	const { all, doc, state, open } = modWindow(mod)
 	try {
-		await vi.waitFor(() => expect(all).toHaveLength(1))
+		await waitFor(() => expect(all).toHaveLength(1))
 		all[0]?.say(tree(...button(1, "Old")))
-		await vi.waitFor(() => expect(doc.find("Old")).toBeDefined())
+		await waitFor(() => expect(doc.find("Old")).toBeDefined())
 		state({ ...open, mods: [{ ...mod, instance: "test.mod-2" }] })
-		await vi.waitFor(() => expect(all).toHaveLength(2))
+		await waitFor(() => expect(all).toHaveLength(2))
 		expect(all[0]?.killed).toBe(true)
 		// The first helper's last tree belongs to a view that is gone.
 		all[0]?.say(tree(...button(1, "Stale")))
 		all[1]?.say(tree(...button(1, "New")))
-		await vi.waitFor(() => expect(doc.find("New")).toBeDefined())
+		await waitFor(() => expect(doc.find("New")).toBeDefined())
 		expect(doc.find("Old")).toBeUndefined()
 		expect(doc.find("Stale")).toBeUndefined()
 		// A press goes through the host to the helper that drew the button.
@@ -812,9 +813,9 @@ it("gives Return on a mod's button to the mod's key handlers first, then presses
 	vi.useRealTimers()
 	const { all, doc } = modWindow(view())
 	try {
-		await vi.waitFor(() => expect(all).toHaveLength(1))
+		await waitFor(() => expect(all).toHaveLength(1))
 		all[0]?.say(tree(...button(1, "Save", { events: ["click", "keydown"] })))
-		await vi.waitFor(() => expect(doc.find("Save")).toBeDefined())
+		await waitFor(() => expect(doc.find("Save")).toBeDefined())
 		const sent = () => all[0]?.sent.filter((line) => line.includes('"event"')) ?? []
 		expect(doc.input({ id: doc.find("Save")!, kind: "keydown", value: "Enter" })).toBe(true)
 		expect(sent().map((line) => Schema.decodeSync(Sent)(line))).toEqual([

@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for.ts"
 import {
 	type BrowserState,
 	type Download,
@@ -6,7 +7,7 @@ import {
 	type Theme,
 	ThemeId,
 } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { blurredDisc, downloadsBox, editorBox, pickerBox, tileColumns, waveWidth } from "./Cards.ts"
 import type { Patch } from "./Host.ts"
@@ -111,7 +112,7 @@ it("draws the theme editor's handles, swatches and dials from the theme being ed
 		overlay: { _tag: "ThemeEditor" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("te-popover")).toBeDefined())
+		await waitFor(() => expect(doc.find("te-popover")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const box = editorBox(testBrowser, WINDOW.height)
 		expect(named("te-popover")[0]?.attrs).toMatchObject({
@@ -163,7 +164,7 @@ it("lays the downloads peek out as rows and grows it into tiles that fade in", a
 	})
 	const { doc, patches, state } = documentFixture("view=overlay", open(false))
 	try {
-		await vi.waitFor(() => expect(doc.find("dl-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-row")).toBeDefined())
 		const peek = projected(patches)
 		const card = peek.named("dl-card")[0]
 		// As wide as the sidebar less 8 a side, 46 over the window's foot, and it glides to a new size.
@@ -182,7 +183,7 @@ it("lays the downloads peek out as rows and grows it into tiles that fade in", a
 		expect(turning?.attrs.spin).toBe("0.9")
 
 		state(open(true))
-		await vi.waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
 		const big = projected(patches)
 		const grown = big.named("dl-card")[0]
 		expect(grown?.id).toBe(card?.id)
@@ -212,7 +213,7 @@ it("keeps the top of a finished download's picture in its row and shows it whole
 		return inside(named("dl-thumb")[0])?.find((part) => part?.tag === "img")?.attrs
 	}
 	try {
-		await vi.waitFor(() => expect(doc.find("dl-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-row")).toBeDefined())
 		// `object-fit: cover; object-position: top`, in the thumb's own 40 so it is read at that size.
 		expect(picture()).toMatchObject({
 			fit: "cover",
@@ -222,7 +223,7 @@ it("keeps the top of a finished download's picture in its row and shows it whole
 			radius: "7",
 		})
 		state(open(true))
-		await vi.waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
 		// `object-fit: contain`, 10 in from the well's edge.
 		expect(picture()).toMatchObject({ left: "10", top: "10" })
 		expect(picture()).not.toHaveProperty("fit")
@@ -239,7 +240,7 @@ it("marks the chosen profile icon and gives the name field the web's focus ring"
 		overlay: { _tag: "EditProfile", id: profile.id, anchor: { x: 60, y: 800, width: 16, height: 16 } },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("icon-picker")).toBeDefined())
+		await waitFor(() => expect(doc.find("icon-picker")).toBeDefined())
 		const { named } = projected(patches)
 		expect(named("icon-picker")[0]?.attrs).toMatchObject({ left: "60", width: "268", radius: "16" })
 		// `.icon-choice.chosen`: an accent wash inside a 1.5 ring of the focus colour.
@@ -273,7 +274,7 @@ it("tells a native field its limit and when it cannot be edited", async () => {
 		overlay: { _tag: "Feedback", sending: false, failed: false },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
+		await waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
 		const [title, details] = projected(patches).named("feedback-field")
 		// `maxlength` on the title alone, and neither `readonly` until the report is on its way.
 		expect(title?.attrs.maxlength).toBe(String(MAX_FEEDBACK_TITLE))
@@ -281,7 +282,7 @@ it("tells a native field its limit and when it cannot be edited", async () => {
 		expect([title?.attrs.readonly, details?.attrs.readonly]).toEqual([undefined, undefined])
 
 		state({ ...testBrowser, overlay: { _tag: "Feedback", sending: true, failed: false } })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(
 				projected(patches)
 					.named("feedback-field")
@@ -299,7 +300,7 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 		overlay: { _tag: "Feedback", sending: false, failed: false },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
+		await waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
 		const { named } = projected(patches)
 		// `.palette.feedback`: `width: min(520px, 100vw - 48px)`, centred.
 		expect(named("feedback")[0]?.attrs).toMatchObject({ width: "520", left: "460" })
@@ -320,7 +321,7 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 		expect(named("feedback-box")[0]?.attrs).toMatchObject({ width: "14", height: "14", radius: "4" })
 
 		state({ ...testBrowser, overlay: { _tag: "Feedback", sending: false, failed: true } })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(projected(patches).named("feedback-status")[0]?.attrs.color).toBe("#c4321f|#ff7a66"),
 		)
 	} finally {

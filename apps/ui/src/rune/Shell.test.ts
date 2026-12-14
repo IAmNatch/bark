@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for.ts"
 import { backdropOf, ProfileId, SplitId } from "@bark/protocol"
 import { Effect, Queue } from "effect"
 import { expect, it, vi } from "vitest"
@@ -270,9 +271,9 @@ it("previews the hovered split edge, clears on exit and sends only a valid edge 
 	const motion = (x: number, kind: "dragover" | "drop" = "dragover") =>
 		route({ id: 42, kind, value: "split-panes", x, rect: [260, 8, 1440, 900] })
 	try {
-		await vi.waitFor(() => expect(doc.find("split-drop-left")).toBeDefined())
+		await waitFor(() => expect(doc.find("split-drop-left")).toBeDefined())
 		motion(1)
-		await vi.waitFor(() => expect(doc.find("split-drop-preview")).toBeDefined())
+		await waitFor(() => expect(doc.find("split-drop-preview")).toBeDefined())
 		const preview = () =>
 			patches
 				.flatMap((p) => {
@@ -282,9 +283,9 @@ it("previews the hovered split edge, clears on exit and sends only a valid edge 
 				.findLast((item) => item.attrs.class?.includes("split-drop-preview"))
 		expect(preview()?.attrs).toMatchObject({ left: "0", width: "720", height: "900" })
 		motion(1200)
-		await vi.waitFor(() => expect(preview()?.attrs.left).toBe("720"))
+		await waitFor(() => expect(preview()?.attrs.left).toBe("720"))
 		motion(720)
-		await vi.waitFor(() => expect(doc.find("split-drop-preview")).toBeUndefined())
+		await waitFor(() => expect(doc.find("split-drop-preview")).toBeUndefined())
 		motion(720, "drop")
 		motion(1300, "drop")
 		expect(send).toHaveBeenCalledExactlyOnceWith({ _tag: "SplitWithTab", id: tab, side: "Right" })

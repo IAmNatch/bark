@@ -6,15 +6,14 @@ serves `ControlRpcs` (`packages/control`) on a Unix socket only its user can ope
 `control.json` in the profile. A socket that would be too long for the profile goes in a directory of its
 own under the temp directory, which Bark refuses to listen in unless it is the user's own, not a link, and
 private to them. On Windows it is a named pipe whose name ends in a random part, new for each launch, that
-only `control.json` says. Agent control is off until it is turned on in Settings ▸ Agents (or **Allow or
-Stop Agent Control** in the View menu or the palette), which opens the socket; turning it off closes it.
+only `control.json` says. Agent control is off until it is turned on in Settings ▸ Agents (or **Turn On Agent
+Control** in the View menu or the palette), which opens the socket; turning it off closes it.
 `agent.json` keeps the choice; `BARK_CONTROL=0` or `=1` turns it off or on for one launch without saving.
 When no Bark answers, `bark` says to turn agent control on; `bark launch` with it off opens Bark in front
 and says the same instead of waiting.
 
-**Getting `bark`.** The Electron app carried it in `Bark.app/Contents/Resources/bark`; the Rune app does
-not carry it yet (see [Rune: extensions and agents](rune-extensions-and-agents.md#agent-control)). On macOS, **Install Command Line Tool…** (the View
-menu or the palette) links it to `/usr/local/bin/bark`, asking for an administrator's password when that
+**Getting `bark`.** The app carries it in `Bark.app/Contents/Resources/bark`. On macOS, **Install
+Command Line Tool…** (the View menu or the palette) links it to `/usr/local/bin/bark`, asking for an administrator's password when that
 folder is not yours to write, and offers to copy the command that gives Claude Code Bark's tools:
 `claude mcp add bark -- bark mcp`. Bark must be in Applications first, not run from its disk image. In this
 workspace, run it from source (`bun apps/cli/src/main.ts`) or build it (`bun run build` in `apps/cli`, to

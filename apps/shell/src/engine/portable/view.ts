@@ -15,7 +15,14 @@ import {
 	type View,
 	ViewFailed,
 } from "@bark/engine"
-import { type AgentFields, events, type Command, Event, RequestFailed, type Transport } from "./transport.ts"
+import {
+	type AgentFields,
+	events,
+	Event,
+	type PageTransportDefinition,
+	RequestFailed,
+	type ViewCommand,
+} from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
 import { sessionAction } from "../webkit/media-page.ts"
 
@@ -71,8 +78,16 @@ const stepped = (
 	)
 }
 
+/**
+ * Who draws a view: the engine, for a page (`PageTransport`), or the chrome, for the browser's own UI,
+ * which asks nothing of a page and keeps none.
+ */
+export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive"> & {
+	readonly send: (command: ViewCommand) => void
+}
+
 export const makeView = (
-	transport: Transport,
+	transport: ViewHost,
 	id: number,
 	profile: string | null,
 	deliver: (channel: string, message: PageMessage) => void,
@@ -82,7 +97,8 @@ export const makeView = (
 ) => {
 	const bus = events<PageEvent>()
 	const ready = Deferred.makeUnsafe<void, ViewFailed>()
-	const queued: Command[] = []
+	/** What waits for the host to have the view: what is said of it, in order. */
+	const queued: Array<() => void> = []
 	let created = false
 	let creationFailed = false
 	const disposed = Deferred.makeUnsafe<never, ViewFailed>()
@@ -95,6 +111,8 @@ export const makeView = (
 	let own = 1
 	let title = ""
 	let url = ""
+	/** The process the page renders in, as its host last said (`Commit`). */
+	let pid: number | undefined
 	let handlers: PageHandlers = {}
 	let history: PageHistory = { entries: [], index: -1 }
 	/** `history` as its owner reads it, and the `history` that was made from. */
@@ -104,11 +122,13 @@ export const makeView = (
 	let asked = false
 	let findId = 0
 	let loaded = Deferred.makeUnsafe<void>()
-	const send = (command: Command) => {
+	/** Does `say` once the host has the view, or now if it has; nothing once it is gone. */
+	const later = (say: () => void) => {
 		if (closed || creationFailed) return
-		if (created) transport.send(command)
-		else queued.push(command)
+		if (created) say()
+		else queued.push(say)
 	}
+	const send = (command: ViewCommand) => later(() => transport.send(command))
 	/**
 	 * Makes the page as large as its site is kept: it came to another site, or the site was resized. A page
 	 * that is no site's is as large as this view last made one.
@@ -177,7 +197,7 @@ export const makeView = (
 		return told.as
 	}
 	// Even a query issued in the same tick as create must wait for the native handle.
-	const request = (payload: Parameters<Transport["request"]>[0]) =>
+	const request = (payload: Parameters<ViewHost["request"]>[0]) =>
 		Deferred.await(ready).pipe(
 			Effect.andThen(() =>
 				closed
@@ -194,14 +214,15 @@ export const makeView = (
 			world,
 			...(gesture === true && { gesture }),
 		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
+	/** Bytes the host sent as base64, or none when it sent nothing (a page that shows nothing). */
+	const bytesOf = (value: unknown) =>
+		typeof value === "string" && value !== ""
+			? Option.some(new Uint8Array(Buffer.from(value, "base64")))
+			: Option.none()
 	const capture = (maxWidth?: number) =>
 		request({ op: "capture", id, maxWidth }).pipe(
 			Effect.mapError((cause) => new CaptureFailed({ cause })),
-			Effect.map((value) =>
-				typeof value === "string"
-					? Option.some(new Uint8Array(Buffer.from(value, "base64")))
-					: Option.none(),
-			),
+			Effect.map(bytesOf),
 		)
 	/** A request of agent control's (`Agent.swift`), once the page's host has it. */
 	const agent = (fields: AgentFields) =>
@@ -231,6 +252,7 @@ export const makeView = (
 		isDestroyed: frame.isDestroyed,
 		isLoading: () => loading,
 		isAudible: () => audible,
+		processId: () => pid,
 		isMuted: () => muted,
 		setMuted: (value) => {
 			muted = value
@@ -327,7 +349,14 @@ export const makeView = (
 		setVisible: (value) => send({ op: "visible", id, value }),
 		setBorderRadius: (value) => send({ op: "radius", id, value }),
 		setBackgroundColor: (value) => send({ op: "background", id, value }),
-		captureTop: () => Effect.succeedNone,
+		// The browser's own UI is no page's: its colour is the theme's.
+		captureTop: (height) =>
+			profile === null
+				? Effect.succeedNone
+				: request({ op: "captureTop", id, height }).pipe(
+						Effect.mapError((cause) => new CaptureFailed({ cause })),
+						Effect.map(bytesOf),
+					),
 	}
 	const receive = (event: Event) => {
 		if (closed || creationFailed) return
@@ -335,7 +364,7 @@ export const makeView = (
 			Ready: () => {
 				if (created) return
 				created = true
-				for (const command of queued.splice(0)) transport.send(command)
+				for (const say of queued.splice(0)) say()
 				Deferred.doneUnsafe(ready, Effect.void)
 			},
 			Start: () => {
@@ -348,6 +377,7 @@ export const makeView = (
 			// how; one that cannot say went to a new entry.
 			Commit: (event) => {
 				url = event.url
+				if (event.pid !== undefined) pid = event.pid
 				title = ""
 				history =
 					target === undefined
@@ -418,6 +448,7 @@ export const makeView = (
 				settled()
 			},
 			Crash: () => {
+				pid = undefined
 				if (audible) {
 					audible = false
 					bus.emit(PageEvent.AudioChanged({ audible }))
@@ -472,6 +503,8 @@ export const makeView = (
 			Resource: () => {},
 			Result: () => {},
 			Shortcut: () => {},
+			// What it runs is the session's (`page-menu.ts`).
+			MenuItem: () => {},
 			// A download is its profile's session's, whichever page it came from (`downloads.ts`).
 			// What a page asks its session or the browser is answered where those are known (`platform.ts`).
 			SignIn: () => {},
@@ -500,7 +533,8 @@ export const makeView = (
 		view,
 		receive,
 		resize,
-		loadUi: (query: Readonly<Record<string, string>> = {}) => send({ op: "ui", id, query }),
+		/** Does `say` once the host has the view (the UI's query, on the chrome's line). */
+		later,
 		agent,
 	}
 }

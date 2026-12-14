@@ -1,5 +1,21 @@
 import AppKit
-import WebKit
+
+/// What draws a browser engine's pages in Rune's windows. The window composites the views it gives,
+/// among Rune's own surfaces, in the order the shell stacks them, and hands it every other command for a
+/// page or a window that is not the main one. WebKit's is `WebKitPages` (`PageEngine.swift`); another
+/// engine adds one of its own and sets `pageViews` to it.
+protocol PageViewProvider {
+  /// The view that draws the page with this id, while it has one.
+  func view(_ id: Int) -> NSView?
+  /// Whether a window's `stack` waits on a page of the engine's (one shown full screen, say); the engine
+  /// keeps it and does it later.
+  func holdsStack(_ window: Int, _ cmd: Object) -> Bool
+  /// A command for one of the engine's pages, or one of its windows.
+  func receive(_ cmd: Object)
+}
+
+/// The engine whose pages this process draws.
+var pageViews: PageViewProvider = WebKitPages()
 
 // Leave the Rune window and its delegate in place. A page only takes input inside its bounds.
 private final class Pages: NSView {
@@ -272,16 +288,28 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
     key = "+"
   }
   guard let action = shortcuts[prefix + key] else { return false }
-  if id != mainId
-    && ![
-      "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut",
-      "ActualSize",
-    ].contains(action)
-  {
-    return false
-  }
+  if id != mainId && !windowActions.contains(action) { return false }
   emit("Shortcut", id, ["key": action])
   return true
+}
+
+/// What a window of its own (a Little Arc, Peek) runs on its own page; its other keys are the page's.
+private let windowActions: Set<String> = [
+  "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut", "ActualSize",
+]
+
+/// An action chosen in the menu bar (`Menu.swift`): run as its shortcut would be, in the window in
+/// front when that window runs it, and in Bark's otherwise.
+func runMenuAction(_ action: String) {
+  guard let main = mainId else { return }
+  let front = NSApp.keyWindow
+  if front !== content.window, windowActions.contains(action),
+    let id = windows.first(where: { $0.value.window === front })?.key
+  {
+    emit("Shortcut", id, ["key": action])
+    return
+  }
+  emit("Shortcut", main, ["key": action])
 }
 
 @_cdecl("bark_attach")
@@ -297,6 +325,8 @@ public func attach(
   toast.surface = content
   parent.addSubview(toast)
   WindowTree.install(shell: parent, stack: content, toast: toast)
+  // Rune's view hears the pointer whoever has the keyboard (`Pointer.swift`).
+  PointerRelay.install(on: parent)
   content.publishAppearance()
   func publishMotion() {
     toast.updateMotion()
@@ -351,6 +381,10 @@ public func command(_ json: UnsafePointer<CChar>) {
       isARepeat: false, keyCode: code)
   {
     _ = shortcut(event, window: id)
+    return
+  }
+  if op == "appMenu" {
+    AppMenu.shared.install(cmd)
     return
   }
   if op == "sidebarClock" {
@@ -421,16 +455,16 @@ public func command(_ json: UnsafePointer<CChar>) {
     return
   }
   if op == "stack" {
-    // A page WebKit shows full screen is out of its window until it is back (`PageEngine.swift`).
-    if holdsStack(id, cmd) { return }
+    // A page the engine shows full screen is out of its window until it is back.
+    if pageViews.holdsStack(id, cmd) { return }
     let parent = id == mainId ? content : windows[id]?.window.contentView
     let order: [NSView] = (cmd["pages"] as? [Int] ?? []).compactMap { key in
       if let surface = surfaces[key] { return surface }
-      return pages[key]?.view
+      return pageViews.view(key)
     }
     if id != mainId { windows[id]?.promotesOnZoom = (cmd["little"] as? Bool == true) }
     // Restacking an unchanged page tree detaches live Metal layers and
-    // WebKit views from their window, interrupting the display link.
+    // page views from their window, interrupting the display link.
     if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
       parent.subviews = order
       WindowTree.changed(parent.window)
@@ -438,9 +472,9 @@ public func command(_ json: UnsafePointer<CChar>) {
     return
   }
   guard id == mainId else {
-    apply(cmd)
+    pageViews.receive(cmd)
     if op == "bounds" {
-      if let page = pages[id]?.view { followWindow(page) }
+      if let page = pageViews.view(id) { followWindow(page) }
       toast.place()
     }
     return

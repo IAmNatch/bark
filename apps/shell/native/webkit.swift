@@ -98,7 +98,10 @@ final class PageWebView: WKWebView {
       super.willOpenMenu(menu, with: event)
       if agentClosesMenu(self, menu) { return }
       LinkMenu.shared.customise(menu)
+      menuOpening?(menu)
     }
+    /// The page's menu about to open, for its profile's own items (`PageMenus`).
+    var menuOpening: ((NSMenu) -> Void)?
     /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
     var shown: (() -> Void)?
     override func viewDidMoveToWindow() {
@@ -147,6 +150,8 @@ final class Trail {
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   let id: Int
   let ui: Bool
+  /// The profile whose page this is, or `nil` for the browser's own UI.
+  let profile: String?
     lazy var popups = PagePopups(id)
     var iconNavigation = 0
     let host = PageState()
@@ -180,6 +185,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   init(_ id: Int, _ profile: String?, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?) {
     self.id = id
     ui = profile == nil
+    self.profile = profile
     let config = WKWebViewConfiguration()
     if let profile {
       // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
@@ -231,6 +237,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
           if let self { emit("Focus", self.id) }
         }
         page.shown = { [weak self] in self?.popups.dialogs.advance() }
+        page.menuOpening = { [weak self] menu in
+          if let self, let profile = self.profile { PageMenus.shared.customise(menu, page: self.id, profile: profile) }
+        }
         watchFullscreen()
     }
       if !ui { view.uiDelegate = popups }
@@ -435,6 +444,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     var committed: Object =
       ui ? [:] : trail.step(webView.backForwardList) ?? ["entry": "Move", "by": 0]
     committed["url"] = webView.url?.absoluteString ?? ""
+    // A new site may be drawn by another process than the last (WebKit swaps them as a page goes).
+    if !ui, let pid = webProcessId(webView) { committed["pid"] = pid }
     load = .committed
     emit("Commit", id, committed)
   }
@@ -459,16 +470,31 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) { fail(error) }
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { terminated("crashed") }
+  /// The same, with why (`WKProcessTerminationReason`), which WebKit asks instead of the method
+  /// above wherever it has this one: over its memory or its processor's limit, ended by Bark, or a crash.
+  @objc(_webView:webContentProcessDidTerminateWithReason:)
+  func webView(_ webView: WKWebView, contentProcessTerminatedWith reason: Int) {
+    terminated(reason == 0 ? "oom" : reason == 1 || reason == 2 ? "killed" : "crashed")
+  }
+  private func terminated(_ reason: String) {
     answerKey()
     provisional = false
     travelling = false
     load = .none
       popups.dialogs.dismiss()
-    emit("Crash", id)
+    emit("Crash", id, ["reason": reason])
   }
 }
 var pages = [Int: Tab]()
+
+/// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
+func webProcessId(_ view: WKWebView) -> Int? {
+  guard view.responds(to: NSSelectorFromString("_webProcessIdentifier")),
+    let pid = view.value(forKey: "_webProcessIdentifier") as? Int, pid > 0
+  else { return nil }
+  return pid
+}
 
 // MARK: - Names WebKit keeps to itself
 //
@@ -1026,6 +1052,25 @@ private func encodedSnapshot(_ image: CGImage, jpeg: Bool) -> String? {
   return bytes.base64EncodedString()
 }
 
+/// The picture as `width` by `height` BGRA pixels (premultiplied, little-endian first: B, G, R, A in
+/// memory), scaled to fill them, or `nil` when it cannot be drawn.
+func bgraPixels(_ image: CGImage, width: Int, height: Int) -> Data? {
+  guard width > 0, height > 0 else { return nil }
+  var bytes = Data(count: width * height * 4)
+  let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+    guard
+      let context = CGContext(
+        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return false }
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return true
+  }
+  return drawn ? bytes : nil
+}
+
 func apply(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   let window = windows[id]?.window
@@ -1073,6 +1118,7 @@ func apply(_ cmd: Object) {
     }
   case "credentials", "trust", "external", "permission": _ = answerPage(op, cmd)
   case "devtools": tab?.openInspector()
+  case "pageMenu": if let profile { PageMenus.shared.set(profile, cmd) }
   case "agent": agentRequest(id, cmd, serial)
   case "testClick": tab?.testClick(cmd)
   case "buttons":
@@ -1159,6 +1205,25 @@ func apply(_ cmd: Object) {
       snapshotQueue.async {
         let data = encodedSnapshot(pixels, jpeg: jpeg)
         DispatchQueue.main.async { reply(serial, data, error) }
+      }
+    }
+  case "captureTop":
+    // The page's top strip, as it shows, for the top bar over it to take its colour from.
+    guard let view, !view.isHiddenOrHasHiddenAncestor, view.bounds.height > 0 else {
+      reply(serial)
+      return
+    }
+    let settings = WKSnapshotConfiguration()
+    settings.rect = CGRect(
+      x: 0, y: 0, width: view.bounds.width, height: min(view.bounds.height, max(1, cmd.number("height"))))
+    view.takeSnapshot(with: settings) { image, error in
+      guard let strip = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        reply(serial, nil, error)
+        return
+      }
+      snapshotQueue.async {
+        let pixels = bgraPixels(strip, width: strip.width, height: strip.height)
+        DispatchQueue.main.async { reply(serial, pixels?.base64EncodedString()) }
       }
     }
   case "clear":

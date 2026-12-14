@@ -1,5 +1,6 @@
+import { waitFor } from "./wait-for.ts"
 import { ArchivedTabId } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
 import { documentFixture } from "./fixture.ts"
@@ -27,7 +28,7 @@ it("makes the Shortcuts sheet as tall as its list, up to the `.palette.shortcuts
 		overlay: { _tag: "Shortcuts" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("shortcuts-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("shortcuts-row")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// `max-height: min(640px, 82vh - 24px)` in a 900 high window, and no height of its own.
 		const sheet = named("shortcuts")[0]?.attrs
@@ -72,7 +73,7 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 		overlay: { _tag: "Archive" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("archive-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("archive-row")).toBeDefined())
 		const { named, inside } = projected(patches)
 		expect(named("archive")[0]?.attrs).toMatchObject({ maxHeight: "600" })
 		const rows = named("archive-row")
@@ -105,7 +106,7 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 it("says the Archive is empty under a rule, in the middle of a sheet no taller than that", async () => {
 	const { doc, patches } = documentFixture("view=overlay", { ...testBrowser, overlay: { _tag: "Archive" } })
 	try {
-		await vi.waitFor(() => expect(doc.find("archive-empty")).toBeDefined())
+		await waitFor(() => expect(doc.find("archive-empty")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const empty = named("archive-empty")[0]
 		expect(empty?.attrs).toMatchObject({ ruleTop: "ink-line", align: "center", color: "ink-muted" })

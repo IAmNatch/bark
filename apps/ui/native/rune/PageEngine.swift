@@ -924,8 +924,16 @@ extension Tab {
   }
 }
 
+/// WebKit's pages in Rune's windows (`PageViewProvider`): the views of `webkit.swift`'s tabs, which take
+/// its commands (`apply`).
+struct WebKitPages: PageViewProvider {
+  func view(_ id: Int) -> NSView? { pages[id]?.view }
+  func holdsStack(_ window: Int, _ cmd: Object) -> Bool { webKitHoldsStack(window, cmd) }
+  func receive(_ cmd: Object) { apply(cmd) }
+}
+
 /// Whether a window's `stack` waits for a page of its to leave full screen. It is kept, and done then.
-func holdsStack(_ window: Int, _ cmd: Object) -> Bool {
+func webKitHoldsStack(_ window: Int, _ cmd: Object) -> Bool {
   let order = cmd["pages"] as? [Int] ?? []
   if pages.values.contains(where: {
     $0.host.fullscreen && ($0.host.window == window || order.contains($0.id))
@@ -1021,6 +1029,80 @@ final class LinkMenu: NSObject {
       item.representedObject = LinkChoice(place, original)
       menu.insertItem(item, at: index + offset)
     }
+  }
+}
+
+// MARK: - The profile's own items in the page's menu
+//
+// WebKit's menu opens at once, with no time to ask the shell what to add, so each profile's items
+// (its mods' commands) wait here, as the shell last said (`Session.setPageMenu`). Each shows where
+// its context is under the pointer, which WebKit's own items say: a link, an image, or a selection.
+
+private struct PageMenuItem {
+  let key: Int
+  let label: String
+  let context: String
+}
+
+final class PageMenus: NSObject {
+  static let shared = PageMenus()
+  private var menus = [String: (label: String, items: [PageMenuItem])]()
+
+  func set(_ profile: String, _ cmd: Object) {
+    let items = (cmd["items"] as? [Object] ?? []).compactMap { item -> PageMenuItem? in
+      guard let key = item["key"] as? Int, let label = item["label"] as? String,
+        let context = item["context"] as? String
+      else { return nil }
+      return PageMenuItem(key: key, label: label, context: context)
+    }
+    if items.isEmpty {
+      menus.removeValue(forKey: profile)
+    } else {
+      menus[profile] = (cmd["label"] as? String ?? "", items)
+    }
+  }
+
+  /// What is under the pointer, as WebKit's own items for it say.
+  private static func contexts(_ menu: NSMenu) -> Set<String> {
+    let ids = Set(menu.items.compactMap { $0.identifier?.rawValue })
+    var found: Set<String> = ["page"]
+    if !ids.isDisjoint(with: ["WKMenuItemIdentifierOpenLink", "WKMenuItemIdentifierCopyLink"]) {
+      found.insert("link")
+    }
+    if !ids.isDisjoint(with: ["WKMenuItemIdentifierCopyImage", "WKMenuItemIdentifierDownloadImage"]) {
+      found.insert("image")
+    }
+    if !ids.isDisjoint(with: [
+      "WKMenuItemIdentifierCopy", "WKMenuItemIdentifierLookUp", "WKMenuItemIdentifierSearchWeb",
+    ]) {
+      found.insert("selection")
+    }
+    return found
+  }
+
+  /// Adds the profile's items that show here to the end of the menu, in a submenu of their own.
+  func customise(_ menu: NSMenu, page id: Int, profile: String) {
+    guard let shown = menus[profile] else { return }
+    let here = Self.contexts(menu)
+    let items = shown.items.filter { here.contains($0.context) }
+    guard !items.isEmpty else { return }
+    let submenu = NSMenu(title: shown.label)
+    for item in items {
+      let entry = NSMenuItem(title: item.label, action: #selector(choose(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.tag = item.key
+      entry.representedObject = id
+      submenu.addItem(entry)
+    }
+    let holder = NSMenuItem(title: shown.label, action: nil, keyEquivalent: "")
+    holder.submenu = submenu
+    menu.addItem(.separator())
+    menu.addItem(holder)
+  }
+
+  @objc private func choose(_ sender: NSMenuItem) {
+    guard let page = sender.representedObject as? Int else { return }
+    emit("MenuItem", page, ["key": sender.tag])
   }
 }
 

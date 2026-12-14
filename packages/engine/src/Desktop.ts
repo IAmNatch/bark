@@ -124,8 +124,11 @@ export interface DesktopDefinition {
 	readonly setDockIcon: (path: string) => boolean
 	/** A PNG of the file, `size` wide: its Quick Look thumbnail, or its icon when it has none. */
 	readonly thumbnail: (path: string, size: number) => Effect.Effect<Option.Option<Uint8Array>>
-	/** The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels. */
-	readonly pixels: (image: Uint8Array, size: number) => Option.Option<Uint8Array>
+	/**
+	 * The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels, or none when the
+	 * system cannot decode it.
+	 */
+	readonly pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>
 
 	/** The app's directories. */
 	readonly path: (name: "userData" | "appData" | "downloads") => string

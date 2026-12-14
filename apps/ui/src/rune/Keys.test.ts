@@ -1,5 +1,6 @@
+import { waitFor } from "./wait-for.ts"
 import { type MenuEntry, MenuId } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
@@ -54,7 +55,7 @@ const openMenu = () =>
 it("jumps an open menu to the row a typed character starts, and leaves a held âŒ˜ to the shortcut", async () => {
 	const { doc, patches, commands } = openMenu()
 	try {
-		await vi.waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
+		await waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
 		const lit = () =>
 			[...projected(patches).values()]
 				.filter((item) => {
@@ -65,18 +66,18 @@ it("jumps an open menu to the row a typed character starts, and leaves a held âŒ
 		// The native side reports a character nothing in the tree took as a key on the document.
 		const type = (value: string, meta = false) => doc.input({ id: 0, kind: "keydown", value, meta })
 		expect(type("c")).toBe(true)
-		await vi.waitFor(() => expect(lit()).toEqual(["Copy Link"]))
+		await waitFor(() => expect(lit()).toEqual(["Copy Link"]))
 		// On from the highlighted row, past the one that cannot be chosen, whatever the case.
 		type("C")
-		await vi.waitFor(() => expect(lit()).toEqual(["Close Tab"]))
+		await waitFor(() => expect(lit()).toEqual(["Close Tab"]))
 		type("c")
-		await vi.waitFor(() => expect(lit()).toEqual(["Copy Link"]))
+		await waitFor(() => expect(lit()).toEqual(["Copy Link"]))
 		type("d", true)
 		type("x")
 		await new Promise((resolve) => setTimeout(resolve, 30))
 		expect(lit()).toEqual(["Copy Link"])
 		type("m")
-		await vi.waitFor(() => expect(lit()).toEqual(["Move to Profile"]))
+		await waitFor(() => expect(lit()).toEqual(["Move to Profile"]))
 		expect(commands).toEqual([])
 	} finally {
 		doc.dispose()
@@ -86,19 +87,19 @@ it("jumps an open menu to the row a typed character starts, and leaves a held âŒ
 it("opens a submenu with Right, closes one level with Escape and chooses with Return", async () => {
 	const { doc, commands } = openMenu()
 	try {
-		await vi.waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
+		await waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
 		const key = (value: string) => doc.input({ id: 0, kind: "keydown", value })
 		key("m")
 		key("ArrowRight")
-		await vi.waitFor(() => expect(doc.find("Work")).toBeDefined())
+		await waitFor(() => expect(doc.find("Work")).toBeDefined())
 		key("Escape")
-		await vi.waitFor(() => expect(doc.find("Work")).toBeUndefined())
+		await waitFor(() => expect(doc.find("Work")).toBeUndefined())
 		expect(commands).toEqual([])
 		key("Enter")
-		await vi.waitFor(() => expect(doc.find("Work")).toBeDefined())
+		await waitFor(() => expect(doc.find("Work")).toBeDefined())
 		key("End")
 		key("Enter")
-		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "ChooseMenuItem", menu: 7, item: 11 }]))
+		await waitFor(() => expect(commands).toEqual([{ _tag: "ChooseMenuItem", menu: 7, item: 11 }]))
 	} finally {
 		doc.dispose()
 	}
@@ -107,10 +108,10 @@ it("opens a submenu with Right, closes one level with Escape and chooses with Re
 it("closes the whole menu on Escape with no submenu open", async () => {
 	const { doc, commands } = openMenu()
 	try {
-		await vi.waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
+		await waitFor(() => expect(doc.find("Close Tab")).toBeDefined())
 		doc.input({ id: 0, kind: "keydown", value: "ArrowDown" })
 		doc.input({ id: 0, kind: "keydown", value: "Escape" })
-		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "DismissMenu", menu: 7 }]))
+		await waitFor(() => expect(commands).toEqual([{ _tag: "DismissMenu", menu: 7 }]))
 	} finally {
 		doc.dispose()
 	}

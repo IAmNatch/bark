@@ -113,6 +113,7 @@ import {
 	type FeedbackKind,
 	MAX_FEEDBACK_DETAILS,
 	MAX_FEEDBACK_TITLE,
+	MAX_RUNTIME_VERSIONS,
 	type Toast,
 	type ToastKind,
 	ThemeId as ThemeIdSchema,
@@ -292,6 +293,8 @@ import {
 	type PermissionRequest,
 	type HostWindow,
 	type Page,
+	type PageMenu,
+	type PageMenuContext,
 	PageEvent,
 	type PageId,
 	type PageMessage,
@@ -305,6 +308,19 @@ import {
 export const StartUrl = Context.Reference<string>("bark/StartUrl", {
 	defaultValue: () => "https://www.google.com",
 })
+/** The submenu of a page's menu that holds the mods' commands. */
+const MOD_MENU = "Bark mods"
+
+/** Whether an item of a page's menu for `context` shows in the menu asked for with `params`. */
+const shownAt = (context: PageMenuContext, params: ContextMenuRequest) =>
+	Match.value(context).pipe(
+		Match.when("page", () => true),
+		Match.when("link", () => params.linkUrl !== ""),
+		Match.when("selection", () => params.selection !== ""),
+		Match.when("image", () => params.image),
+		Match.exhaustive,
+	)
+
 /** The UI's build draws the overlays instead of the sidebar when it is loaded with this. */
 const OVERLAY_QUERY = { view: "overlay" }
 /**
@@ -1106,6 +1122,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const sendState = () => {
 			if (tearingDown()) return
 			publishedAt = performance.now()
+			sendPageMenus()
 			const snapshot = state()
 			// The icons that state shows are kept; past the limits, the others may go (`favicons.ts`).
 			icons.settle()
@@ -2740,6 +2757,53 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** The page's menu; `pageOwner` is the profile of a page that is no tab's (Peek's, a Little Arc's). */
+		/**
+		 * The mods' commands a page's menu offers (`contextMenu` in a mod's manifest), each where it shows.
+		 * One chosen runs only while its mod is the one it was and still has the command.
+		 */
+		const modMenuOf = (owner: Profile): PageMenu => ({
+			label: MOD_MENU,
+			items: owner.mods.views().flatMap((mod) => {
+				const { id, name, ui } = mod.manifest
+				return (ui?.commands ?? []).flatMap((entry) =>
+					entry.contextMenu === undefined || !modCommand(mod, entry.id)
+						? []
+						: [
+								{
+									label: name + " · " + entry.title,
+									context: entry.contextMenu,
+									run: () => {
+										const next = owner.mods.find(id)
+										if (next?.instance === mod.instance && modCommand(next, entry.id))
+											popOutMod(owner, id, entry.id, entry.height)
+									},
+								},
+							],
+				)
+			}),
+		})
+
+		/** What each profile's pages' own menus were last given (`Session.setPageMenu`), as `pageMenuKey`. */
+		const pageMenusSent = new WeakMap<Profile, string>()
+		/**
+		 * Gives the engine the mods' items for each profile's pages, on an engine that shows those menus
+		 * itself: again only once they changed.
+		 */
+		const sendPageMenus = () => {
+			for (const owner of profiles) {
+				const setPageMenu = owner.session.setPageMenu
+				if (setPageMenu === undefined) continue
+				const menu = modMenuOf(owner)
+				const key = JSON.stringify([
+					owner.mods.views().map((mod) => mod.instance),
+					menu.items.map(({ label, context }) => [label, context]),
+				])
+				if (pageMenusSent.get(owner) === key) continue
+				pageMenusSent.set(owner, key)
+				setPageMenu(menu)
+			}
+		}
+
 		const contextMenu = (contents: Page, params: ContextMenuRequest, pageOwner?: Profile) => {
 			const contentsTab = tabIdOf(contents)
 			const owner =
@@ -2814,30 +2878,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				MenuItem.Action({ label: "Reload", run: contents.reload }),
 			)
 			// Match in the host. A mod receives no selected text, site address or target URL.
-			const modItems = owner.mods.views().flatMap((mod) => {
-				const { id, name, ui } = mod.manifest
-				return (ui?.commands ?? []).flatMap((entry) => {
-					if (!entry.contextMenu || !modCommand(mod, entry.id)) return []
-					if (
-						(entry.contextMenu === "link" && !params.linkUrl) ||
-						(entry.contextMenu === "selection" && !params.selection) ||
-						(entry.contextMenu === "image" && !params.image)
-					)
-						return []
-					return [
-						MenuItem.Action({
-							label: name + " · " + entry.title,
-							run: () => {
-								const next = owner.mods.find(id)
-								if (next?.instance === mod.instance && modCommand(next, entry.id))
-									popOutMod(owner, id, entry.id, entry.height)
-							},
-						}),
-					]
-				})
-			})
+			const modItems = modMenuOf(owner).items.flatMap(({ label, context, run }) =>
+				shownAt(context, params) ? [MenuItem.Action({ label, run })] : [],
+			)
 			if (modItems.length)
-				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: "Bark mods", items: modItems }))
+				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: MOD_MENU, items: modItems }))
 			const fromExtensions = owner.session.extensions.menuItems(contents, params)
 			if (fromExtensions.length > 0) items.push(MenuItem.Separator(), ...fromExtensions)
 			items.push(
@@ -4377,8 +4422,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			platform: process.platform,
 			arch: process.arch,
 			osVersion: release(),
-			electron: engine.runtimeVersions?.electron ?? "",
-			chromium: engine.runtimeVersions?.chromium ?? "",
+			engine: engine.version,
+			runtime: Object.fromEntries(
+				Object.entries(engine.runtimeVersions ?? {}).slice(0, MAX_RUNTIME_VERSIONS),
+			),
 			extensions: profile.session.extensions.list().length,
 			profiles: profiles.filter((each) => !each.private).length,
 		})

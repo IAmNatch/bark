@@ -77,6 +77,14 @@ export const unreachable = (upstream: string) => (error: unknown) => {
 }
 
 /** The issue's body: what was written, the screenshot, and what Bark runs on. */
+/** A row for each runtime version a report gives, and for an Electron Bark's two. */
+const runtimeRows = (diagnostics: NonNullable<FeedbackReport["diagnostics"]>) =>
+	[
+		...Object.entries(diagnostics.runtime ?? {}),
+		...(diagnostics.electron === undefined ? [] : [["Electron", diagnostics.electron] as const]),
+		...(diagnostics.chromium === undefined ? [] : [["Chromium", diagnostics.chromium] as const]),
+	].map(([name, version]) => `| ${tableCell(name)} | ${tableCell(version)} |`)
+
 export const issueBody = (report: FeedbackReport, screenshotUrl: string | null) => {
 	const details = report.details.trim() === "" ? "_No details given._" : unmention(report.details)
 	const sections = [details]
@@ -91,8 +99,10 @@ export const issueBody = (report: FeedbackReport, screenshotUrl: string | null) 
 				"| --- | --- |",
 				`| Bark | ${tableCell(diagnostics.version)} |`,
 				`| System | ${tableCell(`${diagnostics.platform} ${diagnostics.osVersion} (${diagnostics.arch})`)} |`,
-				`| Electron | ${tableCell(diagnostics.electron)} |`,
-				`| Chromium | ${tableCell(diagnostics.chromium)} |`,
+				...(diagnostics.engine === undefined
+					? []
+					: [`| Engine | ${tableCell(diagnostics.engine)} |`]),
+				...runtimeRows(diagnostics),
 				`| Extensions | ${tableCell(diagnostics.extensions)} |`,
 				`| Profiles | ${tableCell(diagnostics.profiles)} |`,
 			].join("\n"),

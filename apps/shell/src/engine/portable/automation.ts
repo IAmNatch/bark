@@ -1,11 +1,11 @@
 /**
  * What agent control makes of a portable host's pages beside tabs (`Engine.automation`): a page out of
  * sight at a device's size (`screenshot_devices`, styled shots), and the page an agent's script runs in
- * (`run_code`). Only on a host whose pages can be driven (`Transport.drive`).
+ * (`run_code`). Only on a host whose pages can be driven (`PageTransport.drive`).
  */
 import { Effect, FiberSet, Schema } from "effect"
 import { type Automation, type Page, type View, ViewFailed } from "@bark/engine"
-import type { AgentFields, Event, RequestFailed, Transport } from "./transport.ts"
+import type { AgentFields, Event, PageTransportDefinition, RequestFailed } from "./transport.ts"
 
 /** A picture in what a script and Bark send each other, which JSON has no bytes for. */
 const BYTES = "$bytes"
@@ -29,7 +29,7 @@ const encodeAnswer = (value: unknown) =>
 const SCRIPT_PROFILE = "bark-agent-script"
 
 export const portableAutomation = (
-	transport: Transport,
+	transport: PageTransportDefinition,
 	/** A new page in the profile's session. */
 	create: (profile: string) => View,
 	/** A request of agent control's to the page (`Agent.swift`). */

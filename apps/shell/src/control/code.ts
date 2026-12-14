@@ -126,11 +126,11 @@ export const runCode = (run: CodeRun) =>
 
 /**
  * An error's message as the page threw it. A host's failure holds what the page said as its `cause`
- * (`RequestFailed`); WebKit says what a script threw after its own words, which say nothing new.
+ * (`RequestFailed`), which its engine's bridge gives as the page put it.
  * BOUNDARY: whatever the page's host failed with.
  */
 const messageOf = (error: unknown): string => {
 	if (error instanceof Error && error.message === "" && error.cause !== undefined)
 		return messageOf(error.cause)
-	return (error instanceof Error ? error.message : String(error)).replace(/^exception: /, "")
+	return error instanceof Error ? error.message : String(error)
 }
