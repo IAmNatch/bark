@@ -108,6 +108,11 @@ interface Item {
 export interface Patch {
 	readonly put: readonly Item[]
 	readonly drop: readonly number[]
+	/**
+	 * The whole tree rather than what changed: the native side drops whatever it leaves out. Sent when the
+	 * native side lost a patch (`resync`).
+	 */
+	readonly snapshot?: true
 }
 
 function project(
@@ -280,6 +285,8 @@ export const runeHost = (
 	// draws, so the native side glides their rows to their new places instead of landing them.
 	let glide: number | undefined
 	let glides = 0
+	/** The next commit puts every live part, as a snapshot (`resync`). */
+	let whole = false
 	const commit = () => {
 		const state = browser()
 		if (surface && !Equal.equals(anchor, state?.overlay ?? null)) {
@@ -400,7 +407,10 @@ export const runeHost = (
 		}
 		dirty.forEach(update)
 		glide = undefined
-		if (put.length || drop.length) write({ put, drop })
+		if (whole) {
+			whole = false
+			write({ put, drop, snapshot: true })
+		} else if (put.length || drop.length) write({ put, drop })
 		if (widgetDir && state)
 			for (const [owner, session] of widgets) {
 				const mod = state.mods.find((m) => m.manifest.id === owner.attrs.get("data-mod"))
@@ -761,6 +771,18 @@ export const runeHost = (
 		indexed: () => ids.size,
 		refresh: () => {
 			refresh()
+			commit()
+		},
+		/**
+		 * Sends every live part again as one snapshot, for a native side that lost a patch and so no longer
+		 * holds the tree this host thinks it does.
+		 */
+		resync: () => {
+			for (const node of live.values()) {
+				node.item = undefined
+				dirty.add(node)
+			}
+			whole = true
 			commit()
 		},
 		find: (name: string, checked?: boolean) => {

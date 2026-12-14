@@ -6293,6 +6293,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
 			/** ⌘Q from the app menu: asks first unless Settings says not to. */
 			requestQuit: () => void runFork(requestQuit),
+			/** Says something the host has to say in a toast, such as a part of its window that failed. */
+			showToast: (kind: ToastKind) => showToast(kind),
 			run,
 			state,
 			/** The state as agents see it: none of the Private profile (`private.ts`). */

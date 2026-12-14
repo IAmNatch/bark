@@ -30,8 +30,12 @@ const PALETTE_LAYERS: ReadonlySet<string> = new Set([
 	"Settings",
 ])
 
+/** How many times a document that failed is mounted again before it is left failed. */
+const REMOUNTS = 1
+
 // A document has its own subscriptions, element IDs, input focus and native layer.
 // Only web content goes through the page engine.
+// A document that fails is mounted again, `REMOUNTS` times; after that `failed` hears of it, to say so.
 export function runeDocument(
 	id: number,
 	write: (line: string) => void,
@@ -39,6 +43,8 @@ export function runeDocument(
 	fixture?: string,
 	widgetDir?: string | Launch,
 	pictures?: PictureStream,
+	// BOUNDARY: whatever the document died with.
+	failed?: (view: string, error: unknown) => void,
 ) {
 	let size = { width: 1, height: 1 }
 	let state: BrowserState | null = null
@@ -81,6 +87,8 @@ export function runeDocument(
 	)
 	let cover: number | undefined
 	let phase = ""
+	/** Every phase the intro has been in, in order, so a check that looks late still sees a short one. */
+	const phases: string[] = []
 	const patch = (patch: Patch) => {
 		const intro = patch.put.find((item) => item.attrs.phase !== undefined)
 		if (intro || (cover !== undefined && patch.drop.includes(cover))) {
@@ -88,6 +96,7 @@ export function runeDocument(
 			const next = intro?.attrs.phase ?? ""
 			if (next !== phase) {
 				phase = next
+				phases.push(next)
 				control(
 					"introPhase",
 					phase === "Opening" && state?.overlay && state.overlay._tag !== "Intro" ? "" : phase,
@@ -100,12 +109,13 @@ export function runeDocument(
 		}
 
 		replay?.update(patch)
-		write("surface " + id + " " + JSON.stringify(patch))
+		write((patch.snapshot ? "surface-snapshot " : "surface ") + id + " " + JSON.stringify(patch))
 		pictures?.patch(patch)
 	}
 	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)
 	let stop: (() => void) | undefined
-	return {
+	let remounts = 0
+	const doc = {
 		check: (name: string) => {
 			const key = host.find(name)
 			if (key === undefined) throw new Error("Missing " + name)
@@ -114,7 +124,13 @@ export function runeDocument(
 		windowBlur: host.windowBlur,
 		coverDrawn: () => Deferred.doneUnsafe(coverReady, Effect.void),
 		introPhase: () => phase,
+		/** How many phases the intro has been in so far, to look for one from there (`introReached`). */
+		introMark: () => phases.length,
+		/** Whether the intro has been in `name` since `mark`, even if it has moved on since. */
+		introReached: (name: string, mark = 0) => phases.indexOf(name, mark) >= 0,
 		find: host.find,
+		/** Sends the whole tree again, for a native surface that lost a patch. */
+		resync: host.resync,
 		input: host.input,
 		resize(next: typeof size) {
 			if (next.width === size.width && next.height === size.height) return
@@ -190,10 +206,18 @@ export function runeDocument(
 						fade: Effect.sync(() => control("introSound", "fade")),
 					}),
 					Effect.scoped,
-					Effect.tapDefect((error) => Effect.sync(() => console.error("Rune document", error))),
+					Effect.catchDefect((error) =>
+						Effect.sync(() => {
+							console.error("Rune document", view, error)
+							// Once more from the start, before saying it failed.
+							if (remounts++ < REMOUNTS) doc.mount(query)
+							else failed?.(view ?? "", error)
+						}),
+					),
 				),
 			)
 			stop = () => fiber.interruptUnsafe()
 		},
 	}
+	return doc
 }

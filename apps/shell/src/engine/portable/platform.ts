@@ -122,7 +122,9 @@ export const portablePlatform = (
 			| "drawsMenus"
 			| "unsupported"
 			| "ask"
+			| "askNow"
 			| "askWithCheckbox"
+			| "choose"
 			| "pickFile"
 			| "share"
 			| "writePng"
@@ -535,9 +537,9 @@ export const portablePlatform = (
 					...(appearance?.unsupported ?? []),
 				],
 				popupAppMenu: () => {},
-				choose: () => Effect.succeedNone,
+				choose: appearance?.choose ?? (() => Effect.succeedNone),
 				ask: appearance?.ask ?? ((_, box) => Effect.succeed(box.cancelButton ?? 0)),
-				askNow: (_, box) => box.cancelButton ?? 0,
+				askNow: appearance?.askNow ?? ((_, box) => box.cancelButton ?? 0),
 				askWithCheckbox:
 					appearance?.askWithCheckbox ??
 					((_, box) => Effect.succeed({ button: box.cancelButton ?? 0, checked: false })),

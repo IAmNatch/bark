@@ -53,7 +53,7 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 			apply(wheel(gesture, { dx, dy, at: performance.now() }, ctx))
 			timer = setTimeout(() => apply(quiet(gesture, ctx)), SWIPE_QUIET_MS)
 		}
-		return (event: typeof Input.Type) => {
+		const input = (event: typeof Input.Type) => {
 			const state = browser()
 			if (event.kind === "swipe" && state) {
 				swipe(state, event.x ?? 0, event.y ?? 0)
@@ -81,4 +81,6 @@ export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | L
 			else return host.input(event)
 			return true
 		}
+		// What the window takes in, and a way to send it the whole tree again when it lost a patch.
+		return Object.assign(input, { resync: host.resync })
 	})

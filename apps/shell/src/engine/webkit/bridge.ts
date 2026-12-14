@@ -15,10 +15,27 @@ const keyRequest = Schema.TaggedStruct("SecurityKey", {
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
 
+/** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
+const KEPT_STDERR = 20
+
+/** How the child went: its exit code, or the signal that ended it, and the last it said on stderr. */
+export interface WebKitExit {
+	readonly code: number | null
+	readonly signal: NodeJS.Signals | null
+	readonly stderr: ReadonlyArray<string>
+}
+
 /** One local child, one ordered command pipe. Request ids are separate from page identities. */
 export const webKit = (executable: string, assets: string, handleLine?: (line: string) => boolean) => {
 	// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
-	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "inherit"] })
+	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "pipe"] })
+	// What the child says on stderr still reaches the terminal, and its last lines are kept.
+	const said: string[] = []
+	child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk))
+	createInterface({ input: child.stderr }).on("line", (line) => {
+		said.push(line)
+		if (said.length > KEPT_STDERR) said.shift()
+	})
 	const write = (line: string) => {
 		if (child.stdin.writable) child.stdin.write(line + "\n")
 	}
@@ -27,18 +44,19 @@ export const webKit = (executable: string, assets: string, handleLine?: (line: s
 	createInterface({ input: child.stdout }).on("line", (line) => {
 		if (!handleLine?.(line)) receive(line)
 	})
-	const exited = new Promise<number>((resolve) => {
-		child.once("exit", (code) => {
+	const exit = new Promise<WebKitExit>((resolve) => {
+		child.once("exit", (code, signal) => {
 			transport.quit()
-			resolve(code ?? 1)
+			resolve({ code, signal, stderr: [...said] })
 		})
 		child.once("error", (error) => {
 			console.error(error)
 			transport.quit()
-			resolve(1)
+			resolve({ code: 1, signal: null, stderr: [...said, String(error)] })
 		})
 	})
-	return { transport, exited, write, dispatch, ask }
+	const exited = exit.then(({ code }) => code ?? 1)
+	return { transport, exit, exited, write, dispatch, ask }
 }
 
 /** The standalone child and the embedded WKWebView use the same commands and native events. */

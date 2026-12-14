@@ -14,7 +14,9 @@ import {
 type NativeDesktop = Pick<
 	DesktopDefinition,
 	| "ask"
+	| "askNow"
 	| "askWithCheckbox"
+	| "choose"
 	| "pickFile"
 	| "share"
 	| "writePng"
@@ -27,18 +29,33 @@ type NativeDesktop = Pick<
 
 const Answer = Schema.Struct({ button: Schema.Int, checked: Schema.Boolean })
 const decodeAnswer = Schema.decodeUnknownOption(Answer)
-/** A path, or a picture as base64. */
+/** A path, a picture as base64, or the id of what was chosen. */
 const decodePath = Schema.decodeUnknownOption(Schema.String)
+
+/** What AppKit is told of an alert. */
+const alertOf = (box: MessageBox, checkbox: string | null) => ({
+	kind: box.kind,
+	message: box.message,
+	detail: box.detail ?? "",
+	buttons: box.buttons ?? ["OK"],
+	defaultButton: box.defaultButton ?? 0,
+	cancelButton: box.cancelButton ?? null,
+	checkbox,
+})
 
 /**
  * `write` sends a line that needs no answer, and `request` one the native side answers, however long the
  * person takes. A request that fails (the native process is gone) answers as the stand-ins do: the alert's
- * cancel button, no file.
+ * cancel button, no file, no choice.
+ *
+ * `askAtOnce` shows an alert whose asker cannot wait for an answer (`askNow`), in a process of its own
+ * (`bark-rune --ask`), and gives what that printed: the button pressed, or nothing when it failed.
  */
 export const nativeDesktop = (
 	write: (line: string) => void,
 	// BOUNDARY: the native side's answer, decoded here.
 	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+	askAtOnce: (alert: string) => string | undefined = () => undefined,
 ): NativeDesktop => {
 	const send = (op: string, fields: Readonly<Record<string, unknown>>) =>
 		write(JSON.stringify({ op, id: 0, ...fields }))
@@ -47,18 +64,7 @@ export const nativeDesktop = (
 		Effect.suspend(() => {
 			const token = ++alerts
 			const cancelled = { button: box.cancelButton ?? 0, checked: false }
-			return request({
-				op: "ask",
-				id: 0,
-				token,
-				kind: box.kind,
-				message: box.message,
-				detail: box.detail ?? "",
-				buttons: box.buttons ?? ["OK"],
-				defaultButton: box.defaultButton ?? 0,
-				cancelButton: box.cancelButton ?? null,
-				checkbox,
-			}).pipe(
+			return request({ op: "ask", id: 0, token, ...alertOf(box, checkbox) }).pipe(
 				Effect.map((answer) => Option.getOrElse(decodeAnswer(answer), () => cancelled)),
 				Effect.orElseSucceed(() => cancelled),
 				// Nobody waits for the answer any more: the alert goes.
@@ -72,7 +78,19 @@ export const nativeDesktop = (
 		)
 	return {
 		ask: (_, box) => Effect.map(alert(box, null), ({ button }) => button),
+		askNow: (_, box) => {
+			const cancel = box.cancelButton ?? 0
+			const button = Number.parseInt(askAtOnce(JSON.stringify(alertOf(box, null))) ?? "", 10)
+			const count = box.buttons?.length ?? 1
+			// A failed alert (-1, or nothing printed) answers as its cancel button.
+			return Number.isInteger(button) && button >= 0 && button < count ? button : cancel
+		},
 		askWithCheckbox: (_, box, checkbox) => alert(box, checkbox),
+		choose: (_, sections) =>
+			request({ op: "choose", id: 0, sections }).pipe(
+				Effect.map(decodePath),
+				Effect.orElseSucceed(() => Option.none<string>()),
+			),
 		pickFile: (_, picker) =>
 			request({
 				op: "pickFile",

@@ -4,6 +4,30 @@ import { expect, it, vi } from "vitest"
 import { PALETTE_EXIT_MS } from "../overlay-exit.ts"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture, littleState, sidebar } from "./fixture.ts"
+import { runeDocument } from "./Document.ts"
+
+it("mounts a document that failed once more, then says it failed rather than leaving it dead", () => {
+	const failures: Array<string> = []
+	const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+	const doc = runeDocument(
+		7,
+		() => {},
+		() => {},
+		undefined,
+		undefined,
+		undefined,
+		(view) => failures.push(view),
+	)
+	try {
+		// No such document: it fails each time it is mounted.
+		doc.mount({ view: "missing" })
+		expect(failures).toEqual(["missing"])
+		expect(errors).toHaveBeenCalledTimes(2)
+	} finally {
+		doc.dispose()
+		errors.mockRestore()
+	}
+})
 
 it("routes the same Rune element keys to the owning Little Arc and ignores disabled navigation", async () => {
 	const first = documentFixture("view=little&id=first", littleState)

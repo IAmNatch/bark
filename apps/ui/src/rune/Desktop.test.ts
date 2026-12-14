@@ -58,6 +58,46 @@ describe("nativeDesktop", () => {
 		expect(requests[0]).toMatchObject({ op: "ask", checkbox: "Don’t ask again" })
 	})
 
+	it("asks at once in a process of its own, and answers Cancel when that fails", () => {
+		const asked: Array<unknown> = []
+		const answering = (printed: string | undefined) =>
+			nativeDesktop(
+				() => {},
+				() => Effect.never,
+				(alert) => {
+					asked.push(JSON.parse(alert))
+					return printed
+				},
+			)
+		expect(answering("0\n").askNow(window, box)).toBe(0)
+		expect(asked).toEqual([
+			{
+				kind: "Warning",
+				message: "Delete “Work”?",
+				detail: "Its tabs close.",
+				buttons: ["Delete", "Cancel"],
+				defaultButton: 0,
+				cancelButton: 1,
+				checkbox: null,
+			},
+		])
+		for (const printed of [undefined, "-1", "7", "nonsense"])
+			expect(answering(printed).askNow(window, box)).toBe(1)
+	})
+
+	it("asks which one with a native menu, and chooses nothing when it is dismissed or gone", async () => {
+		const sections = [{ title: "Share Your Screen", choices: [{ id: "screen:1", label: "Built-in" }] }]
+		const chosen = native(() => Effect.succeed("screen:1"))
+		expect(await Effect.runPromise(chosen.desktop.choose(window, sections))).toEqual(
+			Option.some("screen:1"),
+		)
+		expect(chosen.requests).toEqual([{ op: "choose", id: 0, sections }])
+		const dismissed = native(() => Effect.succeed(null))
+		expect(await Effect.runPromise(dismissed.desktop.choose(window, sections))).toEqual(Option.none())
+		const gone = native(() => Effect.fail("WebKit stopped"))
+		expect(await Effect.runPromise(gone.desktop.choose(window, sections))).toEqual(Option.none())
+	})
+
 	it("answers as Cancel when the native side is gone or says something else", async () => {
 		const gone = native(() => Effect.fail("WebKit stopped"))
 		expect(await Effect.runPromise(gone.desktop.ask(window, box))).toBe(1)

@@ -50,6 +50,10 @@ export const wordsOf = ({ kind, zoom }: ToastState): { readonly glyph: Glyph; re
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
 		Match.when("Zoomed", () => ({ glyph: "zoom" as const, text: `${zoom ?? 100}%` })),
+		Match.when("WindowFailed", () => ({
+			glyph: "reload" as const,
+			text: "Something went wrong. Restart Bark to fix it",
+		})),
 		Match.exhaustive,
 	)
 
