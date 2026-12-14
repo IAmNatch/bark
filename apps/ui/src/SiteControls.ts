@@ -244,7 +244,10 @@ const Settings = (h: H, site: Site, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Settings"),
 		SITE_PERMISSIONS.filter(
-			(permission) => permission === "Apps" || supports(browser, "SitePermissions"),
+			(permission) =>
+				permission === "Apps" ||
+				(supports(browser, "SitePermissions") &&
+					(permission !== "Notifications" || supports(browser, "WebNotifications"))),
 		).map((permission) => PermissionRow(h, permission, site)),
 		supports(browser, "Sound") &&
 			h.button

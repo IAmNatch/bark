@@ -1,5 +1,5 @@
 import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
-import type { Rect } from "@bark/protocol"
+import type { HostFeature, Rect } from "@bark/protocol"
 import type { CookieDetails } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
@@ -40,6 +40,7 @@ export type Command =
 				| "maximize"
 				| "print"
 				| "focusWindow"
+				| "devtools"
 			id: number
 	  }
 	| { op: "retire"; id: number; profile: string }
@@ -70,13 +71,20 @@ type PageCommand =
 	| { op: "stopFind"; id: number; clear: boolean }
 	/** The answer to `SignIn`: the name and password to sign in with, or neither to sign in as nobody. */
 	| { op: "credentials"; id: number; serial: number; username?: string; password?: string }
-	/** The answer to `Certificate` (whether to go on to the site anyway) and to `External` (whether to open it). */
-	| { op: "trust" | "external"; id: number; serial: number; value: boolean }
+	/**
+	 * The answer to `Certificate` (whether to go on to the site anyway), to `External` (whether to open it)
+	 * and to `Permission` (whether the page may have what it asked for).
+	 */
+	| { op: "trust" | "external" | "permission"; id: number; serial: number; value: boolean }
 	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
 	| { op: "popup"; id: number; url: string }
 
 type Request =
-	| { op: "script"; id: number; code: string; world?: number }
+	/**
+	 * `gesture` runs `code`, an expression, as if the person had clicked, and waits for the promise it may
+	 * give: what Picture in Picture and playing media ask for.
+	 */
+	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean }
 	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
 	| { op: "cookies"; id: number; profile: string; store: string | null }
 	| {
@@ -192,6 +200,21 @@ export const Event = Schema.TaggedUnion({
 		mainFrame: Schema.Boolean,
 	},
 	/**
+	 * The page asks for the camera, the microphone or the location, which nothing gives it until
+	 * `permission` answers with this `serial`. `source` is the origin of the frame that asked.
+	 */
+	Permission: {
+		id,
+		serial: Schema.Int,
+		permissions: Schema.Array(Schema.Literals(["Camera", "Microphone", "Location"])),
+		source: Schema.String,
+		mainFrame: Schema.Boolean,
+	},
+	/** The window went to the Dock, or came back from it. */
+	Minimized: { id, value: Schema.Boolean },
+	/** The app stopped being the active one: another app was, or it was hidden. `id` is 0. */
+	Resigned: { id },
+	/**
 	 * A download started, and waits to hear where it goes (`downloadTo`) or that it is not wanted
 	 * (`downloadCancel`); nothing of it arrives before. Its `id` is its own, apart from the pages' and
 	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
@@ -225,6 +248,12 @@ export interface Transport {
 	 * a page restored from the history that page gave to come back the same.
 	 */
 	readonly keepsPages?: boolean
+	/**
+	 * What the host's pages do of what a portable host otherwise lacks (`PORTABLE_LIMITS` in `platform.ts`):
+	 * its developer tools, `view-source:` pages, asking before a page uses the camera or the location, and
+	 * Picture in Picture.
+	 */
+	readonly features?: ReadonlyArray<HostFeature>
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>

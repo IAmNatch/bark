@@ -13,6 +13,7 @@ import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
 import { portablePlatform } from "./platform.ts"
+import type { Transport } from "./transport.ts"
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
 export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1]) =>
@@ -44,6 +45,8 @@ export const withBrowser = <E>(
 		runtime?: ReturnType<typeof developmentBrowser>
 		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
 		desktop?: Parameters<typeof portablePlatform>[4]
+		/** What the host's pages do of what the platform otherwise lacks (`Transport.features`). */
+		features?: Transport["features"]
 	} = {},
 ) =>
 	Effect.gen(function* () {
@@ -66,7 +69,15 @@ export const withBrowser = <E>(
 				),
 			)
 		const browserLayer = runtime.pipe(
-			Layer.provideMerge(portablePlatform(memory.transport, root, 1, false, options.desktop)),
+			Layer.provideMerge(
+				portablePlatform(
+					options.features ? { ...memory.transport, features: options.features } : memory.transport,
+					root,
+					1,
+					false,
+					options.desktop,
+				),
+			),
 		)
 		yield* Effect.gen(function* () {
 			const browser = yield* Browser

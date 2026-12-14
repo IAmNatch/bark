@@ -174,10 +174,15 @@ export const makeView = (
 					: Effect.raceFirst(transport.request(payload), Deferred.await(disposed)),
 			),
 		)
-	const run = (code: string, world?: number) =>
-		request({ op: "script", id, code, world }).pipe(
-			Effect.mapError((cause) => new ScriptFailed({ cause })),
-		)
+	/** With `gesture`, as if the person had clicked, waiting for the promise the expression may give. */
+	const run = (code: string, world?: number, gesture?: boolean) =>
+		request({
+			op: "script",
+			id,
+			code: gesture === true ? code.trim().replace(/;+$/, "") : code,
+			world,
+			...(gesture === true && { gesture }),
+		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
 	const capture = (maxWidth?: number) =>
 		request({ op: "capture", id, maxWidth }).pipe(
 			Effect.mapError((cause) => new CaptureFailed({ cause })),
@@ -190,7 +195,7 @@ export const makeView = (
 	const frame: Frame = {
 		url: () => url,
 		isDestroyed: () => closed,
-		run: (code) => run(code),
+		run: (code, userGesture) => run(code, undefined, userGesture),
 		domReady: Effect.suspend(() => Deferred.await(loaded)),
 	}
 	const page: Page = {
@@ -265,11 +270,17 @@ export const makeView = (
 		capture: capture(),
 		snapshot: capture,
 		devTools: Option.none(),
+		// The engine's own inspector, where its host has one (`Transport.features`). Whether it is open is
+		// the inspector's to know: it closes itself.
+		isDevToolsOpen: () => false,
+		openDevTools: () => {
+			if (profile !== null) send({ op: "devtools", id })
+		},
+		inspectElement: () => {
+			if (profile !== null) send({ op: "devtools", id })
+		},
 		// Native page tools outside the portable host's current capabilities.
 		setBackgroundThrottling: () => {},
-		isDevToolsOpen: () => false,
-		openDevTools: () => {},
-		inspectElement: () => {},
 		copyImageAt: () => {},
 		replaceMisspelling: () => {},
 		learnSpelling: () => {},
@@ -440,6 +451,10 @@ export const makeView = (
 			SignIn: () => {},
 			Certificate: () => {},
 			External: () => {},
+			Permission: () => {},
+			// A window's and the app's, which `platform.ts` hears.
+			Minimized: () => {},
+			Resigned: () => {},
 			Download: () => {},
 			DownloadProgress: () => {},
 			DownloadDone: () => {},

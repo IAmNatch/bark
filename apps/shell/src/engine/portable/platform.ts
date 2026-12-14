@@ -59,23 +59,39 @@ export const storeIdOf = (root: string, profile: string) => {
 }
 
 /**
- * What a page of this host's cannot do that the UI offers (`view.ts`): no developer tools, no
- * `view-source:` pages, and of the site permissions only a link for another app is asked of the browser.
+ * What a page of this platform's cannot do that the UI offers (`view.ts`), unless its host's pages say
+ * they can (`Transport.features`): developer tools, `view-source:` pages, asking the browser before a
+ * page uses the camera, the microphone or the location, and Picture in Picture. Of the site permissions
+ * a link for another app is asked of the browser on every host. No host here shows a page's
+ * notifications, so none offers them.
  */
-const ENGINE_LIMITS = ["DevTools", "ViewSource", "SitePermissions"] as const
+const ENGINE_LIMITS = [
+	"DevTools",
+	"ViewSource",
+	"SitePermissions",
+	"PictureInPicture",
+	"WebNotifications",
+] as const
 
-/** What this desktop never does: it has no Dock icon to change. */
+/** What this desktop does only where its host says so: changing the Dock's icon (`setDockIcon`). */
 const DESKTOP_LIMITS = ["AppIcon"] as const
 
 /**
- * Everything a browser on this platform says it lacks whatever its host, before what the host adds. One
- * whose host does not send its quits here (`HostQuits`) also lacks `QuitConfirmation`.
+ * Everything a browser on this platform lacks when its host adds nothing (`portableLimits`), before what
+ * the host itself lacks. One whose host does not send its quits here (`HostQuits`) also lacks
+ * `QuitConfirmation`.
  */
-export const PORTABLE_LIMITS: ReadonlyArray<HostFeature> = [
-	...ENGINE_LIMITS,
-	"PictureInPicture",
-	...DESKTOP_LIMITS,
-]
+export const PORTABLE_LIMITS: ReadonlyArray<HostFeature> = [...ENGINE_LIMITS, ...DESKTOP_LIMITS]
+
+/**
+ * What a browser on this platform lacks with a host whose pages do `features` (`Transport.features`), and
+ * whose desktop can change the Dock's icon (`dockIcon`) or not.
+ */
+export const portableLimits = (
+	features: ReadonlyArray<HostFeature> = [],
+	dockIcon = false,
+): ReadonlyArray<HostFeature> =>
+	PORTABLE_LIMITS.filter((feature) => !features.includes(feature) && !(dockIcon && feature === "AppIcon"))
 
 /**
  * A host that sends its own quits to the browser rather than quitting: ⌘Q and its menu's Quit to
@@ -117,8 +133,10 @@ export const portablePlatform = (
 			| "nativeToasts"
 			| "animateSidebar"
 			| "prefersReducedMotion"
+			| "isDefaultBrowser"
 			| "makeDefaultBrowser"
 			| "defaultBrowserRoute"
+			| "setDockIcon"
 			| "drawsMenus"
 			| "unsupported"
 			| "ask"
@@ -142,6 +160,8 @@ export const portablePlatform = (
 			const pages = new Map<number, ReturnType<typeof makeView>>()
 			const windows = new Map<number, (event: Event) => void>()
 			const messages = events<{ channel: string; message: PageMessage }>()
+			/** The app stopped being the active one (`Desktop.resigned`). */
+			const resigned = events<void>()
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
 			const uiPages = new Set<number>()
 			const owners = new Map<string, Set<View>>()
@@ -232,6 +252,8 @@ export const portablePlatform = (
 					SignIn: questions.signIn,
 					Certificate: questions.certificate,
 					External: questions.external,
+					Permission: questions.permission,
+					Resigned: () => resigned.emit(undefined),
 					Resource: ({ id, url }) => {
 						const address = new URL(url)
 						const resource = resources.get(address.protocol.slice(0, -1))
@@ -265,14 +287,17 @@ export const portablePlatform = (
 					transport.quit()
 				}),
 			)
+			const features = transport.features ?? []
 			const engine = Engine.of({
 				version: transport.name,
 				capabilities: {
 					extensions: false,
 					isolatedWorlds: transport.isolatedWorlds,
-					pictureInPicture: false,
+					pictureInPicture: features.includes("PictureInPicture"),
+					// WebKit plays protected media through FairPlay, which needs no module of its own, and has no
+					// Widevine.
 					widevine: "Unsupported",
-					unsupported: ENGINE_LIMITS,
+					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
 				},
 				processesGone: Stream.empty,
 				handleCertificates: (handlers) =>
@@ -370,6 +395,7 @@ export const portablePlatform = (
 					let visible = false
 					let closed = false
 					let full = false
+					let minimized = false
 					const guards: Array<() => boolean> = []
 					const closing: Array<() => void> = []
 					const resizing: Array<() => void> = []
@@ -413,7 +439,7 @@ export const portablePlatform = (
 							bounds = rect
 							transport.send({ op: "frame", id, rect })
 						},
-						isMinimized: () => false,
+						isMinimized: () => minimized,
 						isFullScreen: () => full,
 						setFullScreen: (value) => transport.send({ op: "fullscreen", id, value }),
 						setButtonsVisible: (value) => transport.send({ op: "buttons", id, value }),
@@ -445,6 +471,10 @@ export const portablePlatform = (
 								bus.emit(active ? WindowEvent.Focused() : WindowEvent.Blurred())
 							},
 							Maximized: () => bus.emit(WindowEvent.Maximized()),
+							Minimized: ({ value }) => {
+								minimized = value
+								if (value) bus.emit(WindowEvent.Minimized())
+							},
 							FullScreen: ({ value }) => {
 								full = value
 								bus.emit(
@@ -528,11 +558,11 @@ export const portablePlatform = (
 				...(appearance?.animateSidebar && { animateSidebar: appearance.animateSidebar }),
 				prefersReducedMotion: appearance?.prefersReducedMotion ?? (() => false),
 				appearanceChanges: appearance?.appearanceChanges ?? Stream.empty,
-				resigned: Stream.empty,
+				resigned: resigned.stream,
 				popup: () => {},
 				...(appearance?.drawsMenus !== undefined && { drawsMenus: appearance.drawsMenus }),
 				unsupported: [
-					...DESKTOP_LIMITS,
+					...(appearance?.setDockIcon ? [] : DESKTOP_LIMITS),
 					...(appearance?.quits ? [] : (["QuitConfirmation"] as const)),
 					...(appearance?.unsupported ?? []),
 				],
@@ -555,7 +585,7 @@ export const portablePlatform = (
 					appearance?.trash ??
 					(() => Effect.fail(new DesktopFailed({ cause: "Trash unavailable" }))),
 				downloadFinished: appearance?.downloadFinished ?? (() => {}),
-				setDockIcon: () => false,
+				setDockIcon: appearance?.setDockIcon ?? (() => false),
 				thumbnail: appearance?.thumbnail ?? (() => Effect.succeedNone),
 				pixels: () => Option.none(),
 				guardQuit: (guard) => void quitGuards.push(guard),
@@ -563,7 +593,7 @@ export const portablePlatform = (
 				willQuit: (listener) => void willQuit.push(listener),
 				holdQuit: (work) => void held.push(work),
 				quit,
-				isDefaultBrowser: Effect.succeed(false),
+				isDefaultBrowser: appearance?.isDefaultBrowser ?? Effect.succeed(false),
 				makeDefaultBrowser: appearance?.makeDefaultBrowser ?? Effect.succeed(false),
 				defaultBrowserRoute: appearance?.defaultBrowserRoute ?? "Direct",
 			})

@@ -190,6 +190,39 @@ describe("A page its host keeps", () => {
 	})
 })
 
+describe("A portable view's scripts", () => {
+	it("run as a click as an expression whose promise is waited for, and otherwise as given", () =>
+		Effect.gen(function* () {
+			const memory = memoryEngine()
+			const asked: Array<unknown> = []
+			const view = makeView(
+				{
+					...memory.transport,
+					request: (request) => {
+						asked.push(request)
+						return Effect.succeed("Entered")
+					},
+				},
+				1,
+				"default",
+				() => {},
+				() => {},
+			)
+			view.receive({ _tag: "Ready", id: 1 })
+			const [frame] = view.view.page.frames()
+			if (frame === undefined) return expect(frame).toBeDefined()
+			expect(yield* frame.run("(() => 1)();\n", true)).toBe("Entered")
+			yield* view.view.page.run("let a = 1;")
+			expect(asked).toEqual([
+				{ op: "script", id: 1, code: "(() => 1)()", world: undefined, gesture: true },
+				{ op: "script", id: 1, code: "let a = 1;", world: undefined },
+			])
+			view.view.page.openDevTools()
+			expect(memory.commands.at(-1)).toEqual({ op: "devtools", id: 1 })
+			view.view.page.close()
+		}).pipe(Effect.runPromise))
+})
+
 describe("A portable view's icon", () => {
 	it("is taken away when the host says the page has none", () =>
 		Effect.gen(function* () {

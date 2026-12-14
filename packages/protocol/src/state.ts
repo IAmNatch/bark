@@ -89,6 +89,7 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  * - `Sound`: muting a page.
  * - `SitePermissions`: asking the browser before a page uses the camera, the location and the rest, so
  *   what the site controls would set is never consulted.
+ * - `WebNotifications`: showing a page's notifications, so whether a site may is not asked.
  * - `AgentControl`: the control server agents connect to, and the `bark` command that speaks to it.
  * - `QuitConfirmation`: being asked before ⌘Q quits.
  * - `AppIcon`: changing the icon in the Dock.
@@ -100,6 +101,7 @@ export const HostFeature = Schema.Literals([
 	"PictureInPicture",
 	"Sound",
 	"SitePermissions",
+	"WebNotifications",
 	"AgentControl",
 	"QuitConfirmation",
 	"AppIcon",

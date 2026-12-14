@@ -22,7 +22,7 @@ import { trialUrl } from "../trial.ts"
 import { makeDownloads } from "./downloads.ts"
 import { openMenuLink } from "./links.ts"
 import { memoryEngine } from "./memory.ts"
-import { PORTABLE_LIMITS, storeIdOf } from "./platform.ts"
+import { PORTABLE_LIMITS, portableLimits, storeIdOf } from "./platform.ts"
 import { memoryBrowser, withBrowser } from "./test-browser.ts"
 import { Event } from "./transport.ts"
 import { makeView } from "./view.ts"
@@ -1480,6 +1480,110 @@ describe("What a portable host's page asks the browser", () => {
 					serial: 5,
 					value: true,
 				})
+			}),
+		))
+
+	it("asks before a page uses the camera and the microphone, and answers the host as the person did", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const { page } = yield* loadedTab(browser, "https://call.example/")
+				const answers = () => memory.commands.filter((each) => each.op === "permission")
+				memory.emit({
+					_tag: "Permission",
+					id: page.id,
+					serial: 7,
+					permissions: ["Camera", "Microphone"],
+					source: "https://call.example",
+					mainFrame: true,
+				})
+				yield* until(() => browser.state().prompt !== null)
+				const prompt = browser.state().prompt!
+				expect(prompt).toMatchObject({
+					origin: "https://call.example",
+					permissions: ["Camera", "Microphone"],
+					link: null,
+				})
+				expect(answers()).toEqual([])
+				browser.run(
+					ShellCommand.cases.AnswerPermissionPrompt.make({ id: prompt.id, answer: "Allow" }),
+				)
+				yield* until(() => answers().length === 1)
+				expect(answers()[0]).toEqual({ op: "permission", id: page.id, serial: 7, value: true })
+				// What was allowed for the site is not asked again.
+				memory.emit({
+					_tag: "Permission",
+					id: page.id,
+					serial: 8,
+					permissions: ["Camera"],
+					source: "https://call.example",
+					mainFrame: true,
+				})
+				yield* until(() => answers().length === 2)
+				expect(answers()[1]).toEqual({ op: "permission", id: page.id, serial: 8, value: true })
+				expect(browser.state().prompt).toBeNull()
+			}),
+		))
+
+	it("refuses the location to a site set to Block without asking, and a page that is gone", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const { page } = yield* loadedTab(browser, "https://map.example/")
+				browser.run(
+					ShellCommand.cases.SetSitePermission.make({ permission: "Location", setting: "Block" }),
+				)
+				const answers = () => memory.commands.filter((each) => each.op === "permission")
+				const asking = {
+					_tag: "Permission",
+					permissions: ["Location"],
+					source: "https://map.example",
+					mainFrame: true,
+				} as const
+				memory.emit({ ...asking, id: page.id, serial: 1 })
+				yield* until(() => answers().length === 1)
+				expect(answers()[0]).toEqual({ op: "permission", id: page.id, serial: 1, value: false })
+				expect(browser.state().prompt).toBeNull()
+				memory.emit({ ...asking, id: 9999, serial: 2 })
+				expect(answers()[1]).toEqual({ op: "permission", id: 9999, serial: 2, value: false })
+			}),
+		))
+
+	it("opens the page's inspector where its host has one", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const { page } = yield* loadedTab(browser, "https://a.example/")
+					const state = browser.state()
+					expect(state.unsupported).not.toContain("DevTools")
+					expect(state.unsupported).toContain("WebNotifications")
+					browser.runUserAction("OpenDevTools", "Ui")
+					expect(memory.commands.findLast((each) => each.op === "devtools")).toEqual({
+						op: "devtools",
+						id: page.id,
+					})
+				}),
+			{ features: ["DevTools"] },
+		))
+
+	it("says what a host's pages and desktop add to the platform", () => {
+		expect(portableLimits()).toEqual(PORTABLE_LIMITS)
+		const rune = portableLimits(["DevTools", "ViewSource", "SitePermissions", "PictureInPicture"], true)
+		expect(rune).toEqual(["WebNotifications"])
+	})
+
+	it("hears the window go to the Dock and the app stop being the active one", () =>
+		withBrowser((browser, memory, _engine, _webKit, _root, desktop) =>
+			Effect.gen(function* () {
+				const windowId = memory.commands.find((each) => each.op === "window")?.id
+				if (windowId === undefined) return expect(windowId).toBeDefined()
+				const resigned = yield* Effect.forkChild(Stream.runHead(desktop.resigned))
+				yield* Effect.yieldNow
+				expect(browser.window.isMinimized()).toBe(false)
+				memory.emit({ _tag: "Minimized", id: windowId, value: true })
+				expect(browser.window.isMinimized()).toBe(true)
+				memory.emit({ _tag: "Resigned", id: 0 })
+				yield* Fiber.join(resigned)
+				memory.emit({ _tag: "Minimized", id: windowId, value: false })
+				expect(browser.window.isMinimized()).toBe(false)
 			}),
 		))
 

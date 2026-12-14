@@ -1,6 +1,7 @@
 /**
  * What a portable host's pages ask that only the browser can answer: who signs in to a server, whether
- * to go on to a site whose certificate is not trusted, and whether a link opens in another app. Each is
+ * to go on to a site whose certificate is not trusted, whether a link opens in another app, and whether a
+ * site may use the camera, the microphone or the location. Each is
  * asked where the Electron host asks it (`SessionHandlers`, `CertificateHandlers`), and the host hears an
  * answer to every one: a refusal when nobody is there to ask.
  */
@@ -74,5 +75,27 @@ export const makeQuestions = (
 		)
 	}
 
-	return { signIn, certificate, external }
+	/**
+	 * The page asks for the camera, the microphone or the location: the site's settings answer, or its
+	 * tab's prompt (`browser.ts`). A page whose tab or profile is gone is refused.
+	 */
+	const permission = ({ id, serial, permissions, source, mainFrame }: Asked<"Permission">) => {
+		const answer = (value: boolean) => transport.send({ op: "permission", id, serial, value })
+		const asker = askerOf(id)
+		if (asker === undefined || permissions.length === 0) return answer(false)
+		ask(
+			"A permission request",
+			asker.handlers.requestPermission({
+				page: asker.page,
+				requestingUrl: source === "" ? asker.page.url() : source,
+				mainFrame,
+				permissions,
+				link: null,
+			}),
+			answer,
+			false,
+		)
+	}
+
+	return { signIn, certificate, external, permission }
 }
