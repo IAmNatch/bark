@@ -1,5 +1,7 @@
 import { Context, Effect, Layer } from "effect"
 import { isAbsolute } from "node:path"
+import { createInterface } from "node:readline"
+import type { Readable } from "node:stream"
 import { pathToFileURL } from "node:url"
 import { isWebLink } from "./link-sites.ts"
 
@@ -49,3 +51,14 @@ export const linkFromOtherApp = (line: string): string | undefined => {
 	}
 	return undefined
 }
+
+/**
+ * Hands on each link `input` gives, one `open-url` or `open-file` line each as `linkFromOtherApp` reads
+ * them, until it ends: the app's launcher's, which heard them after the shell had started
+ * (`native/launcher.swift`).
+ */
+export const followLaunchLinks = (input: Readable, deliver: (url: string) => void) =>
+	createInterface({ input }).on("line", (line) => {
+		const link = linkFromOtherApp(line)
+		if (link !== undefined) deliver(link)
+	})

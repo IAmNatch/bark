@@ -44,7 +44,7 @@ import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.t
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { MacUpdater } from "../../../shell/src/mac-updater.ts"
 import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
-import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
+import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
 import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
@@ -128,6 +128,9 @@ for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
 	if (link !== undefined) incoming.deliver(link)
 }
 delete process.env.BARK_LAUNCH_LINKS
+// And those it heard once the shell had started, down the shell's standard input.
+if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
+delete process.env.BARK_LAUNCH_LINKS_STDIN
 /** What the native process last said of whether Bark is the default browser. */
 let defaultBrowser = false
 
