@@ -4,6 +4,7 @@ import {
 	type Backdrop,
 	type BrowserState,
 	hexOfHsl,
+	hslOfHex,
 	SIDEBAR_WIDTH,
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
@@ -375,7 +376,7 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	return attrs
 }
 
-// The web sets these once for every theme (`styles.css`, `:root`), so they are constants here too.
+// The web sets these once for every theme (`styles.css`, `:root`); the window turns them to its theme.
 const SHELL_LIGHT = {
 	scrim: "#2c1a1124",
 	sheet: "#fff9f3f7",
@@ -412,6 +413,29 @@ const SHELL_DARK = {
 } satisfies Record<ShellRole | "sheet-end", string>
 /** The site surface's colours for a light or a dark window, for a part that does not wear the theme. */
 export const sitePaint = (light: boolean) => (light ? SHELL_LIGHT : SHELL_DARK)
+
+// Bark's own backdrop, whose hue and saturation the tables above were drawn in: `#efdccc` and `#2d1e1a`.
+const BARK_TINT = { light: { h: 27, s: 0.52 }, dark: { h: 13, s: 0.27 } } as const
+/**
+ * The site surface in the theme's colour: each of Bark's colours turned round the wheel by as far as the
+ * theme's backdrop lies from Bark's, and as much more grey as the backdrop is, keeping its lightness and
+ * alpha so every contrast stays. Bark's own theme gets the tables back; the refusal red keeps its hue.
+ */
+const themedSitePaint = (light: boolean, backdrop: string) => {
+	const own = light ? BARK_TINT.light : BARK_TINT.dark
+	const theme = hslOfHex(backdrop)
+	const turn = theme.h - own.h
+	const grey = Math.min(1, theme.s / own.s)
+	const table = light ? SHELL_LIGHT : SHELL_DARK
+	const turned = (color: string) => {
+		const hsl = hslOfHex(color.slice(0, 7))
+		return hexOfHsl({ h: (hsl.h + turn + 360) % 360, s: hsl.s * grey, l: hsl.l }) + color.slice(7)
+	}
+	const paint: Record<string, string> = {}
+	for (const [role, color] of Object.entries(table))
+		paint[role] = role === "blocked" ? color : turned(color)
+	return paint
+}
 
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
 export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironment>) => {
@@ -456,7 +480,7 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 	// covers another does not show through it.
 	attrs.solid = averageColor(tokens.colors)
 	attrs["card-solid"] = mixSrgb("#ffffff", tokens.light ? 0.84 : 0.11, attrs.solid)
-	Object.assign(attrs, tokens.light ? SHELL_LIGHT : SHELL_DARK)
+	Object.assign(attrs, themedSitePaint(tokens.light, attrs.solid))
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
 	// and a row of it under the pointer and pressed (`.new-menu-row:active`).

@@ -175,6 +175,26 @@ it("paints the shell's own roles, elevations and exact type beside the portable 
 		}
 })
 
+it("paints popovers and menus in the theme's colour, as Bark's own surface turned to its hue", () => {
+	const theme = (id: string) => PRESET_THEMES.find((each) => each.id === id) ?? PRESET_THEMES[0]!
+	const paint = (id: string, scheme: "Light" | "Dark") =>
+		themePaint({ backdrop: backdropOf(theme(id), scheme), page: null })
+	// Bark keeps the web's warm surface, and every theme keeps the refusal red.
+	expect(paint("bark", "Light")).toMatchObject({
+		sheet: "#fff9f3f7",
+		"sheet-end": "#fbeee3f7",
+		on: "#4a2a1b",
+	})
+	expect(paint("ocean", "Light").blocked).toBe("#b3261e")
+	const [, r, g, b] = /^#(..)(..)(..)/.exec(paint("ocean", "Light")["sheet-end"] ?? "") ?? []
+	expect(Number.parseInt(b!, 16)).toBeGreaterThan(Number.parseInt(r!, 16))
+	expect(Number.parseInt(g!, 16)).toBeGreaterThan(Number.parseInt(r!, 16))
+	// A grey theme's surface is grey.
+	const [, gr, gg, gb] = /^#(..)(..)(..)/.exec(paint("graphite", "Dark").sheet ?? "") ?? []
+	const spread = [gr, gg, gb].map((channel) => Number.parseInt(channel!, 16))
+	expect(Math.max(...spread) - Math.min(...spread)).toBeLessThan(8)
+})
+
 it("hands colour and font down and records which of them a part did not set itself", () => {
 	const compute = compileStyles(styleEnvironment(null))
 	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
