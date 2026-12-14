@@ -32,6 +32,7 @@
 		"dev:rune": "cd apps/shell && bun scripts/rune.ts",
 		"test:rune": "vitest run --root apps/ui/src --no-isolate --maxWorkers=6",
 		"test:play": "vitest run --root apps/ui --mode play --no-isolate --maxWorkers=6",
+		"test:play:watch": "vitest watch --root apps/ui --mode play --no-isolate --maxWorkers=6",
 		"test:rune:native": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
 		"check:engine": "bun scripts/check-engine.ts",
 		"build": "bun apps/shell/scripts/desktop.ts build",

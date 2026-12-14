@@ -34,7 +34,9 @@ Found a security problem? Don't open an issue: report it privately, as [SECURITY
 ## Testing browser interactions
 
 Run `bun run test:play` for the Effect UI Play suite. Add a file filter or a test name to run
-one interaction, e.g. `bun run test:play Preferences -t "custom search"`. The combined
+one interaction, e.g. `bun run test:play Preferences -t "custom search"`. While editing, use
+`bun run test:play:watch Preferences -t "custom search"` to keep Vitest running and rerun
+that interaction on changes. Press `r` to rerun manually or `q` to quit. The combined
 `bun run test:rune` command and the regular Vitest run both include these tests.
 
 - Write each interaction as an independent `Effect.gen` in `apps/ui/src/*.play.test.ts`.

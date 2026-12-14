@@ -66,7 +66,10 @@ type PlaySteps<E> = (
 	browser: Browser["Service"],
 ) => Effect.Effect<void, E, TestHost.TestHost>
 
-type PlayOptions<E> = Pick<NonNullable<Parameters<typeof withBrowser>[1]>, "desktop" | "features"> & {
+type PlayOptions<E> = Pick<
+	NonNullable<Parameters<typeof withBrowser>[1]>,
+	"desktop" | "features" | "history"
+> & {
 	readonly afterRestart?: PlaySteps<E>
 	readonly runtime?: ReturnType<typeof memoryBrowser>
 	readonly services?: Parameters<typeof memoryBrowser>[0]

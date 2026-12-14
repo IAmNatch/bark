@@ -2,7 +2,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Effect, FileSystem, Layer } from "effect"
 import { Engine } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
-import { savedTabs } from "../../saved.ts"
+import type { History } from "@bark/protocol"
+import { savedHistory, savedTabs } from "../../saved.ts"
 import { join } from "node:path"
 import { emptyImports } from "../trial/empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
@@ -45,6 +46,7 @@ export const withBrowser = <E>(
 		/** Rebuild the engine and browser over the same files after the first scope closes. */
 		afterRestart?: BrowserCheck<E>
 		pins?: number
+		history?: History
 		firstRun?: boolean
 		runtime?: ReturnType<typeof developmentBrowser>
 		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
@@ -60,6 +62,8 @@ export const withBrowser = <E>(
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
 			yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
+		if (options.history)
+			yield* fs.writeFileString(join(root, savedHistory.name), savedHistory.write(options.history))
 		if (pins)
 			yield* fs.writeFileString(
 				join(root, savedTabs.name),

@@ -242,7 +242,6 @@ it("clears recent history before all time, preserving unchecked downloads and an
 	withBrowserPlay(
 		({ play, memory }, browser) =>
 			Effect.gen(function* () {
-				const personal = browser.state().activeProfileId
 				const visit = (site: string) =>
 					Effect.gen(function* () {
 						const id = browser.openTab("https://" + site + ".example/", true, "Today")
@@ -250,11 +249,12 @@ it("clears recent history before all time, preserving unchecked downloads and an
 						browser.run({ _tag: "CloseTab", id })
 						yield* publish
 					})
-				yield* visit("personal-journey")
 				browser.runUserAction("NewProfile", "Ui")
 				yield* publishUntil("second profile", () => browser.state().profiles.length === 2)
-				yield* visit("old-journey")
-				yield* TestClock.adjust("61 minutes")
+				const other = browser.state().activeProfileId
+				yield* visit("work-journey")
+				browser.run({ _tag: "SelectProfile", id: DEFAULT_PROFILE_ID })
+				yield* publish
 				yield* visit("recent-journey")
 				const current = browser.openTab("https://start.example/", true, "Today")
 				yield* publish
@@ -309,23 +309,32 @@ it("clears recent history before all time, preserving unchecked downloads and an
 				expect(browser.state().closedTabs).toBe(0)
 				expect(page.canGoBack()).toBe(false)
 				expect(browser.state().downloads).toEqual(files)
-				browser.run({ _tag: "SelectProfile", id: personal })
+				browser.run({ _tag: "SelectProfile", id: other })
 				yield* publish
 				yield* search
-				yield* play.expect(result("personal")).toExist()
+				yield* play.expect(result("work")).toExist()
 			}),
 		"Memory",
 		{
+			// TestClock starts at the epoch. Seed the older visit without replaying an hour of browser timers.
+			history: [
+				{
+					url: "https://old-journey.example/",
+					title: "old-journey.example",
+					favicon: null,
+					lastVisit: -61 * 60_000,
+				},
+			],
 			afterRestart: ({ play }, browser) =>
 				Effect.gen(function* () {
-					expect(browser.state().activeProfileId).toBe(DEFAULT_PROFILE_ID)
+					expect(browser.state().activeProfileId).not.toBe(DEFAULT_PROFILE_ID)
 					browser.runUserAction("NewTab", "Ui")
 					yield* publish
 					yield* play.type(address, "journey")
-					yield* play.expect(HtmlLocator.role("option", { name: /personal-journey/ })).toExist()
-					browser.selectProfileAt(1)
+					yield* play.expect(HtmlLocator.role("option", { name: /work-journey/ })).toExist()
+					browser.selectProfileAt(0)
 					yield* publish
-					expect(browser.state().activeProfileId).not.toBe(DEFAULT_PROFILE_ID)
+					expect(browser.state().activeProfileId).toBe(DEFAULT_PROFILE_ID)
 					if (browser.state().overlay?._tag !== "Palette") browser.runUserAction("NewTab", "Ui")
 					yield* publish
 					yield* play.type(address, "journey")
