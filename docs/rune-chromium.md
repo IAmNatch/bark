@@ -38,9 +38,12 @@ Still to come:
 | Full screen                            | `OnFullscreenModeChange`, filling the window with the page's container                    |
 | The tab's sound indicator              | Polling `HTMLMediaElement`s, since CEF's `AudioHandler` takes the sound from the speakers |
 
-Today a page's popup opens as a tab, without its opener. Clearing the whole profile's data, rather than
-a site's, removes its cookies and cache and leaves each site's storage. With no Chromium page of the
-profile open, clearing removes cookies only, and a download the shell starts is cut off at once.
+Today a page's popup opens as a tab, without its opener, which is why the smoke run checks an opener in
+WebKit alone. Clearing the whole profile's data, rather than a site's, removes its cookies and cache and
+leaves each site's storage. With no Chromium page of the profile open, clearing fails rather than say it
+cleared what it could not, and a download the shell starts goes to WebKit. `cef::shutdown()` does not
+return in CEF 158: quitting closes every page and flushes each profile's cookies, then gives Chromium a
+second before the process ends.
 macOS gives the camera, microphone and location only to an app whose bundle says why it uses them, so
 the bare executable refuses them unasked, in Chromium as in WebKit: asking a person waits for stage 3's
 bundle.

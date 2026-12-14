@@ -121,17 +121,37 @@ Bark builds Chromium into the native process through the [Chromium Embedded Fram
 `apps/shell/dist/rune/cef` (about 150 MB, 500 MB unpacked), and [the build](../apps/shell/scripts/rune.ts)
 puts the framework in `dist/rune/Frameworks`, as an app bundle has it. Chromium is the crate's default
 feature, and `.cargo/config.toml` keeps every Cargo run's download in that one folder, which CI caches.
-`BARK_CHROMIUM=0` builds WebKit alone (`--no-default-features`). A smoke run always does, since its
-checks are of WebKit's pages.
+`BARK_CHROMIUM=0` builds WebKit alone (`--no-default-features`), and its smoke run checks WebKit alone.
 
-The browser does not know which engine a page is in. [The hybrid layer](../apps/shell/src/engine/chromium/hybrid.ts)
-is an Effect layer over WebKit's `portablePlatform`. Chromium is the browser's `Engine`, and WebKit is the
-other engine of `EngineTrial`, so each site opens in the engine its rule names
-([`site-engines.ts`](../apps/shell/src/engine/site-engines.ts)). Chromium is the default. Streaming
-sites whose DRM plays at full quality only through FairPlay open in WebKit. Moving a site to the other
-engine moves its tab with it, and carries the site's cookies along. Both engines live in the one native
-process, over one transport. A Chromium page has a negative id, and what makes a page or asks a session
-names the engine (`EngineTag` in [`transport.ts`](../apps/shell/src/engine/portable/transport.ts)).
+The browser does not know which engine a page is in. The platform is cut in layers
+([`platform.ts`](../apps/shell/src/engine/portable/platform.ts)):
+
+- `portableHost` is the window, the UI, the desktop, page ids and site zoom, and it alone quits the
+  native process.
+- `portableEngine` is one engine's pages, downloads, questions and sessions over one transport: an
+  `Engine` and nothing else.
+- [`hybridEngine`](../apps/shell/src/engine/chromium/hybrid.ts) combines two of them, the
+  `ChromiumEngine` and `WebKitEngine` services (`chromiumFrom` and `webKitFrom` make each from an
+  `Engine` layer). Chromium is the browser's `Engine`, and WebKit is the other engine of `EngineTrial`,
+  so each site opens in the engine its rule names
+  ([`site-engines.ts`](../apps/shell/src/engine/site-engines.ts)).
+
+Chromium is the default. Streaming sites whose DRM plays at full quality only through FairPlay open in
+WebKit. Moving a site to the other engine moves its tab with it, and carries the site's cookies along.
+`BARK_ENGINE=webkit` runs WebKit alone. The tests build the same layers over memory engines
+([`test-browser.ts`](../apps/shell/src/engine/portable/test-browser.ts)).
+
+Both engines live in the one native process, over one pipe, and each has a channel of it
+([`bridge.ts`](../apps/shell/src/engine/webkit/bridge.ts)):
+
+- Every command on Chromium's channel says `"engine": "chromium"` and the profile folder's `root`;
+  every line Chromium sends back says `"engine": "chromium"`. A line without it is WebKit's or the
+  host's. Swift routes by that field alone.
+- A request on either channel is answered under its serial from one table, so no answer can settle the
+  other engine's request.
+- Chromium's page ids count down from -1 so that the host's `stack` has one id for each page, WebKit's
+  or Chromium's. Nothing is routed by an id's sign. A download's id is CEF's own, and questions are
+  numbered by each engine, each answered on the channel that asked it.
 
 Natively ([`chromium.rs`](../apps/ui/native/rune/src/chromium.rs), [`Chromium.swift`](../apps/ui/native/rune/Chromium.swift)),
 a Chromium page is a windowed CEF browser whose `NSView` fills a container that AppKit stacks, rounds,
@@ -145,14 +165,16 @@ Rune's run loop with an external message pump. The same executable runs Chromium
   them, as WebKit's do.
 - A script's value, an isolated world and a picture of the page go through the DevTools protocol, which
   the browser process speaks without code of Bark's in the renderer.
-- Titles, favicons, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab
-  reach the shell. A session's cookies are read and set for carrying a sign-in between engines.
+- Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
+  shell. A page's icon is found as a WebKit page's is: the page says where its icons may be, and Swift
+  fetches the first that is a picture (`fetchIcon` in `PageEngine.swift`), SVG too. A search in a window
+  that is not key is stepped to its first match, which Chromium otherwise leaves unmarked. A session's cookies are read and set for carrying a sign-in between engines.
 - Downloads, signing in to a server, untrusted certificates, links for other apps, and the camera,
   microphone and location are asked of the shell as a WebKit page asks them
   ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts),
-  [`downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). A download has a negative id, as
-  Chromium's pages do, and WebKit's platform hears none of Chromium's events (`withoutChromium`), so
-  nothing of Chromium's is answered twice. What else a site asks of Chromium (notifications, the
+  [`downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). Each engine has its own downloads
+  and questions, so nothing is answered twice. A download the shell starts goes to Chromium while the
+  session has a Chromium page open, and to WebKit otherwise. What else a site asks of Chromium (notifications, the
   clipboard, MIDI, the screen) is refused. Chromium's own sign-in prompt is off
   (`disable-chrome-login-prompt`), since CEF asks the shell only without it.
 - Clearing a site's data or the cache goes through the DevTools protocol of an open page of the
@@ -236,6 +258,11 @@ The page menu also finds WebKit's "Open Link in New Window" items by their ident
 
 ### Checking Rune
 
+- The smoke run (`bun run dev --smoke`) checks each engine on a profile and check site of its own:
+  Chromium, with WebKit beside it, and WebKit alone. Offscreen the two run at once; on screen they take
+  turns, since a press goes to the window in front. Each line says which engine it is of.
+  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener is checked in WebKit alone
+  (see [Chromium in Rune](rune-chromium.md)).
 - `bun run test:rune` needs a visible window for AppKit mouse delivery. The test switches tabs,
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
