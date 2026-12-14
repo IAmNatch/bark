@@ -81,7 +81,7 @@ public func askNow(_ json: UnsafePointer<CChar>) -> Int32 {
   let app = NSApplication.shared
   // No Dock icon of its own: the alert is Bark's.
   app.setActivationPolicy(.accessory)
-  app.activate(ignoringOtherApps: true)
+  activateApp()
   return Int32(pressed(makeAlert(cmd).runModal(), cmd["cancelButton"] as? Int))
 }
 

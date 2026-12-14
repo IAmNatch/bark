@@ -77,7 +77,7 @@ public func windowCommand(_ op: String, _ id: Int, _ cmd: Object) -> Bool {
     }
   case "show":
     window?.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    activateApp()
   case "showInactive": window?.orderBack(nil)
   case "focusWindow": window?.makeKey()
   case "close": windows.removeValue(forKey: id)?.window.close()

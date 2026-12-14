@@ -354,7 +354,7 @@ public func command(_ json: UnsafePointer<CChar>) {
   case "show":
     // As every other window of Bark's is shown (`windowCommand`): in front of the other apps too.
     window.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    activateApp()
   case "focusWindow": window.makeKeyAndOrderFront(nil)
   case "translucent":
     if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }
