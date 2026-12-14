@@ -1,4 +1,4 @@
-import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
+import { Context, Deferred, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import type { HostFeature } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
@@ -549,6 +549,7 @@ export const portablePlatform = (
 			let quitting = false
 			/** The quit under way has gone ahead: what it held for is done, and the host was told. */
 			let gone = false
+			const went = yield* Deferred.make<void>()
 			const quit = () => {
 				const quits = appearance?.quits
 				// Another quit while one is under way starts nothing again, and is answered as that one is:
@@ -564,6 +565,7 @@ export const portablePlatform = (
 					gone = true
 					quits?.answered(true)
 					transport.quit()
+					Deferred.doneUnsafe(went, Effect.void)
 				}
 				if (held.length === 0) return end()
 				runFork(
@@ -619,6 +621,7 @@ export const portablePlatform = (
 				willQuit: (listener) => void willQuit.push(listener),
 				holdQuit: (work) => void held.push(work),
 				quit,
+				quitGone: Deferred.await(went),
 				isDefaultBrowser: appearance?.isDefaultBrowser ?? Effect.succeed(false),
 				makeDefaultBrowser: appearance?.makeDefaultBrowser ?? Effect.succeed(false),
 				defaultBrowserRoute: appearance?.defaultBrowserRoute ?? "Direct",
