@@ -11,6 +11,7 @@ import {
 	type MessageBox,
 	type SystemMemory,
 } from "../../../../packages/engine/src/Desktop.ts"
+import type { SyncPlatform } from "../../../shell/src/sync/vault.ts"
 
 type NativeDesktop = Pick<
 	DesktopDefinition,
@@ -253,3 +254,40 @@ export const webPicture = (
 		),
 		"picture",
 	)
+
+/**
+ * What Bark Sync asks of the Mac (`Desktop.swift`): the folder its vault is in, and its key sealed with a
+ * key the Keychain keeps, which never comes here. A request that fails (the native process is gone, the
+ * Keychain refused) rejects, and the sync says it could not.
+ */
+export const nativeSync = (
+	// BOUNDARY: the native side's answer, decoded here.
+	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+): SyncPlatform => {
+	const text = (fields: Readonly<Record<string, unknown>>) =>
+		Effect.runPromise(
+			request({ id: 0, ...fields }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.String))),
+		)
+	return {
+		choose: (create) => {
+			const title = create
+				? "Create Bark Sync inside this folder"
+				: "Choose the folder containing Bark Sync"
+			return Effect.runPromise(
+				request({
+					op: "chooseFolder",
+					id: 0,
+					title,
+					message: title,
+					button: create ? "Create Bark Sync" : "Join Bark Sync",
+					create,
+				}).pipe(
+					Effect.flatMap(decodePath),
+					Effect.map((path) => path ?? undefined),
+				),
+			)
+		},
+		protect: async (plain) => Buffer.from(await text({ op: "syncProtect", value: plain }), "base64"),
+		unlock: (wrapped) => text({ op: "syncUnlock", value: wrapped.toString("base64") }),
+	}
+}

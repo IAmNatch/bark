@@ -610,7 +610,7 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 			Row(
 				h,
 				"Import from Arc",
-				browser.supportsExtensions
+				supports(browser, "Extensions")
 					? "Bring over spaces, tabs, themes, extensions and sign-ins."
 					: "Bring over spaces, tabs, themes and sign-ins.",
 				ActionButton(h, browser, "ImportFromArc", "Import…"),
@@ -1177,7 +1177,8 @@ const ExtensionTabs = (h: H, browser: BrowserState, model: SettingsModel) =>
 			[
 				{ value: "Store", label: "Bark Store", glyph: "puzzle" },
 				{ value: "Library", label: `Installed · ${browser.mods.length}` },
-				{ value: "Chrome", label: "Chrome" },
+				// A host without Chrome extensions has only Bark's mods to show.
+				...(supports(browser, "Extensions") ? [{ value: "Chrome" as const, label: "Chrome" }] : []),
 			],
 			model.extensionPage,
 			(page) => SettingsMessage.ChangedExtensionPage({ page }),
@@ -1350,7 +1351,8 @@ const Extensions = (h: H, browser: BrowserState, model: SettingsModel) => {
 }
 
 const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => {
-	if (!browser.supportsExtensions) return [h.p.children("This engine does not support Chrome extensions.")]
+	if (!supports(browser, "Extensions"))
+		return [h.p.children("Chrome extensions aren’t available in this version of Bark yet.")]
 	const profile = activeProfileOf(browser)
 	const note = installNote(browser, model.extensionInput)
 	const typedId = extensionIdOf(model.extensionInput)

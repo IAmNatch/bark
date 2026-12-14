@@ -26,8 +26,11 @@ Bark is a macOS browser in the spirit of Arc, with a vertical sidebar of tabs. I
 - **[Bark Store](docs/mods.md)** (`bark://store`) for live widgets, toolbar controls, palette commands and site
   changes. Choose a built-in mod, [ship a custom Effect UI component](docs/mods.md#custom-effect-ui-widgets)
   or ask your agent to make one.
-- **[Importing](docs/importing.md)** tabs, sign-ins and extensions from Arc, and bookmarks and history
-  from Chrome and its kind.
+- **[Importing](docs/importing.md)** tabs and sign-ins from Arc, and bookmarks and history from Chrome
+  and its kind.
+- Chrome extensions are not in the Rune app yet: Bark offers no extension buttons, Web Store installs or
+  Arc extension import until WebKit's `WKWebExtension` is wired up
+  ([the plan](docs/rune-extensions-and-agents.md)). Mods from the [Bark Store](docs/mods.md) work.
 - **[Agents](docs/agents.md)**: a control API, the `bark` CLI and an MCP server, so agents browse in tabs
   of their own while you watch, in the Rune app's WebKit pages too.
 
@@ -138,8 +141,8 @@ The browser's behaviour, one topic a file:
 - [Media](docs/media.md): the sidebar's player and Picture in Picture.
 - [Boosts](docs/boosts.md): changing a site for yourself, and what agents may do with boosts.
 - [Themes](docs/themes.md): the theme editor.
-- [Importing](docs/importing.md): bringing tabs, sign-ins and extensions from Arc, and bookmarks and
-  history from Chrome and its kind.
+- [Importing](docs/importing.md): bringing tabs and sign-ins from Arc, and bookmarks and history from
+  Chrome and its kind.
 - [Agents](docs/agents.md): the control API, the `bark` CLI and MCP server, and what agents must ask for.
 - [The intro](docs/intro.md): the first-launch animation and the onboarding.
 - [Updates](docs/updates.md): how Bark updates itself.

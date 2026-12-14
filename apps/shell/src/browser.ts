@@ -474,6 +474,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			...new Set<HostFeature>([
 				...(engine.capabilities.unsupported ?? []),
 				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
+				...(engine.capabilities.extensions ? [] : ["Extensions" as const]),
 				...(desktop.unsupported ?? []),
 			]),
 		]
@@ -932,7 +933,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				.map(({ id, name, version }) => ({ id, name, version, pinned: profile.pinned.has(id) })),
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
-			supportsExtensions: engine.capabilities.extensions,
 			// Left out by a host that can do everything, so its state is as it always was.
 			...(unsupported.length > 0 && { unsupported }),
 			themes: allThemes(themes),
@@ -5605,7 +5605,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!profile.private) Option.map(commandUsage(value), telemetry.record)
 			run(value)
 		})
-		// BOUNDARY: a page's own report of its media, from its main frame's preload, decoded before use.
+		// BOUNDARY: a page's own report of its media, from its main frame (`media-page.ts`), decoded before use.
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
@@ -5615,8 +5615,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.media = report.value
 			publish()
 		})
-		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-preload.ts`):
-		// Electron leaves the button to the app, so its tab is selected and Bark comes forward.
+		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
+		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
 		yield* onMessages(Channel.backToTab, ({ page }) => {
 			const id = tabIdOf(page)
 			if (id === undefined || !tabs.has(id) || tearingDown()) return

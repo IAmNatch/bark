@@ -11,9 +11,10 @@ the window floats the video on screen, and coming back to the window takes it ba
 
 The title, artist and artwork come from the page's Media Session when it sets one, and otherwise the
 player shows the tab's title and icon. The icon is drawn at its own size on a tile of its colour, not
-stretched to the artwork's, and it is also what shows when the artwork does not load. A preload each tab's page runs, in its top frame (`apps/shell/src/media-preload.ts`),
-watches the session from inside the page and reports it to the shell (`MediaReport`); the player's buttons
-call the handlers the page gave the session. Without a handler, play and pause act on the page's media
+stretched to the artwork's, and it is also what shows when the artwork does not load. A script WebKit runs in each tab's page before the page's own, in the page's world
+(`apps/shell/src/engine/webkit/media-page.ts`, installed by `webkit.swift`), watches the session from inside
+the page and reports it from the top frame to the shell (`MediaReport`, on the `barkMedia` message handler);
+the player's buttons call the handlers the page gave the session (`mediaAction`, run as a click). Without a handler, play and pause act on the page's media
 elements that make sound (a muted clip looping in a header is left alone); previous and next need the
 page's own, so they are dimmed without one. Artwork shows only from `http(s)` URLs. Media playing in a frame
 of another site (a YouTube player embedded in an article) reports nothing, so the player shows the tab,

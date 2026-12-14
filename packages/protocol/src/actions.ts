@@ -180,6 +180,7 @@ const ACTION_NEEDS = new Map<ActionId, HostFeature>([
 	["ChangeAppIcon", "AppIcon"],
 	["CheckForUpdates", "Updates"],
 	["RestartToUpdate", "Updates"],
+	["AddExtension", "Extensions"],
 ])
 
 /**
@@ -291,9 +292,8 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 			),
 		)
 		.pipe(
-			// Nothing installed while the Private profile is open would stay, and the Chrome Web Store installs
-			// nothing in an engine without extensions.
-			Match.when("AddExtension", () => !inPrivate && state.supportsExtensions),
+			// Nothing installed while the Private profile is open would stay.
+			Match.when("AddExtension", () => !inPrivate),
 			Match.when(
 				"ResetSidebarWidth",
 				() => state.sidebarVisible && state.sidebarWidth !== SIDEBAR_WIDTH,

@@ -1,6 +1,8 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import QuickLookThumbnailing
+import Security
 import UniformTypeIdentifiers
 
 // The system services Bark's desktop contract asks of AppKit (`rune/Desktop.ts`): alerts, the file
@@ -480,6 +482,98 @@ public func listenForLinks() {
   }
 }
 
+// MARK: - Bark Sync's folder and key
+//
+// Bark Sync (`apps/shell/src/sync/vault.ts`) asks for the folder its vault is in, and keeps the vault's key
+// on this Mac sealed with a key of the Mac's own: one AES-256 key in the login Keychain, made the first
+// time, which never leaves this process. What the shell keeps on disk is the sealed bytes alone.
+
+/// The folder to create Bark Sync in, or the one with Bark Sync in it.
+private func chooseFolder(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
+  let panel = NSOpenPanel()
+  panel.title = cmd["title"] as? String ?? ""
+  panel.message = cmd["message"] as? String ?? ""
+  panel.prompt = cmd["button"] as? String ?? "Choose"
+  panel.canChooseFiles = false
+  panel.canChooseDirectories = true
+  panel.canCreateDirectories = cmd["create"] as? Bool == true
+  panel.allowsMultipleSelection = false
+  panel.beginSheetModal(for: window) { response in
+    reply(serial, response == .OK ? panel.url?.path : nil)
+  }
+}
+
+private struct KeychainFailed: LocalizedError {
+  let status: OSStatus
+  var errorDescription: String? {
+    SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
+  }
+}
+
+/// What tells sealed bytes from another version's.
+private let sealVersion: UInt8 = 1
+private let sealContext = Data("Bark Sync/local key".utf8)
+
+/// The Mac's key for Bark Sync, from the Keychain: made there with `create` when there is none.
+private func syncKey(create: Bool) throws -> SymmetricKey {
+  let item: [CFString: Any] = [
+    kSecClass: kSecClassGenericPassword,
+    kSecAttrService: "Bark Sync",
+    kSecAttrAccount: "Local key",
+  ]
+  var found: CFTypeRef?
+  let query = item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 }
+  let status = SecItemCopyMatching(query as CFDictionary, &found)
+  if status == errSecSuccess {
+    guard let data = found as? Data, data.count == 32 else { throw KeychainFailed(status: errSecDecode) }
+    return SymmetricKey(data: data)
+  }
+  guard status == errSecItemNotFound, create else { throw KeychainFailed(status: status) }
+  let key = SymmetricKey(size: .bits256)
+  let added = item.merging([
+    kSecValueData: key.withUnsafeBytes { Data($0) },
+    kSecAttrLabel: "Bark Sync",
+    kSecAttrDescription: "Unlocks Bark Sync on this Mac",
+  ]) { $1 }
+  let adding = SecItemAdd(added as CFDictionary, nil)
+  // Another request made it first.
+  if adding == errSecDuplicateItem { return try syncKey(create: false) }
+  guard adding == errSecSuccess else { throw KeychainFailed(status: adding) }
+  return key
+}
+
+/// The text sealed with the Mac's key, as base64.
+func syncProtect(_ text: String) throws -> String {
+  let box = try AES.GCM.seal(Data(text.utf8), using: syncKey(create: true), authenticating: sealContext)
+  guard let combined = box.combined else { throw KeychainFailed(status: errSecInternalError) }
+  return (Data([sealVersion]) + combined).base64EncodedString()
+}
+
+/// The text `syncProtect` sealed.
+func syncUnlock(_ sealed: String) throws -> String {
+  guard let data = Data(base64Encoded: sealed), data.first == sealVersion else {
+    throw KeychainFailed(status: errSecDecode)
+  }
+  let box = try AES.GCM.SealedBox(combined: data.dropFirst())
+  let opened = try AES.GCM.open(box, using: syncKey(create: false), authenticating: sealContext)
+  guard let text = String(data: opened, encoding: .utf8) else { throw KeychainFailed(status: errSecDecode) }
+  return text
+}
+
+/// Seals or opens off the main thread, which the Keychain may hold while it asks the person, and answers
+/// on it.
+private func keychainReply(_ serial: Int, _ work: @escaping () throws -> String) {
+  DispatchQueue.global(qos: .userInitiated).async {
+    let result = Result { try work() }
+    DispatchQueue.main.async {
+      switch result {
+      case .success(let value): reply(serial, value)
+      case .failure(let error): reply(serial, nil, error)
+      }
+    }
+  }
+}
+
 // MARK: - The Dock's icon
 
 /// Shows the picture at `path` as the app's icon until Bark quits or another replaces it, under the
@@ -571,6 +665,13 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
       window.endSheet(alert.window, returnCode: .abort)
     }
   case "pickFile": pickFile(cmd, serial, window)
+  case "chooseFolder": chooseFolder(cmd, serial, window)
+  case "syncProtect":
+    guard let value else { reply(serial, nil, invalid); return true }
+    keychainReply(serial) { try syncProtect(value) }
+  case "syncUnlock":
+    guard let value else { reply(serial, nil, invalid); return true }
+    keychainReply(serial) { try syncUnlock(value) }
   case "choose": choose(cmd, serial, window)
   case "share": share(cmd, window)
   case "openPath":

@@ -21,7 +21,8 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
 /**
  * What a page asks of the browser around it, on `page`, which shows the check site in the tab in front:
  * full screen, a counted search, its dialogs, signing in, a link for another app, going Back and Forward
- * by itself, a link pressed with ⌘ and with ⇧⌘, and whether it is heard. The page and the tabs are left as
+ * by itself, its media told to the player and back-to-tab, a link pressed with ⌘ and with ⇧⌘, and whether
+ * it is heard. The page and the tabs are left as
  * they were.
  *
  * `click` is absent where the window is not on screen: nothing can be pressed there, and no sheet shows.
@@ -156,6 +157,49 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	browser.run(ShellCommand.cases.CloseTab.make({ id: walking }))
 	yield* settled
 	console.log("A page's own Back, Forward and pushState kept its tab's Back and Forward right")
+
+	// The media player's next track reaches the page's own handler only once the page has said it has one
+	// (`media-page.ts`): this is the report coming in and the button going back.
+	yield* page.run(
+		`(()=>{navigator.mediaSession.metadata=new MediaMetadata({title:"Bark check"});navigator.mediaSession.setActionHandler("nexttrack",()=>{window.barkCheckNext=true});return true})()`,
+	)
+	yield* Effect.sync(() =>
+		browser.run(ShellCommand.cases.ControlMedia.make({ id: home, action: "NextTrack" })),
+	).pipe(
+		Effect.andThen(page.run("window.barkCheckNext===true")),
+		Effect.repeat({ schedule: Schedule.spaced(40), until: (value) => value === true }),
+		Effect.timeout("10 seconds"),
+		Effect.tapError(() =>
+			Effect.sync(() => console.error("Timed out waiting for the player's next track")),
+		),
+	)
+	console.log("The page told of its media, and the player's next track ran its handler")
+
+	// A video still playing as it leaves Picture in Picture went back to its tab, which comes forward. It
+	// plays two seconds of silence, over and over, with its sound on: WebKit pauses a muted one when its
+	// page is hidden. It is too small to be floated as its tab is left.
+	yield* page.run(
+		`(()=>{const rate=8000,n=rate*2,b=new DataView(new ArrayBuffer(44+n));const w=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));w(0,"RIFF");b.setUint32(4,36+n,true);w(8,"WAVEfmt ");b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,rate,true);b.setUint32(28,rate,true);b.setUint16(32,1,true);b.setUint16(34,8,true);w(36,"data");b.setUint32(40,n,true);for(let i=0;i<n;i++)b.setUint8(44+i,128);const v=document.createElement("video");v.id="bark-check-video";v.width=8;v.loop=true;v.src=URL.createObjectURL(new Blob([b.buffer],{type:"audio/wav"}));document.body.appendChild(v);v.play().catch(()=>{});return true})()`,
+		true,
+	)
+	yield* inPage(
+		"the video to play",
+		page,
+		`(v=>!v.paused&&v.currentTime>0)(document.getElementById("bark-check-video"))`,
+	)
+	const away = browser.openTab("about:blank", true, "Today")
+	yield* until("another tab in front", () => browser.activeTabId() === away)
+	yield* page.run(
+		`(()=>{document.getElementById("bark-check-video").dispatchEvent(new Event("leavepictureinpicture"));return true})()`,
+	)
+	yield* until("the video's tab to come back", () => browser.activeTabId() === home)
+	yield* page.run(
+		`(()=>{const v=document.getElementById("bark-check-video");v.pause();URL.revokeObjectURL(v.src);v.remove();return true})()`,
+	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: away }))
+	yield* settled
+	yield* unmoved
+	console.log("A video back from Picture in Picture brought its tab forward")
 
 	if (!click) return console.log("No window on screen: dialogs, ⌘-click and sound were not checked")
 
