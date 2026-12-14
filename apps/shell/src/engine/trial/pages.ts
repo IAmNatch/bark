@@ -29,6 +29,8 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
 export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
 	const browser = yield* Browser
 	const address = page.url()
+	// The check site names the engine it is shown in: the page must still be that page after each check.
+	const heading = yield* page.run("document.querySelector('h1').textContent")
 	const tab = () => browser.state().tabs.find((each) => browser.contentsOf(each.id) === page)
 	const home = tab()?.id
 	const count = browser.state().tabs.length
@@ -53,7 +55,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	const unmoved = Effect.gen(function* () {
 		if (
 			page.url() !== address ||
-			(yield* page.run("document.querySelector('h1').textContent")) !== "WebKit"
+			(yield* page.run("document.querySelector('h1').textContent")) !== heading
 		)
 			return yield* Effect.die("The check site did not stay where it was: " + page.url())
 	})

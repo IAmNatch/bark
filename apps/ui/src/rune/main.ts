@@ -91,6 +91,8 @@ const chromium = existsSync(join(import.meta.dirname, "Frameworks/Chromium Embed
  * process has it, unless `BARK_ENGINE=webkit` asks for WebKit alone (a smoke run of WebKit's pages).
  */
 const engine: "Chromium" | "WebKit" = chromium && process.env.BARK_ENGINE !== "webkit" ? "Chromium" : "WebKit"
+/** The check site's title in the engine a smoke run opens it in (`check.html`). */
+const checkTitle = engine + " · Engine check"
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
@@ -610,8 +612,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 					newTab =
 						patch.put.find((item) => item.attrs.class?.split(" ").includes("new-tab"))?.id ??
 						newTab
-					button =
-						patch.put.find((item) => item.attrs.label === "WebKit · Engine check")?.id ?? button
+					button = patch.put.find((item) => item.attrs.label === checkTitle)?.id ?? button
 					rows = patch.put.find((item) => item.attrs.virtual)?.children.length ?? rows
 				}
 			},
@@ -698,8 +699,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			yield* wait(() => button !== 0)
 			const id = browser.activeTabId()
 			const page = id && browser.contentsOf(id)
-			if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== "WebKit")
-				return yield* Effect.die("Missing WebKit page in the Rune shell")
+			if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== engine)
+				return yield* Effect.die("Missing " + engine + " page in the Rune shell")
 			yield* wait(() => receivedIcon)
 			console.log("Native profile favicon delivered to Rune")
 			yield* checkDownloads(page)
@@ -959,8 +960,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			popup()
 			yield* wait(
 				() =>
-					toolbarId !== undefined &&
-					browser.state().littleArcs.some((a) => a.title === "WebKit · Engine check"),
+					toolbarId !== undefined && browser.state().littleArcs.some((a) => a.title === checkTitle),
 			)
 			if (toolbarId === undefined) return yield* Effect.die("Missing popup toolbar")
 			const toolbar = documents.get(toolbarId)
@@ -989,10 +989,10 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			if (
 				!moved ||
 				!opener ||
-				(yield* opener.run("document.querySelector('h1').textContent")) !== "WebKit"
+				(yield* opener.run("document.querySelector('h1').textContent")) !== engine
 			)
 				return yield* Effect.die("Popup lost its page")
-			console.log("Little Arc moved its live WebKit page into Rune")
+			console.log("Little Arc moved its live", engine, "page into Rune")
 			const untilPage = (code: string) =>
 				opener
 					.run(code)
@@ -1005,7 +1005,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			)
 			if (!created) return yield* Effect.die("Missing feature-sized popup")
 			yield* untilPage(
-				`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent==="WebKit"`,
+				`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(engine)}`,
 			)
 			yield* opener.run("window.popupCheck.close()")
 			yield* untilPage("window.popupCheck.closed")
@@ -1015,7 +1015,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			yield* opener.run(
 				`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,
 			)
-			yield* wait(() => browser.state().peek?.title === "WebKit · Engine check")
+			yield* wait(() => browser.state().peek?.title === checkTitle)
 			yield* check("peek-card")
 			// Peek frames a page over the window: a reader has the frame's buttons and that page alone.
 			yield* meets((now) => {
@@ -1048,7 +1048,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			yield* wait(
 				() =>
 					toolbarId !== previousToolbar &&
-					browser.state().littleArcs.some((a) => a.title === "WebKit · Engine check"),
+					browser.state().littleArcs.some((a) => a.title === checkTitle),
 			)
 			if (secondaryWindow === undefined || toolbarId === undefined)
 				return yield* Effect.die("Missing secondary window")
