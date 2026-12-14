@@ -179,6 +179,11 @@ func followWindow(_ view: NSView) {
 // only as strongly as the setting says, so under that the sidebar's material blurs the desktop, as
 // AppKit's own sidebars do. It sits in Rune's view under its Metal layer and every page: a layer of
 // a lower zPosition composites below its siblings whatever order AppKit sorts them in.
+// The theme's light or dark scheme (`presentScheme` in `rune/main.ts`), which the AppKit parts Bark
+// draws take in place of the system's: the sidebar's blur, alerts and choosers. Never the window's
+// own, whose views would then hide the system's appearance from `Pages`, which reports it.
+var themeAppearance: NSAppearance?
+
 private enum Vibrancy {
   // Seen, never pressed: a press falls through to Rune's view, which owns the sidebar.
   private final class Blur: NSVisualEffectView {
@@ -195,6 +200,7 @@ private enum Vibrancy {
     }
     guard view == nil else { return }
     let blur = Blur(frame: parent.bounds)
+    blur.appearance = themeAppearance
     blur.material = .sidebar
     blur.blendingMode = .behindWindow
     blur.state = .followsWindowActiveState
@@ -204,6 +210,8 @@ private enum Vibrancy {
     blur.layer?.zPosition = -1
     view = blur
   }
+
+  static func follow() { view?.appearance = themeAppearance }
 }
 
 // winit centres a new window on the screen its first frame falls on, the primary display, which
@@ -454,6 +462,9 @@ public func command(_ json: UnsafePointer<CChar>) {
   case "focusWindow": window.makeKeyAndOrderFront(nil)
   case "translucent":
     if let shell = content.superview { Vibrancy.show(cmd["value"] as? Bool == true, in: shell) }
+  case "scheme":
+    themeAppearance = NSAppearance(named: cmd["dark"] as? Bool == true ? .darkAqua : .aqua)
+    Vibrancy.follow()
   case "close": Leaving.close(window)
   case "terminate": Leaving.answer(cmd["value"] as? Bool == true)
   case "maximize": window.zoom(nil)

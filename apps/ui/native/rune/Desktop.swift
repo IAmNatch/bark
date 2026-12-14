@@ -15,6 +15,8 @@ private var alerts = [Int: NSAlert]()
 /// Escape press.
 private func makeAlert(_ cmd: Object) -> NSAlert {
   let alert = NSAlert()
+  // In the theme's scheme, as the window it hangs from. An alert of a process of its own has none.
+  alert.window.appearance = themeAppearance
   alert.messageText = cmd["message"] as? String ?? ""
   alert.informativeText = cmd["detail"] as? String ?? ""
   alert.alertStyle = cmd["kind"] as? String == "Warning" ? .warning : .informational
@@ -86,6 +88,7 @@ private final class Chooser: NSObject {
 /// of the one chosen, or nothing when the menu is dismissed.
 private func choose(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
   let menu = NSMenu()
+  menu.appearance = themeAppearance
   menu.autoenablesItems = false
   let chooser = Chooser()
   for section in cmd["sections"] as? [Object] ?? [] {
