@@ -72,7 +72,10 @@ const noExtensions: Extensions = {
 export interface EngineHooks {
 	/** A profile's extensions, for an engine that runs them; none otherwise. */
 	readonly extensions?: (profile: string) => Extensions
-	/** Whether the engine plays Widevine's protected media; `Unsupported` otherwise. */
+	/**
+	 * Whether the engine plays Widevine's protected media; `Unsupported` otherwise. Read each time it is
+	 * asked, so an engine whose module arrives while it runs says so with a getter.
+	 */
 	readonly widevine?: EngineCapabilities["widevine"]
 	/** What the engine says it is made of, for About Bark (`EngineDefinition.runtimeVersions`). */
 	readonly runtimeVersions?: Readonly<Record<string, string>>
@@ -215,7 +218,10 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 					extensions: hooks.extensions !== undefined,
 					isolatedWorlds: transport.isolatedWorlds,
 					pictureInPicture: features.includes("PictureInPicture"),
-					widevine: hooks.widevine ?? "Unsupported",
+					// An engine's Widevine may become ready while it runs (`EngineHooks.widevine`).
+					get widevine() {
+						return hooks.widevine ?? "Unsupported"
+					},
 					unsupported: [
 						...PAGE_FEATURES.filter((feature) => !features.includes(feature)),
 						...(transport.drive ? [] : (["AgentControl"] as const)),

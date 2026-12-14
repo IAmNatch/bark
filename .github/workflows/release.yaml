@@ -18,6 +18,9 @@ name: Release
 #     key, exported from Keychain Access as .p12 and base64-encoded, and the export's password.
 #   ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID: an App Store Connect API key (the .p8's text), for notarizing.
 #   BARK_RELEASES_TOKEN: a token that can write releases on Makisuo/bark-releases.
+#   EVS_ACCOUNT_NAME, EVS_PASSWD (optional): a castlabs EVS account with VMP for custom Chromium, which
+#     VMP-signs Chromium in the app so Widevine plays at its full level (docs/releasing.md). Without them
+#     the app is released unsigned for VMP, with a warning on the run.
 on:
     workflow_dispatch:
         inputs:
@@ -146,6 +149,9 @@ jobs:
                   echo "ASC_KEY_PATH=$RUNNER_TEMP/notary.p8" >> $GITHUB_ENV
             - name: Pack, sign and notarize
               env:
+                  # castlabs' EVS VMP-signs Chromium before Apple's signing, when the account is set.
+                  EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+                  EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
                   ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
                   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
                   BARK_RELEASES_REPO: ${{ env.RELEASES_REPO }}

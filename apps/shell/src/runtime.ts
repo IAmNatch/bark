@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Arc } from "./arc-import.ts"
 import { Chromium } from "./chromium-import.ts"
+import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { ArchiveStore } from "./archive.ts"
 import { IncomingLinks, type LinkInbox } from "./links.ts"
 import { Updater } from "./updater.ts"
@@ -22,6 +23,7 @@ const browserRuntime = ({
 	feedback = Feedback.layer,
 	arc = Arc.layer,
 	chromium = Chromium.layer,
+	electronSignIns = ElectronSignIns.layer,
 	commandLineTool = CommandLineTool.layer,
 	gitHub = GitHub.layer,
 	haptics = Haptics.layer,
@@ -32,6 +34,7 @@ const browserRuntime = ({
 			Layer.mergeAll(
 				arc,
 				chromium.pipe(Layer.provide(arc)),
+				electronSignIns,
 				commandLineTool,
 				feedback,
 				gitHub,

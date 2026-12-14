@@ -30,8 +30,10 @@
 #   Contents/Resources/dock-icons/   the app icons' pictures for the Dock; Resources/bark, the command line
 #                                    tool; Bark.icns and Assets.car, the app's icon.
 #
-# Signs with BARK_SIGN_IDENTITY, or the Developer ID Application identity in the keychain, every binary
-# inside out with the hardened runtime and a timestamp. Notarizes with Apple's notarytool when
+# With EVS_ACCOUNT_NAME and EVS_PASSWD (a castlabs EVS account, docs/releasing.md) it first VMP-signs
+# Chromium for Widevine, with castlabs' Python client (python3). Signs with BARK_SIGN_IDENTITY, or the
+# Developer ID Application identity in the keychain, every binary inside out with the hardened runtime and
+# a timestamp. Notarizes with Apple's notarytool when
 # ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID name an App Store Connect API key (as in CI), and with `asc`
 # otherwise. The feed links to BARK_RELEASES_REPO (Makisuo/bark-releases by default) and carries
 # BARK_RELEASE_NOTES_FILE's Markdown. Needs Xcode 26 (for the icon), Rust (with the target for --arch),
@@ -57,6 +59,8 @@ NOTES_FILE=${BARK_RELEASE_NOTES_FILE:-}
 NODE_VERSION=24.24.0
 # The oldest macOS Bark runs on; apps/shell/scripts/rune.ts builds for it.
 MINIMUM_MACOS=13.0
+# castlabs' EVS client, which VMP-signs Chromium when EVS_ACCOUNT_NAME and EVS_PASSWD are set.
+EVS_VERSION=1.3.4
 ROOT=${0:A:h:h}
 cd $ROOT
 
@@ -269,6 +273,31 @@ plist "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
 print -n 'APPL????' > $C/PkgInfo
 plutil -lint -s $C/Info.plist
 
+# --- VMP, with castlabs EVS ------------------------------------------------------------------------
+# Widevine gives its best streams only to a browser whose CDM host castlabs' EVS signed for VMP (docs/
+# releasing.md). On macOS that comes before Apple's signing, which then seals the signatures with the rest.
+# Chromium checks the process the CDM runs in, `bark-rune Helper`, and the framework, each against a
+# signature CEF looks for beside it: the helper's in the app's Resources, the framework's in its own.
+# `vmp sign-pkg` knows Electron's layout, not CEF's, so each is signed on its own (`vmp sign`), which needs
+# an EVS account with castlabs' VMP for custom Chromium (3PL). Without EVS_ACCOUNT_NAME and EVS_PASSWD the
+# app is left unsigned for VMP, and Widevine plays at its lowest level, where the site allows it at all.
+if [[ -n ${EVS_ACCOUNT_NAME:-} && -n ${EVS_PASSWD:-} ]]; then
+	step "VMP-signing Chromium with castlabs EVS"
+	python3 -m venv $WORK/evs
+	$WORK/evs/bin/python -m pip install --quiet --disable-pip-version-check castlabs-evs==$EVS_VERSION
+	# The client reads the account from EVS_ACCOUNT_NAME and EVS_PASSWD, and asks nothing (EVS_NO_ASK).
+	evs() { EVS_NO_ASK=1 $WORK/evs/bin/python -m "$@" }
+	evs castlabs_evs.account reauth >/dev/null
+	VMP_HOST="$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"
+	evs castlabs_evs.vmp sign $VMP_HOST "$C/Resources/bark-rune Helper.sig"
+	evs castlabs_evs.vmp sign "$CEF/Chromium Embedded Framework" "$CEF/Resources/Chromium Embedded Framework.sig"
+	[[ -s "$C/Resources/bark-rune Helper.sig" && -s "$CEF/Resources/Chromium Embedded Framework.sig" ]] ||
+		{ echo "castlabs EVS left no VMP signature" >&2; exit 1; }
+else
+	message="Not VMP-signing (EVS_ACCOUNT_NAME and EVS_PASSWD are not set): Widevine plays at its lowest level"
+	[[ ${GITHUB_ACTIONS:-} == true ]] && echo "::warning title=No VMP::$message" || step $message
+fi
+
 # --- Sign, inside out ----------------------------------------------------------------------------
 # Touch ID passkeys would need a keychain group, and with it the provisioning profile
 # (apps/shell/macos/Bark.provisionprofile) embedded; the Rune app keeps no passkeys, so it needs neither.
@@ -283,6 +312,8 @@ for helper in $HELPERS; do
 	case $helper in
 		*'(Renderer)') sign apps/shell/macos/helper-renderer.entitlements "$C/Frameworks/$helper.app" ;;
 		*'(GPU)') sign apps/shell/macos/helper-gpu.entitlements "$C/Frameworks/$helper.app" ;;
+		# The utility processes, among them Widevine's CDM, Google's library (helper.entitlements).
+		'bark-rune Helper') sign apps/shell/macos/helper.entitlements "$C/Frameworks/$helper.app" ;;
 		*) sign "" "$C/Frameworks/$helper.app" ;;
 	esac
 done
@@ -302,12 +333,16 @@ done
 for link in ${(f)"$(find $APP -type l)"}; do
 	[[ ${link:A} == $APP/* ]] || { echo "${link#$APP/} points outside the app" >&2; exit 1; }
 done
-# Each helper may JIT where its processes need to, and no more.
+# Each helper may JIT where its processes need to, and load another team's library (Widevine's CDM) only
+# in the one that runs it, and no more.
 for helper in $HELPERS; do
-	granted=$(codesign -d --entitlements - --xml "$C/Frameworks/$helper.app" 2>/dev/null | grep -c allow-jit || true)
+	granted=$(codesign -d --entitlements - --xml "$C/Frameworks/$helper.app" 2>/dev/null)
+	jit=$(print -r -- $granted | grep -c allow-jit || true)
+	foreign=$(print -r -- $granted | grep -c disable-library-validation || true)
 	case $helper in
-		*'(Renderer)'|*'(GPU)') (( granted == 1 )) ;;
-		*) (( granted == 0 )) ;;
+		*'(Renderer)'|*'(GPU)') (( jit == 1 && foreign == 0 )) ;;
+		'bark-rune Helper') (( jit == 0 && foreign == 1 )) ;;
+		*) (( jit == 0 && foreign == 0 )) ;;
 	esac || { echo "$helper is not signed with its entitlements" >&2; exit 1; }
 done
 # What runs here: the carried Node, signed as it ships, and the command line tool.

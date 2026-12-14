@@ -1,8 +1,9 @@
 import { Effect, Schedule } from "effect"
-import type { Page } from "@bark/engine"
+import { Engine, type Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
  * A press on a page of the smoke window, delivered by AppKit as a person's is, at a point from the
@@ -24,6 +25,61 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
  */
 const silence = (tag: "audio" | "video", id: string) =>
 	`(()=>{const rate=8000,n=rate*2,b=new DataView(new ArrayBuffer(44+n));const w=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));w(0,"RIFF");b.setUint32(4,36+n,true);w(8,"WAVEfmt ");b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,rate,true);b.setUint32(28,rate,true);b.setUint16(32,1,true);b.setUint16(34,8,true);w(36,"data");b.setUint32(40,n,true);for(let i=0;i<n;i++)b.setUint8(44+i,128);const v=document.createElement(${JSON.stringify(tag)});v.id=${JSON.stringify(id)};v.loop=true;v.src=URL.createObjectURL(new Blob([b.buffer],{type:"audio/wav"}));document.body.appendChild(v);return v})()`
+
+/**
+ * The Electron Bark's sign-in, brought over as the run started (`electron-fixture.ts`): the check site's
+ * `page` is sent its cookie, decrypted and set in the engine's own cookies.
+ */
+export const checkElectronSignIns = Effect.fn("Trial.checkElectronSignIns")(function* (page: Page) {
+	const cookie = `${SMOKE_SIGN_IN.name}=${SMOKE_SIGN_IN.value}`
+	yield* page.run(`document.cookie.split("; ").includes(${JSON.stringify(cookie)})`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(100), until: (sent) => sent === true }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() =>
+			Effect.sync(() => console.error("Timed out waiting for the Electron Bark's sign-in")),
+		),
+	)
+	console.log("The Electron Bark's sign-in was decrypted and set, and the page was sent it")
+})
+
+/** How long the first launch may take to fetch Widevine's CDM, a few megabytes, from Google. */
+const WIDEVINE_DEADLINE = "30 seconds"
+
+/**
+ * Widevine in Chromium: its CDM, which Chromium's component updater fetches on a profile's first launch,
+ * is ready, and a page of the check site (`address`) makes Widevine's MediaKeys, which loads it. The page
+ * is a new tab's: one loaded before the CDM arrived may not know it. Offline, or where Google does not
+ * answer, the CDM never comes, and that is said rather than failed.
+ */
+export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address: string) {
+	const engine = yield* Engine
+	const browser = yield* Browser
+	const state = () => engine.capabilities.widevine
+	yield* Effect.sync(state).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(250), until: (now) => now !== "Pending" }),
+		Effect.timeout(WIDEVINE_DEADLINE),
+		Effect.ignore,
+	)
+	if (state() !== "Ready") return console.warn("Widevine was not checked: its CDM is", state())
+	const front = browser.activeTabId()
+	const tab = browser.openTab(address, true, "Today")
+	const page = browser.contentsOf(tab)
+	if (!page) return yield* Effect.die("The tab to check Widevine in has no page")
+	yield* Effect.sync(() => page.url() === address && !page.isLoading()).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
+		Effect.timeout("10 seconds"),
+	)
+	// VP9 in MP4, as streaming sites send it to Chromium: CEF's builds have no H.264 or AAC
+	// (`docs/rune-chromium.md`), so a configuration of those is refused whatever the CDM.
+	const made = yield* page.run(
+		`navigator.requestMediaKeySystemAccess("com.widevine.alpha",[{initDataTypes:["cenc"],videoCapabilities:[{contentType:'video/mp4; codecs="vp09.00.10.08"',robustness:"SW_SECURE_DECODE"}]}]).then(access=>access.createMediaKeys().then(()=>access.keySystem)).catch(error=>String(error))`,
+		true,
+	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
+	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
+	if (made !== "com.widevine.alpha") return yield* Effect.die("Widevine made no MediaKeys: " + String(made))
+	console.log("Widevine's CDM was installed and made MediaKeys in a Chromium page")
+})
 
 /**
  * What a page asks of the browser around it, on `page`, which shows the check site in the tab in front:

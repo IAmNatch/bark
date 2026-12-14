@@ -40,7 +40,8 @@ and WebKit's for sites that play their video through FairPlay.
 Download Bark for Mac (Apple Silicon or Intel, macOS 13 or later) from
 [bark-releases](https://github.com/Makisuo/bark-releases/releases), open the disk image and drag Bark to
 Applications. It updates itself from then on ([Updates](docs/updates.md)). Coming from the Electron Bark,
-your sidebar, profiles and themes carry over, but sites are signed out. See [barkbrowser.com](https://barkbrowser.com)
+your sidebar, profiles, themes and sign-ins carry over (macOS asks once to let Bark read the old
+cookies' key), but what sites kept in their own storage does not. See [barkbrowser.com](https://barkbrowser.com)
 for more. Report bugs and ask for features on
 [bark-releases](https://github.com/Makisuo/bark-releases/issues/new/choose).
 

@@ -63,7 +63,9 @@ const hybridEngine = Layer.effectContext(
 				isolatedWorlds: chromium.capabilities.isolatedWorlds && webKit.capabilities.isolatedWorlds,
 				pictureInPicture:
 					chromium.capabilities.pictureInPicture || webKit.capabilities.pictureInPicture,
-				widevine: chromium.capabilities.widevine,
+				get widevine() {
+					return chromium.capabilities.widevine
+				},
 				unsupported: neither(
 					chromium.capabilities.unsupported ?? [],
 					webKit.capabilities.unsupported ?? [],

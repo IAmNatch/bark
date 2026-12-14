@@ -8,7 +8,8 @@ import { Context, Data, Effect, Layer } from "effect"
 /**
  * The profile's folder in Application Support when `BARK_PROFILE_DIR` names none. The installed app keeps
  * the one the Electron Bark kept, `Bark`, whose files the same shell writes, so its sidebar, profiles,
- * themes and history carry over; what Chromium kept there (cookies, caches) is left alone. A run from the
+ * themes and history carry over; what Chromium kept there (cookies, caches) is left as it was, its cookies
+ * read once into the Rune app's Chromium (`electron-sign-ins.ts`). A run from the
  * workspace keeps its own, so it never takes the installed app's.
  */
 const profileFolderName = (packaged: boolean) => (packaged ? "Bark" : "Bark Rune")

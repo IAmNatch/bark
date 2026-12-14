@@ -93,14 +93,38 @@ the repo's `packages` four folders above that, and run `Bark.app/Contents/MacOS/
 Not yet checked: notarization itself (the dry run signs and verifies every piece), and an Intel app, which
 the same steps pack from the `cef` crate's x86_64 download.
 
-## Stage 4: Widevine
+## Stage 4: Widevine (done, with two limits)
 
-CEF has no Widevine. Sites that need it (Spotify, most streaming sites outside the FairPlay list in
-`site-engines.ts`) play nothing in Chromium until they are moved to WebKit. Widevine needs a CDM that the
-component updater fetches, which `bark-chromium` turns off, and a VMP signature on the app from castlabs'
-EVS for anything above the lowest quality. The Electron build used castlabs' Electron. Here it means
-letting the component updater fetch only the Widevine CDM, and signing the bundle with EVS in the release
-build.
+CEF ships no Widevine CDM, but CEF 158 is built with Widevine and Chromium's component updater, which
+fetches Google's CDM. `bark-chromium` lets the updater fetch that one component and nothing else. Its
+periodic check, which would ask Google for every component Chromium registers (19 in CEF 158: certificate
+revocation lists, Safe Browsing's and Privacy Sandbox's lists, models and so on), waits a year, so no session
+reaches it, and it sends Google no pings (`--component-updater=initial-delay=31536000,disable-pings`). Once
+Chromium has registered its components, a moment after its context is up, it asks for Widevine alone
+(`CefComponentUpdater::Update`, its id `oimompecagnajdejgnnjijobebaeigek`). The first launch downloads the
+CDM into the Chromium folder's `WidevineCdm` in about 10 seconds. Later launches register it as Chromium
+starts, and ask again only to update it. Every other component stays at version 0.0.0.0, not downloaded.
+Only the Privacy Sandbox list CEF carries in the framework is installed.
+
+The engine says where Widevine is (`EngineCapabilities.widevine`): `Pending` until Chromium says, `Ready`
+once the CDM is installed, `Unsupported` when it could not be fetched (offline, say). A page loaded before
+the CDM arrived may need loading again. In Bark.app the CDM runs in `bark-rune Helper`, which may load
+Google's library ([What is in Bark.app](releasing.md#what-is-in-barkapp)). The Chromium smoke run waits for
+the CDM and makes Widevine's MediaKeys in a page. It only warns when the CDM cannot be fetched. Widevine's
+Angel One stream on Shaka Player's demo plays in a Chromium tab.
+
+The two limits:
+
+- **No H.264 or AAC.** CEF's builds leave out the codecs Chromium licenses (`proprietary_codecs`), so a
+  Chromium page decodes VP8, VP9, AV1, Opus, Vorbis and FLAC, not H.264 or AAC. Widevine plays a site's
+  VP9 or AV1 streams, and a site that sends only H.264 or AAC (Bitmovin's DRM demo, by its stream) plays
+  nothing in Chromium, with Widevine or without. Those codecs need a CEF built with `proprietary_codecs`
+  and `ffmpeg_branding="Chrome"`, which brings their licences. Until then such sites belong in WebKit
+  (`site-engines.ts`).
+- **No VMP without castlabs.** Widevine gives its better streams only to a browser signed for VMP. The
+  release signs Bark.app with castlabs' EVS when it has an account for it
+  ([VMP for Widevine](releasing.md#vmp-for-widevine)). Without one, Widevine plays at L3 alone, and sites
+  may lower its quality or refuse it.
 
 ## Stage 5: extensions and agents
 
