@@ -9,7 +9,8 @@ unavailable", and `HOST_LIMITS` in `apps/ui/src/rune/main.ts` leaves out `AgentC
 
 ### What it needs
 
-Agent control (`apps/shell/src/control/*`, `packages/control`) does most of its work in an injected page
+Agent control (`packages/control`, and `apps/shell/src/control/*`, which went with the Electron shell in
+`f037b2f` and comes back from `f037b2f^`) does most of its work in an injected page
 script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reaches the page through
 `Page.devTools` (`packages/engine`, the `DevTools` interface) with a narrow set of commands:
 

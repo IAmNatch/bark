@@ -16,5 +16,3 @@ See `README.md` for the layout and how to run the browser.
 - Format with `bun run format` (oxfmt: tabs, no semicolons, 110 columns).
 - Services are `Context.Service` with an explicit `Layer.effect` layer. Branch on literal unions with
   exhaustive `Match`, not `switch`.
-- The shell's preload runs sandboxed: it imports only `electron`, `@bark/protocol/channels` and what the
-  build bundles. Keep Effect out of it.

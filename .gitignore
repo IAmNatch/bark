@@ -11,5 +11,7 @@ opensrc/
 coverage/
 # The shell's dev profile (cookies, extensions) when run with BARK_PROFILE_DIR inside the repo
 .profile/
+# Release builds
+release/
 # Wrangler's working files (apps/web)
 .wrangler/
