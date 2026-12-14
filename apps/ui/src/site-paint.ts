@@ -1,10 +1,10 @@
 /**
- * The site surface, where popovers and menus are drawn (`--site-*` in `web/styles.css`, the shell roles
- * in `rune/Styles.ts`), in Bark's warm colours and turned to any other theme's.
+ * The site surface, where popovers and menus are drawn (the shell roles in `rune/Styles.ts`), in Bark's
+ * warm colours and turned to any other theme's.
  */
 import { hexOfHsl, hslOfHex } from "@bark/protocol"
 
-/** Bark's own site surface on a light window: what the web's `:root` sets. */
+/** Bark's own site surface on a light window. */
 const SITE_LIGHT = {
 	scrim: "#2c1a1124",
 	sheet: "#fff9f3f7",

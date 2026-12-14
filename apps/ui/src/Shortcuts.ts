@@ -5,7 +5,6 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`, as a panel like the
  * command palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
  */
-import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -16,7 +15,6 @@ import { SendShellCommand } from "./SendShellCommand.ts"
 import { SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { type ShortcutRow, type ShortcutSection, shortcutMatches } from "./shortcut-list.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -119,9 +117,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "shortcuts-layer")
 		const sections = shortcutMatches(model.query, browser)
-		return webStyle(h.div.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving").children(
 			h.div.class("palette-backdrop").on("pointerdown", ShortcutsMessage.PressedOutside()),
 			h.div
 				.class("palette", "shortcuts")

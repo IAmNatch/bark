@@ -103,7 +103,6 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedBucket: {},
 	ClickedFeedback: {},
 	CompletedMeasureBucket: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
-	ScrolledTabs: { offScreen: Schema.Array(Schema.String) },
 	PressedSplitDivider: { id: SplitId, index: Schema.Int },
 	DraggedSplitDivider: { dx: Schema.Finite, room: Schema.Finite },
 	ReleasedSplitDivider: {},
@@ -151,11 +150,6 @@ export const AppModel = Schema.Struct({
 	reloads: Schema.Int,
 	/** Whether the pointer is on the bucket, which peeks at the downloads once it has rested there. */
 	hoveringBucket: Schema.Boolean,
-	/**
-	 * The active pane's listed tabs well out of view, which don't glide when the arrangement changes
-	 * (`TrackOffScreenTabs`). Favorites and tabs not measured yet do.
-	 */
-	offScreen: Schema.Array(Schema.String),
 	/**
 	 * The tab just clicked, drawn selected at once rather than a round trip to the shell later, until the
 	 * shell's state selects it too (or it is gone).

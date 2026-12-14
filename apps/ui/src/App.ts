@@ -11,10 +11,10 @@
  * resize them and the ring round the focused one (`PagePanes`), and its one row in the sidebar.
  *
  * This file has the sidebar, `update` and `view`. Their parts are in `app/`: the messages, Model and refs
- * (`def.ts`), the web mounts (`web/mounts.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
+ * (`def.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
-import { webStyle, webOnly, AgentOrb, web } from "./presentation.ts"
+import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -22,7 +22,6 @@ import {
 	downloadProgress,
 	FolderId,
 	isActive,
-	DEFAULT_PROFILE_ID,
 	dragDivider,
 	evenSizes,
 	MIN_PANE_WIDTH,
@@ -67,15 +66,7 @@ import {
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
-import {
-	droppedOn,
-	DropZone,
-	FavoriteTile,
-	orbLookOf,
-	type Pane,
-	TabNameField,
-	TodayRows,
-} from "./app/TabRows.ts"
+import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
 import { LiveFolderView, PinnedRows } from "./app/Folders.ts"
 import {
@@ -278,7 +269,6 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 	)
 	const activeUrl = tabs.find((tab) => tab.id === profile.activeTabId)?.url ?? null
 	const dragging = active && model.dragging !== null
-	const offScreen = new Set<string>(model.offScreen)
 	const pane: Pane = {
 		activeTabId: profile.activeTabId,
 		dropSlot: active ? model.dropSlot : null,
@@ -287,9 +277,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		folderName: model.folderName,
 		renamingTab: active ? model.renamingTab : null,
 		tabName: model.tabName,
-		named: (id) => active && !offScreen.has(id),
 		driving: model.browser?.agent.driving ?? [],
-		orb: orbLookOf(model.browser),
 		splits: model.browser?.splits ?? [],
 	}
 	const palette = active && model.browser !== null ? paletteModeOf(model.browser) : null
@@ -381,49 +369,50 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							ProfileMark(h, profile),
 							h.span.class("profile-header-name").children(profile.name),
 						),
-			webStyle(h.div.key("tabs").class("tab-scroll"), (paint) =>
-				paint.transition(active && "tab-list"),
-			).children(
-				SidebarMods(h, profile.id, mods, "abovePins"),
-				folders.length > 0 &&
-					h.div
-						.key("live")
-						.class("live-folders")
-						.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
-				(pinnedRows.length > 0 || dragging) &&
+			h.div
+				.key("tabs")
+				.class("tab-scroll")
+				.children(
+					SidebarMods(h, profile.id, mods, "abovePins"),
+					folders.length > 0 &&
+						h.div
+							.key("live")
+							.class("live-folders")
+							.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
+					(pinnedRows.length > 0 || dragging) &&
+						DropZone(
+							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
+							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
+						).children(
+							pinnedRows.length === 0
+								? h.span.class("zone-hint").children("Drop here to pin")
+								: h.ul.class("tabs").children(PinnedRows(h, pinnedRows, null, pane)),
+						),
+					SidebarMods(h, profile.id, mods, "belowPins"),
+					(parted || clearable) &&
+						h.div
+							.key("divider")
+							.class("divider")
+							.children(
+								h.hr,
+								clearable &&
+									h.button
+										.class("clear")
+										.on("click", AppMessage.ClickedClearToday())
+										.children(Icon(h, "clear"), "Clear"),
+							),
+					h.button
+						.key("new-tab")
+						.class("new-tab", palette === "NewTab" && "opening")
+						.on("click", AppMessage.ClickedNewTab())
+						.children(Icon(h, "plus"), "New Tab"),
 					DropZone(
-						h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
-						DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
+						h.div.key("today").class("today-zone"),
+						DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
 					).children(
-						pinnedRows.length === 0
-							? h.span.class("zone-hint").children("Drop here to pin")
-							: h.ul.class("tabs").children(PinnedRows(h, pinnedRows, null, pane)),
+						h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
 					),
-				SidebarMods(h, profile.id, mods, "belowPins"),
-				(parted || clearable) &&
-					webStyle(h.div.key("divider").class("divider"), (paint) =>
-						paint.transition(active && "divider"),
-					).children(
-						h.hr,
-						clearable &&
-							h.button
-								.class("clear")
-								.on("click", AppMessage.ClickedClearToday())
-								.children(Icon(h, "clear"), "Clear"),
-					),
-				webStyle(
-					h.button.key("new-tab").class("new-tab", palette === "NewTab" && "opening"),
-					(paint) => paint.transition(active && "new-tab"),
-				)
-					.on("click", AppMessage.ClickedNewTab())
-					.children(Icon(h, "plus"), "New Tab"),
-				DropZone(
-					h.div.key("today").class("today-zone"),
-					DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
-				).children(
-					h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
 				),
-			),
 		)
 }
 
@@ -461,19 +450,18 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	const known = total > 0 && active.every((each) => downloadProgress(each) !== null)
 	const open = hasOverlay(browser, "Downloads")
 	const share = known ? received / total : UNKNOWN_PROGRESS
-	return webStyle(
+	return (
 		h.button
 			.ref(BucketButton)
 			.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
 			.attrs({ "aria-label": "Downloads", title: "Downloads" })
 			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
-			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined),
-		(paint) => paint.ring(share),
+			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
+			.on("mouseenter", AppMessage.EnteredBucket())
+			.on("mouseleave", AppMessage.LeftBucket())
+			.on("click", AppMessage.ClickedBucket())
+			.children(Icon(h, "downloads"))
 	)
-		.on("mouseenter", AppMessage.EnteredBucket())
-		.on("mouseleave", AppMessage.LeftBucket())
-		.on("click", AppMessage.ClickedBucket())
-		.children(Icon(h, "downloads"))
 }
 
 /** The speech bubble beside the bucket: opens the feedback sheet (`Feedback.ts`), as ⌥⌘F does. */
@@ -495,9 +483,8 @@ const Sidebar = (h: H, model: AppModel) => {
 	const addressInSidebar = browser?.addressBar === "Sidebar"
 	const unified = browser?.addressBar === "Unified"
 	return (
-		webOnly(h.aside.class("sidebar", dragging && "dragging"), (element, adapter) =>
-			element.onMount(adapter.SelectAtOnce({})),
-		)
+		h.aside
+			.class("sidebar", dragging && "dragging")
 			// Hidden, it slides away but stays in the page, out of reach of the pointer and the keyboard.
 			.prop("inert", browser?.sidebarVisible === false)
 			.children(
@@ -523,22 +510,17 @@ const Sidebar = (h: H, model: AppModel) => {
 						],
 					),
 				addressInSidebar && SidebarAddress(h, model),
-				webOnly(h.div.class("profile-viewport", dragging && "dragging"), (element, adapter) =>
-					element.onMount(
-						adapter.SwipeProfiles({ ids: profiles.map(({ id }) => id), index: activeIndex }),
+				h.div
+					.class("profile-viewport", dragging && "dragging")
+					.children(
+						h.div
+							.class("profile-track")
+							.children(
+								profiles.map((each, index) =>
+									ProfilePane(h, model, each, index === activeIndex),
+								),
+							),
 					),
-				).children(
-					webOnly(h.div.class("profile-track"), (element, adapter) =>
-						element.onMount(
-							adapter.TrackOffScreenTabs({
-								arrangement: browser === null ? "" : arrangementOf(browser),
-								profile: browser?.activeProfileId ?? DEFAULT_PROFILE_ID,
-							}),
-						),
-					).children(
-						profiles.map((each, index) => ProfilePane(h, model, each, index === activeIndex)),
-					),
-				),
 				AgentBar(h, model),
 				browser !== null && UpdateBar(h, browser.update),
 				browser !== null && browser.nowPlaying.length > 0 && MediaStack(h, browser.nowPlaying),
@@ -593,7 +575,7 @@ const AgentBar = (h: H, model: AppModel) => {
 		.class("agent-bar")
 		.attr("role", "status")
 		.children(
-			AgentOrb(h, orbLookOf(model.browser)),
+			AgentOrb(h),
 			h.span
 				.class("agent-label")
 				.children(agent.clients > 0 ? `Agent connected · ${tabs}` : `Agent used ${tabs}`),
@@ -647,7 +629,6 @@ const AppNoDeps = AppDef.make({
 		copiedLink: false,
 		reloads: 0,
 		hoveringBucket: false,
-		offScreen: [],
 		selecting: null,
 		renaming: null,
 		folderName: null,
@@ -897,7 +878,6 @@ const AppNoDeps = AppDef.make({
 		ClickedFeedback: ($) => $.run(runAction("SendFeedback")),
 		CompletedMeasureBucket: ($, { anchor, expanded }) =>
 			$.run(send(ShellCommand.cases.OpenDownloads.make({ anchor, expanded }))),
-		ScrolledTabs: ($, { offScreen }) => $.evolve({ offScreen }),
 	},
 	subscriptions: () => [
 		Subscription.make(
@@ -909,8 +889,8 @@ const AppNoDeps = AppDef.make({
 	],
 	view: (h, model) => {
 		const { backdrop } = shownTheme(model.browser)
-		return webStyle(
-			h.div.class(
+		return h.div
+			.class(
 				"app",
 				backdrop.scheme === "Dark" ? "theme-dark" : "theme-light",
 				model.browser?.sidebarVisible === false && "sidebar-hidden",
@@ -921,30 +901,25 @@ const AppNoDeps = AppDef.make({
 				model.resizeFrom !== null && "resizing",
 				model.splitResize !== null && "resizing-split",
 				model.browser?.sidePanel != null && "side-panel-open",
-			),
-			(paint) => paint.application(backdrop, model.browser),
-		).children(
-			web?.Backdrops(h, model.browser),
-			model.browser?.addressBar === "TopBar" && TopBar(h, model),
-			model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
-			Sidebar(h, model),
-			webOnly(
+			)
+			.children(
+				model.browser?.addressBar === "TopBar" && TopBar(h, model),
+				model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
+				Sidebar(h, model),
 				h.div
 					.class("sidebar-edge")
 					.attr("aria-hidden", "true")
 					.on("dblclick", AppMessage.DoubleClickedSidebarEdge()),
-				(element, adapter) => element.onMount(adapter.TrackSidebarEdge()),
-			),
-			h.main
-				.class("content")
-				.children(
-					model.browser !== null && PagePanes(h, model.browser),
-					model.browser !== null &&
-						activeTab(model.browser) === undefined &&
-						EmptyPage(h, model.browser),
-					model.browser?.sidePanel != null && SidePanelCard(h, model.browser.sidePanel),
-				),
-		)
+				h.main
+					.class("content")
+					.children(
+						model.browser !== null && PagePanes(h, model.browser),
+						model.browser !== null &&
+							activeTab(model.browser) === undefined &&
+							EmptyPage(h, model.browser),
+						model.browser?.sidePanel != null && SidePanelCard(h, model.browser.sidePanel),
+					),
+			)
 	},
 })
 

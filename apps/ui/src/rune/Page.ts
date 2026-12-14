@@ -1,7 +1,7 @@
 /**
  * What Bark draws where a page goes (`app/Page.ts`): the panes of a split and the grip between them,
  * the start page with no tab open, a page that failed to load and one that is waking. Every size is
- * the one in the rule for the same part in `web/styles.css`. `Styles.ts` adds the recipes to its own
+ * the one the retired web stylesheet gave the same part. `Styles.ts` adds the recipes to its own
  * and calls `stylePage` and `dressPage` for each part.
  */
 import { SPLIT_GAP } from "@bark/protocol"

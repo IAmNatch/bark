@@ -3,7 +3,6 @@
  * over it, so this shows only where they leave room. That is the window's themed backdrop, a blank page
  * with no tab, the dividers and ring of a split, and a tab's page that could not load or is waking.
  */
-import { webStyle, webOnly } from "../presentation.ts"
 import { BrowserState, type PageProblem, type SidePanel, splitOf, type Tab } from "@bark/protocol"
 import { Icon, Mark } from "../Icon.ts"
 import { isMac, shortcutKeys } from "../keys.ts"
@@ -101,26 +100,20 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 			return [
 				split !== undefined &&
 					index > 0 &&
-					webOnly(
-						h.div
-							.key(`divider-${index}`)
-							.class("split-divider")
-							.attr("aria-hidden", "true")
-							.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
-						(element, adapter) =>
-							element.onMount(adapter.TrackSplitDivider({ id: split.id, index: index - 1 })),
-					),
-				webStyle(
 					h.div
-						.key(id)
-						.class("split-pane", split !== undefined && id === browser.activeTabId && "focused"),
-					(paint) => paint.split(split?.sizes[index] ?? 1),
-				).children(
-					tab !== undefined &&
-						(tab.problem !== null
-							? PageProblemView(h, tab, tab.problem)
-							: tab.waking && PageWakingView(h, tab)),
-				),
+						.key(`divider-${index}`)
+						.class("split-divider")
+						.attr("aria-hidden", "true")
+						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
+				h.div
+					.key(id)
+					.class("split-pane", split !== undefined && id === browser.activeTabId && "focused")
+					.children(
+						tab !== undefined &&
+							(tab.problem !== null
+								? PageProblemView(h, tab, tab.problem)
+								: tab.waking && PageWakingView(h, tab)),
+					),
 			]
 		}),
 	)
@@ -132,19 +125,22 @@ export const PagePanes = (h: H, browser: BrowserState) => {
  * panel's own page over the card, under the header (`apps/shell/src/browser.ts`).
  */
 export const SidePanelCard = (h: H, panel: SidePanel) =>
-	webStyle(h.aside.class("side-panel").attrs({ "aria-label": panel.name }), (paint) =>
-		paint.sidePanel(panel.frame),
-	).children(
-		h.div
-			.class("side-panel-header")
-			.children(
-				panel.icon !== "" &&
-					h.img.class("side-panel-icon").attrs({ src: panel.icon, alt: "", draggable: "false" }),
-				h.span.class("side-panel-title").children(panel.name),
-				h.button
-					.class("icon-button", "side-panel-close")
-					.attrs({ title: "Close side panel", "aria-label": "Close side panel" })
-					.on("click", AppMessage.ClickedCloseSidePanel())
-					.children(Icon(h, "close")),
-			),
-	)
+	h.aside
+		.class("side-panel")
+		.attrs({ "aria-label": panel.name })
+		.children(
+			h.div
+				.class("side-panel-header")
+				.children(
+					panel.icon !== "" &&
+						h.img
+							.class("side-panel-icon")
+							.attrs({ src: panel.icon, alt: "", draggable: "false" }),
+					h.span.class("side-panel-title").children(panel.name),
+					h.button
+						.class("icon-button", "side-panel-close")
+						.attrs({ title: "Close side panel", "aria-label": "Close side panel" })
+						.on("click", AppMessage.ClickedCloseSidePanel())
+						.children(Icon(h, "close")),
+				),
+		)

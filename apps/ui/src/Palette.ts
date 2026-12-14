@@ -11,7 +11,7 @@
  * on, so opening only turns on `open` and the compositor animates layers that are already rasterized.
  * Inserted on open instead, its first frame had to lay out and paint the whole panel, and missed.
  */
-import { webStyle, styled } from "./presentation.ts"
+import { styled } from "./presentation.ts"
 import {
 	type ActionId,
 	BrowserState,
@@ -40,7 +40,6 @@ import {
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab, displayAddress, titleOf } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -573,10 +572,7 @@ export const PaletteNoDeps = PaletteDef.make({
 		const open = isOpen(model)
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
-		return webStyle(
-			h.div.class("palette-layer", open ? "open" : model.leaving !== null && "leaving"),
-			(paint) => paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("palette-layer", open ? "open" : model.leaving !== null && "leaving").children(
 			browser !== null && [
 				h.div.class("palette-backdrop").on("pointerdown", PaletteMessage.PressedOutside()),
 				h.div

@@ -3,12 +3,10 @@
  * row, and Today's groups. Each row is a drag source and a drop target, and says where a drop on it lands.
  * Rows are kept between renders while nothing they draw from changed (`row-cache.ts`).
  */
-import { webStyle, tinted, AgentOrb, type OrbLook } from "../presentation.ts"
+import { tinted, AgentOrb } from "../presentation.ts"
 import {
-	BrowserState,
 	FolderId,
 	GroupId,
-	hexOfHsl,
 	type Split,
 	SplitId,
 	splitOf,
@@ -23,7 +21,7 @@ import { Dragged, DropSlot, slotOnPinnedTab } from "../pinned.ts"
 import { makeRowCache } from "../row-cache.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
-import { accentOf, iconTone, shownTheme } from "../theme.ts"
+import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
@@ -73,7 +71,6 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 	builder: B,
 	tab: Tab,
 	slotAt: (box: Box) => DropSlot,
-	named: boolean,
 	tint?: Tab["tint"],
 ) => {
 	const row = TabDragSource(builder, tab)
@@ -84,10 +81,7 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attr("data-tab", tab.id)
-	const transition = (paint: Parameters<Parameters<typeof webStyle>[1]>[0]) =>
-		paint.transition(named && "tab-" + tab.id, tint)
-	// The ring's colour reaches the web as custom properties, and the native host as the colour itself.
-	return tint ? tinted(row, [tint], transition) : webStyle(row, transition)
+	return tint ? tinted(row, [tint]) : row
 }
 
 /**
@@ -188,17 +182,13 @@ export interface Pane {
 	readonly tabName: string | null
 	/** The tabs agents are acting on, which are marked. */
 	readonly driving: ReadonlyArray<TabId>
-	/** How the mark on those tabs is coloured. */
-	readonly orb: OrbLook
-	/** Whether the tab or folder of this id glides when the arrangement changes. */
-	readonly named: (id: string) => boolean
 	/** Every split, each drawn as one row where its first tab is. */
 	readonly splits: ReadonlyArray<Split>
 }
 
 /**
  * What a row draws from beyond its tab, in the order its cache compares them: whether it is the active
- * tab, marked as driven, named for the glide, and the drop line on it. Not `h`, which is new every
+ * tab, marked as driven, and the drop line on it. Not `h`, which is new every
  * render: a row is elements alone, whose builders do not keep it, so one drawn with an earlier `h` is
  * still good.
  */
@@ -206,8 +196,7 @@ const rowDeps = (tab: Tab, pane: Pane, drop: string | false, index: number) => [
 	index,
 	tab.id === pane.activeTabId,
 	tab.id === pane.renamingTab && `edit:${pane.tabName ?? ""}`,
-	drivenOf(pane, tab) && `${pane.orb.color}|${pane.orb.light}`,
-	pane.named(tab.id),
+	drivenOf(pane, tab),
 	drop,
 ]
 
@@ -241,7 +230,6 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 			),
 		tab,
 		(box) => DropSlot.cases.Zone.make({ zone: "Favorite", index: slotIndex(box, index, "x") }),
-		pane.named(tab.id),
 		tab.tint,
 	).children(
 		h.button
@@ -258,7 +246,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 }
 
 /** The mark on a tab an agent is acting on, which says so to the pointer and to a screen reader. */
-const AgentMark = (h: H, pane: Pane) =>
+const AgentMark = (h: H) =>
 	h.span
 		.class("tab-agent")
 		.attrs({
@@ -266,16 +254,10 @@ const AgentMark = (h: H, pane: Pane) =>
 			title: "An agent is acting on this tab",
 			"aria-label": "An agent is acting on this tab",
 		})
-		.children(AgentOrb(h, pane.orb))
+		.children(AgentOrb(h))
 
 /** Whether an agent is acting on the tab, which the sidebar marks so the user can see it. */
 const drivenOf = (pane: Pane, tab: Tab) => pane.driving.includes(tab.id)
-
-/** How the agent orb is coloured: the window theme's accent, drawn for its light or dark sidebar. */
-export const orbLookOf = (browser: BrowserState | null): OrbLook => {
-	const { backdrop } = shownTheme(browser)
-	return { color: hexOfHsl(accentOf(backdrop)), light: backdrop.scheme === "Light" }
-}
 
 /** A Today tab's row: dropping on its top half lands before it. */
 const TabRow = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
@@ -320,7 +302,6 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 			),
 		tab,
 		slotAt,
-		pane.named(tab.id),
 	).children(
 		...(pane.renamingTab === tab.id
 			? [h.span.class("tab-rename").children(Favicon(h, tab), TabNameField(h, tab, pane.tabName))]
@@ -343,7 +324,7 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 			.children(
 				Favicon(h, tab),
 				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		TabSound(h, tab),
 		h.button
@@ -408,7 +389,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 			.children(
 				Favicon(h, tab),
 				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		h.button
 			.class("tab-close")
@@ -429,19 +410,17 @@ export const SplitRow = (
 	drop: string | false,
 	slotAt: (box: Box) => DropSlot,
 ) =>
-	webStyle(
-		h.li
-			.key(`split-${first.id}`)
-			.class("tab", "split-row", members.some((tab) => tab.id === pane.activeTabId) && "active", drop)
-			.dropTarget({
-				accepts: first.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
-				dropEffect: "move",
-			})
-			.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
-			.on("drop", (box) => droppedOn(box.data, slotAt(box)))
-			.attrs({ "data-tab": first.id, "aria-label": "Split View" }),
-		(paint) => paint.transition(pane.named(first.id) && "tab-" + first.id),
-	).children(h.ul.class("split-parts").children(members.map((tab) => SplitPart(h, tab, pane))))
+	h.li
+		.key(`split-${first.id}`)
+		.class("tab", "split-row", members.some((tab) => tab.id === pane.activeTabId) && "active", drop)
+		.dropTarget({
+			accepts: first.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
+			dropEffect: "move",
+		})
+		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
+		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
+		.attrs({ "data-tab": first.id, "aria-label": "Split View" })
+		.children(h.ul.class("split-parts").children(members.map((tab) => SplitPart(h, tab, pane))))
 
 /** The split's tabs among `listed`, in the split's order, when every one of them is there. */
 export const splitAmong = (pane: Pane, tab: Tab, listed: ReadonlyArray<Tab>) => {

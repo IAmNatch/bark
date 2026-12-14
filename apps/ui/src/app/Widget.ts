@@ -1,4 +1,4 @@
-import { webStyle, webOnly, styled } from "../presentation.ts"
+import { styled } from "../presentation.ts"
 import type { BrowserState, ModView, ProfileId } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"
 import { Icon } from "../Icon.ts"
@@ -12,45 +12,22 @@ export const ModFrame = <Msg>(
 	command = "",
 ) => {
 	const {
-		manifest: { id, name, ui, sidebar },
-		rows,
-		status,
+		manifest: { id, ui, sidebar },
 		instance,
-		shared,
 	} = mod
 	const source = ui?.source ?? sidebar?.widget?.source
 	if (!source || !mod.enabled) return null
-	return webOnly(
-		webStyle(
-			h.div
-				.class("mod-widget", "mod-widget-" + surface)
-				.key(JSON.stringify([profile, id, instance ?? source, surface, command]))
-				.attrs({
-					"data-mod": id,
-					"data-surface": surface,
-					"data-command": command,
-					"data-profile": profile,
-					"data-width": dimensions.width?.toString(),
-					"data-height": String(dimensions.height),
-				}),
-			(paint) => paint.size(dimensions.height, dimensions.width),
-		),
-		(element, adapter) =>
-			element.onMount(
-				adapter.Widget({
-					profile,
-					id,
-					instance: instance ?? "",
-					surface,
-					command,
-					name,
-					source,
-					rows,
-					status,
-					shared: shared ?? null,
-				}),
-			),
-	)
+	return h.div
+		.class("mod-widget", "mod-widget-" + surface)
+		.key(JSON.stringify([profile, id, instance ?? source, surface, command]))
+		.attrs({
+			"data-mod": id,
+			"data-surface": surface,
+			"data-command": command,
+			"data-profile": profile,
+			"data-width": dimensions.width?.toString(),
+			"data-height": String(dimensions.height),
+		})
 }
 
 export const ModStrip = <Msg>(

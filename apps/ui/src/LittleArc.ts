@@ -7,10 +7,8 @@
  * UI's build with `?view=little&id=…` for it (`apps/shell/src/browser.ts`), and it reads its window's page
  * from `BrowserState.littleArcs`.
  */
-import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
-	LITTLE_ARC_TOOLBAR_HEIGHT,
 	type LittleArc as LittleArcPage,
 	LittleArcId,
 	type LittleArcNavigation,
@@ -27,7 +25,6 @@ import { Spark } from "./Spark.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, firstGlyph } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 import { wordsOf } from "./Toast.ts"
 
 const LittleArcProps = Schema.Struct({ id: LittleArcId })
@@ -98,9 +95,7 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null) =>
 	)
 
 const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null, mac: boolean) =>
-	webStyle(h.div.class("little-arc-toolbar", !mac && "windows-caption"), (paint) =>
-		paint.size(LITTLE_ARC_TOOLBAR_HEIGHT),
-	).children(
+	h.div.class("little-arc-toolbar", !mac && "windows-caption").children(
 		mac && h.div.class("traffic-lights"),
 		h.button
 			.class("icon-button")
@@ -184,15 +179,13 @@ export const LittleArc = LittleArcDef.make({
 	view: (h, model) => {
 		const { browser } = model
 		const page = browser?.littleArcs.find((each) => each.id === h.props.id)
-		// It wears the theme of the profile it opened in, whichever the main window shows.
-		const owner = browser?.profiles.find((each) => each.id === page?.profile)
-		const themed =
-			browser === null || owner === undefined ? browser : { ...browser, themeId: owner.themeId }
-		return webStyle(h.div.class("little-arc"), (paint) =>
-			paint.theme(shownTheme(themed).backdrop),
-		).children(
-			h.div.class("backdrop"),
-			browser !== null && page !== undefined && Toolbar(h, browser, page, model.said, isMac(browser)),
-		)
+		return h.div
+			.class("little-arc")
+			.children(
+				h.div.class("backdrop"),
+				browser !== null &&
+					page !== undefined &&
+					Toolbar(h, browser, page, model.said, isMac(browser)),
+			)
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

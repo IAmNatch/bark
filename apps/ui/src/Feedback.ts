@@ -10,7 +10,6 @@
  * keeps its fields and says so; a send that did not go leaves everything as it was, to try again. ⌘↩
  * sends, Escape or a press outside closes it, and what was written goes with it.
  */
-import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -27,7 +26,6 @@ import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -216,9 +214,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const bug = model.kind === "Bug"
 		const tab = activeTab(browser)
 		const mac = isMac(browser)
-		return webStyle(h.div.class("palette-layer", "feedback-layer", open ? "open" : "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("palette-layer", "feedback-layer", open ? "open" : "leaving").children(
 			h.div.class("palette-backdrop").on("pointerdown", FeedbackMessage.PressedOutside()),
 			h.div
 				.class("palette", "feedback")

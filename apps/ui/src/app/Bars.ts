@@ -3,7 +3,6 @@
  * address wherever the user put it, in the Dia-style top bar, the unified top bar off macOS with the app
  * menu's menus, or the sidebar as Arc has it.
  */
-import { webStyle, webOnly } from "../presentation.ts"
 import {
 	type AddressBarPlace,
 	APP_MENUS,
@@ -143,7 +142,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 export const TopBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
-	return webStyle(h.header.class("top-bar"), (paint) => paint.bar(tab?.color ?? null)).children(
+	return h.header.class("top-bar").children(
 		// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
 		browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
 		...NavButtons(h, browser),
@@ -204,24 +203,11 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 			browser.extensions
 				.filter((e) => e.pinned)
 				.map((e) =>
-					webOnly(
-						h.button
-							.key(e.id)
-							.class("extension-action")
-							.attrs({ "aria-label": e.name, title: e.name }),
-						(element, adapter) =>
-							element.onMount(
-								adapter.ExtensionButton({
-									id: e.id,
-									profile: browser.activeProfileId,
-									ephemeral: browser.profiles.some(
-										(p) => p.id === browser.activeProfileId && p.private,
-									),
-									sidebar: browser.addressBar === "Sidebar",
-									toolbar: true,
-								}),
-							),
-					).children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
+					h.button
+						.key(e.id)
+						.class("extension-action")
+						.attrs({ "aria-label": e.name, title: e.name })
+						.children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
 				),
 		),
 ]

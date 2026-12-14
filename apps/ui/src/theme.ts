@@ -94,12 +94,6 @@ const liveliest = (colors: ReadonlyArray<ThemeColor>): Hsl =>
  */
 export const grainOpacity = (grain: number) => grain * 0.55
 
-/**
- * The backdrop's accent (`--accent`): grey themes keep a neutral one, coloured ones take their liveliest
- * colour, made readable on the sidebar.
- */
-export const accentOf = (backdrop: Backdrop): Hsl => accentFor(blendedColors(backdrop), backdrop.scheme)
-
 /** `color` laid over `background` at `alpha`, as the browser composites it. */
 const over = (color: ThemeColor, alpha: number, background: ThemeColor): ThemeColor => {
 	const fg = rgbOf(color)
@@ -193,19 +187,11 @@ export const shownTheme = (browser: BrowserState | null): { theme: Theme; backdr
 }
 
 /**
- * How solid the window's backdrop is drawn: the chosen opacity where the window shows the desktop through
- * it, and solid where it cannot yet, which would show only the window's own plain background.
- */
-export const shownWindowOpacity = (
-	browser: Pick<BrowserState, "windowOpacity" | "windowTranslucency"> | null,
-): number => (browser?.windowTranslucency === "Live" ? browser.windowOpacity : 1)
-
-/**
  * A white or black veil just behind the controls. At window opacity p, even a black desktop
  * behind a light stop of brightness b must give (1 - veil) * p * b + veil >= b. For Dark,
  * use the complementary brightness of the brightest neutral stop over a white desktop.
  */
-export const windowVeil = (scheme: Scheme, opacity: number) => {
+const windowVeil = (scheme: Scheme, opacity: number) => {
 	const limit = scheme === "Light" ? 0.7 : 0.74
 	return (limit * (1 - opacity)) / (1 - limit * opacity)
 }

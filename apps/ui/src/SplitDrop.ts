@@ -7,7 +7,6 @@
  * The page under the pointer's edge shows where the tab would go: a pane's worth of the page lit in the
  * accent. A split that already holds four tabs takes no more, and says so.
  */
-import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -22,7 +21,6 @@ import { Html } from "@effect/ui/html"
 import { Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme } from "./theme.ts"
 
 /** The drag type a tab carries while it is dragged from the sidebar. */
 export const TAB_DRAG = "application/x-bark-tab"
@@ -98,9 +96,7 @@ const SplitDropNoDeps = SplitDropDef.make({
 		const dragged = draggedOf(browser)
 		if (browser === null || dragged === null) return h.div.class("split-drop")
 		const panes = panesWith(browser, dragged)
-		return webStyle(h.div.class("split-drop", "open"), (paint) =>
-			paint.panes(shownTheme(browser).backdrop, panes ?? 1),
-		).children(
+		return h.div.class("split-drop", "open").children(
 			panes === null
 				? h.p.class("split-drop-full").children(`Split View shows up to ${MAX_SPLIT_TABS} tabs`)
 				: [

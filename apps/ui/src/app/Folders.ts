@@ -2,7 +2,6 @@
  * Pinned's rows and its folders, which hold rows of their own (`TabRows.ts` draws the tabs among them),
  * and the live folders above Pinned, which fill themselves.
  */
-import { webStyle } from "../presentation.ts"
 import {
 	FOLDER_NAME_MAX,
 	FolderId,
@@ -133,20 +132,18 @@ function FolderView(
 			pinnedDropClass(pane.dropSlot, folder.parent, index, index === count - 1, folder.id),
 		)
 		.children(
-			webStyle(
-				h.div
-					.class("pinned-folder-header", into && "drop-into")
-					.draggable({ [FOLDER_DRAG]: folder.id }, { effectAllowed: "move" })
-					.on("dragstart", AppMessage.StartedDraggingFolder({ id: folder.id }))
-					.on("dragend", AppMessage.EndedDragging())
-					.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
-					.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
-					.on("drop", (box) => droppedOn(box.data, slotAt(box)))
-					.on("contextmenu", ({ x, y }) => AppMessage.RightClickedFolder({ id: folder.id, x, y }), {
-						preventDefault: true,
-					}),
-				(paint) => paint.transition(pane.named(folder.id) && "folder-" + folder.id),
-			).children(FolderHeading(h, folder, pane)),
+			h.div
+				.class("pinned-folder-header", into && "drop-into")
+				.draggable({ [FOLDER_DRAG]: folder.id }, { effectAllowed: "move" })
+				.on("dragstart", AppMessage.StartedDraggingFolder({ id: folder.id }))
+				.on("dragend", AppMessage.EndedDragging())
+				.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
+				.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
+				.on("drop", (box) => droppedOn(box.data, slotAt(box)))
+				.on("contextmenu", ({ x, y }) => AppMessage.RightClickedFolder({ id: folder.id, x, y }), {
+					preventDefault: true,
+				})
+				.children(FolderHeading(h, folder, pane)),
 			// What it holds stays drawn while it is collapsed, folded to nothing, so it opens and closes
 			// in place. Folded, it takes no pointer or keyboard, and none of it glides or takes a drop.
 			h.div
@@ -181,13 +178,12 @@ function FolderView(
 		)
 }
 
-/** What a collapsed folder's hidden rows are drawn with: none of them glides, takes a drop or is renamed. */
+/** What a collapsed folder's hidden rows are drawn with: none of them takes a drop or is renamed. */
 const foldedPane = (pane: Pane): Pane => ({
 	...pane,
 	dropSlot: null,
 	renaming: null,
 	renamingTab: null,
-	named: () => false,
 })
 
 /** A collapsed folder's active tab, which it still shows under its header, as Arc's does. */

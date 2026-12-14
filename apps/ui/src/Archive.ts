@@ -6,7 +6,6 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Archive`, as a panel like the command
  * palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
  */
-import { webStyle } from "./presentation.ts"
 import {
 	ARCHIVE_AFTER,
 	ArchiveAfter,
@@ -27,7 +26,6 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { RadioButton, SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, titleOf } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -228,9 +226,7 @@ const ArchiveNoDeps = ArchiveDef.make({
 		if (browser === null) return h.div.class("palette-layer", "archive-layer")
 		const rows = rowsOf(model)
 		const total = browser.archive.tabs.length
-		return webStyle(h.div.class("palette-layer", "archive-layer", open ? "open" : "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("palette-layer", "archive-layer", open ? "open" : "leaving").children(
 			h.div.class("palette-backdrop").on("pointerdown", ArchiveMessage.PressedOutside()),
 			h.div
 				.class("palette", "archive")

@@ -168,7 +168,6 @@ export const sheetParts = <M>(titleId: string, pressedEnterOnQuiet: NoInfer<M>) 
 				.class("arc-sheet", `arc-${sheet.stage.toLowerCase()}`, sheet.importing && "importing")
 				.attrs({ role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" }),
 			sheet.glow,
-			(paint) => paint.glow(sheet.glow),
 		)
 			.children(h.span.class("arc-glow").attr("aria-hidden", "true"))
 			.forward((dialog) =>

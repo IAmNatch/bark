@@ -233,7 +233,7 @@ export const tabPaint = (accent: Hsl, light: boolean): Record<string, string> =>
 	const paint = tilePaint(mix(ink, light ? 0.8 : 0.55, white(1)), light)
 	return {
 		...Object.fromEntries(TILE_ROLES.map((role) => ["favorite-" + role, paint[role]])),
-		// The agent's orb (`web/AgentOrb.ts`): its rim's bright core and the glow round it. On a dark
+		// The agent's orb: its rim's bright core and the glow round it. On a dark
 		// sidebar the orb glows in the accent; on a light one it is drawn as ink in it.
 		"orb-core": hex8(light ? lit(ink, 0.8, 0.95) : mix(white(1), 0.72, ink)),
 		"orb-glow": hex8(light ? lit(ink, 0.78, 1) : mix(mix(white(1), 0.45, ink), 0.55, white(0))),

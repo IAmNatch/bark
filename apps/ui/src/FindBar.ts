@@ -11,7 +11,6 @@
  * Its field keeps what was typed in it, so ⌘F later opens on the last search and runs it again, as
  * Chrome's does. Closed, it fades as the site controls do (`SiteControls.ts`), then tells the shell.
  */
-import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay, type Overlay, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -21,7 +20,6 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme } from "./theme.ts"
 
 const FindBarMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -181,9 +179,7 @@ const FindBarNoDeps = FindBarDef.make({
 		const browser = open ? model.browser : model.leaving
 		const found = findOf(browser)
 		if (browser === null || found === null) return h.div.class("find-layer")
-		return webStyle(h.div.class("find-layer", !open && "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(Bar(h, model, found))
+		return h.div.class("find-layer", !open && "leaving").children(Bar(h, model, found))
 	},
 })
 

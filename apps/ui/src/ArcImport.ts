@@ -10,7 +10,7 @@
  * Closed, it sinks away before it goes, as the other overlays do (`SiteControls.ts`): it keeps drawing
  * what it last showed, with `leaving` on its layer, and then tells the shell the overlay's view can go.
  */
-import { tinted, webStyle } from "./presentation.ts"
+import { tinted } from "./presentation.ts"
 import {
 	ArcImport as ArcImportStage,
 	type ArcExtension,
@@ -188,7 +188,6 @@ const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<Arc
 			.class("arc-card arc-favorites")
 			.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) }),
 		COVER,
-		(paint) => paint.cover,
 	)
 		.on("click", ArcImportMessage.ClickedFavorites())
 		.children(
@@ -203,7 +202,7 @@ const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<Arc
 			Tiles(h, favorites, FAVORITE_TILES, "arc"),
 		)
 
-const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) => {
+const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
 	const empty = space.pinned.length === 0
 	const colors = colorsOf(space)
 	const folders = folderCountOf(space)
@@ -219,7 +218,6 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 			})
 			.disabled(empty),
 		[colors.from, colors.to, colors.ink, paper],
-		(paint) => paint.tile(colors.from, colors.to, colors.ink, index, paper),
 	)
 		.on("click", ArcImportMessage.ClickedSpace({ id: space.id }))
 		.children(
@@ -254,7 +252,6 @@ const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
 			.class("arc-card arc-signins")
 			.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) }),
 		SIGN_IN_COLORS,
-		(paint) => paint.tile(...SIGN_IN_COLORS),
 	)
 		.on("click", ArcImportMessage.ClickedSignIns())
 		.children(
@@ -315,7 +312,6 @@ const ExtensionsCard = (h: H, model: ArcImportModel, extensions: ReadonlyArray<A
 			.key("extensions")
 			.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off"),
 		EXTENSION_COLORS,
-		(paint) => paint.tile(...EXTENSION_COLORS),
 	).children(
 		h.button
 			.class("arc-card-head")
@@ -383,7 +379,7 @@ const Ready = (h: H, model: ArcImportModel, library: ArcLibrary) => {
 			.children(
 				library.favorites.length > 0 && FavoritesCard(h, model, library.favorites),
 				library.spaces.length > 0 && h.h2.key("spaces").class("arc-label").children("Spaces"),
-				library.spaces.map((space, index) => SpaceCard(h, model, space, index)),
+				library.spaces.map((space) => SpaceCard(h, model, space)),
 				(signIns !== null || library.extensions.length > 0) &&
 					h.h2.key("profile").class("arc-label").children("Also from Arc"),
 				signIns !== null && SignInsCard(h, model, signIns.sites),
@@ -422,9 +418,7 @@ const Importing = (h: H, step: ArcImportStep, finished: number, total: number) =
 				})
 				.children(
 					// A sliver from the start, so the bar reads as one before the first step is done.
-					webStyle(h.span.class("arc-bar-fill"), (paint) =>
-						paint.progress(Math.max(fraction, 0.04)),
-					).attr("data-fraction", String(Math.max(fraction, 0.04))),
+					h.span.class("arc-bar-fill").attr("data-fraction", String(Math.max(fraction, 0.04))),
 				),
 			h.p
 				.class("arc-step")

@@ -12,7 +12,6 @@
  * It leaves as the plus menu does: it keeps drawing what it last showed, with `leaving` on its layer,
  * until its exit is over, then tells the shell (`FinishedOverlayExit`) when it was the overlay.
  */
-import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -35,7 +34,6 @@ import {
 import { finishExit, MENU_EXIT_MS, silent, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme } from "./theme.ts"
 
 const MenuMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -115,19 +113,17 @@ const Row = (h: H, row: MenuEntry, level: number, index: number, cursor: MenuCur
 }
 
 const Column = (h: H, menu: OpenMenu, column: MenuColumn, cursor: MenuCursor | null) =>
-	webStyle(
-		h.div
-			.key(`${column.level}`)
-			.class("bark-menu", column.level > 0 && "submenu")
-			.attrs({
-				role: "menu",
-				"data-height": String(columnHeight(column.rows)),
-				"data-left": String(column.left),
-				"data-top": String(column.top),
-				"aria-label": menu.label,
-			}),
-		(paint) => paint.menu(column.left, column.top),
-	).children(column.rows.map((row, index) => Row(h, row, column.level, index, cursor)))
+	h.div
+		.key(`${column.level}`)
+		.class("bark-menu", column.level > 0 && "submenu")
+		.attrs({
+			role: "menu",
+			"data-height": String(columnHeight(column.rows)),
+			"data-left": String(column.left),
+			"data-top": String(column.top),
+			"aria-label": menu.label,
+		})
+		.children(column.rows.map((row, index) => Row(h, row, column.level, index, cursor)))
 
 /** The model's fields for `cursor`. */
 const fieldsOf = (cursor: MenuCursor) => ({ trail: cursor.trail, highlighted: cursor.highlighted })
@@ -237,9 +233,7 @@ const MenuNoDeps = MenuDef.make({
 		const menu = menuOf(browser)
 		if (browser === null || menu === null) return h.div.class("bark-menu-layer")
 		const cursor = leaving ? null : cursorOf(model)
-		return webStyle(h.div.class("bark-menu-layer", leaving && "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("bark-menu-layer", leaving && "leaving").children(
 			h.div
 				.class("bark-menu-backdrop")
 				.on("pointerdown", MenuMessage.PressedOutside())

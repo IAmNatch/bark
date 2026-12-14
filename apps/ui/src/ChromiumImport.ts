@@ -6,7 +6,7 @@
  * keeps which profile is picked and what was unticked. It is the Arc sheet's sibling (`ArcImport.ts`), in
  * its clothes: the same cards, buttons and exit.
  */
-import { tinted, webStyle } from "./presentation.ts"
+import { tinted } from "./presentation.ts"
 import {
 	type BrowserState,
 	hasOverlay,
@@ -41,7 +41,6 @@ import {
 	Emblem,
 	EmptyLayer,
 	importFromChromium,
-	LIGHT_INK,
 	Primary,
 	Problems,
 	sheetKeys,
@@ -132,7 +131,6 @@ const ProfileCard = (
 	profile: ChromiumProfile,
 	profiles: ReadonlyArray<ChromiumProfile>,
 	picked: boolean,
-	index: number,
 ) => {
 	const { from, to } = colorsOf(profile.browser)
 	return tinted(
@@ -146,7 +144,6 @@ const ProfileCard = (
 				"aria-pressed": String(picked),
 			}),
 		[from, to],
-		(paint) => paint.tile(from, to, LIGHT_INK, index),
 	)
 		.on("click", ChromiumImportMessage.ClickedProfile({ id: profile.id }))
 		.children(
@@ -186,7 +183,6 @@ const PartCard = (
 			.attrs({ type: "button", "aria-pressed": String(options.on) })
 			.disabled(options.disabled ?? false),
 		[options.colors.from, options.colors.to],
-		(paint) => paint.tile(options.colors.from, options.colors.to),
 	)
 		.on("click", options.message)
 		.children(
@@ -255,9 +251,7 @@ const Ready = (h: H, model: ChromiumImportModel, profiles: ReadonlyArray<Chromiu
 					.class("arc-list")
 					.attrs({ role: "radiogroup", "aria-label": "Browser" })
 					.children(
-						choices.map((profile, index) =>
-							ProfileCard(h, profile, profiles, profile.id === picked.id, index),
-						),
+						choices.map((profile) => ProfileCard(h, profile, profiles, profile.id === picked.id)),
 					),
 			h.h2
 				.key("what")
@@ -317,12 +311,7 @@ const Importing = (h: H, step: ChromiumImportStep) => {
 			h.div
 				.class("arc-bar")
 				.attrs({ role: "progressbar", "aria-label": "Import progress" })
-				.children(
-					webStyle(h.span.class("arc-bar-fill"), (paint) => paint.progress(fraction)).attr(
-						"data-fraction",
-						String(fraction),
-					),
-				),
+				.children(h.span.class("arc-bar-fill").attr("data-fraction", String(fraction))),
 			h.p
 				.class("arc-step")
 				.attr("aria-live", "polite")

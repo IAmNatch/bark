@@ -12,7 +12,6 @@
  * `leaving` on its layer, for as long as `styles.css` takes to animate that, and then tells the shell,
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
-import { webStyle, webOnly } from "./presentation.ts"
 import {
 	BOOST_COLORS,
 	BOOST_FONTS,
@@ -50,7 +49,6 @@ import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -172,24 +170,13 @@ const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
 	)
 }
 
-const ExtensionTile = (h: H, extension: Extension, browser: BrowserState) =>
+const ExtensionTile = (h: H, extension: Extension) =>
 	h.div.class("site-extension").children(
-		webOnly(
-			h.button
-				.class("site-tile")
-				.attrs({ "aria-label": extension.name, title: extension.name })
-				.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id })),
-			(element, adapter) =>
-				element.onMount(
-					adapter.ExtensionButton({
-						id: extension.id,
-						profile: browser.activeProfileId,
-						ephemeral: privateOnScreen(browser),
-						sidebar: browser.addressBar === "Sidebar",
-						toolbar: false,
-					}),
-				),
-		).children(h.img.attrs({ alt: "" })),
+		h.button
+			.class("site-tile")
+			.attrs({ "aria-label": extension.name, title: extension.name })
+			.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
+			.children(h.img.attrs({ alt: "" })),
 		h.button
 			.class("site-pin", extension.pinned && "pinned")
 			.attrs({
@@ -205,7 +192,7 @@ const Extensions = (h: H, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Extensions"),
 		h.div.class("site-extensions").children(
-			browser.extensions.map((extension) => ExtensionTile(h, extension, browser)),
+			browser.extensions.map((extension) => ExtensionTile(h, extension)),
 			!privateOnScreen(browser) &&
 				h.button
 					.class("site-tile")
@@ -715,9 +702,7 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		const tab = activeTab(browser)
 		if (browser === null || anchor === null) return h.div.class("site-layer")
 		const open = openCode(model, browser.site)
-		return webStyle(h.div.class("site-layer", leaving && "leaving"), (paint) =>
-			paint.below(shownTheme(browser).backdrop, anchor.x + anchor.width / 2, anchor.y + anchor.height),
-		).children(
+		return h.div.class("site-layer", leaving && "leaving").children(
 			h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
 			browser.site !== null &&
 				tab !== undefined &&

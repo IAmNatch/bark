@@ -10,7 +10,6 @@
  * (`.dl-bucket`), where it takes the hover and the click. Closed, the card sinks back into the bucket as
  * the other overlays do, then tells the shell (`FinishedOverlayExit`).
  */
-import { webStyle } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -19,7 +18,6 @@ import {
 	DownloadId,
 	downloadProgress,
 	isActive,
-	type Rect,
 	ShellCommand,
 	thumbnailUrl,
 } from "@bark/protocol"
@@ -32,7 +30,6 @@ import { isMac } from "./keys.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme } from "./theme.ts"
 
 /** How many the peek shows; the big view shows them all. */
 const PEEK_COUNT = 5
@@ -112,12 +109,9 @@ const Thumbnail = (h: H, download: Download, size: number) => {
 			download.state === "Completed" &&
 				h.img.attrs({ src: thumbnailUrl(download.id, size), alt: "", draggable: "false" }),
 			isActive(download) &&
-				webStyle(
-					h.span
-						.class("dl-ring", progress === null && "indeterminate")
-						.attr("data-progress", String(progress ?? 0.25)),
-					(paint) => paint.ring(progress ?? 0.25),
-				),
+				h.span
+					.class("dl-ring", progress === null && "indeterminate")
+					.attr("data-progress", String(progress ?? 0.25)),
 		)
 }
 
@@ -154,11 +148,7 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 							h.span
 								.class("dl-bar", progress === null && "indeterminate")
 								.attr("data-progress", String((progress ?? 0) * 100))
-								.children(
-									webStyle(h.span.class("dl-bar-fill"), (paint) =>
-										paint.fraction(progress ?? 0.3),
-									),
-								),
+								.children(h.span.class("dl-bar-fill")),
 					),
 				),
 			active
@@ -227,10 +217,10 @@ const Big = (h: H, browser: BrowserState, now: number) => {
 }
 
 /** The bucket's stand-in over the sidebar's own, which the overlay's view covers while the card is up. */
-const Bucket = (h: H, anchor: Rect) =>
-	webStyle(h.button.class("dl-bucket").attrs({ "aria-label": "Downloads", title: "Downloads" }), (paint) =>
-		paint.rect(anchor),
-	)
+const Bucket = (h: H) =>
+	h.button
+		.class("dl-bucket")
+		.attrs({ "aria-label": "Downloads", title: "Downloads" })
 		.on("mouseenter", DownloadsMessage.EnteredCard())
 		.on("mouseleave", DownloadsMessage.LeftCard())
 		.on("click", DownloadsMessage.ClickedBucket())
@@ -334,21 +324,16 @@ const DownloadsNoDeps = DownloadsDef.make({
 		if (browser === null || open === null) return h.div.class("dl-layer")
 		const peek = !open.expanded
 		const shown = Math.min(PEEK_COUNT, browser.downloads.length)
-		return webStyle(h.div.class("dl-layer", open.expanded && "expanded", leaving && "leaving"), (paint) =>
-			paint.downloads(shownTheme(browser).backdrop, browser.sidebarWidth),
-		).children(
+		return h.div.class("dl-layer", open.expanded && "expanded", leaving && "leaving").children(
 			h.div
 				.class("dl-outside")
 				.on("pointerdown", DownloadsMessage.PressedOutside())
 				.on("mouseenter", DownloadsMessage.LeftCard()),
-			open.anchor !== null && Bucket(h, open.anchor),
-			webStyle(
-				h.div
-					.class("dl-card", peek ? "peek" : "big")
-					.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
-					.attrs({ role: "dialog", "aria-label": "Downloads" }),
-				(paint) => paint.size(peek ? peekHeight(shown) : undefined),
-			)
+			open.anchor !== null && Bucket(h),
+			h.div
+				.class("dl-card", peek ? "peek" : "big")
+				.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
+				.attrs({ role: "dialog", "aria-label": "Downloads" })
 				.on("mouseenter", DownloadsMessage.EnteredCard())
 				.on("mouseleave", DownloadsMessage.LeftCard())
 				.children(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)),

@@ -9,7 +9,6 @@
  * tab. It leaves as the plus menu does: it keeps drawing the card it last showed, with `leaving` on its
  * layer, until its exit is over, then tells the shell (`FinishedOverlayExit`).
  */
-import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
@@ -19,7 +18,6 @@ import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress } from "./tabs.ts"
-import { shownTheme } from "./theme.ts"
 
 const PeekMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -110,10 +108,7 @@ const PeekNoDeps = PeekDef.make({
 		const open = pageOf(model.browser)
 		const page = open ?? model.leaving
 		if (page === null) return h.div.class("peek-layer")
-		const { frame } = page
-		return webStyle(h.div.class("peek-layer", open === null && "leaving"), (paint) =>
-			paint.peek(shownTheme(model.browser).backdrop, frame),
-		).children(
+		return h.div.class("peek-layer", open === null && "leaving").children(
 			h.div.class("peek-scrim").on("pointerdown", PeekMessage.PressedOutside()),
 			h.div
 				.class("peek-card", page.loading && "loading")

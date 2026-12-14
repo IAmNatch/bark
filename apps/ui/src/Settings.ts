@@ -7,7 +7,6 @@
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Settings`, as a panel like the command
  * palette's (it borrows its look and motion from `.palette-layer`), and fades away as the palette does.
  */
-import { webStyle } from "./presentation.ts"
 import {
 	ActionId,
 	ModSurface,
@@ -25,7 +24,6 @@ import {
 	memorySaverLabel,
 	ArchiveAfter,
 	archiveAfterLabel,
-	backdropOf,
 	BrowserState,
 	hasOverlay,
 	BrowsingData,
@@ -666,7 +664,6 @@ const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; 
 ]
 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
-	const backdrop = backdropOf(theme, browser.appearance)
 	const selected = theme.id === browser.themeId
 	return h.li.class("settings-theme", selected && "selected").children(
 		h.button
@@ -674,9 +671,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				webStyle(h.span.class("settings-theme-swatch").attr("data-theme", theme.id), (paint) =>
-					paint.swatch(backdrop),
-				),
+				h.span.class("settings-theme-swatch").attr("data-theme", theme.id),
 				h.span.class("settings-theme-name").children(theme.name),
 			),
 		theme.origin !== "Preset" &&
@@ -836,11 +831,11 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Settin
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
 	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	const backdrop = theme === undefined ? null : backdropOf(theme, browser.appearance)
 	return h.div.class("settings-row", "settings-profile", active && "active").children(
-		webStyle(h.span.class("settings-profile-icon").attr("data-theme", profile.themeId), (paint) =>
-			paint.preview(backdrop),
-		).children(ProfileMark(h, profile)),
+		h.span
+			.class("settings-profile-icon")
+			.attr("data-theme", profile.themeId)
+			.children(ProfileMark(h, profile)),
 		h.div.class("settings-row-text").children(
 			h.input
 				.class("settings-profile-name")
@@ -1801,44 +1796,44 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 						.children(h.span.class("mark").attr("aria-hidden", "true")),
 					h.h2.class("settings-title").children("Settings"),
 				),
-			webStyle(
-				h.div
-					.class("settings-sections")
-					.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" }),
-				(paint) => paint.section(at),
-			).children(
-				// The web slides it with `--at` on the list. A renderer with no CSS reads the row here.
-				h.span
-					.class("settings-nav-indicator")
-					.attrs({ "aria-hidden": "true", "data-at": String(at) }),
-				sections.map((each) =>
-					h.button
-						.ref(SectionTab.at(each.section))
-						.class("settings-section", each.section === section && "selected")
-						.attrs({
-							role: "tab",
-							"aria-label": each.section,
-							title: each.section,
-							id: `settings-tab-${each.section}`,
-							"aria-selected": String(each.section === section),
-							"aria-controls": "settings-panel",
-							tabindex: each.section === section ? "0" : "-1",
-						})
-						.on("click", SettingsMessage.ClickedSection({ section: each.section }))
-						.on(
-							"keydown",
-							({ key }) =>
-								key === "ArrowDown" || key === "ArrowUp"
-									? SettingsMessage.PressedSectionKey({ key })
-									: undefined,
-							{ preventDefault: true },
-						)
-						.children(
-							h.span.class("settings-tile", `tile-${each.tint}`).children(Icon(h, each.glyph)),
-							h.span.class("settings-section-name").children(each.section),
-						),
+			h.div
+				.class("settings-sections")
+				.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" })
+				.children(
+					// The web slides it with `--at` on the list. A renderer with no CSS reads the row here.
+					h.span
+						.class("settings-nav-indicator")
+						.attrs({ "aria-hidden": "true", "data-at": String(at) }),
+					sections.map((each) =>
+						h.button
+							.ref(SectionTab.at(each.section))
+							.class("settings-section", each.section === section && "selected")
+							.attrs({
+								role: "tab",
+								"aria-label": each.section,
+								title: each.section,
+								id: `settings-tab-${each.section}`,
+								"aria-selected": String(each.section === section),
+								"aria-controls": "settings-panel",
+								tabindex: each.section === section ? "0" : "-1",
+							})
+							.on("click", SettingsMessage.ClickedSection({ section: each.section }))
+							.on(
+								"keydown",
+								({ key }) =>
+									key === "ArrowDown" || key === "ArrowUp"
+										? SettingsMessage.PressedSectionKey({ key })
+										: undefined,
+								{ preventDefault: true },
+							)
+							.children(
+								h.span
+									.class("settings-tile", `tile-${each.tint}`)
+									.children(Icon(h, each.glyph)),
+								h.span.class("settings-section-name").children(each.section),
+							),
+					),
 				),
-			),
 			profile === undefined
 				? null
 				: h.button
@@ -2109,9 +2104,7 @@ export const SettingsNoDeps = SettingsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "settings-layer")
-		return webStyle(h.div.class("palette-layer", "settings-layer", open ? "open" : "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("palette-layer", "settings-layer", open ? "open" : "leaving").children(
 			h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
 			h.div
 				.class("palette", "settings")

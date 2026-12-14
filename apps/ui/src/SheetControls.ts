@@ -1,4 +1,3 @@
-import { webOnly } from "./presentation.ts"
 import type { Html } from "@effect/ui/html"
 import { Icon } from "./Icon.ts"
 import { shortcutKeys, shortcutText } from "./keys.ts"
@@ -33,21 +32,18 @@ export const RadioButton = <M, A extends string>(
 	selected: A,
 	message: (value: A) => M,
 ) =>
-	webOnly(
-		h.button
-			.attrs({
-				role: "radio",
-				"aria-checked": String(value === selected),
-				tabindex: value === selected ? "0" : "-1",
-			})
-			.on("click", message(value))
-			.on(
-				"keydown",
-				({ key }) => {
-					const next = steppedChoice(values, selected, key)
-					return next === undefined ? undefined : message(next)
-				},
-				{ preventDefault: true },
-			),
-		(element, adapter) => element.onMount(adapter.FollowSelection({ selected: value === selected })),
-	)
+	h.button
+		.attrs({
+			role: "radio",
+			"aria-checked": String(value === selected),
+			tabindex: value === selected ? "0" : "-1",
+		})
+		.on("click", message(value))
+		.on(
+			"keydown",
+			({ key }) => {
+				const next = steppedChoice(values, selected, key)
+				return next === undefined ? undefined : message(next)
+			},
+			{ preventDefault: true },
+		)

@@ -7,7 +7,6 @@
  * do: it keeps drawing what it last showed, with `leaving` on its layer, until its exit is over, then
  * tells the shell (`FinishedOverlayExit`).
  */
-import { webStyle } from "./presentation.ts"
 import {
 	backdropOf,
 	BrowserState,
@@ -188,9 +187,7 @@ const EditorNoDeps = EditorDef.make({
 		const leaving = openFor(model.browser) === null
 		const open = openFor(leaving ? model.leaving : model.browser)
 		if (open === null) return h.div.class("icon-picker-layer")
-		return webStyle(h.div.class("icon-picker-layer", leaving && "leaving"), (paint) =>
-			paint.profile(open.backdrop, open.anchor),
-		).children(
+		return h.div.class("icon-picker-layer", leaving && "leaving").children(
 			h.div.class("site-backdrop").on("pointerdown", EditorMessage.PressedOutside()),
 			// A point for the editor to sit by: above it, or below it when there is no room above.
 			h.span.class("icon-picker-anchor").attr("aria-hidden", "true"),

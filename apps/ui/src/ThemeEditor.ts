@@ -12,7 +12,6 @@
  * Closed, it fades back towards the sidebar's foot before it goes, as the site controls do: it keeps
  * drawing what it last showed, with `leaving` on its layer, then tells the shell (`FinishedOverlayExit`).
  */
-import { webStyle, webOnly } from "./presentation.ts"
 import {
 	type Backdrop,
 	BrowserState,
@@ -53,7 +52,7 @@ const isNativeControl = Schema.is(
 		value: Schema.Finite,
 	}),
 )
-export const ThemeEditorMessage = UiSchema.TaggedEnum({
+const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	PressedOutside: {},
 	PressedEscape: {},
@@ -74,7 +73,7 @@ export const ThemeEditorMessage = UiSchema.TaggedEnum({
 	ClickedDeleteTheme: { id: ThemeId },
 	ClickedImportArcThemes: {},
 })
-export type ThemeEditorMessage = typeof ThemeEditorMessage.Type
+type ThemeEditorMessage = typeof ThemeEditorMessage.Type
 
 const ThemeEditorModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -120,7 +119,7 @@ class RollDice extends Command.Service<RollDice>()("theme/RollDice", {
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "ThemeEditor")
 
-export const clampFraction = (value: number) => Math.min(1, Math.max(0, value))
+const clampFraction = (value: number) => Math.min(1, Math.max(0, value))
 
 /**
  * Asks the shell for the backdrop the window shows, changed by `change`. Nothing changes here: the edited
@@ -187,42 +186,37 @@ const Modes = (h: H, mode: ThemeMode) =>
 		)
 
 const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | null) =>
-	webOnly(
-		h.div
-			.class("te-pad", backdrop.scheme === "Dark" && "dark", dragging !== null && "dragging")
-			.attrs({ role: "group", "aria-label": "Colors" }),
-		(element, adapter) => element.onMount(adapter.TrackPad()),
-	).children(
-		Modes(h, mode),
-		backdrop.colors.map((color, index) => {
-			const { x, y } = padPointOf(color)
-			return webStyle(
-				h.span
+	h.div
+		.class("te-pad", backdrop.scheme === "Dark" && "dark", dragging !== null && "dragging")
+		.attrs({ role: "group", "aria-label": "Colors" })
+		.children(
+			Modes(h, mode),
+			backdrop.colors.map((color, index) => {
+				const { x, y } = padPointOf(color)
+				return h.span
 					.class("te-handle", index === 0 && "primary", index === dragging && "active")
-					.attrs({ "aria-hidden": "true", title: color, "data-x": String(x), "data-y": String(y) }),
-				(paint) => paint.handle(x, y, color),
-			)
-		}),
-		h.div.class("te-pad-buttons").children(
-			h.button
-				.class("te-pad-button")
-				.attrs({ "aria-label": "Remove a color", title: "Remove a color" })
-				.disabled(backdrop.colors.length <= 1)
-				.on("click", ThemeEditorMessage.ClickedRemoveColor())
-				.children(Icon(h, "minus")),
-			h.button
-				.class("te-pad-button")
-				.attrs({ "aria-label": "Add a color", title: "Add a color" })
-				.disabled(backdrop.colors.length >= MAX_THEME_COLORS)
-				.on("click", ThemeEditorMessage.ClickedAddColor())
-				.children(Icon(h, "plus")),
-			h.button
-				.class("te-pad-button")
-				.attrs({ "aria-label": "Shuffle colors", title: "Shuffle colors" })
-				.on("click", ThemeEditorMessage.ClickedShuffle())
-				.children(Icon(h, "shuffle")),
-		),
-	)
+					.attrs({ "aria-hidden": "true", title: color, "data-x": String(x), "data-y": String(y) })
+			}),
+			h.div.class("te-pad-buttons").children(
+				h.button
+					.class("te-pad-button")
+					.attrs({ "aria-label": "Remove a color", title: "Remove a color" })
+					.disabled(backdrop.colors.length <= 1)
+					.on("click", ThemeEditorMessage.ClickedRemoveColor())
+					.children(Icon(h, "minus")),
+				h.button
+					.class("te-pad-button")
+					.attrs({ "aria-label": "Add a color", title: "Add a color" })
+					.disabled(backdrop.colors.length >= MAX_THEME_COLORS)
+					.on("click", ThemeEditorMessage.ClickedAddColor())
+					.children(Icon(h, "plus")),
+				h.button
+					.class("te-pad-button")
+					.attrs({ "aria-label": "Shuffle colors", title: "Shuffle colors" })
+					.on("click", ThemeEditorMessage.ClickedShuffle())
+					.children(Icon(h, "shuffle")),
+			),
+		)
 
 /**
  * The intensity, as Arc's: how much of its colours the theme shows, from the plain neutral of its scheme
@@ -230,54 +224,56 @@ const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | 
  * calms as it slides down, flat at none.
  */
 const Wave = (h: H, value: number) =>
-	webStyle(h.label.class("te-wave").attr("title", "Intensity"), (paint) => paint.wave(value)).children(
-		h.span.class("te-wave-track").attr("aria-hidden", "true"),
-		h.span.class("te-wave-line").attr("aria-hidden", "true"),
-		h.input
-			.attrs({ type: "range", min: "0", max: "100", step: "1", "aria-label": "Intensity" })
-			.value(String(Math.round(value * 100)))
-			.on("input", ({ value }) => ThemeEditorMessage.ChangedIntensity({ value: Number(value) / 100 })),
-	)
+	h.label
+		.class("te-wave")
+		.attr("title", "Intensity")
+		.children(
+			h.span.class("te-wave-track").attr("aria-hidden", "true"),
+			h.span.class("te-wave-line").attr("aria-hidden", "true"),
+			h.input
+				.attrs({ type: "range", min: "0", max: "100", step: "1", "aria-label": "Intensity" })
+				.value(String(Math.round(value * 100)))
+				.on("input", ({ value }) =>
+					ThemeEditorMessage.ChangedIntensity({ value: Number(value) / 100 }),
+				),
+		)
 
 /** The grain: a knob to turn, its ring of ticks lit up to where it points. */
 const Dial = (h: H, value: number) => {
 	const percent = String(Math.round(value * 100))
-	return webOnly(
-		webStyle(
-			h.div.class("te-dial").attrs({
-				role: "slider",
-				tabindex: "0",
-				title: "Grain",
-				"aria-label": "Grain",
-				"aria-valuemin": "0",
-				"aria-valuemax": "100",
-				"aria-valuenow": percent,
-				"data-value": value.toFixed(3),
-			}),
-			(paint) => paint.dial(value),
-		),
-		(element, adapter) => element.onMount(adapter.TurnDial()),
-	).children(
-		h.span.class("te-dial-ticks").attr("aria-hidden", "true"),
-		h.span.class("te-dial-knob").attr("aria-hidden", "true"),
-		h.span.class("te-dial-pointer").attr("aria-hidden", "true"),
-	)
+	return h.div
+		.class("te-dial")
+		.attrs({
+			role: "slider",
+			tabindex: "0",
+			title: "Grain",
+			"aria-label": "Grain",
+			"aria-valuemin": "0",
+			"aria-valuemax": "100",
+			"aria-valuenow": percent,
+			"data-value": value.toFixed(3),
+		})
+		.children(
+			h.span.class("te-dial-ticks").attr("aria-hidden", "true"),
+			h.span.class("te-dial-knob").attr("aria-hidden", "true"),
+			h.span.class("te-dial-pointer").attr("aria-hidden", "true"),
+		)
 }
 
 const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	const backdrop = backdropOf(theme, browser.appearance)
 	const selected = theme.id === browser.themeId
 	return h.li.class("te-theme", selected && "selected").children(
-		webStyle(
-			h.button.class("te-swatch").attrs({
+		h.button
+			.class("te-swatch")
+			.attrs({
 				"data-theme": theme.id,
 				"data-color": blendedColors(backdrop)[0],
 				title: theme.name,
 				"aria-label": theme.name,
 				"aria-pressed": String(selected),
-			}),
-			(paint) => paint.swatch(backdrop),
-		).on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
+			})
+			.on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
 		theme.origin !== "Preset" &&
 			h.button
 				.class("te-theme-delete")
@@ -343,11 +339,7 @@ const BlankPage = (h: H, backdrop: Backdrop) =>
 	h.div
 		.class("te-page-blank")
 		.attr("aria-hidden", "true")
-		.children(
-			blendedColors(backdrop).map((color, index) =>
-				webStyle(h.span.class("te-glow", `at-${index}`), (paint) => paint.glowColor(color)),
-			),
-		)
+		.children(blendedColors(backdrop).map((color, index) => h.span.class("te-glow", `at-${index}`)))
 
 const ThemeEditorNoDeps = ThemeEditorDef.make({
 	init: () => ({ browser: null, leaving: null, dragging: null, page: 0, intensity: null, grain: null }),
@@ -468,13 +460,13 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 		const browser = leaving ? model.leaving : model.browser
 		if (browser === null) return h.div.class("te-layer")
 		const { backdrop } = shownTheme(browser)
-		return webStyle(h.div.class("te-layer", "shown", leaving && "leaving"), (paint) =>
-			paint.editor(backdrop, browser),
-		).children(
-			BlankPage(h, backdrop),
-			h.div.class("te-outside").on("pointerdown", ThemeEditorMessage.PressedOutside()),
-			Popover(h, model, browser),
-		)
+		return h.div
+			.class("te-layer", "shown", leaving && "leaving")
+			.children(
+				BlankPage(h, backdrop),
+				h.div.class("te-outside").on("pointerdown", ThemeEditorMessage.PressedOutside()),
+				Popover(h, model, browser),
+			)
 	},
 })
 

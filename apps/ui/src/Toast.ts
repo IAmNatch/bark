@@ -11,7 +11,6 @@
  * dropping down rather than rising. Zoomed again while it shows, it keeps its id and only its number changes:
  * its digits turn like an odometer's wheels.
  */
-import { webStyle } from "./presentation.ts"
 import { BrowserState, type Toast as ToastState } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -19,7 +18,6 @@ import { Match, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme } from "./theme.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -88,9 +86,9 @@ const ZoomDigits = (h: H, zoom: number) => {
 					.key(`place-${digits.length - index}`)
 					.class("toast-wheel")
 					.children(
-						webStyle(h.span.class("toast-wheel-digits"), (paint) => paint.digit(digit)).children(
-							...DIGITS.map((each) => h.span.children(each)),
-						),
+						h.span
+							.class("toast-wheel-digits")
+							.children(...DIGITS.map((each) => h.span.children(each))),
 					),
 			),
 			h.span.key("percent").children("%"),
@@ -118,9 +116,7 @@ const ToastNoDeps = ToastDef.make({
 		if (browser === null || toast === null) return h.div.class("toast-layer")
 		const { glyph, text } = wordsOf(toast)
 		const zoom = toast.kind === "Zoomed"
-		return webStyle(h.div.class("toast-layer", !open && "leaving"), (paint) =>
-			paint.theme(shownTheme(browser).backdrop),
-		).children(
+		return h.div.class("toast-layer", !open && "leaving").children(
 			h.div
 				.class("toast", zoom && "zoom")
 				.attrs({

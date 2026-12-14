@@ -5,7 +5,6 @@
  * straight onto the browser. The overlay stays mounted through the eye reveal while the page
  * regains keyboard focus.
  */
-import { webStyle, web } from "./presentation.ts"
 import { BrowserState, hasOverlay, Scheme, ShellCommand } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
@@ -64,7 +63,7 @@ const IntroModel = Schema.Struct({
 
 const IntroDef = Html.component({ name: "Intro", model: IntroModel, message: IntroMessage })
 
-/** Rune signals its first cover frame. The web host waits for steady frames after rehearsal. */
+/** Rune signals its first cover frame. */
 class WaitForWindow extends Command.Service<WaitForWindow>()("intro/WaitForWindow", {
 	args: {},
 	success: IntroMessage,
@@ -73,9 +72,7 @@ class WaitForWindow extends Command.Service<WaitForWindow>()("intro/WaitForWindo
 	static readonly layer = this.toLayer(
 		IntroSound.useSync(
 			(sound) => () =>
-				(web?.steadyFrames ?? sound.ready ?? Effect.void).pipe(
-					Effect.as(IntroMessage.CompletedWaitForWindow()),
-				),
+				(sound.ready ?? Effect.void).pipe(Effect.as(IntroMessage.CompletedWaitForWindow())),
 		),
 	)
 }
@@ -238,25 +235,14 @@ const IntroNoDeps = IntroDef.make({
 			HtmlSubscription.onDocument("keydown", () => IntroMessage.RequestedSkip()),
 	],
 	view: (h, model) => {
-		// The cover alone while the window comes up; the pieces start to move as they are drawn.
-		const built = model.phase !== "Covering"
 		const stepping = model.phase === "Onboarding" || model.phase === "Returning"
 		// From the first step on the dog is whole, however much of its build was skipped.
 		const settled = model.onboarding && (stepping || model.phase === "Opening")
-		const mark = () =>
-			h.span
-				.class("intro-mark")
-				.children(
-					h.span
-						.class("intro-dog")
-						.children(h.span.class("intro-body"), h.span.class("intro-whole")),
-				)
-		const name = () => h.span.class("intro-name").children("Bark")
 		return h.div.class("intro-layer").children(
 			model.phase !== "Starting" &&
 				model.phase !== "Idle" &&
-				webStyle(
-					h.div.class(
+				h.div
+					.class(
 						"intro",
 						model.scheme === "Dark" && "dark",
 						model.replay && "replay",
@@ -264,38 +250,15 @@ const IntroNoDeps = IntroDef.make({
 						model.phase === "Onboarding" && "onboarding",
 						model.phase === "Returning" && "returning",
 						model.phase === "Opening" && "opening",
-					),
-					(paint) => paint.intro,
-				)
+					)
 					// A picture of the mark while that is all there is; with steps on it, they speak for it.
 					.attr("data-phase", model.phase)
 					.attrs(stepping ? {} : { role: "img", "aria-label": "Bark" })
 					.on("pointerdown", IntroMessage.RequestedSkip())
 					.children(
-						// The paper, its colour and its grain. First, so it stays one canvas from the still cover to
-						// the opening: its colour floods in as the dog is built, or is all there once it is settled.
-						web?.IntroPaper(h, {
-							scheme: model.scheme,
-							bloom: !built ? "Hidden" : settled ? "Full" : "Blooming",
-						}),
-						// While only the still cover shows, the steps draw once unseen, so none stutters later.
-						web &&
-							model.onboarding &&
-							model.phase === "Covering" &&
-							Onboarding(h, { key: "rehearsal", props: { rehearsing: true } }),
-						// And so do the build and the opening, all at once (`.intro-rehearsal` in `styles.css`).
-						web &&
-							model.phase === "Covering" &&
-							h.span
-								.class("intro-rehearsal")
-								.attr("aria-hidden", "true")
-								.children(mark(), name(), h.span.class("intro-rehearsal-opening")),
-						web && built && mark(),
-						web && built && name(),
 						stepping &&
 							Onboarding(h, {
 								key: "steps",
-								props: { rehearsing: false },
 								onEmit: { Finished: () => IntroMessage.FinishedOnboarding() },
 							}),
 					),
