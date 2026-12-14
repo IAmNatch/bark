@@ -134,6 +134,7 @@ impl Tree {
                         .key(format!("{id}-metal"))
                         .pin(edge, edge, edge, edge)
                         .effect(super::metal::RING)
+                        .effect_bleed(super::metal::BLOOM)
                         .effect_data(super::metal::data(color, radius, width))
                         .inert()
                         .a11y_hidden(),

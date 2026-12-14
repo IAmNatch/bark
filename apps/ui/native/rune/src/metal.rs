@@ -1,8 +1,8 @@
-//! The open Favorite's ring of polished metal (`.favorite.active .favorite-select::before`): a
-//! band round the tile filled with a conic sweep of its colour that turns once every six
-//! seconds. Rune has no conic gradient, so the band is an effect slot (`pseudo.rs`, the `metal`
-//! attribute) this compositor paints with its own shader. A frame with no ring in it is Rune's
-//! own, drawn by `Frame::draw_ui`.
+//! The open Favorite's ring of polished metal: a band round the tile in its colour, lit as a
+//! rounded tube of metal that reflects a conic sweep of that colour turning once every six
+//! seconds. Its two glints bloom, spilling light past the band onto the tile and the sidebar.
+//! The band is an effect slot (`pseudo.rs`, the `metal` attribute) this compositor paints with
+//! its own shader. A frame with no ring in it is Rune's own, drawn by `Frame::draw_ui`.
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
 
@@ -12,18 +12,22 @@ pub const RING: u32 = 0x6d65_7461;
 const TURN: f64 = 6.;
 /// `--sheen` under `prefers-reduced-motion`: 315deg.
 const STILL: f32 = 315. / 360.;
-/// One draw's uniforms: six `vec4`s, at the offsets a dynamic uniform binding may take.
-const SIZE: u64 = 96;
+/// How far a glint's bloom reaches past the band, in points (`El::effect_bleed` of the slot).
+pub const BLOOM: f32 = 9.;
+/// One draw's uniforms: seven `vec4`s, at the offsets a dynamic uniform binding may take.
+const SIZE: u64 = 112;
 const STRIDE: u64 = 256;
 
 const SHADER: &str = r"
-struct U { rect: vec4f, clip: vec4f, fade: vec4<u32>, frame: vec4f, color: vec4f, shape: vec4f }
+struct U { rect: vec4f, clip: vec4f, fade: vec4<u32>, frame: vec4f, color: vec4f, shape: vec4f, light: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 struct V { @builtin(position) pos: vec4f }
 
+// The quad covers the band and the reach of its bloom round it.
 @vertex fn vs(@builtin(vertex_index) vi: u32) -> V {
     let c = vec2f(f32(vi & 1u), f32(vi >> 1u));
-    let l = (u.rect.xy + c * u.rect.zw - u.frame.xy) / u.frame.zw;
+    let reach = u.light.x;
+    let l = (u.rect.xy - vec2f(reach) + c * (u.rect.zw + vec2f(2.0 * reach)) - u.frame.xy) / u.frame.zw;
     return V(vec4f(l.x * 2.0 - 1.0, 1.0 - l.y * 2.0, 0.0, 1.0));
 }
 
@@ -36,7 +40,7 @@ fn mixed(ring: vec3f, p: f32, other: f32) -> vec3f {
     return ring * p + vec3f(other * (1.0 - p));
 }
 
-// The conic gradient's stops, `t` from 0 to 1 clockwise from its start.
+// What the metal reflects: the web ring's conic stops, `t` from 0 to 1 clockwise from its start.
 fn sweep(ring: vec3f, t: f32) -> vec3f {
     var at = array<f32, 13>(0.0, 0.12, 0.22, 0.25, 0.28, 0.38, 0.5, 0.62, 0.72, 0.75, 0.78, 0.88, 1.0);
     var stop = array<vec3f, 13>(
@@ -62,23 +66,71 @@ fn sweep(ring: vec3f, t: f32) -> vec3f {
     return stop[12];
 }
 
+// How bright the glints are at `t`: the white one at a quarter turn, the softer one at three.
+fn glint(t: f32) -> f32 {
+    let a = abs(fract(t - 0.25 + 0.5) - 0.5);
+    let b = abs(fract(t - 0.75 + 0.5) - 0.5);
+    return exp(-a * a / 0.0018) + 0.55 * exp(-b * b / 0.0018);
+}
+
 @fragment fn fs(v: V) -> @location(0) vec4f {
     let p = v.pos.xy + u.frame.xy;
     let half = u.rect.zw * 0.5;
     let q = p - u.rect.xy - half;
     let radius = u.shape.x;
     let width = u.shape.y;
-    // The band between the box's rounded edge and its padding box's, one device pixel soft.
     let outer = sd_rounded(q, half, vec4f(radius));
     let inner = sd_rounded(q, half - vec2f(width), vec4f(max(radius - width, 0.0)));
+    // The band between the box's rounded edge and its padding box's, one device pixel soft.
     let band = clamp(0.5 - outer, 0.0, 1.0) * clamp(0.5 + inner, 0.0, 1.0);
     // CSS turns a conic gradient clockwise from straight up, `from` the sheen's angle.
     let angle = atan2(q.x, -q.y) / 6.28318531;
     let t = fract(angle - u.shape.z);
-    var rgb = sweep(u.color.rgb, t);
-    if (u.shape.w < 0.5) { rgb = decode(rgb); }
-    let a = band * u.color.a * clip_alpha(p, u.clip, u.fade);
-    return vec4f(rgb * a, a);
+
+    // The band's cross-section is half a tube: `s` runs from its inner edge (-1) to its outer
+    // (1), and the surface faces out of the screen at its crest and sideways at its edges.
+    let s = clamp((-outer / width) * -2.0 + 1.0, -1.0, 1.0);
+    let lift = sqrt(max(1.0 - s * s, 0.0));
+    let e = vec2f(1.0, 0.0);
+    let grad = normalize(vec2f(
+        sd_rounded(q + e.xy, half, vec4f(radius)) - sd_rounded(q - e.xy, half, vec4f(radius)),
+        sd_rounded(q + e.yx, half, vec4f(radius)) - sd_rounded(q - e.yx, half, vec4f(radius)),
+    ) + vec2f(1e-5));
+    let n = normalize(vec3f(grad * s, lift));
+    // The tube's curve bends what it reflects: a turn of the sweep either side of the crest.
+    let bent = fract(t + s * 0.035);
+    var rgb = sweep(u.color.rgb, bent);
+    // A key light from the top left, as the window's light falls: a soft diffuse term, a
+    // sharp highlight along the crest, and the edges dimming as the tube turns away.
+    let light = normalize(vec3f(-0.45, -0.6, 0.66));
+    let diffuse = 0.78 + 0.32 * max(dot(n, light), 0.0);
+    let h = normalize(light + vec3f(0.0, 0.0, 1.0));
+    let spec = pow(max(dot(n, h), 0.0), 48.0);
+    let occlusion = 0.72 + 0.28 * lift;
+    let g = glint(t);
+    rgb = rgb * diffuse * occlusion + vec3f(spec * 0.55) + vec3f(g * lift * lift * 0.35);
+    rgb = min(rgb, vec3f(1.0));
+
+    // The bloom: light from the glints spilling either side of the band, falling off with
+    // the distance from it. Drawn under the band and added to what lies beneath.
+    let reach = max(u.light.x, 1.0);
+    let off = max(outer, -inner) ;
+    let d = max(off, 0.0) / reach;
+    let bloom = g * exp(-d * d * 5.0) * (1.0 - band) * 0.42;
+    let glow = mix(u.color.rgb, vec3f(1.0), 0.65);
+
+    var lit = rgb;
+    var halo = glow;
+    if (u.shape.w < 0.5) {
+        lit = decode(rgb);
+        halo = decode(glow);
+    }
+    let clip = clip_alpha(p, u.clip, u.fade) * u.color.a;
+    let a = band * clip;
+    let b = bloom * clip;
+    // Premultiplied: the band over the bloom, and the bloom only half as opaque as it is
+    // bright, so it lightens what is under it more than it covers it.
+    return vec4f(lit * a + halo * b * (1.0 - a), a + b * 0.5 * (1.0 - a));
 }
 ";
 
@@ -255,7 +307,7 @@ impl<S: 'static> Compositor<S> for Metal {
                 let rgba = site.data[0].to_bits();
                 let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
                 let fade = i.fade.map(f32::from_bits);
-                let words: [[f32; 4]; 6] = [
+                let words: [[f32; 4]; 7] = [
                     i.rect,
                     i.clip,
                     fade,
@@ -272,6 +324,7 @@ impl<S: 'static> Compositor<S> for Metal {
                         phase,
                         if site.srgb_blend { 1. } else { 0. },
                     ],
+                    [BLOOM * site.scale, 0., 0., 0.],
                 ];
                 let bytes: Vec<u8> = words
                     .iter()
