@@ -13,7 +13,17 @@
 #   Contents/MacOS/bark-node         Node, from nodejs.org (NODE_VERSION, checked against its SHASUMS256),
 #                                    running Resources/app/main.js, the shell, which starts and keeps up
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
-#   Contents/Frameworks/libBarkNative.dylib, its Swift half.
+#   Contents/Frameworks/libBarkNative.dylib, its Swift half, and Chromium's pages (docs/rune-chromium.md):
+#   Contents/Frameworks/Chromium Embedded Framework.framework
+#                                    CEF, as the `cef` crate downloaded it for --arch (scripts/rune.ts);
+#   Contents/Frameworks/bark-rune Helper.app, bark-rune Helper (GPU).app, (Renderer), (Plugin), (Alerts)
+#                                    Chromium's other processes, as CEF lays an app out on macOS, named for
+#                                    the executable that starts them (CEF's rule; a path given instead would
+#                                    run every kind from one helper). Each runs the same small executable
+#                                    (apps/shell/native/chromium/helper), which enters Chromium's sandbox
+#                                    and loads the framework beside it. LSUIElement, so none shows in the
+#                                    Dock; the Renderer and the GPU process may JIT
+#                                    (apps/shell/macos/helper-*.entitlements).
 #   Contents/Resources/app/          main.js and what it loads beside it: the widget and haptics helpers,
 #                                    the styled shots' 3D stage (shot-stage.js),
 #                                    the USB security key helper, widget.js, the intro's sound and grain.
@@ -105,6 +115,14 @@ RUNE=$DIST/release/bark-rune
 [[ $ARCH == $HOST_ARCH ]] || RUNE=$DIST/$TRIPLE/release/bark-rune
 lipo $RUNE -verify_arch $MACHO_ARCH || { echo "$RUNE is not built for $ARCH" >&2; exit 1; }
 for helper in widget haptics; do lipo $DIST/$helper -verify_arch $MACHO_ARCH; done
+# Chromium's helper processes, for bark-rune Helper.app and its variants.
+cargo build --locked --release --quiet --manifest-path apps/shell/native/chromium/helper/Cargo.toml \
+	--target $TRIPLE --target-dir $DIST
+CHROMIUM_HELPER=$DIST/$TRIPLE/release/bark-chromium-helper
+# The framework the shell's build linked bark-rune against, for --arch: Frameworks/ in dist/rune points at it.
+CEF_FRAMEWORK="$DIST/Frameworks/Chromium Embedded Framework.framework"
+[[ -d $CEF_FRAMEWORK ]] || { echo "the shell's build left no Chromium Embedded Framework (is BARK_CHROMIUM=0 set?)" >&2; exit 1; }
+CEF_FRAMEWORK=${CEF_FRAMEWORK:A}
 # The USB security key helper's PIN prompt (apps/shell/src/engine/webauthn/host.ts).
 cargo build --locked --release --quiet --manifest-path apps/shell/native/security-key/Cargo.toml \
 	--target $TRIPLE --target-dir apps/shell/dist/keys
@@ -158,18 +176,50 @@ NATIVE_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkNative\.dylib/ { print $
 cp $NATIVE_LIB $C/Frameworks/libBarkNative.dylib
 install_name_tool -id @rpath/libBarkNative.dylib $C/Frameworks/libBarkNative.dylib
 install_name_tool -change $NATIVE_LIB @executable_path/../Frameworks/libBarkNative.dylib $C/MacOS/bark-rune
+# Chromium: the framework, copied whole (bark-rune loads it at run time, from ../Frameworks), and a helper
+# app for each kind of process Chromium starts, which it finds by name beside the framework.
+CEF="$C/Frameworks/Chromium Embedded Framework.framework"
+ditto $CEF_FRAMEWORK $CEF
+HELPERS=("bark-rune Helper" "bark-rune Helper (GPU)" "bark-rune Helper (Renderer)" "bark-rune Helper (Plugin)"
+	"bark-rune Helper (Alerts)")
+for helper in $HELPERS; do
+	H="$C/Frameworks/$helper.app/Contents"
+	mkdir -p $H/MacOS
+	cp $CHROMIUM_HELPER "$H/MacOS/$helper"
+	# What each kind is to the system: an app of Bark's, with no Dock icon or menu of its own.
+	kind=${${helper#bark-rune Helper}//[^A-Za-z]/}
+	hplist() { /usr/libexec/PlistBuddy -c "$1" $H/Info.plist >/dev/null }
+	hplist "Add :CFBundleDevelopmentRegion string en"
+	hplist "Add :CFBundleExecutable string $helper"
+	hplist "Add :CFBundleIdentifier string dev.bark.browser.helper${kind:+.${kind:l}}"
+	hplist "Add :CFBundleInfoDictionaryVersion string 6.0"
+	hplist "Add :CFBundleName string Bark Helper${kind:+ ($kind)}"
+	hplist "Add :CFBundleDisplayName string Bark Helper${kind:+ ($kind)}"
+	hplist "Add :CFBundlePackageType string APPL"
+	hplist "Add :CFBundleShortVersionString string $VERSION"
+	hplist "Add :CFBundleVersion string $VERSION"
+	hplist "Add :LSMinimumSystemVersion string $MINIMUM_MACOS"
+	hplist "Add :LSUIElement bool true"
+	hplist "Add :NSSupportsAutomaticGraphicsSwitching bool true"
+	# As Chrome's helpers: its allocator replaces the system's nano zone, which must then be off.
+	hplist "Add :LSEnvironment dict"
+	hplist "Add :LSEnvironment:MallocNanoZone string 0"
+	plutil -lint -s $H/Info.plist
+done
 cp $DIST/{main.js,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
 cp $WORK/cli/bark $C/Resources/bark
 ! cmp -s $C/MacOS/Bark $C/Resources/bark || { echo "the launcher is the command line tool" >&2; exit 1; }
 cp $WORK/icon/Bark.icns $WORK/icon/Assets.car $C/Resources/
-# Nothing in the app may name a file on the Mac that built it.
-for binary in $C/MacOS/* $C/Frameworks/*.dylib; do
+# Nothing in the app may name a file on the Mac that built it. (The helpers are one file, checked once:
+# otool takes "bark-rune Helper (GPU)" for a member of an archive.)
+for binary in $C/MacOS/* $C/Frameworks/*.dylib "$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"; do
 	! otool -L $binary | tail -n +2 | grep -v -e '^\s*/System/' -e '^\s*/usr/lib/' -e '@rpath/' -e '@executable_path/' ||
 		{ echo "${binary:t} links a library outside the app and the system" >&2; exit 1; }
 done
-for binary in $C/MacOS/* $C/Frameworks/*.dylib $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
+for binary in $C/MacOS/* $C/Frameworks/*.dylib $C/Frameworks/*.app/Contents/MacOS/* "$CEF/Chromium Embedded Framework" \
+	$CEF/Libraries/*.dylib $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
 	lipo $binary -verify_arch $MACHO_ARCH || { echo "${binary:t} does not run on $ARCH" >&2; exit 1; }
 done
 
@@ -225,15 +275,40 @@ plutil -lint -s $C/Info.plist
 step "Signing Bark.app"
 ENTITLEMENTS=apps/shell/macos/Bark.entitlements
 sign "" $C/Frameworks/libBarkNative.dylib
+# Chromium: the framework's libraries, the framework, then each helper with what its processes need. V8
+# in the Renderer and SwiftShader in the GPU process write code to run (allow-jit); the rest run none.
+sign "" $CEF/Libraries/*.dylib
+sign "" $CEF
+for helper in $HELPERS; do
+	case $helper in
+		*'(Renderer)') sign apps/shell/macos/helper-renderer.entitlements "$C/Frameworks/$helper.app" ;;
+		*'(GPU)') sign apps/shell/macos/helper-gpu.entitlements "$C/Frameworks/$helper.app" ;;
+		*) sign "" "$C/Frameworks/$helper.app" ;;
+	esac
+done
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
 sign apps/shell/macos/node.entitlements $C/MacOS/bark-node
 sign $ENTITLEMENTS $C/MacOS/bark-rune
 sign $ENTITLEMENTS $APP
 codesign --verify --deep --strict $APP
-for code in $APP $C/MacOS/* $C/Frameworks/*.dylib $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
+for code in $CEF $C/Frameworks/*.app; do codesign --verify --deep --strict $code; done
+for code in $APP $C/MacOS/* $C/Frameworks/*.dylib $CEF $CEF/Libraries/*.dylib $C/Frameworks/*.app \
+	$C/Frameworks/*.app/Contents/MacOS/* $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
 	# Notarizing needs the hardened runtime on every executable.
 	[[ $(codesign -dv $code 2>&1) == *'flags='*'(runtime)'* ]] || { echo "${code:t} is not signed with the hardened runtime" >&2; exit 1; }
+done
+# Nothing in the app points outside it, which notarizing refuses.
+for link in ${(f)"$(find $APP -type l)"}; do
+	[[ ${link:A} == $APP/* ]] || { echo "${link#$APP/} points outside the app" >&2; exit 1; }
+done
+# Each helper may JIT where its processes need to, and no more.
+for helper in $HELPERS; do
+	granted=$(codesign -d --entitlements - --xml "$C/Frameworks/$helper.app" 2>/dev/null | grep -c allow-jit || true)
+	case $helper in
+		*'(Renderer)'|*'(GPU)') (( granted == 1 )) ;;
+		*) (( granted == 0 )) ;;
+	esac || { echo "$helper is not signed with its entitlements" >&2; exit 1; }
 done
 # What runs here: the carried Node, signed as it ships, and the command line tool.
 if [[ $ARCH == $HOST_ARCH ]]; then

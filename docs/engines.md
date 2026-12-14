@@ -25,8 +25,8 @@ There is no production Windows or Linux host in this tree.
   the folder Chromium keeps its data in (`root`).
 - The platform declares its engines, in one place and in order: the first is the browser's engine. The
   [macOS entry point](../apps/shell/src/macos/main.ts) passes `runRune({ engines: [chromium, webKit] })`,
-  or `[webKit]` with `BARK_ENGINE=webkit` or without the framework beside the binary
-  ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)). [`Rune.ts`](../apps/shell/src/macos/Rune.ts)
+  or `[webKit]` with `BARK_ENGINE=webkit` or without the framework in `Frameworks` beside the native
+  binary's folder ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)). [`Rune.ts`](../apps/shell/src/macos/Rune.ts)
   imports no adapter.
 - The [native line](../apps/shell/src/engine/portable/native.ts) (`nativeLine`) has one table of serials and
   a channel per engine (`pages(engine, root)`), each a `PageTransport` whose commands and requests carry the
@@ -228,8 +228,11 @@ Chromium is an engine as WebKit is ([Add an engine](#add-an-engine)), in pieces 
   `WebKitPages` under `"webkit"`, and a command goes to the engine whose tag it carries. Rune's `isPage`
   covers the container, which is an accessibility element of role group, so a reader stops at it.
 - [`bark-chromium`](../apps/shell/native/chromium/src/lib.rs), a Rust crate, holds CEF. The Rune binary
-  links it behind its `chromium` feature and calls only `child` (Chromium's helper processes run from the
-  same executable, `--type=…`), `install` once the window is up, and `shutdown` through `rune::fast_exit`.
+  links it behind its `chromium` feature and calls only `child` (in a workspace build Chromium's helper
+  processes run from the same executable, `--type=…`, unsandboxed), `install` once the window is up, and
+  `shutdown` through `rune::fast_exit`. In Bark.app they run sandboxed from `bark-rune Helper.app` and its
+  variants ([`helper`](../apps/shell/native/chromium/helper/src/main.rs); [What is in
+  Bark.app](releasing.md#what-is-in-barkapp)).
   It reaches the window only through the `@_cdecl` functions of `BarkChromium`, and Rune has no access to
   its commands. `NSApp` is given `CefAppProtocol`'s methods at runtime, since the class is winit's.
 - The icon fetcher and the check of what the app says it uses a permission for are in `BarkHost`
@@ -237,8 +240,9 @@ Chromium is an engine as WebKit is ([Add an engine](#add-an-engine)), in pieces 
   importing the other.
 - The [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) is its `NativeEngine` and
   `EngineHooks`, and stamps the folder its data is in (`root`). The
-  [macOS entry point](../apps/shell/src/macos/main.ts) lists Chromium first when the framework is beside
-  the executable, unless `BARK_ENGINE=webkit`.
+  [macOS entry point](../apps/shell/src/macos/main.ts) lists Chromium first when the framework is in
+  `Frameworks` beside the native binary's folder (`dist/rune/Frameworks` in the workspace,
+  `Contents/Frameworks` in the app), unless `BARK_ENGINE=webkit`.
 
 The browser does not know which engine a page is in. The host (windows, UI, desktop) is one, and each
 engine is an engine layer over its own channel of the line, made by the same `portableEngine`
