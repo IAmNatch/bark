@@ -924,8 +924,16 @@ extension Tab {
   }
 }
 
+/// WebKit's pages in Rune's windows (`PageViewProvider`): the views of `webkit.swift`'s tabs, which take
+/// its commands (`apply`).
+struct WebKitPages: PageViewProvider {
+  func view(_ id: Int) -> NSView? { pages[id]?.view }
+  func holdsStack(_ window: Int, _ cmd: Object) -> Bool { webKitHoldsStack(window, cmd) }
+  func receive(_ cmd: Object) { apply(cmd) }
+}
+
 /// Whether a window's `stack` waits for a page of its to leave full screen. It is kept, and done then.
-func holdsStack(_ window: Int, _ cmd: Object) -> Bool {
+func webKitHoldsStack(_ window: Int, _ cmd: Object) -> Bool {
   let order = cmd["pages"] as? [Int] ?? []
   if pages.values.contains(where: {
     $0.host.fullscreen && ($0.host.window == window || order.contains($0.id))
