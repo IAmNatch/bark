@@ -76,3 +76,73 @@ it("applies a shared image to the latest layout without reviving changed, droppe
 	expect(sent).toHaveLength(1)
 	expect(request).toHaveBeenCalledTimes(2)
 })
+
+const art = "https://music.invalid/cover.jpg"
+const artwork = (id = 1, src = art) => ({ ...image(src, id, "38"), attrs: { src, remote: "256" } })
+
+it("fetches a picture from the web only for a part that says it shows one, and once for all of them", () => {
+	const request = vi.fn()
+	const fromWeb = vi.fn()
+	const pictures = pictureResources(request, fromWeb)
+	const sent: Patch[] = []
+	const stream = pictures.stream((patch) => sent.push(patch))
+	stream.patch({
+		put: [
+			artwork(1),
+			artwork(2),
+			// A page's own icon, which no part asks the web for.
+			image("https://private.invalid/favicon.ico", 3),
+			artwork(4, "file:///tmp/secret"),
+			artwork(5, "javascript:alert(1)"),
+			artwork(6, "https://music.invalid/" + "a".repeat(4096)),
+			artwork(7, "data:image/png;base64,abc"),
+			{ ...artwork(8), attrs: { src: art, remote: "0" } },
+		],
+		drop: [],
+	})
+	expect(fromWeb.mock.calls).toEqual([[-1, art, 256]])
+	expect(request).not.toHaveBeenCalled()
+	stream.patch({ put: [], drop: [2] })
+	pictures.receive(-1, "image/png", "abc")
+	expect(sent.map((patch) => patch.put.map((item) => [item.id, item.attrs.imageData]))).toEqual([
+		[[1, "data:image/png;base64,abc"]],
+	])
+})
+
+it("shows a picture from the web again without fetching it, and asks again for one that failed", async () => {
+	const fromWeb = vi.fn()
+	const pictures = pictureResources(vi.fn(), fromWeb)
+	const sent: Patch[] = []
+	const stream = pictures.stream((patch) => sent.push(patch))
+	const mount = (id: number, src = art) => stream.patch({ put: [artwork(id, src)], drop: [] })
+	mount(1)
+	pictures.receive(-1, "image/png", "abc")
+	stream.patch({ put: [], drop: [1] })
+	// The player comes back: its artwork is drawn from what was kept, after the patch that names it.
+	mount(2)
+	expect(sent).toHaveLength(1)
+	await Promise.resolve()
+	expect(sent[1]?.put[0]).toMatchObject({ id: 2, attrs: { imageData: "data:image/png;base64,abc" } })
+	// One that left before then is not revived.
+	mount(3)
+	stream.patch({ put: [], drop: [3] })
+	await Promise.resolve()
+	expect(sent).toHaveLength(2)
+	expect(fromWeb).toHaveBeenCalledTimes(1)
+	// Nothing came for this one, so the tab's icon stays, and the next player to name it asks again.
+	const broken = "https://music.invalid/missing.jpg"
+	mount(4, broken)
+	pictures.receive(-2, "image/png", "")
+	stream.patch({ put: [], drop: [4] })
+	mount(5, broken)
+	expect(fromWeb.mock.calls.map(([, url]) => url)).toEqual([art, broken, broken])
+	expect(sent).toHaveLength(2)
+	// Only the last few are kept.
+	for (let n = 0; n < 9; n++) {
+		mount(10 + n, art + "?" + n)
+		pictures.receive(-4 - n, "image/png", "abc")
+	}
+	fromWeb.mockClear()
+	mount(30, art)
+	expect(fromWeb).toHaveBeenCalledWith(-13, art, 256)
+})

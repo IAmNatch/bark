@@ -1,18 +1,38 @@
 // One Rune runtime per native document. AppKit owns the layers and calls the driver only
 // on its main thread. The image loader can ask for a new frame from a worker.
 use super::{AppSpec, HashMap, ImageCache, RefCell, Tree, backdrop, c_char, c_void, view};
-use rune::{Key, KeyEvent, Mods, embed::LayerHost};
-use std::ffi::CStr;
+use rune::{Cursor, GesturePhase, Key, KeyEvent, Mods, WheelEvent, embed::LayerHost};
+use std::ffi::{CStr, CString};
 use std::sync::Arc;
 
 pub type Driver =
     unsafe extern "C" fn(i32, *mut c_void, *const c_char, f32, f32, f32, *const c_char) -> f64;
 unsafe extern "C" {
     fn bark_wake(id: i32);
+    fn bark_copy(text: *const c_char);
+    fn bark_glyph(svg: *const c_char);
 }
 
 thread_local! {
     static SURFACES: RefCell<HashMap<i32,LayerHost<Tree>>> = RefCell::default();
+}
+
+// Asks `SurfaceView` for a frame, from any thread.
+pub(super) fn wake(id: i32) {
+    // SAFETY: bark_wake schedules an invalidation on the main queue.
+    unsafe { bark_wake(id) }
+}
+
+// A surface's runtime for a question AppKit asks between frames (`reader.rs`). There is none to
+// lend while the driver is at work on the surfaces.
+pub(super) fn with_runtime<R>(
+    id: i32,
+    ask: impl FnOnce(Option<&mut rune::Runtime<Tree>>) -> R,
+) -> R {
+    SURFACES.with(|hosts| match hosts.try_borrow_mut() {
+        Ok(mut hosts) => ask(hosts.get_mut(&id).map(LayerHost::runtime_mut)),
+        Err(_) => ask(None),
+    })
 }
 
 // The pipe reader decodes patches off the main thread. Apply them in the
@@ -23,17 +43,8 @@ pub fn patch(id: i32, patch: super::Patch) {
             let rt = host.runtime_mut();
             let first_pad = rt.state.pad.is_none();
             rt.update(move |tree, tx| {
-                let composited = patch.put.iter().any(|item| {
-                    item.class("intro-layer")
-                        || item.class("intro")
-                        || (item.class("palette-layer") && item.class("leaving"))
-                });
-                if !composited && tree.moves(&patch) {
-                    tx.animated()
-                } else {
-                    tx.instant()
-                }
-                tree.apply(patch);
+                tree.receive(patch);
+                tree.follow_focus(tx);
             });
             // Upload both colour wheels at first open, before switching modes.
             if first_pad && let Some((dark, _)) = rt.state.pad.as_ref() {
@@ -45,15 +56,68 @@ pub fn patch(id: i32, patch: super::Patch) {
     })
 }
 
-fn key_event(name: &str, flags: u32) -> KeyEvent {
+// The modifier keys as `SurfaceView` packs them: Command, Shift, Option, Control.
+fn mods(flags: u32) -> Mods {
     let cmd = flags & 1 != 0;
-    let mods = Mods {
+    Mods {
         cmd,
         logo: cmd,
         shift: flags & 2 != 0,
         alt: flags & 4 != 0,
         ctrl: flags & 8 != 0,
+    }
+}
+
+// The pointer's shape, as the number `SurfaceView` turns into an `NSCursor`. A cursor Rune
+// adds later, or an image, is the arrow.
+fn cursor_code(cursor: Cursor) -> f64 {
+    match cursor {
+        Cursor::Pointer => 1.,
+        Cursor::Text => 2.,
+        Cursor::Grab => 3.,
+        Cursor::Grabbing => 4.,
+        Cursor::NotAllowed => 5.,
+        Cursor::Move => 6.,
+        Cursor::ResizeColumn => 7.,
+        Cursor::ResizeRow => 8.,
+        Cursor::Crosshair => 9.,
+        Cursor::Cell => 10.,
+        Cursor::ZoomIn => 11.,
+        Cursor::ZoomOut => 12.,
+        Cursor::Hidden => 13.,
+        _ => 0.,
+    }
+}
+
+// A notch of a mouse wheel in points, as Rune's own window scrolls one on macOS.
+const LINE_POINTS: f32 = 40.;
+
+// AppKit's scroll, as `SurfaceView` writes it: both deltas, whether they are points (a
+// trackpad) or lines (a notched wheel), where the gesture is (0 moving, 1 began, 2 ended; a
+// fling's momentum begins and ends like the fingers do) and the modifier keys.
+fn wheel(data: &str, x: f32, y: f32) -> Option<WheelEvent> {
+    let mut fields = data.split(' ');
+    let mut number = || fields.next()?.parse::<f32>().ok();
+    let (dx, dy, precise, phase, flags) = (number()?, number()?, number()?, number()?, number()?);
+    let precise = precise != 0.;
+    let unit = if precise { 1. } else { LINE_POINTS };
+    let phase = match phase as u32 {
+        1 => GesturePhase::Began,
+        2 => GesturePhase::Ended,
+        _ => GesturePhase::Moved,
     };
+    Some(
+        WheelEvent::new(dx * unit, dy * unit)
+            .at(x, y)
+            .mods(mods(flags as u32))
+            .phase(phase)
+            .precise(precise),
+    )
+}
+
+fn key_event(name: &str, flags: u32) -> KeyEvent {
+    let mods = mods(flags);
+    let cmd = mods.cmd;
     let key = match name {
         "Enter" => Key::Enter,
         "Escape" => Key::Escape,
@@ -66,10 +130,19 @@ fn key_event(name: &str, flags: u32) -> KeyEvent {
         "Delete" => Key::Delete,
         "Home" => Key::Home,
         "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
         text if cmd => Key::Command(text.chars().next().unwrap_or_default().to_ascii_lowercase()),
         text => Key::Text(text.to_owned()),
     };
     KeyEvent { key, mods }
+}
+
+// An embedded runtime has no clipboard worker: Rune leaves what a field or a selection
+// copied or cut for its host to write.
+fn copied(rt: &mut rune::Runtime<Tree>) -> Option<CString> {
+    let copy = rt.copy_request.take()?;
+    CString::new(&*copy as &str).ok()
 }
 
 // AppKit indexes UTF-16 code units. Rune uses UTF-8 byte offsets.
@@ -96,14 +169,31 @@ pub unsafe extern "C" fn drive(
 ) -> f64 {
     let op = unsafe { CStr::from_ptr(op) }.to_str().unwrap_or_default();
     let data = unsafe { CStr::from_ptr(data) }.to_str().unwrap_or_default();
-    SURFACES.with_borrow_mut(|hosts| {
+    let answer = SURFACES.with_borrow_mut(|hosts| {
         if op == "dispose" {
             hosts.remove(&id);
+            super::reader::close(id);
+            return -1.;
+        }
+        // Whether the surface's view has the keyboard.
+        if op == "keyboard" {
+            super::reader::focus(id, x != 0.);
+            return -1.;
+        }
+        // The toast is AppKit's, and draws the glyphs this binary carries.
+        if op == "glyph" {
+            if let Ok(svg) = CString::new(super::glyph(data)) {
+                // SAFETY: Swift copies the string before it returns.
+                unsafe { bark_glyph(svg.as_ptr()) }
+            }
             return -1.;
         }
         if op == "create" {
             let wake: rune::Waker = Arc::new(move || unsafe { bark_wake(id) });
-            let spec = AppSpec::new("Bark surface", (x, y), Tree::default, view);
+            let mut spec = AppSpec::new("Bark surface", (x, y), Tree::default, view);
+            spec.families = super::FAMILIES;
+            spec.on_key = Some(super::unhandled_key);
+            spec.poll = Some(super::motion::poll);
             let tree = Tree {
                 surface: id,
                 images: Some(ImageCache::new(wake.clone())),
@@ -116,6 +206,7 @@ pub unsafe extern "C" fn drive(
             }
             .expect("Rune Metal surface");
             host.runtime_mut().transparent = true;
+            host.runtime_mut().set_font_smoothing(super::SMOOTHING);
             // The first embedded runtime is the long-lived overlay. Resolve
             // common fallback families before a user's first composed edit.
             if hosts.is_empty() {
@@ -144,14 +235,18 @@ pub unsafe extern "C" fn drive(
         }
         if op == "frame" {
             let rt = host.runtime_mut();
+            super::reader::act(id, rt);
             let reduced = rt.system_reduced_motion();
             if let Some(scene) = &mut rt.state.intro
                 && scene.ticking
             {
                 scene.advance(reduced, x);
                 // Stage the decoded mark and bloom on the still paper. SVGs
-                // can finish decoding after the initial cover was submitted.
-                if scene.phase == "Covering" || scene.idle_delay().is_some() {
+                // can finish decoding after the initial cover was submitted. The rest at the
+                // end of the reveal is still too, with everything long since placed.
+                if scene.phase == "Covering"
+                    || (scene.phase == "Building" && scene.idle_delay().is_some())
+                {
                     for texture in scene.textures() {
                         let (w, h) = texture.size();
                         rt.images.place(texture, [w as f32, h as f32]);
@@ -162,6 +257,11 @@ pub unsafe extern "C" fn drive(
 
             let frame = host.frame();
             let rt = host.runtime_mut();
+            super::reader::sync(id, rt);
+            if let Some(text) = copied(rt) {
+                // SAFETY: Swift copies the string into the pasteboard before it returns.
+                unsafe { bark_copy(text.as_ptr()) }
+            }
             let focused =
                 rt.state.edits.iter().find_map(|(&k, e)| {
                     (e.focused && rt.find(&k.to_string()).is_some()).then_some(k)
@@ -172,18 +272,9 @@ pub unsafe extern "C" fn drive(
             {
                 rt.state.event(last, "blur")
             }
-            if !frame.drew {
-                return 0.05;
-            }
-            if let Some(scene) = &mut rt.state.intro
-                && scene.phase == "Covering"
-                && !scene.ready
-            {
-                scene.ready = true;
-                println!("cover-drawn {id}");
-            }
             // AppKit smoke input can arrive in the same pipe batch as the
-            // mount. Hit test the presented target once it is visible.
+            // mount. Hit test the presented target once it is visible: before the
+            // rest, which a surface at rest draws no frame for.
             if let Some((key, step)) = &rt.state.probe
                 && let Some((x, y)) = rt.find(key)
                 && let Some((_, alpha)) = rt.presented(key)
@@ -197,6 +288,16 @@ pub unsafe extern "C" fn drive(
                     // SAFETY: this queues events after the runtime borrow ends.
                     unsafe { super::bark_click(id, x, y) }
                 }
+            }
+            if !frame.drew {
+                return 0.05;
+            }
+            if let Some(scene) = &mut rt.state.intro
+                && scene.phase == "Covering"
+                && !scene.ready
+            {
+                scene.ready = true;
+                println!("cover-drawn {id}");
             }
             if !frame.animating
                 && let Some(scene) = &rt.state.intro
@@ -213,27 +314,18 @@ pub unsafe extern "C" fn drive(
         let rt = host.runtime_mut();
         match op {
             "focus" | "select" | "scroll" | "blur" => {
-                rt.update(|tree, tx| match op {
-                    "scroll" => tx.scroll_into_view(data),
-                    "blur" => tx.blur(),
-                    "select" => {
-                        if let Ok(node) = data.parse::<u64>()
-                            && let Some(edit) = tree.edits.get_mut(&node)
-                        {
-                            edit.set_selection(0, edit.text.len())
-                        }
-                        tx.focus(data, false);
-                    }
-                    _ => tx.focus(data, false),
-                });
+                rt.update(|tree, tx| tree.control(tx, op, data));
             }
             "motion" => rt.set_system_reduced_motion(data == "reduce"),
             "rightDown" => rt.secondary_down(x, y),
             "rightUp" => rt.secondary_up(x, y),
             "move" => {
                 rt.state.pointer = [x, y];
-                rt.pointer_move(x, y)
+                rt.pointer_move(x, y);
+                return cursor_code(rt.cursor());
             }
+            // A press, a release or a new frame can change the shape under a still pointer.
+            "cursor" => return cursor_code(rt.cursor()),
             "down" => {
                 rt.pointer_down(x, y);
                 if rt.take_titlebar_action().is_some() {
@@ -242,7 +334,11 @@ pub unsafe extern "C" fn drive(
             }
             "up" => rt.pointer_up(x, y),
             "leave" => rt.pointer_leave(),
-            "wheel" => rt.wheel_event(rune::WheelEvent::new(0., scale).precise(true).at(x, y)),
+            "wheel" => {
+                if let Some(event) = wheel(data, x, y) {
+                    rt.wheel_event(event)
+                }
+            }
             "hasField" | "start" | "end" => {
                 let Some(edit) = rt
                     .state
@@ -350,12 +446,111 @@ pub unsafe extern "C" fn drive(
             _ => {}
         }
         -1.
-    })
+    });
+    // What a frame or the keyboard changed for a reader, with the surfaces lent to nobody.
+    if matches!(op, "frame" | "keyboard") {
+        super::reader::raise(id)
+    }
+    answer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_hands_its_copy_and_cut_to_the_host() {
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<super::super::Item>(value);
+        let mut tree = Tree::default();
+        tree.apply(super::super::Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})).unwrap(),
+                node(serde_json::json!({"id":1,"tag":"input","children":[],
+                    "attrs":{"value":"bark.sh","autofocus":"1","width":"200","height":"24"}}))
+                .unwrap(),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let (x, y) = rt.find("1").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.edits[&1].focused);
+        assert!(copied(&mut rt).is_none());
+        for key in ["a", "c"] {
+            rt.key(key_event(key, 1));
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(copied(&mut rt).unwrap().to_str(), Ok("bark.sh"));
+        assert!(copied(&mut rt).is_none());
+        rt.key(key_event("x", 1));
+        rt.frame(1. / 60.);
+        assert_eq!(copied(&mut rt).unwrap().to_str(), Ok("bark.sh"));
+        assert_eq!(rt.state.edits[&1].text, "");
+        // Undo is the Edit menu's ⌘Z, sent to the same field.
+        rt.key(key_event("z", 1));
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.edits[&1].text, "bark.sh");
+    }
+
+    #[test]
+    fn a_scroll_keeps_both_axes_its_unit_its_phase_and_its_keys() {
+        let trackpad = wheel("-3.5 12 1 1 2", 40., 60.).unwrap();
+        assert_eq!((trackpad.dx, trackpad.dy), (-3.5, 12.));
+        assert_eq!((trackpad.x, trackpad.y), (40., 60.));
+        assert!(trackpad.precise && trackpad.mods.shift && !trackpad.mods.cmd);
+        assert_eq!(trackpad.phase, GesturePhase::Began);
+        // A notched wheel counts lines, and reports no phases.
+        let mouse = wheel("1 -2 0 0 0", 0., 0.).unwrap();
+        assert_eq!((mouse.dx, mouse.dy), (LINE_POINTS, -2. * LINE_POINTS));
+        assert!(!mouse.precise);
+        assert_eq!(mouse.phase, GesturePhase::Moved);
+        // The lift at the end of a gesture carries no delta.
+        assert_eq!(wheel("0 0 1 2 0", 0., 0.).unwrap().phase, GesturePhase::Ended);
+        assert!(wheel("", 0., 0.).is_none());
+        assert!(wheel("1 2 x 0 0", 0., 0.).is_none());
+    }
+
+    #[test]
+    fn the_pointer_takes_the_shape_of_what_is_under_it() {
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<super::super::Item>(value);
+        let mut tree = Tree::default();
+        tree.apply(super::super::Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})).unwrap(),
+                node(serde_json::json!({"id":1,"tag":"input","children":[],
+                    "attrs":{"value":"bark.sh","width":"200","height":"24"}}))
+                .unwrap(),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let (x, y) = rt.find("1").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(cursor_code(rt.cursor()), 2.);
+        rt.pointer_move(300., 230.);
+        assert_eq!(cursor_code(rt.cursor()), 0.);
+        rt.pointer_leave();
+        assert_eq!(cursor_code(rt.cursor()), 0.);
+        assert_eq!(cursor_code(Cursor::Crosshair), 9.);
+        assert_eq!(cursor_code(Cursor::Pointer), 1.);
+    }
+
+    #[test]
+    fn paging_keys_are_keys_and_never_text() {
+        assert_eq!(key_event("PageUp", 0).key, Key::PageUp);
+        assert_eq!(key_event("PageDown", 1).key, Key::PageDown);
+    }
+
     #[test]
     fn reconversion_and_marked_selection_preserve_surrogate_pairs() {
         use rune::{Ime, TextEdit};

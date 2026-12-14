@@ -16,6 +16,11 @@ describe("findCount", () => {
 		expect(findCount("", true, 0, 0)).toBe("")
 	})
 
+	it("claims no count for an engine that only says whether there is a match", () => {
+		expect(findCount("bark", true, 1, 0, true)).toBe("")
+		expect(findCount("bark", true, 0, 0, true)).toBe("No matches")
+	})
+
 	it("says nothing until the page has answered, rather than No matches", () => {
 		expect(findCount("bark", false, 0, 0)).toBe("")
 	})

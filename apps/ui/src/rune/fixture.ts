@@ -6,6 +6,7 @@ import {
 	LittleArcId,
 	type BrowserState,
 	type ShellCommand,
+	type SyncRequest,
 	type Tab,
 	TabId,
 } from "@bark/protocol"
@@ -70,6 +71,7 @@ export function documentFixture(search: string, initial: BrowserState) {
 	const patches: string[] = []
 	const controls: string[] = []
 	const commands: (typeof ShellCommand.Encoded)[] = []
+	const syncs: SyncRequest[] = []
 	let revision = 0
 	const doc = runeDocument(
 		3,
@@ -78,7 +80,8 @@ export function documentFixture(search: string, initial: BrowserState) {
 			else controls.push(line)
 		},
 		(channel, payload) => {
-			if (channel === Channel.command && payload) commands.push(payload)
+			if (channel === Channel.command) commands.push(payload)
+			if (channel === Channel.sync) syncs.push(payload)
 			if (channel === Channel.ready) state(initial)
 		},
 	)
@@ -87,5 +90,5 @@ export function documentFixture(search: string, initial: BrowserState) {
 	}
 	doc.resize({ width: 1440, height: 900 })
 	doc.mount(Object.fromEntries(new URLSearchParams(search)))
-	return { doc, commands, patches, controls, state }
+	return { doc, commands, syncs, patches, controls, state }
 }

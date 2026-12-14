@@ -10,7 +10,7 @@
  * Closed, it sinks away before it goes, as the other overlays do (`SiteControls.ts`): it keeps drawing
  * what it last showed, with `leaving` on its layer, and then tells the shell the overlay's view can go.
  */
-import { webStyle } from "./presentation.ts"
+import { tinted, webStyle } from "./presentation.ts"
 import {
 	ArcImport as ArcImportStage,
 	type ArcExtension,
@@ -43,6 +43,7 @@ import {
 } from "./arc-library.ts"
 import { Icon } from "./Icon.ts"
 import {
+	COVER,
 	Emblem,
 	EmptyLayer,
 	importFromArc,
@@ -174,15 +175,19 @@ const glowOf = (model: ArcImportModel, library: ArcLibrary | null) => {
 	return [...new Set(chosen), ...BARK_COLORS].slice(0, 4)
 }
 
+const SIGN_IN_COLORS = ["#2f8f7b", "#8fd0a2"] as const
+const EXTENSION_COLORS = ["#5867d8", "#a48df0"] as const
+
 const FAVORITE_TILES = 12
 const SPACE_TILES = 5
 
 const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<ArcItem>) =>
-	webStyle(
+	tinted(
 		h.button
 			.key("favorites")
 			.class("arc-card arc-favorites")
 			.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) }),
+		COVER,
 		(paint) => paint.cover,
 	)
 		.on("click", ArcImportMessage.ClickedFavorites())
@@ -202,7 +207,8 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 	const empty = space.pinned.length === 0
 	const colors = colorsOf(space)
 	const folders = folderCountOf(space)
-	return webStyle(
+	const paper = colors.ink === DARK_INK ? "white" : "black"
+	return tinted(
 		h.button
 			.key(space.id)
 			.class("arc-card arc-space")
@@ -212,14 +218,8 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 				title: space.title,
 			})
 			.disabled(empty),
-		(paint) =>
-			paint.tile(
-				colors.from,
-				colors.to,
-				colors.ink,
-				index,
-				colors.ink === DARK_INK ? "white" : "black",
-			),
+		[colors.from, colors.to, colors.ink, paper],
+		(paint) => paint.tile(colors.from, colors.to, colors.ink, index, paper),
 	)
 		.on("click", ArcImportMessage.ClickedSpace({ id: space.id }))
 		.children(
@@ -248,12 +248,13 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 }
 
 const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
-	webStyle(
+	tinted(
 		h.button
 			.key("sign-ins")
 			.class("arc-card arc-signins")
 			.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) }),
-		(paint) => paint.tile("#2f8f7b", "#8fd0a2"),
+		SIGN_IN_COLORS,
+		(paint) => paint.tile(...SIGN_IN_COLORS),
 	)
 		.on("click", ArcImportMessage.ClickedSignIns())
 		.children(
@@ -287,13 +288,14 @@ const ExtensionChip = (h: H, model: ArcImportModel, extension: ArcExtension) => 
 		.disabled(extension.installed)
 		.on("click", ArcImportMessage.ClickedExtension({ id: extension.id }))
 		.children(
-			h.span
-				.class("arc-tile")
-				.children(
-					extension.icon === null
-						? h.span.class("arc-tile-letter").children(initialOf(extension.name) ?? "·")
-						: h.img.attrs({ src: extension.icon, alt: "", draggable: "false" }),
-				),
+			h.span.class("arc-tile").children(
+				extension.icon === null
+					? h.span
+							.class("arc-tile-letter")
+							.attr("aria-hidden", "true")
+							.children(initialOf(extension.name) ?? "·")
+					: h.img.attrs({ src: extension.icon, alt: "", draggable: "false" }),
+			),
 			h.span.class("arc-chip-name").children(extension.name),
 			h.span.class("arc-chip-mark").attr("aria-hidden", "true").children(Icon(h, "check")),
 		)
@@ -308,11 +310,12 @@ const ExtensionsCard = (h: H, model: ArcImportModel, extensions: ReadonlyArray<A
 	const chosen = open.filter((extension) => !model.leftExtensions.includes(extension.id))
 	const installed = extensions.length - open.length
 	const pressed = chosen.length === 0 ? "false" : chosen.length === open.length ? "true" : "mixed"
-	return webStyle(
+	return tinted(
 		h.div
 			.key("extensions")
 			.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off"),
-		(paint) => paint.tile("#5867d8", "#a48df0"),
+		EXTENSION_COLORS,
+		(paint) => paint.tile(...EXTENSION_COLORS),
 	).children(
 		h.button
 			.class("arc-card-head")

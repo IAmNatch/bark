@@ -18,6 +18,8 @@ private final class PopupWindow: NSWindow {
 final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate {
   private let id: Int
   private var windows: [NSWindow: NSKeyValueObservation] = [:]
+  /// What the page and its windows say with `alert`, `confirm` and `prompt`.
+  let dialogs = PageDialogs()
   init(_ id: Int) { self.id = id }
 
   func webView(
@@ -29,14 +31,39 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
       features.width != nil || features.height != nil
         || features.toolbarsVisibility?.boolValue == false
     else {
-      emit("Open", id, ["url": url.absoluteString])
+      // A place chosen in the page's menu, or the one the link was pressed for: a tab in front
+      // unless a modifier or the middle button says otherwise.
+      if !LinkMenu.shared.take(id, url) {
+        emit(
+          "Open", id,
+          ["url": url.absoluteString, "disposition": linkDisposition(action) ?? "ForegroundTab"])
+      }
       return nil
     }
     guard ["https", "http", "about"].contains(url.scheme ?? "") else { return nil }
+    return window(
+      configuration, beside: view,
+      NSSize(
+        width: CGFloat(features.width?.doubleValue ?? 540),
+        height: CGFloat(features.height?.doubleValue ?? 640)))
+  }
+
+  /// A window of the page's own for `url`, with no tie to the page: a link pressed for a window.
+  func open(_ url: URL, beside view: WKWebView) {
+    guard ["https", "http", "about"].contains(url.scheme ?? ""),
+      let configuration = view.configuration.copy() as? WKWebViewConfiguration
+    else { return }
+    window(configuration, beside: view, NSSize(width: 1000, height: 720)).load(URLRequest(url: url))
+  }
+
+  @discardableResult
+  private func window(
+    _ configuration: WKWebViewConfiguration, beside view: WKWebView, _ wanted: NSSize
+  ) -> WKWebView {
     let screen = view.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? view.frame
     let size = NSSize(
-      width: min(screen.width, max(320, CGFloat(features.width?.doubleValue ?? 540))),
-      height: min(screen.height - 40, max(240, CGFloat(features.height?.doubleValue ?? 640))))
+      width: min(screen.width, max(320, wanted.width)),
+      height: min(screen.height - 40, max(240, wanted.height)))
     let frame = NSRect(origin: .zero, size: size)
     let window = PopupWindow(
       contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -60,12 +87,66 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
     _ view: WKWebView, decidePolicyFor action: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    // A window the page opened asks as its page does: of a link for another app, and of one
+    // pressed for a tab.
     decisionHandler(
-      ["https", "http", "about", "data", "blob"].contains(action.request.url?.scheme ?? "")
-        ? .allow : .cancel)
+      pagePolicy(id, view, action) ?? (action.shouldPerformDownload ? .download : .allow))
   }
 
-  func webViewDidClose(_ view: WKWebView) { view.window?.close() }
+  func webView(
+    _ view: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) { answerChallenge(id, view, challenge, navigating: nil, completionHandler) }
+
+  func webView(
+    _ view: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
+  ) { dialogs.ask(view, frame, message, buttons: ["OK"]) { _ in completionHandler() } }
+
+  func webView(
+    _ view: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
+  ) { dialogs.ask(view, frame, message, buttons: ["OK", "Cancel"], completionHandler) }
+
+  func webView(
+    _ view: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+    defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping (String?) -> Void
+  ) {
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+    field.stringValue = defaultText ?? ""
+    dialogs.ask(view, frame, prompt, buttons: ["OK", "Cancel"], field: field) { accepted in
+      completionHandler(accepted ? field.stringValue : nil)
+    }
+  }
+
+  /// `window.close()`, where WebKit lets a page close itself. A window the page opened closes; the
+  /// page's own view is in the browser's window, which is not the page's to close: its tab is.
+  func webViewDidClose(_ view: WKWebView) {
+    if let window = view.window, windows[window] != nil {
+      window.close()
+    } else if view === pages[id]?.view {
+      emit("Close", id)
+    }
+  }
+
+  // WebKit shows no panel of its own: without this a page's file input does nothing.
+  func webView(
+    _ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
+  ) {
+    guard let window = view.window else {
+      completionHandler(nil)
+      return
+    }
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = parameters.allowsDirectories
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+    panel.beginSheetModal(for: window) { response in
+      completionHandler(response == .OK ? panel.urls : nil)
+    }
+  }
 
   func windowWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow else { return }
@@ -75,6 +156,27 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
   }
 
   func closeAll() {
+    dialogs.dismiss()
     for window in Array(windows.keys) { window.close() }
+  }
+}
+
+// A popup's downloads are its opener's page's: they go where a tab's do (`webkit.swift`).
+extension PagePopups {
+  func webView(
+    _ view: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    decisionHandler(keptAsFile(response) ? .download : .allow)
+  }
+  func webView(
+    _ view: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) { transfers.adopt(download, from: view, page: id) }
+  func webView(
+    _ view: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) { transfers.adopt(download, from: view, page: id) }
+  @objc(_webView:contextMenuDidCreateDownload:)
+  func contextMenu(_ view: WKWebView, didCreate download: WKDownload) {
+    transfers.adopt(download, from: view, page: id)
   }
 }

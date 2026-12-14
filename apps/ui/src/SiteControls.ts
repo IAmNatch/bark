@@ -35,6 +35,7 @@ import {
 	type Site,
 	SITE_PERMISSIONS,
 	SitePermission,
+	supports,
 	type Tab,
 	ZOOM_MAX,
 	ZOOM_MIN,
@@ -146,7 +147,7 @@ const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>
 		.attrs({ "aria-label": label, "data-tip": label })
 		.children(Icon(h, glyph), done && Spark(h))
 
-const Actions = (h: H, model: SiteControlsModel) => {
+const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
 	const copied = model.feedback === "CopiedLink"
 	const captured = model.feedback === "TookScreenshot"
 	return h.div.class("site-actions").children(
@@ -163,10 +164,11 @@ const Actions = (h: H, model: SiteControlsModel) => {
 			captured ? "Copied, and Saved to Downloads" : "Screenshot",
 			captured,
 		).on("click", SiteControlsMessage.ClickedScreenshot()),
-		ActionButton(h, "code", "Developer Tools", false).on(
-			"click",
-			SiteControlsMessage.ClickedDeveloperTools(),
-		),
+		supports(browser, "DevTools") &&
+			ActionButton(h, "code", "Developer Tools", false).on(
+				"click",
+				SiteControlsMessage.ClickedDeveloperTools(),
+			),
 	)
 }
 
@@ -247,14 +249,23 @@ const PermissionRow = (h: H, permission: SitePermission, site: Site) => {
 		.children(RowContent(h, PERMISSION_GLYPHS[permission], permission, SETTING_LABELS[setting]))
 }
 
-const Settings = (h: H, site: Site) =>
+/**
+ * What the engine cannot hold a site to (its permissions, its sound) has no row to promise it. Opening
+ * another app is the browser's own question on every engine, so what was answered can always be undone.
+ */
+const Settings = (h: H, site: Site, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Settings"),
-		SITE_PERMISSIONS.map((permission) => PermissionRow(h, permission, site)),
-		h.button
-			.class("site-row", !site.muted && "on")
-			.on("click", SiteControlsMessage.ClickedSound())
-			.children(RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On")),
+		SITE_PERMISSIONS.filter(
+			(permission) => permission === "Apps" || supports(browser, "SitePermissions"),
+		).map((permission) => PermissionRow(h, permission, site)),
+		supports(browser, "Sound") &&
+			h.button
+				.class("site-row", !site.muted && "on")
+				.on("click", SiteControlsMessage.ClickedSound())
+				.children(
+					RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On"),
+				),
 		h.div.class("site-row", site.zoom !== 100 && "on").children(
 			RowContent(h, "zoom", "Zoom", `${site.zoom}%`),
 			h.div.class("site-zoom").children(
@@ -721,13 +732,13 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 						h.span.class("site-arrow").attr("aria-hidden", "true"),
 						open === null
 							? [
-									Actions(h, model),
+									Actions(h, model, browser),
 									h.div
 										.class("site-scroll")
 										.children(
 											BoostSection(h, browser.site),
 											browser.supportsExtensions && Extensions(h, browser),
-											Settings(h, browser.site),
+											Settings(h, browser.site, browser),
 										),
 									Footer(h, tab),
 								]

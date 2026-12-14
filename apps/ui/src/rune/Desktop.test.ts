@@ -1,0 +1,156 @@
+import { Deferred, Effect, Fiber, Option } from "effect"
+import { describe, expect, it } from "vitest"
+import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
+import { nativeDesktop } from "./Desktop.ts"
+
+// SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
+const window = {} as HostWindow
+
+/** A native side that answers each request with `answer`, and keeps what it was sent. */
+const native = (answer: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>) => {
+	const lines: Array<unknown> = []
+	const requests: Array<Readonly<Record<string, unknown>>> = []
+	const desktop = nativeDesktop(
+		(line) => lines.push(JSON.parse(line)),
+		(request) => {
+			requests.push(request)
+			return answer(request)
+		},
+	)
+	return { desktop, lines, requests }
+}
+
+const box = {
+	kind: "Warning",
+	message: "Delete “Work”?",
+	detail: "Its tabs close.",
+	buttons: ["Delete", "Cancel"],
+	defaultButton: 0,
+	cancelButton: 1,
+} as const
+
+describe("nativeDesktop", () => {
+	it("asks AppKit and answers with the button pressed", async () => {
+		const { desktop, requests } = native(() => Effect.succeed({ button: 0, checked: false }))
+		expect(await Effect.runPromise(desktop.ask(window, box))).toBe(0)
+		expect(requests).toEqual([
+			{
+				op: "ask",
+				id: 0,
+				token: 1,
+				kind: "Warning",
+				message: "Delete “Work”?",
+				detail: "Its tabs close.",
+				buttons: ["Delete", "Cancel"],
+				defaultButton: 0,
+				cancelButton: 1,
+				checkbox: null,
+			},
+		])
+	})
+
+	it("says whether the box was ticked, and asks with its label", async () => {
+		const { desktop, requests } = native(() => Effect.succeed({ button: 0, checked: true }))
+		expect(await Effect.runPromise(desktop.askWithCheckbox(window, box, "Don’t ask again"))).toEqual({
+			button: 0,
+			checked: true,
+		})
+		expect(requests[0]).toMatchObject({ op: "ask", checkbox: "Don’t ask again" })
+	})
+
+	it("answers as Cancel when the native side is gone or says something else", async () => {
+		const gone = native(() => Effect.fail("WebKit stopped"))
+		expect(await Effect.runPromise(gone.desktop.ask(window, box))).toBe(1)
+		const odd = native(() => Effect.succeed("yes"))
+		expect(await Effect.runPromise(odd.desktop.askWithCheckbox(window, box, "Again"))).toEqual({
+			button: 1,
+			checked: false,
+		})
+	})
+
+	it("takes the alert down when nobody waits for its answer any more", () =>
+		Effect.runPromise(
+			Effect.gen(function* () {
+				const asked = yield* Deferred.make<void>()
+				const { desktop, lines } = native(() =>
+					Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+				)
+				const waiting = yield* Effect.forkChild(desktop.ask(window, box))
+				yield* Deferred.await(asked)
+				expect(lines).toEqual([])
+				yield* Fiber.interrupt(waiting)
+				expect(lines).toEqual([{ op: "dismiss", id: 0, token: 1 }])
+			}),
+		))
+
+	it("picks a file of the kinds asked for, or none", async () => {
+		const picker = {
+			title: "Import Arc Themes",
+			message: "Choose Arc’s sidebar file.",
+			button: "Import",
+			filter: { name: "Arc sidebar", extensions: ["json"] },
+		}
+		const chosen = native(() => Effect.succeed("/tmp/StorableSidebar.json"))
+		expect(await Effect.runPromise(chosen.desktop.pickFile(window, picker))).toEqual(
+			Option.some("/tmp/StorableSidebar.json"),
+		)
+		expect(chosen.requests).toEqual([
+			{
+				op: "pickFile",
+				id: 0,
+				title: "Import Arc Themes",
+				message: "Choose Arc’s sidebar file.",
+				button: "Import",
+				extensions: ["json"],
+			},
+		])
+		const cancelled = native(() => Effect.succeed(null))
+		expect(await Effect.runPromise(cancelled.desktop.pickFile(window, picker))).toEqual(Option.none())
+	})
+
+	it("sends the Finder, the share sheet and the clipboard what they are to act on", async () => {
+		const { desktop, lines, requests } = native(() => Effect.succeed(null))
+		desktop.share(window, "https://example.com/", 120, 48)
+		desktop.openPath("/tmp/report.pdf")
+		desktop.reveal("/tmp/report.pdf")
+		expect(lines).toEqual([
+			{ op: "share", id: 0, value: "https://example.com/", x: 120, y: 48 },
+			{ op: "openPath", id: 0, value: "/tmp/report.pdf" },
+			{ op: "reveal", id: 0, value: "/tmp/report.pdf" },
+		])
+		await Effect.runPromise(desktop.trash("/tmp/report.pdf"))
+		await Effect.runPromise(desktop.writePng(new Uint8Array([137, 80, 78, 71])))
+		expect(requests).toEqual([
+			{ op: "trash", id: 0, value: "/tmp/report.pdf" },
+			{ op: "clipboardPng", id: 0, value: "iVBORw==" },
+		])
+	})
+
+	it("asks for a file's picture at a size, and has none when Quick Look and the Finder have none", async () => {
+		const drawn = native(() => Effect.succeed("iVBORw=="))
+		expect(await Effect.runPromise(drawn.desktop.thumbnail("/tmp/report.pdf", 64))).toEqual(
+			Option.some(new Uint8Array([137, 80, 78, 71])),
+		)
+		expect(drawn.requests).toEqual([{ op: "thumbnail", id: 0, value: "/tmp/report.pdf", size: 64 }])
+		const none = native(() => Effect.succeed(null))
+		expect(await Effect.runPromise(none.desktop.thumbnail("/tmp/gone", 64))).toEqual(Option.none())
+		const gone = native(() => Effect.fail("WebKit stopped"))
+		expect(await Effect.runPromise(gone.desktop.thumbnail("/tmp/gone", 64))).toEqual(Option.none())
+	})
+
+	it("tells the Dock of a file that arrived in Downloads", () => {
+		const { desktop, lines } = native(() => Effect.succeed(null))
+		desktop.downloadFinished("/Users/someone/Downloads/report.pdf")
+		expect(lines).toEqual([
+			{ op: "downloadFinished", id: 0, value: "/Users/someone/Downloads/report.pdf" },
+		])
+	})
+
+	it("fails a move to the Trash the Finder refused", async () => {
+		const { desktop } = native(() => Effect.fail("The file doesn’t exist."))
+		expect(await Effect.runPromise(Effect.flip(desktop.trash("/tmp/gone")))).toMatchObject({
+			_tag: "DesktopFailed",
+			cause: "The file doesn’t exist.",
+		})
+	})
+})

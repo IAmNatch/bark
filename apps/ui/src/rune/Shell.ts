@@ -6,8 +6,9 @@ import { App } from "../App.ts"
 import { AppMessage } from "../app/def.ts"
 import { ShellBridge } from "../ShellBridge.ts"
 import { runeHost, type Input, type Patch } from "./Host.ts"
+import type { Launch } from "./Widgets.ts"
 
-export const mountShell = (write: (patch: Patch) => void, widgetDir?: string) =>
+export const mountShell = (write: (patch: Patch) => void, widgetDir?: string | Launch) =>
 	Effect.gen(function* () {
 		const bridge = yield* ShellBridge
 		let browser: () => BrowserState | null = () => null

@@ -1,5 +1,5 @@
-import { type Hsl, type ThemeColor, type Backdrop, type Scheme, hslOfHex } from "@bark/protocol"
-import { themeTokens, grainOpacity, averageColor, blendedColors } from "../theme.ts"
+import { type Hsl, type ThemeColor, type Backdrop } from "@bark/protocol"
+import { themeTokens, grainOpacity, averageColor, blendedColors, ringOf } from "../theme.ts"
 import { luminanceOf } from "../contrast.ts"
 import { isLight } from "../top-bar.ts"
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -67,24 +67,11 @@ export const waveMask = (intensity: number): string => {
 	return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 }
 
-/**
- * A Favorite's ring in its icon's main colour, for each scheme the sidebar can draw in: vivid colours
- * keep their hue and are lightened or deepened until they stand out from the sidebar; black and white
- * icons (X's, Notion's) ring in near white on a dark sidebar and near black on a light one.
- */
-export const tintStyle = (tint: ThemeColor) => {
-	const hsl = hslOfHex(tint)
-	const vivid = hsl.s >= 0.2 && hsl.l > 0.08 && hsl.l < 0.95
-	const ring = (scheme: Scheme) =>
-		vivid
-			? css({
-					h: hsl.h,
-					s: Math.max(hsl.s, 0.55),
-					l: scheme === "Light" ? clamp(hsl.l, 0.38, 0.55) : clamp(hsl.l, 0.6, 0.74),
-				})
-			: css({ h: 0, s: 0, l: scheme === "Light" ? 0.16 : 0.9 })
-	return { "--tint-light": ring("Light"), "--tint-dark": ring("Dark") }
-}
+/** A Favorite's ring (`ringOf`) for each scheme the sidebar can draw in. */
+export const tintStyle = (tint: ThemeColor) => ({
+	"--tint-light": css(ringOf(tint, "Light")),
+	"--tint-dark": css(ringOf(tint, "Dark")),
+})
 
 /**
  * The bar's colours on a page whose top edge is `color`: the edge's own, with text and hovers that read

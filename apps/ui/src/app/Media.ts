@@ -2,7 +2,7 @@
  * The media players at the sidebar's foot (`App.ts`), as Arc's: one card for each tab off screen that is
  * playing, stacked, with its artwork and controls.
  */
-import { webStyle } from "../presentation.ts"
+import { web, webStyle } from "../presentation.ts"
 import { type NowPlaying } from "@bark/protocol"
 import { type Glyph, Icon } from "../Icon.ts"
 import { AppMessage, type H } from "./def.ts"
@@ -27,7 +27,8 @@ const MediaBars = (h: H) => h.span.class("media-bars").attr("aria-hidden", "true
 /**
  * The player's picture. The session's artwork fills the tile. Under it is the tab's icon at its own size,
  * on a blur of itself: an icon is a few pixels across and stretched over the tile it would smear, so it is
- * what shows for a page with no artwork, and for one whose artwork does not load.
+ * what shows for a page with no artwork, and for one whose artwork does not load. The web paints the blur
+ * and the artwork from the tile's own style; a host without CSS is given each as a picture.
  */
 const MediaArtwork = (h: H, media: NowPlaying) =>
 	h.span
@@ -36,9 +37,15 @@ const MediaArtwork = (h: H, media: NowPlaying) =>
 			webStyle(h.span.class("media-tile"), (paint) =>
 				paint.artwork(media.artwork, media.favicon),
 			).children(
+				!web &&
+					media.favicon !== null &&
+					h.img.class("media-haze").attrs({ src: media.favicon, alt: "", draggable: "false" }),
 				media.favicon === null
 					? Icon(h, "sound")
 					: h.img.class("media-icon").attrs({ src: media.favicon, alt: "", draggable: "false" }),
+				!web &&
+					media.artwork !== null &&
+					h.img.class("media-art").attrs({ src: media.artwork, alt: "", draggable: "false" }),
 			),
 			media.playing && MediaBars(h),
 		)

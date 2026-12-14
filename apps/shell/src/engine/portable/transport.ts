@@ -20,13 +20,19 @@ export type Command =
 	| { op: "radius" | "zoom"; id: number; value: number }
 	| { op: "background" | "clipboard"; id: number; value: string }
 	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }
-	| { op: "navigate"; id: number; url: string; offset?: number }
+	/**
+	 * `offset` is how far along Back and Forward the address is from where the page is. `state` is what a
+	 * page's `history()` gave for the entry on a host that keeps closed pages (`Transport.keepsPages`): the
+	 * page comes back as that one was left, with its scroll and its form.
+	 */
+	| { op: "navigate"; id: number; url: string; offset?: number; state?: string }
+	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
+	| { op: "reload"; id: number; fromOrigin?: boolean }
 	| { op: "message"; id: number; channel: string; payload: unknown }
 	| {
 			op:
 				| "dispose"
 				| "focus"
-				| "reload"
 				| "show"
 				| "showInactive"
 				| "close"
@@ -38,7 +44,36 @@ export type Command =
 	  }
 	| { op: "retire"; id: number; profile: string }
 	| { op: "resource"; id: number; mime: string; data: string }
+	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
+	| { op: "dragFile"; id: number; value: string }
+	/** The bar under the app's icon: none, one that only says something is arriving (`null`), or a share. */
+	| { op: "dockProgress"; id: number; shown: boolean; value: number | null }
 	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
+	| PageCommand
+	| DownloadCommand
+
+/**
+ * What the shell says of a download. A download is no page's or window's, so `id` is 0 and `download`
+ * names it, with the number its `Download` event came with.
+ */
+type DownloadCommand =
+	/** Downloads `url` in the profile's store, as a link to it would: `Download` follows. */
+	| { op: "download"; id: 0; profile: string; store: string | null; url: string }
+	/** Where the download is written: a file that is not there yet, in a folder that is. */
+	| { op: "downloadTo"; id: 0; download: number; path: string }
+	/** A pause keeps what arrived for `downloadResume`; one that cannot be resumed ends, `Interrupted`. */
+	| { op: "downloadPause" | "downloadResume" | "downloadCancel"; id: 0; download: number }
+
+/** What the shell tells a page's host beside where the page is, and what it answers a page that asked. */
+type PageCommand =
+	/** Ends a search. The match it was on stays selected, as the page's selection, unless `clear`. */
+	| { op: "stopFind"; id: number; clear: boolean }
+	/** The answer to `SignIn`: the name and password to sign in with, or neither to sign in as nobody. */
+	| { op: "credentials"; id: number; serial: number; username?: string; password?: string }
+	/** The answer to `Certificate` (whether to go on to the site anyway) and to `External` (whether to open it). */
+	| { op: "trust" | "external"; id: number; serial: number; value: boolean }
+	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
+	| { op: "popup"; id: number; url: string }
 
 type Request =
 	| { op: "script"; id: number; code: string; world?: number }
@@ -54,18 +89,47 @@ type Request =
 	| { op: "capture"; id: number; maxWidth?: number }
 
 const id = Schema.Int
+/**
+ * How the page got to an address among its own Back and Forward, from a host whose engine moves along them
+ * unasked (a swipe, the page's `history.back()`, a `pushState`): a new entry after the one it was on, one
+ * in that entry's place, or `by` so many entries along those there were. A host that cannot say sends
+ * neither, and its `Commit` is a new entry and its `InPage` the same entry rewritten.
+ */
+const step = {
+	entry: Schema.optional(Schema.Literals(["Push", "Replace", "Move"])),
+	by: Schema.optional(Schema.Int),
+}
 export const Event = Schema.TaggedUnion({
 	Ready: { id },
-	Failed: { id, message: Schema.String },
+	/**
+	 * `code` is Chromium's net error for the failure, where the host knows one, and `-3` for a load that
+	 * was only stopped. `domain` is the host's own name for where its code is from, before it is translated.
+	 */
+	Failed: {
+		id,
+		message: Schema.String,
+		code: Schema.optional(Schema.Int),
+		domain: Schema.optional(Schema.String),
+	},
 	Start: { id },
-	Commit: { id, url: Schema.String },
-	InPage: { id, url: Schema.String },
+	Commit: { id, url: Schema.String, ...step },
+	/** The page moved within its document: a fragment, `pushState`, `replaceState`, or Back to one of those. */
+	InPage: { id, url: Schema.String, ...step },
 	Title: { id, title: Schema.String },
+	/** The loaded page's icon, as a `data:` address the sidebar can draw, or "" for a page that has none. */
 	Favicon: { id, icon: Schema.String },
 	Finish: { id },
 	Crash: { id },
 	Focus: { id },
-	Open: { id, url: Schema.String },
+	/**
+	 * The page asks for `url` in a tab or a window, and stays where it is. `disposition` is where, by how
+	 * the link was pressed (⌘, ⇧, the middle button); without one it is a tab in front.
+	 */
+	Open: {
+		id,
+		url: Schema.String,
+		disposition: Schema.optional(Schema.Literals(["ForegroundTab", "BackgroundTab", "NewWindow"])),
+	},
 	Close: { id },
 	Size: {
 		id,
@@ -80,9 +144,74 @@ export const Event = Schema.TaggedUnion({
 	Message: { id, channel: Schema.String, payload: Schema.Unknown },
 	Result: { id, value: Schema.Unknown, error: Schema.optionalKey(Schema.String) },
 	Resource: { id, url: Schema.String },
-	Found: { id, request: Schema.Int, found: Schema.Boolean },
+	/**
+	 * A search's answer. `matches` is how often the text is on the page and `active` which of them the
+	 * search stopped on, counting from 1; a host that could not count gives neither.
+	 */
+	Found: {
+		id,
+		request: Schema.Int,
+		found: Schema.Boolean,
+		matches: Schema.optional(Schema.Int),
+		active: Schema.optional(Schema.Int),
+	},
 	Shortcut: { id, key: Schema.String },
 	KeyDown: { id, key: Schema.String },
+	/** The page started to be heard, or stopped. */
+	Audio: { id, audible: Schema.Boolean },
+	/**
+	 * A server or a proxy asks the page to sign in (HTTP authentication). The request waits for
+	 * `credentials` with this `serial`. `host` has its port when that is not the scheme's own.
+	 */
+	SignIn: { id, serial: Schema.Int, host: Schema.String, realm: Schema.String, proxy: Schema.Boolean },
+	/**
+	 * A site's certificate is not trusted. The connection waits for `trust` with this `serial`. `error` is
+	 * Chromium's name for what is wrong with it, which the host's own `code` is translated to (`certError`);
+	 * `mainFrame` is whether it is the page's own site rather than something the page loads.
+	 */
+	Certificate: {
+		id,
+		serial: Schema.Int,
+		url: Schema.String,
+		error: Schema.String,
+		code: Schema.optional(Schema.Int),
+		fingerprint: Schema.String,
+		mainFrame: Schema.Boolean,
+	},
+	/**
+	 * The page went to a link another app opens (`mailto:`, `tel:`, an app's own scheme), and stays where
+	 * it is. Nothing opens until `external` allows it, with this `serial`. `app` is the app the system
+	 * would open it in, and `source` the address of the frame that asked.
+	 */
+	External: {
+		id,
+		serial: Schema.Int,
+		url: Schema.String,
+		app: Schema.optional(Schema.String),
+		source: Schema.String,
+		mainFrame: Schema.Boolean,
+	},
+	/**
+	 * A download started, and waits to hear where it goes (`downloadTo`) or that it is not wanted
+	 * (`downloadCancel`); nothing of it arrives before. Its `id` is its own, apart from the pages' and
+	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
+	 * started. `total` is its size in bytes, where the server said.
+	 */
+	Download: {
+		id,
+		profile: Schema.String,
+		page: Schema.optional(Schema.Int),
+		url: Schema.String,
+		name: Schema.String,
+		total: Schema.optional(Schema.Finite),
+	},
+	DownloadProgress: { id, received: Schema.Finite, total: Schema.Finite },
+	/** It ended, and nothing more is heard of it. `message` is the host's words for why it was cut off. */
+	DownloadDone: {
+		id,
+		state: Schema.Literals(["Completed", "Cancelled", "Interrupted"]),
+		message: Schema.optional(Schema.String),
+	},
 })
 export type Event = typeof Event.Type
 
@@ -91,6 +220,11 @@ export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly 
 export interface Transport {
 	readonly name: string
 	readonly isolatedWorlds: boolean
+	/**
+	 * Whether the host keeps what a page was as it closes (its Back and Forward, its scroll, its form), for
+	 * a page restored from the history that page gave to come back the same.
+	 */
+	readonly keepsPages?: boolean
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>

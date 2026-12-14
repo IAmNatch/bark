@@ -211,8 +211,15 @@ export const ShellCommand = Schema.TaggedUnion({
 	RetryDownload: { id: DownloadId },
 	/** Starts dragging the downloaded file out of the window, to the Finder or another app. */
 	DragDownload: { id: DownloadId },
-	/** Opens the download's native context menu at the pointer. */
-	ShowDownloadMenu: { id: DownloadId },
+	/**
+	 * Opens the download's context menu: the system's at the pointer, or Bark's own at `x`, `y` in the
+	 * window on a host that draws its menus.
+	 */
+	ShowDownloadMenu: {
+		id: DownloadId,
+		x: Schema.optionalKey(Schema.Int),
+		y: Schema.optionalKey(Schema.Int),
+	},
 	OpenDownloadsFolder: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},

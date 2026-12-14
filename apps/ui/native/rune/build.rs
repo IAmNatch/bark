@@ -49,6 +49,9 @@ fn main() {
     println!("cargo:rerun-if-changed=Popups.swift");
     println!("cargo:rerun-if-changed=Surface.swift");
     println!("cargo:rerun-if-changed=Frames.swift");
+    println!("cargo:rerun-if-changed=Desktop.swift");
+    println!("cargo:rerun-if-changed=PageEngine.swift");
+    println!("cargo:rerun-if-changed=Reader.swift");
     let status = Command::new("swiftc")
         .args([
             "-emit-library",
@@ -60,6 +63,9 @@ fn main() {
             "Surface.swift",
             "Frames.swift",
             "Popups.swift",
+            "Desktop.swift",
+            "PageEngine.swift",
+            "Reader.swift",
             "-D",
             "RUNE",
             "-o",

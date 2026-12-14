@@ -3,7 +3,7 @@
  * row, and Today's groups. Each row is a drag source and a drop target, and says where a drop on it lands.
  * Rows are kept between renders while nothing they draw from changed (`row-cache.ts`).
  */
-import { webStyle, AgentOrb, type OrbLook } from "../presentation.ts"
+import { webStyle, tinted, AgentOrb, type OrbLook } from "../presentation.ts"
 import {
 	BrowserState,
 	FolderId,
@@ -75,18 +75,20 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 	slotAt: (box: Box) => DropSlot,
 	named: boolean,
 	tint?: Tab["tint"],
-) =>
-	webStyle(
-		TabDragSource(builder, tab)
-			.dropTarget({
-				accepts: tab.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
-				dropEffect: "move",
-			})
-			.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
-			.on("drop", (box) => droppedOn(box.data, slotAt(box)))
-			.attr("data-tab", tab.id),
-		(paint) => paint.transition(named && "tab-" + tab.id, tint),
-	)
+) => {
+	const row = TabDragSource(builder, tab)
+		.dropTarget({
+			accepts: tab.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
+			dropEffect: "move",
+		})
+		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
+		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
+		.attr("data-tab", tab.id)
+	const transition = (paint: Parameters<Parameters<typeof webStyle>[1]>[0]) =>
+		paint.transition(named && "tab-" + tab.id, tint)
+	// The ring's colour reaches the web as custom properties, and the native host as the colour itself.
+	return tint ? tinted(row, [tint], transition) : webStyle(row, transition)
+}
 
 /**
  * What a tab is to the pointer: dragged around the sidebar (or onto the page's edges, into Split View),
@@ -512,7 +514,12 @@ export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray
 					h.div.class("tab-group-header").children(
 						h.button
 							.class("tab-group-toggle")
-							.attrs({ "aria-expanded": String(!group.collapsed), title: group.name })
+							.attrs({
+								"aria-expanded": String(!group.collapsed),
+								// The count is drawn as a badge: said after the name, not run into it.
+								"aria-label": `${group.name}, ${members.length} ${members.length === 1 ? "tab" : "tabs"}`,
+								title: group.name,
+							})
 							.on("click", AppMessage.ClickedGroupHeader({ id: group.id }))
 							.children(
 								h.span.class("tab-group-dot"),

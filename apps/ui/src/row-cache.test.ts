@@ -1,7 +1,7 @@
 import { hexOf, type Tab, TabId } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
 import { makeRowCache, sameTab } from "./row-cache.ts"
-import { displayAddress } from "./tabs.ts"
+import { displayAddress, firstGlyph } from "./tabs.ts"
 
 const tab = (overrides: Partial<Tab> = {}): Tab => ({
 	id: TabId.make("a"),
@@ -66,5 +66,15 @@ describe("displayAddress", () => {
 		expect(displayAddress("chrome://extensions")).toBe("chrome://extensions")
 		expect(displayAddress("about:blank")).toBe("")
 		expect(displayAddress("not a url")).toBe("not a url")
+	})
+})
+
+describe("firstGlyph", () => {
+	it("takes a whole character, however many code units it is", () => {
+		expect(firstGlyph("Bark")).toBe("B")
+		expect(firstGlyph("🎉 Party")).toBe("🎉")
+		expect(firstGlyph("👩‍💻 Work")).toBe("👩‍💻")
+		expect(firstGlyph("日本語")).toBe("日")
+		expect(firstGlyph("")).toBe("")
 	})
 })

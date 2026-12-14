@@ -114,7 +114,15 @@ const Bar = (h: H, model: FindBarModel, found: Find) => {
 			h.span
 				.class("find-count")
 				.attr("aria-live", "polite")
-				.children(findCount(model.query, found.searched, found.matches, found.active)),
+				.children(
+					findCount(
+						model.query,
+						found.searched,
+						found.matches,
+						found.active,
+						found.uncounted === true,
+					),
+				),
 			StepButton(h, "chevron-up", "Previous Match", searched).on(
 				"click",
 				FindBarMessage.ClickedPrevious(),

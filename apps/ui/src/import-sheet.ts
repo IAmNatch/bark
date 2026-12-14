@@ -4,7 +4,7 @@
  * buttons and keys. Onboarding's import steps (`Onboarding.ts`) show Arc's tabs as the same tiles, in
  * their own classes, and start the same imports.
  */
-import { webStyle } from "./presentation.ts"
+import { tinted } from "./presentation.ts"
 import { type ArcItem, type ArcSelection, type ChromiumSelection, ShellCommand } from "@bark/protocol"
 
 import { type Html, HtmlSubscription } from "@effect/ui/html"
@@ -19,6 +19,9 @@ export const importFromChromium = (selection: ChromiumSelection) =>
 
 /** What reads on a card's coloured swatch, unless its colours are light enough to need dark. */
 export const LIGHT_INK = "#ffffff"
+
+/** Bark's cedar and amber (`--cedar` and `--amber` in `styles.css`), which colour the Favorites' card. */
+export const COVER = ["#c2542d", "#f2a541"] as const
 
 /** What stands in for a missing favicon or emoji: the first letter or digit of the name. */
 export const initialOf = (text: string) => /[\p{L}\p{N}]/u.exec(text)?.[0]?.toUpperCase()
@@ -159,11 +162,12 @@ export const sheetParts = <M>(titleId: string, pressedEnterOnQuiet: NoInfer<M>) 
 			readonly pressedOutside: M
 		},
 	) =>
-		webStyle(
+		tinted(
 			h.div
 				.ref(sheet.ref)
 				.class("arc-sheet", `arc-${sheet.stage.toLowerCase()}`, sheet.importing && "importing")
 				.attrs({ role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" }),
+			sheet.glow,
 			(paint) => paint.glow(sheet.glow),
 		)
 			.children(h.span.class("arc-glow").attr("aria-hidden", "true"))

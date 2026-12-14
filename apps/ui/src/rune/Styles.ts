@@ -4,29 +4,98 @@ import {
 	type Backdrop,
 	type BrowserState,
 	hexOfHsl,
-	SPLIT_GAP,
 	SIDEBAR_WIDTH,
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
 } from "@bark/protocol"
 import { activeTab } from "../tabs.ts"
-import { shownTheme, themeTokens, blendedColors, grainOpacity } from "../theme.ts"
+import { shownTheme, themeTokens, blendedColors, grainOpacity, averageColor } from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
+import { mixOklab, mixSrgb } from "./mix.ts"
+import { dressTab, styleTab, tabGlyph, tabPaint, tabRecipes } from "./Tabs.ts"
+import { dressFoot, footContext, footRecipes, styleFoot } from "./Foot.ts"
+import { dressPage, pageRecipes, stylePage } from "./Page.ts"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
-export interface ShellStyle extends Style {
+/**
+ * Roles only the shell paints, from the web's fixed tokens: the dim behind a sheet (`--palette-dim`),
+ * the popover and menu surface (`--site-surface-*`, a gradient) and the tiles and wells on it
+ * (`--site-tile`, `--site-well`). On that surface: a raised key (`--site-button`), what is switched
+ * on and the glyph on it (`--site-on`, `--site-on-glyph`), what is refused (`--site-blocked`), the
+ * hairline between rows (`--site-arrow-line`) and a button's label under it (`--site-tip`). They stay
+ * out of the portable mod vocabulary.
+ */
+type ShellRole =
+	| "scrim"
+	| "sheet"
+	| "tile"
+	| "tile-hover"
+	| "well"
+	| "well-hover"
+	| "raised"
+	| "raised-hover"
+	| "on"
+	| "on-glyph"
+	| "blocked"
+	| "rule"
+	| "tip"
+	| "tip-text"
+/**
+ * The web's shadow tokens: `card` (`--card-shadow`, a raised row), `field` (`--field-shadow`, an edge
+ * and a sheen with no drop), `page` (`--page-shadow`), `palette` (`--palette-shadow`, sheets in the
+ * palette colour) and `site` (`--site-shadow` with its rim and edge, popovers and menus). On the
+ * site surface: `key` (a raised key of the site controls' top row), `button` (a prompt's answer),
+ * `bar` (the find bar, which floats lower), `tip` (a key's label) and `knob` (a switch's thumb).
+ * `new-menu` is the plus menu's own (`.new-menu`), the same in both schemes.
+ */
+type Elevation =
+	| "card"
+	| "field"
+	| "page"
+	| "palette"
+	| "site"
+	| "key"
+	| "button"
+	| "bar"
+	| "tip"
+	| "knob"
+	| "new-menu"
+export interface ShellStyle extends Omit<Style, "background" | "foreground"> {
+	background?: Color | ShellRole
+	foreground?: Color | ShellRole
 	inset?: Insets
 	margin?: Insets
 	align?: "stretch" | "center"
 	justify?: "center" | "end" | "between"
-	hover?: Color
-	press?: Color
-	shadow?: boolean
+	hover?: Color | ShellRole
+	press?: Color | ShellRole
+	/** The ink under the pointer, as `:hover { color }`: it reaches the text and glyphs that inherit it. */
+	hoverForeground?: Color | ShellRole
+	/** A radius for each corner, from the top left clockwise, where they differ. */
+	radii?: readonly [number, number, number, number]
+	/** `round` keeps circular arcs (CSS `corner-shape: round`), to sit flush with a page's own corners. */
+	corners?: "round"
+	/** `true` is `card`. */
+	shadow?: boolean | Elevation
+	/** A hairline just inside the box, as CSS `box-shadow: inset 0 0 0 0.5px` draws one. */
+	ring?: Color | ShellRole
+	/** Its width in points, 0.5 unless set (1.5 for the web's selection rings). */
+	ringWidth?: number
+	/** Exact type from the web rule, over the `font` token: points, weight, points of tracking. */
+	size?: number
+	weight?: number
+	tracking?: number
+	/** Line height as a multiple of the size (the web root's is 1.3). */
+	leading?: number
+	/** `tabular` keeps digits one width, for counts and shortcuts that change in place. */
+	numeric?: "tabular"
 	reveal?: boolean
 	windowDrag?: boolean
 	fullHeight?: boolean
 }
+/** What a part hands down to the text and glyphs inside it, as CSS inherits `color` and `font`. */
+export const INHERITED = ["color", "size", "weight", "tracking", "leading", "numeric"] as const
 const tool: ShellStyle = {
 	layout: "row",
 	width: 28,
@@ -37,187 +106,129 @@ const tool: ShellStyle = {
 	hover: "hover",
 	press: "pressed",
 }
-const line: ShellStyle = { layout: "row", height: 36, gap: 10, inset: [0, 10, 0, 10], radius: 9 }
-const action: ShellStyle = { ...line, foreground: "muted", hover: "hover", press: "pressed" }
-const select: ShellStyle = { ...line, expand: true, inset: [0, 4, 0, 10] }
 const strip: ShellStyle = { layout: "row", gap: 2 }
 
 const recipes = new Map<string, ShellStyle>(
 	Object.entries({
-		"sidebar-mod": { padding: 5, gap: 4, radius: 10, background: "key", margin: [2, 0, 6, 0] },
-		"mod-header": { layout: "row", height: 20, gap: 6, foreground: "muted", font: "label" },
-		"mod-row": { ...action, height: 28 },
-		"mod-provider": action,
+		// The mod chrome, from the `.sidebar-mod` and `.mod-*` rules. Each part's own `styled`
+		// values (the card's fill, the header's type) arrive inline and are not repeated here.
+		"sidebar-mod": { margin: [2, 0, 6, 0] },
+		"mod-header": { inset: [0, 2, 0, 6] },
+		"mod-row": { inset: [4, 6, 4, 6], radius: 7, size: 13, leading: 18 / 13, numeric: "tabular" },
+		"mod-pending": { foreground: "muted" },
+		"mod-provider": {
+			layout: "row",
+			height: 36,
+			gap: 9,
+			inset: [0, 10, 0, 10],
+			margin: [2, 0, 6, 0],
+			radius: 10,
+			foreground: "text",
+			background: "key",
+			hover: "hover",
+			size: 13,
+			weight: 550,
+		},
 		"mod-strip": { ...strip, gap: 4 },
 		"mod-compact": { layout: "row", height: 28, background: "key", radius: 7 },
-		"mod-expand": { ...tool, width: 20 },
+		"mod-expand": {
+			layout: "row",
+			height: 26,
+			inset: [0, 3, 0, 3],
+			radius: 6,
+			justify: "center",
+			foreground: "muted",
+			hover: "hover",
+		},
 		"mod-command-space": { expand: true },
-		"mod-command-header": { layout: "row", height: 44, gap: 8 },
+		"mod-command-header": { inset: [0, 12, 0, 12] },
 		"mod-command-owner": { foreground: "muted" },
-		"mod-titlebar": { layout: "row", height: 44, justify: "center", windowDrag: true },
-		"new-tab-mods": { gap: 6, padding: 6 },
+		"mod-titlebar": {
+			layout: "row",
+			height: 44,
+			inset: [0, 14, 0, 84],
+			size: 12,
+			weight: 600,
+			windowDrag: true,
+		},
+		// `.new-tab-mods`: `padding: 0 12px 6px` under its rule.
+		"new-tab-mods": { inset: [1, 12, 6, 12] },
 		overlay: { foreground: "text" },
 		"little-arc": { foreground: "text" },
 		"mod-window": { foreground: "text" },
 		app: { layout: "row", align: "stretch", foreground: "text" },
-		sidebar: { inset: [0, 8, 6, 8] },
+		// `.sidebar`: its own edges move the window, as its title bar does. What is in it does not.
+		sidebar: { inset: [0, 8, 6, 8], windowDrag: true },
 		titlebar: { ...strip, height: 44, inset: [6, 0, 0, 0], windowDrag: true },
 		"traffic-lights": { width: 70 },
 		"window-buttons": { layout: "row", height: 14, gap: 6, inset: [0, 0, 0, 10] },
 		"window-button": { width: 14, height: 14, radius: 7 },
 		spacer: { expand: true },
-		"icon-button": tool,
-		"address-button": tool,
-		"extension-action": tool,
+		"icon-button": { ...tool, hoverForeground: "text" },
+		"address-button": { ...tool, radius: 8, hoverForeground: "text" },
+		"extension-action": {
+			layout: "row",
+			width: 28,
+			height: 28,
+			justify: "center",
+			radius: 4,
+			hover: "pressed",
+		},
+		// It reaches 10 under the page's rounded top corners, so they show the bar and not the window.
 		"top-bar": {
 			...strip,
 			foreground: "text",
 			height: TOP_BAR_HEIGHT + 10,
 			windowDrag: true,
-			radius: 10,
+			radii: [10, 10, 0, 0],
+			corners: "round",
 		},
 		"top-bar-end": strip,
-		extensions: strip,
+		extensions: { layout: "row", gap: 5 },
 		"address-actions": strip,
 		"address-site": { layout: "row", expand: true, fullHeight: true, inset: [0, 8, 0, 8] },
 		"address-placeholder": { foreground: "muted" },
 		"address-title": { foreground: "muted" },
 		"address-path": { foreground: "muted" },
-		"address-not-secure": { layout: "row", gap: 3, font: "small", foreground: "accent" },
+		"address-not-secure": {
+			layout: "row",
+			gap: 3,
+			height: 18,
+			inset: [0, 6, 0, 4],
+			margin: [0, 6, 0, 0],
+			radius: 5,
+			size: 11,
+			weight: 650,
+		},
 		"profile-viewport": { expand: true, margin: [0, -8, 0, -8] },
 		"profile-track": { expand: true },
 		"profile-pane": { expand: true, inset: [6, 8, 0, 8] },
-		"profile-header": {
-			...action,
-			height: 32,
-			inset: [0, 8, 0, 8],
-			margin: [2, 0, 4, 0],
-			gap: 9,
-			radius: "md",
-			font: "heading",
-		},
-		"profile-glyph": { foreground: "accent" },
-		"favorites-zone": { margin: [0, 0, 10, 0] },
-		favorites: { gap: "md" },
-		"favorite-select": {
-			height: 48,
-			radius: "lg",
-			justify: "center",
-			align: "center",
-			background: "field",
-			shadow: true,
-			hover: "hover",
-		},
-		"tab-scroll": { expand: true, inset: [0, 8, 8, 8], margin: [0, -8, 0, -8] },
-		tabs: { gap: 2 },
-		tab: { layout: "row", height: 36, radius: 9, hover: "hover" },
-		"favorite-rename": select,
-		"media-stack": { gap: 4, margin: [4, 0, 4, 0] },
-		"media-player": { inset: [6, 8, 6, 8], radius: 12, background: "field", shadow: true },
-		"media-button": tool,
-		"media-close": { ...tool, width: 20, height: 20, reveal: true },
-		"media-open": { layout: "row", gap: 8, height: 36 },
-		"media-artwork": {
-			width: 30,
-			height: 30,
-			radius: 7,
-			background: "card",
-			align: "center",
-			justify: "center",
-		},
-		"media-text": { expand: true },
-		"media-title": { font: "label" },
-		"media-byline": { font: "small", foreground: "muted" },
-		"media-controls": { ...strip, justify: "center" },
-		"tab-name-input": { expand: true, height: 26 },
-		"pinned-folder-input": { expand: true, height: 26 },
-		"split-parts": { layout: "row", expand: true, fullHeight: true },
-		"split-part": { layout: "row", expand: true, fullHeight: true, radius: 8, hover: "hover" },
-		"tab-group-header": { layout: "row", height: 32, radius: 8, hover: "hover" },
-		"tab-group-toggle": { ...select, height: 32, font: "heading" },
-		"tab-group-dot": { width: 9, height: 9, radius: 5, background: "accent" },
-		"tab-group-count": { foreground: "muted", font: "small" },
-		"tab-group-tabs": { inset: [0, 0, 0, 10] },
-		"tab-select": select,
-		"tab-rename": select,
-		"tab-close": { ...tool, width: 24, height: 24, radius: "sm", margin: [0, 6, 0, 0], reveal: true },
-		"tab-sound": { ...tool, width: 22, height: 22, radius: 5 },
-		"pinned-folder-header": { layout: "row", height: 36, radius: 9, hover: "hover" },
-		"pinned-folder-toggle": select,
-		"live-folder-toggle": select,
-		"pinned-folder-children": { inset: [0, 0, 0, 18] },
-		"pinned-folder-empty-row": { height: 28 },
-		divider: { layout: "row", height: 21, margin: [2, 10, 2, 10] },
-		clear: {
-			layout: "row",
-			gap: 3,
-			inset: [2, 6, 2, 6],
-			radius: 5,
-			foreground: "muted",
-			font: "small",
-			hover: "pressed",
-			reveal: true,
-		},
-		"new-tab": { ...action, margin: [0, 0, 2, 0] },
-		"bottom-bar": { layout: "row", height: 40, gap: "xs", inset: [0, 2, 0, 2] },
-		"bottom-start": { layout: "row" },
-		bucket: tool,
-		"feedback-button": tool,
-		spaces: { ...strip, expand: true, margin: [0, 28, 0, 0] },
-		space: tool,
+		// The profile's name, its Favorites, and the tab list with its folders, groups and splits.
+		...tabRecipes,
+		// The sidebar's foot (`Foot.ts`) and what Bark draws where a page goes (`Page.ts`).
+		...footRecipes,
+		...pageRecipes,
 		content: { expand: true },
-		"split-panes": { layout: "row", expand: true, align: "stretch" },
-		"split-pane": { expand: true, radius: 10 },
-		"split-divider": { width: SPLIT_GAP, hover: "hover" },
-		"agent-bar": action,
-		"update-bar": action,
-		"agent-stop": tool,
-		"empty-page": {
-			expand: true,
-			justify: "center",
-			align: "center",
-			padding: 24,
-			radius: 10,
-			foreground: "text",
-		},
-		"empty-start": { align: "center", margin: [0, 0, 36, 0] },
-		"empty-title": { foreground: "muted", margin: [14, 0, 22, 0] },
-		"empty-search": {
-			...action,
-			height: 44,
-			radius: 11,
-			inset: [0, 10, 0, 14],
-			background: "key",
-			hover: "pressed",
-		},
-		"empty-reopen": { ...action, radius: 11, inset: [0, 10, 0, 14], margin: [6, 0, 0, 0] },
-		"empty-search-label": { expand: true },
-		"empty-reopen-label": { expand: true },
-		"empty-search-keys": { layout: "row", gap: 3 },
-		"page-waking": { expand: true, radius: 10 },
-		"page-waking-line": { height: 3, background: "line" },
-		"page-problem": {
-			expand: true,
-			padding: 16,
-			radius: 10,
-			justify: "center",
-			align: "center",
-			gap: "md",
-			background: "palette",
-		},
-		"page-problem-title": { font: "heading" },
-		"page-problem-detail": { foreground: "muted" },
-		"page-problem-code": { font: "small", foreground: "muted" },
-		"page-problem-button": {
-			...action,
-			margin: [8, 0, 0, 0],
-			foreground: "text",
-			background: "key",
-			hover: "pressed",
-		},
 	} satisfies Record<string, ShellStyle>),
 )
 type Paint = Record<Color, string>
+const shellRoles: ReadonlySet<string> = new Set<ShellRole>([
+	"scrim",
+	"sheet",
+	"tile",
+	"tile-hover",
+	"well",
+	"well-hover",
+	"raised",
+	"raised-hover",
+	"on",
+	"on-glyph",
+	"blocked",
+	"rule",
+	"tip",
+	"tip-text",
+])
+const isShellRole = (name: Color | ShellRole): name is ShellRole => shellRoles.has(name)
 type Attributes = Record<string, string>
 const transparent = (color: string, alpha: number) =>
 	color +
@@ -235,7 +246,7 @@ const palette = (tokens: ReturnType<typeof themeTokens>): Paint => {
 		line: transparent(text, 0.12),
 		field: transparent("#ffffff", light ? 0.46 : 0.1),
 		card: transparent("#ffffff", light ? 0.84 : 0.11),
-		key: transparent(text, 0.08),
+		key: light ? transparent(text, 0.07) : transparent("#ffffff", 0.1),
 		hover: transparent("#ffffff", light ? 0.38 : 0.06),
 		pressed: transparent("#ffffff", light ? 0.54 : 0.09),
 	}
@@ -251,29 +262,46 @@ export const nativeStyle = (style: ShellStyle, bar: boolean): Attributes => {
 		justify,
 		hover,
 		press,
+		hoverForeground,
+		radii,
+		corners,
 		shadow,
+		ring,
+		ringWidth,
+		size,
+		weight,
+		tracking,
+		leading,
+		numeric,
 		reveal,
 		windowDrag,
 		fullHeight,
+		background,
+		foreground,
 		...portable
 	} = style
-	const { font, foreground, background, layout, gap, padding, radius, width, height, expand } =
-		resolveStyle(portable)
+	const { font, layout, gap, padding, radius, width, height, expand } = resolveStyle(portable)
 	const out: Attributes = {}
-	const role = (name: Color) => (bar ? "bar-" : "ink-") + name
+	const role = (name: Color | ShellRole) => (isShellRole(name) ? name : (bar ? "bar-" : "ink-") + name)
 	const set = (name: string, value: string | number | undefined) => {
 		if (value !== undefined) out[name] = String(value)
 	}
 	set("axis", layout)
 	set("align", align ?? (layout === "row" ? "center" : undefined))
 	set("justify", justify)
-	set("size", font?.size)
-	set("weight", font?.weight)
-	set("tracking", font?.tracking)
+	set("size", size ?? font?.size)
+	set("weight", weight ?? font?.weight)
+	set("tracking", tracking ?? font?.tracking)
+	set("leading", leading)
+	set("numeric", numeric)
 	set("fill", background && role(background))
+	if (background === "sheet") out.fillEnd = "sheet-end"
 	set("color", foreground && role(foreground))
 	set("hover", hover && role(hover))
 	set("press", press && role(press))
+	set("hoverColor", hoverForeground && role(hoverForeground))
+	set("radii", radii?.join(" "))
+	set("corners", corners)
 	set("width", width)
 	set("height", fullHeight ? "100%" : height)
 	set("gap", gap)
@@ -281,7 +309,11 @@ export const nativeStyle = (style: ShellStyle, bar: boolean): Attributes => {
 	if (expand) out.grow = "1"
 	if (windowDrag) out.drag = "drag"
 	if (reveal) out.reveal = "1"
-	if (shadow) out.shadow = "1"
+	if (shadow) out.shadow = shadow === true ? "card" : shadow
+	// `color-scheme: var(--bar-scheme)`: on a page's colour a shadow is the page's scheme's, not the theme's.
+	if (shadow && bar) out.shadowScheme = "bar-scheme"
+	set("ring", ring && role(ring))
+	set("ringWidth", ringWidth)
 	for (const [i, side] of ["top", "right", "bottom", "left"].entries()) {
 		const pad = inset?.[i] ?? padding
 		if (pad) set("padding-" + side, pad)
@@ -298,6 +330,12 @@ interface Computed {
 	attrs: Attributes
 	classes: string[]
 	bar: boolean
+	/** The text properties this part took from its parent, not from a recipe of its own. */
+	inherited: readonly string[]
+	/** The part it is in. */
+	up?: Computed
+	/** The colours it is painted in when they are its own (`bark-tint`), or those of the part it is in. */
+	tint?: string
 }
 // Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
@@ -305,7 +343,7 @@ export const sidebarGeometry = (classes: readonly string[], attrs: Attributes, w
 	if (classes.includes("sidebar")) attrs.width = String(width)
 	else if (classes.includes("top-bar")) attrs.left ??= String(width)
 	else if (classes.includes("sidebar-edge")) attrs.left = String(width - 6)
-	else if (classes.includes("spaces")) attrs.room = String(Math.max(0, width - 140))
+	else if (classes.includes("spaces")) attrs.room = String(Math.max(0, width - 112))
 	else if (classes.includes("favorites")) attrs.columns = String(Math.max(1, Math.floor((width - 8) / 60)))
 	else return false
 	return true
@@ -316,6 +354,7 @@ export const styleEnvironment = (browser: BrowserState | null) => {
 		hidden,
 		top: browser?.addressBar === "TopBar",
 		lights: hidden && browser?.windowButtons === "System",
+		light: shownTheme(browser).backdrop.scheme === "Light",
 	}
 }
 export const paintEnvironment = (browser: BrowserState | null) => ({
@@ -336,6 +375,44 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	return attrs
 }
 
+// The web sets these once for every theme (`styles.css`, `:root`), so they are constants here too.
+const SHELL_LIGHT = {
+	scrim: "#2c1a1124",
+	sheet: "#fff9f3f7",
+	"sheet-end": "#fbeee3f7",
+	tile: "#5c2c1412",
+	"tile-hover": "#5c2c141f",
+	well: "#5c2c141c",
+	"well-hover": "#5c2c142b",
+	raised: "#fffdfb",
+	"raised-hover": "#ffffff",
+	on: "#4a2a1b",
+	"on-glyph": "#fff6ee",
+	blocked: "#b3261e",
+	rule: "#421e0c33",
+	tip: "#3a2116",
+	"tip-text": "#fff6ee",
+} satisfies Record<ShellRole | "sheet-end", string>
+const SHELL_DARK = {
+	scrim: "#00000057",
+	sheet: "#42261cf7",
+	"sheet-end": "#2f1a13f7",
+	tile: "#ffece014",
+	"tile-hover": "#ffece021",
+	well: "#ffece01f",
+	"well-hover": "#ffece030",
+	raised: "#180b0794",
+	"raised-hover": "#28150e9e",
+	on: "#fbeadc",
+	"on-glyph": "#4a2a1b",
+	blocked: "#ff9c8f",
+	rule: "#ffe2d03d",
+	tip: "#fbeadc",
+	"tip-text": "#3a2116",
+} satisfies Record<ShellRole | "sheet-end", string>
+/** The site surface's colours for a light or a dark window, for a part that does not wear the theme. */
+export const sitePaint = (light: boolean) => (light ? SHELL_LIGHT : SHELL_DARK)
+
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
 export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironment>) => {
 	const tokens = themeTokens(backdrop)
@@ -351,32 +428,88 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 		bar.hover = transparent(wash, 0.08)
 		bar.pressed = transparent(wash, 0.14)
 		bar.accent = bar.text
+		bar.card = bar.pressed
 	}
 	const attrs = backdropPaint(backdrop, tokens.colors)
 	for (const [role, value] of Object.entries(ink)) attrs["ink-" + role] = value
 	for (const [role, value] of Object.entries(bar)) attrs["bar-" + role] = value
+	// `--bar-scheme`: a bar on a page of the other scheme takes the page's, and what is raised on
+	// it casts that scheme's shadow.
+	const barLight = page ? isLight(page) : tokens.light
+	attrs["bar-scheme"] = barLight ? "light" : "dark"
+	// `.address-not-secure`: `--site-blocked` and a tenth of it in the paper, in the scheme of what
+	// it sits on.
+	for (const [on, light] of [
+		["ink", tokens.light],
+		["bar", barLight],
+	] as const) {
+		const warning = (light ? SHELL_LIGHT : SHELL_DARK).blocked
+		attrs[on + "-warning"] = warning
+		attrs[on + "-warning-wash"] = mixSrgb(warning, 0.1, light ? "#ffffff" : "#000000")
+	}
+	// `--shine`: the light the sidebar's address catches while its page loads.
+	attrs["ink-shine"] = tokens.light ? mixSrgb(ink.accent, 0.6, "#ffffff") : "#ffffff"
+	// `.window-button:disabled`: a drawn window button with nothing to do.
+	attrs["window-idle"] = tokens.light ? "#0000001f" : "#ffffff2e"
 	attrs.surface = page ?? (tokens.light ? "#ffffff" : "#1c1c1e")
+	// `--backdrop-solid`, and a card on it (`.media-player`): opaque, so what lies behind a card that
+	// covers another does not show through it.
+	attrs.solid = averageColor(tokens.colors)
+	attrs["card-solid"] = mixSrgb("#ffffff", tokens.light ? 0.84 : 0.11, attrs.solid)
+	Object.assign(attrs, tokens.light ? SHELL_LIGHT : SHELL_DARK)
 	attrs.focus = ink.accent
+	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
+	// and a row of it under the pointer and pressed (`.new-menu-row:active`).
+	attrs["new-menu"] = mixOklab(ink.accent, 0.16, "#120707")
+	attrs["new-menu-hover"] = mixSrgb(ink.accent, 0.18, "#392c28")
+	attrs["new-menu-press"] = mixSrgb(attrs["new-menu-hover"], 0.92, "#ffffff")
+	Object.assign(attrs, tabPaint(tokens.accent, tokens.light))
 	attrs.grain = String(grainOpacity(backdrop.grain))
 	return attrs
 }
 
 const decodeStyle = Schema.decodeUnknownOption(Schema.fromJsonString(Style))
-export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEnvironment>) => {
-	const root: Computed = { attrs: {}, classes: [], bar: false }
+// `.mod-* .icon`: a glyph's size in each part of the mod chrome, and its ink where the rule names one.
+const modGlyph = (
+	inside: (part: string) => boolean,
+	key: boolean,
+): readonly [number, ("accent" | "muted")?] | undefined => {
+	if (inside("mod-header")) return [15, "accent"]
+	if (inside("mod-refresh")) return [14]
+	if (inside("mod-provider")) return key ? [18, "accent"] : [14, "muted"]
+	if (inside("mod-expand")) return [13]
+	if (inside("mod-command-header")) return [12, "muted"]
+	return undefined
+}
+export const compileStyles = ({
+	hidden,
+	top,
+	lights,
+	// The scheme a window has before it knows its theme.
+	light = true,
+}: Omit<ReturnType<typeof styleEnvironment>, "light"> & { readonly light?: boolean }) => {
+	const root: Computed = { attrs: {}, classes: [], bar: false, inherited: [] }
 	const cache = new WeakMap<Computed, Map<string, Computed>>()
 	return (el: Element, parent: Computed = root): Computed => {
 		const raw = el.attrs.get("class") ?? ""
 		const names = raw.startsWith("app ") ? "app" : raw
 		const disabled = el.attrs.has("disabled")
 		const inline = el.attrs.get("bark-style")
-		const key = [el.tag, names, disabled, el.attrs.has("inert"), inline].join("|")
+		const tint = el.attrs.get("bark-tint") ?? parent.tint
+		const key = [el.tag, names, disabled, el.attrs.has("inert"), inline, tint].join("|")
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
 		if (existing) return existing
 		const classes = names.split(" ")
 		const has = (c: string) => classes.includes(c)
 		const inside = (c: string) => parent.classes.includes(c)
+		const closest = (name: string, levels: number) => {
+			let at: Computed | undefined = parent
+			for (let level = 0; level < levels && at; level++, at = at.up)
+				if (at.classes.includes(name)) return at.classes
+			return undefined
+		}
+		const part = { tag: el.tag, classes, has, inside, closest, tint, light }
 		const bar = has("top-bar") || has("empty-page") || parent.bar
 		const recipe: { -readonly [K in keyof ShellStyle]: ShellStyle[K] } = {}
 		for (const name of classes) Object.assign(recipe, recipes.get(name))
@@ -400,7 +533,7 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 							inset: [0, 5, 0, 0],
 							radius: 11,
 							background: "field",
-							shadow: true,
+							shadow: "field",
 							hover: "pressed",
 						},
 			)
@@ -411,91 +544,111 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 				CONTENT_INSET,
 				hidden ? CONTENT_INSET : 0,
 			]
+		// `.split-pane`: a page with no bar over it floats on the theme by itself. Under the top
+		// bar one card frames both (`card`, below), and each pane of a split frames itself (`Host`).
+		if (has("split-pane")) {
+			recipe.corners = "round"
+			if (!top) recipe.shadow = "page"
+		}
 		if (has("address-site") && !top) recipe.inset = [0, 4, 0, 12]
 		if (has("address-actions") && top && !has("open")) recipe.reveal = true
-		if (
-			(has("active") && has("tab")) ||
-			(has("editing") && has("address")) ||
-			(has("favorite-select") && inside("active"))
-		) {
+		// The palette's editing reaches the site's parts, which then show the whole URL.
+		if (has("address-site") && inside("editing")) classes.push("editing")
+		if (has("editing") && has("address")) {
 			recipe.background = "card"
 			recipe.shadow = true
 			delete recipe.hover
 		}
-		if (has("copied") || (has("active") && (has("space") || has("address-button"))))
-			recipe.foreground = "accent"
-		if (has("profile-glyph") && inside("space")) delete recipe.foreground
+		// `.address.editing`: the focus colour rings the card while the palette edits it.
+		const editing = has("editing") && has("address")
+		// `.address-button.active`: a raised key while the site controls hang from it.
+		if (has("active") && has("address-button")) {
+			recipe.background = "card"
+			recipe.shadow = true
+		}
+		if (has("copied") || (has("active") && has("address-button"))) recipe.foreground = "accent"
 		if (el.tag === "button" && (has("open") || has("opening"))) recipe.background = "hover"
-		if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) {
-			recipe.height = has("favorites-zone") ? 48 : 36
-			recipe.radius = has("favorites-zone") ? 12 : 9
-			recipe.align = recipe.justify = "center"
-			recipe.foreground = "muted"
-			recipe.background = "key"
-			recipe.font = "small"
-		}
 		if (has("top-bar")) recipe.inset = [0, 4, 10, lights ? 68 : 4]
-		if (has("split-part") && has("focused")) recipe.background = "field"
-		if (has("favicon")) {
-			recipe.width = recipe.height = inside("favorite-select") ? 20 : 16
-			recipe.radius = 4
-			recipe.align = "center"
-			recipe.justify = "center"
-			if (has("placeholder") || el.tag === "img") {
-				recipe.background = "accent"
-				recipe.foreground = "palette"
-			}
+		styleTab(part, recipe)
+		// `.live-folder-key` in a mod's header: the refresh button.
+		if (has("live-folder-key") && inside("mod-header")) {
+			Object.assign(recipe, { ...tool, width: 26, height: 26 })
+			classes.push("mod-refresh")
 		}
-		if (has("agent-orb"))
-			Object.assign(recipe, { width: 16, height: 16, radius: 8, background: "accent" })
-		if (el.tag === "kbd" && inside("empty-search-keys"))
-			Object.assign(recipe, {
-				height: 20,
-				inset: [0, 5, 0, 5],
-				radius: 5,
-				background: "key",
-				font: "small",
-				justify: "center",
-				align: "center",
-			})
+		if (el.tag === "button" && has("mod-row")) recipe.hover = "hover"
+		const spot = { tag: el.tag, has, inside, top, ink: bar ? "bar-" : "ink-" }
+		styleFoot(spot, recipe)
+		stylePage(spot, recipe)
+		const handed = footContext(spot)
+		if (handed) classes.push(handed)
 		if (inline) {
 			const style = decodeStyle(inline)
 			if (Option.isSome(style)) Object.assign(recipe, style.value)
 		}
 		const attrs = nativeStyle(recipe, bar)
-		if (has("window-button"))
-			attrs.fill = has("close") ? "#ff5f57" : has("zoom") ? "#28c840" : "ink-muted"
-		if (has("profile-viewport") || has("page-waking")) attrs.clip = "1"
-		if (has("favorites-zone") && !has("empty")) {
-			attrs.scroll = "1"
-			attrs.maxHeight = "164"
-		}
-		if (has("empty-page")) attrs.fill = "surface"
-		if (has("empty-start")) {
-			attrs.width = "100%"
-			attrs.maxWidth = "420"
-		}
-		if (has("empty-search") || has("empty-reopen")) attrs.width = "100%"
-		if (has("empty-title")) {
-			attrs.size = "15"
-			attrs.weight = "500"
-		}
+		dressTab(part, attrs)
+		if (has("mod-header")) attrs.minHeight = "24"
+		if (has("live-folder-spinner") && inside("mod-header")) attrs["margin-right"] = "6"
+		// The name takes the spare room, so a refresh button or a chevron ends the line.
 		if (
-			el.tag === "text" &&
-			(inside("page-problem-title") || inside("page-problem-detail") || inside("page-problem-code"))
-		) {
-			attrs.wrap = attrs.centerText = "1"
-			attrs.maxWidth = "400"
+			(has("live-folder-name") && inside("mod-header")) ||
+			(el.tag === "span" && inside("mod-provider") && !has("icon"))
+		)
+			attrs.grow = "1"
+		if (has("mod-row") && inside("mod-list")) attrs["padding-left"] = "24"
+		if (el.tag === "text" && inside("mod-row"))
+			Object.assign(attrs, { wrap: "1", anywhere: "1", lines: "2" })
+		if (has("mod-command-header")) attrs.ruleBottom = "ink-line"
+		if (has("mod-command-owner") || (el.tag === "strong" && inside("mod-command-header")))
+			attrs.shrink = "1"
+		if (el.tag === "strong" && inside("mod-command-header")) attrs.weight = "700"
+		if (has("mod-strip")) Object.assign(attrs, { maxWidth: "240", shrink: "1", clip: "1" })
+		if (has("new-tab-mods")) Object.assign(attrs, { ruleTop: "ink-line", maxHeight: "185", scroll: "1" })
+		if (has("window-button"))
+			attrs.fill = disabled
+				? "window-idle"
+				: has("close")
+					? "#ff5f57"
+					: has("zoom")
+						? "#28c840"
+						: "#febc2e"
+		// `.sidebar > *` and `.window-buttons`: `-webkit-app-region: no-drag`, the gaps in them too.
+		if ((inside("sidebar") && !has("titlebar")) || has("window-buttons")) attrs.drag = "none"
+		// `.titlebar` is a flex row: in the narrowest sidebar the lights' room and the buttons all give.
+		if (inside("titlebar") && (has("traffic-lights") || has("icon-button"))) attrs.shrink = "1"
+		// `.app::before`: with the top bar on, the bar and the page read as one floating card.
+		if (has("content") && top) attrs.card = `${CONTENT_INSET} ${CONTENT_INSET} ${CONTENT_INSET} 10`
+		if (has("address-not-secure")) {
+			attrs.fill = (bar ? "bar-" : "ink-") + "warning-wash"
+			attrs.color = (bar ? "bar-" : "ink-") + "warning"
 		}
-		if (has("page-waking-snapshot") || has("page-waking-line")) {
-			attrs.absolute = "1"
-			attrs.width = "100%"
-			if (has("page-waking-snapshot")) attrs.height = "100%"
-			else attrs.progress = attrs.waiting = "1"
+		// `.sidebar .address-site`: the host keeps some room however many extensions are pinned.
+		if (has("address-site") && !top) attrs.minWidth = "64"
+		// `.address-site` is one line of text that ends in an ellipsis, whatever spans it holds.
+		if (has("address-site")) attrs.line = "1"
+		if (inside("address-site") && !has("address-not-secure")) {
+			attrs.run = "1"
+			// Under the pointer, or while the palette edits it, the path stands in for the title.
+			if (has("address-title"))
+				Object.assign(attrs, inside("editing") ? { hidden: "1" } : { swap: "rest" })
+			if (has("address-path") && !inside("editing")) attrs.swap = "hover"
 		}
-		if (has("agent-orb")) attrs.pulse = "1"
-		for (const k of ["color", "size", "weight", "tracking"])
-			if (!attrs[k] && parent.attrs[k]) attrs[k] = parent.attrs[k]
+		// `.top-bar .address-actions`: out of flow 3 from the address's end until the pointer is on it,
+		// and 6 further along (`translate: 6px 0`).
+		if (attrs.reveal && has("address-actions")) attrs.tucked = "3 6"
+		if (has("address") && has("loading")) {
+			if (top) attrs.loadingBar = "bar-accent"
+			else attrs.shine = "ink-shine"
+		}
+		if (has("profile-viewport")) attrs.clip = "1"
+		const inherited = INHERITED.filter((k) => !attrs[k] && parent.attrs[k])
+		for (const k of inherited) attrs[k] = parent.attrs[k] ?? ""
+		// What takes its ink from a part takes that part's ink under the pointer too.
+		if (parent.attrs.hoverColor && (inherited.includes("color") || !attrs.color))
+			attrs.hoverColor = parent.attrs.hoverColor
+		// `--focus` in the bar is the bar's own ink, which reads on any page colour.
+		if (bar && el.tag === "button") attrs.focusRing = "2 -2 bar-accent"
+		if (editing) attrs.shadows = `0 0 0 2 ${bar ? "bar" : "ink"}-accent`
 		if (has("top-bar")) {
 			attrs.fill = "surface"
 			if (hidden) attrs.left = String(CONTENT_INSET)
@@ -507,39 +660,31 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 			attrs.height = "100%"
 			attrs.width = "6"
 		}
-		if (has("profile-header")) {
-			attrs.size = "14"
-			attrs.weight = "650"
-		}
-		if (has("favicon") && (has("placeholder") || el.tag === "img")) {
-			attrs.size = "10"
-			attrs.weight = "700"
-		}
 		if (
 			has("icon-check") &&
 			(inside("copied") || inside("done") || inside("little-arc-toast") || inside("icon-button"))
 		)
 			attrs.confirm = "1"
 		if (has("icon-reload") && inside("turned")) attrs.reload = "1"
+		// `.reload-button:hover .icon`: the arrow leans the way it turns.
+		if (has("icon-reload") && inside("reload-button")) attrs.hoverTurn = "40"
+		// The plus turns into a cross while its menu is open.
+		if (has("icon") && inside("new-button")) attrs.turn = inside("open") ? "135" : "0"
 		if (has("live-folder-spinner") || has("settings-spinner")) attrs.spinner = "1"
 		if (has("loading")) attrs.loading = "1"
 		if (has("icon") || has("close-morph") || has("mark")) {
 			const glyph = classes.find((c) => c.startsWith("icon-") || c.startsWith("glyph-") || c === "mark")
 			if (glyph) attrs.glyph = glyph === "glyph-private" ? "icon-private" : glyph
-			if (inside("new-tab")) attrs.glyph = "new-tab-icon-plus"
-			if (has("close-morph")) attrs.glyph = inside("removes") ? "icon-minus" : "icon-close"
-			attrs.width = attrs.height = inside("clear") ? "12" : has("close-morph") ? "14" : "16"
-		}
-		if (has("profile-glyph") && inside("space")) {
-			attrs.width = attrs.height = inside("active") ? "17" : "15"
-		}
-		if (has("profile-emoji") && inside("space")) {
-			attrs.size = inside("active") ? "16" : "14"
-			if (!inside("active")) attrs.opacity = "0.6"
-		}
-		if (has("mark") && inside("empty-start")) {
-			attrs.width = attrs.height = "44"
-			attrs.color = "ink-accent"
+			attrs.width = attrs.height = inside("address-not-secure") ? "12" : "16"
+			const own = tabGlyph(part)
+			if (own?.glyph) attrs.glyph = own.glyph
+			if (own?.size) attrs.width = attrs.height = String(own.size)
+			if (own?.ink) attrs.color = own.ink
+			const mod = modGlyph(inside, has("icon-key"))
+			if (mod) {
+				attrs.width = attrs.height = String(mod[0])
+				if (mod[1]) attrs.color = (bar ? "bar-" : "ink-") + mod[1]
+			}
 		}
 		if (el.tag === "hr") {
 			attrs.height = "1"
@@ -548,10 +693,14 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 		}
 
 		if (disabled) {
-			attrs.opacity = "0.35"
+			// A drawn window button with nothing to do greys out at full strength.
+			if (!has("window-button")) attrs.opacity = has("mod-provider") ? "0.65" : "0.35"
 			delete attrs.hover
 			delete attrs.press
+			delete attrs.hoverColor
 		}
+		dressFoot(spot, attrs)
+		dressPage(spot, attrs)
 		if (
 			has("backdrops") ||
 			has("address-shine") ||
@@ -560,7 +709,7 @@ export const compileStyles = ({ hidden, top, lights }: ReturnType<typeof styleEn
 			(hidden && (has("sidebar") || has("sidebar-edge")))
 		)
 			attrs.hidden = "1"
-		const result = { attrs, classes, bar }
+		const result = { attrs, classes, bar, inherited, up: parent, tint }
 		siblings.set(key, result)
 		cache.set(parent, siblings)
 		return result

@@ -35,7 +35,7 @@ js.evaluateScript(
       return id
     }
     function clearTimeout(id){timers.delete(id)}
-    function setInterval(fn,ms,...args){
+    function setInterval(fn,ms=0,...args){
       const id=++nextTimer;
       timers.set(id,()=>{fn(...args);if(timers.has(id))__schedule(id,ms)});
 

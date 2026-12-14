@@ -13,6 +13,13 @@ public func wake(_ id: Int32) {
   DispatchQueue.main.async { surfaces[Int(id)]?.invalidate() }
 }
 
+// An embedded Rune runtime has no system clipboard. Its copies and cuts come here.
+@_cdecl("bark_copy")
+public func copyText(_ text: UnsafePointer<CChar>) {
+  NSPasteboard.general.clearContents()
+  NSPasteboard.general.setString(String(cString: text), forType: .string)
+}
+
 private protocol SurfaceClock: AnyObject {
   var isPaused: Bool { get set }
   func invalidate()
@@ -50,6 +57,7 @@ final class SurfaceView: NSView {
     layer = metal
     wantsLayer = true
     call("create", 1, 1)
+    _ = ask(.attach)
     updateMotion()
   }
   required init?(coder: NSCoder) { nil }
@@ -65,13 +73,11 @@ final class SurfaceView: NSView {
   }
   func updateMotion() {
     intro.reduceMotion(metal)
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      metal.removeAnimation(forKey: "paletteExit")
-    }
     call(
       "motion", 0, 0, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "reduce" : "full")
   }
   func dispose() {
+    WindowTree.changed(window)
     timer?.cancel()
     timing?.finish()
     timing = nil
@@ -184,6 +190,8 @@ final class SurfaceView: NSView {
     let start = timing == nil ? 0 : CACurrentMediaTime()
     let delay = call("frame", target > 0 ? target - CACurrentMediaTime() : 0)
     timing?.record(CACurrentMediaTime() - start, target: target, continuous: delay == 0)
+    // What is under a still pointer can change with the frame: a menu opens there.
+    show(cursor: call("cursor"), moved: false)
     if !passThrough && metal.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -211,7 +219,38 @@ final class SurfaceView: NSView {
         center.addObserver(self, selector: #selector(displayChanged), name: name, object: window)
       }
     }
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      center.removeObserver(self, name: name, object: nil)
+      if let window {
+        center.addObserver(self, selector: #selector(keyChanged), name: name, object: window)
+      }
+    }
     displayChanged()
+  }
+
+  // A reader's questions go to the tree Rust keeps of this surface (`Reader.swift`). The view
+  // is no element itself: its parts are the window's. One that takes no press (an overlay on
+  // its way out, or parked) has nothing left to read.
+  var speaks: Bool { !closed && !passThrough && !isHidden && window != nil }
+  override func accessibilityChildren() -> [Any]? {
+    speaks ? ask(.children) as? [Any] ?? [] : []
+  }
+  override var accessibilityFocusedUIElement: Any? { speaks ? ask(.focused) : nil }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+    speaks ? ask(.hit, at: point) : nil
+  }
+
+  // The tree names the part that has the keyboard only while this view has it, in the window
+  // that has it: a reader follows that part. The smoke run's window is never brought forward.
+  private func keyboard(_ held: Bool) {
+    call("keyboard", held && (window?.isKeyWindow == true || Self.smoke) ? 1 : 0)
+    // With the keyboard a surface over the window is a sheet, which hides what is under it.
+    WindowTree.changed(window)
+  }
+  @objc private func keyChanged() { keyboard(window?.firstResponder === self) }
+  override func becomeFirstResponder() -> Bool {
+    keyboard(true)
+    return super.becomeFirstResponder()
   }
   @objc private func displayChanged() {
     link?.isPaused = true
@@ -231,18 +270,87 @@ final class SurfaceView: NSView {
     if let tracking { removeTrackingArea(tracking) }
     let area = NSTrackingArea(
       rect: .zero,
-      options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+      options: [
+        .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect,
+      ],
       owner: self, userInfo: nil)
     addTrackingArea(area)
     tracking = area
   }
+
+  // Rune's cursors, by the number its driver gives (`cursor_code`). AppKit has no shape of its
+  // own for a move or a cell, and one for zooming only from macOS 15.
+  private static let cursors: [NSCursor] = {
+    var zoom = (NSCursor.arrow, NSCursor.arrow)
+    if #available(macOS 15.0, *) { zoom = (.zoomIn, .zoomOut) }
+    return [
+      .arrow, .pointingHand, .iBeam, .openHand, .closedHand, .operationNotAllowed, .openHand,
+      .resizeLeftRight, .resizeUpDown, .crosshair, .crosshair, zoom.0, zoom.1,
+      // No cursor: a picture with nothing in it, which needs no hide to be balanced by a show.
+      NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero),
+    ]
+  }()
+  private var cursor = NSCursor.arrow
+  private var pressed = false
+
+  // A surface hears the pointer move wherever it is in its bounds: parked under a page, or
+  // behind another surface. The cursor is its own only where a click would be, and through a
+  // press that began on it.
+  private var ownsPointer: Bool {
+    guard !passThrough, !isHidden, let window, let root = window.contentView else { return false }
+    if pressed { return true }
+    let point = window.mouseLocationOutsideOfEventStream
+    return root.hitTest(root.superview?.convert(point, from: nil) ?? point) === self
+  }
+  private func show(cursor code: Double, moved: Bool = true) {
+    guard code >= 0, Self.cursors.indices.contains(Int(code)) else { return }
+    let next = Self.cursors[Int(code)]
+    let changed = next !== cursor
+    if changed {
+      cursor = next
+      // The rectangle keeps the shape while the pointer rests, when AppKit sets cursors again.
+      window?.invalidateCursorRects(for: self)
+    }
+    if (changed || moved) && ownsPointer { cursor.set() }
+  }
+  override func resetCursorRects() {
+    if !passThrough { addCursorRect(visibleRect, cursor: cursor) }
+  }
+  override func cursorUpdate(with event: NSEvent) {
+    if ownsPointer { cursor.set() } else { super.cursorUpdate(with: event) }
+  }
+
+  private func bits(_ mods: NSEvent.ModifierFlags) -> Int {
+    (mods.contains(.command) ? 1 : 0) | (mods.contains(.shift) ? 2 : 0)
+      | (mods.contains(.option) ? 4 : 0) | (mods.contains(.control) ? 8 : 0)
+  }
+
+  // System Settings › Desktop & Dock › "Double-click a window's title bar to". Filling the
+  // screen is the zoom here. A Little Arc zoomed is wanted as a tab (`Host.windowShouldZoom`),
+  // which it must not become when the double click only minimizes, or does nothing.
+  private func titleBarDoubleClick() {
+    guard let window, !window.styleMask.contains(.fullScreen) else { return }
+    switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+    case "Minimize": window.miniaturize(nil)
+    case "None": break
+    default: window.zoom(nil)
+    }
+  }
+
   private func pointer(_ op: String, _ e: NSEvent) {
     let p = convert(e.locationInWindow, from: nil)
-    if op == "wheel" {
-      call(op, p.x, p.y, "", e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 20))
-    } else if call(op, p.x, p.y) == 1 && op == "down" {
-      if e.clickCount == 2 { window?.zoom(nil) } else { window?.performDrag(with: e) }
-      call("up", p.x, p.y)
+    let answer = call(op, p.x, p.y)
+    if op == "move" {
+      show(cursor: answer)
+    } else {
+      if answer == 1 && op == "down" {
+        // AppKit follows the drag, or resizes the window, to its end: the release never comes.
+        pressed = false
+        if e.clickCount == 2 { titleBarDoubleClick() } else { window?.performDrag(with: e) }
+        call("up", p.x, p.y)
+      }
+      // A press can change the shape under a still pointer: a hand closes on what it holds.
+      show(cursor: call("cursor"))
     }
     invalidate()
   }
@@ -255,46 +363,113 @@ final class SurfaceView: NSView {
   override func mouseDragged(with event: NSEvent) { pointer("move", event) }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
+    pressed = true
     pointer("move", event)
     pointer("down", event)
   }
-  override func mouseUp(with event: NSEvent) { pointer("up", event) }
+  override func mouseUp(with event: NSEvent) {
+    pressed = false
+    pointer("up", event)
+  }
+  /// AppKit took the press for a drag of its own (a file dragged out to the Finder), and follows
+  /// it to its end: the release never comes, so the press ends here, where the drag began.
+  func pressTaken(at point: NSPoint) {
+    guard pressed else { return }
+    pressed = false
+    call("up", point.x, point.y)
+    invalidate()
+  }
   override func rightMouseDown(with event: NSEvent) { pointer("rightDown", event) }
   override func rightMouseUp(with event: NSEvent) { pointer("rightUp", event) }
-  override func scrollWheel(with event: NSEvent) { pointer("wheel", event) }
+
+  // Both axes, in points from a trackpad and in lines from a notched wheel, with where the
+  // gesture is, as winit reads a scroll for Rune's own window: a fling's momentum begins and
+  // ends like the fingers do, so a horizontal scroller keeps its axis and the edges give.
+  override func scrollWheel(with event: NSEvent) {
+    func stage(_ phase: NSEvent.Phase) -> Int? {
+      if !phase.isDisjoint(with: [.mayBegin, .began]) { return 1 }
+      return phase.isDisjoint(with: [.ended, .cancelled]) ? nil : 2
+    }
+    let p = convert(event.locationInWindow, from: nil)
+    let precise = event.hasPreciseScrollingDeltas ? 1 : 0
+    let phase = stage(event.momentumPhase) ?? stage(event.phase) ?? 0
+    call(
+      "wheel", p.x, p.y,
+      "\(event.scrollingDeltaX) \(event.scrollingDeltaY) \(precise) \(phase) \(bits(event.modifierFlags))"
+    )
+    invalidate()
+  }
   private var marked = NSRange(location: NSNotFound, length: 0)
   private var markedSelection = NSRange(location: NSNotFound, length: 0)
   private var commandKey = false
 
+  // A composition ends before the field loses the keyboard or runs a command, as in an
+  // NSTextView. Otherwise the input method carries it into the next field.
+  private func endComposition() {
+    guard hasMarkedText() else { return }
+    unmarkText()
+    inputContext?.discardMarkedText()
+  }
+
   override func resignFirstResponder() -> Bool {
-    if hasMarkedText() {
-      unmarkText()
-      inputContext?.discardMarkedText()
-    }
+    endComposition()
+    keyboard(false)
     return super.resignFirstResponder()
   }
 
   override func doCommand(by selector: Selector) { commandKey = true }
 
+  // The Edit menu sends these to the first responder and never delivers the key. Left to
+  // the responder chain they reach the window's own Rune view instead of this surface's
+  // field, and in a window without one AppKit swallows the key.
+  private func edit(_ key: String, shift: Bool = false) {
+    endComposition()
+    call("key", shift ? 3 : 1, 0, key)
+    invalidate()
+  }
+  @objc func copy(_ sender: Any?) { edit("c") }
+  @objc func cut(_ sender: Any?) { edit("x") }
+  @objc func undo(_ sender: Any?) { edit("z") }
+  @objc func redo(_ sender: Any?) { edit("z", shift: true) }
+  override func selectAll(_ sender: Any?) { edit("a") }
+  @objc func paste(_ sender: Any?) {
+    endComposition()
+    if let text = NSPasteboard.general.string(forType: .string) { call("paste", 0, 0, text) }
+    invalidate()
+  }
+
+  // AppKit reports a function key as a private-use character and a Control combination as a
+  // control code. Rune would type the first into a field, and matches Control bindings and
+  // shortcuts by their letter.
+  private func typed(_ event: NSEvent) -> String? {
+    let text =
+      event.modifierFlags.contains(.control) ? event.charactersIgnoringModifiers : event.characters
+    guard let text, !text.unicodeScalars.contains(where: { (0xF700...0xF747).contains($0.value) })
+    else { return nil }
+    return text
+  }
+
   override func keyDown(with event: NSEvent) {
     let mods = event.modifierFlags
-    let bits =
-      (mods.contains(.command) ? 1 : 0) | (mods.contains(.shift) ? 2 : 0)
-      | (mods.contains(.option) ? 4 : 0) | (mods.contains(.control) ? 8 : 0)
     let named: [UInt16: String] = [
       36: "Enter", 76: "Enter", 53: "Escape", 51: "Backspace", 117: "Delete", 48: "Tab",
       123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp", 115: "Home",
-      119: "End",
+      119: "End", 116: "PageUp", 121: "PageDown",
     ]
-    if mods.intersection([.command, .control]).isEmpty && call("hasField") == 1 {
+    // A Control combination is a key binding, except while composing, when it is the input
+    // method's: Control-K and its neighbours pick the kana's script.
+    let composing = hasMarkedText() && !mods.contains(.command)
+    if (composing || mods.intersection([.command, .control]).isEmpty) && call("hasField") == 1 {
       commandKey = false
       interpretKeyEvents([event])
       if !commandKey { return }
     }
     if mods.contains(.command), event.charactersIgnoringModifiers == "v" {
-      if let text = NSPasteboard.general.string(forType: .string) { call("paste", 0, 0, text) }
-    } else if let key = named[event.keyCode] ?? event.characters, !key.isEmpty {
-      call("key", CGFloat(bits), 0, key)
+      paste(nil)
+      return
+    }
+    if let key = named[event.keyCode] ?? typed(event), !key.isEmpty {
+      call("key", CGFloat(bits(mods)), 0, key)
     }
     invalidate()
   }
@@ -302,9 +477,10 @@ final class SurfaceView: NSView {
   // Opening a page can synchronously launch its WebKit process. The palette
   // only changes opacity on exit, so let Core Animation fade its last frame.
   // Keep the layer transparent until the next overlay submits a fresh frame.
+  // With motion reduced the sheet still fades, as the web's does: a fade is not travel.
   private var fadingPalette = false
   private func fadePalette(_ duration: Double) {
-    guard !isHidden, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    guard !isHidden else { return }
     fadingPalette = true
     link?.isPaused = true
     timer?.cancel()
@@ -326,6 +502,7 @@ final class SurfaceView: NSView {
     case "bounds": frame = cmd.rect
     case "visible":
       isHidden = cmd["value"] as? Bool == false
+      WindowTree.changed(window)
       if isHidden {
         link?.isPaused = true
         timer?.cancel()
@@ -359,8 +536,21 @@ final class SurfaceView: NSView {
           duration: cmd["duration"] as? Double ?? 0.8)
         return
       }
+      // What a live part of the document comes to say (a find count, a failed send), spoken as
+      // the toast's words are: a reader need not have asked for this surface's tree to hear it,
+      // and the tree keeps quiet about its live parts (`a11y.rs`).
+      if action == "announce" || action == "alert" {
+        guard let window, let words = cmd["data"] as? String else { return }
+        let priority: NSAccessibilityPriorityLevel = action == "alert" ? .high : .medium
+        NSAccessibility.post(
+          element: window, notification: .announcementRequested,
+          userInfo: [.announcement: words, .priority: priority.rawValue])
+        return
+      }
       if action == "hitTest" {
         passThrough = cmd["data"] as? String == "pass"
+        WindowTree.changed(window)
+        window?.invalidateCursorRects(for: self)
         if !passThrough {
           fadingPalette = false
         } else if let duration = cmd["duration"] as? Double {

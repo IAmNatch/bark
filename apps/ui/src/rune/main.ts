@@ -2,14 +2,26 @@ import { openProfile } from "./profile.ts"
 import { trialUrl } from "../../../shell/src/engine/trial.ts"
 import { readFileSync } from "node:fs"
 import { runeDocument } from "./Document.ts"
+import { Done, Heard, nameOf, reading, type Reading } from "./Reader.ts"
 import { pictureResources } from "./Pictures.ts"
-import { ACTIONS, ModManifest, ShellCommand, hexOfHsl, type BrowserState } from "@bark/protocol"
-import { shownTheme, themeTokens } from "../theme.ts"
+import {
+	ACTIONS,
+	ModManifest,
+	ShellCommand,
+	actionSupported,
+	type BrowserState,
+	type HostFeature,
+} from "@bark/protocol"
 import { wordsOf } from "../Toast.ts"
 import { offscreenInput } from "./offscreen.ts"
 import { Input } from "./Host.ts"
 import { splitDrag } from "./SplitDrag.ts"
 import { join } from "node:path"
+import { homedir } from "node:os"
+import { nativeDesktop, webPicture } from "./Desktop.ts"
+import { systemAppearance } from "./Appearance.ts"
+import { paintEnvironment, themePaint } from "./Styles.ts"
+import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
 import { Channel } from "@bark/protocol/channels"
 import { Effect, Layer, Schedule, Schema, Option } from "effect"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
@@ -17,29 +29,44 @@ import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
-import { portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
-import { events, type Transport } from "../../../shell/src/engine/portable/transport.ts"
+import { PORTABLE_LIMITS, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
+import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
+import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
 import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
 import { acceptPages, smoke } from "../../../shell/src/engine/trial/window.ts"
+import { checkDownloads } from "../../../shell/src/engine/trial/downloads.ts"
+import { checkPages } from "../../../shell/src/engine/trial/pages.ts"
 
 const profileDirectory = openProfile(smoke)
+/** What this host lacks beside what the portable platform never has: nothing here serves agents or updates Bark. */
+const HOST_LIMITS: ReadonlyArray<HostFeature> = ["AgentControl", "Updates"]
+const unsupported = [...PORTABLE_LIMITS, ...HOST_LIMITS]
 const address = process.argv[2]
 const start = address && trialUrl(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 const documents = new Map<number, ReturnType<typeof runeDocument>>()
-const appearanceChanges = events<void>()
-let dark = false
+const appearance = systemAppearance()
+/** A quit on a signal, or after the native process has gone: nobody is there to answer a question. */
+let unasked = false
+/** ⌘Q and the menu's Quit, which the browser may ask about first. */
+let askToQuit: (() => void) | undefined
+/** Every other quit: the Dock's, the system's, a signal's. */
+let leave: (() => void) | undefined
 let reduceMotion = false
 let openIncoming: ((url: string) => void) | undefined
 let slideId = 0
 let sidebarTick: ((progress: number) => void) | undefined
 let selectAt: ((profile: boolean, index: number) => void) | undefined
 let popup: (() => void) | undefined
+/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
+let openLink: ReturnType<typeof openMenuLink> | undefined
 let windowId: number | undefined
 let overlayId: number | undefined
 let toolbarId: number | undefined
 let secondaryWindow: number | undefined
 let toastProbe = ""
+/** What the native process read of a window for the smoke run, by the request's number (`Reader.swift`). */
+const heard = new Map<number, string>()
 let receivedIcon = false
 const decodeInput = Schema.decodeUnknownOption(Schema.fromJsonString(Input))
 const binary = join(import.meta.dirname, "release/bark-rune")
@@ -51,6 +78,7 @@ const {
 	exited,
 	write,
 	dispatch,
+	ask,
 } = webKit(binary, "rune", (line) => {
 	if (line.startsWith("cover-drawn ")) {
 		documents.get(Number(line.slice(12)))?.coverDrawn()
@@ -74,6 +102,11 @@ const {
 		popup?.()
 		return true
 	}
+	if (line.startsWith("link ")) {
+		const [, place, page, ...address] = line.split(" ")
+		if (place === "split" || place === "little") openLink?.(place, Number(page), address.join(" "))
+		return true
+	}
 	if (line.startsWith("motion ")) {
 		reduceMotion = line === "motion reduce"
 		return true
@@ -82,12 +115,20 @@ const {
 		toastProbe = line.slice(6)
 		return true
 	}
-	if (line === "appearance Dark" || line === "appearance Light") {
-		const next = line === "appearance Dark"
-		if (dark !== next) {
-			dark = next
-			appearanceChanges.emit()
-		}
+	if (line.startsWith("ax ")) {
+		const at = line.indexOf(" ", 3)
+		heard.set(Number(line.slice(3, at)), line.slice(at + 1))
+		return true
+	}
+	if (appearance.report(line)) return true
+	// The native process asks before it quits (`Leaving` in `Window.swift`). Before there is a browser
+	// there is nothing to save.
+	if (line === "quit asked") {
+		;(askToQuit ?? quitNow)()
+		return true
+	}
+	if (line === "quit") {
+		;(leave ?? quitNow)()
 		return true
 	}
 	if (!line.startsWith("event ")) return false
@@ -101,6 +142,13 @@ const {
 	}
 	return true
 })
+
+/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
+const answerQuit = (going: boolean) => write(JSON.stringify({ op: "terminate", id: windowId, value: going }))
+const quitNow = () => {
+	answerQuit(true)
+	web.quit()
+}
 
 // Browser creates the main UI first, then the transparent overlay. Keep the primary
 // page identity for the state publisher and command checks, without creating a WKWebView.
@@ -125,14 +173,6 @@ const bridge = bridgeFrom(
 )
 let lastToast = ""
 let leaving = false
-const symbols = new Map([
-	["link", "link"],
-	["zoom", "plus.magnifyingglass"],
-	["expand", "arrow.up.right.square"],
-	["chat", "bubble.left"],
-	["clear", "trash"],
-	["camera", "camera"],
-])
 const presentToast = (state: BrowserState) => {
 	if (windowId === undefined || overlayId === undefined) return
 	const toast = state.toast
@@ -147,22 +187,39 @@ const presentToast = (state: BrowserState) => {
 		return
 	}
 	const { text, glyph } = wordsOf(toast)
-	const colors = themeTokens(shownTheme(state).backdrop)
+	// The toast's own colours on the web (`.toast-pill`): the theme's inks on the site surface.
+	const paint = themePaint(paintEnvironment(state))
 	const next = JSON.stringify({
 		...base,
 		serial: toast.id,
 		zoom: toast.zoom ?? null,
 		text,
-		symbol: symbols.get(glyph),
-		ink: hexOfHsl(colors.text),
-		surface: hexOfHsl(colors.palette),
-		accent: hexOfHsl(colors.accent),
+		glyph,
+		dark: paint.scheme === "dark",
+		ink: paint["ink-text"],
+		muted: paint["ink-muted"],
+		accent: paint["ink-accent"],
+		palette: paint["ink-palette"],
+		top: paint.sheet,
+		bottom: paint["sheet-end"],
 	})
 	if (next !== lastToast) write(next)
 	lastToast = next
 	leaving = false
 }
-const pictures = pictureResources((id, url) => dispatch({ _tag: "Resource", id, url }))
+const pictures = pictureResources(
+	(id, url) => dispatch({ _tag: "Resource", id, url }),
+	(id, url, side) =>
+		Effect.runFork(
+			Effect.map(webPicture(ask, url, side), (png) =>
+				pictures.receive(
+					id,
+					"image/png",
+					Option.getOrElse(png, () => ""),
+				),
+			),
+		),
+)
 const primaryPictures = pictures.stream((patch) => {
 	if (
 		smoke &&
@@ -177,6 +234,8 @@ const primaryPictures = pictures.stream((patch) => {
 })
 const transport: Transport = {
 	...web,
+	// The native host keeps a closed page's scroll and form (`keepPage` in `PageEngine.swift`).
+	keepsPages: true,
 	send(cmd) {
 		if (cmd.op === "resource" && pictures.receive(cmd.id, cmd.mime, cmd.data)) return
 		if (cmd.op === "ui") {
@@ -190,8 +249,11 @@ const transport: Transport = {
 		if (cmd.op === "window") {
 			if (windowId === undefined) {
 				windowId = cmd.id
+				// A shortcut of an action this host cannot run stays the page's key.
 				const shortcuts = Object.fromEntries(
-					ACTIONS.flatMap(({ id, shortcut }) => (shortcut ? [[shortcut, id]] : [])),
+					ACTIONS.flatMap(({ id, shortcut }) =>
+						shortcut && actionSupported(id, { unsupported }) ? [[shortcut, id]] : [],
+					),
 				)
 				return write(JSON.stringify({ ...cmd, shortcuts }))
 			} else if (smoke) secondaryWindow = cmd.id
@@ -227,6 +289,9 @@ const transport: Transport = {
 		}
 		if (cmd.id === main) {
 			if (cmd.op === "message" && cmd.channel === Channel.state) receiveState?.(cmd.payload)
+			// The shell has no view of its own to focus: its keys arrive through the window's.
+			if (cmd.op === "focus" && windowId !== undefined)
+				write(JSON.stringify({ op: "focusShell", id: windowId }))
 			return
 		}
 		// The main Rune layer is the window background. AppKit composites the remaining
@@ -254,6 +319,17 @@ const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefin
 }).pipe(
 	Layer.provideMerge(
 		portablePlatform(transport, profileDirectory, 1, !smoke, {
+			// A smoke run asks no one anything: it keeps the stand-ins.
+			...(!smoke && {
+				...nativeDesktop(write, ask),
+				// With someone to ask, the browser decides each quit (`Leaving` in `Window.swift`).
+				quits: { asked: () => !unasked, answered: answerQuit },
+			}),
+			// The menus AppKit would pop up are drawn by Rune, as a tab's is.
+			drawsMenus: true,
+			unsupported: HOST_LIMITS,
+			// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
+			...(process.env.BARK_PROFILE_DIR === undefined && { downloads: join(homedir(), "Downloads") }),
 			nativeToasts: true,
 			defaultBrowserRoute: "Settings",
 			makeDefaultBrowser: Effect.sync(() => {
@@ -277,17 +353,22 @@ const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefin
 					write("sidebar end")
 				}
 			},
-			appearance: () => (dark ? "Dark" : "Light"),
-			appearanceChanges: appearanceChanges.stream,
+			appearance: appearance.current,
+			appearanceChanges: appearance.changes,
 		}),
 	),
 )
 const mainLoop = Effect.gen(function* () {
 	const browser = yield* Browser
+	const desktop = yield* Desktop
+	leave = desktop.quit
+	// A smoke run has nobody to answer "Quit Bark?".
+	askToQuit = smoke ? desktop.quit : browser.requestQuit
 	selectAt = (profile, index) => {
 		if (profile) browser.selectProfileAt(index)
 		else browser.selectTabAt(index)
 	}
+	openLink = openMenuLink(browser, (url) => openIncoming?.(url))
 	popup = () => {
 		const id = browser.activeTabId()
 		const url = id && browser.contentsOf(id)?.url()
@@ -308,6 +389,9 @@ const mainLoop = Effect.gen(function* () {
 		() => browser.state(),
 		(command) => browser.run(command),
 	)
+	// The window says how the system looks as it attaches, before it can draw anything: the first
+	// picture is in the right scheme, rather than Light until the report comes.
+	yield* Effect.promise(() => appearance.known)
 	input = yield* mountShell(
 		(patch) => {
 			write("patch " + JSON.stringify(patch))
@@ -411,6 +495,15 @@ const mainLoop = Effect.gen(function* () {
 			return yield* Effect.die("Missing WebKit page in the Rune shell")
 		yield* wait(() => receivedIcon)
 		console.log("Native profile favicon delivered to Rune")
+		yield* checkDownloads(page)
+		// A press on a page needs the window on screen, as a sheet over it does.
+		yield* checkPages(
+			page,
+			replay
+				? undefined
+				: (target, x, y, keys) =>
+						write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...keys })),
+		)
 		const second = browser.openTab("about:blank", true, "Today")
 		yield* wait(() => browser.activeTabId() === second && rows === 2)
 		const click = (id: number) => {
@@ -422,7 +515,42 @@ const mainLoop = Effect.gen(function* () {
 		click(button)
 		yield* wait(() => browser.activeTabId() === id)
 		const overlay = overlayId === undefined ? undefined : documents.get(overlayId)
-		if (!overlay || !newTab) return yield* Effect.die("Missing Rune overlay or New Tab button")
+		const surface = overlayId
+		if (!overlay || surface === undefined || !newTab)
+			return yield* Effect.die("Missing Rune overlay or New Tab button")
+		// The window as a screen reader meets it, read back through AppKit's accessibility API.
+		let asked = 0
+		const ax = (request: Readonly<Record<string, unknown>>) =>
+			Effect.gen(function* () {
+				const serial = ++asked
+				write(JSON.stringify({ id: windowId, ...request, serial }))
+				yield* wait(() => heard.has(serial))
+				const answer = heard.get(serial) ?? ""
+				heard.delete(serial)
+				return answer
+			})
+		/** Reads `window` until a reader meets what `check` asks: a tree follows its frame. */
+		const meets = (check: (now: Reading) => void, window = windowId) =>
+			ax({ op: "axRead", id: window }).pipe(
+				Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Heard))),
+				Effect.map(reading),
+				Effect.tap((now) =>
+					Effect.try({
+						try: () => check(now),
+						catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+					}),
+				),
+				Effect.retry({ schedule: Schedule.spaced(50), times: 60 }),
+				Effect.orDie,
+			)
+		/** Does to the overlay's part `key` what a reader does, through the element AppKit hands it. */
+		const act = (key: number | undefined, action: string, value?: string) =>
+			ax({ op: "axAct", surface, key: String(key), action, value }).pipe(
+				Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Done))),
+				Effect.flatMap(({ done }) =>
+					done ? Effect.void : Effect.die("A reader could not " + action + " node " + key),
+				),
+			)
 		const check = (name: string) =>
 			wait(() => overlay.find(name) !== undefined).pipe(
 				Effect.tap(() => Effect.sync(() => overlay.check(name))),
@@ -444,6 +572,13 @@ const mainLoop = Effect.gen(function* () {
 		yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === 2)
 		shortcut("f", 3)
 		yield* wait(() => browser.state().overlay?._tag === "Find")
+		// The find bar covers a corner of the page: a reader has its field, and still the rest.
+		yield* meets((now) => {
+			now.part(surface, overlay.find("Find in page"), { role: "AXTextField", focused: true })
+			// The window's own tree comes a frame after a reader first asks for it: wait for its buttons.
+			if (!now.shell.some((part) => part.role === "AXButton") || now.pages.length === 0)
+				throw new Error("The find bar hid the window from a reader")
+		})
 		yield* dismiss()
 		shortcut("s", 1)
 		yield* wait(() => !browser.state().sidebarVisible)
@@ -462,9 +597,35 @@ const mainLoop = Effect.gen(function* () {
 		)
 		if (browser.state().toast?.id !== before?.id) return yield* Effect.die("Zoom restarted its entrance")
 		console.log("Native zoom", toastProbe)
+		// With nothing open a reader meets the shell, then the page, and the toast while it shows.
+		yield* meets((now) => {
+			now.closed(surface)
+			if (!now.met.some((part) => part.role === "AXStaticText" && nameOf(part)?.startsWith("Zoom")))
+				throw new Error("A reader does not meet the toast")
+		})
 		click(newTab)
 		yield* check("Search or enter URL")
 		yield* wait(() => toastProbe === "hidden")
+		// The palette is a sheet: its field has the keyboard, its rows are read, nothing behind is.
+		const field = overlay.find("Search or enter URL")
+		yield* meets((now) => {
+			now.modal(surface)
+			now.part(surface, field, { role: "AXTextField", name: "Search or enter URL" })
+			// The field keeps the keyboard. While it highlights a row it names that row as its active
+			// descendant, and AccessKit then says the row is focused, as a browser does for a combobox,
+			// so that a reader speaks each row the arrow keys reach.
+			const focused = now.of(surface).find((each) => each.id === now.focused?.id)
+			if (focused?.id !== String(field) && !(focused?.role === "AXStaticText" && focused.selected))
+				throw new Error("Neither the palette's field nor its highlighted row is focused")
+			now.part(surface, overlay.find("Results"), { role: "AXList", name: "Results" })
+			if (!nameOf(now.part(surface, overlay.find("palette-row"), { role: "AXStaticText" })))
+				throw new Error("A palette row has no name")
+		})
+		yield* act(field, "value", "ax.test")
+		yield* wait(() => overlay.find("ax.test") !== undefined)
+		yield* act(field, "value", "")
+		yield* wait(() => overlay.find("ax.test") === undefined)
+		console.log("A screen reader met the palette, alone, and typed in its field")
 		overlay.key("rune.test")
 		yield* wait(() => overlay.find("rune.test") !== undefined)
 		write(JSON.stringify({ op: "control", id: overlayId, action: "testCompose" }))
@@ -475,6 +636,7 @@ const mainLoop = Effect.gen(function* () {
 		console.log("Native marked text and Unicode commit passed")
 		overlay.key("Escape")
 		yield* wait(() => browser.state().overlay === null)
+		yield* meets((now) => now.closed(surface))
 		console.log("Palette interrupted the zoom toast")
 		browser.runUserAction("ClearCache", "Ui")
 		yield* wait(
@@ -487,6 +649,12 @@ const mainLoop = Effect.gen(function* () {
 		if (!plus || !controls) return yield* Effect.die("Missing popover anchors")
 		click(plus)
 		yield* check("new-menu")
+		yield* meets((now) => {
+			now.modal(surface)
+			now.part(surface, overlay.find("new-menu"), { role: "AXMenu", name: "New" })
+			if (!nameOf(now.part(surface, overlay.find("new-menu-row"), { role: "AXMenuItem" })))
+				throw new Error("A menu item has no name")
+		})
 		overlay.key("ArrowUp")
 		yield* wait(() => overlay.find("highlighted") !== undefined)
 		overlay.key("Enter")
@@ -507,9 +675,25 @@ const mainLoop = Effect.gen(function* () {
 		browser.runUserAction("ShowSettings", "Ui")
 		yield* check("settings")
 		yield* check("settings-select")
+		// Settings is a sheet too. A reader finds its sections and a switch, and works the switch.
+		const toggle = overlay.find("Show sidebar")
+		yield* meets((now) => {
+			now.modal(surface)
+			now.part(surface, overlay.find("Appearance"), {
+				role: "AXRadioButton",
+				subrole: "AXTabButton",
+				name: "Appearance",
+			})
+			now.part(surface, toggle, { role: "AXCheckBox", subrole: "AXSwitch", name: "Show sidebar" })
+		})
+		yield* act(toggle, "press")
+		yield* wait(() => !browser.state().sidebarVisible)
+		yield* act(toggle, "press")
+		yield* wait(() => browser.state().sidebarVisible && !sidebarTick)
 		overlay.key("Escape")
 		yield* wait(() => browser.state().overlay === null)
-		console.log("Nested menu, site controls and Settings passed")
+		yield* meets((now) => now.closed(surface))
+		console.log("Nested menu, site controls and Settings passed, for a screen reader too")
 		browser.runUserAction("EditTheme", "Ui")
 		yield* check("te-popover")
 		const previous = grain
@@ -545,8 +729,8 @@ const mainLoop = Effect.gen(function* () {
 		yield* check("Set completed sessions to 1")
 		overlay.click("Set completed sessions to 1")
 		yield* completed(1)
-		yield* check("Actions⌘ K")
-		overlay.click("Actions⌘ K")
+		yield* check("Actions")
+		overlay.click("Actions")
 		yield* check("Undo last session")
 		overlay.key("ArrowDown")
 		overlay.key("Enter")
@@ -571,6 +755,12 @@ const mainLoop = Effect.gen(function* () {
 		const toolbar = documents.get(toolbarId)
 		if (!toolbar) return yield* Effect.die("Missing Rune toolbar")
 		yield* wait(() => toolbar.find("little-arc-open") !== undefined)
+		const little = toolbarId
+		// A Little Arc is a window of its own: its toolbar, then its page.
+		yield* meets((now) => {
+			now.part(little, toolbar.find("little-arc-open"), { role: "AXButton" })
+			if (now.pages.length === 0) throw new Error("A reader does not reach the Little Arc's page")
+		}, secondaryWindow)
 		yield* wait(() => toolbar.find("Log focus session, 2 / 4") !== undefined)
 		toolbar.click("Log focus session, 2 / 4")
 		yield* completed(3)
@@ -612,6 +802,13 @@ const mainLoop = Effect.gen(function* () {
 		)
 		yield* wait(() => browser.state().peek?.title === "WebKit · Engine check")
 		yield* check("peek-card")
+		// Peek frames a page over the window: a reader has the frame's buttons and that page alone.
+		yield* meets((now) => {
+			now.modal(surface)
+			now.part(surface, overlay.find("peek-open"), { role: "AXButton" })
+			if (now.pages.length !== 1)
+				throw new Error("A reader meets " + now.pages.length + " pages in Peek")
+		})
 		const peek = browser.window.views().find((v) => v.page.url().startsWith(elsewhere))?.page
 		if (!peek) return yield* Effect.die("Missing Peek page")
 		overlay.click("peek-open")
@@ -671,12 +868,19 @@ const mainLoop = Effect.gen(function* () {
 	}
 }).pipe(Effect.scoped, Effect.provide(runtime))
 
-for (const signal of ["SIGTERM", "SIGINT", "disconnect"] as const) process.once(signal, transport.quit)
+/** Quits without a question, saving first when there is a browser to save. */
+const quitUnasked = () => {
+	unasked = true
+	;(leave ?? quitNow)()
+}
+for (const signal of ["SIGTERM", "SIGINT", "disconnect"] as const) process.once(signal, quitUnasked)
 try {
 	await Effect.runPromise(
 		mainLoop.pipe(
 			Effect.raceFirst(
 				Effect.promise(() => exited).pipe(
+					// However the native process went, what the browser saves on a quit is saved.
+					Effect.tap(() => Effect.sync(quitUnasked)),
 					Effect.flatMap((code) =>
 						code === 0 && !smoke ? Effect.void : Effect.die("Rune exited with code " + code),
 					),

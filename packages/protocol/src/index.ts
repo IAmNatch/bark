@@ -34,6 +34,7 @@ export {
 	type Action,
 	actionAvailable,
 	ActionId,
+	actionSupported,
 	actionOf,
 	actionTitle,
 	privateOnScreen,

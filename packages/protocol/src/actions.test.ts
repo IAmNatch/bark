@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { ACTIONS, actionAvailable, actionOf, actionTitle, privateOnScreen } from "./actions.ts"
+import {
+	ACTIONS,
+	actionAvailable,
+	actionOf,
+	actionSupported,
+	actionTitle,
+	privateOnScreen,
+} from "./actions.ts"
 import {
 	extensionIdOf,
 	type BrowserState,
@@ -139,6 +146,40 @@ describe("actionAvailable", () => {
 				"ChangeAppIcon",
 			].toSorted(),
 		)
+	})
+
+	it("offers nothing a host says it cannot do, whatever else is so", () => {
+		const page = [tab("a", {})]
+		const whole = browser(page, {})
+		for (const id of ["OpenDevTools", "ViewSource", "ToggleAgentControl", "CheckForUpdates"] as const)
+			expect(actionAvailable(id, whole), id).toBe(true)
+		const limited = browser(page, {
+			unsupported: ["DevTools", "ViewSource", "PictureInPicture", "AgentControl", "AppIcon", "Updates"],
+		})
+		const gone = ACTIONS.filter(({ id }) => !actionSupported(id, limited)).map(({ id }) => id)
+		expect(gone.toSorted()).toEqual(
+			[
+				"OpenDevTools",
+				"OpenUiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"ToggleAgentControl",
+				"InstallCommandLineTool",
+				"ChangeAppIcon",
+				"CheckForUpdates",
+				"RestartToUpdate",
+			].toSorted(),
+		)
+		for (const id of gone) expect(actionAvailable(id, limited), id).toBe(false)
+		expect(actionAvailable("Reload", limited)).toBe(true)
+		// A limit an action does not need takes nothing away.
+		expect(actionSupported("OpenDevTools", { unsupported: ["Sound", "SitePermissions"] })).toBe(true)
+	})
+
+	it("offers Add Extension only to an engine that runs extensions", () => {
+		expect(actionAvailable("AddExtension", browser([], {}))).toBe(true)
+		expect(actionAvailable("AddExtension", browser([], { supportsExtensions: false }))).toBe(false)
+		expect(actionAvailable("ManageExtensions", browser([], { supportsExtensions: false }))).toBe(true)
 	})
 
 	it("offers Close Private Profile only while there is one, and keeps it from what would keep its things", () => {

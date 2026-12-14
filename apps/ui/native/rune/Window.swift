@@ -69,6 +69,112 @@ private final class SidebarClock: NSObject {
   }
 }
 
+// Leaving is the browser's to decide: it may have downloads to ask about, "Quit Bark?" to ask
+// first, and state to save. Rune's window and app delegates are winit's, which close and quit at
+// once, and they stay the delegates: winit looks its own up. So the two methods that decide are
+// replaced on their classes, and give way to the originals once the browser has agreed.
+private enum Leaving {
+  /// The browser closed the main window (`close`): its delegate lets that close through.
+  private static var closing = false
+  /// AppKit holds a quit of the system's until the browser answers (`terminate`).
+  private static var held = false
+  private static var holds = 0
+  private static var agreed = false
+  /// Rune's own answer to a quit, which notes that the app is quitting.
+  private static var note: (() -> Void)?
+
+  static func install(_ window: NSWindow, _ id: Int) {
+    let close = #selector(NSWindowDelegate.windowShouldClose(_:))
+    if let delegate = window.delegate,
+      let method = class_getInstanceMethod(object_getClass(delegate), close)
+    {
+      typealias Decide = @convention(c) (AnyObject, Selector, AnyObject?) -> ObjCBool
+      let original = unsafeBitCast(method_getImplementation(method), to: Decide.self)
+      let decide: @convention(block) (AnyObject, AnyObject?) -> ObjCBool = { delegate, sender in
+        if closing || sender !== content.window { return original(delegate, close, sender) }
+        emit("Close", id)
+        return false
+      }
+      method_setImplementation(method, imp_implementationWithBlock(decide))
+    } else {
+      FileHandle.standardError.write(Data("The window closes without asking the browser\n".utf8))
+    }
+    let terminate = #selector(NSApplicationDelegate.applicationShouldTerminate(_:))
+    guard let delegate = NSApp.delegate, let type = object_getClass(delegate) else { return }
+    typealias Reply = @convention(c) (AnyObject, Selector, NSApplication) -> UInt
+    let method = class_getInstanceMethod(type, terminate)
+    let original = method.map { unsafeBitCast(method_getImplementation($0), to: Reply.self) }
+    note = { _ = original?(delegate, terminate, NSApp) }
+    let reply: @convention(block) (AnyObject, NSApplication) -> UInt = { delegate, app in
+      if agreed {
+        return original?(delegate, terminate, app)
+          ?? NSApplication.TerminateReply.terminateNow.rawValue
+      }
+      // The menu's Quit and ⌘Q come as the app's own event, and may be asked about first. The
+      // Dock's, a logout's and a shutdown's come as an Apple event, and wait for the answer:
+      // cancelling one of those would cancel the logout.
+      if NSAppleEventManager.shared().currentAppleEvent == nil {
+        FileHandle.standardOutput.write(Data("quit asked\n".utf8))
+        return NSApplication.TerminateReply.terminateCancel.rawValue
+      }
+      FileHandle.standardOutput.write(Data("quit\n".utf8))
+      held = true
+      holds += 1
+      let hold = holds
+      // A browser that never answers must not keep the Mac from shutting down. AppKit waits in
+      // its modal run loop mode, where a timer in the common modes still fires.
+      let deadline = Timer(timeInterval: 5, repeats: false) { _ in
+        if held && holds == hold { answer(true) }
+      }
+      RunLoop.main.add(deadline, forMode: .common)
+      return NSApplication.TerminateReply.terminateLater.rawValue
+    }
+    let replace = imp_implementationWithBlock(reply)
+    if let method {
+      method_setImplementation(method, replace)
+    } else if class_addMethod(type, terminate, replace, "Q@:@") {
+      // AppKit notes which optional methods its delegate answers when it is set.
+      NSApp.delegate = delegate
+    }
+  }
+
+  static func close(_ window: NSWindow) {
+    closing = true
+    window.performClose(nil)
+  }
+
+  /// The browser's answer to a quit: it goes ahead, or a question the browser is asking stops it.
+  static func answer(_ go: Bool) {
+    if go { agreed = true }
+    guard held else { return }
+    held = false
+    if go { note?() }
+    NSApp.reply(toApplicationShouldTerminate: go)
+  }
+}
+
+// A window resize reaches Node, which lays the views out and sends their bounds: one round trip,
+// through which a view kept its old frame beside a strip of bare window. Meanwhile AppKit moves
+// each with the window the way its place says Node will: a view that spans an axis keeps its
+// margins there, one by an edge stays by it, and one clear of both floats between them. Node's
+// bounds follow, and are the truth.
+func followWindow(_ view: NSView) {
+  guard let room = view.superview?.bounds.size else { return }
+  let frame = view.frame
+  func axis(
+    _ lead: CGFloat, _ size: CGFloat, _ trail: CGFloat, _ before: NSView.AutoresizingMask,
+    _ along: NSView.AutoresizingMask, _ after: NSView.AutoresizingMask
+  ) -> NSView.AutoresizingMask {
+    if lead <= size && trail <= size { return along }
+    if lead <= size { return after }
+    return trail <= size ? before : [before, after]
+  }
+  view.autoresizingMask = axis(
+    frame.minX, frame.width, room.width - frame.maxX, .minXMargin, .width, .maxXMargin
+  ).union(
+    axis(frame.minY, frame.height, room.height - frame.maxY, .minYMargin, .height, .maxYMargin))
+}
+
 private let sidebarClock = SidebarClock()
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
@@ -121,14 +227,18 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
 }
 
 @_cdecl("bark_attach")
-public func attach(_ pointer: UnsafeMutableRawPointer, _ render: RuneDriver) {
+public func attach(
+  _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader
+) {
   driver = render
+  reader = read
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   content.frame = parent.bounds
   content.autoresizingMask = [.width, .height]
   parent.addSubview(content)
   toast.surface = content
   parent.addSubview(toast)
+  WindowTree.install(shell: parent, stack: content, toast: toast)
   content.publishAppearance()
   func publishMotion() {
     toast.updateMotion()
@@ -185,6 +295,8 @@ public func command(_ json: UnsafePointer<CChar>) {
     sidebarClock.run(cmd)
     return
   }
+  if desktopService(op, cmd, window) { return }
+  if smokeReader(op, cmd, windows[id]?.window ?? window) { return }
   if op == "defaultSettings" {
     if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
       NSWorkspace.shared.open(url)
@@ -207,8 +319,12 @@ public func command(_ json: UnsafePointer<CChar>) {
     size()
     let center = NotificationCenter.default
     _ = center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) {
-      _ in size()
+      _ in
+      size()
+      // Its anchor moved with the window.
+      toast.place()
     }
+    Leaving.install(window, id)
     _ = center.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: nil) { _ in
       size()
     }
@@ -238,10 +354,15 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   if let surface = surfaces[id] {
     surface.receive(op, cmd)
-    if op == "bounds" { toast.place() }
+    if op == "bounds" {
+      followWindow(surface)
+      toast.place()
+    }
     return
   }
   if op == "stack" {
+    // A page WebKit shows full screen is out of its window until it is back (`PageEngine.swift`).
+    if holdsStack(id, cmd) { return }
     let parent = id == mainId ? content : windows[id]?.window.contentView
     let order: [NSView] = (cmd["pages"] as? [Int] ?? []).compactMap { key in
       if let surface = surfaces[key] { return surface }
@@ -252,12 +373,16 @@ public func command(_ json: UnsafePointer<CChar>) {
     // WebKit views from their window, interrupting the display link.
     if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
       parent.subviews = order
+      WindowTree.changed(parent.window)
     }
     return
   }
   guard id == mainId else {
     apply(cmd)
-    if op == "bounds" { toast.place() }
+    if op == "bounds" {
+      if let page = pages[id]?.view { followWindow(page) }
+      toast.place()
+    }
     return
   }
   switch op {
@@ -267,8 +392,16 @@ public func command(_ json: UnsafePointer<CChar>) {
       FileHandle.standardOutput.write(Data("toast \(toast.probe())\n".utf8))
     }
 
-  case "show", "focusWindow": window.makeKeyAndOrderFront(nil)
-  case "close": window.performClose(nil)
+  // The shell's own view is Rune's window view, under every page and surface. A page or a
+  // dismissed overlay keeps the keyboard until the window gives it back.
+  case "focusShell": window.makeFirstResponder(content.superview)
+  case "show":
+    // As every other window of Bark's is shown (`apply`): in front of the other apps too.
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  case "focusWindow": window.makeKeyAndOrderFront(nil)
+  case "close": Leaving.close(window)
+  case "terminate": Leaving.answer(cmd["value"] as? Bool == true)
   case "maximize": window.zoom(nil)
   case "minimize": window.miniaturize(nil)
   case "fullscreen":

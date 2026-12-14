@@ -81,14 +81,20 @@ final class IntroEffects {
     if opening { reveal(layer) }
   }
 
+  // The same notice comes for every accessibility display option. A fade already there stays:
+  // starting it again would show the faded cover once more.
+  private weak var faded: CALayer?
   func reduceMotion(_ layer: CALayer) {
-    if opening && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    if opening && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && (faded == nil || layer.mask !== faded)
+    {
       fade(layer)
     }
   }
 
   private func fade(_ layer: CALayer) {
     let mask = CALayer()
+    faded = mask
     mask.frame = layer.bounds
     mask.backgroundColor = NSColor.black.cgColor
     mask.opacity = 0

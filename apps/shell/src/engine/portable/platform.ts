@@ -1,9 +1,11 @@
 import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
+import type { HostFeature } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/desktop"
 import {
+	type CertificateHandlers,
 	Engine,
 	ExtensionInstallFailed,
 	type Extensions,
@@ -11,6 +13,7 @@ import {
 	type PageMessage,
 	ScriptFailed,
 	type Session,
+	type SessionHandlers,
 	SessionFailed,
 	UiHost,
 	type View,
@@ -20,6 +23,9 @@ import {
 import { constVoid } from "effect/Function"
 import { events, Event, type Transport } from "./transport.ts"
 import { makeView } from "./view.ts"
+import { makeDownloads } from "./downloads.ts"
+import { makeQuestions } from "./questions.ts"
+import { makeSiteZooms, siteZoomFile, type SiteZooms } from "./zoom.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
 
 const noExtensions: Extensions = {
@@ -52,9 +58,50 @@ export const storeIdOf = (root: string, profile: string) => {
 }
 
 /**
+ * What a page of this host's cannot do that the UI offers (`view.ts`): no developer tools, no
+ * `view-source:` pages, and of the site permissions only a link for another app is asked of the browser.
+ */
+const ENGINE_LIMITS = ["DevTools", "ViewSource", "SitePermissions"] as const
+
+/** What this desktop never does: it has no Dock icon to change. */
+const DESKTOP_LIMITS = ["AppIcon"] as const
+
+/**
+ * Everything a browser on this platform says it lacks whatever its host, before what the host adds. One
+ * whose host does not send its quits here (`HostQuits`) also lacks `QuitConfirmation`.
+ */
+export const PORTABLE_LIMITS: ReadonlyArray<HostFeature> = [
+	...ENGINE_LIMITS,
+	"PictureInPicture",
+	...DESKTOP_LIMITS,
+]
+
+/**
+ * A host that sends its own quits to the browser rather than quitting: ⌘Q and its menu's Quit to
+ * `Browser.requestQuit`, which may ask first, and the Dock's and the system's to `Desktop.quit`. Its quits
+ * are guarded (`Desktop.guardQuit`), and "Ask before quitting" works there.
+ */
+export interface HostQuits {
+	/** Whether a quit asks the guards: not one on a signal, or after the host has gone, with nobody to answer. */
+	readonly asked: () => boolean
+	/**
+	 * How a quit went, for a host that holds the system's until it knows: `false` when a guard stopped it to
+	 * ask, `true` as it goes ahead.
+	 */
+	readonly answered: (going: boolean) => void
+}
+
+/** The longest a quit waits for what it was asked to hold for (`Desktop.holdQuit`), as Electron's does. */
+const QUIT_HOLD = "2 seconds"
+
+/**
  * Owns native handles and their listeners for exactly one application lifetime. With `persistent`, a
  * profile's persistent session keeps its website data on disk (`storeIdOf`); otherwise every session's data
  * is in memory, gone when the app quits.
+ *
+ * `appearance` is what the host's own desktop does in place of this one's stand-ins, what else it lacks
+ * (`unsupported`, added to what this desktop never has), the folder its `downloads` go to when that is
+ * not one inside `root`, and how its own `quits` come here, when they do.
  */
 export const portablePlatform = (
 	transport: Transport,
@@ -71,8 +118,20 @@ export const portablePlatform = (
 			| "prefersReducedMotion"
 			| "makeDefaultBrowser"
 			| "defaultBrowserRoute"
+			| "drawsMenus"
+			| "unsupported"
+			| "ask"
+			| "askWithCheckbox"
+			| "pickFile"
+			| "share"
+			| "writePng"
+			| "openPath"
+			| "reveal"
+			| "trash"
+			| "thumbnail"
+			| "downloadFinished"
 		>
-	>,
+	> & { readonly downloads?: string; readonly quits?: HostQuits },
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
@@ -85,6 +144,54 @@ export const portablePlatform = (
 			const owners = new Map<string, Set<View>>()
 			/** Each session's store on disk, or `null` for one in memory. */
 			const stores = new Map<string, string | null>()
+			/** What each open session does with a download that starts in its profile. */
+			const downloadHandlers = new Map<string, SessionHandlers["download"]>()
+			const downloads = makeDownloads(
+				transport,
+				(profile) => downloadHandlers.get(profile),
+				(id) => pages.get(id)?.view.page,
+			)
+			/** What each open session answers its pages, and the profile of each page that has one. */
+			const sessions = new Map<string, SessionHandlers>()
+			const profiles = new Map<number, string>()
+			const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
+			/**
+			 * Each open session's zooms. A site made another size is that size in every page of the profile on
+			 * it, and no other page changes.
+			 */
+			const siteZooms = new Map<string, SiteZooms>()
+			const zoomsOf = (profile: string): SiteZooms | undefined => {
+				const sites = siteZooms.get(profile)
+				return (
+					sites && {
+						of: sites.of,
+						site: sites.site,
+						set: (url, zoom) => {
+							const changed = sites.set(url, zoom)
+							const site = sites.site(url)
+							if (changed)
+								for (const [id, entry] of pages)
+									if (
+										profiles.get(id) === profile &&
+										sites.site(entry.view.page.url()) === site
+									)
+										entry.resize()
+							return changed
+						},
+					}
+				)
+			}
+			let certificates: CertificateHandlers | undefined
+			const questions = makeQuestions(
+				transport,
+				runFork,
+				(id) => {
+					const page = pages.get(id)?.view.page
+					const handlers = sessions.get(profiles.get(id) ?? "")
+					return page === undefined || handlers === undefined ? undefined : { page, handlers }
+				},
+				() => certificates,
+			)
 			let focused: HostWindow | undefined
 			let next = 0
 			const create = (profile: string | null) => {
@@ -96,12 +203,15 @@ export const portablePlatform = (
 					(channel, message) => messages.emit({ channel, message }),
 					() => {
 						pages.delete(id)
+						profiles.delete(id)
 						uiPages.delete(id)
 						if (profile !== null) owners.get(profile)?.delete(entry.view)
 					},
+					profile === null ? undefined : zoomsOf(profile),
 				)
 				pages.set(id, entry)
 				if (profile === null) uiPages.add(id)
+				else profiles.set(id, profile)
 				if (profile !== null) owners.get(profile)?.add(entry.view)
 				transport.send({
 					op: "create",
@@ -113,6 +223,12 @@ export const portablePlatform = (
 			}
 			const receive = Event.matchOrElse(
 				{
+					Download: downloads.started,
+					DownloadProgress: downloads.progressed,
+					DownloadDone: downloads.ended,
+					SignIn: questions.signIn,
+					Certificate: questions.certificate,
+					External: questions.external,
 					Resource: ({ id, url }) => {
 						const address = new URL(url)
 						const resource = resources.get(address.protocol.slice(0, -1))
@@ -153,11 +269,21 @@ export const portablePlatform = (
 					isolatedWorlds: transport.isolatedWorlds,
 					pictureInPicture: false,
 					widevine: "Unsupported",
+					unsupported: ENGINE_LIMITS,
 				},
 				processesGone: Stream.empty,
-				handleCertificates: () => Effect.void,
+				handleCertificates: (handlers) =>
+					Effect.acquireRelease(
+						Effect.sync(() => {
+							certificates = handlers
+						}),
+						() =>
+							Effect.sync(() => {
+								if (certificates === handlers) certificates = undefined
+							}),
+					),
 				createPageView: (session) => create(session.profile),
-				createSession: ({ profile, storage }) =>
+				createSession: ({ profile, storage }, handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
 							const views = new Set<View>()
@@ -165,6 +291,9 @@ export const portablePlatform = (
 							const store =
 								persistent && storage === "Persistent" ? storeIdOf(root, profile) : null
 							stores.set(profile, store)
+							siteZooms.set(profile, zooms.open(profile, store !== null))
+							downloadHandlers.set(profile, handlers.download)
+							sessions.set(profile, handlers)
 							const clear = (cache: boolean, origin?: string) =>
 								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
 									Effect.asVoid,
@@ -196,7 +325,8 @@ export const portablePlatform = (
 										Effect.map((cookies) => cookiesForUrl(cookies, url)),
 										Effect.mapError((cause) => new SessionFailed({ cause })),
 									),
-								download: () => {},
+								download: (url) =>
+									transport.send({ op: "download", id: 0, profile, store, url }),
 								fetch: () =>
 									Effect.fail(new SessionFailed({ cause: "Session fetch unavailable" })),
 							}
@@ -207,6 +337,10 @@ export const portablePlatform = (
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
 								stores.delete(profile)
+								siteZooms.delete(profile)
+								zooms.close(profile)
+								downloadHandlers.delete(profile)
+								sessions.delete(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
 					),
@@ -283,7 +417,13 @@ export const portablePlatform = (
 						translucency: () => "Unsupported",
 						minimize: () => transport.send({ op: "minimize", id }),
 						toggleMaximized: () => transport.send({ op: "maximize", id }),
-						setProgress: () => {},
+						setProgress: (progress) =>
+							transport.send({
+								op: "dockProgress",
+								id,
+								shown: progress !== null,
+								value: typeof progress === "number" ? progress : null,
+							}),
 						show: () => show("show"),
 						showInactive: () => show("showInactive"),
 						activate: () => show("show"),
@@ -342,9 +482,40 @@ export const portablePlatform = (
 				},
 			})
 
-			const quitting: Array<() => void> = []
+			const quitGuards: Array<() => boolean> = []
+			const beforeQuit: Array<() => void> = []
+			const willQuit: Array<() => void> = []
+			const held: Array<Effect.Effect<void>> = []
+			let quitting = false
+			/** The quit under way has gone ahead: what it held for is done, and the host was told. */
+			let gone = false
+			const quit = () => {
+				const quits = appearance?.quits
+				// Another quit while one is under way starts nothing again, and is answered as that one is:
+				// now, if it has gone, and otherwise when it goes, as the host holds one quit at a time.
+				if (quitting) return gone ? quits?.answered(true) : undefined
+				// Only a host that sends its quits here has anyone to ask: another's guard would stop
+				// every quit to ask a question nothing shows.
+				if (quits?.asked() && !quitGuards.every((guard) => guard())) return quits.answered(false)
+				quitting = true
+				for (const listener of beforeQuit) listener()
+				for (const listener of willQuit) listener()
+				const end = () => {
+					gone = true
+					quits?.answered(true)
+					transport.quit()
+				}
+				if (held.length === 0) return end()
+				runFork(
+					Effect.all(held, { concurrency: "unbounded", discard: true }).pipe(
+						Effect.timeoutOption(QUIT_HOLD),
+						Effect.ensuring(Effect.sync(end)),
+					),
+				)
+			}
 			const desktop = Desktop.of({
-				path: (name) => (name === "downloads" ? join(root, "Downloads") : root),
+				path: (name) =>
+					name === "downloads" ? (appearance?.downloads ?? join(root, "Downloads")) : root,
 				resourcesPath: root,
 				isPackaged: false,
 				version: "dev",
@@ -355,31 +526,39 @@ export const portablePlatform = (
 				appearanceChanges: appearance?.appearanceChanges ?? Stream.empty,
 				resigned: Stream.empty,
 				popup: () => {},
+				...(appearance?.drawsMenus !== undefined && { drawsMenus: appearance.drawsMenus }),
+				unsupported: [
+					...DESKTOP_LIMITS,
+					...(appearance?.quits ? [] : (["QuitConfirmation"] as const)),
+					...(appearance?.unsupported ?? []),
+				],
 				popupAppMenu: () => {},
 				choose: () => Effect.succeedNone,
-				ask: (_, box) => Effect.succeed(box.cancelButton ?? 0),
+				ask: appearance?.ask ?? ((_, box) => Effect.succeed(box.cancelButton ?? 0)),
 				askNow: (_, box) => box.cancelButton ?? 0,
-				askWithCheckbox: (_, box) =>
-					Effect.succeed({ button: box.cancelButton ?? 0, checked: false }),
-				pickFile: () => Effect.succeedNone,
-				share: () => {},
+				askWithCheckbox:
+					appearance?.askWithCheckbox ??
+					((_, box) => Effect.succeed({ button: box.cancelButton ?? 0, checked: false })),
+				pickFile: appearance?.pickFile ?? (() => Effect.succeedNone),
+				share: appearance?.share ?? (() => {}),
 				writeText: (value) => transport.send({ op: "clipboard", value, id: 0 }),
-				writePng: () => Effect.fail(new DesktopFailed({ cause: "Clipboard images unavailable" })),
-				openPath: () => {},
-				reveal: () => {},
-				trash: () => Effect.fail(new DesktopFailed({ cause: "Trash unavailable" })),
-				downloadFinished: () => {},
+				writePng:
+					appearance?.writePng ??
+					(() => Effect.fail(new DesktopFailed({ cause: "Clipboard images unavailable" }))),
+				openPath: appearance?.openPath ?? (() => {}),
+				reveal: appearance?.reveal ?? (() => {}),
+				trash:
+					appearance?.trash ??
+					(() => Effect.fail(new DesktopFailed({ cause: "Trash unavailable" }))),
+				downloadFinished: appearance?.downloadFinished ?? (() => {}),
 				setDockIcon: () => false,
-				thumbnail: () => Effect.succeedNone,
+				thumbnail: appearance?.thumbnail ?? (() => Effect.succeedNone),
 				pixels: () => Option.none(),
-				guardQuit: () => {},
-				beforeQuit: (fn) => quitting.push(fn),
-				willQuit: (fn) => quitting.push(fn),
-				holdQuit: () => {},
-				quit: () => {
-					quitting.forEach((fn) => fn())
-					transport.quit()
-				},
+				guardQuit: (guard) => void quitGuards.push(guard),
+				beforeQuit: (listener) => void beforeQuit.push(listener),
+				willQuit: (listener) => void willQuit.push(listener),
+				holdQuit: (work) => void held.push(work),
+				quit,
 				isDefaultBrowser: Effect.succeed(false),
 				makeDefaultBrowser: appearance?.makeDefaultBrowser ?? Effect.succeed(false),
 				defaultBrowserRoute: appearance?.defaultBrowserRoute ?? "Direct",

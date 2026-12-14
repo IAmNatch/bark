@@ -118,7 +118,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "shortcuts-layer")
-		const sections = shortcutMatches(model.query)
+		const sections = shortcutMatches(model.query, browser)
 		return webStyle(h.div.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving"), (paint) =>
 			paint.theme(shownTheme(browser).backdrop),
 		).children(

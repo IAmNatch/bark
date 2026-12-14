@@ -1,4 +1,4 @@
-import { ArchivedTabId } from "@bark/protocol"
+import { ArchivedTabId, DownloadId } from "@bark/protocol"
 import type { Patch } from "./Host.ts"
 import { expect, it, vi } from "vitest"
 import { PALETTE_EXIT_MS } from "../overlay-exit.ts"
@@ -205,6 +205,78 @@ it("releases Peek input once and restores it when a palette interrupts its exit"
 	}
 })
 
+it("fades the last frame of each overlay that borrows the palette's layer, and of no other", async () => {
+	const { doc, state, controls } = documentFixture("view=overlay", testBrowser)
+	const closed = () => controls.map((line) => JSON.parse(line)).filter((line) => line.data === "pass")
+	try {
+		const overlays = [
+			{ _tag: "Palette", mode: "NewTab" },
+			{ _tag: "Archive" },
+			{ _tag: "Shortcuts" },
+			{ _tag: "Feedback", sending: false, failed: false },
+			{ _tag: "Settings", section: null },
+			{ _tag: "NewMenu", anchor: { x: 10, y: 30, width: 20, height: 20 } },
+		] as const
+		await vi.waitFor(() => expect(closed()).toHaveLength(1))
+		for (const [index, overlay] of overlays.entries()) {
+			state({ ...testBrowser, overlay })
+			state(testBrowser)
+			await vi.waitFor(() => expect(closed()).toHaveLength(index + 2))
+		}
+		// The document starts closed, then each overlay closes in turn.
+		expect(closed().map((line) => line.duration)).toEqual([
+			undefined,
+			...overlays.map((overlay) => (overlay._tag === "NewMenu" ? undefined : PALETTE_EXIT_MS / 1000)),
+		])
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("tells an anchored panel the point it hangs from, in units of its own box", async () => {
+	const anchor = { x: 300, y: 600, width: 28, height: 28 }
+	const { doc, state, patches } = documentFixture("view=overlay", {
+		...testBrowser,
+		overlay: { _tag: "NewMenu", anchor },
+	})
+	const hangs = (name: string) => {
+		const { left, top, width, height, pivot, rise } = projected(patches).get(doc.find(name)!)!.attrs
+		const [x, y] = pivot!.split(" ").map(Number)
+		// A panel as tall as its content names its top edge, and how far over it the point stands.
+		const down = y === 0 ? -Number(rise ?? 0) : y! * Number(height)
+		return [Number(left) + x! * Number(width), Number(top) + down]
+	}
+	try {
+		// The new menu's arrow tip, 4 above the plus's top middle (`.new-menu`'s `transform-origin`).
+		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		expect(hangs("new-menu")).toEqual([314, 596])
+		// The site controls' arrow tip, 3 under the sliders button's bottom middle (`.site-layer`).
+		state({
+			...sidebar(1),
+			overlay: { _tag: "SiteControls", anchor },
+			site: {
+				origin: "https://example.org",
+				permissions: {
+					Camera: "Ask",
+					Microphone: "Ask",
+					Location: "Ask",
+					Notifications: "Ask",
+					Apps: "Ask",
+				},
+				muted: false,
+				zoom: 100,
+				boostHost: "example.org",
+				boost: null,
+			},
+		})
+		await vi.waitFor(() => expect(doc.find("site-popover")).toBeDefined())
+		const [x, y] = hangs("site-popover")
+		expect([x, y]).toEqual([expect.closeTo(314, 6), expect.closeTo(631, 6)])
+	} finally {
+		doc.dispose()
+	}
+})
+
 function projected(patches: readonly string[]) {
 	const items = new Map<number, Patch["put"][number]>()
 	for (const line of patches) {
@@ -230,6 +302,11 @@ it("keeps the palette query focused while a visible completion is accepted and c
 		const items = projected(patches)
 		expect(items.get(field)?.attrs.completion).toBe("ple.org")
 		expect(items.get(doc.find("palette-completion")!)?.attrs).toMatchObject({ absolute: "1", inert: "1" })
+		// `white-space: pre`: the typed part and the rest keep every space, as the field over them does.
+		for (const part of ["palette-typed", "palette-rest"]) {
+			const [text] = items.get(doc.find(part)!)?.children ?? []
+			expect(items.get(text!)?.attrs.pre).toBe("1")
+		}
 		doc.input({ id: field, kind: "keydown", value: "Tab" })
 		await vi.waitFor(() => expect(projected(patches).get(field)?.attrs.value).toBe("example.org"))
 		expect(doc.find("palette-completion")).toBeUndefined()
@@ -267,18 +344,22 @@ it("moves the Archive highlight from the focused search field and restores that 
 	}
 })
 
-it("keeps Little Arc actions while narrow and brings the address and shortcut back when resized", async () => {
+it("drops only the shortcut from a narrow Little Arc and brings it back when the window grows", async () => {
 	const { doc, patches } = documentFixture("view=little&id=first", littleState)
 	try {
-		await vi.waitFor(() => expect(doc.find("little-arc-address")).toBeDefined())
+		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
 		doc.resize({ width: 420, height: 520 })
-		await vi.waitFor(() => expect(doc.find("little-arc-address")).toBeUndefined())
-		expect(doc.find("little-arc-keys")).toBeUndefined()
-		expect(doc.find("little-arc-open")).toBeDefined()
-		expect(projected(patches).get(doc.find("little-arc-site")!)?.attrs.clip).toBe("1")
+		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeUndefined())
+		// The web's toolbar keeps the address at every width: the title is what gives way.
+		expect(doc.find("little-arc-address")).toBeDefined()
+		const narrow = projected(patches)
+		expect(narrow.get(doc.find("little-arc-site")!)?.attrs.clip).toBe("1")
+		expect(narrow.get(doc.find("little-arc-title")!)?.attrs).toMatchObject({ givesWay: "1", clip: "1" })
+		expect(narrow.get(doc.find("little-arc-address")!)?.attrs.shrink).toBe("1")
+		expect(narrow.get(doc.find("little-arc-open")!)?.attrs["padding-right"]).toBe("10")
 		doc.resize({ width: 900, height: 520 })
-		await vi.waitFor(() => expect(doc.find("little-arc-address")).toBeDefined())
-		expect(doc.find("little-arc-keys")).toBeDefined()
+		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
+		expect(projected(patches).get(doc.find("little-arc-open")!)?.attrs["padding-right"]).toBe("4")
 	} finally {
 		doc.dispose()
 	}
@@ -370,53 +451,245 @@ it.each(["meta", "ctrl"])(
 	},
 )
 
-it("anchors Site Controls at the trigger and keeps the footer outside the scroll viewport", async () => {
+it("hands a panel recipe's colour and font down to nested labels, as CSS inherits them", async () => {
 	const { doc, patches } = documentFixture("view=overlay", {
-		...sidebar(1),
-		site: {
-			origin: "https://example.org",
-			muted: false,
-			zoom: 100,
-			boost: null,
-			boostHost: "example.org",
-			permissions: {
-				Camera: "Ask",
-				Microphone: "Ask",
-				Location: "Ask",
-				Notifications: "Ask",
-				Apps: "Ask",
-			},
-		},
-		supportsExtensions: false,
-		overlay: { _tag: "SiteControls", anchor: { x: 425, y: 43, width: 28, height: 28 } },
+		...sidebar(3),
+		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		doc.resize({ width: 500, height: 480 })
-		await vi.waitFor(() => expect(doc.find("More Site Controls")).toBeDefined())
-		const attrs = (name: string) => projected(patches).get(doc.find(name)!)?.attrs
-		expect(attrs("site-popover")).toMatchObject({
-			width: "304",
-			left: "188",
-			top: "88",
-			tip: "251",
-			maxHeight: "380",
-		})
-		expect(attrs("site-popover")?.height).toBeUndefined()
-		expect(attrs("site-popover")?.scroll).toBeUndefined()
-		expect(attrs("site-scroll")).toMatchObject({ scroll: "1", shrink: "1" })
-		expect(attrs("site-arrow")).toMatchObject({ left: "233", top: "-14", inert: "1" })
-		expect(attrs("site-footer")?.height).toBe("45")
-		expect(attrs("site-row-icon")).toMatchObject({ width: "40", height: "40", round: "1" })
-		expect(attrs("boost-row-button")).toMatchObject({ height: "52", gap: "12" })
-		doc.resize({ width: 900, height: 800 })
-		expect(attrs("site-popover")).toMatchObject({ left: "287", tip: "152", maxHeight: "700" })
-		expect(attrs("site-arrow")?.left).toBe("134")
+		await vi.waitFor(() => expect(doc.find("palette-detail")).toBeDefined())
+		const items = new Map<number, Patch["put"][number]>()
+		// SAFETY: the fixture records the patches this host serialized for the native process.
+		for (const line of patches)
+			for (const item of (JSON.parse(line) as Patch).put) items.set(item.id, item)
+		const all = [...items.values()]
+		const named = (name: string) => all.find((item) => item.attrs.class?.split(" ").includes(name))
+		const label = (item: Patch["put"][number] | undefined) =>
+			item?.children.map((id) => items.get(id)).find((child) => child?.tag === "text")
+		expect(named("palette")?.attrs).toMatchObject({ fill: "ink-palette", shadow: "palette", panel: "1" })
+		expect(named("palette-backdrop")?.attrs.fill).toBe("scrim")
+		expect(label(named("palette-detail"))?.attrs).toMatchObject({ color: "ink-muted", size: "13" })
+		expect(label(named("palette-title"))?.attrs.color).toBe("ink-text")
+		const cap = all.find((item) => item.tag === "kbd")
+		// `.palette-keys kbd`: the palette's own, larger cap.
+		expect(cap?.attrs).toMatchObject({ height: "22", minWidth: "22", fill: "ink-text@0.04" })
+		const glyph = cap?.children.map((id) => items.get(id)).find((child) => child !== undefined)
+		const text = glyph?.tag === "text" ? glyph : label(glyph)
+		expect(text?.attrs).toMatchObject({ color: "ink-muted", size: "12", numeric: "tabular" })
 	} finally {
 		doc.dispose()
 	}
 })
 
-it("updates permission icons, state text and action feedback in an open site panel", async () => {
+it("names a replaced selection an insertion, so the palette keeps completing what was typed", async () => {
+	const { doc } = documentFixture("view=overlay", {
+		...sidebar(3),
+		overlay: { _tag: "Palette", mode: "NewTab" },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
+		const field = doc.find("Search or enter URL")!
+		doc.input({ id: field, kind: "input", value: "example.org/1", inputType: "insertText" })
+		await vi.waitFor(() => expect(doc.find("example.org/1")).toEqual(field))
+		// Typed over the whole query: shorter than before, and still typing.
+		doc.input({ id: field, kind: "input", value: "exam", inputType: "insertText" })
+		await vi.waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
+		doc.input({ id: field, kind: "input", value: "exa", inputType: "deleteContentBackward" })
+		await vi.waitFor(() => expect(doc.find("exa")).toEqual(field))
+		expect(doc.find("palette-rest")).toBeUndefined()
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("gives a key to the focused part, then the document, and presses a button only when neither took it", async () => {
+	const { doc, commands, controls, patches } = documentFixture("view=overlay", {
+		...testBrowser,
+		overlay: { _tag: "Settings", section: null },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("Appearance")).toBeDefined())
+		const items = projected(patches)
+		const general = doc.find("General")!
+		const appearance = doc.find("Appearance")!
+		// One Tab stop for the list of sections: the arrows move within it.
+		expect(items.get(general)?.attrs.tabindex).toBe("0")
+		expect(items.get(appearance)?.attrs.tabindex).toBe("-1")
+		doc.input({ id: general, kind: "keydown", value: "ArrowDown" })
+		await vi.waitFor(() =>
+			expect(controls.map((line) => JSON.parse(line))).toContainEqual(
+				expect.objectContaining({ action: "focus", data: String(appearance) }),
+			),
+		)
+		expect(commands).toEqual([])
+		const close = doc.find("Close")!
+		expect(doc.input({ id: close, kind: "keydown", value: "Enter", meta: true })).toBe(true)
+		expect(commands).toEqual([])
+		doc.input({ id: close, kind: "keydown", value: "Enter" })
+		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("presses the sheet's main button for Return wherever the keyboard is, and only once", async () => {
+	const { doc, commands, patches } = documentFixture("view=overlay", {
+		...testBrowser,
+		arcImport: { _tag: "NotFound" },
+		overlay: { _tag: "ArcImport" },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
+		// The sheet takes focus itself, so Return is not the first button's.
+		expect(projected(patches).get(doc.find("arc-sheet")!)?.attrs.tabindex).toBe("-1")
+		doc.input({ id: 0, kind: "keydown", value: "Enter" })
+		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
+		// On a focused button the document still answers, and cancels that button's own press.
+		doc.input({ id: doc.find("arc-button")!, kind: "keydown", value: "Enter" })
+		await vi.waitFor(() => expect(commands).toHaveLength(2))
+		await new Promise((resolve) => setTimeout(resolve, 30))
+		expect(commands).toHaveLength(2)
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("sends a sync request from Settings on its own channel, never as a command", async () => {
+	const { doc, commands, syncs } = documentFixture("view=overlay", {
+		...testBrowser,
+		sync: { connected: true, busy: false, lastSync: null, problem: null },
+		overlay: { _tag: "Settings", section: "Profiles" },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("Sync now")).toBeDefined())
+		doc.input({ id: doc.find("Sync now")!, kind: "click" })
+		await vi.waitFor(() => expect(syncs).toEqual([{ _tag: "Now" }]))
+		expect(commands).toEqual([])
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("draws no control for what the host says it cannot do, and every one where it can", async () => {
+	const site = {
+		origin: "https://example.org",
+		permissions: { Camera: "Ask", Microphone: "Ask", Location: "Ask", Notifications: "Ask", Apps: "Ask" },
+		muted: false,
+		zoom: 100,
+		boostHost: "example.org",
+		boost: null,
+	} as const
+	const anchor = { x: 300, y: 600, width: 28, height: 28 }
+	const settings = { ...testBrowser, overlay: { _tag: "Settings", section: "General" } as const }
+	const controls = { ...sidebar(1), overlay: { _tag: "SiteControls", anchor } as const, site }
+	const limits = {
+		unsupported: [
+			"DevTools",
+			"ViewSource",
+			"PictureInPicture",
+			"Sound",
+			"SitePermissions",
+			"AgentControl",
+			"QuitConfirmation",
+			"AppIcon",
+			"Updates",
+		],
+	} as const
+	const { doc, state, patches } = documentFixture("view=overlay", settings)
+	const texts = () => [...projected(patches).values()].map((item) => item.text)
+	try {
+		await vi.waitFor(() => expect(doc.find("Open Archive")).toBeDefined())
+		expect(doc.find("Agents")).toBeDefined()
+		expect(doc.find("Ask before quitting")).toBeDefined()
+		state({ ...settings, ...limits })
+		await vi.waitFor(() => expect(doc.find("Ask before quitting")).toBeUndefined())
+		expect(doc.find("Agents")).toBeUndefined()
+		expect(doc.find("About")).toBeDefined()
+		expect(doc.find("Open Archive")).toBeDefined()
+
+		state({ ...settings, overlay: { _tag: "Settings", section: "About" } })
+		await vi.waitFor(() => expect(texts()).toContain("Software update"))
+		state({ ...settings, ...limits, overlay: { _tag: "Settings", section: "About" } })
+		await vi.waitFor(() => expect(texts()).not.toContain("Software update"))
+		expect(texts()).toContain("Keyboard shortcuts")
+
+		state(controls)
+		await vi.waitFor(() => expect(doc.find("Developer Tools")).toBeDefined())
+		expect(texts()).toEqual(expect.arrayContaining(["Camera", "Apps", "Sound", "Zoom"]))
+		state({ ...controls, ...limits })
+		await vi.waitFor(() => expect(doc.find("Developer Tools")).toBeUndefined())
+		expect(doc.find("Copy Link")).toBeDefined()
+		expect(texts()).toContain("Zoom")
+		expect(texts()).not.toContain("Camera")
+		expect(texts()).not.toContain("Sound")
+		// Asked on every engine, so what was answered is there to change.
+		expect(texts()).toContain("Apps")
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("asks for a download's menu where it was right-clicked, for a host that draws the menu there", async () => {
+	const { doc, commands } = documentFixture("view=overlay", {
+		...testBrowser,
+		downloads: [
+			{
+				id: DownloadId.make("d1"),
+				name: "report.pdf",
+				url: "https://example.org/report.pdf",
+				state: "Completed",
+				receivedBytes: 10,
+				totalBytes: 10,
+				startedAt: 0,
+			},
+		],
+		overlay: { _tag: "Downloads", expanded: true, anchor: null },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
+		doc.input({ kind: "contextmenu", id: doc.find("dl-tile")!, x: 120.4, y: 310.6 })
+		await vi.waitFor(() =>
+			expect(commands).toEqual([{ _tag: "ShowDownloadMenu", id: "d1", x: 120, y: 311 }]),
+		)
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("carries a finished download out by the button that fills its row, and still opens it on a click", async () => {
+	const { doc, commands, patches } = documentFixture("view=overlay", {
+		...testBrowser,
+		downloads: [
+			{
+				id: DownloadId.make("d1"),
+				name: "report.pdf",
+				url: "https://example.org/report.pdf",
+				state: "Completed",
+				receivedBytes: 10,
+				totalBytes: 10,
+				startedAt: 0,
+			},
+		],
+		overlay: { _tag: "Downloads", expanded: false, anchor: null },
+	})
+	try {
+		await vi.waitFor(() => expect(doc.find("dl-row")).toBeDefined())
+		const row = doc.find("dl-row")!
+		// The press lands on the button, the innermost part: the renderer is told whose drag it starts.
+		// SAFETY: the fixture records the patches this host serialized for the native process.
+		const items = patches.flatMap((line) => (JSON.parse(line) as Patch).put)
+		const open = items.findLast((item) => item.attrs.class?.split(" ").includes("dl-open"))
+		expect(open?.attrs.dragSource).toBe(String(row))
+		doc.input({ kind: "dragstart", id: row })
+		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "DragDownload", id: "d1" }]))
+		doc.input({ kind: "click", id: open!.id })
+		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "OpenDownload", id: "d1" }))
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("updates permission rows and action feedback in an open site panel", async () => {
 	const initial = {
 		...sidebar(1),
 		site: {
@@ -435,16 +708,12 @@ it("updates permission icons, state text and action feedback in an open site pan
 		},
 		overlay: { _tag: "SiteControls", anchor: { x: 160, y: 40, width: 28, height: 28 } },
 	} as const
-	const { doc, patches, commands, state } = documentFixture("view=overlay", initial)
+	const { doc, commands, state } = documentFixture("view=overlay", initial)
 	try {
 		const click = (name: string) => doc.input({ kind: "click", id: doc.find(name)! })
-		const icon = (label: string) => {
-			const items = projected(patches)
-			return items.get(items.get(doc.find(label)!)!.children[0]!)?.attrs
-		}
-		await vi.waitFor(() => expect(doc.find("Camera, Ask")).toBeDefined())
-		expect(icon("Camera, Ask")?.fill).toBe("siteWell")
-		click("Camera, Ask")
+		// A row is named by what it says, as the web's accessible name joins its text.
+		await vi.waitFor(() => expect(doc.find("Camera Ask")).toBeDefined())
+		click("Camera Ask")
 		await vi.waitFor(() =>
 			expect(commands).toContainEqual({
 				_tag: "SetSitePermission",
@@ -459,10 +728,9 @@ it("updates permission icons, state text and action feedback in an open site pan
 				permissions: { ...initial.site.permissions, Camera: "Allow", Microphone: "Block" },
 			},
 		})
-		await vi.waitFor(() => expect(doc.find("Camera, Allowed")).toBeDefined())
-		expect(icon("Camera, Allowed")?.fill).toBe("ink-text")
-		expect(icon("Microphone, Blocked")?.fill).toBe("siteBlockedFill")
-		click("Sound, On")
+		await vi.waitFor(() => expect(doc.find("Camera Allowed")).toBeDefined())
+		expect(doc.find("Microphone Blocked")).toBeDefined()
+		click("Sound On")
 		click("Zoom In")
 		click("boost-row-button")
 		click("Copy Link")
@@ -470,7 +738,6 @@ it("updates permission icons, state text and action feedback in an open site pan
 		expect(commands).toContainEqual({ _tag: "ToggleSiteMuted" })
 		expect(commands).toContainEqual({ _tag: "ZoomSite", direction: "In" })
 		expect(commands).toContainEqual({ _tag: "ZapElements" })
-		expect(icon("Copied")?.confirm).toBe("1")
 	} finally {
 		doc.dispose()
 	}

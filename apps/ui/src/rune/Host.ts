@@ -1,11 +1,15 @@
 import { type BrowserState, splitOf, ProfileId, ShellCommand, TabId } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
-import { attachWidget, type WidgetNode } from "./Widgets.ts"
+import { attachWidget, type Launch, type WidgetNode } from "./Widgets.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
+import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Equal, Layer, Schema } from "effect"
 import { grainOpacity } from "../theme.ts"
 import { compileStyles, styleEnvironment, sidebarGeometry, paintEnvironment, themePaint } from "./Styles.ts"
+import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
+import { bucketRing } from "./Foot.ts"
+import { firstGlyph } from "../tabs.ts"
 
 export const Input = Schema.Struct({
 	id: Schema.Finite,
@@ -50,11 +54,18 @@ export const Input = Schema.Struct({
 	y: Schema.optional(Schema.Finite),
 	rect: Schema.optional(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
 	value: Schema.optional(Schema.String),
+	inputType: Schema.optional(Schema.String),
 })
 type Input = typeof Input.Type
 const source = Schema.is(Schema.Struct({ data: Schema.Record(Schema.String, Schema.String) }))
 const destination = Schema.is(Schema.Struct({ accepts: Schema.Array(Schema.String) }))
 const empty = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }
+/** The parts Return presses in HTML. A checkbox answers to Space alone, which Rune presses itself. */
+const PRESSED_BY_RETURN = new Set(["button", "a", "summary", "option"])
+/** Attributes that point at another part by its DOM id. */
+const REFERENCES = new Set(["aria-labelledby", "aria-describedby", "aria-activedescendant"])
+/** Attributes of a part that change the name of the control it is inside. */
+const NAMING = new Set(["aria-label", "aria-hidden", "alt", "hidden", "inert"])
 export class Node {
 	widget?: WidgetNode
 	parent?: Node
@@ -63,6 +74,17 @@ export class Node {
 	events?: Renderer.Events
 	style?: ReturnType<ReturnType<typeof compileStyles>>
 	item?: Item
+	/** Its accessible name or shortcut comes from the words inside it, so a change there changes it. */
+	named = false
+	/** The name and value it was last given for a reader. */
+	said?: Readonly<Record<string, string>>
+	/** What a live part holds, and what of it a reader was last told. */
+	live?: Spoken["live"]
+	spoke?: string
+	/** The DOM id this part is indexed by, so the index forgets it when the id changes or the part goes. */
+	indexed?: string
+	/** Requests the main window answers from the patch itself: each ask is a new number. */
+	asks?: { takeFocus?: string; takeSelection?: string }
 	rect = empty
 	constructor(
 		readonly id: number,
@@ -93,6 +115,7 @@ function project(
 	width: number | undefined,
 	geometry: Set<Node>,
 	shares: readonly number[] | undefined,
+	find: (id: string) => Node | undefined,
 ): Item {
 	if (node.widget)
 		return {
@@ -114,17 +137,33 @@ function project(
 		attrs.clip = "1"
 		attrs.widget = node.attrs.get("data-surface") ?? ""
 	}
+	// `.mod-list .mod-row::before`: a feed of several rows numbers them.
+	if (node.has("mod-row") && node.parent?.has("mod-list")) {
+		const index = node.parent.children.filter((c) => c.has("mod-row")).indexOf(node)
+		attrs.marker = String(index + 1)
+		// `.mod-list .mod-row + .mod-row`.
+		if (index > 0) attrs["margin-top"] = "3"
+	}
 	if (sidebarGeometry(node.style?.classes ?? [], attrs, width) || node.has("split-pane")) geometry.add(node)
 	else geometry.delete(node)
 	if (node.has("split-pane") && node.parent && shares) {
 		const index = node.parent.children.filter((c) => c.has("split-pane")).indexOf(node)
 		attrs.grow = String((shares[index] ?? 1) * shares.length)
+		// `.split-pane:not(:only-child)`: each pane of a split floats on the theme by itself.
+		attrs.shadow = "page"
 	}
 	if (node.has("split-divider") && node.parent) attrs.panes = String(node.parent.id)
+	if (node.has("bucket") && node.has("busy")) attrs.arc = bucketRing(node.attrs.get("data-progress"))
 
-	for (const name of ["class", "title", "disabled", "draggable", "value"]) {
+	for (const name of ["class", "title", "disabled", "draggable", "value", "tabindex"]) {
 		const value = node.attrs.get(name)
 		if (value !== undefined) attrs[name] = value
+	}
+	if (node.tag === "input" || node.tag === "textarea") {
+		// What the editor itself enforces. A component sets `readonly` as an attribute or as a property.
+		const limit = node.attrs.get("maxlength")
+		if (limit !== undefined) attrs.maxlength = limit
+		if (isReadOnly(node.attrs)) attrs.readonly = "1"
 	}
 	if (node.tag === "img") {
 		const src = node.attrs.get("src")
@@ -135,21 +174,28 @@ function project(
 		const title =
 			node.parent?.attrs.get("aria-label") ??
 			node.parent?.children.find((child) => child.has("tab-title"))?.label()
-		attrs.monogram = Array.from(title ?? "")[0]?.toUpperCase() ?? "•"
+		attrs.monogram = firstGlyph(title ?? "").toUpperCase() || "•"
 	}
 	if (node.parent?.parent?.has("loading") && node.has("favicon")) attrs.pulse = "1"
-	if (node.tag === "button" || node.tag === "input") {
-		attrs.label =
-			node.attrs.get("aria-label") ??
-			node.children.find((c) => c.has("tab-title"))?.label() ??
-			(node.label() || attrs.title || "")
-	}
+	// What a reader is told: the role, name and states the DOM and ARIA give the part on the web.
+	const said = spoken(node, find)
+	node.named = said.fromContent
+	node.said = said.attrs
+	node.live = said.live
+	Object.assign(attrs, said.attrs)
+	if (node.attrs.has("inert")) attrs.inert = "1"
 	if (
 		node.parent?.events?.handlers.dragstart &&
-		(node.has("tab-select") || node.has("favorite-select") || node.has("pinned-folder-toggle"))
+		(node.has("tab-select") ||
+			node.has("favorite-select") ||
+			node.has("pinned-folder-toggle") ||
+			node.has("dl-open"))
 	)
 		attrs.dragSource = String(node.parent.id)
 	if (node.events) attrs.events = Object.keys(node.events.handlers).join(" ")
+	// A `mousedown` whose default is always cancelled: pressing the part leaves the keyboard where it was.
+	if (node.events?.options.mousedown?.preventDefault === "always") attrs.holdFocus = "1"
+	if (node.asks) Object.assign(attrs, node.asks)
 	if (node.parent?.has("today-zone") && node.has("tabs")) attrs.virtual = "1"
 	return { id: node.id, tag: node.tag, text: node.text, attrs, children: node.children.map((c) => c.id) }
 }
@@ -167,7 +213,7 @@ export const runeHost = (
 	write: (patch: Patch) => void,
 	send: (command: ShellCommand) => void,
 	surface?: Surface,
-	widgetDir?: string,
+	widgetDir?: string | Launch,
 ) => {
 	let environment = styleEnvironment(null)
 	let compute = compileStyles(environment)
@@ -184,6 +230,40 @@ export const runeHost = (
 	let width: number | undefined
 	let shares: readonly number[] | undefined
 	const live = new Map<number, Node>()
+	// The parts ARIA names by DOM id (`aria-labelledby`, `aria-activedescendant`), and those that
+	// name one: when an id moves to another part, what they say is worked out again.
+	const ids = new Map<string, Node>()
+	const referrers = new Set<Node>()
+	const unindex = (node: Node) => {
+		// Another part may have taken the id since: the index is then its.
+		if (node.indexed !== undefined && ids.get(node.indexed) === node) ids.delete(node.indexed)
+		node.indexed = undefined
+	}
+	const findId = (id: string) => {
+		const node = ids.get(id)
+		if (node?.attrs.get("id") !== id) return undefined
+		for (let n: Node | undefined = node; n; n = n.parent) if (n === root) return node
+		return undefined
+	}
+	// A change inside a part named by its content changes its name, however deep the change is.
+	const renamed = (from: Node | undefined) => {
+		for (let n = from; n; n = n.parent) if (n.named) dirty.add(n)
+		referrers.forEach((n) => dirty.add(n))
+	}
+	const noted = (node: Node, name: string) => {
+		if (name === "id") {
+			unindex(node)
+			const id = node.attrs.get("id")
+			if (id !== undefined) {
+				ids.set(id, node)
+				node.indexed = id
+			}
+			referrers.forEach((n) => dirty.add(n))
+		} else if (REFERENCES.has(name)) {
+			if ([...REFERENCES].some((each) => node.attrs.has(each))) referrers.add(node)
+			else referrers.delete(node)
+		} else if (NAMING.has(name)) renamed(node.parent)
+	}
 	const remove = (node: Node) => {
 		const parent = node.parent
 		if (!parent) return
@@ -192,9 +272,14 @@ export const runeHost = (
 		node.parent = undefined
 		dirty.add(parent)
 		detached.add(node)
+		renamed(parent)
 	}
 	let anchor: BrowserState["overlay"] = null
 	const refresh = () => live.forEach((node) => dirty.add(node))
+	// A flush that asked for a view transition of the tabs' arrangement numbers the tab lists it
+	// draws, so the native side glides their rows to their new places instead of landing them.
+	let glide: number | undefined
+	let glides = 0
 	const commit = () => {
 		const state = browser()
 		if (surface && !Equal.equals(anchor, state?.overlay ?? null)) {
@@ -224,6 +309,7 @@ export const runeHost = (
 					if (
 						n.has("te-page-blank") ||
 						n.has("settings-theme-swatch") ||
+						n.has("te-swatch") ||
 						n.has("intro") ||
 						n.item?.attrs.welcome
 					)
@@ -245,6 +331,8 @@ export const runeHost = (
 			}
 			widgets.get(node)?.close()
 			widgets.delete(node)
+			referrers.delete(node)
+			unindex(node)
 			if (expanded === node) expanded = undefined
 			if (live.delete(node.id)) drop.push(node.id)
 			node.children.forEach(forget)
@@ -258,13 +346,28 @@ export const runeHost = (
 			if (!dirty.delete(node)) return
 			if (surface && (node.has("ob-part") || node.has("ob-dots") || node.has("ob-tick")))
 				node.children.forEach((c) => dirty.add(c))
+			// What is in a card is drawn by whether the card is ticked, which no class says.
+			if (surface && isImportPart(node)) node.children.forEach((c) => dirty.add(c))
 			const style = compute(node, node.parent?.style)
 			if (style !== node.style) {
 				node.style = style
 				node.children.forEach((child) => dirty.add(child))
 			}
 			live.set(node.id, node)
-			const item = project(node, width, geometry, shares)
+			const item = project(node, width, geometry, shares, findId)
+			// VoiceOver watches the main window's own tree for live parts. A surface's tree is built
+			// only once a reader asks for it, so what a live part of a document comes to say is handed
+			// to AppKit to speak, and the surface's tree stays quiet about it.
+			// As on the web, a live region is announced when what it holds changes, not for what it held
+			// when it appeared: a page of status lines would otherwise be read out each time it is drawn.
+			// An alert is the exception, which a browser announces as it is shown.
+			const words = node.live?.words
+			if (surface && words !== node.spoke) {
+				const appeared = node.spoke === undefined
+				node.spoke = words
+				if (words && (!appeared || node.said?.role === "alert"))
+					surface.control(node.live?.assertive ? "alert" : "announce", words)
+			}
 			if (node.has("profile-track")) {
 				track = node
 				if (slide && width) {
@@ -276,6 +379,8 @@ export const runeHost = (
 					if (slide.settle) Object.assign(item.attrs, { settle: "1" })
 				}
 			}
+			if (glide !== undefined && node.has("tab-scroll"))
+				Object.assign(item.attrs, { glide: String(glide) })
 			if (
 				node.has("app") ||
 				node.has("little-arc") ||
@@ -285,12 +390,16 @@ export const runeHost = (
 			)
 				Object.assign(item.attrs, paint)
 			if (surface && !node.widget) panelStyle(node, item.attrs, surface.size(), state)
+			// A select is named for its setting and says its choice as its value, whatever its
+			// recipe draws from: the name a reader hears is this module's to give.
+			if (node.tag === "select" || node.tag === "option") Object.assign(item.attrs, node.said)
 			if (widgetDir && node.has("mod-widget") && !widgets.has(node)) widgets.set(node, undefined)
 			if (node.item && same(node.item, item)) return
 			node.item = item
 			put.push(item)
 		}
 		dirty.forEach(update)
+		glide = undefined
 		if (put.length || drop.length) write({ put, drop })
 		if (widgetDir && state)
 			for (const [owner, session] of widgets) {
@@ -327,6 +436,7 @@ export const runeHost = (
 		setText(node, value) {
 			node.text = value
 			dirty.add(node)
+			renamed(node.parent)
 			for (let p = node.parent; p; p = p.parent)
 				if (p.tag === "button") {
 					for (const sibling of p.children) if (sibling.tag === "img") dirty.add(sibling)
@@ -339,12 +449,14 @@ export const runeHost = (
 			if (value === undefined) node.attrs.delete(name)
 			else node.attrs.set(name, value)
 			dirty.add(node)
+			noted(node, name)
 		},
 		setProp(node, name, value) {
 			if (typeof value === "string" || typeof value === "number" || value === true)
 				node.attrs.set(name, String(value))
 			else node.attrs.delete(name)
 			dirty.add(node)
+			noted(node, name)
 			if (node.tag === "select") node.children.forEach((child) => dirty.add(child))
 		},
 		insertBefore(parent, node, ref) {
@@ -356,6 +468,7 @@ export const runeHost = (
 			else parent.children.push(node)
 			dirty.add(parent)
 			dirty.add(node)
+			renamed(parent)
 		},
 		remove,
 		parentOf: (node) => node.parent,
@@ -368,22 +481,58 @@ export const runeHost = (
 				dirty.add(node)
 			node.events = { handlers, dispatch, options }
 		},
+		viewTransition(update, types) {
+			if (types.includes("tabs")) {
+				glide = ++glides
+				for (const node of live.values()) if (node.has("tab-scroll")) dirty.add(node)
+			}
+			update()
+		},
 		commit,
 	}
 	type Listener = Parameters<HtmlSubscription.GlobalEvents["listen"]>[3]
-	const listeners = new Map<string, Set<Listener>>()
+	const listeners = new Map<string, Map<Listener, boolean>>()
 	const globalEvents: HtmlSubscription.GlobalEvents = {
-		listen(_target, event, _options, listener) {
-			const group = listeners.get(event) ?? new Set<Listener>()
+		listen(_target, event, options, listener) {
+			const group = listeners.get(event) ?? new Map<Listener, boolean>()
 			listeners.set(event, group)
-			group.add(listener)
+			group.set(listener, options.capture)
 			return () => group.delete(listener)
 		},
 	}
 	const fire = (event: string, payload: unknown) => {
 		const group = listeners.get(event)
-		group?.forEach((listener) => listener(payload, () => {}))
+		group?.forEach((_, listener) => listener(payload, () => {}))
 		return !!group?.size
+	}
+	/**
+	 * A key as the DOM delivers it: the document's capturing listeners, the innermost part that
+	 * handles keys, then the document. Any of them can cancel the default, which is Return
+	 * pressing the focused button. Answers whether anything was listening or pressed.
+	 */
+	const keydown = (target: Node, payload: Readonly<Record<string, unknown>>, press: () => boolean) => {
+		let prevented = false
+		const cancel = () => {
+			prevented = true
+		}
+		const group = listeners.get("keydown")
+		const hear = (capture: boolean) =>
+			group?.forEach((captures, listener) => {
+				if (captures === capture) listener({ ...payload, defaultPrevented: prevented }, cancel)
+			})
+		hear(true)
+		let heard = !!group?.size
+		for (let n: Node | undefined = target; n; n = n.parent) {
+			const handler = n.events?.handlers.keydown
+			if (!n.events || handler === undefined) continue
+			const prevent = n.events.options.keydown?.preventDefault
+			if (prevent === "always") cancel()
+			const event = { ...payload, defaultPrevented: prevented }
+			heard = n.events.dispatch("keydown", handler, event, prevent ? cancel : undefined) || heard
+			break
+		}
+		hear(false)
+		return (!prevented && press()) || heard
 	}
 	let expanded: Node | undefined
 	const toggle = (select?: Node) => {
@@ -393,9 +542,15 @@ export const runeHost = (
 			if (n && live.has(n.id)) {
 				if (n === expanded) n.attrs.set("expanded", "1")
 				else n.attrs.delete("expanded")
+				dirty.add(n)
 				n.children.forEach((child) => dirty.add(child))
 			}
 		commit()
+		// The open list takes the keyboard at its chosen row, as a native one does.
+		const options = select?.children.filter((child) => child.tag === "option") ?? []
+		const chosen = options.find((option) => option.attrs.get("value") === select?.attrs.get("value"))
+		const first = chosen ?? options[0]
+		if (first) surface?.control("focus", String(first.id))
 	}
 	let data: Readonly<Record<string, string>> = {}
 	const input = ({
@@ -411,6 +566,7 @@ export const runeHost = (
 		y = 0,
 		rect,
 		value,
+		inputType,
 	}: Input): boolean => {
 		const target = live.get(id)
 		if (!target) return false
@@ -427,8 +583,14 @@ export const runeHost = (
 					return false
 			}
 		}
-		if (target.widget && !(kind === "keydown" && value === "Escape"))
-			return target.widget.input({ id, kind, x, y, value })
+		if (target.widget && !(kind === "keydown" && value === "Escape")) {
+			const heard = target.widget.input({ id, kind, x, y, value })
+			// As in the DOM, the key reaches the mod's own handlers first and Return then presses its
+			// button. A mod's handler runs in its helper and its event has no `preventDefault`, so
+			// nothing there can cancel the press.
+			const pressed = kind === "keydown" && value === "Enter" && PRESSED_BY_RETURN.has(target.tag)
+			return (pressed && target.widget.input({ id, kind: "click", x, y, value })) || heard
+		}
 		if (kind === "keydown" && value && (id === 0 || value === "Escape"))
 			for (const session of widgets.values()) if (session?.keyboard(value)) return true
 		if (surface && expanded && kind === "keydown" && value === "Escape") {
@@ -482,6 +644,26 @@ export const runeHost = (
 			metaKey: meta,
 			defaultPrevented: false,
 		}
+		// Without a reported selection the caret follows the edit to the end of the new text.
+		const caret = (kind === "input" ? value : target.attrs.get("value"))?.length ?? 0
+		if (kind === "keydown")
+			return keydown(
+				target,
+				{
+					...target.rect,
+					x,
+					y,
+					value,
+					...key,
+					selectionStart: start ?? caret,
+					selectionEnd: end ?? caret,
+				},
+				() =>
+					value === "Enter" &&
+					!(shift || meta || ctrl || alt) &&
+					PRESSED_BY_RETURN.has(target.tag) &&
+					input({ id, kind: "click", rect }),
+			)
 		let handled = false
 		if (kind === "click") {
 			const tab = target.attrs.get("data-select-tab")
@@ -515,21 +697,32 @@ export const runeHost = (
 					value,
 					...key,
 					checked: !target.attrs.has("checked"),
+					// Rune names the edit. Length alone calls typing over a selection a deletion.
 					inputType:
-						(value?.length ?? 0) < (target.attrs.get("value")?.length ?? 0)
+						inputType ??
+						((value?.length ?? 0) < (target.attrs.get("value")?.length ?? 0)
 							? "deleteContentBackward"
-							: "insertText",
-					selectionStart: start ?? target.attrs.get("value")?.length ?? 0,
-					selectionEnd: end ?? target.attrs.get("value")?.length ?? 0,
+							: "insertText"),
+					selectionStart: start ?? caret,
+					selectionEnd: end ?? caret,
 				}) || handled
-			if (kind === "keydown" && value === "Escape") return fire("keydown", key) || dispatched
 			return dispatched
 		}
-		return kind === "keydown" ? fire("keydown", key) : handled
+		return handled
+	}
+	// An overlay document asks its own native surface. The main window has no such
+	// line, so its fields are focused and selected by the patch that carries the ask.
+	let asked = 0
+	const ask = (node: Node, name: "takeFocus" | "takeSelection") => {
+		node.asks = { ...node.asks, [name]: String(++asked) }
+		dirty.add(node)
+		commit()
 	}
 	const html = Html.Host.of({
 		focus: (node) => {
-			if (node instanceof Node) surface?.control("focus", String(node.id))
+			if (!(node instanceof Node)) return
+			if (surface) surface.control("focus", String(node.id))
+			else ask(node, "takeFocus")
 		},
 		blur: (node) => {
 			if (node instanceof Node) surface?.control("blur", String(node.id))
@@ -539,7 +732,9 @@ export const runeHost = (
 		},
 		measure: (node) => (node instanceof Node ? node.rect : empty),
 		select: (node) => {
-			if (node instanceof Node) surface?.control("select", String(node.id))
+			if (!(node instanceof Node)) return
+			if (surface) surface.control("select", String(node.id))
+			else ask(node, "takeSelection")
 		},
 		requestSubmit: () => false,
 		showPicker: () => false,
@@ -562,6 +757,8 @@ export const runeHost = (
 		},
 		windowBlur: () => fire("blur", {}),
 		dividerIndex,
+		/** How many DOM ids the index holds: only those of parts still in the tree, or awaiting a commit. */
+		indexed: () => ids.size,
 		refresh: () => {
 			refresh()
 			commit()

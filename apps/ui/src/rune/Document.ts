@@ -1,4 +1,4 @@
-import { LittleArcId, type BrowserState, type ShellCommand } from "@bark/protocol"
+import { LittleArcId, type BrowserState, type ShellCommand, type SyncRequest } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { Renderer } from "@effect/ui"
 import { Deferred, Effect } from "effect"
@@ -11,16 +11,33 @@ import { Overlay } from "../Overlay.ts"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
 import type { PictureStream } from "./Pictures.ts"
+import type { Launch } from "./Widgets.ts"
 import { offscreenInput } from "./offscreen.ts"
+
+/** What a document says to the shell, as the web UI's preload does over IPC. */
+type Outgoing =
+	| [channel: typeof Channel.ready, payload: null]
+	| [channel: typeof Channel.command, payload: typeof ShellCommand.Encoded]
+	| [channel: typeof Channel.sync, payload: SyncRequest]
+
+// The overlays that draw in a `.palette-layer`. Their exit is a fade in place, which AppKit
+// plays on the last frame they drew.
+const PALETTE_LAYERS: ReadonlySet<string> = new Set([
+	"Palette",
+	"Archive",
+	"Shortcuts",
+	"Feedback",
+	"Settings",
+])
 
 // A document has its own subscriptions, element IDs, input focus and native layer.
 // Only web content goes through the page engine.
 export function runeDocument(
 	id: number,
 	write: (line: string) => void,
-	send: (channel: string, payload: typeof ShellCommand.Encoded | null) => void,
+	send: (...message: Outgoing) => void,
 	fixture?: string,
-	widgetDir?: string,
+	widgetDir?: string | Launch,
 	pictures?: PictureStream,
 ) {
 	let size = { width: 1, height: 1 }
@@ -32,6 +49,8 @@ export function runeDocument(
 		{
 			ready: () => send(Channel.ready, null),
 			send: (payload) => send(Channel.command, payload),
+			// The passphrase stays out of the commands, as the preload's own message does.
+			sync: (request) => send(Channel.sync, request),
 			onState: (listener) => {
 				receiveState = listener
 				return () => {
@@ -141,7 +160,9 @@ export function runeDocument(
 						control(
 							"hitTest",
 							after ? "capture" : "pass",
-							before === "Palette" ? { duration: PALETTE_EXIT_MS / 1000 } : undefined,
+							before !== undefined && PALETTE_LAYERS.has(before)
+								? { duration: PALETTE_EXIT_MS / 1000 }
+								: undefined,
 						)
 				} else if (measure && state === null) control("measure", view ?? "")
 				if (view === "little") {

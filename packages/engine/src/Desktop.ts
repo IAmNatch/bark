@@ -3,7 +3,7 @@
  * own place in it (its paths, the system's appearance, being the default browser). Like `Engine`, the
  * browser reaches it only through this service; `electron/ElectronDesktop.ts` is Electron's.
  */
-import type { AppMenu, DefaultBrowserRoute, Scheme } from "@bark/protocol"
+import type { AppMenu, DefaultBrowserRoute, HostFeature, Scheme } from "@bark/protocol"
 import { Context, Data, type Effect, type Option, type Stream } from "effect"
 import type { HostWindow } from "./Engine.ts"
 
@@ -71,6 +71,13 @@ export interface DesktopDefinition {
 	readonly processMemory?: () => ReadonlyMap<number, number>
 	/** Shows the menu at the pointer, or at `x`, `y` in `window`. */
 	readonly popup: (items: ReadonlyArray<MenuItem>, window?: HostWindow, x?: number, y?: number) => void
+	/**
+	 * A host with no menu of the system's to pop up: the browser draws a profile's and a download's menus
+	 * itself, as it does a tab's, rather than ask `popup` for one that never shows.
+	 */
+	readonly drawsMenus?: boolean
+	/** What the UI offers of the app and its desktop that this host cannot do; the browser leaves it out. */
+	readonly unsupported?: ReadonlyArray<HostFeature>
 	/**
 	 * Shows the app menu's `menu`, or all of it with each menu as a submenu when `null`, at `x`, `y` in
 	 * `window`: off macOS the system draws no menu bar, and the unified top bar opens its menus with this.

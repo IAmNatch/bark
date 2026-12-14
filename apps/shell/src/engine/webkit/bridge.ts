@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
 import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
+import { certificateError, netError } from "./errors.ts"
 
 const keyRequest = Schema.TaggedStruct("SecurityKey", {
 	id: Schema.Int,
@@ -21,7 +22,7 @@ export const webKit = (executable: string, assets: string, handleLine?: (line: s
 	const write = (line: string) => {
 		if (child.stdin.writable) child.stdin.write(line + "\n")
 	}
-	const { transport, receive, dispatch } = webKitTransport(write, () => child.stdin.end())
+	const { transport, receive, dispatch, ask } = webKitTransport(write, () => child.stdin.end())
 	child.stdin.on("error", transport.quit)
 	createInterface({ input: child.stdout }).on("line", (line) => {
 		if (!handleLine?.(line)) receive(line)
@@ -37,7 +38,7 @@ export const webKit = (executable: string, assets: string, handleLine?: (line: s
 			resolve(1)
 		})
 	})
-	return { transport, exited, write, dispatch }
+	return { transport, exited, write, dispatch, ask }
 }
 
 /** The standalone child and the embedded WKWebView use the same commands and native events. */
@@ -82,8 +83,35 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 				}
 				if (event._tag === "Start" || event._tag === "Commit" || event._tag === "Crash")
 					readers.get(event.id)?.cancel()
+				if (event._tag === "Failed") {
+					const { code, message } = netError(event.message, event.domain, event.code)
+					return dispatch({ _tag: "Failed", id: event.id, message, code })
+				}
+				if (event._tag === "Certificate") {
+					const { code, ...asked } = event
+					return dispatch({ ...asked, error: certificateError(code) })
+				}
 				dispatch(event)
 			},
+		})
+	/**
+	 * Sends `request` and waits for the native side's answer to it, however long that takes: what it asks
+	 * a person (an alert, a file picker) is answered when they answer.
+	 */
+	// BOUNDARY: the native side's answer is decoded by whoever asked.
+	const call = (request: Readonly<Record<string, unknown>>) =>
+		Effect.suspend(() => {
+			if (stopped) return failed("WebKit stopped")
+			const serial = ++next
+			return Effect.callback<unknown, RequestFailed>((resume) => {
+				// The embedded host can reply during the write.
+				pending.set(serial, resume)
+				try {
+					write(JSON.stringify({ ...request, serial }))
+				} catch (cause) {
+					resume(failed(cause))
+				}
+			}).pipe(Effect.ensuring(Effect.sync(() => pending.delete(serial))))
 		})
 	const transport: Transport = {
 		name: "WebKit",
@@ -107,26 +135,13 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 			write(JSON.stringify(cmd))
 		},
 		request: (request) =>
-			Effect.suspend(() => {
-				if (stopped) return failed("WebKit stopped")
-				const serial = ++next
-				return Effect.callback<unknown, RequestFailed>((resume) => {
-					// The embedded host can reply during the write.
-					pending.set(serial, resume)
-					try {
-						write(JSON.stringify({ ...request, serial }))
-					} catch (cause) {
-						resume(failed(cause))
-					}
-				}).pipe(
-					Effect.timeoutOrElse({
-						duration: "15 seconds",
-						orElse: () => failed("WebKit request timed out"),
-					}),
-					Effect.ensuring(Effect.sync(() => pending.delete(serial))),
-				)
-			}),
+			call(request).pipe(
+				Effect.timeoutOrElse({
+					duration: "15 seconds",
+					orElse: () => failed("WebKit request timed out"),
+				}),
+			),
 		quit,
 	}
-	return { transport, receive, dispatch }
+	return { transport, receive, dispatch, ask: call }
 }

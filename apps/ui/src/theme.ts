@@ -317,6 +317,22 @@ export const shuffledColors = (count: number, scheme: Scheme, roll: Roll): Reado
 }
 
 /**
+ * A Favorite's ring in its icon's main colour, on a sidebar drawn in `scheme`: vivid colours keep their
+ * hue and are lightened or deepened until they stand out from the sidebar; black and white icons (X's,
+ * Notion's) ring in near white on a dark sidebar and near black on a light one.
+ */
+export const ringOf = (tint: ThemeColor, scheme: Scheme): Hsl => {
+	const hsl = hslOfHex(tint)
+	if (hsl.s < 0.2 || hsl.l <= 0.08 || hsl.l >= 0.95)
+		return { h: 0, s: 0, l: scheme === "Light" ? 0.16 : 0.9 }
+	return {
+		h: hsl.h,
+		s: Math.max(hsl.s, 0.55),
+		l: scheme === "Light" ? clamp(hsl.l, 0.38, 0.55) : clamp(hsl.l, 0.6, 0.74),
+	}
+}
+
+/**
  * Whether a Favorite's icon is monochrome light or dark, and would vanish against a card of the same
  * tone (a white GitHub icon on a light card, or a black one on a dark card). Vivid and mid-tone icons
  * read on either side, and return `null`.

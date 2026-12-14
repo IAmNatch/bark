@@ -59,6 +59,32 @@ it("patches only the changed rows and keeps presses bound across moves and remov
 		])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("tells the tab list to glide when the tabs' arrangement changes, and for nothing else", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+		yield* Queue.take(patches)
+		const state = sidebar(3)
+		const [first, second, third] = state.tabs
+		const glides = (patch: Patch) => patch.put.flatMap((item) => item.attrs.glide ?? [])
+		yield* shell.state(state)
+		expect(glides(yield* Queue.take(patches))).toEqual([])
+		yield* shell.state(withSelection(state, second!.id))
+		expect(glides(yield* Queue.take(patches))).toEqual([])
+		const retitled = { ...state, tabs: [{ ...first!, title: "Renamed" }, second!, third!] }
+		yield* shell.state(withSelection(retitled, second!.id))
+		expect(glides(yield* Queue.take(patches))).toEqual([])
+		const moved = { ...retitled, tabs: [second!, retitled.tabs[0]!, third!] }
+		yield* shell.state(withSelection(moved, second!.id))
+		const glide = yield* Queue.take(patches)
+		expect(glides(glide)).toEqual(["1"])
+		expect(glide.put.find((item) => item.attrs.glide)?.attrs.class).toContain("tab-scroll")
+		// The mark is the flush's own: the next one that redraws the list carries a new number or none.
+		yield* shell.state(withSelection({ ...moved, tabs: moved.tabs.slice(1) }, second!.id))
+		expect(glides(yield* Queue.take(patches))).toEqual(["2"])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
 it("routes measured anchors, secondary clicks, middle clicks and resizes through App", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
@@ -275,3 +301,71 @@ it("previews the hovered split edge, clears on exit and sends only a valid edge 
 		doc.dispose()
 	}
 })
+
+it("keeps the dragged row's element when the drag adds the empty zones", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		yield* shell.state(sidebar(3))
+		const { put } = yield* Queue.take(patches)
+		const rows = put.find((i) => i.attrs.virtual)!.children
+		expect(input({ kind: "dragstart", id: rows[0]! })).toBe(true)
+		const started = yield* Queue.take(patches)
+		// Rune holds the drag on the pressed element. A rebuilt row would end it without a drop.
+		expect(started.drop).toEqual([])
+		expect(started.put.map((item) => item.attrs.class)).toEqual(
+			expect.arrayContaining(["favorites-zone empty", "pinned-zone empty"]),
+		)
+		expect(input({ kind: "dragend", id: rows[0]! })).toBe(true)
+		yield* Effect.sleep(30)
+		expect(shell.sent).toContainEqual({ _tag: "EndedTabDrag" })
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("asks the main window to focus and select a name field in the patch that shows it", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const state = sidebar(2)
+		yield* shell.state(state)
+		yield* Queue.take(patches)
+		const field = (renaming: string) =>
+			Effect.gen(function* () {
+				yield* shell.state({
+					...state,
+					renamingTab: state.tabs.find((tab) => tab.id === renaming)!.id,
+				})
+				// The field arrives first, the requests with the commands that follow its render.
+				let asked: Patch["put"][number] | undefined
+				while (asked?.attrs.takeSelection === undefined)
+					asked = (yield* Queue.take(patches)).put.find((item) => item.tag === "input") ?? asked
+				return asked.attrs
+			})
+		const first = yield* field("0")
+		expect(first).toMatchObject({ takeFocus: expect.any(String), takeSelection: expect.any(String) })
+		const second = yield* field("1")
+		// Each request is new to Rune, even on a field with the same shape.
+		expect(second.takeFocus).not.toBe(first.takeFocus)
+		expect(second.takeSelection).not.toBe(first.takeSelection)
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("falls back to a tab's first character whole, an emoji or a flag included", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((patch) => Queue.offerUnsafe(patches, patch))
+		yield* Queue.take(patches)
+		const state = sidebar(3)
+		const titles = ["🇩🇪 Berlin", "👩‍💻 Notes", "éclair"]
+		const tabs = state.tabs.map((tab, i) => ({
+			...tab,
+			title: titles[i]!,
+			favicon: "https://example.org/favicon.ico",
+		}))
+		yield* shell.state({ ...state, tabs })
+		const patch = yield* Queue.take(patches)
+		expect(patch.put.flatMap((item) => item.attrs.monogram ?? [])).toEqual(["🇩🇪", "👩‍💻", "É"])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))

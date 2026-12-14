@@ -1,7 +1,10 @@
 // The overlay owns a monotonic presentation clock. State publications and resizes
 // can change the scene, but only a new phase or keyed step starts a new track.
-use super::{DrawEnv, Id, Item, TILE, Tree};
-use rune::{El, ImageCache, Pixels, TextStyle, col, color::hex, text};
+use super::{DrawEnv, Id, Item, TILE, Tree, paint};
+use rune::{
+    Anim, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Shadow, Spring,
+    TextStyle, col, color::hex, text,
+};
 use std::time::Instant;
 
 const MARK: f32 = 144.;
@@ -10,39 +13,13 @@ const EYE_Y: f32 = 17.45 / 64.;
 const EYE_R: f32 = 2.21 / 64.;
 const RISE: f32 = 0.46;
 const STAGGER: f32 = 0.05;
+// `.ob-dots` waits for the mark to step up, then fades in. It fades out as the mark steps back.
+const DOTS_WAIT: f32 = 0.3;
+const DOTS_IN: f32 = 0.4;
+const DOTS_OUT: f32 = 0.16;
+// How long `Intro.swift` fades the cover for when motion is reduced.
+const FADE: f32 = 0.3;
 const DOG: &str = include_str!("../../../../../assets/brand/mark-color.svg");
-
-// Keep the actions outside the scrolling region. Long profile lists and
-// import problems must still leave a way to continue or skip the step.
-pub(super) fn step(tree: &Tree, item: &Item, env: DrawEnv, max: f32) -> El {
-    let gap = item
-        .attrs
-        .get("gap")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(12.);
-    let mut body = col()
-        .key("onboarding-body")
-        .w_full()
-        .items_center()
-        .gap(gap)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
-        .min_h(0.)
-        .max_h(max);
-    let mut footer = None;
-    for &id in &item.children {
-        let child = &tree.nodes[&id];
-        if !child.attrs.contains_key("hidden") {
-            if child.class("ob-footer") {
-                footer = Some(tree.element(id, env));
-            } else {
-                body = body.child(tree.element(id, env));
-            }
-        }
-    }
-    col().gap(gap).child(body).children(footer)
-}
 
 // The elapsed fraction is the x coordinate of the curve, not its parameter.
 // Leave y unclamped so both the ink and the blink can overshoot.
@@ -70,6 +47,10 @@ fn ease(t: f32) -> f32 {
 }
 fn pop(t: f32) -> f32 {
     bezier(t, 0.34, 1.56, 0.64, 1.)
+}
+// CSS `ease-out`, which the plain fades run on.
+fn fade(t: f32) -> f32 {
+    bezier(t, 0., 0., 0.58, 1.)
 }
 fn num(n: &Item, k: &str) -> f32 {
     n.attrs
@@ -176,6 +157,7 @@ pub(super) struct Scene {
     build_duration: f32,
     reveal_length: f32,
     reveal_radius: f32,
+    size: [f32; 2],
     first_beat: f32,
     start: Instant,
     phase_at: Instant,
@@ -187,6 +169,10 @@ pub(super) struct Scene {
     art: Art,
     pub ticking: bool,
     pub ready: bool,
+    // A fixture has no system setting to read.
+    pub reduced: bool,
+    // Reduce Motion as the last frame knew it.
+    calm: bool,
 }
 impl Scene {
     pub fn new(item: &Item, cache: Option<&ImageCache>) -> Self {
@@ -199,6 +185,7 @@ impl Scene {
             build_duration: num(item, "reveal"),
             reveal_length: num(item, "revealLength"),
             reveal_radius: 0.,
+            size: [0.; 2],
             first_beat: num(item, "dot"),
             start: now,
             phase_at: now,
@@ -210,11 +197,14 @@ impl Scene {
             art: Art::new(cache, item.class("dark")),
             ticking: true,
             ready: false,
+            reduced: false,
+            calm: false,
         }
     }
     pub fn observe(&mut self, item: &Item, cache: Option<&ImageCache>) {
         if item.id == self.id {
-            self.reveal_radius = 0.8 * num(item, "width").max(num(item, "height"));
+            self.size = [num(item, "width"), num(item, "height")];
+            self.reveal_radius = 0.8 * self.size[0].max(self.size[1]);
             let phase = &item.attrs["phase"];
             if phase != &self.phase {
                 self.phase = phase.clone();
@@ -266,57 +256,251 @@ impl Scene {
     }
     // The paper is still until the first note. Core Animation handles the
     // replay fade. Give variable refresh displays time to ramp up before motion.
+    //
+    // It is still again once the clear middle of the mask has passed the farthest corner of
+    // the enlarged mark, and all through the fade that stands in for the reveal. Core
+    // Animation finishes either alone, and Rune wakes once to take the cover away.
     pub fn idle_delay(&self) -> Option<f64> {
+        if self.phase == "Opening" {
+            return self.clears_in().map(f64::from);
+        }
         let delay = self.first_beat - self.elapsed(self.start) - 0.1;
         (self.phase == "Building" && delay > 0.).then_some(f64::from(delay))
     }
+    // How long the cover has left once nothing on it moves, if it is that far along.
+    fn clears_in(&self) -> Option<f32> {
+        let p = self.elapsed(self.phase_at);
+        if self.opened(p, self.calm) {
+            return None;
+        }
+        if self.calm || self.reveal_length <= 0. {
+            return Some(FADE - p);
+        }
+        if self.clear(p) < MARK * 1.22 {
+            return None;
+        }
+        let (mut still, mut gone) = (p, self.reveal_length);
+        for _ in 0..12 {
+            let mid = (still + gone) / 2.;
+            if self.opened(mid, false) {
+                gone = mid
+            } else {
+                still = mid
+            }
+        }
+        Some(gone - p)
+    }
     pub fn advance(&mut self, reduced: bool, lead: f32) {
+        let reduced = reduced || self.reduced;
+        self.calm = reduced;
         // Sample every track once at the expected presentation time. Uneven
         // main-queue wakeups must not change the spacing between poses.
         self.frame_at = Instant::now() + std::time::Duration::from_secs_f32(lead.clamp(0., 0.05));
         let duration = match self.phase.as_str() {
             "Building" if reduced => self.first_beat + 0.4,
             "Building" => self.build_duration,
-            "Onboarding" if reduced => 0.24,
-            "Onboarding" | "Returning" => 0.48,
-            "Opening" if !reduced && self.reveal_length > 0. => {
-                // Once the clear part of the compositor mask covers even
-                // the farthest corner of the enlarged mark, nothing moves
-                // under it. Let Core Animation finish the reveal alone.
-                let t = self.elapsed(self.phase_at) / self.reveal_length;
-                let clear = self.reveal_radius * bezier(t, 0.7, 0., 0.25, 1.);
-                if clear >= MARK * 1.22 {
-                    0.
-                } else {
-                    self.reveal_length
-                }
-            }
+            "Onboarding" => DOTS_WAIT + DOTS_IN,
+            "Returning" => 0.48,
+            // Until the frame after the window is clear, which draws nothing: whenever the
+            // mask comes off after that, there is no cover under it to show for a frame.
+            // `idle_delay` rests most of the way there.
+            "Opening" if !self.opened(self.elapsed(self.phase_at), reduced) => f32::INFINITY,
             _ => 0.,
         };
         let entering = self.phase == "Onboarding"
             && self.step > 0
-            && self.elapsed(self.step_at) < if reduced { 0.15 } else { self.step_duration };
+            && self.elapsed(self.step_at) < if reduced { 0.2 } else { self.step_duration };
         let leaving = self.leaving && self.elapsed(self.leave_at) < 0.15;
         self.ticking = self.elapsed(self.phase_at) < duration
             || (if self.leaving { leaving } else { entering });
     }
+    // Whether the opening has left none of the cover in the window: the clear middle of the
+    // mask has passed the corner farthest from the eye (`reveal` in `Intro.swift`), or the
+    // fade that stands in for it has run out.
+    fn opened(&self, p: f32, reduced: bool) -> bool {
+        if reduced || self.reveal_length <= 0. {
+            return p >= FADE;
+        }
+        let [w, h] = self.size;
+        let corner = (w / 2. + MARK * (0.5 - EYE_X)).hypot(h / 2. + MARK * (0.5 - EYE_Y));
+        p >= self.reveal_length || self.clear(p) >= corner
+    }
+    // The radius of the mask's clear middle, which starts as the eye.
+    fn clear(&self, p: f32) -> f32 {
+        let hole = MARK * EYE_R;
+        hole + (self.reveal_radius - hole) * bezier(p / self.reveal_length, 0.7, 0., 0.25, 1.)
+    }
     fn elapsed(&self, at: Instant) -> f32 {
         self.frame_at.saturating_duration_since(at).as_secs_f32()
     }
-    pub fn step_motion(&self, item: &Item, el: El, reduced: bool) -> El {
+    // What the `.ob-*` rules in `styles.css` draw beyond a box, a fill and a font: the paper's
+    // own shadows, rings and washes, and how each thing on a step comes and goes.
+    pub fn dress(&self, item: &Item, mut el: El, reduced: bool) -> El {
+        let Some(welcome) = item.attrs.get("welcome") else {
+            return el;
+        };
+        let reduced = reduced || self.reduced;
+        let dark = welcome == "dark";
+        let attr = |k: &str| item.attrs.get(k).map(String::as_str);
+        let tint = |k: &str| attr(k).and_then(hex);
+        let ink = hex(ink(dark)).unwrap();
+        // `.ob :focus-visible`.
+        let ring = ink.alpha(0.7);
+        let drop = |y: f32, blur: f32, alpha: f32| Shadow {
+            y,
+            blur,
+            color: Color::BLACK.alpha(alpha),
+            ..Shadow::default()
+        };
+        let inset = |y: f32, spread: f32, color: Color| Shadow {
+            y,
+            spread,
+            color,
+            inset: true,
+            ..Shadow::default()
+        };
+        let slides = if reduced {
+            Anim::INSTANT
+        } else {
+            Curve::tween(0.32, Easing::cubic(0.32, 0.72, 0., 1.)).into()
+        };
+        if item.class("ob") {
+            // The step takes the keyboard so Tab starts from it. It shows no ring for that.
+            el = el.no_focus_ring();
+        }
+        if item.class("ob-part") {
+            el = el
+                .box_shadow(drop(1., 2., 0.05))
+                .focus_ring(2., -2., ring)
+                .press_scale(0.985)
+                .checked(attr("checked") == Some("1"));
+            if item.class("ob-part-usage") {
+                el = el.role("switch");
+            }
+            // While its things are brought over, a row is only a line of the list.
+            if attr("still").is_some() {
+                el = el.inert();
+            }
+        }
+        if let Some((start, end)) = attr("wash").and_then(|v| v.split_once(' '))
+            && let (Some(start), Some(end)) = (hex(start), hex(end))
+        {
+            el = el
+                .linear_gradient(150f32.to_radians(), [(0., start), (1., end)])
+                .box_shadow(inset(1., 0., Color::WHITE.alpha(0.28)))
+                .box_shadow(inset(0., 0.5, Color::BLACK.alpha(0.12)));
+        }
+        if let Some(light) = tint("shimmer") {
+            el = el.clip_rounded(num(item, "radius"));
+            // With motion reduced the light waits outside the bone and never crosses it.
+            if !reduced {
+                el = el.child(
+                    col()
+                        .absolute(0., 0.)
+                        .w_full()
+                        .h_full()
+                        .inert()
+                        .linear_gradient(
+                            100f32.to_radians(),
+                            [(0.3, light.alpha(0.)), (0.5, light), (0.7, light.alpha(0.))],
+                        )
+                        .looping(LoopSpec::slide(1.1, [-1., 0.], [1., 0.]).easing(Easing::LINEAR)),
+                );
+            }
+        }
+        if item.class("ob-bar") {
+            el = el
+                .role("progressbar")
+                .label(attr("label").unwrap_or_default());
+        }
+        if let Some(part) = attr("fraction").and_then(|v| v.parse::<f32>().ok()) {
+            el = el.w_frac(part.clamp(0., 1.)).h_full();
+            if !reduced {
+                el = el.animate_layout().motion(Spring::new(0.42, 0.));
+            }
+        }
+        if let Some(dot) = tint("bullet") {
+            // Where a browser hangs a disc: two thirds of the letters' height out from the
+            // words, half that across, in the middle of the first line.
+            let font = paint::font(item);
+            let out = font.size * 0.64;
+            let across = out / 2.;
+            el = el.child(
+                col()
+                    .absolute(-out - 2., (font.line_px() - across) / 2.)
+                    .w(across)
+                    .h(across)
+                    .radius(across / 2.)
+                    .fill(dot)
+                    .inert(),
+            );
+        }
+        if item.class("ob-button") {
+            el = el.focus_ring(2., 2., ring);
+            if attr("disabled").is_none() {
+                el = el.press_scale(0.97);
+                if item.class("primary") {
+                    el = el
+                        .box_shadow(drop(1., 2., 0.14))
+                        .box_shadow(drop(6., 16., 0.14));
+                }
+            }
+        }
+        if item.class("ob-window") {
+            el = preview(el, item)
+                .box_shadow(Shadow {
+                    spread: 0.5,
+                    ..drop(0., 0., 0.2)
+                })
+                .box_shadow(drop(2., 4., 0.06))
+                .box_shadow(drop(18., 44., 0.2));
+        }
+        if item.class("ob-swatch") {
+            // The web draws the ring of the chosen theme and the keyboard's in one place, so
+            // the chosen one cannot show that it has the keyboard. Here the chosen theme's ring
+            // is a part of its own, two points out and two wide, and the keyboard's goes round it.
+            let picked = tint("picked");
+            if let Some(line) = picked {
+                let side = num(item, "width") + 2. * 4.;
+                el = el.child(
+                    col()
+                        .absolute(-4., -4.)
+                        .w(side)
+                        .h(side)
+                        .radius(side / 2.)
+                        .border(2., line)
+                        .inert(),
+                );
+            }
+            el = el
+                .focus_ring(2., if picked.is_some() { 5. } else { 2. }, ring)
+                .press_scale(0.94);
+        }
+        if let Some(x) = attr("slide").and_then(|v| v.parse::<f32>().ok()) {
+            el = el.offset(x, 0.).offset_motion(slides);
+        }
+        if item.class("ob-dots") {
+            let p = self.elapsed(self.phase_at);
+            el = el.opacity(match self.phase.as_str() {
+                "Onboarding" => fade((p - DOTS_WAIT) / DOTS_IN),
+                "Returning" => 1. - fade(p / DOTS_OUT),
+                _ => 1.,
+            });
+        }
         let t = self.elapsed(self.step_at);
         if self.leaving && item.class("ob") {
-            let v = ease(self.elapsed(self.leave_at) / 0.15);
+            let v = fade(self.elapsed(self.leave_at) / 0.15);
             return el
                 .inert()
                 .opacity(1. - v)
                 .offset(0., if reduced { 0. } else { -8. * v });
         }
-        if item.attrs.contains_key("rise") {
+        if item.attrs.contains_key("stagger") {
+            // With motion reduced everything on a step fades in at once.
             let v = if reduced {
-                ease(t / 0.15)
+                fade(t / 0.2)
             } else {
-                ease((t - self.step_delay - num(item, "rise") * STAGGER) / RISE)
+                ease((t - self.step_delay - num(item, "stagger") * STAGGER) / RISE)
             };
             return el
                 .opacity(v)
@@ -330,7 +514,9 @@ impl Scene {
         let onboard = self.phase == "Onboarding";
         let returning = self.phase == "Returning";
         let opening = self.phase == "Opening";
-        let settled = onboard || returning || opening || self.phase == "Built";
+        // From the first step on the dog is whole, however much of its build was skipped.
+        // Opened with no steps to come, the build plays on under the opening.
+        let settled = item.class("settled");
         let lift = if onboard {
             ease(p / 0.48)
         } else if returning {
@@ -378,7 +564,14 @@ impl Scene {
             ease((t - num(item, "wordmark")) / 0.7)
         };
         let name = if onboard {
-            1. - bezier(p / 0.24, 0.25, 0.1, 0.25, 1.)
+            // It fades from what it had come to: skipped before its beat, it never shows.
+            let was = t - p;
+            let shown = if reduced {
+                bezier((was - num(item, "dot")) / 0.4, 0., 0., 0.58, 1.)
+            } else {
+                ease((was - num(item, "wordmark")) / 0.7)
+            };
+            shown * (1. - bezier(p / 0.24, 0.25, 0.1, 0.25, 1.))
         } else if returning {
             bezier((p - 0.2) / 0.24, 0.25, 0.1, 0.25, 1.)
         } else if reduced {
@@ -419,7 +612,10 @@ impl Scene {
             self.elapsed(self.start)
         };
         let p = self.elapsed(self.phase_at);
-        let reduced = env.reduced_motion;
+        let reduced = env.reduced_motion || self.reduced;
+        if self.phase == "Opening" && self.opened(p, reduced) {
+            return col().key(id.to_string()).w_full().h_full().inert();
+        }
         let pose = self.pose(item, t, p, reduced);
         let dark = self.art.dark;
         let base = hex(paper(dark)).unwrap();
@@ -597,61 +793,134 @@ fn hop_pose(t: f32) -> (f32, f32, f32) {
     (1., 1., 0.)
 }
 
-pub fn preview(mut el: El, dark: bool) -> El {
-    let ink = if dark {
-        rune::Color::WHITE
-    } else {
-        rune::Color::BLACK
+// `.ob-window`: the browser in small, in the theme the item carries the roles of. Its sidebar
+// has the field, Favorites and rows down the left, and the page it frames is on the right.
+fn preview(mut el: El, item: &Item) -> El {
+    let role = |name: &str| item.attrs.get(name).and_then(|v| hex(v));
+    let dark = item.attrs.get("scheme").is_some_and(|s| s == "dark");
+    let text = role("ink-text").unwrap_or(Color::BLACK);
+    let hover = role("ink-hover").unwrap_or(Color::WHITE.alpha(0.38));
+    let block = |x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color| {
+        col().absolute(x, y).w(w).h(h).radius(r).fill(fill).inert()
     };
-    let block = |x, y, w, h, r| {
-        col()
-            .absolute(x, y)
-            .w(w)
-            .h(h)
-            .radius(r)
-            .fill(ink.alpha(0.13))
-    };
+    // The window's padding, then the sidebar's.
+    let (left, top, side) = (6. + 4., 6. + 4., 80. - 4. - 8.);
     for i in 0..3 {
-        el = el
-            .child(block(9. + 9. * i as f32, 9., 5., 5., 2.5))
-            .child(block(8. + 21. * i as f32, 45., 18., 17., 4.));
-    }
-    el = el
-        .child(block(8., 23., 60., 15., 4.))
-        .child(block(7., 83., 62., 16., 4.).fill(rune::Color::WHITE.alpha(0.32)));
-    for i in 0..3 {
+        // The window's three buttons, as dots of the theme's text.
         el = el.child(block(
-            12.,
-            72. + 17. * i as f32,
-            if i == 2 { 27. } else { 42. },
-            4.,
-            2.,
+            left + 0.4 + 10. * i as f32,
+            top + 0.4,
+            5.2,
+            5.2,
+            2.6,
+            text.alpha(text.a * 0.3),
         ));
     }
+    let mut y = top + 6. + 4. + 5.;
+    el = el.child(block(
+        left,
+        y,
+        side,
+        13.,
+        5.,
+        role("ink-field").unwrap_or(hover),
+    ));
+    y += 13. + 5.;
+    let tile = (side - 2. * 4.) / 3.;
+    for i in 0..3 {
+        el = el.child(block(
+            left + (tile + 4.) * i as f32,
+            y,
+            tile,
+            16.,
+            5.,
+            hover,
+        ));
+    }
+    y += 16. + 3. + 5.;
+    for i in 0..3 {
+        let mut row = block(
+            left,
+            y,
+            if i == 2 { side * 0.64 } else { side },
+            11.,
+            4.,
+            hover,
+        );
+        if i == 1 {
+            row = paint::elevate(row.fill(role("ink-card").unwrap_or(hover)), "card", dark);
+        }
+        el = el.child(row);
+        y += 11. + 5.;
+    }
+    let line = if dark {
+        Color::WHITE.alpha(0.12)
+    } else {
+        Color::BLACK.alpha(0.09)
+    };
+    let width = 272. - 6. - 80. - 6.;
+    let inner = width - 2. * 16.;
+    let accent = role("ink-accent").unwrap_or(text);
     el.child(
-        col()
-            .absolute(76., 6.)
-            .w(156.)
-            .h(122.)
-            .radius(8.)
-            .fill(hex(if dark { "#242426" } else { "#ffffff" }).unwrap())
-            .child(block(15., 18., 84., 7., 3.))
-            .child(block(15., 35., 126., 4., 2.))
-            .child(block(15., 45., 98., 4., 2.)),
+        block(
+            6. + 80.,
+            6.,
+            width,
+            156. - 2. * 6.,
+            8.,
+            hex(if dark { "#1d1d1f" } else { "#ffffff" }).unwrap(),
+        )
+        .box_shadow(Shadow {
+            spread: 0.5,
+            color: Color::BLACK.alpha(0.12),
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 1.,
+            blur: 3.,
+            color: Color::BLACK.alpha(0.1),
+            ..Shadow::default()
+        })
+        .child(block(
+            16.,
+            18.,
+            inner * 0.48,
+            9.,
+            4.,
+            accent.alpha(accent.a * 0.85),
+        ))
+        .child(block(16., 18. + 9. + 5. + 7., inner * 0.82, 6., 3., line))
+        .child(block(
+            16.,
+            18. + 9. + 5. + 7. + 6. + 7.,
+            inner * 0.58,
+            6.,
+            3.,
+            line,
+        )),
     )
 }
 
 // Snapshots and hit tests consume complete patch logs in one turn. Sample the
-// requested instant without sleeping or depending on shader compilation time.
+// requested instant without sleeping or depending on shader compilation time:
+// `build` seconds after the first frame of the build, `phase` into the phase.
 impl Scene {
-    pub fn sample_at(&mut self, elapsed: std::time::Duration) {
-        if let Some(at) = Instant::now().checked_sub(elapsed) {
-            self.frame_at = Instant::now();
-            self.leave_at = at;
-            self.start = at;
-            self.step_at = at;
-            self.phase_at = at;
-        }
+    pub fn sample_at(&mut self, build: f32, phase: f32) {
+        let now = Instant::now();
+        let ago = |seconds: f32| {
+            now.checked_sub(std::time::Duration::from_secs_f32(seconds.clamp(0., 10.)))
+                .unwrap_or(now)
+        };
+        self.frame_at = now;
+        self.start = ago(build);
+        self.phase_at = ago(phase);
+        // A step comes in with the steps and is long gone by the time the mark steps back.
+        self.step_at = if self.phase == "Onboarding" {
+            self.phase_at
+        } else {
+            self.start
+        };
+        self.leave_at = self.step_at;
     }
 }
 
@@ -687,7 +956,7 @@ mod tests {
         let mut scene = Scene::new(&item, None);
         scene.observe(&item, None);
         assert!((scene.idle_delay().unwrap() - 0.2).abs() < 0.001);
-        scene.sample_at(std::time::Duration::from_millis(800));
+        scene.sample_at(0.8, 0.8);
         assert!(scene.idle_delay().is_none());
         scene.advance(true, 0.);
         assert!(!scene.ticking);
@@ -741,9 +1010,67 @@ mod tests {
         }
         assert!((scene.pose(&item, 5., 0.8, false).w - 1.22 * MARK).abs() < 0.001);
         assert_eq!(scene.pose(&item, 5., 0.5, true).w, MARK);
-        scene.sample_at(std::time::Duration::from_millis(500));
+        // It draws every frame while any of the mark is still under the mask.
+        scene.sample_at(5., 0.2);
         scene.advance(false, 0.);
-        assert!(!scene.ticking);
+        assert!(scene.ticking && scene.idle_delay().is_none());
+        // Once the mask has passed the mark it rests, and wakes as the window clears.
+        scene.sample_at(5., 0.4);
+        scene.advance(false, 0.);
+        let rest = scene.idle_delay().unwrap() as f32;
+        assert!(
+            scene.ticking
+                && !scene.opened(0.399 + rest, false)
+                && scene.opened(0.401 + rest, false)
+        );
+        scene.sample_at(5., 0.401 + rest);
+        scene.advance(false, 0.);
+        assert!(!scene.ticking && scene.idle_delay().is_none());
+        // The fade that stands in for the reveal is shorter, and still from its start.
+        assert!(!scene.opened(0.25, true) && scene.opened(0.3, true));
+        scene.sample_at(5., 0.1);
+        scene.advance(true, 0.);
+        assert!(scene.ticking && (scene.idle_delay().unwrap() - 0.2).abs() < 0.001);
+        scene.sample_at(5., 0.35);
+        scene.advance(true, 0.);
+        assert!(!scene.ticking && scene.idle_delay().is_none());
+    }
+
+    #[test]
+    fn a_skipped_build_never_pops() {
+        let mut item: Item = serde_json::from_value(serde_json::json!({
+            "id": 1, "tag": "div", "children": [],
+            "attrs": {
+                "class": "intro replay opening", "phase": "Building", "dot": "0.3", "eye": "0.72",
+                "ear": "1.15", "bloom": "1.57", "wordmark": "1.9", "lift": "196", "reveal": "2.6",
+                "revealLength": "0.8", "width": "1440", "height": "900"
+            }
+        }))
+        .unwrap();
+        let mut scene = Scene::new(&item, None);
+        scene.observe(&item, None);
+        let building = scene.pose(&item, 0.4, 0.4, false);
+        // A replay opened a tenth of a second after its first beat: the dot goes on growing
+        // under the opening, with no dog, colour or name before their beats.
+        scene.phase = "Opening".into();
+        let opening = scene.pose(&item, 0.4, 0., false);
+        assert_eq!(
+            (opening.w, opening.whole, opening.name),
+            (building.w, 0., 0.)
+        );
+        assert_eq!((opening.body, opening.bloom), (1., 0.));
+        let later = scene.pose(&item, 0.5, 0.1, false);
+        assert!(later.w > opening.w && later.whole == 0.);
+        // Skipped into the steps, the dog is whole at once. The name was not there to fade.
+        item.attrs
+            .insert("class".into(), "intro settled onboarding".into());
+        scene.phase = "Onboarding".into();
+        let stepping = scene.pose(&item, 0.4, 0., false);
+        assert_eq!((stepping.whole, stepping.body, stepping.name), (1., 0., 0.));
+        assert_eq!(scene.pose(&item, 0.5, 0.1, false).name, 0.);
+        // After the whole build it fades from full.
+        assert_eq!(scene.pose(&item, 3., 0., false).name, 1.);
+        assert!(scene.pose(&item, 3.12, 0.12, false).name < 0.6);
     }
 
     #[test]
@@ -755,7 +1082,7 @@ mod tests {
         scene.id = 1;
         scene.phase = "Onboarding".into();
         scene.observe(&step, None);
-        scene.sample_at(std::time::Duration::from_millis(750));
+        scene.sample_at(0.75, 0.75);
         scene.advance(false, 0.);
         assert!(scene.ticking);
         step.id = 9;
@@ -763,7 +1090,11 @@ mod tests {
         step.children.truncate(3);
         scene.observe(&step, None);
         assert!((scene.step_duration - 0.56).abs() < 0.001);
-        scene.sample_at(std::time::Duration::from_millis(600));
+        // The step has settled, but the dots at the window's foot are still fading in.
+        scene.sample_at(0.6, 0.6);
+        scene.advance(false, 0.);
+        assert!(scene.ticking);
+        scene.sample_at(0.75, 0.75);
         scene.advance(false, 0.);
         assert!(!scene.ticking);
     }

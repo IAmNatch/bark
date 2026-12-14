@@ -92,6 +92,7 @@ import {
 	describeVisit,
 	History as HistorySchema,
 	type HistoryEntry,
+	type HostFeature,
 	mergeHistory,
 	recordVisit,
 	MAX_SPLIT_TABS,
@@ -476,6 +477,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const write = (file: string, text: string) => void runFork(storage.save(file, text))
 		const userData = desktop.path("userData")
+		/** What this host cannot do of what the UI offers. It does not change while Bark runs. */
+		const unsupported: ReadonlyArray<HostFeature> = [
+			...new Set<HostFeature>([
+				...(engine.capabilities.unsupported ?? []),
+				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
+				...(desktop.unsupported ?? []),
+			]),
+		]
 		const windowMode = yield* windowModeOf(process.env)
 		/** Shows a window as `BARK_WINDOW` says: in front, behind the current app, or not at all. */
 		const showIn = (target: HostWindow) =>
@@ -635,6 +644,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * away, and covers the window again once that is over.
 		 */
 		let overlayFits: "Window" | "FindBar" | "Toast" = "Window"
+		/** Whether the overlay's view took the keyboard as it opened: a peek, or the prompt, leaves it. */
+		let overlayKeyboard = false
 		/**
 		 * The toast to show (`Toast`), from when a shortcut asks for it until it has shown long enough. It
 		 * waits while an overlay animates away (Copy URL picked in the palette), and shows once that is over.
@@ -686,9 +697,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const arcImport = yield* makeImportSheet<ArcImport>({
 			tag: "ArcImport",
 			scanning: ArcImport.cases.Scanning.make({}),
-			// What the profile on screen has installed is not offered again.
+			// What the profile on screen has installed is not offered again, nor is any of them by an engine
+			// that cannot install one.
 			scan: Effect.suspend(() =>
 				arc.readLibrary(new Set(profile.session.extensions.list().map(({ id }) => id))),
+			).pipe(
+				Effect.map((found) =>
+					!engine.capabilities.extensions && Predicate.isTagged(found, "Ready")
+						? ArcImport.cases.Ready.make({ library: { ...found.library, extensions: [] } })
+						: found,
+				),
 			),
 			overlay: () => overlay,
 			overlayExiting: () => overlayExiting,
@@ -736,6 +754,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
 		let menu: OpenMenu | null = null
 		let menuRuns: ReadonlyMap<number, () => void> = new Map()
+		/** The menu, drawn over an overlay that had left the keyboard where it was, took it for itself. */
+		let menuKeyboard = false
 		let lastMenuId = 0
 		/** The open Little Arc windows. */
 		const littleArcs = new Map<LittleArcId, LittleArcWindow>()
@@ -991,6 +1011,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
 			supportsExtensions: engine.capabilities.extensions,
+			// Left out by a host that can do everything, so its state is as it always was.
+			...(unsupported.length > 0 && { unsupported }),
 			themes: allThemes(themes),
 			themeId: activeTheme(themes).id,
 			appearance: appearance(),
@@ -1975,11 +1997,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next !== undefined) selectProfile(next)
 		}
 
-		/** Forgets the open menu, without closing anything it was opened over. */
+		/**
+		 * Forgets the open menu, without closing anything it was opened over. Whether the menu had taken the
+		 * keyboard, which is then for the caller to give back.
+		 */
 		const dropMenu = () => {
 			menu = null
 			menuRuns = new Map()
+			const took = menuKeyboard
+			menuKeyboard = false
+			return took
 		}
+
+		/** The keyboard goes back to where an overlay that did not take it left it: Peek's page, or the tab. */
+		const giveBackKeyboard = () => (peek?.view.page ?? active() ?? ui.page).focus()
 
 		/**
 		 * Lays the overlay's view over the window and gives it the keyboard, unless it is only peeking (the
@@ -1993,9 +2024,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const find = Overlay.guards.Find(next)
 			if (!find && Overlay.guards.Find(overlay)) stopFinding()
 			if (!Overlay.guards.Peek(next)) dropPeek()
-			// Another overlay takes the menu's place, or the place of the popover it was opened from.
-			if (!Overlay.guards.Menu(next)) dropMenu()
+			// Another overlay takes the menu's place, or the place of the popover it was opened from; one that
+			// leaves the keyboard where it is leaves it where it was before the menu.
+			if (!Overlay.guards.Menu(next) && dropMenu() && !focus) giveBackKeyboard()
 			overlay = next
+			overlayKeyboard = focus
 			overlayFits = find ? "FindBar" : "Window"
 			// A toast showing gives the view up to the overlay, and goes.
 			toast = null
@@ -2075,7 +2108,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * view (`Menu.ts`). Opened from the site controls, it shows over them; anywhere else it is the
 		 * overlay. A row chosen comes back as `ChooseMenuItem`, and only then is what it does run.
 		 */
-		const showMenu = (label: string, items: ReadonlyArray<MenuItem>, x: number, y: number) => {
+		const showMenu = (
+			label: string,
+			items: ReadonlyArray<MenuItem>,
+			x: number,
+			y: number,
+			over = false,
+		) => {
 			const built = buildMenu(items)
 			const { width, height } = window.contentSize()
 			lastMenuId += 1
@@ -2089,15 +2128,36 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			menu = next
 			menuRuns = built.runs
-			if (Overlay.guards.SiteControls(overlay)) publish()
-			else openOverlay(Overlay.cases.Menu.make({}))
+			if (!Overlay.guards.SiteControls(overlay) && !(over && overlay !== null))
+				return openOverlay(Overlay.cases.Menu.make({}))
+			// Over an overlay that left the keyboard with the page (a peek, the prompt), the menu takes it,
+			// as the overlay it would otherwise be does, until it closes.
+			if (!overlayKeyboard && !menuKeyboard) {
+				menuKeyboard = true
+				overlayView.page.focus()
+			}
+			publish()
 		}
+
+		/**
+		 * A menu the system pops up at the pointer, where it has one to show. A host that has none draws it
+		 * as one of the browser's own, at `x`, `y` in the window, and as the system's would be, over
+		 * whatever is open (Settings' profiles, the downloads) rather than in its place.
+		 */
+		const popupMenu = (label: string, items: ReadonlyArray<MenuItem>, x: number, y: number) =>
+			desktop.drawsMenus === true ? showMenu(label, items, x, y, true) : desktop.popup(items, window)
 
 		/** Closes the open menu: the overlay with it when the menu was the overlay. */
 		const closeMenu = () => {
 			if (menu === null) return
-			dropMenu()
-			Match.value(overlay).pipe(Match.tag("Menu", closeOverlay), Match.orElse(publish))
+			const took = dropMenu()
+			Match.value(overlay).pipe(
+				Match.tag("Menu", closeOverlay),
+				Match.orElse(() => {
+					if (took) giveBackKeyboard()
+					publish()
+				}),
+			)
 		}
 
 		/** Runs the row the menu `id` was asked for, once the menu is closed; a menu since gone runs nothing. */
@@ -2118,13 +2178,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const closeOverlay = () => {
 			if (overlay === null) return
-			// A menu opened from the popover goes with it.
-			dropMenu()
+			// A menu opened from the popover goes with it, and gives back the keyboard if it took it.
+			const menuTook = dropMenu()
 			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
 			// Peek's page goes at once, while its frame fades in the overlay's view.
 			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
 			// The prompt never had the keyboard, so it leaves it wherever it is (the page, or the sidebar).
-			const hadKeyboard = !Overlay.guards.PermissionPrompt(overlay)
+			const hadKeyboard = menuTook || !Overlay.guards.PermissionPrompt(overlay)
 			overlay = null
 			overlayExiting = true
 			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
@@ -2389,7 +2449,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Chromium counted the matches of a search; only the find bar's latest search is shown. */
 		const foundInPage = (
 			id: TabId,
-			result: { readonly requestId: number; readonly matches: number; readonly active: number },
+			result: {
+				readonly requestId: number
+				readonly matches: number
+				readonly active: number
+				readonly uncounted?: boolean
+			},
 		) => {
 			if (
 				!Overlay.guards.Find(overlay) ||
@@ -2402,6 +2467,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				searched: true,
 				matches: result.matches,
 				active: result.active,
+				...(result.uncounted === true && { uncounted: true }),
 			})
 			publish()
 		}
@@ -3183,10 +3249,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					MenuItem.Separator(),
 					item("Actual Size", Math.round(contents.zoom() * 100) !== 100, () => zoomSite("Reset")),
 					item("Reload Without Cache", true, () => contents.reloadIgnoringCache()),
-					MenuItem.Separator(),
-					item("View Page Source", origin !== null, () => {
-						openTab(profile, `view-source:${url}`, true, "Today")
-					}),
+					...(unsupported.includes("ViewSource")
+						? []
+						: [
+								MenuItem.Separator(),
+								item("View Page Source", origin !== null, () => {
+									openTab(profile, `view-source:${url}`, true, "Today")
+								}),
+							]),
 				],
 				x,
 				y,
@@ -4947,7 +5017,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				CancelDownload: ({ id }) => downloads.cancel(id),
 				RetryDownload: ({ id }) => downloads.retry(id),
 				DragDownload: ({ id }) => downloads.startDrag(id, overlayView.page),
-				ShowDownloadMenu: ({ id }) => downloads.menu(id),
+				ShowDownloadMenu: ({ id, x, y }) => downloads.menu(id, x, y),
 				OpenDownloadsFolder: () => {
 					closeOverlay()
 					downloads.openFolder()
@@ -5127,6 +5197,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			onChange: publish,
 			// Opening or showing a file takes the user to another app; the bucket has done its job.
 			beforeMenuAction: closeOverlay,
+			popupMenu: (items, x, y) => popupMenu("Download", items, x, y),
 			// A download the session started has no page.
 			admission: (contents) =>
 				admitDownload === null || contents === undefined || !drivenOrOpenedByDriven(contents)
@@ -5566,7 +5637,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const target = profileOf(id)
 			if (target === undefined) return
 			if (target.private)
-				return desktop.popup(
+				return popupMenu(
+					"Profile",
 					[
 						MenuItem.Header({ label: target.name }),
 						MenuItem.Separator(),
@@ -5575,9 +5647,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							run: () => void runFork(closePrivateProfile()),
 						}),
 					],
-					window,
+					x,
+					y,
 				)
-			desktop.popup(
+			popupMenu(
+				"Profile",
 				[
 					MenuItem.Header({ label: target.name }),
 					MenuItem.Separator(),
@@ -5597,7 +5671,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						run: () => void runFork(deleteProfile(target)),
 					}),
 				],
-				window,
+				x,
+				y,
 			)
 		}
 

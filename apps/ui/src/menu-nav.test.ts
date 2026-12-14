@@ -6,6 +6,7 @@ import {
 	hover,
 	isHighlighted,
 	isMenuKey,
+	isTyped,
 	MENU_MARGIN,
 	MENU_ROW_HEIGHT,
 	MENU_SEPARATOR_HEIGHT,
@@ -14,6 +15,7 @@ import {
 	NO_CURSOR,
 	pressKey,
 	SUBMENU_OVERLAP,
+	typeAhead,
 } from "./menu-nav.ts"
 
 const action = (id: number, label: string, enabled = true, checked: boolean | null = null): MenuEntry => ({
@@ -100,6 +102,45 @@ describe("isMenuKey", () => {
 		expect(isMenuKey("Escape")).toBe(true)
 		expect(isMenuKey("a")).toBe(false)
 		expect(isMenuKey("Tab")).toBe(false)
+	})
+})
+
+describe("typeAhead", () => {
+	const typed = (key: string, mods: Partial<Record<"meta" | "ctrl" | "alt", boolean>> = {}) =>
+		isTyped({ key, meta: false, ctrl: false, alt: false, ...mods })
+
+	it("jumps to the next row that starts with the character, round the column", () => {
+		const rows = [
+			action(0, "Copy"),
+			action(1, "Close", false),
+			separator,
+			action(2, "cut"),
+			action(3, "Paste"),
+		]
+		expect(typeAhead(rows, NO_CURSOR, "c")).toEqual({ trail: [], highlighted: 0 })
+		// From Copy it passes the disabled Close to Cut, then comes round again.
+		expect(typeAhead(rows, { trail: [], highlighted: 0 }, "C")).toEqual({ trail: [], highlighted: 3 })
+		expect(typeAhead(rows, { trail: [], highlighted: 3 }, "c")).toEqual({ trail: [], highlighted: 0 })
+		expect(typeAhead(rows, { trail: [], highlighted: 0 }, "p")).toEqual({ trail: [], highlighted: 4 })
+	})
+
+	it("moves nothing when no row starts with it, and looks only in the open submenu", () => {
+		expect(typeAhead(ITEMS, { trail: [], highlighted: 0 }, "x")).toEqual({ trail: [], highlighted: 0 })
+		expect(typeAhead(ITEMS, { trail: [3], highlighted: null }, "p")).toEqual({
+			trail: [3],
+			highlighted: 1,
+		})
+		expect(typeAhead(ITEMS, { trail: [3], highlighted: 0 }, "a")).toEqual({ trail: [3], highlighted: 0 })
+	})
+
+	it("takes one character typed with no command key held", () => {
+		expect([typed("a"), typed("7"), typed("é")]).toEqual([true, true, true])
+		expect([typed(" "), typed("Tab"), typed("F1")]).toEqual([false, false, false])
+		expect([typed("c", { meta: true }), typed("c", { ctrl: true }), typed("c", { alt: true })]).toEqual([
+			false,
+			false,
+			false,
+		])
 	})
 })
 

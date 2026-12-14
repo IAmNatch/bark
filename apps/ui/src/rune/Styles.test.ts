@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
-import { backdropPaint, compileStyles, styleEnvironment, themePaint } from "./Styles.ts"
+import { backdropPaint, compileStyles, nativeStyle, styleEnvironment, themePaint } from "./Styles.ts"
 
 it("resolves Bark tokens and caches by both native parent and local style", () => {
 	const compute = compileStyles(styleEnvironment(null))
@@ -72,17 +72,46 @@ it("wraps native error copy and fills the pane with the sleeping tab snapshot an
 	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
 	const detail = compute(part("page-problem-detail"))
 	expect(compute(part("", "text"), detail).attrs).toMatchObject({ wrap: "1", centerText: "1" })
-	expect(compute(part("page-waking-snapshot", "img")).attrs).toMatchObject({
-		absolute: "1",
-		width: "100%",
-		height: "100%",
-	})
-	expect(compute(part("page-waking-line")).attrs).toMatchObject({
-		absolute: "1",
-		width: "100%",
-		height: "3",
-		waiting: "1",
-	})
+	expect(compute(part("page-waking-snapshot", "img")).attrs.pin).toBe("0 0 0 0")
+	// The line keeps to the pane's top edge and a light crosses it, as the web's gradient slides.
+	const line = compute(part("page-waking-line")).attrs
+	expect(line).toMatchObject({ pin: "0 0 0 -", height: "2" })
+	expect(line.shimmer).toMatch(/^ink-accent /)
+})
+
+it("moves the window by the sidebar's edges and its bars, and by nothing inside them", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
+	const sidebar = compute(part("sidebar", "aside"))
+	// `.sidebar` and `.titlebar` are `-webkit-app-region: drag`, and `.sidebar > *` is not.
+	expect(sidebar.attrs.drag).toBe("drag")
+	const titlebar = compute(part("titlebar"), sidebar)
+	expect(titlebar.attrs.drag).toBe("drag")
+	for (const child of ["address", "profile-viewport", "media-stack", "bottom-bar"])
+		expect(compute(part(child), sidebar).attrs.drag).toBe("none")
+	// The gaps between the window's own buttons are theirs too.
+	expect(compute(part("window-buttons"), titlebar).attrs.drag).toBe("none")
+	expect(compute(part("spacer"), titlebar).attrs.drag).toBeUndefined()
+	expect(compute(part("top-bar", "header")).attrs.drag).toBe("drag")
+})
+
+it("turns the plus into a cross while its menu is open, and the reload arrow only once clicked", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
+	const within = (parent: string, child: string) =>
+		compute(part(child, "span"), compute(part(parent, "button"))).attrs
+	expect(within("icon-button new-button", "icon icon-plus").turn).toBe("0")
+	expect(within("icon-button new-button open", "icon icon-plus").turn).toBe("135")
+	expect(within("icon-button", "icon icon-plus").turn).toBeUndefined()
+	expect(within("icon-button reload-button", "icon icon-reload").reload).toBeUndefined()
+	expect(within("icon-button reload-button turned", "icon icon-reload").reload).toBe("1")
+	// `.reload-button:hover .icon`: it leans under the pointer, clicked or not, and no other arrow does.
+	expect(within("icon-button reload-button", "icon icon-reload").hoverTurn).toBe("40")
+	expect(within("address-button reload-button turned", "icon icon-reload").hoverTurn).toBe("40")
+	expect(within("update-bar busy", "icon icon-reload").hoverTurn).toBeUndefined()
+	// A shut folder's open tab lands at once under its header. The rows inside it fold.
+	expect(within("pinned-folder collapsed", "tabs pinned-folder-children").still).toBe("1")
+	expect(within("pinned-folder-clip", "tabs pinned-folder-children").still).toBeUndefined()
 })
 
 it("keeps open overlay layers transparent and native drop targets reachable", () => {
@@ -92,7 +121,7 @@ it("keeps open overlay layers transparent and native drop targets reachable", ()
 	expect(attrs("palette-layer open").fill).toBeUndefined()
 	expect(attrs("bucket open", "button").fill).toBe("ink-hover")
 	expect(attrs("favorites-zone empty")).toMatchObject({ height: "48", align: "center" })
-	expect(attrs("favorites-zone")).toMatchObject({ scroll: "1", maxHeight: "164" })
+	expect(attrs("favorites-zone").scroll).toBe("1")
 	expect(attrs("pinned-zone empty")).toMatchObject({ height: "36", align: "center" })
 	expect(attrs("profile-viewport").clip).toBe("1")
 	expect(attrs("window-button close", "button")).toMatchObject({
@@ -101,4 +130,306 @@ it("keeps open overlay layers transparent and native drop targets reachable", ()
 		radius: "7",
 		fill: "#ff5f57",
 	})
+})
+
+it("paints the shell's own roles, elevations and exact type beside the portable vocabulary", () => {
+	const sheet = nativeStyle(
+		{
+			background: "sheet",
+			hover: "tile-hover",
+			press: "line",
+			shadow: "site",
+			ring: "line",
+			ringWidth: 1.5,
+			font: "small",
+			size: 12.5,
+			leading: 1.4,
+			numeric: "tabular",
+		},
+		true,
+	)
+	expect(sheet).toMatchObject({
+		fill: "sheet",
+		fillEnd: "sheet-end",
+		hover: "tile-hover",
+		press: "bar-line",
+		shadow: "site",
+		ring: "bar-line",
+		ringWidth: "1.5",
+		size: "12.5",
+		weight: "400",
+		leading: "1.4",
+		numeric: "tabular",
+	})
+	expect(nativeStyle({ background: "card", shadow: true }, false)).toEqual({
+		fill: "ink-card",
+		shadow: "card",
+	})
+	for (const theme of PRESET_THEMES)
+		for (const scheme of ["Light", "Dark"] as const) {
+			const paint = themePaint({ backdrop: backdropOf(theme, scheme), page: null })
+			for (const role of ["scrim", "sheet", "sheet-end", "tile", "tile-hover", "well", "well-hover"])
+				expect(paint[role]).toMatch(/^#[0-9a-f]{8}$/)
+			// `--key` is a dark wash on a light theme and a white one on a dark theme.
+			expect(paint["ink-key"]).toMatch(scheme === "Light" ? /12$/ : /^#ffffff1a$/)
+		}
+})
+
+it("hands colour and font down and records which of them a part did not set itself", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
+	const app = compute(part("app"))
+	const heading = compute(part("profile-header", "button"), app)
+	const name = compute(part("profile-header-name"), heading)
+	expect(name.attrs).toMatchObject({ color: "ink-muted", size: "14", weight: "650" })
+	expect(name.inherited).toEqual(expect.arrayContaining(["color", "size", "weight", "tracking"]))
+	expect(heading.inherited).toEqual([])
+	expect(compute(part("icon-button", "button"), app).inherited).not.toContain("color")
+})
+
+it("sizes the mod chrome from the web rules: header, rows, sign-in, toolbar strip, command and window", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const part = (name: string, tag = "div", extra: ReadonlyArray<readonly [string, string]> = []) => ({
+		tag,
+		attrs: new Map([["class", name], ...extra]),
+	})
+	const card = compute(part("sidebar-mod mod-list", "section"))
+	const header = compute(part("mod-header"), card)
+	expect(header.attrs).toMatchObject({ "padding-left": "6", "padding-right": "2", minHeight: "24" })
+	expect(compute(part("icon icon-sun", "span"), header).attrs).toMatchObject({
+		width: "15",
+		height: "15",
+		color: "ink-accent",
+	})
+	expect(compute(part("live-folder-name", "span"), header).attrs.grow).toBe("1")
+	const refresh = compute(part("live-folder-key", "button"), header)
+	expect(refresh.attrs).toMatchObject({ width: "26", height: "26", radius: "7", hover: "ink-hover" })
+	expect(compute(part("icon icon-reload", "span"), refresh).attrs).toMatchObject({
+		width: "14",
+		height: "14",
+	})
+	expect(compute(part("live-folder-spinner", "span"), header).attrs["margin-right"]).toBe("6")
+
+	// A numbered list leaves room for the marker. A lone row does not, and only a link lights up.
+	const row = compute(part("mod-row", "button"), card)
+	expect(row.attrs).toMatchObject({ size: "13", "padding-left": "24", radius: "7", hover: "ink-hover" })
+	expect(compute(part("", "text"), row).attrs).toMatchObject({ wrap: "1", anywhere: "1", lines: "2" })
+	const lone = compute(part("mod-row mod-pending"), compute(part("sidebar-mod", "section")))
+	expect(lone.attrs).toMatchObject({ "padding-left": "6", color: "ink-muted" })
+	expect(lone.attrs.hover).toBeUndefined()
+
+	const provider = compute(part("mod-provider", "button"), card)
+	expect(provider.attrs).toMatchObject({ height: "36", gap: "9", radius: "10", fill: "ink-key" })
+	expect(compute(part("icon icon-key", "span"), provider).attrs).toMatchObject({
+		width: "18",
+		color: "ink-accent",
+	})
+	expect(compute(part("", "span"), provider).attrs.grow).toBe("1")
+	const chevron = compute(part("icon icon-chevron-right", "span"), provider).attrs
+	expect(chevron).toMatchObject({ width: "14", color: "ink-muted" })
+	expect(chevron.grow).toBeUndefined()
+	const signedOut = compute(part("mod-provider", "button", [["disabled", "true"]]), card).attrs
+	expect(signedOut.opacity).toBe("0.65")
+	expect(signedOut.hover).toBeUndefined()
+
+	const strip = compute(part("mod-strip"))
+	expect(strip.attrs).toMatchObject({ gap: "4", maxWidth: "240", shrink: "1", clip: "1" })
+	expect(compute(part("mod-compact"), strip).attrs).toMatchObject({ height: "28", radius: "7" })
+	const expand = compute(part("mod-expand", "button"), strip)
+	expect(expand.attrs).toMatchObject({ height: "26", radius: "6", "padding-left": "3", justify: "center" })
+	expect(expand.attrs.width).toBeUndefined()
+	expect(compute(part("icon icon-chevron-down", "span"), expand).attrs.width).toBe("13")
+
+	const command = compute(part("mod-command-header"))
+	expect(command.attrs).toMatchObject({ "padding-left": "12", ruleBottom: "ink-line" })
+	expect(compute(part("icon icon-chevron-left", "span"), command).attrs).toMatchObject({
+		width: "12",
+		color: "ink-muted",
+	})
+	expect(compute(part("", "strong"), command).attrs).toMatchObject({ weight: "700", shrink: "1" })
+	expect(compute(part("mod-command-owner", "span"), command).attrs).toMatchObject({
+		color: "ink-muted",
+		shrink: "1",
+	})
+	expect(compute(part("mod-titlebar")).attrs).toMatchObject({
+		height: "44",
+		"padding-left": "84",
+		size: "12",
+		weight: "600",
+		drag: "drag",
+	})
+	expect(compute(part("new-tab-mods")).attrs).toMatchObject({
+		ruleTop: "ink-line",
+		maxHeight: "185",
+		scroll: "1",
+	})
+})
+
+it("draws the sidebar's title bar and address as the web's rules do", () => {
+	const compute = compileStyles({ hidden: false, top: false, lights: false, light: true })
+	const part = (name: string, tag = "div", extra: ReadonlyArray<readonly [string, string]> = []) => ({
+		tag,
+		attrs: new Map([["class", name], ...extra]),
+	})
+	const app = compute(part("app"))
+	// A glyph takes its button's ink at rest and under the pointer. A disabled button has no hover.
+	const button = compute(part("icon-button", "button"), app)
+	expect(compute(part("icon icon-back", "span"), button).attrs).toMatchObject({
+		color: "ink-muted",
+		hoverColor: "ink-text",
+	})
+	const off = compute(part("icon-button", "button", [["disabled", ""]]), app)
+	expect(off.attrs.opacity).toBe("0.35")
+	expect(off.attrs.hoverColor).toBeUndefined()
+	// In the narrowest sidebar the row is wider than its room, and gives way as a flex row does.
+	const titlebar = compute(part("titlebar"), app)
+	expect(compute(part("traffic-lights"), titlebar).attrs).toMatchObject({ width: "70", shrink: "1" })
+	expect(compute(part("icon-button", "button"), titlebar).attrs.shrink).toBe("1")
+	expect(button.attrs.shrink).toBeUndefined()
+	const idle = compute(part("window-button minimize", "button", [["disabled", ""]])).attrs
+	expect(idle.fill).toBe("window-idle")
+	expect(idle.opacity).toBeUndefined()
+
+	const address = compute(part("address loading"), app)
+	expect(address.attrs).toMatchObject({
+		height: "38",
+		radius: "11",
+		fill: "ink-field",
+		shadow: "field",
+		hover: "ink-pressed",
+		shine: "ink-shine",
+	})
+	expect(address.attrs.loadingBar).toBeUndefined()
+	const site = compute(part("address-site", "button"), address)
+	expect(site.attrs).toMatchObject({ line: "1", minWidth: "64", "padding-left": "12" })
+	expect(compute(part("address-text", "span"), site).attrs.run).toBe("1")
+	// The chip stays a box before the line of text, in the warning colour on its wash.
+	const chip = compute(part("address-not-secure", "span"), site)
+	expect(chip.attrs).toMatchObject({
+		fill: "ink-warning-wash",
+		color: "ink-warning",
+		height: "18",
+		radius: "5",
+		size: "11",
+		weight: "650",
+	})
+	expect(chip.attrs.run).toBeUndefined()
+	expect(compute(part("icon icon-unlocked", "span"), chip).attrs).toMatchObject({
+		width: "12",
+		height: "12",
+	})
+	// The buttons always show here.
+	const actions = compute(part("address-actions"), address).attrs
+	expect(actions.reveal).toBeUndefined()
+	expect(actions.tucked).toBeUndefined()
+
+	const editing = compute(part("address editing"), app).attrs
+	expect(editing).toMatchObject({ fill: "ink-card", shadow: "card", shadows: "0 0 0 2 ink-accent" })
+	expect(editing.hover).toBeUndefined()
+	expect(compute(part("split-pane")).attrs).toMatchObject({
+		shadow: "page",
+		corners: "round",
+		radius: "10",
+	})
+})
+
+it("draws the top bar on the page's colour, with one card round the bar and the page", () => {
+	const compute = compileStyles({ hidden: false, top: true, lights: false, light: true })
+	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
+	const app = compute(part("app"))
+	const bar = compute(part("top-bar", "header"), app)
+	expect(bar.attrs).toMatchObject({
+		radii: "10 10 0 0",
+		corners: "round",
+		height: "44",
+		fill: "surface",
+		"padding-left": "4",
+	})
+	expect(bar.attrs.radius).toBeUndefined()
+	const lights = compileStyles({ hidden: true, top: true, lights: true, light: true })
+	expect(lights(part("top-bar", "header")).attrs).toMatchObject({ "padding-left": "68", left: "8" })
+	// The bar's own ink rings what the keyboard is on, whatever the page's colour.
+	expect(compute(part("icon-button", "button"), bar).attrs).toMatchObject({
+		color: "bar-muted",
+		hoverColor: "bar-text",
+		focusRing: "2 -2 bar-accent",
+	})
+
+	const address = compute(part("address loading"), bar)
+	expect(address.attrs).toMatchObject({
+		height: "28",
+		radius: "8",
+		hover: "bar-hover",
+		loadingBar: "bar-accent",
+	})
+	expect(address.attrs.shine).toBeUndefined()
+	const site = compute(part("address-site", "button"), address)
+	expect(site.attrs.line).toBe("1")
+	expect(site.attrs.minWidth).toBeUndefined()
+	// The title reads at rest and the path under the pointer, both in the muted ink.
+	expect(compute(part("address-title", "span"), site).attrs).toMatchObject({
+		color: "bar-muted",
+		run: "1",
+		swap: "rest",
+	})
+	expect(compute(part("address-path", "span"), site).attrs).toMatchObject({ run: "1", swap: "hover" })
+	// The buttons wait out of flow at the address's end until the pointer is on it, or they are open.
+	expect(compute(part("address-actions"), address).attrs).toMatchObject({ reveal: "1", tucked: "3 6" })
+	const open = compute(part("address-actions open"), address)
+	expect(open.attrs.reveal).toBeUndefined()
+	expect(open.attrs.tucked).toBeUndefined()
+	expect(compute(part("address-button active", "button"), open).attrs).toMatchObject({
+		fill: "bar-card",
+		color: "bar-accent",
+		radius: "8",
+		shadow: "card",
+		shadowScheme: "bar-scheme",
+	})
+	expect(compute(part("address-button copied", "button"), open).attrs.color).toBe("bar-accent")
+
+	// While the palette edits it the whole URL shows, ringed in the bar's ink.
+	const editing = compute(part("address editing"), bar)
+	expect(editing.attrs).toMatchObject({ fill: "bar-card", shadow: "card", shadows: "0 0 0 2 bar-accent" })
+	const edited = compute(part("address-site", "button"), editing)
+	expect(compute(part("address-title", "span"), edited).attrs.hidden).toBe("1")
+	expect(compute(part("address-path", "span"), edited).attrs.swap).toBeUndefined()
+
+	expect(compute(part("content", "main"), app).attrs).toMatchObject({
+		"padding-top": "42",
+		card: "8 8 8 10",
+	})
+	expect(compute(part("split-pane")).attrs.shadow).toBeUndefined()
+})
+
+it("gives the bar the scheme, accent and warning ink of the page it sits on", () => {
+	const [theme] = PRESET_THEMES
+	if (!theme) throw new Error("no preset theme")
+	const light = backdropOf(theme, "Light")
+	const plain = themePaint({ backdrop: light, page: null })
+	expect(plain).toMatchObject({
+		"bar-scheme": "light",
+		"bar-warning": plain["ink-warning"],
+		"window-idle": "#0000001f",
+	})
+	expect(plain["bar-accent"]).toBe(plain["ink-accent"])
+	// A dark page under a light theme: white ink, the dark scheme's warning, and a pressed wash for cards.
+	const blue = themePaint({ backdrop: light, page: "#1d4ed8" })
+	expect(blue).toMatchObject({
+		scheme: "light",
+		"bar-scheme": "dark",
+		"bar-accent": "#ffffff",
+		"bar-card": blue["bar-pressed"],
+		"ink-warning": "#b3261e",
+		"bar-warning": "#ff9c8f",
+	})
+	const white = themePaint({ backdrop: backdropOf(theme, "Dark"), page: "#ffffff" })
+	expect(white).toMatchObject({
+		scheme: "dark",
+		"bar-scheme": "light",
+		"bar-warning": "#b3261e",
+		"ink-shine": "#ffffff",
+		"window-idle": "#ffffff2e",
+	})
+	// The root's own attributes are the palette: no role may be named as an attribute that draws.
+	for (const drawn of ["shine", "loadingBar", "card", "shadow"]) expect(plain[drawn]).toBeUndefined()
 })

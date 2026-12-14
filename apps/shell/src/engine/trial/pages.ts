@@ -1,0 +1,226 @@
+import { Effect, Schedule } from "effect"
+import type { Page } from "@bark/engine"
+import { ShellCommand } from "@bark/protocol"
+import { Browser } from "../../browser.ts"
+import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+
+/**
+ * A press on a page of the smoke window, delivered by AppKit as a person's is, at a point from the
+ * page's top left. What a script dispatches carries no modifier keys and lets a page play nothing.
+ */
+export type PageClick = (
+	page: Page,
+	x: number,
+	y: number,
+	keys?: { readonly command?: boolean; readonly shift?: boolean },
+) => void
+
+/** Where the checks put what they press: the page's top left corner, over everything else in it. */
+const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147483647;background:#000"
+
+/**
+ * What a page asks of the browser around it, on `page`, which shows the check site in the tab in front:
+ * full screen, a counted search, its dialogs, signing in, a link for another app, going Back and Forward
+ * by itself, a link pressed with ⌘ and with ⇧⌘, and whether it is heard. The page and the tabs are left as
+ * they were.
+ *
+ * `click` is absent where the window is not on screen: nothing can be pressed there, and no sheet shows.
+ */
+export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
+	const browser = yield* Browser
+	const address = page.url()
+	const tab = () => browser.state().tabs.find((each) => browser.contentsOf(each.id) === page)
+	const home = tab()?.id
+	const count = browser.state().tabs.length
+	if (home === undefined || browser.activeTabId() !== home)
+		return yield* Effect.die("The check site is not the tab in front")
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const inPage = (what: string, on: Page, code: string) =>
+		on.run(code).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(40), until: (value) => value === true }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const settled = until("the tabs to be as they were", () => {
+		const state = browser.state()
+		return state.tabs.length === count && browser.activeTabId() === home && state.overlay === null
+	})
+	const unmoved = Effect.gen(function* () {
+		if (
+			page.url() !== address ||
+			(yield* page.run("document.querySelector('h1').textContent")) !== "WebKit"
+		)
+			return yield* Effect.die("The check site did not stay where it was: " + page.url())
+	})
+
+	if ((yield* page.run("document.fullscreenEnabled")) !== true)
+		return yield* Effect.die("A page may not show an element full screen")
+	console.log("Pages may show an element full screen")
+
+	// Counted by the page's own text, which is not how the host counts.
+	const expected = yield* page.run("(document.body.innerText.match(/engine/gi)||[]).length")
+	if (typeof expected !== "number" || expected < 2)
+		return yield* Effect.die("The check site has too little to search for: " + String(expected))
+	const found = () => {
+		const { overlay } = browser.state()
+		return overlay?._tag === "Find" && overlay.searched ? overlay : undefined
+	}
+	const search = ShellCommand.cases.FindInPage.make({ text: "engine", forward: true })
+	browser.runUserAction("FindInPage", "Ui")
+	browser.run(search)
+	yield* until("a search to be answered", () => (found()?.active ?? 0) > 0)
+	const first = found()
+	if (first?.matches !== expected || first.uncounted === true)
+		return yield* Effect.die("Find counted " + JSON.stringify(first) + ", the page has " + expected)
+	const next = (first.active % expected) + 1
+	browser.run(search)
+	yield* until("the next match", () => found()?.active === next)
+	if ((yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
+		return yield* Effect.die("Find did not select its match in the page")
+	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
+	yield* inPage("the match to be cleared", page, "getSelection().isCollapsed")
+	browser.run(ShellCommand.cases.CloseOverlay.make({}))
+	yield* settled
+	console.log("Find counted", expected, "matches, stepped to", next, "and cleared its match")
+
+	if (click) {
+		// Each is a sheet over the window, which a smoke run's host answers with its first button.
+		const said = yield* page.run(
+			`(()=>{const yes=confirm("Bark engine check: confirm");const typed=prompt("Bark engine check: prompt","typed");alert("Bark engine check: alert");return yes+"|"+typed})()`,
+		)
+		if (said !== "true|typed") return yield* Effect.die("A page's dialogs answered " + String(said))
+		console.log("A page's confirm, prompt and alert were shown and answered in turn")
+	}
+
+	const asking = browser.openTab(new URL(CHECK_SIGN_IN.path, address).href, true, "Today")
+	yield* until("to be asked to sign in", () => browser.state().signIn?.realm === CHECK_SIGN_IN.realm)
+	const signIn = browser.state().signIn
+	const signed = browser.contentsOf(asking)
+	if (!signIn || !signed || signIn.proxy || signIn.host !== new URL(address).host)
+		return yield* Effect.die("The sign-in was asked wrongly: " + JSON.stringify(signIn))
+	browser.run(
+		ShellCommand.cases.AnswerSignIn.make({
+			id: signIn.id,
+			credentials: { username: CHECK_SIGN_IN.username, password: CHECK_SIGN_IN.password },
+		}),
+	)
+	yield* inPage(
+		"the page behind the sign-in",
+		signed,
+		`document.querySelector("h1")?.textContent===${JSON.stringify(CHECK_SIGN_IN.heading)}`,
+	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: asking }))
+	yield* settled
+	console.log("A server's sign-in was asked for, answered, and let the page in")
+
+	yield* page.run(
+		`(()=>{const a=document.createElement("a");a.href="mailto:check@bark.invalid";document.body.appendChild(a);a.click();a.remove();return true})()`,
+	)
+	yield* until("to be asked to open Mail", () => browser.state().prompt?.link?.scheme === "mailto")
+	const prompt = browser.state().prompt
+	if (!prompt || !prompt.permissions.includes("Apps"))
+		return yield* Effect.die("The link for another app was asked wrongly: " + JSON.stringify(prompt))
+	// Refused, so that no other app opens over the test.
+	browser.run(ShellCommand.cases.AnswerPermissionPrompt.make({ id: prompt.id, answer: "Dismiss" }))
+	yield* until("the prompt to go", () => browser.state().prompt === null)
+	yield* settled
+	yield* unmoved
+	console.log("A mailto: link asked before opening", prompt.link?.app ?? "another app", "and left the page")
+
+	// A page that goes Back and Forward by itself, as a swipe does: the tab must follow its list.
+	const from = new URL(CHECK_LINK.path, address).href
+	const onward = new URL("/", address).href
+	const walking = browser.openTab(from, true, "Today")
+	const walker = browser.contentsOf(walking)
+	if (!walker) return yield* Effect.die("The tab to go back in has no page")
+	const walked = (url: string, back: boolean, forward: boolean) => () => {
+		const at = browser.state().tabs.find((each) => each.id === walking)
+		return at?.url === url && at.canGoBack === back && at.canGoForward === forward && !walker.isLoading()
+	}
+	yield* until("the page to go back to", walked(from, false, false))
+	browser.run(ShellCommand.cases.NavigateTab.make({ id: walking, input: onward }))
+	yield* until("the page to go back from", walked(onward, true, false))
+	yield* walker.run("history.back();true")
+	yield* until("the tab to follow the page's own Back", walked(from, false, true))
+	yield* walker.run("history.forward();true")
+	yield* until("the tab to follow the page's own Forward", walked(onward, true, false))
+	yield* walker.run(`history.pushState(null,"","/pushed");true`)
+	yield* until("the entry the page added", walked(new URL("/pushed", address).href, true, false))
+	yield* walker.run("history.back();true")
+	yield* until("the tab to follow Back within the document", walked(onward, true, true))
+	browser.run(ShellCommand.cases.CloseTab.make({ id: walking }))
+	yield* settled
+	console.log("A page's own Back, Forward and pushState kept its tab's Back and Forward right")
+
+	if (!click) return console.log("No window on screen: dialogs, ⌘-click and sound were not checked")
+
+	// The overlay's view lets the page have the pointer a moment after the state says a prompt went,
+	// so a press is made again until the page has felt one.
+	const press = (keys?: { readonly command: boolean; readonly shift: boolean }) =>
+		page.run("window.barkCheckPress=false;true").pipe(
+			Effect.andThen(
+				Effect.sync(() => click(page, 80, 40, keys)).pipe(
+					Effect.andThen(Effect.sleep(250)),
+					Effect.andThen(page.run("window.barkCheckPress===true")),
+					Effect.repeat({ until: (felt) => felt === true }),
+				),
+			),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() =>
+				Effect.sync(() => console.error("Timed out waiting for the page to feel a press")),
+			),
+		)
+	const opened = new URL(CHECK_LINK.path, address).href
+	const others = () => browser.state().tabs.filter((each) => each.id !== home && each.url === opened)
+	yield* page.run(
+		`(()=>{const a=document.createElement("a");a.id="bark-check-press";a.href=${JSON.stringify(opened)};a.style.cssText=${JSON.stringify(TARGET)};a.addEventListener("click",()=>{window.barkCheckPress=true});document.body.appendChild(a);return true})()`,
+	)
+	for (const shift of [false, true]) {
+		yield* press({ command: true, shift })
+		yield* until(shift ? "⇧⌘-click to open a tab in front" : "⌘-click to open a tab behind", () => {
+			const front = others().some((each) => each.id === browser.activeTabId())
+			return others().length > 0 && front === shift
+		})
+		yield* unmoved
+		for (const other of others()) browser.run(ShellCommand.cases.CloseTab.make({ id: other.id }))
+		yield* settled
+	}
+	console.log("⌘-click opened its link in a tab behind, ⇧⌘-click in a tab in front")
+
+	// A tone too quiet to hear, which WebKit still counts as playing.
+	yield* page.run(
+		`(()=>{document.getElementById("bark-check-press").remove();const b=document.createElement("button");b.id="bark-check-press";b.style.cssText=${JSON.stringify(TARGET)};b.onclick=()=>{window.barkCheckPress=true;const audio=new AudioContext();const tone=audio.createOscillator();const quiet=audio.createGain();quiet.gain.value=0.00002;tone.connect(quiet).connect(audio.destination);tone.start();window.barkCheckSound=audio};document.body.appendChild(b);return true})()`,
+	)
+	yield* press()
+	yield* until("the tab to be heard", () => tab()?.audible === true).pipe(
+		Effect.tapError(() =>
+			page
+				.run("String(window.barkCheckSound?.state)")
+				.pipe(Effect.map((state) => console.error("The page's sound is", state))),
+		),
+	)
+	browser.run(ShellCommand.cases.ToggleTabMuted.make({ id: home }))
+	yield* until("the tab to be muted", () => tab()?.muted === true && page.isMuted())
+	// WebKit plays nothing of a muted page, and says so by no longer counting it as playing.
+	const silenced = yield* until("a muted page to stop being heard", () => tab()?.audible === false).pipe(
+		Effect.timeout("3 seconds"),
+		Effect.as(true),
+		Effect.orElseSucceed(() => false),
+	)
+	browser.run(ShellCommand.cases.ToggleTabMuted.make({ id: home }))
+	yield* until("the tab to be heard again", () => tab()?.muted === false && tab()?.audible === true)
+	yield* page.run(
+		`(()=>{window.barkCheckSound.close();document.getElementById("bark-check-press").remove();return true})()`,
+	)
+	yield* until("the tab to fall silent", () => tab()?.audible === false)
+	yield* unmoved
+	console.log(
+		"A playing page was heard, and silent once it stopped;",
+		silenced ? "muting it stopped its sound" : "muted, WebKit still counted it as playing",
+	)
+})

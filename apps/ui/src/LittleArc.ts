@@ -26,7 +26,7 @@ import { isMac, shortcutKeys } from "./keys.ts"
 import { Spark } from "./Spark.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { displayAddress } from "./tabs.ts"
+import { displayAddress, firstGlyph } from "./tabs.ts"
 import { shownTheme } from "./theme.ts"
 import { wordsOf } from "./Toast.ts"
 
@@ -62,7 +62,10 @@ const navigate = (id: LittleArcId, navigation: LittleArcNavigation) =>
 
 const Favicon = (h: H, page: LittleArcPage) =>
 	page.favicon === null
-		? h.span.class("favicon placeholder").children((page.title || displayAddress(page.url)).slice(0, 1))
+		? h.span
+				.class("favicon placeholder")
+				.attr("aria-hidden", "true")
+				.children(firstGlyph(page.title || displayAddress(page.url)))
 		: h.img.class("favicon").attrs({ src: page.favicon, alt: "" })
 
 const Said = (h: H, toast: Toast) => {

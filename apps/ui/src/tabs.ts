@@ -28,6 +28,17 @@ const addressOf = (url: string) => {
 	return parsed.host.replace(/^www\./, "")
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+/**
+ * The first character of a text, whole. A code unit is half of an emoji: a title that begins with
+ * one gave a tile half a surrogate pair, which is not text.
+ */
+export const firstGlyph = (text: string) => {
+	for (const { segment } of graphemes.segment(text)) return segment
+	return ""
+}
+
 /** A tab's or a visited page's name: the one it was given, else its title, else its address. */
 export const titleOf = (page: Pick<Tab, "title" | "url"> & { readonly name?: string | null }) =>
 	page.name !== undefined && page.name !== null

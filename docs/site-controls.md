@@ -10,7 +10,9 @@ apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.j
 Its "…" opens the rest (clearing the site's data, resetting its permissions, actual size, reloading
 without the cache, the page's source) as a menu over the popover. Like a tab's and a folder's menu in the
 sidebar, it is Bark's own (`Menu.ts`), not the system's: the arrow keys, Home, End, Enter and Space move
-through it and its submenus, and Escape, a press outside or the window losing focus close it.
+through it and its submenus, a typed character jumps to the next row that starts with it (not yet in the
+Rune shell, whose document hears only the named keys), and Escape, a press outside or the window losing
+focus close it. A menu taller than the window scrolls, and follows the row the keys reach.
 
 When a site asks for one of those that is still Ask, Bark holds the request and asks, as Arc does: a card
 hangs from the address bar (at the page's top left while it is in the hidden sidebar) with Block, Allow Once and

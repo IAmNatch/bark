@@ -155,15 +155,86 @@ final class PageWebView: WKWebView {
     keyDown?(event)
     super.keyDown(with: event)
   }
+  #if RUNE
+    /// The keyboard arriving in the page, by a click or by Tab, so the pane of a split it is in
+    /// becomes the focused one (`PageEvent.Focused`).
+    var focused: (() -> Void)?
+    override func becomeFirstResponder() -> Bool {
+      let became = super.becomeFirstResponder()
+      if became { focused?() }
+      return became
+    }
+    /// WebKit's menu for what was pressed, about to open: Bark's link items go in (`LinkMenu`).
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+      super.willOpenMenu(menu, with: event)
+      LinkMenu.shared.customise(menu)
+    }
+    /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
+    var shown: (() -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      shown?()
+    }
+    override func viewDidUnhide() {
+      super.viewDidUnhide()
+      shown?()
+    }
+  #endif
+}
+
+/// Where a page is in WebKit's own Back and Forward, as the shell was last told.
+///
+/// WebKit moves along its list without being asked: a swipe, the page's `history.back()`, a
+/// `pushState`. Each time the page is somewhere new, `step` says how it got there from where it was,
+/// in terms that hold whatever the shell's own list has that WebKit's lacks (a tab woken with a
+/// saved history).
+final class Trail {
+  private var items = [WKBackForwardListItem]()
+  private var position = -1
+  private var address: URL?
+
+  /// How the list moved since it was last read, as an event's fields: `Push` for a new entry after
+  /// the one it was on, `Replace` for one in that entry's place, `Move` `by` so many entries along
+  /// those there were. `nil` when it is where it was.
+  func step(_ list: WKBackForwardList) -> Object? {
+    guard let current = list.currentItem else { return nil }
+    let back = list.backList
+    let was = (items, position, address)
+    items = back + [current] + list.forwardList
+    position = back.count
+    address = current.url
+    if let at = was.0.firstIndex(where: { $0 === current }) {
+      if at != was.1 { return ["entry": "Move", "by": at - was.1] }
+      return current.url == was.2 ? nil : ["entry": "Replace"]
+    }
+    // The entry it was on, now just behind this one, was pushed past. Asked first: a list WebKit
+    // keeps full (100 entries) drops its oldest for a new one, which leaves as many behind it.
+    if was.1 >= 0, was.1 < was.0.count, back.last === was.0[was.1] { return ["entry": "Push"] }
+    // An entry WebKit put where the last one was (`location.replace`) leaves as many behind it.
+    return ["entry": was.1 >= 0 && back.count == was.1 ? "Replace" : "Push"]
+  }
 }
 
 final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
   let id: Int
   let ui: Bool
   #if RUNE
-    private lazy var popups = PagePopups(id)
-    private var iconNavigation = 0
+    lazy var popups = PagePopups(id)
+    var iconNavigation = 0
+    let host = PageState()
   #endif
+  private let trail = Trail()
+  /// A new document is on its way and has not committed: until it does, what changes is its doing,
+  /// not the shown page moving within itself.
+  private var provisional = false
+  /// The shell sent the page along its list (`travel`), and WebKit has yet to say whether that is
+  /// a new document or a move within this one.
+  private var travelling = false
+  private var loading: NSKeyValueObservation?
+  /// How far the load the shell was told of (`Start`) is: it hears the end of every one.
+  private enum Load { case none, started, committed }
+  private var load = Load.none
+  private var watchingSound = false
   #if EMBEDDED
   let container = WebSurface()
   #endif
@@ -198,6 +269,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
         config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
       }
       config.websiteDataStore = dataStore(profile, storeId)
+      #if RUNE
+        // Without it a video's full screen button, and `requestFullscreen`, do nothing.
+        config.preferences.isElementFullscreenEnabled = true
+        if config.applicationNameForUserAgent?.contains("Safari/") != true {
+          config.applicationNameForUserAgent = safariToken
+        }
+      #endif
     } else {
       #if !RUNE
       config.websiteDataStore = .nonPersistent()
@@ -212,6 +290,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     view = page
     super.init()
     if !ui {
+      #if RUNE
+        // Two fingers swiped go Back and Forward, and pinched or double-tapped zoom, as in Safari.
+        page.allowsBackForwardNavigationGestures = true
+        page.allowsMagnification = true
+        // Bark has no developer tools of its own here: Safari's Develop menu can open a page's.
+        if #available(macOS 13.3, *) { page.isInspectable = true }
+      #endif
       if let keyScript {
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "securityKey")
         config.userContentController.addUserScript(
@@ -221,6 +306,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       page.keyDown = { [weak self] event in
         if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
       }
+      #if RUNE
+        page.focused = { [weak self] in
+          if let self { emit("Focus", self.id) }
+        }
+        page.shown = { [weak self] in self?.popups.dialogs.advance() }
+        watchFullscreen()
+      #endif
     }
     #if EMBEDDED
     container.addSubview(view)
@@ -233,19 +325,48 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     view.layer?.masksToBounds = true
     if ui {
       #if !RUNE
-      view.setValue(false, forKey: "drawsBackground")
+      setDrawsBackground(view, false)
       config.userContentController.add(self, name: "bark")
       #endif
     } else {
-      // A single-page app can change its address without a new navigation delegate callback.
+      // A page moves within its document (`pushState`, a fragment, Back to either) with no word to
+      // the navigation delegate: only its address, and its place in the list, say so.
       address = view.observe(\.url, options: .new) { [weak self] view, _ in
-        if let self, !view.isLoading, let url = view.url {
-          emit("InPage", self.id, ["url": url.absoluteString])
+        guard let self, !self.provisional, !self.travelling else { return }
+        // A page that is not loading moved within itself. One that is may be a new document just
+        // starting, whose address WebKit shows before it tells the delegate, in the same turn.
+        if !view.isLoading {
+          self.movedWithin()
+          return
+        }
+        DispatchQueue.main.async { [weak self] in
+          if let self, !self.provisional, !self.travelling { self.movedWithin() }
         }
       }
-      title = view.observe(\.title, options: .new) { [weak self] view, _ in
-        if let self, let text = view.title { emit("Title", self.id, ["title": text]) }
+      loading = view.observe(\.isLoading, options: .new) { [weak self] view, _ in
+        guard let self, !view.isLoading else { return }
+        // A move along the list that the shell asked for and no document followed has ended
+        // within the page once WebKit is done with it. One that went nowhere was stopped.
+        if self.travelling {
+          self.travelling = false
+          if !self.provisional && !self.movedWithin() { self.stopped() }
+        }
+        // WebKit is done before it tells the delegate, in the same turn. Asked after that turn, a
+        // load nobody ended is one WebKit will say no more of: a page back from its cache as it
+        // was left mid-load never finishes, and a load that was stopped is not said to have failed.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.view.isLoading, !self.provisional else { return }
+          if self.load == .committed { self.finished() } else if self.load == .started { self.stopped() }
+        }
       }
+      // WebKit empties the title as the next document commits, before it says that it has: that is
+      // not the page being left losing its name.
+      title = view.observe(\.title, options: .new) { [weak self] view, _ in
+        if let self, !self.provisional, let text = view.title {
+          emit("Title", self.id, ["title": text])
+        }
+      }
+      watchSound()
     }
   }
   func answerKey(_ serial: Int? = nil, _ value: String = "null") {
@@ -269,6 +390,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       answerKey()
       replyHandler("null", nil)
     } else {
+      #if RUNE
+        // A certificate the person chose to go past must never let its site ask for a credential.
+        if certificateFailed(source.host, source.port) { replyHandler("null", nil); return }
+      #endif
       guard keyReply == nil, view.window?.isKeyWindow == true, !view.isHiddenOrHasHiddenAncestor,
         let url = view.url, url.scheme == "https", url.host == source.host,
         (url.port ?? 443) == (source.port == 0 ? 443 : source.port)
@@ -285,8 +410,17 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     view.configuration.userContentController.removeScriptMessageHandler(forName: "bark")
     #endif
     #if RUNE
-      if !ui { popups.closeAll() }
+      if !ui {
+        popups.closeAll()
+        keepPage(id, view)
+      }
+      host.watching = nil
+      forgetQuestions(of: id)
     #endif
+    unwatchSound()
+    loading = nil
+    address = nil
+    title = nil
     view.navigationDelegate = nil
     view.stopLoading()
     #if EMBEDDED
@@ -323,8 +457,20 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       return
     }
     #endif
+    #if RUNE
+      if action.targetFrame?.isMainFrame == true {
+        host.navigating = siteKey(url.host ?? "", url.port, secure: url.scheme != "http")
+      }
+      if let policy = pagePolicy(id, webView, action) {
+        decisionHandler(policy)
+        return
+      }
+    #endif
     if !["https", "http", "about", "data", "blob"].contains(url.scheme ?? "") {
       decisionHandler(.cancel)
+    } else if action.shouldPerformDownload {
+      // A link with the `download` attribute: its file is kept, whatever it is.
+      decisionHandler(.download)
     } else if action.targetFrame == nil {
       #if RUNE
         decisionHandler(.allow)
@@ -336,8 +482,42 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       decisionHandler(.allow)
     }
   }
+  /// Tells the shell where the page is now, if it moved within its document. Whether it had.
+  @discardableResult
+  private func movedWithin() -> Bool {
+    guard var moved = trail.step(view.backForwardList),
+      let url = view.backForwardList.currentItem?.url
+    else { return false }
+    moved["url"] = url.absoluteString
+    emit("InPage", id, moved)
+    return true
+  }
+  /// The shell hears that the load it waits for was stopped, with nothing to show for it.
+  private func stopped() {
+    load = .none
+    emit(
+      "Failed", id,
+      ["message": "Stopped", "domain": NSURLErrorDomain, "code": NSURLErrorCancelled])
+  }
+  /// The page has loaded: once for each load, whether or not WebKit said so itself.
+  private func finished() {
+    load = .none
+    if let title = view.title, !title.isEmpty { emit("Title", id, ["title": title]) }
+    emit("Finish", id)
+    #if RUNE
+      if !ui { resolveIcon() }
+    #endif
+  }
+  /// Goes to an entry of WebKit's own list. Whether that is a new document is WebKit's to say.
+  func travel(to item: WKBackForwardListItem) {
+    travelling = true
+    view.go(to: item)
+  }
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     answerKey()
+    provisional = true
+    travelling = false
+    load = .started
     #if RUNE
       iconNavigation += 1
     #endif
@@ -345,43 +525,26 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     answerKey()
-    emit("Commit", id, ["url": webView.url?.absoluteString ?? ""])
+    provisional = false
+    // The same entry again is the page loaded again.
+    var committed: Object =
+      ui ? [:] : trail.step(webView.backForwardList) ?? ["entry": "Move", "by": 0]
+    committed["url"] = webView.url?.absoluteString ?? ""
+    load = .committed
+    emit("Commit", id, committed)
   }
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    emit("Title", id, ["title": webView.title ?? ""])
-    emit("Finish", id)
-    #if RUNE
-      // Resolve declared icons inside the website's own session. An isolated
-      // world rasterizes a bounded PNG, respecting image/CORS restrictions.
-      guard !ui, let url = webView.url, ["http", "https"].contains(url.scheme) else { return }
-      let generation = iconNavigation
-      webView.callAsyncJavaScript(
-        """
-        const link = document.querySelector('link[rel~="icon" i][href]')
-        if (!link) return null
-        const src = new URL(link.href)
-        if (!['http:', 'https:', 'data:'].includes(src.protocol)) return null
-        const icon = new Image()
-        if (src.origin !== location.origin) icon.crossOrigin = 'anonymous'
-        icon.src = src.href
-        await icon.decode()
-        const canvas = document.createElement('canvas')
-        canvas.width = canvas.height = 32
-        canvas.getContext('2d').drawImage(icon, 0, 0, 32, 32)
-        return canvas.toDataURL('image/png')
-        """, arguments: [:], in: nil, in: .defaultClient
-      ) { [weak self] result in
-        guard let self, self.iconNavigation == generation, self.view.url == url,
-          case .success(let value) = result, let icon = value as? String,
-          icon.hasPrefix("data:image/png;base64,"), icon.utf8.count < 16384
-        else { return }
-        emit("Favicon", self.id, ["icon": icon])
-      }
-    #endif
-  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished() }
   func fail(_ error: Error) {
-    if (error as NSError).code != NSURLErrorCancelled {
-      emit("Failed", id, ["message": error.localizedDescription])
+    provisional = false
+    let failure = error as NSError
+    // A load that was stopped is often one the next has taken the place of: whether anything is
+    // left to say of it is known once WebKit has settled (`loading`).
+    if failure.code != NSURLErrorCancelled {
+      load = .none
+      // The domain and code say which failure it is, where the message is only for reading.
+      emit(
+        "Failed", id,
+        ["message": error.localizedDescription, "domain": failure.domain, "code": failure.code])
     }
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -391,9 +554,500 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) { fail(error) }
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { answerKey(); emit("Crash", id) }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    answerKey()
+    provisional = false
+    travelling = false
+    load = .none
+    #if RUNE
+      popups.dialogs.dismiss()
+    #endif
+    emit("Crash", id)
+  }
 }
 var pages = [Int: Tab]()
+
+// MARK: - Names WebKit keeps to itself
+//
+// What follows has no public API in the macOS SDK (checked against 26 and 27), so it is done as every
+// WebKit browser does it, by a private name. RISK: WebKit may rename or drop any of them in a system
+// update. Each is asked for (`responds(to:)`) before it is used and left alone where it is gone, so
+// the cost is the feature and never a crash. `docs/engines.md` lists them all.
+
+/// Whether the view paints a sheet of its own under the page (`_setDrawsBackground:`, as the key
+/// `drawsBackground`). Without it a page that paints no background stays white.
+func setDrawsBackground(_ view: WKWebView, _ draws: Bool) {
+  guard view.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
+  view.setValue(draws, forKey: "drawsBackground")
+}
+
+// A page's sound (`_setPageMuted:`, `_mediaMutedState`, `_isPlayingAudio`). Without them the page
+// plays whatever the tab says, and reads as silent.
+
+private let playingKey = "_isPlayingAudio"
+extension Tab {
+  func watchSound() {
+    guard view.responds(to: NSSelectorFromString(playingKey)) else { return }
+    view.addObserver(self, forKeyPath: playingKey, options: .new, context: nil)
+    watchingSound = true
+  }
+  func unwatchSound() {
+    if watchingSound { view.removeObserver(self, forKeyPath: playingKey) }
+    watchingSound = false
+  }
+  override func observeValue(
+    forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+    context: UnsafeMutableRawPointer?
+  ) {
+    guard keyPath == playingKey, let playing = change?[.newKey] as? Bool else { return }
+    emit("Audio", id, ["audible": playing])
+  }
+  func setMuted(_ muted: Bool) {
+    let setter = NSSelectorFromString("_setPageMuted:")
+    guard view.responds(to: setter), view.responds(to: NSSelectorFromString("_mediaMutedState")),
+      let method = view.method(for: setter)
+    else { return }
+    // The first bit is the page's sound. Its camera and its screen sharing keep theirs.
+    let others = (view.value(forKey: "_mediaMutedState") as? UInt ?? 0) & ~1
+    typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
+    unsafeBitCast(method, to: Setter.self)(view, setter, muted ? others | 1 : others)
+  }
+}
+
+// MARK: - Find
+//
+// WebKit says only whether the text is on the page. How often, and which match it stopped on, is
+// counted here from the page's own text the way WebKit searches it: what is shown, a word run
+// through inline elements, the text in fields, and the page's frames after the page. It is a second
+// reading of the page, so where it cannot place WebKit's match among its own it gives no count at
+// all rather than a wrong one.
+
+private let matchCount = """
+  const squash = (value) => value.replace(/\\s+/g, " ").toLowerCase()
+  const needle = squash(text)
+  if (!needle.trim()) return null
+  const inline = new Set("A ABBR B BDI BDO BIG CITE CODE DEL DFN EM FONT I INS KBD LABEL MARK NOBR Q S SAMP SMALL SPAN STRIKE STRONG SUB SUP TIME TT U VAR".split(" "))
+  const typed = new Set(["text", "search", "url", "tel", "email", "number"])
+  const visible = (element) =>
+    element.checkVisibility
+      ? element.checkVisibility({ visibilityProperty: true })
+      : element.getClientRects().length > 0
+  const count = (hay) => {
+    let found = 0
+    for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found++
+    return found
+  }
+  let budget = 4000000
+  const scan = (doc) => {
+    if (!doc.body) return { total: 0, active: 0 }
+    const selection = doc.getSelection()
+    const range =
+      selection.rangeCount && squash(selection.toString()) === needle ? selection.getRangeAt(0) : null
+    const start = range && range.startContainer
+    const field = start && start.nodeType === 1 ? start.childNodes[range.startOffset] : null
+    const shown = new Map()
+    const isShown = (element) => {
+      let answer = shown.get(element)
+      if (answer === undefined) {
+        answer = !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE|OPTION|TEXTAREA)$/.test(element.tagName) && visible(element)
+        shown.set(element, answer)
+      }
+      return answer
+    }
+    let all = "", before = -1, block = null
+    const frames = []
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let parent = node.parentElement
+      if (!parent || !isShown(parent)) continue
+      if (node.nodeType === 1) {
+        const tag = node.tagName
+        if (tag === "IFRAME" || tag === "FRAME") frames.push(node)
+        if ((tag !== "TEXTAREA" && !(tag === "INPUT" && typed.has(node.type))) || !visible(node)) continue
+        all += "\\u0001"
+        block = node
+        if (node === field) before = all.length + (node.selectionStart || 0)
+        all += node.value
+      } else {
+        while (parent.parentElement && inline.has(parent.tagName)) parent = parent.parentElement
+        if (parent !== block) all += "\\u0001"
+        block = parent
+        if (node === start) before = all.length + range.startOffset
+        all += node.data
+      }
+      if (all.length > budget) return null
+    }
+    budget -= all.length
+    let total = count(squash(all))
+    let active = before < 0 ? 0 : count(squash(all.slice(0, before))) + 1
+    for (const frame of frames) {
+      let inner = null
+      try { inner = frame.contentDocument } catch {}
+      if (!inner) continue
+      const within = scan(inner)
+      if (!within) return null
+      if (within.active) active = total + within.active
+      total += within.total
+    }
+    return { total, active }
+  }
+  const found = scan(document)
+  return found && found.active >= 1 && found.active <= found.total ? [found.total, found.active] : null
+  """
+
+// MARK: - Downloads
+//
+// A link to a file, an answer sent as an attachment or of a kind the page cannot show, and a download
+// the shell asks for itself each become a `WKDownload`. It waits for the shell to say where it goes
+// (`downloadTo`), then says what arrived until it ends (`portable/downloads.ts` is the other side).
+
+/// One download: WebKit's while it arrives, or what picks it up again while it is paused.
+final class Transfer {
+  let id: Int
+  /// The store it is in, where a pause picks it up again.
+  let store: WKWebsiteDataStore
+  /// The page it came from, or none for one the shell started.
+  let page: Int?
+  var download: WKDownload?
+  /// WebKit's question of where it goes, until the shell answers it.
+  var place: ((URL?) -> Void)?
+  var destination: URL?
+  /// What the shell last asked for. WebKit follows as it can (`Transfers.settle`).
+  var paused = false
+  var resumeData: Data?
+  var watching: NSKeyValueObservation?
+  var reported: CFTimeInterval = 0
+  init(_ id: Int, _ store: WKWebsiteDataStore, _ page: Int?) {
+    self.id = id
+    self.store = store
+    self.page = page
+  }
+}
+
+/// Whether what the server answered with is a file to keep rather than a page to show: one sent as
+/// an attachment, or of a kind WebKit cannot show.
+func keptAsFile(_ response: WKNavigationResponse) -> Bool {
+  if !response.canShowMIMEType { return true }
+  guard let http = response.response as? HTTPURLResponse,
+    let disposition = http.value(forHTTPHeaderField: "Content-Disposition")
+  else { return false }
+  return disposition.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
+}
+
+/// A view out of sight in a profile's store, for the downloads no page carries: the shell's own, and
+/// one picked up after a pause, whose page may be gone.
+///
+/// It goes to the address as a tab would and keeps what answers as a file, so the site is its own
+/// first party and gets its cookies: WebKit sends none with a download started outside a navigation.
+/// A second address would stop one still on its way to becoming a download, so they take turns.
+final class Carrier: NSObject, WKNavigationDelegate {
+  private(set) var view: WKWebView
+  private let store: WKWebsiteDataStore
+  private var waiting = [URL]()
+  private var address: URL?
+  private var navigation: WKNavigation?
+  private static func blank(_ store: WKWebsiteDataStore) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = store
+    return WKWebView(frame: .zero, configuration: config)
+  }
+  init(_ store: WKWebsiteDataStore) {
+    self.store = store
+    view = Carrier.blank(store)
+    super.init()
+    view.navigationDelegate = self
+  }
+  /// Starts over with a view that has shown nothing. From a page WebKit moves the next address to
+  /// another process, and drops the download it becomes there.
+  private func renew() {
+    view.navigationDelegate = nil
+    view = Carrier.blank(store)
+    view.navigationDelegate = self
+  }
+  func download(_ url: URL) {
+    waiting.append(url)
+    advance()
+  }
+  private func advance() {
+    guard address == nil, !waiting.isEmpty else { return }
+    let url = waiting.removeFirst()
+    address = url
+    // Only what a server sends can be asked for again: a page's `blob:` went with the page.
+    guard ["http", "https"].contains(url.scheme ?? "") else {
+      refused("This address can’t be downloaded again.")
+      return
+    }
+    navigation = view.load(URLRequest(url: url))
+  }
+  private func settled() {
+    address = nil
+    navigation = nil
+    advance()
+  }
+  /// The address gave no file: the shell hears of a download that was cut off at once.
+  private func refused(_ message: String) {
+    if let address { transfers.refused(address, in: store, message) }
+    settled()
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    // A server's page about what went wrong is not the file that was asked for.
+    if let status = (response.response as? HTTPURLResponse)?.statusCode, status >= 400 {
+      decisionHandler(.cancel)
+      refused(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)
+    } else {
+      decisionHandler(.download)
+    }
+  }
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    transfers.adopt(download, from: webView, page: nil)
+    settled()
+  }
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    // WebKit says so of the load that is becoming a download too ("Frame load interrupted", 102).
+    let failure = error as NSError
+    let becameDownload = failure.domain == "WebKitErrorDomain" && failure.code == 102
+    if navigation === self.navigation, !becameDownload { refused(error.localizedDescription) }
+  }
+  // WebKit showed a page of its own in place of an answer (a port it does not talk to), or the
+  // view's process went: either way no file is coming, and the next address must not wait on it.
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard navigation === self.navigation else { return }
+    renew()
+    refused("The server sent no file.")
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    guard navigation === self.navigation else { return }
+    renew()
+    refused(error.localizedDescription)
+  }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    renew()
+    if address != nil { refused("The download could not start.") }
+  }
+}
+
+final class Transfers: NSObject, WKDownloadDelegate {
+  private var next = 0
+  private var byId = [Int: Transfer]()
+  private var byDownload = [ObjectIdentifier: Transfer]()
+  private var carriers = [ObjectIdentifier: Carrier]()
+
+  private func carrier(_ store: WKWebsiteDataStore) -> Carrier {
+    let key = ObjectIdentifier(store)
+    if let carrier = carriers[key] { return carrier }
+    let carrier = Carrier(store)
+    carriers[key] = carrier
+    return carrier
+  }
+
+  /// The profile's store is let go: nothing more is downloaded in it.
+  func retire(_ store: WKWebsiteDataStore) { carriers[ObjectIdentifier(store)] = nil }
+
+  /// Takes a download WebKit started in `view`: a page's, a popup's or a carrier's.
+  func adopt(_ download: WKDownload, from view: WKWebView, page: Int?) {
+    next += 1
+    let transfer = Transfer(next, view.configuration.websiteDataStore, page)
+    byId[next] = transfer
+    attach(download, to: transfer)
+  }
+
+  /// A download the shell asked for that never began: it hears that it started, and was cut off.
+  func refused(_ url: URL, in store: WKWebsiteDataStore, _ message: String) {
+    guard let profile = stores.first(where: { $0.value === store })?.key else { return }
+    next += 1
+    let name = url.lastPathComponent
+    emit(
+      "Download", next,
+      ["profile": profile, "name": name.isEmpty || name == "/" ? "download" : name,
+       "url": url.absoluteString])
+    emit("DownloadDone", next, ["state": "Interrupted", "message": message])
+  }
+
+  private func attach(_ download: WKDownload, to transfer: Transfer) {
+    transfer.download = download
+    byDownload[ObjectIdentifier(download)] = transfer
+    download.delegate = self
+  }
+
+  private func detach(_ transfer: Transfer) {
+    transfer.watching = nil
+    if let download = transfer.download { byDownload[ObjectIdentifier(download)] = nil }
+    transfer.download = nil
+  }
+
+  private func end(_ transfer: Transfer, _ state: String, _ message: String? = nil) {
+    detach(transfer)
+    byId[transfer.id] = nil
+    var fields: Object = ["state": state]
+    if let message { fields["message"] = message }
+    emit("DownloadDone", transfer.id, fields)
+  }
+
+  private func report(_ transfer: Transfer) {
+    guard let progress = transfer.download?.progress else { return }
+    emit(
+      "DownloadProgress", transfer.id,
+      ["received": progress.completedUnitCount, "total": max(0, progress.totalUnitCount)])
+  }
+
+  /// Says what arrived as it arrives, at most ten times a second.
+  private func watch(_ transfer: Transfer) {
+    guard let progress = transfer.download?.progress else { return }
+    transfer.watching = progress.observe(\.completedUnitCount) { [weak self, weak transfer] _, _ in
+      // Foundation says so on whichever thread the bytes arrived on.
+      DispatchQueue.main.async {
+        guard let self, let transfer, self.byId[transfer.id] === transfer else { return }
+        let now = CACurrentMediaTime()
+        guard now - transfer.reported >= 0.1 else { return }
+        transfer.reported = now
+        self.report(transfer)
+      }
+    }
+  }
+
+  /// Brings WebKit to what the shell last asked for. WebKit has no pause: it lets go of the download
+  /// and hands back what picks it up again, and both take a moment in which the shell may ask anew.
+  private func settle(_ transfer: Transfer) {
+    if transfer.paused {
+      guard let download = transfer.download, transfer.place == nil else { return }
+      detach(transfer)
+      download.cancel { [weak self] data in
+        guard let self, self.byId[transfer.id] === transfer else { return }
+        guard let data else {
+          self.end(transfer, "Interrupted", "This download can’t be resumed.")
+          return
+        }
+        transfer.resumeData = data
+        self.settle(transfer)
+      }
+    } else if let data = transfer.resumeData {
+      transfer.resumeData = nil
+      carrier(transfer.store).view.resumeDownload(fromResumeData: data) { [weak self] download in
+        guard let self, self.byId[transfer.id] === transfer else {
+          download.cancel { _ in }
+          return
+        }
+        self.attach(download, to: transfer)
+        self.watch(transfer)
+        self.settle(transfer)
+      }
+    }
+  }
+
+  /// What the shell says of a download; any other command is not this one's.
+  func command(_ op: String, _ cmd: Object) {
+    if op == "download" {
+      guard let profile = cmd["profile"] as? String,
+        let url = (cmd["url"] as? String).flatMap({ URL(string: $0) })
+      else { return }
+      carrier(dataStore(profile, cmd["store"] as? String)).download(url)
+      return
+    }
+    guard let transfer = byId[cmd["download"] as? Int ?? 0] else { return }
+    switch op {
+    case "downloadTo":
+      guard let place = transfer.place, let path = cmd["path"] as? String else { return }
+      let destination = URL(fileURLWithPath: path)
+      transfer.place = nil
+      transfer.destination = destination
+      place(destination)
+      watch(transfer)
+    case "downloadPause":
+      transfer.paused = true
+      settle(transfer)
+    case "downloadResume":
+      transfer.paused = false
+      settle(transfer)
+    case "downloadCancel":
+      if let place = transfer.place {
+        transfer.place = nil
+        place(nil)
+        end(transfer, "Cancelled")
+      } else if let download = transfer.download {
+        detach(transfer)
+        // Its file is the shell's to take away once WebKit has let go of it.
+        download.cancel { [weak self] _ in self?.end(transfer, "Cancelled") }
+      } else {
+        end(transfer, "Cancelled")
+      }
+    default: break
+    }
+  }
+
+  func download(
+    _ download: WKDownload, decideDestinationUsing response: URLResponse,
+    suggestedFilename: String, completionHandler: @escaping (URL?) -> Void
+  ) {
+    guard let transfer = byDownload[ObjectIdentifier(download)] else {
+      completionHandler(nil)
+      return
+    }
+    // One picked up after a pause goes on where it was.
+    if let destination = transfer.destination {
+      completionHandler(destination)
+      return
+    }
+    // A profile that closed meanwhile keeps nothing.
+    guard let profile = stores.first(where: { $0.value === transfer.store })?.key else {
+      detach(transfer)
+      byId[transfer.id] = nil
+      completionHandler(nil)
+      return
+    }
+    transfer.place = completionHandler
+    var fields: Object = [
+      "profile": profile, "name": suggestedFilename,
+      "url": (response.url ?? download.originalRequest?.url)?.absoluteString ?? "",
+    ]
+    if let page = transfer.page { fields["page"] = page }
+    if response.expectedContentLength > 0 { fields["total"] = response.expectedContentLength }
+    emit("Download", transfer.id, fields)
+  }
+
+  func downloadDidFinish(_ download: WKDownload) {
+    guard let transfer = byDownload[ObjectIdentifier(download)] else { return }
+    report(transfer)
+    end(transfer, "Completed")
+  }
+
+  // What WebKit hands back to pick a failed download up again is not kept: the shell's Retry
+  // downloads it again from the start, under a name of its own.
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    guard let transfer = byDownload[ObjectIdentifier(download)] else { return }
+    let cancelled = (error as NSError).code == NSURLErrorCancelled
+    end(transfer, cancelled ? "Cancelled" : "Interrupted", error.localizedDescription)
+  }
+}
+let transfers = Transfers()
+
+extension Tab {
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    decisionHandler(!ui && keptAsFile(response) ? .download : .allow)
+  }
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) { transfers.adopt(download, from: webView, page: id) }
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) { transfers.adopt(download, from: webView, page: id) }
+  /// "Download Linked File" and "Download Image" in WebKit's own menu. WebKit names no public
+  /// method for them, and without this one their download has nobody to say where it goes.
+  @objc(_webView:contextMenuDidCreateDownload:)
+  func contextMenu(_ webView: WKWebView, didCreate download: WKDownload) {
+    transfers.adopt(download, from: webView, page: id)
+  }
+}
 final class Surface: NSView { override var isFlipped: Bool { true } }
 final class Host: NSObject, NSWindowDelegate {
   #if RUNE
@@ -497,15 +1151,34 @@ func apply(_ cmd: Object) {
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "dispose": pages.removeValue(forKey: id)?.dispose()
-  case "retire": if let profile { stores.removeValue(forKey: profile) }
+  case "retire":
+    if let profile, let store = stores.removeValue(forKey: profile) { transfers.retire(store) }
   case "frame":
     if let window { window.setFrame(window.frameRect(forContentRect: cmd.rect), display: true) }
-  case "bounds": view?.frame = cmd.rect
+  case "bounds":
+    #if RUNE
+      if let tab, tab.holds(frame: cmd.rect) { return }
+    #endif
+    view?.frame = cmd.rect
   case "stack":
     let order = (cmd["pages"] as? [Int] ?? []).compactMap { pages[$0]?.view }
     if let content = window?.contentView { content.subviews = order }
   case "visible": view?.isHidden = !value
-  case "radius": view?.layer?.cornerRadius = cmd.number("value")
+  case "radius":
+    #if RUNE
+      if let tab, tab.holds(radius: cmd.number("value")) { return }
+    #endif
+    view?.layer?.cornerRadius = cmd.number("value")
+  case "mute": tab?.setMuted(value)
+  #if RUNE
+  case "background": if let color = cmd["value"] as? String { tab?.setBackground(color) }
+  case "popup":
+    if let tab, let url = (cmd["url"] as? String).flatMap({ URL(string: $0) }) {
+      tab.popups.open(url, beside: tab.view)
+    }
+  case "credentials", "trust", "external": _ = answerPage(op, cmd)
+  case "testClick": tab?.testClick(cmd)
+  #endif
   case "buttons":
     for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
       window?.standardWindowButton(button)?.isHidden = !value
@@ -525,7 +1198,8 @@ func apply(_ cmd: Object) {
     window?.zoom(nil)
   case "focus": view?.window?.makeFirstResponder(view)
   case "zoom": view?.pageZoom = cmd.number("value")
-  case "reload": view?.reload()
+  case "reload":
+    if cmd["fromOrigin"] as? Bool == true { view?.reloadFromOrigin() } else { view?.reload() }
   #if !RUNE
   case "ui":
     guard let tab, tab.ui, let query = cmd["query"] as? [String: String],
@@ -544,11 +1218,15 @@ func apply(_ cmd: Object) {
       emit("Failed", id, ["message": "Invalid navigation"])
       return
     }
+    #if RUNE
+      // A page that slept, or closed and is back: as it was, where WebKit kept that.
+      if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
+    #endif
     // A sleeping tab can have a saved history that predates this native view.
     if let offset = cmd["offset"] as? Int, offset != 0,
       let item = tab.view.backForwardList.item(at: offset), item.url == url
     {
-      tab.view.go(to: item)
+      tab.travel(to: item)
     } else {
       tab.view.load(URLRequest(url: url))
     }
@@ -667,11 +1345,34 @@ func apply(_ cmd: Object) {
   case "find":
     let options = WKFindConfiguration()
     options.backwards = cmd["backwards"] as? Bool ?? false
-    view?.find(cmd["text"] as? String ?? "", configuration: options) { result in
-      emit("Found", id, ["found": result.matchFound, "request": cmd["request"] ?? 0])
+    let text = cmd["text"] as? String ?? ""
+    var found: Object = ["found": false, "request": cmd["request"] ?? 0]
+    view?.find(text, configuration: options) { result in
+      found["found"] = result.matchFound
+      guard result.matchFound, let view = pages[id]?.view else { return emit("Found", id, found) }
+      view.callAsyncJavaScript(matchCount, arguments: ["text": text], in: nil, in: .defaultClient) {
+        counted in
+        if case .success(let value) = counted, let pair = value as? [Int], pair.count == 2 {
+          found["matches"] = pair[0]
+          found["active"] = pair[1]
+        }
+        emit("Found", id, found)
+      }
     }
-  case "print": view?.printOperation(with: .shared).run()
-  default: break
+  case "stopFind":
+    // WebKit marks the match it found as the page's selection, and marks nothing else: ending a
+    // search leaves that selected, as Chrome does, and clearing one takes the selection away.
+    if cmd["clear"] as? Bool == true {
+      view?.evaluateJavaScript("getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+    }
+  case "print":
+    // WebKit's print view has no size of its own and prints blank pages without one, and its
+    // operation only ends when it is run as a sheet: a page is drawn in another process.
+    guard let view, let window = view.window else { return }
+    let operation = view.printOperation(with: NSPrintInfo.shared)
+    operation.view?.frame = view.bounds
+    operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+  default: transfers.command(op, cmd)
   }
 }
 #if EMBEDDED

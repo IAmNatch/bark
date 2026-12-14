@@ -22,8 +22,25 @@ describe("SHORTCUT_SECTIONS", () => {
 describe("shortcutMatches", () => {
 	it("keeps the rows with every word typed, in their sections", () => {
 		expect(shortcutMatches("copy markdown")).toEqual([
-			{ title: "Page", rows: [{ title: "Copy URL as Markdown", keys: ["⌥", "⇧", "⌘", "C"] }] },
+			{
+				title: "Page",
+				rows: [
+					{ title: "Copy URL as Markdown", keys: ["⌥", "⇧", "⌘", "C"], action: "CopyMarkdownUrl" },
+				],
+			},
 		])
+	})
+
+	it("leaves out the actions the host cannot run, and keeps the numbered rows", () => {
+		const titles = (sections: ReturnType<typeof shortcutMatches>) =>
+			sections.flatMap((section) => section.rows.map((row) => row.title))
+		const limited = titles(shortcutMatches("", { unsupported: ["DevTools", "ViewSource"] }))
+		expect(titles(shortcutMatches(""))).toContain("Developer Tools")
+		expect(limited).not.toContain("Developer Tools")
+		expect(limited).not.toContain("View Page Source")
+		expect(limited).toContain("Go to Tab 1 to 8")
+		expect(limited).toContain("Reload")
+		expect(shortcutMatches("source", { unsupported: ["ViewSource"] })).toEqual([])
 	})
 
 	it("lists everything with nothing typed, and nothing for words no row has", () => {

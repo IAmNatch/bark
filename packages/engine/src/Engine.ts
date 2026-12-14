@@ -17,6 +17,7 @@
 import type {
 	AppLink,
 	Credentials,
+	HostFeature,
 	ModProvider,
 	ProfileId,
 	Rect,
@@ -147,7 +148,16 @@ export type PageEvent = Data.TaggedEnum<{
 	Responsive: {}
 	AudioChanged: { readonly audible: boolean }
 	FaviconsChanged: { readonly favicons: ReadonlyArray<string> }
-	FoundInPage: { readonly requestId: number; readonly matches: number; readonly active: number }
+	/**
+	 * `uncounted` is an engine that can only say whether the text is there: `matches` is then 1 or 0, and
+	 * `active` means nothing.
+	 */
+	FoundInPage: {
+		readonly requestId: number
+		readonly matches: number
+		readonly active: number
+		readonly uncounted?: boolean
+	}
 	ContextMenu: { readonly request: ContextMenuRequest }
 	/** A link the page opened as a real window (`OpenDisposition` "NewWindow") has its page. */
 	OpenedWindow: { readonly popup: Page }
@@ -737,6 +747,8 @@ export interface EngineCapabilities {
 	readonly isolatedWorlds: boolean
 	readonly pictureInPicture: boolean
 	readonly widevine: "Unsupported" | "Pending" | "Ready"
+	/** What else the UI offers of a page that this engine cannot do; the browser then leaves it out. */
+	readonly unsupported?: ReadonlyArray<HostFeature>
 }
 
 export interface Automation {

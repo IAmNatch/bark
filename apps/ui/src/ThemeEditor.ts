@@ -171,7 +171,7 @@ const pageOfSelected = (browser: BrowserState) =>
 const Modes = (h: H, mode: ThemeMode) =>
 	h.div
 		.class("te-modes")
-		.attr("role", "group")
+		.attrs({ role: "group", "aria-label": "Appearance" })
 		.children(
 			MODES.map((each) =>
 				h.button
@@ -270,6 +270,7 @@ const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	return h.li.class("te-theme", selected && "selected").children(
 		webStyle(
 			h.button.class("te-swatch").attrs({
+				"data-theme": theme.id,
 				"data-color": blendedColors(backdrop)[0],
 				title: theme.name,
 				"aria-label": theme.name,

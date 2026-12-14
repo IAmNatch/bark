@@ -6,7 +6,8 @@
  *
  * The shell keeps what each row does (`apps/shell/src/bark-menus.ts`); a row chosen is sent back by its id
  * (`ChooseMenuItem`), and Escape, a press outside or the window losing focus dismiss it (`DismissMenu`).
- * The arrow keys, Home, End, Enter and Space work as in a system menu (`menu-nav.ts`).
+ * The arrow keys, Home, End, Enter and Space work as in a system menu, and a typed character jumps to
+ * the next row that starts with it (`menu-nav.ts`).
  *
  * It leaves as the plus menu does: it keeps drawing what it last showed, with `leaving` on its layer,
  * until its exit is over, then tells the shell (`FinishedOverlayExit`) when it was the overlay.
@@ -14,7 +15,7 @@
 import { webStyle } from "./presentation.ts"
 import { BrowserState, hasOverlay, type MenuEntry, type OpenMenu, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Match, Schema, Stream } from "effect"
 import { Icon } from "./Icon.ts"
 import {
@@ -24,12 +25,14 @@ import {
 	hover,
 	isHighlighted,
 	isMenuKey,
+	isTyped,
 	type MenuColumn,
 	type MenuCursor,
 	NO_CURSOR,
 	pressKey,
+	typeAhead,
 } from "./menu-nav.ts"
-import { finishExit, MENU_EXIT_MS, waitForExit, WaitForExit } from "./overlay-exit.ts"
+import { finishExit, MENU_EXIT_MS, silent, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
@@ -39,6 +42,7 @@ const MenuMessage = UiSchema.TaggedEnum({
 	PressedOutside: {},
 	BlurredWindow: {},
 	PressedKey: { key: Schema.String },
+	TypedCharacter: { typed: Schema.String },
 	HoveredRow: { level: Schema.Int, index: Schema.Int },
 	LeftRow: { level: Schema.Int },
 	ClickedRow: { level: Schema.Int, index: Schema.Int },
@@ -60,6 +64,14 @@ const MenuDef = Html.component({ name: "Menu", model: MenuModel, message: MenuMe
 
 type H = Component.Helper<typeof MenuDef>
 
+/** A row, by its column's level and its place in it. */
+const MenuRow = Html.ref("Menu.row", "button")
+const rowKey = (level: number, index: number) => `${level}:${index}`
+
+/** Brings a row the keys moved to into view, in a menu taller than the window. */
+const reveal = (level: number, index: number) =>
+	HtmlCommand.scrollIntoView(MenuRow.at(rowKey(level, index)), silent, { block: "nearest" })
+
 const menuOf = (browser: BrowserState | null): OpenMenu | null => browser?.menu ?? null
 
 const cursorOf = (model: MenuModel): MenuCursor => ({ trail: model.trail, highlighted: model.highlighted })
@@ -73,6 +85,7 @@ const Row = (h: H, row: MenuEntry, level: number, index: number, cursor: MenuCur
 	const highlighted = cursor !== null && isHighlighted(cursor, level, index)
 	const item = (label: string, enabled: boolean, checked: boolean | null, submenu: boolean) => {
 		const button = h.button
+			.ref(MenuRow.at(rowKey(level, index)))
 			.class("bark-menu-row", highlighted && "highlighted")
 			.attrs({ role: checked === null ? "menuitem" : "menuitemradio", tabindex: "-1" })
 		const marked = checked === null ? button : button.attr("aria-checked", String(checked))
@@ -149,11 +162,25 @@ const MenuNoDeps = MenuDef.make({
 			const outcome = pressKey(menu.items, cursorOf($.model), key)
 			return Match.value(outcome).pipe(
 				Match.tagsExhaustive({
-					Move: ({ cursor }) => $.evolve(fieldsOf(cursor)),
+					Move: ({ cursor }) => {
+						const moved = $.evolve(fieldsOf(cursor))
+						return cursor.highlighted === null
+							? moved
+							: moved.run(reveal(cursor.trail.length, cursor.highlighted))
+					},
 					Choose: ({ id }) => $.run(choose(menu, id)),
 					Dismiss: () => $.run(dismiss(menu)),
 				}),
 			)
+		},
+		TypedCharacter: ($, { typed }) => {
+			const menu = menuOf($.model.browser)
+			if (menu === null) return $.model
+			const cursor = typeAhead(menu.items, cursorOf($.model), typed)
+			const moved = $.evolve(fieldsOf(cursor))
+			return cursor.highlighted === null
+				? moved
+				: moved.run(reveal(cursor.trail.length, cursor.highlighted))
 		},
 		HoveredRow: ($, { level, index }) => {
 			const menu = menuOf($.model.browser)
@@ -194,7 +221,12 @@ const MenuNoDeps = MenuDef.make({
 		menuOf(model.browser) !== null &&
 			HtmlSubscription.onDocument(
 				"keydown",
-				({ key }) => (isMenuKey(key) ? MenuMessage.PressedKey({ key }) : undefined),
+				(pressed) =>
+					isMenuKey(pressed.key)
+						? MenuMessage.PressedKey({ key: pressed.key })
+						: isTyped(pressed)
+							? MenuMessage.TypedCharacter({ typed: pressed.key })
+							: undefined,
 				{ preventDefault: true, capture: true },
 			),
 		menuOf(model.browser) !== null && HtmlSubscription.onWindow("blur", MenuMessage.BlurredWindow()),

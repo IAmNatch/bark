@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Context, Effect, FileSystem, Layer } from "effect"
 import { type CookieDetails, Engine, SessionFailed } from "@bark/engine"
+import { Desktop } from "@bark/engine/desktop"
 import { savedTabs } from "../../saved.ts"
 import { join } from "node:path"
 import { emptyImports } from "./empty-imports.ts"
@@ -48,12 +49,15 @@ export const withBrowser = <E>(
 		engine: Engine["Service"],
 		webKit: ReturnType<typeof memoryEngine>,
 		root: string,
+		desktop: Desktop["Service"],
 	) => Effect.Effect<void, E>,
 	options: {
 		pins?: number
 		firstRun?: boolean
 		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
+		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
+		desktop?: Parameters<typeof portablePlatform>[4]
 	} = {},
 ) =>
 	Effect.gen(function* () {
@@ -100,12 +104,12 @@ export const withBrowser = <E>(
 					)
 				: Layer.succeed(EngineTrial, trial ? { current: "WebKit", open: trial } : undefined)
 		const browserLayer = runtime.pipe(
-			Layer.provideMerge(portablePlatform(memory.transport, root)),
+			Layer.provideMerge(portablePlatform(memory.transport, root, 1, false, options.desktop)),
 			Layer.provide(switching),
 		)
 		yield* Effect.gen(function* () {
 			const browser = yield* Browser
-			yield* check(browser, memory, yield* Engine, webKit, root)
+			yield* check(browser, memory, yield* Engine, webKit, root, yield* Desktop)
 		}).pipe(Effect.provide(browserLayer))
 		for (const engine of [memory, webKit]) {
 			if (engine.live.size || engine.subscriberCount())

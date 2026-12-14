@@ -380,10 +380,12 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 name = "bark-rune"
 version = "0.1.0"
 dependencies = [
+ "accesskit_macos",
  "base64",
  "image",
  "raw-window-handle",
  "rune",
+ "rune-kit",
  "rustc-hash 2.1.4",
  "serde",
  "serde_json",
@@ -2599,6 +2601,17 @@ dependencies = [
  "x11rb",
  "xkbcommon",
  "zeroize",
+]
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=db7c080eb7e7813e643b58c6905cdca5af01b4dd#db7c080eb7e7813e643b58c6905cdca5af01b4dd"
+dependencies = [
+ "icu_normalizer",
+ "rune",
+ "rune-motion",
+ "unicode-segmentation",
 ]
 
 [[package]]

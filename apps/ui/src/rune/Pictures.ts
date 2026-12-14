@@ -1,8 +1,8 @@
 import type { Patch } from "./Host.ts"
 
 type Item = Patch["put"][number]
-type Target = { item: Item; url: string; send: (patch: Patch) => void }
-type Load = { url: string; targets: Set<Target> }
+type Target = { item: Item; url: string; key: string; send: (patch: Patch) => void }
+type Load = { url: string; key: string; targets: Set<Target> }
 export interface PictureStream {
 	patch(patch: Patch): void
 	dispose(): void
@@ -14,23 +14,47 @@ export interface PictureStream {
 const resource =
 	/^(?:bark-icon:\/\/[a-f0-9]{20}\/?|bark-snapshot:\/\/[a-f0-9]{24}\/\d+|bark-file:\/\/thumbnail\/[\w.%-]+\?size=\d+)$/
 
-export function pictureResources(request: (id: number, url: string) => void) {
+// What the browser lets a page's media session name as its artwork (`artwork` in `browser.ts`). The web
+// shell's own page loads such a picture with no profile's cookies; `fromWeb` must do the same.
+const web = /^https?:\/\//i
+const WEB_LIMIT = 4096
+/** The pictures from the web kept for a part that comes back, as a browser's cache keeps them. */
+const KEPT = 8
+const KEPT_LENGTH = 1 << 20
+
+/**
+ * `request` asks the shell for one of its own pictures. `fromWeb` gets one from the web, no larger than
+ * `side` pixels each way, and only for a part that says it shows one with `remote`: a website's icon
+ * named by a page is never fetched.
+ */
+export function pictureResources(
+	request: (id: number, url: string) => void,
+	fromWeb?: (id: number, url: string, side: number) => void,
+) {
 	// Native WebKit uses positive resource IDs. Keep this namespace separate
 	// from those requests, and coalesce concurrent loads across Rune surfaces.
 	let next = 0
 	const loads = new Map<number, Load>()
 	const pending = new Map<string, Load>()
+	const kept = new Map<string, string>()
+	const show = ({ item, send }: Target, imageData: string) =>
+		send({ put: [{ ...item, attrs: { ...item.attrs, imageData } }], drop: [] })
 	return {
 		receive(id: number, mime: string, data: string) {
 			const load = loads.get(id)
 			if (!load) return false
 			loads.delete(id)
-			pending.delete(load.url)
+			pending.delete(load.key)
 			if (data && data.length <= 16 << 20 && mime.startsWith("image/")) {
 				const imageData = "data:" + mime + ";base64," + data
-				for (const { item, send } of load.targets) {
-					send({ put: [{ ...item, attrs: { ...item.attrs, imageData } }], drop: [] })
+				if (load.key !== load.url && imageData.length <= KEPT_LENGTH) {
+					kept.set(load.key, imageData)
+					for (const oldest of kept.keys()) {
+						if (kept.size <= KEPT) break
+						kept.delete(oldest)
+					}
 				}
+				for (const target of load.targets) show(target, imageData)
 			}
 			return true
 		},
@@ -39,7 +63,7 @@ export function pictureResources(request: (id: number, url: string) => void) {
 			const remove = (id: number) => {
 				const target = active.get(id)
 				if (!target) return
-				pending.get(target.url)?.targets.delete(target)
+				pending.get(target.key)?.targets.delete(target)
 				active.delete(id)
 			}
 			return {
@@ -54,16 +78,31 @@ export function pictureResources(request: (id: number, url: string) => void) {
 							continue
 						}
 						if (current) remove(id)
-						if (!url || !resource.test(url)) continue
-						const target = { item, url, send }
+						if (!url) continue
+						const side = Number(item.attrs.remote)
+						const remote = fromWeb && side > 0 && url.length <= WEB_LIMIT && web.test(url)
+						if (!remote && !resource.test(url)) continue
+						// A picture from the web is one picture for each size it is asked at.
+						const key = remote ? side + " " + url : url
+						const target = { item, url, key, send }
 						active.set(id, target)
-						const known = pending.get(url)
+						const known = pending.get(key)
+						const ready = kept.get(key)
 						if (known) known.targets.add(target)
-						else {
-							const load = { url, targets: new Set([target]) }
-							pending.set(url, load)
+						else if (ready !== undefined) {
+							// Used again, it is the last to go.
+							kept.delete(key)
+							kept.set(key, ready)
+							// After the patch that names the part, which the caller has yet to send.
+							queueMicrotask(() => {
+								if (active.get(id) === target) show(target, ready)
+							})
+						} else {
+							const load = { url, key, targets: new Set([target]) }
+							pending.set(key, load)
 							loads.set(--next, load)
-							request(next, url)
+							if (remote) fromWeb(next, url, side)
+							else request(next, url)
 						}
 					}
 				},

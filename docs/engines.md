@@ -86,19 +86,90 @@ The trial supports the Bark kit and the eight Tessera controls exposed by the mo
 mounts, CSS, browser APIs and some control variants such as custom badge imagery have no native
 equivalent yet.
 
-The website's own WebKit session resolves its declared favicon. The shell passes a small PNG through
-the [profile resource bridge](../apps/ui/src/rune/Pictures.ts). Rune uses a monogram when the site
-has no icon or the browser cannot read it. The same bridge supplies saved page snapshots and file
+The native side reads the icon a page declares once it has loaded, and its `/favicon.ico` when it
+declares none, with a request that carries no cookies ([`PageEngine.swift`](../apps/ui/native/rune/PageEngine.swift)).
+The shell passes a small PNG through the [profile resource bridge](../apps/ui/src/rune/Pictures.ts).
+A page with no icon says so, and the tab drops the icon of the page it left. Rune uses a monogram when
+the site has no icon or the browser cannot read it. The same bridge supplies saved page snapshots and file
 thumbnails. App icons ship with the native renderer.
+
+A WebKit page [downloads](downloads.md) what its server sends as an attachment or in a kind it cannot
+show, and a link with the `download` attribute. The native side holds each one until the shell says
+where it goes, so a file the person has yet to be asked about writes nothing. It arrives as
+`<name>.part` beside its place and takes its name once it is whole
+([`portable/downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). A download the shell starts
+itself (Retry) goes to the address out of sight in the profile's store, as a tab would, so the site
+gets its cookies. Dragging a download out of the bucket and the Dock icon's progress bar are not there
+yet.
 
 The AppKit key monitor reads the [action registry](../packages/protocol/src/actions.ts) for menu
 shortcuts. ⌥⌘N creates a folder. Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal
 from the current position. Reduce Motion applies the final position immediately.
 
-[Rune transitions](../apps/ui/native/rune/src/motion.rs) give popovers their own anchors and timings.
-Profile panes follow horizontal wheel input and settle on release. Reduce Motion skips the travel.
-Progress, toggle and menu animations run in Rune without per-frame JavaScript updates.
+[Rune transitions](../apps/ui/native/rune/src/motion.rs) give each surface the origin, travel and
+timing of its CSS rule: springs are fitted to the web's curves, and an anchored panel opens about the
+`pivot` its layout names. A patch lands at once unless it moves something that should travel, and the
+decision is taken once per frame, so a still patch cannot stop a surface that opened in the same frame.
+Tabs glide when their arrangement changes, which the app marks with the `tabs` view transition, and
+folders fold in place. Profile panes follow horizontal wheel input and settle on release. Reduce Motion
+keeps the fades and drops the travel. Progress, toggle and menu animations run in Rune without
+per-frame JavaScript updates.
+
+### Pages in WebKit
+
+A page's Back and Forward list is WebKit's. A swipe, the page's own `history.back()` and a page restored
+from WebKit's cache move along it without the shell asking, and `pushState`, `replaceState` and a
+fragment change it with no word to the navigation delegate. The [native side](../apps/shell/native/webkit.swift)
+compares the list with what it last saw (`Trail`) and says of every commit and every move within a
+document whether it added an entry, rewrote the current one or moved by a number of entries. The
+[view](../apps/shell/src/engine/portable/view.ts) applies that step to its own history, so Back,
+Forward, the address and each entry's title stay right. Where the shell itself sent the page, the entry
+it named wins. A load that WebKit ends without telling the delegate (a cached page restored mid-load, a
+stopped load) is ended from `isLoading`, so no tab spins for ever.
+
+- A tab that closes, or that Memory Saver puts to sleep, leaves its `interactionState` with the native
+  side (64 pages at most, in memory). The entry it showed carries a token for it, and restoring that
+  history gives the page back its list and scroll position, and what WebKit saved of its forms. Nothing
+  of this is written to disk: after a restart a tab reloads its address.
+- Zoom belongs to the site, as in Chromium: every page of a host in a profile has the size the last one
+  was given, in each tab, and a profile that is not private keeps the sizes in `site-zoom.json`
+  ([`zoom.ts`](../apps/shell/src/engine/portable/zoom.ts)). Pinch to zoom and smart magnify are on.
+- Two-finger swipes go back and forward.
+- The user agent is Safari's, with the installed Safari's version, since sites turn features off for a
+  WebKit that names no browser.
+- `window.close()` closes the tab where WebKit allows a page to close itself, and never the window.
+- Pages are inspectable: Safari's Develop menu lists them under Bark. Bark has no Developer Tools or
+  View Source of its own on this engine, so both stay hidden.
+- A load that fails shows Bark's error page under Chromium's name for the failure
+  ([`errors.ts`](../apps/shell/src/engine/webkit/errors.ts)). A stopped load shows nothing.
+
+What this engine does not do is named in `ENGINE_LIMITS` and `PORTABLE_LIMITS`
+([`platform.ts`](../apps/shell/src/engine/portable/platform.ts)) and `HOST_LIMITS`
+([`main.ts`](../apps/ui/src/rune/main.ts)), and the UI draws no control for it:
+
+| Missing                  | Why                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DevTools`, `ViewSource` | WebKit has no embeddable inspector or source view. Safari's Develop menu inspects the page.                                                                                                                                                                                                                         |
+| `SitePermissions`        | Camera, microphone, location and notifications. WebKit refuses capture to an app with no usage descriptions, and the Rune build is a bare executable. Location has a public delegate only from macOS 27, and notifications have none. Opening another app is Bark's own question, so its row shows on every engine. |
+| `PictureInPicture`       | Nothing reports a page's media to the shell yet, so there is no media card either.                                                                                                                                                                                                                                  |
+| `AppIcon`                | The development executable has no Dock icon of its own.                                                                                                                                                                                                                                                             |
+| `AgentControl`           | Agents drive a tab through the DevTools protocol, which a WebKit page does not speak.                                                                                                                                                                                                                               |
+| `Updates`                | There is no signed app bundle to replace.                                                                                                                                                                                                                                                                           |
+
+WebKit has no public API for five things, which are done by names it keeps to itself. Each is asked
+for with `responds(to:)` first, so a system update that drops one costs the feature and not a crash:
+
+| Private name                                  | Used for                                                                           | Without it                                                                                           |
+| --------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `_setPageMuted:`, `_mediaMutedState`          | Muting a tab                                                                       | The page plays whatever the tab says                                                                 |
+| `_isPlayingAudio` (observed)                  | The tab's sound indicator                                                          | A playing tab reads as silent                                                                        |
+| `_setDrawsBackground:` (as `drawsBackground`) | Showing Bark's backdrop under a page that has painted nothing                      | The page is white until it paints                                                                    |
+| `_webView:contextMenuDidCreateDownload:`      | "Download Linked File" in WebKit's menu                                            | That download has nowhere to go and is dropped                                                       |
+| `_isUserInitiated` (on a navigation action)   | Telling a person's ⌘-click, or an embedded page's app link, from the page's script | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
+
+The page menu also finds WebKit's "Open Link in New Window" items by their identifiers
+(`WKMenuItemIdentifier…`). If those change, the menu stays WebKit's own.
 
 ### Checking Rune
 
@@ -106,7 +177,9 @@ Progress, toggle and menu animations run in Rune without per-frame JavaScript up
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
   [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
-  It checks tab cycling, Find, sidebar reversal, favicon delivery and a Japanese input composition.
+  It checks tab cycling, Find, sidebar reversal, favicon delivery, a download from the page and one
+  the shell starts ([`trial/downloads.ts`](../apps/shell/src/engine/trial/downloads.ts)), and a Japanese
+  input composition.
   Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
   state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
   rectangles and opacity at 144 Hz, including reversals and Reduce Motion.
@@ -213,8 +286,10 @@ saved in this profile is disposable. The app is ad hoc signed for local testing 
 - `scripts/pack-mac.sh` builds the universal WebKit addon and signs it with the app. Check
   notarization, castLabs VMP signing and update installation on both Apple Silicon and Intel.
 - Check licensed titles with real accounts, including sound, seeking and full-screen playback.
-- WebKit tabs do not download files or run extensions yet. With a WebKit tab shown, an extension's
-  button acts on the last Chromium tab.
+- WebKit tabs do not run extensions yet. With a WebKit tab shown, an extension's button acts on the
+  last Chromium tab.
+- WebKit tabs download into the same bucket as Chromium's (`portable/downloads.ts`). Check a download
+  from a WebKit tab in the packaged app, where the addon is the host.
 - The engine is chosen when a tab opens and when an address is typed. A link or redirect to a DRM site
   inside a Chromium tab stays in Chromium.
 - Cookies are copied, not synced: a sign-out that only deletes cookies in one engine can come back from
@@ -245,8 +320,8 @@ reuses it. Five seconds after the last Chromium tab closes, the window quits if 
 Chromium keeps its temporary profile and Widevine download until both engines exit. WebKit uses
 in-memory website data. The trial leaves your regular Bark profile alone.
 
-WebKit is experimental. Chrome extensions, Widevine, downloads and several desktop controls are
-unavailable there. Chromium uses the regular Electron adapter. The development build lacks release
+WebKit is experimental. Chrome extensions, Widevine and several desktop controls are unavailable
+there. Chromium uses the regular Electron adapter. The development build lacks release
 VMP signing, so a streaming service can still refuse playback. The release build remains Electron-only.
 
 ## Test FairPlay without an account on macOS

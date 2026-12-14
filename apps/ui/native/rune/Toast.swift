@@ -2,22 +2,102 @@ import AppKit
 import QuartzCore
 
 extension NSColor {
+  /// `#rrggbb` or `#rrggbbaa`, as the shell's colour roles are written.
   fileprivate convenience init(_ hex: String) {
-    let n = UInt32(hex.dropFirst(), radix: 16) ?? 0
+    let digits = hex.dropFirst()
+    let n = UInt32(digits, radix: 16) ?? 0
+    let rgb = digits.count > 6 ? n >> 8 : n
     self.init(
-      srgbRed: CGFloat(n >> 16) / 255, green: CGFloat((n >> 8) & 255) / 255,
-      blue: CGFloat(n & 255) / 255, alpha: 1)
+      srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+      blue: CGFloat(rgb & 255) / 255, alpha: digits.count > 6 ? CGFloat(n & 255) / 255 : 1)
+  }
+}
+
+// The glyphs are compiled into the Rune binary, which hands one over during the driver's `glyph`.
+private var handedGlyph: String?
+@_cdecl("bark_glyph")
+public func receiveGlyph(_ svg: UnsafePointer<CChar>) { handedGlyph = String(cString: svg) }
+
+/// One of Bark's glyphs in one ink, as the web masks it (`.icon`).
+private final class GlyphView: NSView {
+  private static var drawn = [String: NSImage]()
+  var tint = NSColor.black { didSet { needsDisplay = true } }
+  var glyph = "" {
+    didSet {
+      guard glyph != oldValue else { return }
+      needsDisplay = true
+      if Self.drawn[glyph] != nil || glyph.isEmpty { return }
+      handedGlyph = nil
+      _ = driver(0, Unmanaged.passUnretained(self).toOpaque(), "glyph", 0, 0, 0, "icon-" + glyph)
+      Self.drawn[glyph] = handedGlyph.flatMap { NSImage(data: Data($0.utf8)) }
+    }
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    guard let image = Self.drawn[glyph], let context = NSGraphicsContext.current?.cgContext
+    else { return }
+    // On its own, so the ink lands on the glyph alone whatever is already drawn beneath.
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    image.draw(in: bounds)
+    tint.set()
+    bounds.fill(using: .sourceIn)
+    context.endTransparencyLayer()
+  }
+}
+
+// The web's `--spring-bouncy`, sampled at even steps: past its place at once, then settling.
+private let bouncy: [CGFloat] = [
+  0, 1.03, 1.028, 1.023, 1.018, 1.011, 1.005, 1, 0.996, 0.993, 0.991, 1,
+]
+/// The web's `--ease-out`.
+private let easeOut = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+
+extension CALayer {
+  /// `scale`, turned by `angle` and moved by `shift`, about `origin` in the layer's own points,
+  /// wherever its anchor point is: a view's layer keeps the anchor AppKit gave it.
+  fileprivate func pose(
+    scale: CGFloat, about origin: CGPoint, shift: CGPoint = .zero, angle: CGFloat = 0
+  ) -> NSValue {
+    let x = origin.x - anchorPoint.x * bounds.width
+    let y = origin.y - anchorPoint.y * bounds.height
+    var pose = CATransform3DMakeTranslation(x + shift.x, y + shift.y, 0)
+    pose = CATransform3DRotate(pose, angle, 0, 0, 1)
+    pose = CATransform3DScale(pose, scale, scale, 1)
+    return NSValue(caTransform3D: CATransform3DTranslate(pose, -x, -y, 0))
+  }
+
+  /// The web's `glyph-pop`: from 0.3 and a 14° turn, visible within its first third.
+  fileprivate func pop(_ duration: Double, after delay: Double, key: String, screen: NSScreen?) {
+    let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+    let turn = CAKeyframeAnimation(keyPath: "transform")
+    // CSS turns clockwise with y down. A layer here has y up, so the same turn is positive.
+    turn.values = bouncy.map {
+      pose(scale: 0.3 + 0.7 * $0, about: centre, angle: (1 - $0) * 14 * .pi / 180)
+    }
+    let show = CAKeyframeAnimation(keyPath: "opacity")
+    show.values = [0, 1, 1]
+    show.keyTimes = [0, 0.3, 1]
+    let pop = CAAnimationGroup()
+    pop.animations = [turn, show]
+    pop.duration = duration
+    pop.beginTime = CACurrentMediaTime() + delay
+    pop.fillMode = .backwards
+    pop.matchDisplay(screen)
+    add(pop, forKey: key)
   }
 }
 
 // A sibling of the web surfaces, so even a toast over a link leaves the link clickable.
 // AppKit composites the spring and the rolling number without waking the shell renderer.
+// Every size, colour and beat is the web's (`.toast*` in `styles.css`).
 final class ToastSurface: NSView {
   private let pill = NSView()
-  private let icon = NSImageView()
-  private let check = NSImageView()
-  private let label = NSTextField(labelWithString: "")
+  private let edge = CALayer()
   private let tint = CAGradientLayer()
+  private let icon = GlyphView()
+  private let check = NSView()
+  private let dot = CALayer()
+  private let tick = GlyphView()
+  private let label = NSTextField(labelWithString: "")
   private var current: Int?
   private var zoom: Int?
   weak var surface: NSView?
@@ -25,22 +105,44 @@ final class ToastSurface: NSView {
   private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// Where the pill grows from and shrinks to: its foot, or for the zoom readout, which drops
+  /// from the page's top right corner, that corner.
+  private var origin: CGPoint {
+    zoom == nil
+      ? CGPoint(x: pill.bounds.midX, y: 0) : CGPoint(x: pill.bounds.maxX, y: pill.bounds.maxY)
+  }
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     isHidden = true
     wantsLayer = true
     pill.wantsLayer = true
-    pill.layer?.shadowOpacity = 0.17
+    // `0 4px 12px rgb(0 0 0 / 14%)`: a CSS blur is twice Core Animation's radius.
+    pill.layer?.shadowOpacity = 0.14
     pill.layer?.shadowRadius = 6
-    pill.layer?.shadowOffset = CGSize(width: 0, height: -3)
+    pill.layer?.shadowOffset = CGSize(width: 0, height: -4)
+    edge.borderWidth = 0.5
     tint.borderWidth = 0.5
-    tint.cornerCurve = .continuous
-    pill.layer?.addSublayer(tint)
+    tint.startPoint = CGPoint(x: 0.5, y: 1)
+    tint.endPoint = CGPoint(x: 0.5, y: 0)
+    for layer in [edge, tint] {
+      layer.cornerCurve = .continuous
+      pill.layer?.addSublayer(layer)
+    }
     addSubview(pill)
-    for view in [label, icon, check] { pill.addSubview(view) }
-    check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)
-    check.wantsLayer = true
+    for view in [label, icon, check] {
+      view.wantsLayer = true
+      pill.addSubview(view)
+    }
+    // An 11 point disc in the accent, ringed by 1.5 points of the pill's own colour.
     check.layer?.cornerRadius = 7
+    dot.frame = NSRect(x: 1.5, y: 1.5, width: 11, height: 11)
+    dot.cornerRadius = 5.5
+    check.layer?.addSublayer(dot)
+    tick.wantsLayer = true
+    tick.frame = NSRect(x: 2.5, y: 2.5, width: 9, height: 9)
+    tick.glyph = "check"
+    check.addSubview(tick)
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
   }
@@ -51,38 +153,75 @@ final class ToastSurface: NSView {
     guard !isHidden, current != nil, let anchor, let parent = superview else { return }
     // The parked overlay still receives the shell's exact active-split or page toast bounds.
     frame = parent.convert(anchor.frame, from: surface)
-    let h: CGFloat = zoom == nil ? 40 : 32
-    let width = min(
-      bounds.width - 32, ceil(label.intrinsicContentSize.width) + (zoom == nil ? 55 : 44))
-    let x = zoom == nil ? (bounds.width - width) / 2 : bounds.width - 16 - width
-    pill.frame = NSRect(x: round(x), y: 16, width: width, height: h)
-    let radius: CGFloat = zoom == nil ? 12 : 10
+    let compact = zoom != nil
+    let height: CGFloat = compact ? 32 : 40
+    let (left, gap, right): (CGFloat, CGFloat, CGFloat) = compact ? (10, 6, 12) : (12, 8, 14)
+    let words = ceil(label.attributedStringValue.size().width)
+    let width = min(bounds.width - 32, left + 18 + gap + words + right)
+    let x = compact ? bounds.width - 16 - width : (bounds.width - width) / 2
+    pill.frame = NSRect(x: round(x), y: 16, width: width, height: height)
+    let radius: CGFloat = compact ? 10 : 12
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     tint.frame = pill.bounds
     tint.cornerRadius = radius
+    edge.frame = pill.bounds.insetBy(dx: -0.5, dy: -0.5)
+    edge.cornerRadius = radius + 0.5
     pill.layer?.shadowPath = CGPath(
       roundedRect: pill.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     CATransaction.commit()
-    icon.frame = NSRect(x: zoom == nil ? 12 : 10, y: h / 2 - 9, width: 18, height: 18)
-    check.frame = NSRect(x: 21, y: 6, width: 14, height: 14)
-    let left: CGFloat = zoom == nil ? 38 : 32
+    // The glyph is 16 points in a box of 18, with the check on the box's lower right corner.
+    let box = NSRect(x: left, y: (height - 18) / 2, width: 18, height: 18)
+    icon.frame = box.insetBy(dx: 1, dy: 1)
+    check.frame = NSRect(x: box.maxX + 4 - 11 - 1.5, y: box.minY - 3 - 1.5, width: 14, height: 14)
+    // A label keeps two points clear of its words on either side.
+    let line = label.intrinsicContentSize.height
     label.frame = NSRect(
-      x: left, y: floor((h - label.intrinsicContentSize.height) / 2),
-      width: width - left - 10, height: label.intrinsicContentSize.height)
+      x: box.maxX + gap - 2, y: floor((height - line) / 2), width: width - box.maxX - gap - right + 4,
+      height: line)
   }
 
   private func stopMotion() {
-    pill.layer?.removeAllAnimations()
-    label.layer?.removeAllAnimations()
-    check.layer?.removeAllAnimations()
+    for view in [pill, label, icon, check, tick] { view.layer?.removeAllAnimations() }
+    tick.layer?.mask = nil
   }
   func updateMotion() {
     if reduced {
       stopMotion()
       isHidden = current == nil
-      pill.alphaValue = 1
     }
+  }
+
+  private func leave() {
+    guard let layer = pill.layer else { return }
+    let from = layer.presentation() ?? layer
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      if self?.current == nil { self?.isHidden = true }
+    }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = from.opacity
+    fade.toValue = 0
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    var exits: [CAAnimation] = [fade]
+    // With motion reduced it only fades.
+    if !reduced {
+      let sink = CABasicAnimation(keyPath: "transform")
+      sink.fromValue = NSValue(caTransform3D: from.transform)
+      sink.toValue = layer.pose(
+        scale: 0.96, about: origin, shift: CGPoint(x: 0, y: zoom == nil ? -4 : 4))
+      sink.timingFunction = easeOut
+      exits.append(sink)
+    }
+    let exit = CAAnimationGroup()
+    exit.animations = exits
+    exit.duration = 0.14
+    exit.fillMode = .forwards
+    exit.isRemovedOnCompletion = false
+    exit.matchDisplay(window?.screen)
+    layer.removeAnimation(forKey: "rise")
+    layer.add(exit, forKey: "exit")
+    CATransaction.commit()
   }
 
   func update(_ cmd: Object) {
@@ -92,26 +231,11 @@ final class ToastSurface: NSView {
       let leaving = current != nil
       current = nil
       anchor = nil
-      if reduced || cmd["interrupt"] as? Bool == true {
+      if cmd["interrupt"] as? Bool == true {
         stopMotion()
         isHidden = true
       } else if leaving {
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-          if self?.current == nil { self?.isHidden = true }
-        }
-        let exit = CABasicAnimation(keyPath: "transform.translation.y")
-        exit.fromValue = pill.layer?.presentation()?.transform.m42 ?? 0
-        pill.layer?.removeAnimation(forKey: "rise")
-        exit.toValue = zoom == nil ? -4 : 4
-        exit.duration = 0.14
-        exit.matchDisplay(window?.screen)
-        pill.layer?.add(exit, forKey: "exit")
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.14
-          pill.animator().alphaValue = 0
-        }
-        CATransaction.commit()
+        leave()
       }
       return
     }
@@ -120,29 +244,35 @@ final class ToastSurface: NSView {
     current = id
     anchor = view
     zoom = cmd["zoom"] as? Int
-    let ink = NSColor(cmd["ink"] as? String ?? "#202020")
-    let background = NSColor(cmd["surface"] as? String ?? "#ffffff")
-    let accent = NSColor(cmd["accent"] as? String ?? "#167247")
+    func color(_ role: String, _ fallback: String) -> NSColor {
+      NSColor(cmd[role] as? String ?? fallback)
+    }
+    let ink = color("ink", "#2c1a11")
+    let dark = cmd["dark"] as? Bool == true
+    let foot = color("bottom", "#fbeee3f7")
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    tint.colors = [
-      background.blended(withFraction: 0.04, of: .black)!.cgColor,
-      background.blended(withFraction: 0.06, of: .white)!.cgColor,
-    ]
-    tint.borderColor = ink.withAlphaComponent(0.13).cgColor
-    check.layer?.backgroundColor = background.cgColor
+    // `--site-surface-*` under `--site-rim` and `--site-edge`.
+    tint.colors = [color("top", "#fff9f3f7").cgColor, foot.cgColor]
+    tint.borderColor =
+      (dark ? NSColor(srgbRed: 1, green: 226 / 255, blue: 208 / 255, alpha: 0.2)
+      : NSColor(white: 1, alpha: 0.85)).cgColor
+    edge.borderColor =
+      (dark ? NSColor(white: 0, alpha: 0.5)
+      : NSColor(srgbRed: 66 / 255, green: 30 / 255, blue: 12 / 255, alpha: 0.2)).cgColor
+    check.layer?.backgroundColor = foot.cgColor
+    dot.backgroundColor = color("accent", "#167247").cgColor
     CATransaction.commit()
-    icon.image = NSImage(
-      systemSymbolName: cmd["symbol"] as? String ?? "link", accessibilityDescription: nil)
-    icon.contentTintColor = ink
-    check.contentTintColor = accent
+    icon.glyph = cmd["glyph"] as? String ?? ""
+    icon.tint = color("muted", "#2c1a11ad")
+    tick.tint = color("palette", "#ffffff")
     check.isHidden = zoom != nil
     label.font =
       zoom == nil
       ? .systemFont(ofSize: 13, weight: .medium)
       : .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
     label.textColor = ink
-    label.wantsLayer = true
+    label.lineBreakMode = .byTruncatingTail
     if !reduced && !fresh, let zoom, let previous, zoom != previous {
       let roll = CATransition()
       roll.type = .push
@@ -164,43 +294,63 @@ final class ToastSurface: NSView {
     }
     isHidden = false
     place()
-    guard fresh else { return }
+    guard fresh, let layer = pill.layer else { return }
     stopMotion()
-    pill.alphaValue = 1
-    guard !reduced else { return }
-    let rise = CASpringAnimation(keyPath: "transform.translation.y")
-    rise.fromValue = zoom == nil ? -12 : 9
-    rise.toValue = 0
-    rise.stiffness = 340
-    rise.damping = 25
-    rise.duration = zoom == nil ? 0.52 : 0.42
-    rise.matchDisplay(window?.screen)
-    pill.layer?.add(rise, forKey: "rise")
-    let pop = CASpringAnimation(keyPath: "transform.scale")
-    pop.fromValue = 0.95
-    pop.toValue = 1
-    pop.stiffness = 360
-    pop.damping = 24
-    pop.duration = rise.duration
-    pop.matchDisplay(window?.screen)
-    pill.layer?.add(pop, forKey: "scale")
+    let screen = window?.screen
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
     fade.duration = 0.14
-    fade.matchDisplay(window?.screen)
-    pill.layer?.add(fade, forKey: "fade")
-    if zoom == nil {
-      pop.beginTime = CACurrentMediaTime() + 0.18
-      pop.fromValue = 0.6
-      pop.fillMode = .backwards
-      pop.matchDisplay(window?.screen)
-      check.layer?.add(pop, forKey: "check")
-      fade.beginTime = pop.beginTime
-      fade.fillMode = .backwards
-      fade.matchDisplay(window?.screen)
-      check.layer?.add(fade, forKey: "checkFade")
-    }
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    fade.matchDisplay(screen)
+    layer.add(fade, forKey: "fade")
+    // With motion reduced the pill only fades in, and nothing on it moves.
+    guard !reduced else { return }
+    // The web's `--spring` over its 520 ms rise, and over the readout's 420 ms drop: a sixth
+    // past its place, then back.
+    let rise = CASpringAnimation(keyPath: "transform")
+    rise.fromValue = layer.pose(
+      scale: 0.9, about: origin, shift: CGPoint(x: 0, y: zoom == nil ? -12 : 8))
+    rise.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+    rise.stiffness = zoom == nil ? 541 : 830
+    rise.damping = zoom == nil ? 23.3 : 28.8
+    rise.duration = zoom == nil ? 0.52 : 0.42
+    rise.matchDisplay(screen)
+    layer.add(rise, forKey: "rise")
+    icon.layer?.pop(0.56, after: 0.06, key: "glyph", screen: screen)
+    guard zoom == nil else { return }
+    check.layer?.pop(0.48, after: 0.2, key: "check", screen: screen)
+    // The check draws itself from its left once the disc has landed: the short stroke, then
+    // the long one.
+    let pen = CALayer()
+    pen.backgroundColor = NSColor.black.cgColor
+    pen.anchorPoint = .zero
+    pen.frame = tick.bounds
+    tick.layer?.mask = pen
+    let draw = CAKeyframeAnimation(keyPath: "bounds.size.width")
+    draw.values = [0, tick.bounds.width * 0.45, tick.bounds.width]
+    draw.keyTimes = [0, 0.4, 1]
+    draw.timingFunctions = [easeOut, easeOut]
+    draw.duration = 0.26
+    draw.beginTime = CACurrentMediaTime() + 0.3
+    draw.fillMode = .backwards
+    draw.matchDisplay(screen)
+    pen.add(draw, forKey: "draw")
+    // The words follow from just left of their place.
+    let slide = CABasicAnimation(keyPath: "transform.translation.x")
+    slide.fromValue = -4
+    slide.toValue = 0
+    let appear = CABasicAnimation(keyPath: "opacity")
+    appear.fromValue = 0
+    appear.toValue = 1
+    let words = CAAnimationGroup()
+    words.animations = [slide, appear]
+    words.duration = 0.3
+    words.timingFunction = easeOut
+    words.beginTime = CACurrentMediaTime() + 0.08
+    words.fillMode = .backwards
+    words.matchDisplay(screen)
+    label.layer?.add(words, forKey: "words")
   }
 
   func probe() -> String {

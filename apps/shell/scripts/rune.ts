@@ -1,3 +1,4 @@
+import { tablerLicense } from "@bark/mod-ui/icons"
 import { mkdirSync, statSync } from "node:fs"
 
 if (process.platform !== "darwin") throw new Error("Rune requires macOS and Swift")
@@ -61,6 +62,8 @@ const app = await Bun.build({
 	target: "node",
 	format: "esm",
 	minify: { syntax: true },
+	// The icons a mod's widget names are drawn from Tabler's artwork, which the bundle carries.
+	banner: `/*! Tabler Icons\n${tablerLicense}*/`,
 	define: { "process.env.BARK_EXTENSIONS": '""', "process.env.BARK_TRIAL_SMOKE": smoke ? '"1"' : '"0"' },
 })
 if (!app.success) throw new AggregateError(app.logs)

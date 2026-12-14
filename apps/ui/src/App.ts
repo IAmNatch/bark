@@ -308,6 +308,8 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		) ||
 		dragging
 	const clearable = clearedToday(today, model.browser?.splits ?? [], profile.activeTabId).length > 0
+	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
+	// elements: a row rebuilt under the pointer would lose the drag it started.
 	return h.div
 		.class("profile-pane", active && "active", profile.private && "private")
 		.attr("aria-label", profile.name)
@@ -315,7 +317,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		.children(
 			(favorites.length > 0 || dragging) &&
 				DropZone(
-					h.div.class("favorites-zone", favorites.length === 0 && "empty"),
+					h.div.key("favorites").class("favorites-zone", favorites.length === 0 && "empty"),
 					DropSlot.cases.Zone.make({ zone: "Favorite", index: favorites.length }),
 				).children(
 					favorites.length === 0
@@ -333,12 +335,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 				.filter((each) => each.id === pane.renamingTab)
 				.map((each) =>
 					h.div
+						.key("rename")
 						.class("favorite-rename")
 						.children(Favicon(h, each), TabNameField(h, each, pane.tabName)),
 				),
 			profile.private
 				? // The Private profile is not renamed: it says what it is, and its menu closes it.
 					h.div
+						.key("header")
 						.class("profile-header", "private")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
@@ -358,6 +362,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							h.span.class("private-note").children("Nothing is kept"),
 						)
 				: h.button
+						.key("header")
 						.class("profile-header")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
@@ -376,15 +381,18 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							ProfileMark(h, profile),
 							h.span.class("profile-header-name").children(profile.name),
 						),
-			webStyle(h.div.class("tab-scroll"), (paint) => paint.transition(active && "tab-list")).children(
+			webStyle(h.div.key("tabs").class("tab-scroll"), (paint) =>
+				paint.transition(active && "tab-list"),
+			).children(
 				SidebarMods(h, profile.id, mods, "abovePins"),
 				folders.length > 0 &&
 					h.div
+						.key("live")
 						.class("live-folders")
 						.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
 				(pinnedRows.length > 0 || dragging) &&
 					DropZone(
-						h.div.class("pinned-zone", pinnedRows.length === 0 && "empty"),
+						h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
 						DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
 					).children(
 						pinnedRows.length === 0
@@ -393,7 +401,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 					),
 				SidebarMods(h, profile.id, mods, "belowPins"),
 				(parted || clearable) &&
-					webStyle(h.div.class("divider"), (paint) =>
+					webStyle(h.div.key("divider").class("divider"), (paint) =>
 						paint.transition(active && "divider"),
 					).children(
 						h.hr,
@@ -403,13 +411,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 								.on("click", AppMessage.ClickedClearToday())
 								.children(Icon(h, "clear"), "Clear"),
 					),
-				webStyle(h.button.class("new-tab", palette === "NewTab" && "opening"), (paint) =>
-					paint.transition(active && "new-tab"),
+				webStyle(
+					h.button.key("new-tab").class("new-tab", palette === "NewTab" && "opening"),
+					(paint) => paint.transition(active && "new-tab"),
 				)
 					.on("click", AppMessage.ClickedNewTab())
 					.children(Icon(h, "plus"), "New Tab"),
 				DropZone(
-					h.div.class("today-zone"),
+					h.div.key("today").class("today-zone"),
 					DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
 				).children(
 					h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
@@ -451,12 +460,15 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	const received = active.reduce((sum, each) => sum + each.receivedBytes, 0)
 	const known = total > 0 && active.every((each) => downloadProgress(each) !== null)
 	const open = hasOverlay(browser, "Downloads")
+	const share = known ? received / total : UNKNOWN_PROGRESS
 	return webStyle(
 		h.button
 			.ref(BucketButton)
 			.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
-			.attrs({ "aria-label": "Downloads", title: "Downloads" }),
-		(paint) => paint.ring(known ? received / total : UNKNOWN_PROGRESS),
+			.attrs({ "aria-label": "Downloads", title: "Downloads" })
+			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
+			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined),
+		(paint) => paint.ring(share),
 	)
 		.on("mouseenter", AppMessage.EnteredBucket())
 		.on("mouseleave", AppMessage.LeftBucket())

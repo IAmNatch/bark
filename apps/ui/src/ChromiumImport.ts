@@ -6,7 +6,7 @@
  * keeps which profile is picked and what was unticked. It is the Arc sheet's sibling (`ArcImport.ts`), in
  * its clothes: the same cards, buttons and exit.
  */
-import { webStyle } from "./presentation.ts"
+import { tinted, webStyle } from "./presentation.ts"
 import {
 	type BrowserState,
 	hasOverlay,
@@ -135,7 +135,7 @@ const ProfileCard = (
 	index: number,
 ) => {
 	const { from, to } = colorsOf(profile.browser)
-	return webStyle(
+	return tinted(
 		h.button
 			.key(profile.id)
 			.class("arc-card arc-space")
@@ -145,6 +145,7 @@ const ProfileCard = (
 				"aria-checked": String(picked),
 				"aria-pressed": String(picked),
 			}),
+		[from, to],
 		(paint) => paint.tile(from, to, LIGHT_INK, index),
 	)
 		.on("click", ChromiumImportMessage.ClickedProfile({ id: profile.id }))
@@ -178,12 +179,13 @@ const PartCard = (
 		readonly disabled?: boolean
 	},
 ) =>
-	webStyle(
+	tinted(
 		h.button
 			.key(options.key)
 			.class("arc-card")
 			.attrs({ type: "button", "aria-pressed": String(options.on) })
 			.disabled(options.disabled ?? false),
+		[options.colors.from, options.colors.to],
 		(paint) => paint.tile(options.colors.from, options.colors.to),
 	)
 		.on("click", options.message)

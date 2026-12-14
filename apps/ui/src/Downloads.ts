@@ -61,7 +61,7 @@ const DownloadsMessage = UiSchema.TaggedEnum({
 	ClickedCancel: { id: DownloadId },
 	ClickedRetry: { id: DownloadId },
 	DraggedDownload: { id: DownloadId },
-	RightClickedDownload: { id: DownloadId },
+	RightClickedDownload: { id: DownloadId, x: Schema.Finite, y: Schema.Finite },
 })
 type DownloadsMessage = typeof DownloadsMessage.Type
 
@@ -112,8 +112,11 @@ const Thumbnail = (h: H, download: Download, size: number) => {
 			download.state === "Completed" &&
 				h.img.attrs({ src: thumbnailUrl(download.id, size), alt: "", draggable: "false" }),
 			isActive(download) &&
-				webStyle(h.span.class("dl-ring", progress === null && "indeterminate"), (paint) =>
-					paint.ring(progress ?? 0.25),
+				webStyle(
+					h.span
+						.class("dl-ring", progress === null && "indeterminate")
+						.attr("data-progress", String(progress ?? 0.25)),
+					(paint) => paint.ring(progress ?? 0.25),
 				),
 		)
 }
@@ -134,7 +137,7 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 		.class(`dl-${kind}`, active && "active", failed && "failed")
 		.attrs({ draggable: "true" })
 		.on("dragstart", DownloadsMessage.DraggedDownload({ id: download.id }), { preventDefault: true })
-		.on("contextmenu", DownloadsMessage.RightClickedDownload({ id: download.id }), {
+		.on("contextmenu", ({ x, y }) => DownloadsMessage.RightClickedDownload({ id: download.id, x, y }), {
 			preventDefault: true,
 		})
 		.children(
@@ -241,12 +244,15 @@ const DownloadsNoDeps = DownloadsDef.make({
 			// Open, or opened again mid-exit, which turns the exit around from wherever it got to. A peek
 			// opens because the pointer is on the bucket.
 			if (openOf(state) !== null) {
-				return $.evolve({
+				const next = $.evolve({
 					browser: state,
 					leaving: null,
 					now,
 					hovered: wasOpen ? $.model.hovered : true,
 				})
+				// A row's menu held the peek open; once it goes, a pointer that left is waited on again.
+				const menuWent = $.model.browser?.menu != null && state.menu === null
+				return menuWent && !$.model.hovered ? next.run(WaitToClose.make({})) : next
 			}
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser, now }).run(
@@ -257,7 +263,9 @@ const DownloadsNoDeps = DownloadsDef.make({
 		EnteredCard: ($) => $.evolve({ hovered: true }),
 		LeftCard: ($) => $.evolve({ hovered: false }).run(WaitToClose.make({})),
 		CompletedWaitToClose: ($) =>
-			openOf($.model.browser)?.expanded === false && !$.model.hovered ? $.run(closeOverlay) : $.model,
+			openOf($.model.browser)?.expanded === false && !$.model.hovered && $.model.browser?.menu === null
+				? $.run(closeOverlay)
+				: $.model,
 		PressedOutside: ($) => {
 			if (openOf($.model.browser) !== null) return $.run(closeOverlay)
 			// A press while it animates away is meant for the page: the exit ends now, so the next one lands.
@@ -297,7 +305,8 @@ const DownloadsNoDeps = DownloadsDef.make({
 		ClickedCancel: ($, { id }) => $.run(send(ShellCommand.cases.CancelDownload.make({ id }))),
 		ClickedRetry: ($, { id }) => $.run(send(ShellCommand.cases.RetryDownload.make({ id }))),
 		DraggedDownload: ($, { id }) => $.run(send(ShellCommand.cases.DragDownload.make({ id }))),
-		RightClickedDownload: ($, { id }) => $.run(send(ShellCommand.cases.ShowDownloadMenu.make({ id }))),
+		RightClickedDownload: ($, { id, x, y }) =>
+			$.run(send(ShellCommand.cases.ShowDownloadMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
 	},
 	subscriptions: ({ model }) => [
 		Subscription.make(
@@ -311,7 +320,9 @@ const DownloadsNoDeps = DownloadsDef.make({
 				),
 			),
 		),
+		// A row's menu open over the card takes Escape for itself.
 		openOf(model.browser) !== null &&
+			model.browser?.menu === null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>
 				key === "Escape" ? DownloadsMessage.PressedEscape() : undefined,
 			),
