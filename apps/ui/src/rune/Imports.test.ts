@@ -1,5 +1,6 @@
+import { waitFor } from "./wait-for.ts"
 import { type ArcItem, type BrowserState, ThemeId } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
@@ -67,7 +68,7 @@ const ready: BrowserState = {
 it("washes a ticked card with its space's own colours and draws an unticked one flat", async () => {
 	const { doc, patches } = documentFixture("view=overlay", ready)
 	try {
-		await vi.waitFor(() => expect(parts(projected(patches), "arc-space")).toHaveLength(2))
+		await waitFor(() => expect(parts(projected(patches), "arc-space")).toHaveLength(2))
 		const work = () => parts(projected(patches), "arc-space")[0]!
 		// `color-mix(in srgb, var(--arc-from) 17%, transparent)` at the card's left, the web's own white under it.
 		expect(work().attrs.linear).toMatch(/^100 #3b82f62b 0 #a855f714 0\.5 /)
@@ -79,7 +80,7 @@ it("washes a ticked card with its space's own colours and draws an unticked one 
 		expect(inside(projected(patches), empty!, "arc-tick")?.attrs.opacity).toBe("0")
 
 		doc.input({ id: work().id, kind: "click" })
-		await vi.waitFor(() => expect(work().attrs.fill).toBeUndefined())
+		await waitFor(() => expect(work().attrs.fill).toBeUndefined())
 		// Nothing in the card has a class that says so: its parts are drawn again with the card.
 		const items = projected(patches)
 		expect(work().attrs.linear).toBeUndefined()
@@ -96,7 +97,7 @@ it("washes a ticked card with its space's own colours and draws an unticked one 
 it("draws the sheet in the theme's scheme and colour, and no wider than the window", async () => {
 	const { doc, patches, state } = documentFixture("view=overlay", { ...ready, appearance: "Dark" })
 	try {
-		await vi.waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
+		await waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
 		const sheet = () => projected(patches).get(doc.find("arc-sheet")!)!.attrs
 		// Bark's own `--site-surface-top` and `--text` in its dark scheme.
 		expect(sheet()).toMatchObject({ fill: "#42261cf7", fillEnd: "#2f1a13f7", color: "#f8ece2" })
@@ -104,23 +105,23 @@ it("draws the sheet in the theme's scheme and colour, and no wider than the wind
 		expect(projected(patches).get(doc.find("arc-scrim")!)?.attrs.fill).toBe("#0803018a")
 
 		state({ ...ready, appearance: "Light" })
-		await vi.waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
+		await waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
 		expect(projected(patches).get(doc.find("arc-scrim")!)?.attrs.fill).toBe("#3a1e1047")
 
 		// Ocean turns the surface, its edges and its focus ring to its own blue.
 		state({ ...ready, appearance: "Light", themeId: ThemeId.make("ocean") })
-		await vi.waitFor(() => expect(sheet().fill).not.toBe("#fff9f3f7"))
+		await waitFor(() => expect(sheet().fill).not.toBe("#fff9f3f7"))
 		const channels = (color: string | undefined) =>
 			(/^#(..)(..)(..)/.exec(color ?? "") ?? []).slice(1).map((channel) => Number.parseInt(channel, 16))
 		const [r, , b] = channels(sheet().fillEnd)
 		expect(b).toBeGreaterThan(r!)
 		expect(sheet().shadows).not.toContain("#421e0c")
 		state({ ...ready, appearance: "Light" })
-		await vi.waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
+		await waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
 
 		// `width: min(560px, calc(100vw - 32px))` and `max-height: min(720px, calc(100vh - 48px))`.
 		doc.resize({ width: 400, height: 500 })
-		await vi.waitFor(() => expect(sheet()).toMatchObject({ width: "368", maxHeight: "452" }))
+		await waitFor(() => expect(sheet()).toMatchObject({ width: "368", maxHeight: "452" }))
 		// `@media (max-width: 500px)`: a space's tabs give their room to its name.
 		const [work] = parts(projected(patches), "arc-space")
 		expect(inside(projected(patches), work!, "arc-tiles")?.attrs.hidden).toBe("1")
@@ -136,7 +137,7 @@ it("balances the sheet's heading text in the room its header leaves", async () =
 		arcImport: { _tag: "NotFound" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("arc-detail")).toBeDefined())
+		await waitFor(() => expect(doc.find("arc-detail")).toBeDefined())
 		const detail = projected(patches).get(doc.find("arc-detail")!)!
 		// 560 less the header's 28 a side. The text itself carries it, so it is set as one paragraph.
 		expect(detail.attrs.balance).toBe("504")

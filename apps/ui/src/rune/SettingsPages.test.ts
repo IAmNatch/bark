@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest"
+import { waitFor } from "./wait-for.ts"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
 import { documentFixture } from "./fixture.ts"
@@ -26,7 +27,7 @@ const settings = (section: "Extensions" | "Privacy" | "About") =>
 it("lays the Bark Store out as the `.mod-*` rules do", async () => {
 	const { doc, patches } = settings("Extensions")
 	try {
-		await vi.waitFor(() => expect(doc.find("mod-listing")).toBeDefined())
+		await waitFor(() => expect(doc.find("mod-listing")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// `repeat(auto-fit, minmax(224px, 1fr))` in the 616 points a 1440 wide window leaves the rows.
 		expect(named("mod-catalog")[0]?.attrs).toMatchObject({ columns: "2", gap: "8" })
@@ -59,10 +60,10 @@ it("lays the Bark Store out as the `.mod-*` rules do", async () => {
 it("keeps the clear button at the far end of its line, alone or beside what it will clear", async () => {
 	const { doc, patches } = settings("Privacy")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-clear-foot")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-clear-foot")).toBeDefined())
 		expect(projected(patches).named("settings-clear-foot")[0]?.attrs).toMatchObject({ justify: "end" })
 		doc.input({ kind: "click", id: doc.find("Clear browsing data…")! })
-		await vi.waitFor(() => expect(doc.find("settings-confirm")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-confirm")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const foot = named("settings-clear-foot")[0]
 		expect(foot?.attrs).toMatchObject({ justify: "between", align: "center", gap: "12" })
@@ -76,7 +77,7 @@ it("keeps the clear button at the far end of its line, alone or beside what it w
 it("draws the About mark white on a cedar tile", async () => {
 	const { doc, patches } = settings("About")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-about-mark")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-about-mark")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const mark = named("settings-about-mark")[0]
 		expect(mark?.attrs).toMatchObject({ width: "48", height: "48", radius: "12", fill: "cedar" })
@@ -95,7 +96,7 @@ it("draws the About mark white on a cedar tile", async () => {
 it("keeps the ink a part's own recipe names, also when it is the one handed down to it", async () => {
 	const { doc, patches } = settings("Extensions")
 	try {
-		await vi.waitFor(() => expect(doc.find("mod-section-line")).toBeDefined())
+		await waitFor(() => expect(doc.find("mod-section-line")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const ink = (item: Item | undefined) =>
 			inside(item)?.find((child) => child?.tag === "text")?.attrs.color

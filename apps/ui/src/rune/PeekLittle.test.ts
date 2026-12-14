@@ -1,5 +1,6 @@
+import { waitFor } from "./wait-for.ts"
 import { type BrowserState, LITTLE_ARC_TOOLBAR_HEIGHT, PEEK_HEADER_HEIGHT } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture, littleState } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
@@ -31,7 +32,7 @@ const peeking = (loading: boolean): BrowserState => ({
 it("draws Peek's card at its frame with the title and the address on one line", async () => {
 	const { doc, patches, state } = documentFixture("view=overlay", peeking(false))
 	try {
-		await vi.waitFor(() => expect(doc.find("peek-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("peek-card")).toBeDefined())
 		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
 		expect(drawn("peek-card")).toMatchObject({ left: "150", top: "40", width: "700", height: "620" })
 		// `.peek-card`: 12, where the palette's own sheets are rounder.
@@ -52,7 +53,7 @@ it("draws Peek's card at its frame with the title and the address on one line", 
 		expect(drawn("peek-open").hover).toBeUndefined()
 
 		state(peeking(true))
-		await vi.waitFor(() => expect(drawn("peek-title").opacity).toBe("0.6"))
+		await waitFor(() => expect(drawn("peek-title").opacity).toBe("0.6"))
 	} finally {
 		doc.dispose()
 	}
@@ -61,7 +62,7 @@ it("draws Peek's card at its frame with the title and the address on one line", 
 it("lays a Little Arc's toolbar out as the web's and frames the page under it", async () => {
 	const { doc, patches } = documentFixture("view=little&id=first", littleState)
 	try {
-		await vi.waitFor(() => expect(doc.find("little-arc-open")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-open")).toBeDefined())
 		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
 		expect(drawn("little-arc-toolbar")).toMatchObject({
 			height: String(LITTLE_ARC_TOOLBAR_HEIGHT),
