@@ -21,7 +21,7 @@ import {
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
 import { mixOklab, mixSrgb } from "./mix.ts"
-import { sitePaint, themedSitePaint } from "../site-paint.ts"
+import { sitePaint, siteTurn, themedSitePaint } from "../site-paint.ts"
 import { dressTab, styleTab, tabGlyph, tabPaint, tabRecipes } from "./Tabs.ts"
 import { dressFoot, footContext, footRecipes, styleFoot } from "./Foot.ts"
 import { dressPage, pageRecipes, stylePage } from "./Page.ts"
@@ -437,10 +437,15 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	// covers another does not show through it.
 	attrs.solid = averageColor(tokens.colors)
 	attrs["card-solid"] = mixSrgb("#ffffff", tokens.light ? 0.84 : 0.11, attrs.solid)
-	// The site surface (`--site-*`) in the theme's colour.
-	const site = themedSitePaint(tokens.light, attrs.solid)
-	for (const [role, color] of Object.entries(site))
-		if (shellRoles.has(role) || role === "sheet-end") attrs[role] = color
+	// The site surface (`--site-*`) in the theme's colour, its edges and shadows too: Rune's elevations
+	// (`paint.rs`) read them from here.
+	Object.assign(attrs, themedSitePaint(tokens.light, attrs.solid))
+	// `--cedar` and `--amber`, Bark's own mark (Settings' and About's), turned to the theme's hue as the
+	// site surface is, and the deep cedar of its shadow.
+	const turn = siteTurn(tokens.light, attrs.solid)
+	attrs.cedar = turn("#c2542d")
+	attrs.amber = turn("#f2a541")
+	attrs["cedar-deep"] = turn("#78280a")
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
 	// and a row of it under the pointer and pressed (`.new-menu-row:active`).
@@ -662,8 +667,6 @@ export const compileStyles = ({
 			const glyph = classes.find((c) => c.startsWith("icon-") || c.startsWith("glyph-") || c === "mark")
 			if (glyph) attrs.glyph = glyph === "glyph-private" ? "icon-private" : glyph
 			attrs.width = attrs.height = inside("address-not-secure") ? "12" : "16"
-			// `.titlebar .icon-button`: Arc's toolbar glyphs, a size up from the sidebar's.
-			if (inside("icon-button") && closest("titlebar", 2)) attrs.width = attrs.height = "20"
 			const own = tabGlyph(part)
 			if (own?.glyph) attrs.glyph = own.glyph
 			if (own?.size) attrs.width = attrs.height = String(own.size)

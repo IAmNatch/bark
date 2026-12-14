@@ -1,4 +1,4 @@
-import type { ArcItem, BrowserState } from "@bark/protocol"
+import { type ArcItem, type BrowserState, ThemeId } from "@bark/protocol"
 import { expect, it, vi } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture } from "./fixture.ts"
@@ -93,12 +93,12 @@ it("washes a ticked card with its space's own colours and draws an unticked one 
 	}
 })
 
-it("draws the sheet for the system's appearance, whatever the theme, and no wider than the window", async () => {
+it("draws the sheet in the theme's scheme and colour, and no wider than the window", async () => {
 	const { doc, patches, state } = documentFixture("view=overlay", { ...ready, appearance: "Dark" })
 	try {
 		await vi.waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
 		const sheet = () => projected(patches).get(doc.find("arc-sheet")!)!.attrs
-		// `--site-surface-top` and `--text` for a dark system: the sheet wears no theme on the web.
+		// Bark's own `--site-surface-top` and `--text` in its dark scheme.
 		expect(sheet()).toMatchObject({ fill: "#42261cf7", fillEnd: "#2f1a13f7", color: "#f8ece2" })
 		expect(sheet()).toMatchObject({ width: "560", radius: "24" })
 		expect(projected(patches).get(doc.find("arc-scrim")!)?.attrs.fill).toBe("#0803018a")
@@ -106,6 +106,17 @@ it("draws the sheet for the system's appearance, whatever the theme, and no wide
 		state({ ...ready, appearance: "Light" })
 		await vi.waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
 		expect(projected(patches).get(doc.find("arc-scrim")!)?.attrs.fill).toBe("#3a1e1047")
+
+		// Ocean turns the surface, its edges and its focus ring to its own blue.
+		state({ ...ready, appearance: "Light", themeId: ThemeId.make("ocean") })
+		await vi.waitFor(() => expect(sheet().fill).not.toBe("#fff9f3f7"))
+		const channels = (color: string | undefined) =>
+			(/^#(..)(..)(..)/.exec(color ?? "") ?? []).slice(1).map((channel) => Number.parseInt(channel, 16))
+		const [r, , b] = channels(sheet().fillEnd)
+		expect(b).toBeGreaterThan(r!)
+		expect(sheet().shadows).not.toContain("#421e0c")
+		state({ ...ready, appearance: "Light" })
+		await vi.waitFor(() => expect(sheet().fill).toBe("#fff9f3f7"))
 
 		// `width: min(560px, calc(100vw - 32px))` and `max-height: min(720px, calc(100vh - 48px))`.
 		doc.resize({ width: 400, height: 500 })

@@ -160,7 +160,7 @@ const recipes = new Map<string, Attrs>(
 		),
 		"feedback-box": part(
 			{ ...centred, width: 14, height: 14, radius: 4, background: "card", foreground: "palette" },
-			{ shadows: "0 0 0 1 #2c1a1140|#ffffff40 inset" },
+			{ shadows: "0 0 0 1 ink-text@0.25|#ffffff40 inset" },
 		),
 		"feedback-label": part({ layout: "row", gap: 0 }, { shrink: "1" }),
 		"feedback-foot": part({ layout: "row", gap: 8, inset: [2, 0, 0, 0] }),

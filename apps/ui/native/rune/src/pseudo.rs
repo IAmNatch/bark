@@ -101,7 +101,7 @@ impl Tree {
             if fill.is_none() {
                 el = el.fill(paint::CLEAR)
             }
-            el = paint::elevate(el, token, dark)
+            el = self.elevate(el, token, dark)
         }
         el
     }
