@@ -18,7 +18,7 @@ import { Input } from "./Host.ts"
 import { splitDrag } from "./SplitDrag.ts"
 import { join } from "node:path"
 import { homedir } from "node:os"
-import { nativeDesktop, webPicture } from "./Desktop.ts"
+import { nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
 import { systemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "./Styles.ts"
 import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
@@ -42,6 +42,7 @@ import { serveControl } from "../../../shell/src/control/Control.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { MacUpdater } from "../../../shell/src/mac-updater.ts"
+import { SyncHost } from "../../../shell/src/sync/vault.ts"
 import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
@@ -490,6 +491,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 		incoming,
 		MacUpdater,
 	).pipe(
+		// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
+		Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 		Layer.provideMerge(
 			portablePlatform(transport, profileDirectory, 1, !smoke, {
 				...(packaged && { packaged }),

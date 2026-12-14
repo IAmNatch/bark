@@ -1,7 +1,7 @@
 import { Deferred, Effect, Fiber, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
-import { nativeDesktop } from "./Desktop.ts"
+import { nativeDesktop, nativeSync } from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
 const window = {} as HostWindow
@@ -192,5 +192,58 @@ describe("nativeDesktop", () => {
 			_tag: "DesktopFailed",
 			cause: "The file doesn’t exist.",
 		})
+	})
+})
+
+describe("nativeSync", () => {
+	/** A Mac that seals by reversing, as the Keychain's key would, and keeps what it was asked. */
+	const mac = (folder: string | null) => {
+		const requests: Array<Readonly<Record<string, unknown>>> = []
+		const sync = nativeSync((request) => {
+			requests.push(request)
+			const value = String(request.value ?? "")
+			if (request.op === "chooseFolder") return Effect.succeed(folder)
+			if (request.op === "syncProtect")
+				return Effect.succeed(Buffer.from([...value].toReversed().join("")).toString("base64"))
+			if (request.op === "syncUnlock")
+				return Effect.succeed([...Buffer.from(value, "base64").toString()].toReversed().join(""))
+			return Effect.fail("Unknown request")
+		})
+		return { sync, requests }
+	}
+
+	it("asks AppKit for a folder to create Bark Sync in, or the one to join", async () => {
+		const { sync, requests } = mac("/Users/me/Dropbox")
+		expect(await sync.choose(true)).toBe("/Users/me/Dropbox")
+		expect(await mac(null).sync.choose(false)).toBeUndefined()
+		expect(requests).toEqual([
+			{
+				op: "chooseFolder",
+				id: 0,
+				title: "Create Bark Sync inside this folder",
+				message: "Create Bark Sync inside this folder",
+				button: "Create Bark Sync",
+				create: true,
+			},
+		])
+	})
+
+	it("seals the vault's key with the Mac's, and opens it again", async () => {
+		const { sync, requests } = mac(null)
+		const sealed = await sync.protect("secret settings")
+		expect(sealed.toString()).toBe("sgnittes terces")
+		expect(await sync.unlock(sealed)).toBe("secret settings")
+		expect(requests.map(({ op }) => op)).toEqual(["syncProtect", "syncUnlock"])
+	})
+
+	it("fails when the Keychain refuses or the answer is no text", async () => {
+		const refused = nativeSync(() =>
+			Effect.fail("The user name or passphrase you entered is not correct."),
+		)
+		await expect(refused.protect("secret")).rejects.toBe(
+			"The user name or passphrase you entered is not correct.",
+		)
+		const garbled = nativeSync(() => Effect.succeed(42))
+		await expect(garbled.unlock(Buffer.from("x"))).rejects.toMatchObject({ _tag: "SchemaError" })
 	})
 })

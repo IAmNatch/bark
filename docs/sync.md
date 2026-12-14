@@ -43,7 +43,7 @@ detaches its copies on other devices so their tabs and sign-ins stay available l
 ## If sync pauses
 
 Keep browsing. Check that the selected folder is accessible, fully downloaded and writable, and
-that the OS key store is unlocked. Retry with **Sync now**. For a failed join, check the parent
+that the login Keychain is unlocked and lets Bark use its **Bark Sync** item. Retry with **Sync now**. For a failed join, check the parent
 folder and passphrase. For damaged files, restore a known good copy from your folder provider or
 set up a fresh folder. Keep separate backups. An offline device can hold older encrypted records
 until it reconnects, and a provider may retain prior versions.
@@ -57,8 +57,11 @@ the version, salt and file identity. File sizes, timestamps and random device id
 to the folder provider. Every replica must authenticate and decode before Bark applies the merge.
 
 The local `sync-v1` file holds an encrypted checkpoint and OS-protected connection details, including
-the derived key. The passphrase is never saved by Bark. The native host requires Electron safeStorage
-and rejects the Linux plaintext fallback. Existing local browser files retain their usual format.
+the derived key. The passphrase is never saved by Bark. The connection details are sealed with AES-256-GCM
+under a key of this Mac's own, which Bark makes in the login Keychain the first time (the **Bark Sync**
+item) and which never leaves the native process (`syncProtect` in `apps/ui/native/rune/Desktop.swift`). A
+connection made by the Electron build was sealed with its safeStorage key: disconnect and join again to use
+it in the Rune app. Existing local browser files retain their usual format.
 Never put the browser's data directory in the shared folder.
 
 Bark assigns a UUID to each participating pin, so two pins with the same address remain distinct.
