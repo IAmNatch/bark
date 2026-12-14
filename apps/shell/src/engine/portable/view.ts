@@ -1,4 +1,5 @@
-import { Deferred, Effect, Match, Option } from "effect"
+import { Deferred, Effect, Match, Option, Schema } from "effect"
+import { MediaAction } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import {
 	CaptureFailed,
@@ -16,10 +17,18 @@ import {
 } from "@bark/engine"
 import { type AgentFields, events, type Command, Event, RequestFailed, type Transport } from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
+import { sessionAction } from "../webkit/media-page.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
 const FAILED = -2
 const ABORTED = -3
+
+const decodeMediaAction = Schema.decodeUnknownOption(MediaAction)
+
+/** What a web page's own script may tell the shell (`media-page.ts`); the rest is the UI's alone. */
+const PAGE_CHANNELS: ReadonlySet<string> = new Set([Channel.media, Channel.backToTab])
+/** What the browser's own UI tells the shell. */
+const UI_CHANNELS: ReadonlySet<string> = new Set([Channel.command, Channel.ready, Channel.sync])
 
 /** What marks an entry's `state` as a page this host kept, and not another engine's own. */
 const KEPT = "portable:"
@@ -266,8 +275,13 @@ export const makeView = (
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
 		close,
+		// A web page hears only the media player's buttons, which its host runs in it (`media-page.ts`).
 		send: (channel, payload) => {
-			if (profile === null) send({ op: "message", id, channel, payload })
+			if (profile === null) return send({ op: "message", id, channel, payload })
+			if (channel !== Channel.mediaAction) return
+			Option.map(decodeMediaAction(payload), (action) =>
+				send({ op: "mediaAction", id, value: sessionAction(action) }),
+			)
 		},
 		find: (text, forward) => {
 			findId++
@@ -436,17 +450,13 @@ export const makeView = (
 								},
 					),
 				),
+			// The host drops a page's media report from any frame but its main one (`webkit.swift`).
 			Message: (event) => {
-				if (
-					profile === null &&
-					(event.channel === Channel.command ||
-						event.channel === Channel.ready ||
-						event.channel === Channel.sync)
-				)
+				if ((profile === null ? UI_CHANNELS : PAGE_CHANNELS).has(event.channel))
 					deliver(event.channel, {
 						page,
 						fromMainFrame: true,
-						fromUiDocument: true,
+						fromUiDocument: profile === null,
 						payload: event.payload,
 					})
 			},

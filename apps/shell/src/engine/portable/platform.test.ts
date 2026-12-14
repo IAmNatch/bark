@@ -798,22 +798,50 @@ describe("A portable view's page events", () => {
 })
 
 describe("A portable view's messages", () => {
-	it("delivers the UI's sync request, and nothing a web page claims to send", () => {
+	it("delivers the UI's sync request, and only a web page's media and back-to-tab", () => {
 		const { transport } = memoryEngine()
-		const delivered: Array<readonly [string, unknown]> = []
+		const delivered: Array<readonly [string, unknown, boolean]> = []
 		const view = (id: number, profile: string | null) =>
 			makeView(
 				transport,
 				id,
 				profile,
-				(channel, message) => delivered.push([channel, message.payload]),
+				(channel, message) => delivered.push([channel, message.payload, message.fromUiDocument]),
 				() => {},
 			)
 		for (const each of [view(1, null), view(2, "default")]) {
 			each.receive({ _tag: "Message", id: 0, channel: Channel.sync, payload: { _tag: "Now" } })
-			each.receive({ _tag: "Message", id: 0, channel: Channel.media, payload: {} })
+			each.receive({ _tag: "Message", id: 0, channel: Channel.command, payload: {} })
+			each.receive({ _tag: "Message", id: 0, channel: Channel.media, payload: { title: "Song" } })
+			each.receive({ _tag: "Message", id: 0, channel: Channel.backToTab, payload: null })
 		}
-		expect(delivered).toEqual([[Channel.sync, { _tag: "Now" }]])
+		expect(delivered).toEqual([
+			[Channel.sync, { _tag: "Now" }, true],
+			[Channel.command, {}, true],
+			[Channel.media, { title: "Song" }, false],
+			[Channel.backToTab, null, false],
+		])
+	})
+
+	it("runs the media player's buttons in a web page, and sends it nothing else", () => {
+		const memory = memoryEngine()
+		const page = makeView(
+			memory.transport,
+			2,
+			"default",
+			() => {},
+			() => {},
+		)
+		page.receive({ _tag: "Ready", id: 2 })
+		for (const action of ["Play", "Pause", "PreviousTrack", "NextTrack", "Stop", 3])
+			page.view.page.send(Channel.mediaAction, action)
+		page.view.page.send(Channel.state, {})
+		expect(memory.commands.filter((each) => each.op === "mediaAction" || each.op === "message")).toEqual([
+			{ op: "mediaAction", id: 2, value: "play" },
+			{ op: "mediaAction", id: 2, value: "pause" },
+			{ op: "mediaAction", id: 2, value: "previoustrack" },
+			{ op: "mediaAction", id: 2, value: "nexttrack" },
+		])
 	})
 })
 

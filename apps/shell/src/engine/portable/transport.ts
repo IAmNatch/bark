@@ -31,6 +31,8 @@ export type Command =
 	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
 	| { op: "reload"; id: number; fromOrigin?: boolean }
 	| { op: "message"; id: number; channel: string; payload: unknown }
+	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
+	| { op: "mediaAction"; id: number; value: "play" | "pause" | "previoustrack" | "nexttrack" }
 	| {
 			op:
 				| "dispose"

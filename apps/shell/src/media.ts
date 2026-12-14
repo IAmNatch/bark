@@ -5,7 +5,7 @@
  * article) is found too. Each script runs as if the user had clicked, which Picture in Picture requires.
  *
  * The sidebar's media player plays and pauses the same way, for a page whose Media Session has no handler
- * for it (`media-preload.ts` calls the page's own when it has one).
+ * for it (`media-page.ts` calls the page's own when it has one).
  */
 import { Effect } from "effect"
 import type { Page } from "@bark/engine"

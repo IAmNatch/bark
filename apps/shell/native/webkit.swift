@@ -177,7 +177,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   var address: NSKeyValueObservation?
   private var keySerial = 0
   private var keyReply: ((Any?, String?) -> Void)?
-  init(_ id: Int, _ profile: String?, _ storeId: String?, _ keyScript: String?) {
+  init(_ id: Int, _ profile: String?, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?) {
     self.id = id
     ui = profile == nil
     let config = WKWebViewConfiguration()
@@ -215,6 +215,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "securityKey")
         config.userContentController.addUserScript(
           WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      }
+      // The sidebar's media player and Picture in Picture's back-to-tab button (`media-page.ts`), in the
+      // page's world, where its Media Session is, and in every frame.
+      if let mediaScript {
+        config.userContentController.add(self, contentWorld: .page, name: "barkMedia")
+        config.userContentController.addUserScript(
+          WKUserScript(source: mediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
       }
       // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
       page.keyDown = { [weak self] event in
@@ -307,6 +314,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   func dispose() {
     answerKey()
     view.configuration.userContentController.removeScriptMessageHandler(forName: "securityKey", contentWorld: .page)
+    view.configuration.userContentController.removeScriptMessageHandler(forName: "barkMedia", contentWorld: .page)
       if !ui {
         popups.closeAll()
         keepPage(id, view)
@@ -321,9 +329,34 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     view.stopLoading()
     view.removeFromSuperview()
   }
+  /// What a page says of its media (`media-page.ts`), as `Message` on the shell's channel for it: a report
+  /// from the main frame only, and that a video went back to its tab from any. The page's own script can
+  /// say either too, so the shell decodes what it says before using it.
   func userContentController(
     _ controller: WKUserContentController, didReceive message: WKScriptMessage
   ) {
+    guard !ui, message.webView === view, message.name == "barkMedia",
+      let body = message.body as? [String: Any], let channel = body["channel"] as? String
+    else { return }
+    switch channel {
+    case "media":
+      guard message.frameInfo.isMainFrame, let report = body["payload"] as? [String: Any],
+        JSONSerialization.isValidJSONObject(report),
+        let data = try? JSONSerialization.data(withJSONObject: report), data.count <= 65536
+      else { return }
+      emit("Message", id, ["channel": "bark:media", "payload": report])
+    case "backToTab":
+      emit("Message", id, ["channel": "bark:back-to-tab", "payload": NSNull()])
+    default: return
+    }
+  }
+  /// Runs one of the media player's buttons in the page, as if the person had clicked: a page's handler
+  /// may play, which WebKit lets only a click do.
+  func mediaAction(_ action: String) {
+    guard !ui, ["play", "pause", "previoustrack", "nexttrack"].contains(action) else { return }
+    view.callAsyncJavaScript(
+      "const act = window[Symbol.for('bark.mediaAction')]; if (typeof act === 'function') act(action)",
+      arguments: ["action": action], in: nil, in: .page, completionHandler: nil)
   }
   func webView(
     _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -1002,9 +1035,11 @@ func apply(_ cmd: Object) {
   case "create":
     // A Rune shell surface must never create a WKWebView or install the web UI bridge.
     guard profile != nil else { return }
-    pages[id] = Tab(id, profile, cmd["store"] as? String, cmd["keyScript"] as? String)
+    pages[id] = Tab(
+      id, profile, cmd["store"] as? String, cmd["keyScript"] as? String, cmd["mediaScript"] as? String)
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
+  case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
   case "dispose":
     agentForget(id)
     pages.removeValue(forKey: id)?.dispose()
