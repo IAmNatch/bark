@@ -137,34 +137,50 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - The user agent is Safari's, with the installed Safari's version, since sites turn features off for a
   WebKit that names no browser.
 - `window.close()` closes the tab where WebKit allows a page to close itself, and never the window.
-- Pages are inspectable: Safari's Develop menu lists them under Bark. Bark has no Developer Tools or
-  View Source of its own on this engine, so both stay hidden.
+- Developer Tools opens WebKit's inspector in the window, and "Inspect Element" is in the page's menu.
+  Safari's Develop menu lists the pages under Bark too.
+- View Page Source opens a `view-source:` tab: the page fetched again with the profile's cookies and
+  shown as numbered lines (`SourcePages` in [`PageEngine.swift`](../apps/ui/native/rune/PageEngine.swift)).
+  Only the shell can send a page there.
+- Camera, microphone and location are asked of the site's settings, or its tab's prompt, as on Chromium
+  ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts)). macOS gives them only to an app
+  whose bundle says why it uses them, so the bare executable refuses them without asking.
+- Picture in Picture is WebKit's own player, from the menu, ⌥⌘P, and as a tab playing a video is left.
+  Protected media plays through FairPlay, with WebKit's own defaults.
+- A link another app opens while Bark is the default browser, and a web page on disk opened with Bark,
+  arrive as Apple events and open in a Little Arc (`Links` in
+  [`Desktop.swift`](../apps/ui/native/rune/Desktop.swift)). Make Default Browser asks the system from
+  an app bundle, and opens the settings from the bare executable.
+- The app icon chosen in Settings shows in the Dock (`dock-icons`, rendered beside the bundle).
 - A load that fails shows Bark's error page under Chromium's name for the failure
   ([`errors.ts`](../apps/shell/src/engine/webkit/errors.ts)). A stopped load shows nothing.
 
-What this engine does not do is named in `ENGINE_LIMITS` and `PORTABLE_LIMITS`
-([`platform.ts`](../apps/shell/src/engine/portable/platform.ts)) and `HOST_LIMITS`
+What this engine does not do is named in `PORTABLE_LIMITS`, less what the host's pages do
+(`Transport.features`; [`platform.ts`](../apps/shell/src/engine/portable/platform.ts)), and `HOST_LIMITS`
 ([`main.ts`](../apps/ui/src/rune/main.ts)), and the UI draws no control for it:
 
-| Missing                  | Why                                                                                                                                                                                                                                                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DevTools`, `ViewSource` | WebKit has no embeddable inspector or source view. Safari's Develop menu inspects the page.                                                                                                                                                                                                                         |
-| `SitePermissions`        | Camera, microphone, location and notifications. WebKit refuses capture to an app with no usage descriptions, and the Rune build is a bare executable. Location has a public delegate only from macOS 27, and notifications have none. Opening another app is Bark's own question, so its row shows on every engine. |
-| `PictureInPicture`       | Nothing reports a page's media to the shell yet, so there is no media card either.                                                                                                                                                                                                                                  |
-| `AppIcon`                | The development executable has no Dock icon of its own.                                                                                                                                                                                                                                                             |
-| `AgentControl`           | Agents drive a tab through the DevTools protocol, which a WebKit page does not speak.                                                                                                                                                                                                                               |
-| `Updates`                | There is no signed app bundle to replace.                                                                                                                                                                                                                                                                           |
+| Missing            | Why                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `WebNotifications` | WebKit gives an app's view no way to show a page's notifications, so the site has no row. |
+| `AgentControl`     | Agents drive a tab through the DevTools protocol, which a WebKit page does not speak.     |
+| `Updates`          | There is no signed app bundle to replace.                                                 |
 
-WebKit has no public API for five things, which are done by names it keeps to itself. Each is asked
+The window's opacity is not offered either (`translucency` is `Unsupported`): Rune's window is made
+opaque before the browser has read the setting, and Rune draws the backdrop solid.
+
+WebKit has no public API for the following, which are done by names it keeps to itself. Each is asked
 for with `responds(to:)` first, so a system update that drops one costs the feature and not a crash:
 
-| Private name                                  | Used for                                                                           | Without it                                                                                           |
-| --------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `_setPageMuted:`, `_mediaMutedState`          | Muting a tab                                                                       | The page plays whatever the tab says                                                                 |
-| `_isPlayingAudio` (observed)                  | The tab's sound indicator                                                          | A playing tab reads as silent                                                                        |
-| `_setDrawsBackground:` (as `drawsBackground`) | Showing Bark's backdrop under a page that has painted nothing                      | The page is white until it paints                                                                    |
-| `_webView:contextMenuDidCreateDownload:`      | "Download Linked File" in WebKit's menu                                            | That download has nowhere to go and is dropped                                                       |
-| `_isUserInitiated` (on a navigation action)   | Telling a person's ⌘-click, or an embedded page's app link, from the page's script | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
+| Private name                                                     | Used for                                                                           | Without it                                                                                           |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `_setPageMuted:`, `_mediaMutedState`                             | Muting a tab                                                                       | The page plays whatever the tab says                                                                 |
+| `_isPlayingAudio` (observed)                                     | The tab's sound indicator                                                          | A playing tab reads as silent                                                                        |
+| `_setDrawsBackground:` (as `drawsBackground`)                    | Showing Bark's backdrop under a page that has painted nothing                      | The page is white until it paints                                                                    |
+| `_webView:contextMenuDidCreateDownload:`                         | "Download Linked File" in WebKit's menu                                            | That download has nowhere to go and is dropped                                                       |
+| `_isUserInitiated` (on a navigation action)                      | Telling a person's ⌘-click, or an embedded page's app link, from the page's script | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
+| `_inspector` (`show`), `_setDeveloperExtrasEnabled:`             | Developer Tools, and "Inspect Element" in the page's menu                          | Bark says to inspect the page from Safari's Develop menu                                             |
+| `_setAllowsPictureInPictureMediaPlayback:`                       | Picture in Picture                                                                 | The video stays in its page                                                                          |
+| `_webView:requestGeolocationPermissionForFrame:decisionHandler:` | Asking about the location before macOS 27, which has a public delegate for it      | A page is refused the location                                                                       |
 
 The page menu also finds WebKit's "Open Link in New Window" items by their identifiers
 (`WKMenuItemIdentifier…`). If those change, the menu stays WebKit's own.
