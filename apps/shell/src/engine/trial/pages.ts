@@ -3,6 +3,7 @@ import { Engine, type Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
  * A press on a page of the smoke window, delivered by AppKit as a person's is, at a point from the
@@ -17,6 +18,22 @@ export type PageClick = (
 
 /** Where the checks put what they press: the page's top left corner, over everything else in it. */
 const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147483647;background:#000"
+
+/**
+ * The Electron Bark's sign-in, brought over as the run started (`electron-fixture.ts`): the check site's
+ * `page` is sent its cookie, decrypted and set in the engine's own cookies.
+ */
+export const checkElectronSignIns = Effect.fn("Trial.checkElectronSignIns")(function* (page: Page) {
+	const cookie = `${SMOKE_SIGN_IN.name}=${SMOKE_SIGN_IN.value}`
+	yield* page.run(`document.cookie.split("; ").includes(${JSON.stringify(cookie)})`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(100), until: (sent) => sent === true }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() =>
+			Effect.sync(() => console.error("Timed out waiting for the Electron Bark's sign-in")),
+		),
+	)
+	console.log("The Electron Bark's sign-in was decrypted and set, and the page was sent it")
+})
 
 /** How long the first launch may take to fetch Widevine's CDM, a few megabytes, from Google. */
 const WIDEVINE_DEADLINE = "30 seconds"

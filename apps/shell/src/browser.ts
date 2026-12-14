@@ -159,6 +159,7 @@ import { importPlan, spaceHomes } from "./arc.ts"
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
+import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
 import { ARCHIVE_CHECK_MS, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
 import { buildMenu } from "./bark-menus.ts"
@@ -490,6 +491,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const storage = yield* Storage
 		const arc = yield* Arc
 		const chromium = yield* Chromium
+		const electronSignIns = yield* ElectronSignIns
 		const archiveStore = yield* ArchiveStore
 		const haptics = yield* Haptics
 		const incomingLinks = yield* IncomingLinks
@@ -6060,6 +6062,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		// The Electron Bark's sign-ins, once, in the background (`electron-sign-ins.ts`): a Chromium page of a
+		// profile that took some, opened before they arrived, loads again with them.
+		yield* electronSignIns
+			.migrate(
+				userData,
+				profiles
+					.filter((each) => !each.private)
+					.map((each) => ({ id: each.id, setCookie: each.session.setCookie })),
+			)
+			.pipe(
+				Effect.tap((signedIn) =>
+					Effect.sync(() => {
+						for (const open of tabs.values())
+							if (
+								signedIn.includes(open.profile.id) &&
+								usesChromium(open) &&
+								open.contents !== null &&
+								/^https?:/.test(open.contents.url())
+							)
+								open.contents.reload()
+					}),
+				),
+				Effect.forkScoped,
+			)
 		const whenSettingsOpen = (run: () => void) =>
 			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
 		const sync = yield* makeSync({

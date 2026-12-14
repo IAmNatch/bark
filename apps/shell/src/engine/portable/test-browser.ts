@@ -13,6 +13,7 @@ import { CommandLineTool } from "../../cli-install.ts"
 import { GitHub } from "../../github.ts"
 import { Feedback } from "../../feedback.ts"
 import { Haptics } from "../../haptics.ts"
+import { ElectronSignIns } from "../../electron-sign-ins.ts"
 import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
@@ -76,6 +77,7 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 			install: () => Effect.die(new Error("Provide a test CLI installer")),
 		}),
 		haptics: Layer.succeed(Haptics, { play: () => {} }),
+		electronSignIns: Layer.succeed(ElectronSignIns, { migrate: () => Effect.succeed([]) }),
 		feedback: Layer.succeed(Feedback, {
 			send: () => Effect.die(new Error("Provide a test feedback transport")),
 		}),

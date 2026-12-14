@@ -49,7 +49,7 @@ import type { NativeEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
-import { checkPages, checkWidevine } from "../engine/trial/pages.ts"
+import { checkElectronSignIns, checkPages, checkWidevine } from "../engine/trial/pages.ts"
 
 /**
  * The installed app this runs from (`bundle.ts`): its version, baked in by `scripts/rune.ts`, and its
@@ -640,6 +640,7 @@ const launch = (
 									}),
 								),
 				)
+				yield* checkElectronSignIns(page)
 				if (pagesName === "Chromium") {
 					const tabs = browser.state().tabs.length
 					yield* checkWidevine(page.url())
