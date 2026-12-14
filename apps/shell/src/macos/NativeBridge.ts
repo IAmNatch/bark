@@ -1,30 +1,25 @@
 /**
- * One run's native process (`bark-rune`) and its line: the selected engine's pages on it, what the shell
- * writes to it, what it asks of it, and what it says that is the shell's, decoded (`Lines.ts`). The
- * process is the run's: it goes as the run's scope closes.
+ * One run's native process (`bark-rune`) and its line: a page line for each engine the platform has on it
+ * (`pages`), what the shell writes to it, what it asks of it, and what it says that is the shell's, decoded
+ * (`Lines.ts`). The process is the run's: it goes as the run's scope closes.
  */
 import { Context, Effect, Exit, Layer, Option, type Scope } from "effect"
 import type { ProcessExit } from "../engine/process.ts"
-import type {
-	ChromeTransportDefinition,
-	Event,
-	PageTransportDefinition,
-	RequestFailed,
-} from "../engine/portable/transport.ts"
+import type { ChromeTransportDefinition, Event, RequestFailed } from "../engine/portable/transport.ts"
 import { nativeProcess } from "../engine/portable/process.ts"
-import type { NativeEngine, TaggedEngine } from "../engine/portable/native.ts"
+import type { EngineLine, NativeEngine } from "../engine/portable/native.ts"
 import { linkFromOtherApp } from "../links.ts"
 import { parseLine, type RuneLine } from "@bark/ui/rune/Lines"
 import { CrashReports } from "./Supervisor.ts"
 
 export interface NativeBridgeDefinition {
-	/** The engine's pages, on the native process's line (`PageTransport`). */
-	readonly web: PageTransportDefinition
 	/**
-	 * The pages of the engine beside it on the same line, each command to them carrying `fields`; none
-	 * without one (`nativeTransport`).
+	 * An engine's pages, on a channel of the native process's line that its tag names, with the fields it
+	 * takes from the browser's folder (`root`) on everything sent to them (`nativeLine`).
 	 */
-	readonly beside: (fields: Readonly<Record<string, string>>) => PageTransportDefinition | undefined
+	readonly pages: (engine: NativeEngine, root: string) => EngineLine
+	/** Ends the native process. */
+	readonly quit: () => void
 	/** Sends the native process a line. */
 	readonly write: (line: string) => void
 	/** BOUNDARY: sends a request, and waits for the native side's answer, which whoever asked decodes. */
@@ -41,30 +36,14 @@ export interface NativeBridgeDefinition {
 export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefinition>()(
 	"bark/rune/NativeBridge",
 ) {
-	/**
-	 * The native process at `binary`, with `engine`'s pages and those of the engine `beside` it; a link
-	 * another app opens goes to `link`.
-	 */
-	static readonly layer = (
-		engine: NativeEngine,
-		binary: string,
-		link: (url: string) => void,
-		beside?: TaggedEngine,
-	) =>
+	/** The native process at `binary`; a link another app opens goes to `link`. */
+	static readonly layer = (binary: string, link: (url: string) => void) =>
 		Layer.effect(
 			NativeBridge,
 			Effect.gen(function* () {
 				const reports = yield* CrashReports
 				let listener: ((line: RuneLine) => void) | undefined
-				const {
-					transport,
-					exit,
-					write,
-					chromeEvents,
-					ask,
-					beside: besideLine,
-				} = yield* nativeProcess(
-					engine,
+				const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
 					binary,
 					"rune",
 					(line) => {
@@ -91,11 +70,10 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 							}),
 						})
 					},
-					beside,
 				)
 				return NativeBridge.of({
-					web: transport,
-					beside: besideLine,
+					pages,
+					quit,
 					write,
 					ask,
 					...chromeEvents,

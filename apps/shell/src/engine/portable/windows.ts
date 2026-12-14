@@ -7,13 +7,13 @@ import { Effect, Layer } from "effect"
 import { type HostWindow, type View, WindowEvent, WindowHost } from "@bark/engine"
 import { constVoid } from "effect/Function"
 import { ChromeTransport, events, Event } from "./transport.ts"
-import { isViewEvent, PortableViews } from "./views.ts"
+import { HostViews, isViewEvent } from "./views.ts"
 
 export const portableWindows = Layer.effect(
 	WindowHost,
 	Effect.gen(function* () {
 		const chrome = yield* ChromeTransport
-		const views = yield* PortableViews
+		const views = yield* HostViews
 		const windows = new Map<number, (event: Event) => void>()
 		const stop = chrome.listen((event) => {
 			if (isViewEvent(event)) windows.get(event.id)?.(event)

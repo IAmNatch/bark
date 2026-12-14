@@ -2,23 +2,16 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Deferred, Effect } from "effect"
 import type { ProcessExit } from "../process.ts"
-import { nativeTransport, type NativeEngine, type TaggedEngine } from "./native.ts"
+import { nativeLine } from "./native.ts"
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
 const KEPT_STDERR = 20
 
 /**
- * One local child, one ordered command pipe. Request ids are separate from page identities. The child is
- * the scope's: as the scope closes its stdin ends, which the native run loop exits on, the scope waits
- * for it to go, and its readers close.
+ * One local child, one ordered command pipe (`nativeLine`), with the pages of every engine the platform
+ * has on it. Request ids are separate from page identities. The child is the scope's: as the scope closes
+ * its stdin ends, which the native run loop exits on, the scope waits for it to go, and its readers close.
  */
-export const nativeProcess = (
-	engine: NativeEngine,
-	executable: string,
-	assets: string,
-	handleLine?: (line: string) => boolean,
-	/** Another engine's pages on the same process, told apart by their tag (`nativeTransport`). */
-	beside?: TaggedEngine,
-) =>
+export const nativeProcess = (executable: string, assets: string, handleLine?: (line: string) => boolean) =>
 	Effect.gen(function* () {
 		const gone = yield* Deferred.make<ProcessExit>()
 		// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
@@ -47,19 +40,13 @@ export const nativeProcess = (
 		const write = (line: string) => {
 			if (child.stdin.writable) child.stdin.write(line + "\n")
 		}
-		const {
-			transport,
-			receive,
-			chromeEvents,
-			ask,
-			beside: besideLine,
-		} = nativeTransport(engine, write, () => child.stdin.end(), beside)
-		child.stdin.on("error", transport.quit)
-		;(yield* lines(child.stdout)).on("line", (line) => {
-			if (!handleLine?.(line)) receive(line)
+		const line = nativeLine(write, () => child.stdin.end())
+		child.stdin.on("error", line.quit)
+		;(yield* lines(child.stdout)).on("line", (text) => {
+			if (!handleLine?.(text)) line.receive(text)
 		})
 		const went = (exit: ProcessExit) => {
-			transport.quit()
+			line.quit()
 			Deferred.doneUnsafe(gone, Effect.succeed(exit))
 		}
 		child.once("exit", (code, signal) => went({ code, signal, stderr: [...said] }))
@@ -67,5 +54,5 @@ export const nativeProcess = (
 			console.error(error)
 			went({ code: 1, signal: null, stderr: [...said, String(error)] })
 		})
-		return { transport, exit: Deferred.await(gone), write, chromeEvents, ask, beside: besideLine }
+		return { ...line, exit: Deferred.await(gone), write }
 	})

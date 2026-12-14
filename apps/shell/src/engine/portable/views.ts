@@ -1,19 +1,12 @@
 /**
- * The views of one application lifetime on a portable host, whoever draws them: the engine's pages and
- * the UI's own views share one count of ids with the windows (`nextId`), and each event of a view goes to
- * it from the line that draws it (`PageTransport` for a page, `ChromeTransport` for the UI's).
+ * The views of one application lifetime on a portable host, whoever draws them. The host's (`HostViews`)
+ * are its windows' ids and the UI's own views, on the line to the chrome (`ChromeTransport`); each engine's
+ * (`PortableViews`) are its pages, on its own line (`PageTransport`). Every id comes from the host's one
+ * count, so no page of one engine has the id of another's, of a window or of the UI's.
  */
 import { Context, Effect, Layer } from "effect"
 import type { PageMessage, View, UiRole } from "@bark/engine"
-import {
-	ChromeTransport,
-	type ChromeTransportDefinition,
-	events,
-	type Event,
-	PageTransport,
-	type PageTransportDefinition,
-	RequestFailed,
-} from "./transport.ts"
+import { ChromeTransport, events, type Event, PageTransport, RequestFailed } from "./transport.ts"
 import { makeView, type ViewHost } from "./view.ts"
 import type { SiteZooms } from "./zoom.ts"
 
@@ -52,15 +45,76 @@ const NOT_A_VIEWS: ReadonlySet<Event["_tag"]> = new Set([
 /** A view's own event: one with its id that the view hears. */
 export const isViewEvent = (event: Event) => !NOT_A_VIEWS.has(event._tag)
 
-export interface PortableViewsDefinition {
-	/** The next id, of a view or a window. */
+/** What the pages say to the browser, on each channel. */
+type Messages = ReturnType<typeof events<{ channel: string; message: PageMessage }>>
+
+export interface HostViewsDefinition {
+	/** The next id, of a window, a UI view or any engine's page. */
 	readonly nextId: () => number
-	/**
-	 * A new view: a page in `profile`'s session, kept in `store` and sized by `zooms`, or a UI surface with
-	 * an explicit role. `forget` is told as it closes.
-	 */
+	/** A view of the browser's own UI, with its role, drawn by the chrome. */
+	readonly createUi: (role: UiRole) => View
+	/** A UI view, by its id. */
+	readonly entry: (id: number) => ViewEntry | undefined
+	/** What the pages of every engine say to the browser, on each channel. */
+	readonly messages: Messages
+}
+
+/** The host's views: its ids, and the UI's views on its chrome. Closing it closes them and the chrome. */
+export class HostViews extends Context.Service<HostViews, HostViewsDefinition>()(
+	"bark/engine/portable/HostViews",
+) {
+	static readonly layer = Layer.effect(
+		HostViews,
+		Effect.gen(function* () {
+			const { idStep } = yield* PortableHost
+			const chrome = yield* ChromeTransport
+			const views = new Map<number, ViewEntry>()
+			const messages: Messages = events()
+			/** The UI's views are drawn by the chrome, keep nothing as they close, and are driven by nobody. */
+			const uiHost: ViewHost = {
+				send: chrome.send,
+				uiDevTools: chrome.uiDevTools,
+				request: () =>
+					Effect.fail(new RequestFailed({ cause: "UI surfaces cannot run page requests" })),
+			}
+			let next = 0
+			const nextId = () => (next += idStep)
+			const stop = chrome.listen((event) => {
+				if (isViewEvent(event)) views.get(event.id)?.receive(event)
+			})
+			yield* Effect.addFinalizer(() =>
+				Effect.sync(() => {
+					stop()
+					for (const { view } of views.values()) view.page.close()
+					chrome.quit()
+				}),
+			)
+			return HostViews.of({
+				nextId,
+				createUi: (role) => {
+					const id = nextId()
+					const entry = makeView(
+						uiHost,
+						id,
+						null,
+						(channel, message) => messages.emit({ channel, message }),
+						() => views.delete(id),
+					)
+					views.set(id, entry)
+					chrome.send({ op: "createUi", id, role })
+					return entry.view
+				},
+				entry: (id) => views.get(id),
+				messages,
+			})
+		}),
+	)
+}
+
+export interface PortableViewsDefinition {
+	/** A new page in `profile`'s session, kept in `store` and sized by `zooms`. `forget` is told as it closes. */
 	readonly create: (
-		target: string | { role: UiRole },
+		profile: string,
 		options?: {
 			readonly store?: string | null
 			readonly zooms?: SiteZooms
@@ -69,112 +123,59 @@ export interface PortableViewsDefinition {
 	) => View
 	readonly entry: (id: number) => ViewEntry | undefined
 	readonly entries: () => IterableIterator<readonly [number, ViewEntry]>
-	/** The profile of a page, or none for the UI's own view. */
+	/** The profile of a page. */
 	readonly profileOf: (id: number) => string | undefined
-	/** What the pages say to the browser, on each channel. */
-	readonly messages: ReturnType<typeof events<{ channel: string; message: PageMessage }>>
 }
 
 /**
- * The views on `pageLine` and, with a `chrome`, the UI's; ids counting by `idStep`, and what the pages say
- * told on `messages`.
+ * One engine's pages, on its own line (`PageTransport`), with ids from the host's count, and what they say
+ * to the browser said through the host's `messages`. Every engine's are made the same way. Closing it
+ * closes its pages, and leaves the process to the host.
  */
-const makeViews = (
-	pageLine: PageTransportDefinition,
-	chrome: ChromeTransportDefinition | undefined,
-	idStep: 1 | -1,
-	messages = events<{ channel: string; message: PageMessage }>(),
-) =>
-	Effect.gen(function* () {
-		const pages = new Map<number, ViewEntry>()
-		const profiles = new Map<number, string>()
-		const uiPages = new Set<number>()
-		/** The UI's views are drawn by the chrome, keep nothing as they close, and are driven by nobody. */
-		const uiHost: ViewHost | undefined = chrome && {
-			send: chrome.send,
-			uiDevTools: chrome.uiDevTools,
-			request: () => Effect.fail(new RequestFailed({ cause: "UI surfaces cannot run page requests" })),
-		}
-		let next = 0
-		const nextId = () => (next += idStep)
-		const create: PortableViewsDefinition["create"] = (target, options = {}) => {
-			const profile = typeof target === "string" ? target : null
-			if (profile === null && (chrome === undefined || uiHost === undefined))
-				throw new Error("UI views are the host's")
-			const id = nextId()
-			const host = profile === null && uiHost !== undefined ? uiHost : pageLine
-			const entry = makeView(
-				host,
-				id,
-				profile,
-				(channel, message) => messages.emit({ channel, message }),
-				() => {
-					pages.delete(id)
-					profiles.delete(id)
-					uiPages.delete(id)
-					options.forget?.()
-				},
-				options.zooms,
-			)
-			pages.set(id, entry)
-			if (profile === null) uiPages.add(id)
-			else profiles.set(id, profile)
-			if (typeof target === "string")
-				pageLine.send({ op: "create", id, profile: target, store: options.store ?? null })
-			else chrome?.send({ op: "createUi", id, role: target.role })
-			return entry.view
-		}
-		// Each line's events go to the views it draws.
-		const stopPages = pageLine.listen((event) => {
-			if (isViewEvent(event) && !uiPages.has(event.id)) pages.get(event.id)?.receive(event)
-		})
-		const stopChrome = chrome?.listen((event) => {
-			if (isViewEvent(event) && uiPages.has(event.id)) pages.get(event.id)?.receive(event)
-		})
-		yield* Effect.addFinalizer(() =>
-			Effect.sync(() => {
-				stopPages()
-				stopChrome?.()
-				for (const { view } of pages.values()) view.page.close()
-				pageLine.quit()
-				chrome?.quit()
-			}),
-		)
-		return PortableViews.of({
-			nextId,
-			create,
-			entry: (id) => pages.get(id),
-			entries: () => pages.entries(),
-			profileOf: (id) => profiles.get(id),
-			messages,
-		})
-	})
-
 export class PortableViews extends Context.Service<PortableViews, PortableViewsDefinition>()(
 	"bark/engine/portable/PortableViews",
 ) {
-	/** The views of the host: its page line's pages, and the UI's own views on its chrome. */
 	static readonly layer = Layer.effect(
 		PortableViews,
 		Effect.gen(function* () {
-			const { idStep } = yield* PortableHost
-			const chrome = yield* ChromeTransport
-			return yield* makeViews(yield* PageTransport, chrome, idStep)
-		}),
-	)
-
-	/**
-	 * The views of an engine on a line of its own beside the host's (`besideEngine`): its pages only, with
-	 * ids counting the other way from the host's, and what they say to the browser said through the host's.
-	 * Closing it closes its pages, and leaves the lines to the host.
-	 */
-	static readonly beside = Layer.effect(
-		PortableViews,
-		Effect.gen(function* () {
-			const host = yield* PortableViews
-			const { idStep } = yield* PortableHost
-			// A page line beside never quits the process, and nothing here draws UI.
-			return yield* makeViews(yield* PageTransport, undefined, idStep === 1 ? -1 : 1, host.messages)
+			const host = yield* HostViews
+			const pageLine = yield* PageTransport
+			const pages = new Map<number, ViewEntry>()
+			const profiles = new Map<number, string>()
+			const stop = pageLine.listen((event) => {
+				if (isViewEvent(event)) pages.get(event.id)?.receive(event)
+			})
+			yield* Effect.addFinalizer(() =>
+				Effect.sync(() => {
+					stop()
+					for (const { view } of pages.values()) view.page.close()
+					pageLine.quit()
+				}),
+			)
+			return PortableViews.of({
+				create: (profile, options = {}) => {
+					const id = host.nextId()
+					const entry = makeView(
+						pageLine,
+						id,
+						profile,
+						(channel, message) => host.messages.emit({ channel, message }),
+						() => {
+							pages.delete(id)
+							profiles.delete(id)
+							options.forget?.()
+						},
+						options.zooms,
+					)
+					pages.set(id, entry)
+					profiles.set(id, profile)
+					pageLine.send({ op: "create", id, profile, store: options.store ?? null })
+					return entry.view
+				},
+				entry: (id) => pages.get(id),
+				entries: () => pages.entries(),
+				profileOf: (id) => profiles.get(id),
+			})
 		}),
 	)
 }

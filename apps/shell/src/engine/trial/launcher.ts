@@ -1,33 +1,37 @@
 /**
- * Development only: runs Bark Rune's smoke test against the local check site, once for each engine, each
- * on a throwaway profile and a check site of its own.
+ * Development only: runs Bark Rune's smoke test against the local check site, once for each engine the
+ * build has (`builtEngines`), each on a throwaway profile and a check site of its own.
  *
- * Chromium's run opens the check site in Chromium (WebKit beside it for the sites whose rule says so);
- * WebKit's runs WebKit alone (`BARK_ENGINE=webkit`). Where the native process was built without Chromium
- * only WebKit's runs. `BARK_SMOKE_ENGINES=webkit` or `=chromium` picks one.
+ * Each run makes its engine the browser's (`BARK_ENGINE`), with the platform's engines after it: Chromium's
+ * opens the check site in Chromium, with WebKit for the sites whose rule says so, and WebKit's runs WebKit
+ * alone. Where the native process was built without Chromium only WebKit's runs.
+ * `BARK_SMOKE_ENGINES=webkit` or `=chromium` picks one.
  *
  * Offscreen (`BARK_RUNE_INPUT=offscreen`) the runs are hidden windows that share nothing, and run at
  * once. On screen they take turns: a press is delivered to the window in front, and only one can be.
  */
 import { fork } from "node:child_process"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
+import { engineTag } from "@bark/engine"
+import { builtEngines } from "../../macos/engines.ts"
 import { serveCheck } from "./check.ts"
 
-type Engine = "chromium" | "webkit"
+/** An engine's run, by its tag. */
+type Engine = string
 
-const built = existsSync(join(import.meta.dirname, "Frameworks/Chromium Embedded Framework.framework"))
+const built: ReadonlyArray<Engine> = builtEngines.map(engineTag)
 const asked = process.env.BARK_SMOKE_ENGINES?.split(",").map((each) => each.trim())
-const engines: ReadonlyArray<Engine> = (["chromium", "webkit"] as const).filter((engine) =>
-	asked === undefined ? engine === "webkit" || built : asked.includes(engine),
-)
-if (engines.includes("chromium") && !built)
+const missing = asked?.filter((engine) => !built.includes(engine)) ?? []
+if (missing.length > 0)
 	throw new Error(
-		"A Chromium smoke run needs a native process built with Chromium (BARK_CHROMIUM=0 left it out)",
+		`This build of Bark has no ${missing.join(" or ")}: it has ${built.join(" and ")}` +
+			" (BARK_CHROMIUM=0 leaves Chromium out)",
 	)
+const engines = built.filter((engine) => asked === undefined || asked.includes(engine))
 if (engines.length === 0)
 	throw new Error("No engine to run: BARK_SMOKE_ENGINES is " + process.env.BARK_SMOKE_ENGINES)
 const offscreen = process.env.BARK_RUNE_INPUT === "offscreen"

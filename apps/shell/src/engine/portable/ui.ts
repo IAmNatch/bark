@@ -5,13 +5,13 @@
 import { Effect, FiberSet, Layer, Stream } from "effect"
 import { UiHost } from "@bark/engine"
 import { ChromeTransport, Event } from "./transport.ts"
-import { PortableViews } from "./views.ts"
+import { HostViews } from "./views.ts"
 
 export const portableUi = Layer.effect(
 	UiHost,
 	Effect.gen(function* () {
 		const chrome = yield* ChromeTransport
-		const views = yield* PortableViews
+		const views = yield* HostViews
 		const runFork = yield* FiberSet.makeRuntime()
 		const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
 		const serve = ({ id, url }: Extract<Event, { _tag: "Resource" }>) => {
@@ -38,7 +38,7 @@ export const portableUi = Layer.effect(
 		})
 		yield* Effect.addFinalizer(() => Effect.sync(stop))
 		return UiHost.of({
-			createUiView: (role) => views.create({ role }),
+			createUiView: (role) => views.createUi(role),
 			loadUi: (view, query = {}) => {
 				const id = view.page.id
 				views.entry(id)?.later(() => chrome.send({ op: "ui", id, query }))

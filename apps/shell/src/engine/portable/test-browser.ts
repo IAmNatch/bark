@@ -1,8 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Effect, FileSystem, Layer } from "effect"
-import { Engine, EngineTrial } from "@bark/engine"
+import { Engine, type EngineName, EngineTrial } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import { savedTabs } from "../../saved.ts"
+import { savedSiteEngines } from "../../site-engines.ts"
 import { join } from "node:path"
 import { emptyImports } from "../trial/empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
@@ -14,7 +15,8 @@ import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
 import { memoryNative } from "./memory-native.ts"
 import { nativeLayers, portablePlatform } from "./platform.ts"
-import { chromiumBeside } from "../hybrid.ts"
+import { chromium as chromiumEngine } from "../chromium/engine.ts"
+import type { NativeEngine } from "./native.ts"
 import type { Transport } from "./transport.ts"
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
@@ -35,11 +37,11 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 /**
  * Each contract gets fresh stores and pages. Close the engines before removing the profile.
  *
- * `memory` is the host's: its windows, its UI and the pages of its engine. With `trial: "Hybrid"` the two
- * engines have the roles the Rune host gives them, made by the same factories (`chromiumBeside`,
- * `nativeLayers`): WebKit's pages (`memory`) on the untagged lines of one native line and Chromium's
- * (`chromium`) on the lines that name it, with one table of serials (`memoryNative`); otherwise `chromium`
- * carries nothing.
+ * `memory` is the host's: its windows and its UI, and the pages of its one engine. With `engines`, the
+ * platform has those engines in that order, made as the Rune host makes them (`nativeLayers`), each on a
+ * channel of one native line with one table of serials (`memoryNative`): Chromium's pages on `chromium`,
+ * through Chromium's own adapter, and WebKit's on `memory`, as one native process draws both its windows
+ * and WebKit's pages. Otherwise `chromium` carries nothing.
  */
 export const withBrowser = <E>(
 	check: (
@@ -53,8 +55,12 @@ export const withBrowser = <E>(
 	options: {
 		pins?: number
 		firstRun?: boolean
-		/** Chromium beside WebKit (`Hybrid`), or a trial window of WebKit whose other engine `open`s a page. */
-		trial?: "Hybrid" | ((url: string) => void)
+		/** The engines the platform has, the browser's first: one, or Chromium then WebKit. */
+		engines?: readonly [EngineName] | readonly ["Chromium", "WebKit"]
+		/** The engine each site's rule names, as the person chose it (`site-engines.json`). */
+		siteEngines?: Readonly<Record<string, EngineName>>
+		/** A trial window of WebKit whose other engine `open`s a page. */
+		trial?: (url: string) => void
 		runtime?: ReturnType<typeof developmentBrowser>
 		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
 		desktop?: Parameters<typeof portablePlatform>[4]
@@ -71,6 +77,11 @@ export const withBrowser = <E>(
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
 			yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
+		if (options.siteEngines)
+			yield* fs.writeFileString(
+				join(root, savedSiteEngines.name),
+				savedSiteEngines.write(new Map(Object.entries(options.siteEngines))),
+			)
 		if (pins)
 			yield* fs.writeFileString(
 				join(root, savedTabs.name),
@@ -84,34 +95,31 @@ export const withBrowser = <E>(
 				),
 			)
 		const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
-		const beside = chromiumBeside({})
-		const line =
-			trial === "Hybrid"
-				? memoryNative(
-						{ name: host.name, isolatedWorlds: host.isolatedWorlds, features: host.features },
-						memory,
-						beside.tagged,
-						chromium,
-					)
-				: undefined
-		const besideLine = line?.beside(beside.fields(root))
-		const platform =
-			line && besideLine
-				? nativeLayers({
-						pages: line.transport,
-						chrome: host,
-						host: { root, persistent: false, idStep: 1 },
-						desktop: options.desktop,
-						engine: beside.compose(besideLine),
-					})
-				: portablePlatform(host, root, 1, false, options.desktop)
+		/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
+		const webKitEngine: NativeEngine<"WebKit"> = {
+			name: "WebKit",
+			isolatedWorlds: host.isolatedWorlds,
+			features: host.features,
+		}
+		const adapters = (options.engines ?? []).map((name) =>
+			name === "Chromium"
+				? { engine: chromiumEngine, pages: chromium }
+				: { engine: webKitEngine, pages: memory },
+		)
+		const line = options.engines && memoryNative(memory, adapters)
+		const platform = line
+			? nativeLayers({
+					chrome: host,
+					host: { root, persistent: false, idStep: 1 },
+					engines: adapters.map(({ engine }) => line.pages(engine, root)),
+					desktop: options.desktop,
+				})
+			: portablePlatform(host, root, 1, false, options.desktop)
 		const browserLayer = runtime.pipe(
 			Layer.provideMerge(platform),
 			// A trial window of WebKit, whose other engine is another app.
 			Layer.provideMerge(
-				typeof trial === "function"
-					? Layer.succeed(EngineTrial, { current: "WebKit", open: trial })
-					: Layer.empty,
+				trial ? Layer.succeed(EngineTrial, { current: "WebKit", open: trial }) : Layer.empty,
 			),
 		)
 		yield* Effect.gen(function* () {

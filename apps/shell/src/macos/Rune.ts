@@ -39,12 +39,12 @@ import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { MacUpdater } from "./Updater.ts"
 import { SyncHost } from "../sync/host.ts"
-import { nativeLayers, type PortableEngine } from "../engine/portable/platform.ts"
+import { nativeLayers } from "../engine/portable/platform.ts"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
-import type { ChromeTransportDefinition, PageTransportDefinition } from "../engine/portable/transport.ts"
+import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
-import type { NativeEngine, TaggedEngine } from "../engine/portable/native.ts"
+import type { NativeEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
@@ -86,8 +86,7 @@ const DEFAULT_BROWSER_ANSWER = "2 minutes"
  * `restarted` when the last one crashed: the browser comes back as it was saved.
  */
 const launch = (
-	engine: NativeEngine,
-	beside: RuneBeside | undefined,
+	engines: RuneEngines,
 	restarted: boolean,
 	defaultBrowser: Ref.Ref<boolean>,
 	incoming: ReturnType<typeof linkInbox>,
@@ -162,13 +161,13 @@ const launch = (
 					}
 				},
 			})
-		const { web, exit, write, dispatch, listen, ask } = native
-		/** The engine beside the line's own, on a line of its own that names it, when there is one. */
-		const besideLine = beside && native.beside(beside.fields(profile.directory))
-		/** What a line to the engine beside carries, for what the smoke run writes to its pages itself. */
-		const besideNamed = beside && { ...beside.fields(profile.directory), engine: beside.tagged.tag }
-		/** The engine a tab opens in, which the check site names in a smoke run (`check.html`). */
-		const pagesName = besideLine?.name ?? web.name
+		const { exit, write, dispatch, listen, ask } = native
+		/** Each engine's pages, on a channel of the native line of its own, the browser's engine first. */
+		const [browserEngine, ...otherEngines] = engines
+		const browserPages = native.pages(browserEngine, profile.directory)
+		const otherPages = otherEngines.map((engine) => native.pages(engine, profile.directory))
+		/** The browser's engine: the one a tab opens in, which the check site names in a smoke run (`check.html`). */
+		const pagesName = browserPages.name
 		yield* native.hear(heard)
 
 		/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
@@ -297,7 +296,7 @@ const launch = (
 			listen,
 			quit() {
 				stopped = true
-				web.quit()
+				native.quit()
 			},
 			send(cmd) {
 				if (cmd.op === "resource") return void pictures.receive(cmd.id, cmd.mime, cmd.data)
@@ -376,11 +375,9 @@ const launch = (
 			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 			Layer.provideMerge(
 				nativeLayers({
-					pages: web,
 					chrome,
 					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
-					hooks: engine.hooks,
-					...(besideLine && beside && { engine: beside.compose(besideLine) }),
+					engines: [browserPages, ...otherPages],
 					desktop: {
 						...(packaged && { packaged }),
 						// A smoke run asks no one anything: it keeps the stand-ins.
@@ -622,16 +619,15 @@ const launch = (
 				console.log("Native profile favicon delivered to Rune")
 				yield* checkDownloads(page)
 				/**
-				 * A press goes to the engine of the page pressed, as everything sent to its pages does: the
-				 * engine beside names itself, and a WebKit page's press is the host line's. The page pressed
-				 * is the tab in front, whose engine the trial names.
+				 * A press goes to the engine of the page pressed, with its tag, as everything sent to its pages
+				 * does. The page pressed is the tab in front, whose engine the trial names when there are two;
+				 * any other is the browser's engine's.
 				 */
 				const pressedIn = (target: Page) => {
 					const front = browser.activeTabId()
 					const shown = front !== null && browser.contentsOf(front) === target
-					return besideNamed && shown && browser.state().engineTrial?.current === "Chromium"
-						? besideNamed
-						: {}
+					const named = shown ? browser.state().engineTrial?.current : undefined
+					return (otherPages.find((line) => line.name === named) ?? browserPages).stamp
 				}
 				// A press on a page needs the window on screen.
 				yield* checkPages(
@@ -1099,12 +1095,7 @@ const launch = (
 	}).pipe(
 		Effect.scoped,
 		// The run's own native process and its window's appearance; a restart has new ones.
-		Effect.provide(
-			Layer.mergeAll(
-				NativeBridge.layer(engine, binary, incoming.deliver, beside?.tagged),
-				SystemAppearance.layer,
-			),
-		),
+		Effect.provide(Layer.mergeAll(NativeBridge.layer(binary, incoming.deliver), SystemAppearance.layer)),
 	)
 
 /** What the native side's lines do once the browser is up (`mainLoop`). */
@@ -1131,18 +1122,16 @@ function askAtOnce(alert: string) {
 }
 
 /**
- * An engine whose pages share the native process's line with `runRune`'s engine (`TaggedEngine`): what
- * every command to it carries beside its tag, from the browser's folder, and how the browser's `Engine` is
- * made of the two, given its line.
+ * The engines a platform has, in its order: the first is the browser's engine, and a second is the other
+ * engine of `EngineTrial` (`engines` in `portable/platform.ts`).
  */
-export interface RuneBeside {
-	readonly tagged: TaggedEngine
-	readonly fields: (root: string) => Readonly<Record<string, string>>
-	readonly compose: (line: PageTransportDefinition) => PortableEngine
-}
+type RuneEngines = readonly [NativeEngine, ...Array<NativeEngine>]
 
-/** Bark on Rune, with `engine`'s pages on the native process's line, and those of the engine `beside` it. */
-export const runRune = async (engine: NativeEngine, beside?: RuneBeside) => {
+/**
+ * Bark on Rune, with the pages of each engine the platform has on the native process's line. The platform
+ * says which (`macos/main.ts`); nothing here knows one engine from another.
+ */
+export const runRune = async ({ engines }: { readonly engines: RuneEngines }) => {
 	const address = process.argv[2]
 	const start = address && webAddress(address)
 	if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
@@ -1167,7 +1156,7 @@ export const runRune = async (engine: NativeEngine, beside?: RuneBeside) => {
 			/** What the native process last said of whether Bark is the default browser, through a restart too. */
 			const defaultBrowser = yield* Ref.make(false)
 			return yield* supervisor.run((restarted) =>
-				launch(engine, beside, restarted, defaultBrowser, incoming, start || undefined),
+				launch(engines, restarted, defaultBrowser, incoming, start || undefined),
 			)
 		}).pipe(
 			Effect.scoped,

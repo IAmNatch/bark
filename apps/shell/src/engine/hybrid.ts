@@ -1,19 +1,15 @@
 /**
- * Chromium and WebKit pages in one browser. Each engine is an `Engine` of its own, an engine layer over its
- * own page line (`portableEngine`, `besideEngine`), named here as `ChromiumEngine` or `WebKitEngine`, and
- * the host (windows, UI, desktop) is the one both share. `hybridEngine` composes the two: Chromium is the
- * browser's `Engine`, and WebKit the other engine of `EngineTrial`, so the browser opens each site in the
- * engine its rule says (`site-engines.ts`) and moves a tab between them. It knows nothing of how either
- * engine reaches its pages.
+ * Chromium and WebKit pages in one browser, on a platform that has both (`engines` in
+ * `portable/platform.ts`). Each engine is an `Engine` of its own, named here as `ChromiumEngine` or
+ * `WebKitEngine`, and the host (windows, UI, desktop) is the one both share. `hybridEngine` composes the
+ * two: Chromium is the browser's `Engine`, and WebKit the other engine of `EngineTrial`, so the browser
+ * opens each site in the engine its rule says (`site-engines.ts`) and moves a tab between them. It knows
+ * nothing of how either engine reaches its pages.
  */
 import { Engine, type EngineDefinition, EngineTrial, type Session, type View } from "@bark/engine"
 import type { HostFeature } from "@bark/protocol"
 import { Context, Effect, Exit, FiberSet, Layer, Stream } from "effect"
-import { chromiumRoot, taggedChromium } from "./chromium/engine.ts"
 import { carryCookies } from "./cookies.ts"
-import type { TaggedEngine } from "./portable/native.ts"
-import { besideEngine, type EngineHooks, type PortableEngine, portableEngine } from "./portable/platform.ts"
-import type { PageTransportDefinition } from "./portable/transport.ts"
 
 /** Chromium's pages, beside WebKit's (`hybridEngine`). */
 class ChromiumEngine extends Context.Service<ChromiumEngine, EngineDefinition>()("bark/ChromiumEngine") {}
@@ -135,42 +131,16 @@ const hybridEngine = Layer.effectContext(
 	}),
 )
 
-/** The `Engine` `layer` builds, as the engine `tag` names: how an engine is given to `hybridEngine`. */
-const chromiumFrom = <E, R>(layer: Layer.Layer<Engine, E, R>) =>
-	Layer.effect(ChromiumEngine, Engine).pipe(Layer.provide(layer))
-
-/** The `Engine` `layer` builds, as `WebKitEngine`. */
-const webKitFrom = <E, R>(layer: Layer.Layer<Engine, E, R>) =>
-	Layer.effect(WebKitEngine, Engine).pipe(Layer.provide(layer))
-
-/**
- * The browser's engine with WebKit's pages on the host's page line and Chromium's on a line of their own
- * beside it (`chromium`): each its own engine layer, over the one host. The Rune host makes it so, and
- * the tests make it the same way over memory lines.
- */
-const chromiumBesideWebKit = (
-	webKitHooks: EngineHooks,
-	chromiumHooks: EngineHooks,
-	chromium: PageTransportDefinition,
-): PortableEngine =>
+/** The browser's `Engine` and `EngineTrial` of Chromium's (`chromium`) and WebKit's (`webKit`) engines. */
+export const hybrid = <E1, R1, E2, R2>(
+	chromium: Layer.Layer<Engine, E1, R1>,
+	webKit: Layer.Layer<Engine, E2, R2>,
+) =>
 	hybridEngine.pipe(
 		Layer.provide(
 			Layer.merge(
-				chromiumFrom(besideEngine(chromiumHooks, chromium)),
-				webKitFrom(portableEngine(webKitHooks)),
+				Layer.effect(ChromiumEngine, Engine).pipe(Layer.provide(chromium)),
+				Layer.effect(WebKitEngine, Engine).pipe(Layer.provide(webKit)),
 			),
 		),
 	)
-
-/**
- * Chromium beside WebKit on the native process's one line, the roles the Rune host gives them and the
- * tests give them alike: WebKit's pages are the host line's (`nativeTransport`'s own engine), Chromium's are
- * the line it gives `tagged` beside them, every command on which carries the folder Chromium keeps its data
- * in (`fields`), and the browser's `Engine` is the two composed over those lines (`compose`).
- */
-export const chromiumBeside = (webKitHooks: EngineHooks, tagged: TaggedEngine = taggedChromium) => ({
-	tagged,
-	fields: (root: string): Readonly<Record<string, string>> => ({ root: chromiumRoot(root) }),
-	compose: (line: PageTransportDefinition): PortableEngine =>
-		chromiumBesideWebKit(webKitHooks, tagged.engine.hooks ?? {}, line),
-})

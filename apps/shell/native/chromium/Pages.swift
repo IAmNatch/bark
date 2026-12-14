@@ -2,7 +2,7 @@ import AppKit
 import BarkHost
 import ObjectiveC
 
-// Chromium pages beside WebKit's (`src/lib.rs`, the `bark-chromium` crate). Each page is a container view
+// Chromium's pages (`src/lib.rs`, the `bark-chromium` crate), one engine of those a build has. Each page is a container view
 // that the desktop places, stacks and hides as it does a `WKWebView`, with Chromium's own view filling it.
 // What only Chromium can do (navigating, finding, a script's value) goes to Rust, in a build that has
 // Chromium. Rust and Swift meet only through the `@_cdecl` functions here.
@@ -180,23 +180,20 @@ public func chromiumTeardown(_ pointer: UnsafeMutableRawPointer) {
   autoreleasepool { view.subviews.forEach { $0.removeFromSuperview() } }
 }
 
-/// What Swift itself says of a Chromium page or request, tagged as everything Chromium says is.
-private func chromiumEmit(_ tag: String, _ id: Int, _ fields: Object) {
-  var tagged = fields
-  tagged["engine"] = "chromium"
-  emit(tag, id, tagged)
-}
+/// Chromium's side of the native line (`EngineLine`), which the desktop gives `ChromiumPages`: what
+/// Swift itself says of a Chromium page or request is said on it, tagged as everything Rust says is.
+private var chromiumLine: EngineLine!
 
-/// Handles a command that names `engine: "chromium"`. AppKit's part of a page (where its container is,
+/// Handles a command for Chromium's pages (one that names `engine: "chromium"`). AppKit's part of a page (where its container is,
 /// whether it shows, its corners) is done here, and everything else is Chromium's. A command for a page
 /// that is gone is dropped; Rust answers a request's `serial`.
 private func chromiumPage(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   guard let send = chromiumCommand else {
     if op == "create" {
-      chromiumEmit("Failed", id, ["message": "This build of Bark has no Chromium"])
+      chromiumLine.emit("Failed", id, ["message": "This build of Bark has no Chromium"])
     } else if let serial = cmd["serial"] as? Int {
-      chromiumEmit("Result", serial, ["value": NSNull(), "error": "This build of Bark has no Chromium"])
+      chromiumLine.emit("Result", serial, ["value": NSNull(), "error": "This build of Bark has no Chromium"])
     }
     return
   }
@@ -265,34 +262,12 @@ private func testClick(_ view: ChromiumView, _ cmd: Object) {
 /// Chromium's pages, as the desktop stacks them: each page's container, which is what a reader stops at.
 /// Chromium's helper processes are its own, and Memory Saver weighs its pages at the default.
 public struct ChromiumPages: PageHost {
-  public init() {}
+  public init(line: EngineLine) { chromiumLine = line }
   public func processIds() -> Set<Int> { [] }
   public func view(_ id: Int) -> NSView? { chromiumViews[id] }
   public func isPage(_ view: NSView) -> Bool { view is ChromiumView }
   public func receive(_ command: Object) { chromiumPage(command) }
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool { false }
-}
-
-/// Chromium's pages beside another engine's on one line. A command goes to Chromium when it names
-/// `engine: "chromium"`, whatever its id, and to `others` otherwise; nothing else decides.
-public struct HybridPages: PageHost {
-  let chromium = ChromiumPages()
-  let others: any PageHost
-  public init(beside others: any PageHost) { self.others = others }
-  public func processIds() -> Set<Int> { others.processIds().union(chromium.processIds()) }
-  public func view(_ id: Int) -> NSView? { chromium.view(id) ?? others.view(id) }
-  public func isPage(_ view: NSView) -> Bool { chromium.isPage(view) || others.isPage(view) }
-  public func receive(_ command: Object) {
-    if command["engine"] as? String == "chromium" {
-      chromium.receive(command)
-    } else {
-      others.receive(command)
-    }
-  }
-  public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {
-    chromium.deferStack(window, pages: pages, resume: resume)
-      || others.deferStack(window, pages: pages, resume: resume)
-  }
 }
 
 /// Gives Rust WebKit's script for where a page's icon may be (`iconCandidates`), as a copy Rust frees.

@@ -1,18 +1,16 @@
 /**
- * Chromium as an engine of the Rune host (`docs/rune-chromium.md`): its pages are on the native process's
- * line beside WebKit's, where every line of theirs names the engine (`apps/shell/native/chromium`), and the
- * shell stamps everything it sends them with the tag and the folder Chromium keeps its data in.
+ * Chromium as an engine of a portable host (`docs/rune-chromium.md`): its pages are on the native
+ * process's line, where every line of theirs carries the engine's tag (`apps/shell/native/chromium`), and
+ * everything the shell sends them carries the tag and the folder Chromium keeps its data in (`fields`).
+ * It knows nothing of the other engines a platform has.
  */
 import { join } from "node:path"
 import { installMedia } from "../media-page.ts"
-import type { NativeEngine, TaggedEngine } from "../portable/native.ts"
+import type { NativeEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
 
-/** What every Chromium line names, and every command and request sent to Chromium. */
-export const CHROMIUM_TAG = "chromium"
-
 /** Where Chromium keeps its profiles' data, in the browser's folder. */
-export const chromiumRoot = (root: string) => join(root, "Chromium")
+const chromiumRoot = (root: string) => join(root, "Chromium")
 
 /**
  * What Chromium is as an engine of a portable host: no Widevine module (CEF's minimal build has none),
@@ -31,15 +29,14 @@ const mediaScript = `(() => { const send = window.__barkMedia; (${installMedia.t
  * in Picture, and `view-source:` pages, which Chromium shows itself. It keeps nothing of a page that
  * closes, and agent control does not drive it.
  */
-export const chromium: NativeEngine = {
+export const chromium: NativeEngine<"Chromium"> = {
 	name: "Chromium",
 	isolatedWorlds: true,
 	keepsPages: false,
 	hooks: chromiumHooks,
 	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource"],
+	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
+	fields: (root) => ({ root: chromiumRoot(root) }),
 	// Every page runs the media player's script (`bark-chromium` installs it as it makes the page).
 	connect: () => ({ create: () => ({ mediaScript }) }),
 }
-
-/** Chromium beside another engine on the native process's line, told apart by `CHROMIUM_TAG`. */
-export const taggedChromium: TaggedEngine = { tag: CHROMIUM_TAG, engine: chromium }

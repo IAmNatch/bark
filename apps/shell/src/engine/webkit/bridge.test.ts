@@ -11,10 +11,21 @@ import { Event } from "../portable/transport.ts"
 import { makeView } from "../portable/view.ts"
 import { webKitBuild, webKitEngine } from "./engine.ts"
 import { webKit } from "./bridge.ts"
-import { nativeTransport } from "../portable/native.ts"
+import { nativeLine } from "../portable/native.ts"
 
-const webKitTransport = (write: (line: string) => void, stop: () => void) =>
-	nativeTransport(webKit, write, stop)
+/** WebKit's pages on a native line: `receive` is what WebKit says, on lines carrying its tag. */
+const webKitTransport = (write: (line: string) => void, stop: () => void) => {
+	const line = nativeLine(write, stop)
+	return {
+		...line,
+		transport: line.pages(webKit, "/bark").transport,
+		receive: (said: string) => line.receive(said.replace(/^\{/, '{"engine":"webkit",')),
+		/** What the host says, on its untagged lines. */
+		hostSays: line.receive,
+	}
+}
+/** What every command and request sent to WebKit's pages carries. */
+const tagged = { engine: "webkit" }
 
 const script = { op: "script", id: 1, code: "1" } as const
 const result = (id: number, value: number) => JSON.stringify({ _tag: "Result", id, value })
@@ -50,14 +61,14 @@ describe("WebKit replies", () => {
 		Effect.runPromise(
 			Effect.gen(function* () {
 				const lines: Array<string> = []
-				const { ask, receive } = webKitTransport((line) => lines.push(line), constVoid)
+				const { ask, hostSays } = webKitTransport((line) => lines.push(line), constVoid)
 				const answer = yield* Effect.forkChild(ask({ op: "ask", id: 0, message: "Delete?" }))
 				yield* TestClock.adjust("10 minutes")
 				expect(answer.pollUnsafe()).toBeUndefined()
 				expect(lines.map((line) => JSON.parse(line))).toEqual([
 					{ op: "ask", id: 0, message: "Delete?", serial: 1 },
 				])
-				receive(JSON.stringify({ _tag: "Result", id: 1, value: { button: 1, checked: false } }))
+				hostSays(JSON.stringify({ _tag: "Result", id: 1, value: { button: 1, checked: false } }))
 				expect(yield* Fiber.join(answer)).toEqual({ button: 1, checked: false })
 			}).pipe(Effect.provide(TestClock.layer())),
 		))
@@ -136,14 +147,14 @@ describe("WebKit replies", () => {
 		transport.send({ op: "mute", id: 7, value: true })
 		transport.send({ op: "background", id: 7, value: "#00000000" })
 		expect(lines.map((line) => JSON.parse(line))).toEqual([
-			{ op: "credentials", id: 7, serial: 3, username: "ada", password: "lovelace" },
-			{ op: "credentials", id: 7, serial: 5 },
-			{ op: "trust", id: 7, serial: 1, value: true },
-			{ op: "external", id: 7, serial: 4, value: false },
-			{ op: "popup", id: 7, url: "https://a.example/window" },
-			{ op: "stopFind", id: 7, clear: true },
-			{ op: "mute", id: 7, value: true },
-			{ op: "background", id: 7, value: "#00000000" },
+			{ op: "credentials", id: 7, serial: 3, username: "ada", password: "lovelace", ...tagged },
+			{ op: "credentials", id: 7, serial: 5, ...tagged },
+			{ op: "trust", id: 7, serial: 1, value: true, ...tagged },
+			{ op: "external", id: 7, serial: 4, value: false, ...tagged },
+			{ op: "popup", id: 7, url: "https://a.example/window", ...tagged },
+			{ op: "stopFind", id: 7, clear: true, ...tagged },
+			{ op: "mute", id: 7, value: true, ...tagged },
+			{ op: "background", id: 7, value: "#00000000", ...tagged },
 		])
 	})
 
@@ -151,7 +162,7 @@ describe("WebKit replies", () => {
 		Effect.runPromise(
 			Effect.gen(function* () {
 				const sent = yield* Deferred.make<void>()
-				const { transport, receive } = webKitTransport(
+				const { transport, receive, quit } = webKitTransport(
 					() => Deferred.doneUnsafe(sent, Effect.void),
 					constVoid,
 				)
@@ -165,7 +176,7 @@ describe("WebKit replies", () => {
 					cause: { _tag: "ViewFailed" },
 				})
 				receive(result(1, 42))
-				transport.quit()
+				quit()
 				expect((yield* Effect.flip(transport.request(script))).cause).toBe("WebKit stopped")
 			}).pipe(Effect.timeout("2 seconds")),
 		))
@@ -249,11 +260,18 @@ describe("WebKit downloads on the line", () => {
 		transport.send({ op: "downloadResume", id: 0, download: 3 })
 		transport.send({ op: "downloadCancel", id: 0, download: 3 })
 		expect(sent).toEqual([
-			{ op: "download", id: 0, profile: "work", store: null, url: "https://a.example/f.zip" },
-			{ op: "downloadTo", id: 0, download: 3, path: "/Users/someone/Downloads/f.zip.part" },
-			{ op: "downloadPause", id: 0, download: 3 },
-			{ op: "downloadResume", id: 0, download: 3 },
-			{ op: "downloadCancel", id: 0, download: 3 },
+			{
+				op: "download",
+				id: 0,
+				profile: "work",
+				store: null,
+				url: "https://a.example/f.zip",
+				...tagged,
+			},
+			{ op: "downloadTo", id: 0, download: 3, path: "/Users/someone/Downloads/f.zip.part", ...tagged },
+			{ op: "downloadPause", id: 0, download: 3, ...tagged },
+			{ op: "downloadResume", id: 0, download: 3, ...tagged },
+			{ op: "downloadCancel", id: 0, download: 3, ...tagged },
 		])
 	})
 
@@ -291,7 +309,7 @@ describe("WebKit downloads on the line", () => {
 					name: "notes.txt",
 				})
 				const part = join(folder, "notes.txt.part")
-				expect(sent).toEqual([{ op: "downloadTo", id: 0, download: 7, path: part }])
+				expect(sent).toEqual([{ op: "downloadTo", id: 0, download: 7, path: part, ...tagged }])
 				const item = items[0]!
 				const events = yield* Effect.forkChild(Stream.runCollect(item.events))
 				yield* Effect.yieldNow

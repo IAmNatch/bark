@@ -1,6 +1,14 @@
+/**
+ * One native process's line, as the Rune host has it. The host's windows, UI and desktop speak on its
+ * untagged lines (`ChromeTransport`); each engine's pages speak on lines that carry the engine's tag
+ * (`"engine": "webkit"`), and each engine has a `PageTransport` of its own over them (`pages`). Nothing is
+ * told apart by its id. Requests of the host and of every engine share one table of serials, and an answer
+ * settles a request only when it comes on a line of whoever asked.
+ */
+import { type EngineName, engineTag } from "@bark/engine"
 import { constVoid } from "effect/Function"
-import type { EngineHooks } from "./platform.ts"
 import { Effect, Option, Schema } from "effect"
+import type { EngineHooks, PlatformEngine } from "./platform.ts"
 import {
 	type Command,
 	Event,
@@ -10,33 +18,32 @@ import {
 } from "./transport.ts"
 
 type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" | "Certificate" }>
-type PageCapabilities = Pick<
-	PageTransportDefinition,
-	"name" | "isolatedWorlds" | "features" | "keepsPages" | "drive"
->
+type PageCapabilities = Pick<PageTransportDefinition, "isolatedWorlds" | "features" | "keepsPages" | "drive">
 
-/** A page adapter can extend creation and translate engine events. The host owns the pipe,
- * request IDs, desktop dialogs and trusted UI messages. Each launch gets fresh adapter state.
+/**
+ * An engine's adapter: what the engine is (`name`, which its tag on the line is made of), what its pages
+ * do, and what it adds to the line. It knows nothing of the other engines a platform has. The line owns
+ * the pipe, request serials, desktop dialogs and trusted UI messages; each launch gets fresh adapter
+ * state (`connect`), and everything the adapter sends carries the engine's tag and `fields`.
  */
-export interface NativeEngine extends PageCapabilities {
+export interface NativeEngine<N extends EngineName = EngineName> extends PageCapabilities {
+	readonly name: N
 	readonly hooks?: EngineHooks
-	readonly connect?: (write: (line: string) => void) => {
+	/** What every command and request sent to the engine carries beside its tag, from the browser's folder. */
+	readonly fields?: (root: string) => Readonly<Record<string, string>>
+	readonly connect?: (send: (command: Readonly<Record<string, unknown>>) => void) => {
 		readonly create?: (id: number) => Readonly<Record<string, string>> | undefined
 		readonly dispose?: (id: number) => void
 		readonly close?: () => void
+		/** A line of the engine's that is no event (`false` when the adapter does not know it either). */
 		readonly extra?: (line: string) => boolean
 		readonly translate?: (event: PageEvent) => PageEvent
 	}
 }
 
-/**
- * An engine whose pages share another's native line. Every line its native side says names it
- * (`engine: tag`), and every command and request sent to it names it too, with its `fields` (the folder
- * its data is in, say), so neither engine hears the other's events, answers or downloads.
- */
-export interface TaggedEngine {
-	readonly tag: string
-	readonly engine: NativeEngine
+/** An engine on the line: what a platform composes (`PlatformEngine`), and what its lines carry (`stamp`). */
+export interface EngineLine extends PlatformEngine {
+	readonly stamp: Readonly<Record<string, string>>
 }
 
 const parse = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
@@ -59,51 +66,57 @@ const eventBus = () => {
 	}
 }
 
+/** What a page request may take before it fails: what it asks a person is asked of the host, not here. */
+const PAGE_REQUEST_TIMEOUT = "15 seconds"
+
 /**
- * One native process's line: `engine`'s pages, the host's windows and UI, and the pages of the engine
- * `beside` it when there is one, told apart by the tag its lines carry. A request of either engine's, or of
- * the host's, is answered by serial from one table, and only by a line of the one that asked.
+ * One native process's line: the host's on its untagged lines, and each engine's on its tag's (`pages`).
+ * `stop` ends the process; `quit` does, once, and fails every request still waiting.
  */
-export const nativeTransport = (
-	engine: NativeEngine,
-	write: (line: string) => void,
-	stop: () => void,
-	beside?: TaggedEngine,
-) => {
-	const { connect, hooks: _hooks, ...capabilities } = engine
-	const pages = connect?.(write)
-	const besidePages = beside?.engine.connect?.(write)
-	/** Each request waiting for its answer, and the tag of the engine it was sent to (none: the host's line). */
+export const nativeLine = (write: (line: string) => void, stop: () => void) => {
+	/** Each request waiting for its answer, and the tag of whoever it was sent to (none: the host's). */
 	const pending = new Map<
 		number,
 		{
 			readonly tag: string | undefined
+			readonly name: string
 			// BOUNDARY: JavaScript evaluation can return any JSON value.
 			readonly resume: (reply: Effect.Effect<unknown, RequestFailed>) => void
 		}
 	>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
-	const pageEvents = eventBus()
-	const besideEvents = eventBus()
 	const chromeEvents = eventBus()
+	/** Each engine on the line, by its tag: where its lines go, and what its adapter makes of the extra ones. */
+	const engines = new Map<
+		string,
+		{
+			readonly name: string
+			readonly route: (event: Event) => void
+			readonly extra: (line: string) => boolean
+			readonly close: () => void
+		}
+	>()
 	let next = 0
 	let stopped = false
 	const quit = () => {
 		if (stopped) return
 		stopped = true
-		pages?.close?.()
-		besidePages?.close?.()
+		for (const engine of engines.values()) engine.close()
 		stop()
-		for (const { resume } of pending.values()) resume(failed(engine.name + " stopped"))
+		for (const { name, resume } of pending.values()) resume(failed(name + " stopped"))
 	}
-	/** The answer to request `id`, when the line it came on is of the engine the request was sent to. */
+	/** The answer to request `id`, when the line it came on is of whoever the request was sent to. */
 	const answer = (tag: string | undefined, { id, error, value }: Extract<Event, { _tag: "Result" }>) => {
 		const asked = pending.get(id)
 		if (asked !== undefined && asked.tag === tag)
 			asked.resume(error === undefined ? Effect.succeed(value) : failed(error))
 	}
-	const translate = (event: PageEvent) => pageEvents.dispatch(pages?.translate?.(event) ?? event)
-	const route = Event.matchOrElse(
+	/**
+	 * An untagged line: the host's answers, and what its windows say. A page's event always names its
+	 * engine, and the UI's messages and resources are the shell's own (`ChromeTransport.dispatch`), never
+	 * the native process's to say.
+	 */
+	const hostRoute = Event.matchOrElse(
 		{
 			Result: (event) => answer(undefined, event),
 			Key: chromeEvents.dispatch,
@@ -113,69 +126,25 @@ export const nativeTransport = (
 			Minimized: chromeEvents.dispatch,
 			Resigned: chromeEvents.dispatch,
 			Shortcut: chromeEvents.dispatch,
-			Close: (event) => {
-				// The native protocol uses Close for both pages and windows. IDs never overlap.
-				chromeEvents.dispatch(event)
-				pageEvents.dispatch(event)
-			},
-			// Only the in-process UI may publish commands or fetch privileged profile resources.
-			Message: (event) => {
-				if (PAGE_CHANNELS.has(event.channel)) pageEvents.dispatch(event)
-			},
-			Resource: constVoid,
-			Start: translate,
-			Commit: translate,
-			Crash: translate,
-			Failed: translate,
-			Certificate: translate,
+			Close: chromeEvents.dispatch,
 		},
-		pageEvents.dispatch,
-	)
-	const besideTranslate = (event: PageEvent) =>
-		besideEvents.dispatch(besidePages?.translate?.(event) ?? event)
-	/**
-	 * A line of the engine beside: its answers, and its pages' events. It never speaks for a window or the
-	 * UI, and never asks for a profile's resources.
-	 */
-	const besideRoute = Event.matchOrElse(
-		{
-			Result: (event) => answer(beside?.tag, event),
-			Key: constVoid,
-			Size: constVoid,
-			FullScreen: constVoid,
-			Maximized: constVoid,
-			Minimized: constVoid,
-			Resigned: constVoid,
-			Shortcut: constVoid,
-			Resource: constVoid,
-			Message: (event) => {
-				if (PAGE_CHANNELS.has(event.channel)) besideEvents.dispatch(event)
-			},
-			Start: besideTranslate,
-			Commit: besideTranslate,
-			Crash: besideTranslate,
-			Failed: besideTranslate,
-			Certificate: besideTranslate,
-		},
-		besideEvents.dispatch,
+		constVoid,
 	)
 	const receive = (line: string) => {
 		if (stopped) return
 		const value = Option.getOrUndefined(parse(line))
 		const tag = Option.getOrUndefined(tagOf(value))?.engine
 		const decoded = decode(value)
-		if (tag !== undefined) {
-			// A line that names an engine is that engine's, or nobody's.
-			if (tag !== beside?.tag) console.warn("A native line of an engine that is not here: " + tag)
-			else if (Option.isSome(decoded)) besideRoute(decoded.value)
-			else if (!besidePages?.extra?.(line)) console.warn("Invalid " + beside.engine.name + " event")
+		if (tag === undefined) {
+			if (Option.isSome(decoded)) hostRoute(decoded.value)
+			else console.warn("Invalid native event")
 			return
 		}
-		if (Option.isNone(decoded)) {
-			if (!pages?.extra?.(line)) console.warn("Invalid native event")
-			return
-		}
-		route(decoded.value)
+		// A line that names an engine is that engine's, or nobody's.
+		const engine = engines.get(tag)
+		if (engine === undefined) console.warn("A native line of an engine that is not here: " + tag)
+		else if (Option.isSome(decoded)) engine.route(decoded.value)
+		else if (!engine.extra(line)) console.warn("Invalid " + engine.name + " event")
 	}
 	/**
 	 * Sends `request` and waits for the answer to it, however long that takes: what it asks a person (an
@@ -183,13 +152,13 @@ export const nativeTransport = (
 	 * request sent to it, and only an untagged line one of the host's own.
 	 */
 	// BOUNDARY: the native side's answer is decoded by whoever asked.
-	const callAs = (tag: string | undefined, request: Readonly<Record<string, unknown>>) =>
+	const callAs = (tag: string | undefined, name: string, request: Readonly<Record<string, unknown>>) =>
 		Effect.suspend(() => {
-			if (stopped) return failed(engine.name + " stopped")
+			if (stopped) return failed(name + " stopped")
 			const serial = ++next
 			return Effect.callback<unknown, RequestFailed>((resume) => {
 				// The embedded host can reply during the write.
-				pending.set(serial, { tag, resume })
+				pending.set(serial, { tag, name, resume })
 				try {
 					write(JSON.stringify({ ...request, serial }))
 				} catch (cause) {
@@ -197,63 +166,86 @@ export const nativeTransport = (
 				}
 			}).pipe(Effect.ensuring(Effect.sync(() => pending.delete(serial))))
 		})
-	const call = (request: Readonly<Record<string, unknown>>) => callAs(undefined, request)
-	const transport: PageTransportDefinition = {
-		...capabilities,
-		listen: pageEvents.listen,
-		send: (cmd: Command) => {
-			if (stopped) return
-			// In-process documents and their state never cross the page pipe.
-			if (cmd.op === "createUi" || cmd.op === "ui" || cmd.op === "message" || cmd.op === "resource")
-				return
-			if (cmd.op === "create") {
-				const fields = pages?.create?.(cmd.id)
-				if (fields) return write(JSON.stringify({ ...fields, ...cmd }))
-			}
-			if (cmd.op === "dispose") pages?.dispose?.(cmd.id)
-			write(JSON.stringify(cmd))
-		},
-		request: (request) =>
-			call(request).pipe(
-				Effect.timeoutOrElse({
-					duration: "15 seconds",
-					orElse: () => failed(engine.name + " request timed out"),
-				}),
-			),
-		quit,
-	}
 	/**
-	 * The pages of the engine beside, as a line of their own: everything sent on it names the engine and
-	 * carries `fields`, and it hears only lines that name the engine. Quitting it leaves the process to the
-	 * host's line. None without an engine beside.
+	 * `engine`'s pages, as a line of their own: everything sent on it carries the engine's tag and its
+	 * fields (from `root`, the browser's folder), and it hears only lines that carry the tag. Quitting it
+	 * leaves the process to the host. An engine is on the line once.
 	 */
-	const besideTransport = (
-		fields: Readonly<Record<string, string>>,
-	): PageTransportDefinition | undefined => {
-		if (beside === undefined) return undefined
-		const { connect: _connect, hooks: _besideHooks, ...besideCapabilities } = beside.engine
-		const named = { ...fields, engine: beside.tag }
-		return {
-			...besideCapabilities,
-			listen: besideEvents.listen,
+	const pages = (engine: NativeEngine, root: string): EngineLine => {
+		const { connect, hooks, fields, name, ...capabilities } = engine
+		const tag = engineTag(name)
+		if (engines.has(tag)) throw new Error(name + " is on the native line already")
+		const stamp = { ...fields?.(root), engine: tag }
+		const adapter = connect?.((command) => {
+			if (!stopped) write(JSON.stringify({ ...command, ...stamp }))
+		})
+		const events = eventBus()
+		const translate = (event: PageEvent) => events.dispatch(adapter?.translate?.(event) ?? event)
+		engines.set(tag, {
+			name,
+			// What an engine's line says: its answers, and its pages' events. It never speaks for a window
+			// or the UI, and never asks for a profile's resources.
+			route: Event.matchOrElse(
+				{
+					Result: (event) => answer(tag, event),
+					Key: constVoid,
+					Size: constVoid,
+					FullScreen: constVoid,
+					Maximized: constVoid,
+					Minimized: constVoid,
+					Resigned: constVoid,
+					Shortcut: constVoid,
+					Resource: constVoid,
+					// Only the in-process UI may publish commands or fetch privileged profile resources.
+					Message: (event) => {
+						if (PAGE_CHANNELS.has(event.channel)) events.dispatch(event)
+					},
+					Start: translate,
+					Commit: translate,
+					Crash: translate,
+					Failed: translate,
+					Certificate: translate,
+				},
+				events.dispatch,
+			),
+			extra: (line) => adapter?.extra?.(line) ?? false,
+			close: () => adapter?.close?.(),
+		})
+		const transport: PageTransportDefinition = {
+			...capabilities,
+			name,
+			listen: events.listen,
 			send: (cmd: Command) => {
 				if (stopped) return
+				// In-process documents and their state never cross the page pipe.
+				if (cmd.op === "createUi" || cmd.op === "ui" || cmd.op === "message" || cmd.op === "resource")
+					return
 				if (cmd.op === "create") {
-					const created = besidePages?.create?.(cmd.id)
-					if (created) return write(JSON.stringify({ ...created, ...cmd, ...named }))
+					const created = adapter?.create?.(cmd.id)
+					if (created) return write(JSON.stringify({ ...created, ...cmd, ...stamp }))
 				}
-				if (cmd.op === "dispose") besidePages?.dispose?.(cmd.id)
-				write(JSON.stringify({ ...cmd, ...named }))
+				if (cmd.op === "dispose") adapter?.dispose?.(cmd.id)
+				write(JSON.stringify({ ...cmd, ...stamp }))
 			},
 			request: (request) =>
-				callAs(beside.tag, { ...request, ...named }).pipe(
+				callAs(tag, name, { ...request, ...stamp }).pipe(
 					Effect.timeoutOrElse({
-						duration: "15 seconds",
-						orElse: () => failed(beside.engine.name + " request timed out"),
+						duration: PAGE_REQUEST_TIMEOUT,
+						orElse: () => failed(name + " request timed out"),
 					}),
 				),
 			quit: constVoid,
 		}
+		return { name, ...(hooks !== undefined && { hooks }), transport, stamp }
 	}
-	return { transport, receive, chromeEvents, ask: call, beside: besideTransport }
+	return {
+		receive,
+		pages,
+		/** The host's windows' events, and those the shell says for its own UI (`dispatch`). */
+		chromeEvents,
+		/** BOUNDARY: a request of the host's (a desktop dialog, the Keychain), answered on an untagged line. */
+		ask: (request: Readonly<Record<string, unknown>>) =>
+			callAs(undefined, "Bark's native process", request),
+		quit,
+	}
 }

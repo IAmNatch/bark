@@ -241,7 +241,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     let window = content.window
   else { return }
   // A command that names an engine is that engine's pages', whatever its op or its id: nothing of the
-  // desktop's or the renderer's is decided for it first.
+  // desktop's or the renderer's is decided for it first (`EnginePages`).
   if cmd["engine"] != nil {
     pageHost.receive(cmd)
     if op == "bounds", let page = pageHost.view(id) {
@@ -345,12 +345,9 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   if op == "stack" { return stack(id, cmd) }
   guard id == mainId else {
+    // Every page's command names its engine (above): one that names none is a window's, or nobody's.
     if windowCommand(op, id, cmd) { return }
-    pageHost.receive(cmd)
-    if op == "bounds" {
-      if let page = pageHost.view(id) { followWindow(page) }
-      renderer.layoutChanged()
-    }
+    if op == "bounds" { renderer.layoutChanged() }
     return
   }
   switch op {

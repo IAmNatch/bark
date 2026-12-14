@@ -1,20 +1,13 @@
-import { existsSync } from "node:fs"
-import { join } from "node:path"
-import { chromiumBeside } from "../engine/hybrid.ts"
+import { chromium } from "../engine/chromium/engine.ts"
 import { webKit } from "../engine/webkit/bridge.ts"
+import { builtEngines } from "./engines.ts"
 import { runRune } from "./Rune.ts"
 
-/**
- * Whether the native process has Chromium for pages beside WebKit's: a build with the `chromium` feature
- * puts the framework beside the executable's folder (`scripts/rune.ts`).
- */
-const chromiumBuilt = existsSync(
-	join(import.meta.dirname, "Frameworks/Chromium Embedded Framework.framework"),
-)
-
-// Chromium's pages, with WebKit's beside them for the sites whose rule says so, where the native process
-// has Chromium, unless `BARK_ENGINE=webkit` asks for WebKit alone.
-await runRune(
-	webKit,
-	chromiumBuilt && process.env.BARK_ENGINE !== "webkit" ? chromiumBeside(webKit.hooks ?? {}) : undefined,
-)
+// The engines macOS has: Chromium, with WebKit for the sites whose rule says so, where the native process
+// was built with Chromium (`engines.ts`); WebKit alone without it, or where `BARK_ENGINE=webkit` asks.
+await runRune({
+	engines:
+		builtEngines.includes("Chromium") && process.env.BARK_ENGINE !== "webkit"
+			? [chromium, webKit]
+			: [webKit],
+})

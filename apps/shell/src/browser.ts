@@ -14,9 +14,9 @@
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import { switchedHistory, webAddress } from "./web-address.ts"
 import {
+	bothEngines,
 	engineOf,
 	savedSiteEngines,
-	type SiteEngine,
 	type SiteEngineChoices,
 	toggledEngine,
 } from "./site-engines.ts"
@@ -298,6 +298,7 @@ import {
 	Engine,
 	WindowHost,
 	type WindowOptions,
+	type EngineName,
 	EngineTrial,
 	UiHost,
 	type ExtensionAction,
@@ -979,14 +980,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
 		/** The engine the origin's pages open in: by the site's rule in one window, by the toggle otherwise. */
-		const siteEngine = (origin: string): SiteEngine =>
-			hybrid ? engineOf(siteEngines, origin) : chromiumSites.has(origin) ? "Chromium" : "WebKit"
+		const siteEngine = (origin: string): EngineName =>
+			hybrid
+				? engineOf(siteEngines, origin, bothEngines)
+				: chromiumSites.has(origin)
+					? "Chromium"
+					: "WebKit"
 		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
-		const engineForAddress = (input: string): SiteEngine => {
+		const engineForAddress = (input: string): EngineName => {
 			const url = webAddress(input)
-			return url ? engineOf(siteEngines, url.origin) : "Chromium"
+			return url ? engineOf(siteEngines, url.origin, bothEngines) : "Chromium"
 		}
-		const engineOfTab = (open: OpenTab): SiteEngine => (usesChromium(open) ? "Chromium" : "WebKit")
+		const engineOfTab = (open: OpenTab): EngineName => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
 			if (!trial) return {}
 			const origin = trialPage()?.origin ?? null

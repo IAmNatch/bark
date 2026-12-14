@@ -3,13 +3,14 @@ import { expect, it, vi } from "vitest"
 import { Channel } from "@bark/protocol/channels"
 import { memoryEngine } from "./memory.ts"
 import { ChromeTransport, PageTransport } from "./transport.ts"
-import { PortableHost, PortableViews } from "./views.ts"
+import { HostViews, PortableHost, PortableViews } from "./views.ts"
 
 it("keeps two independent transports isolated even when the overlay is created first", async () => {
 	const pages = memoryEngine()
 	const chrome = memoryEngine()
 	const request = vi.fn(pages.transport.request)
 	const host = PortableViews.layer.pipe(
+		Layer.provideMerge(HostViews.layer),
 		Layer.provide(
 			Layer.mergeAll(
 				Layer.succeed(PageTransport, { ...pages.transport, request }),
@@ -21,9 +22,12 @@ it("keeps two independent transports isolated even when the overlay is created f
 	await Effect.runPromise(
 		Effect.gen(function* () {
 			const views = yield* PortableViews
-			const overlay = views.create({ role: "overlay" }).page
+			const ui = yield* HostViews
+			const overlay = ui.createUi("overlay").page
 			const tab = views.create("work", { store: "site-store" }).page
-			const main = views.create({ role: "main" }).page
+			const main = ui.createUi("main").page
+			// One count of ids for the host's views and an engine's pages.
+			expect(new Set([overlay.id, tab.id, main.id]).size).toBe(3)
 			overlay.send(Channel.state, { private: true })
 			expect(pages.commands).toEqual([
 				{ op: "create", id: tab.id, profile: "work", store: "site-store" },

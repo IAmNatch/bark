@@ -1,8 +1,10 @@
 /**
- * Bark on a portable host: the browser's engine, windows, UI and desktop over two lines, one to the engine
- * that draws the pages (`PageTransport`) and one to the chrome that draws the browser (`ChromeTransport`).
- * Each of the four is a layer of its own (`portableEngine`, `windows.ts`, `ui.ts`, `desktop.ts`), over the
- * views they share (`views.ts`). What one engine does that another does not is its `EngineHooks`.
+ * Bark on a portable host: the browser's engine, windows, UI and desktop, over a line to the chrome that
+ * draws the browser (`ChromeTransport`) and a line to each engine that draws pages (`PageTransport`). Each
+ * of the four is a layer of its own (`portableEngine`, `windows.ts`, `ui.ts`, `desktop.ts`), over the views
+ * they share (`views.ts`). Every engine a platform has is the same kind of thing: an `Engine` that
+ * `portableEngine` makes over its own line, with what it does that another does not in its `EngineHooks`;
+ * `engines` composes those the platform has into the browser's.
  */
 import { Context, Effect, FiberSet, Layer, Stream } from "effect"
 import { constVoid } from "effect/Function"
@@ -26,7 +28,6 @@ import {
 	type ChromeTransportDefinition,
 	Event,
 	events,
-	oneLine,
 	PAGE_FEATURES,
 	PageTransport,
 	type PageTransportDefinition,
@@ -40,7 +41,8 @@ import { makeQuestions } from "./questions.ts"
 import { makeSiteZooms, siteZoomFile, type SiteZooms } from "./zoom.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
 import { sessionFetch } from "./fetch.ts"
-import { PortableHost, PortableViews } from "./views.ts"
+import { HostViews, PortableHost, PortableViews } from "./views.ts"
+import { hybrid } from "../hybrid.ts"
 import { portableWindows } from "./windows.ts"
 import { portableUi } from "./ui.ts"
 import { type HostDesktop, portableDesktop } from "./desktop.ts"
@@ -89,7 +91,7 @@ export interface EngineHooks {
 
 /**
  * Every profile's site zooms (`zoom.ts`), one store for the host: each engine's session of a profile opens
- * it, and engines beside each other share the profile's sizes and the one file they are kept in.
+ * it, and the engines of a platform share the profile's sizes and the one file they are kept in.
  */
 class SiteZoomStore extends Context.Service<SiteZoomStore, ReturnType<typeof makeSiteZooms>>()(
 	"bark/SiteZoomStore",
@@ -112,7 +114,7 @@ const hashedStore = (root: string, profile: string) =>
  * and questions, and agent control's pages where the engine can be driven. What is the engine's own and
  * not every engine's comes in `hooks`.
  */
-export const portableEngine = (hooks: EngineHooks = {}) =>
+const portableEngine = (hooks: EngineHooks = {}) =>
 	Layer.effect(
 		Engine,
 		Effect.gen(function* () {
@@ -308,54 +310,65 @@ export const portableEngine = (hooks: EngineHooks = {}) =>
 		}),
 	)
 
+/** An engine as a platform has it: its name, what is its own (`EngineHooks`), and the line to its pages. */
+export interface PlatformEngine {
+	readonly name: string
+	readonly hooks?: EngineHooks
+	readonly transport: PageTransportDefinition
+}
+
 /**
- * An engine on a line of its own (`line`) beside the engine of the host's page line: its own pages,
- * sessions, downloads and questions, as `portableEngine` makes them, in the host's windows. Its pages
- * count their ids the other way (`PortableViews.beside`), so a window stacks pages of both by id.
+ * One engine's `Engine`, over its own line and with pages of its own: every engine's is made so. Its views
+ * are its own (`fresh`), not the first engine's that a layer built once would give every engine.
  */
-export const besideEngine = (hooks: EngineHooks, line: PageTransportDefinition) =>
+const engineOn = ({ hooks, transport }: PlatformEngine) =>
 	portableEngine(hooks).pipe(
-		Layer.provide(PortableViews.beside),
-		Layer.provide(Layer.succeed(PageTransport, PageTransport.of(line))),
+		Layer.provide(Layer.fresh(PortableViews.layer)),
+		Layer.provide(Layer.succeed(PageTransport, PageTransport.of(transport))),
 	)
 
-/** What makes the browser's `Engine` on a portable host, from the host's page line and views. */
-export type PortableEngine = Layer.Layer<
-	Engine,
-	never,
-	PageTransport | PortableViews | PortableHost | SiteZoomStore
->
-
 /**
- * The four services of a portable host (Engine, WindowHost, UiHost and Desktop) over the views they share,
- * from its two lines (`PageTransport`, `ChromeTransport`) and where it keeps things (`PortableHost`). The
- * engine is the page line's, with `hooks`, unless another is given, such as two composed (`engine/hybrid.ts`).
+ * The browser's `Engine` from the engines a platform has, in its order. With one, that engine is the
+ * browser's, every site opens in it, and there is no `EngineTrial` (a site's rule has nothing to choose
+ * between). With two, they are Chromium then WebKit, the pair `EngineTrial` is made for: Chromium is the
+ * browser's engine, and each site opens in the engine its rule says (`hybrid.ts`). Any other list is a
+ * platform's mistake, said as it starts.
  */
-const portableLayers = (hooks: EngineHooks = {}, desktop?: HostDesktop, engine?: PortableEngine) =>
-	Layer.mergeAll(
-		engine ?? portableEngine(hooks),
-		portableWindows,
-		portableUi,
-		portableDesktop(desktop),
-	).pipe(Layer.provide(Layer.merge(PortableViews.layer, SiteZoomStore.layer)))
+export const engines = (list: ReadonlyArray<PlatformEngine>) => {
+	const [first, second, ...rest] = list
+	if (first !== undefined && second === undefined) return engineOn(first)
+	if (first?.name === "Chromium" && second?.name === "WebKit" && rest.length === 0)
+		return hybrid(engineOn(first), engineOn(second))
+	throw new Error(
+		"A platform has one engine, or Chromium then WebKit, not " +
+			(list.map(({ name }) => name).join(" then ") || "none"),
+	)
+}
 
 /**
- * A portable host on a native process's line (`nativeTransport`), as the Rune host is and as the tests
- * make one over memory engines: its own engine's pages on the line's `pages`, its windows and UI on
- * `chrome`, and, when an engine is beside it, the browser's `Engine` composed of both (`engine`).
+ * The four services of a portable host (Engine, WindowHost, UiHost and Desktop): the engines it has, each
+ * over its own page line (`engines`), and its windows, UI and desktop over its chrome (`ChromeTransport`),
+ * with where it keeps things (`PortableHost`).
+ */
+const portableLayers = (list: ReadonlyArray<PlatformEngine>, desktop?: HostDesktop) =>
+	Layer.mergeAll(engines(list), portableWindows, portableUi, portableDesktop(desktop)).pipe(
+		Layer.provide(Layer.merge(HostViews.layer, SiteZoomStore.layer)),
+	)
+
+/**
+ * A portable host: its chrome, where it keeps things, and the engines it has, in its order. The Rune host
+ * gives the engines on its native process's line (`nativeLine`), and the tests give memory engines on a
+ * line of the same kind (`memoryNative`).
  */
 export const nativeLayers = (options: {
-	readonly pages: PageTransportDefinition
 	readonly chrome: ChromeTransportDefinition
 	readonly host: PortableHost["Service"]
-	readonly hooks?: EngineHooks
+	readonly engines: ReadonlyArray<PlatformEngine>
 	readonly desktop?: HostDesktop
-	readonly engine?: PortableEngine
 }) =>
-	portableLayers(options.hooks, options.desktop, options.engine).pipe(
+	portableLayers(options.engines, options.desktop).pipe(
 		Layer.provide(
-			Layer.mergeAll(
-				Layer.succeed(PageTransport, PageTransport.of(options.pages)),
+			Layer.merge(
 				Layer.succeed(ChromeTransport, ChromeTransport.of(options.chrome)),
 				Layer.succeed(PortableHost, options.host),
 			),
@@ -363,9 +376,10 @@ export const nativeLayers = (options: {
 	)
 
 /**
- * A portable host on one line (`Transport`), as the memory host and a host under test are. With
- * `persistent`, a profile's persistent session keeps its website data on disk (`EngineHooks.storeIdOf`);
- * otherwise every session's data is in memory, gone when the app quits.
+ * A portable host on one line (`Transport`) that draws both its chrome and the pages of its one engine, as
+ * the memory host and a host under test are. With `persistent`, a profile's persistent session keeps its
+ * website data on disk (`EngineHooks.storeIdOf`); otherwise every session's data is in memory, gone when
+ * the app quits.
  */
 export const portablePlatform = (
 	transport: Transport,
@@ -374,10 +388,10 @@ export const portablePlatform = (
 	persistent = false,
 	desktop?: HostDesktop,
 	hooks?: EngineHooks,
-	engine?: PortableEngine,
 ) =>
-	portableLayers(hooks, desktop, engine).pipe(
-		Layer.provide(
-			Layer.merge(oneLine(transport), Layer.succeed(PortableHost, { root, persistent, idStep })),
-		),
-	)
+	nativeLayers({
+		chrome: transport,
+		host: { root, persistent, idStep },
+		engines: [{ name: transport.name, ...(hooks !== undefined && { hooks }), transport }],
+		desktop,
+	})

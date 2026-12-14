@@ -35,7 +35,7 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
       // A place chosen in the page's menu, or the one the link was pressed for: a tab in front
       // unless a modifier or the middle button says otherwise.
       if !LinkMenu.shared.take(id, url) {
-        emit(
+        engineLine.emit(
           "Open", id,
           ["url": url.absoluteString, "disposition": linkDisposition(action) ?? "ForegroundTab"])
       }
@@ -136,7 +136,7 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
     if let window = view.window, windows[window] != nil {
       window.close()
     } else if view === pages[id]?.view {
-      emit("Close", id)
+      engineLine.emit("Close", id)
     }
   }
 

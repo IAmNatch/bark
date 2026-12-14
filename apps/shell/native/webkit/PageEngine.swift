@@ -59,7 +59,7 @@ extension Tab {
       fetchIcon(candidates.filter { $0.utf8.count <= 65536 }) { [weak self] picture in
         guard let self, self.iconNavigation == generation, self.view.url?.host == url.host
         else { return }
-        emit("Favicon", self.id, ["icon": picture ?? ""])
+        engineLine.emit("Favicon", self.id, ["icon": picture ?? ""])
       }
     }
   }
@@ -152,7 +152,7 @@ func pagePolicy(_ id: Int, _ view: WKWebView, _ action: WKNavigationAction) -> W
     !action.shouldPerformDownload, userInitiated(action) != false,
     let disposition = linkDisposition(action)
   {
-    if mayOpen(id) { emit("Open", id, ["url": url.absoluteString, "disposition": disposition]) }
+    if mayOpen(id) { engineLine.emit("Open", id, ["url": url.absoluteString, "disposition": disposition]) }
     return .cancel
   }
   return nil
@@ -209,7 +209,7 @@ private func askToOpenElsewhere(_ id: Int, _ view: WKWebView, _ url: URL, _ acti
   externals[lastQuestion] = (id, url)
   // The header says a navigation always has the frame it came from. Some have none.
   let source = (action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url ?? view.url
-  emit(
+  engineLine.emit(
     "External", id,
     [
       "serial": lastQuestion, "url": url.absoluteString,
@@ -268,7 +268,7 @@ func answerChallenge(
     }
     lastQuestion += 1
     signIns[lastQuestion] = (id, answer)
-    emit(
+    engineLine.emit(
       "SignIn", id,
       [
         "serial": lastQuestion,
@@ -294,7 +294,7 @@ func answerChallenge(
         if own { distrusted.insert(key) }
         lastQuestion += 1
         trusts[lastQuestion] = (id, trust, answer)
-        emit(
+        engineLine.emit(
           "Certificate", id,
           [
             "serial": lastQuestion, "url": "https://\(site(space.host, space.port))/",
@@ -406,7 +406,7 @@ func askPermission(
   }
   lastQuestion += 1
   permissionAsks[lastQuestion] = (id, decide)
-  emit(
+  engineLine.emit(
     "Permission", id,
     [
       "serial": lastQuestion, "permissions": permissions, "source": originOf(origin),
@@ -687,7 +687,7 @@ final class LinkMenu: NSObject {
     guard let chosen, CACurrentMediaTime() - chosen.at < 1 else { return false }
     self.chosen = nil
     switch chosen.place {
-    case .tab: emit("Open", id, ["url": url.absoluteString, "disposition": "BackgroundTab"])
+    case .tab: engineLine.emit("Open", id, ["url": url.absoluteString, "disposition": "BackgroundTab"])
     case .split: FileHandle.standardOutput.write(Data("link split \(id) \(url.absoluteString)\n".utf8))
     case .little: FileHandle.standardOutput.write(Data("link little \(id) \(url.absoluteString)\n".utf8))
     }
@@ -794,7 +794,7 @@ final class PageMenus: NSObject {
 
   @objc private func choose(_ sender: NSMenuItem) {
     guard let page = sender.representedObject as? Int else { return }
-    emit("MenuItem", page, ["key": sender.tag])
+    engineLine.emit("MenuItem", page, ["key": sender.tag])
   }
 }
 

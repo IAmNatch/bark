@@ -77,7 +77,7 @@ export const withBrowserPlay = <E>(
 			),
 		{
 			firstRun: mode === "FirstLaunch",
-			...(mode === "Hybrid" && { trial: "Hybrid" as const }),
+			...(mode === "Hybrid" && { engines: ["Chromium", "WebKit"] as const }),
 			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
 		},
 	)

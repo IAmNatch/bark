@@ -1,4 +1,4 @@
-import { Context, Data, Effect, Layer, Queue, Schema, Stream, type Cause } from "effect"
+import { Context, Data, Effect, Queue, Schema, Stream, type Cause } from "effect"
 import { Channel } from "@bark/protocol/channels"
 import type { Rect } from "@bark/protocol"
 import type { CookieDetails, DevTools, PageMenuContext, UiRole, WindowOptions } from "@bark/engine"
@@ -400,14 +400,6 @@ export class PageTransport extends Context.Service<PageTransport, PageTransportD
 export class ChromeTransport extends Context.Service<ChromeTransport, ChromeTransportDefinition>()(
 	"bark/engine/portable/ChromeTransport",
 ) {}
-
-/** Both services from a host that carries pages and chrome on one line. */
-export const oneLine = (transport: Transport) =>
-	Layer.succeedContext(
-		Context.make(PageTransport, PageTransport.of(transport)).pipe(
-			Context.add(ChromeTransport, ChromeTransport.of(transport)),
-		),
-	)
 
 /** What drives one page for agent control. */
 export interface PageDriver {

@@ -80,7 +80,7 @@ if (!stage.success) throw new AggregateError(stage.logs)
 if (!renderDockIcons("dist/rune"))
 	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
 swiftHelper("native/haptics.swift", "dist/rune/haptics")
-// Bark builds Chromium pages beside WebKit's (`native/chromium`): Cargo downloads the Chromium Embedded
+// Bark builds Chromium's pages as well as WebKit's (`native/chromium`): Cargo downloads the Chromium Embedded
 // Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/`
 // beside the executable's folder, as in an app bundle, where the native process and the browser look for it.
 // `BARK_CHROMIUM=0` builds WebKit alone, and a smoke run then checks WebKit's pages only (`trial/launcher.ts`).

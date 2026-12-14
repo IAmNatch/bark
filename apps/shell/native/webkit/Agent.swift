@@ -80,7 +80,7 @@ func agentAsks(
   page.dialog = done
   var fields: Object = ["kind": kind, "message": message]
   if let prompt { fields["prompt"] = prompt }
-  emit("Dialog", id, fields)
+  engineLine.emit("Dialog", id, fields)
   return true
 }
 
@@ -139,12 +139,12 @@ private func run(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
   let evaluate = cmd["mode"] as? String == "evaluate"
   frame(view, cmd["frame"] as? String ?? "0") { found in
     switch found {
-    case .failure(let error): reply(serial, nil, error)
+    case .failure(let error): engineLine.reply(serial, nil, error)
     case .success(let info):
       let answer = { (result: Result<Any, Error>) in
         switch result {
-        case .success(let value): reply(serial, value)
-        case .failure(let error): reply(serial, nil, scriptFailure(error))
+        case .success(let value): engineLine.reply(serial, value)
+        case .failure(let error): engineLine.reply(serial, nil, scriptFailure(error))
         }
       }
       if evaluate {
@@ -156,7 +156,7 @@ private func run(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
           if case .failure(let error) = result,
             (error as NSError).code == WKError.javaScriptResultTypeIsUnsupported.rawValue
           {
-            return reply(serial, nil)
+            return engineLine.reply(serial, nil)
           }
           answer(result)
         }
@@ -199,14 +199,14 @@ private func mouse(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
       let scroll = CGEvent(
         scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
         wheel1: Int32(-cmd.number("deltaY")), wheel2: Int32(-cmd.number("deltaX")), wheel3: 0)
-    else { return reply(serial, nil, AgentFailure("Could not make a scroll")) }
+    else { return engineLine.reply(serial, nil, AgentFailure("Could not make a scroll")) }
     scroll.location = view.window.map { $0.convertPoint(toScreen: at) } ?? at
     scroll.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
     guard let event = NSEvent(cgEvent: scroll) else {
-      return reply(serial, nil, AgentFailure("Could not make a scroll"))
+      return engineLine.reply(serial, nil, AgentFailure("Could not make a scroll"))
     }
     view.scrollWheel(with: event)
-    return reply(serial)
+    return engineLine.reply(serial)
   }
   let type: NSEvent.EventType
   switch (kind, button) {
@@ -223,14 +223,14 @@ private func mouse(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
     case "middle": type = .otherMouseDragged
     default: type = .mouseMoved
     }
-  default: return reply(serial, nil, AgentFailure("No mouse event \(kind)"))
+  default: return engineLine.reply(serial, nil, AgentFailure("No mouse event \(kind)"))
   }
   guard
     let event = NSEvent.mouseEvent(
       with: type, location: at, modifierFlags: flags, timestamp: time, windowNumber: number,
       context: nil, eventNumber: 0, clickCount: max(1, cmd["clickCount"] as? Int ?? 1),
       pressure: kind == "mousePressed" ? 1 : 0)
-  else { return reply(serial, nil, AgentFailure("Could not make a mouse event")) }
+  else { return engineLine.reply(serial, nil, AgentFailure("Could not make a mouse event")) }
   switch type {
   case .leftMouseDown:
     page.held = "left"
@@ -259,10 +259,10 @@ private func mouse(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
   // Answered once the page has handled it, as the protocol is: what is asked next sees what it did.
   let selector = NSSelectorFromString("_doAfterProcessingAllPendingMouseEvents:")
   if view.responds(to: selector) {
-    let done: @convention(block) () -> Void = { reply(serial) }
+    let done: @convention(block) () -> Void = { engineLine.reply(serial) }
     view.perform(selector, with: done)
   } else {
-    reply(serial)
+    engineLine.reply(serial)
   }
 }
 
@@ -316,7 +316,7 @@ private func key(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0,
       context: nil, characters: typed ?? plain, charactersIgnoringModifiers: plain.lowercased(),
       isARepeat: false, keyCode: keyCodes[cmd["code"] as? String ?? ""] ?? 0)
-  else { return reply(serial, nil, AgentFailure("Could not make a key event")) }
+  else { return engineLine.reply(serial, nil, AgentFailure("Could not make a key event")) }
   if kind == "keyUp" {
     view.keyUp(with: event)
   } else {
@@ -326,7 +326,7 @@ private func key(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
       if view.responds(to: selector) { view.perform(selector, with: nil) }
     }
   }
-  reply(serial)
+  engineLine.reply(serial)
 }
 
 // MARK: Pictures
@@ -372,7 +372,7 @@ private func shot(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
   case "png": type = .png
   case "jpeg": type = .jpeg
   default:
-    return reply(serial, nil, AgentFailure("WebKit cannot write \(format) pictures: ask for png or jpeg"))
+    return engineLine.reply(serial, nil, AgentFailure("WebKit cannot write \(format) pictures: ask for png or jpeg"))
   }
   let zoom = view.pageZoom * view.magnification
   let backing =
@@ -382,7 +382,7 @@ private func shot(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
     NSRect(x: $0.number("x"), y: $0.number("y"), width: max(1, $0.number("width")), height: max(1, $0.number("height")))
   }
   scrolled(view) { before in
-    guard let before else { return reply(serial, nil, AgentFailure("The page did not say where it is scrolled")) }
+    guard let before else { return engineLine.reply(serial, nil, AgentFailure("The page did not say where it is scrolled")) }
     let shown = NSRect(x: before.x, y: before.y, width: before.width, height: before.height)
     guard let clip, !shown.contains(clip) else {
       let area = clip ?? shown
@@ -423,12 +423,12 @@ private func snapshot(
   view.takeSnapshot(with: settings) { image, error in
     after()
     guard let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-      return reply(serial, nil, error ?? AgentFailure("WebKit drew no picture"))
+      return engineLine.reply(serial, nil, error ?? AgentFailure("WebKit drew no picture"))
     }
     DispatchQueue.global(qos: .userInitiated).async {
       let data = encoded(pixels, width, height, type, quality)
       DispatchQueue.main.async {
-        if let data { reply(serial, data) } else { reply(serial, nil, AgentFailure("Could not encode the picture")) }
+        if let data { engineLine.reply(serial, data) } else { engineLine.reply(serial, nil, AgentFailure("Could not encode the picture")) }
       }
     }
   }
@@ -561,11 +561,11 @@ final class AgentCalls: NSObject, WKScriptMessageHandlerWithReply, WKScriptMessa
     else { return replyHandler(nil, "Invalid call") }
     page.callSerial += 1
     page.calls[page.callSerial] = replyHandler
-    emit("Call", id, ["serial": page.callSerial, "tag": tag, "payload": payload])
+    engineLine.emit("Call", id, ["serial": page.callSerial, "tag": tag, "payload": payload])
   }
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard let body = message.body as? Object else { return }
-    emit("Console", id, ["level": body["level"] as? String ?? "info", "message": body["message"] as? String ?? ""])
+    engineLine.emit("Console", id, ["level": body["level"] as? String ?? "info", "message": body["message"] as? String ?? ""])
   }
 }
 
@@ -611,9 +611,9 @@ private func scriptHost(_ id: Int, _ tab: Tab, _ serial: Int) {
     forIdentifier: "bark-script-host",
     encodedContentRuleList: #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
   ) { list, error in
-    guard let list else { return reply(serial, nil, error ?? AgentFailure("No content rules")) }
+    guard let list else { return engineLine.reply(serial, nil, error ?? AgentFailure("No content rules")) }
     scripts.add(list)
-    reply(serial)
+    engineLine.reply(serial)
   }
 }
 
@@ -621,7 +621,7 @@ private func scriptHost(_ id: Int, _ tab: Tab, _ serial: Int) {
 
 /// One of agent control's requests of a page (`agent` in `apply`), answered with `serial`.
 func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
-  guard let tab = pages[id] else { return reply(serial, nil, AgentFailure("No such page")) }
+  guard let tab = pages[id] else { return engineLine.reply(serial, nil, AgentFailure("No such page")) }
   let view = tab.view
   let page = agentPage(id)
   switch cmd["action"] as? String ?? "" {
@@ -630,9 +630,9 @@ func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
     if !page.watching, let dialog = page.dialog {
       page.dialog = nil
       dialog(false, nil)
-      emit("DialogClosed", id)
+      engineLine.emit("DialogClosed", id)
     }
-    reply(serial)
+    engineLine.reply(serial)
   case "run": run(view, cmd, serial)
   case "mouse": mouse(id, view, cmd, serial)
   case "key": key(view, cmd, serial)
@@ -644,18 +644,18 @@ func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
     } else {
       view.insertText(text)
     }
-    reply(serial)
+    engineLine.reply(serial)
   case "shot": shot(id, view, cmd, serial)
   case "dialog":
-    guard let dialog = page.dialog else { return reply(serial, nil, AgentFailure("No dialog is open")) }
+    guard let dialog = page.dialog else { return engineLine.reply(serial, nil, AgentFailure("No dialog is open")) }
     page.dialog = nil
     dialog(cmd["accept"] as? Bool ?? false, cmd["text"] as? String)
-    emit("DialogClosed", id)
-    reply(serial)
+    engineLine.emit("DialogClosed", id)
+    engineLine.reply(serial)
   case "files":
     let urls = (cmd["files"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
     page.files?.taken(AgentFailure("Other files were staged"))
-    page.files = (urls, { error in reply(serial, nil, error) })
+    page.files = (urls, { error in engineLine.reply(serial, nil, error) })
     // A page that never asks: the files are taken back.
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
       guard let staged = agentPages[id]?.files, staged.urls == urls else { return }
@@ -664,17 +664,17 @@ func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
     }
   case "offscreen":
     offscreen(id, tab, cmd)
-    reply(serial)
+    engineLine.reply(serial)
   case "emulate":
     emulate(id, tab, cmd)
-    reply(serial)
+    engineLine.reply(serial)
   case "scriptHost": scriptHost(id, tab, serial)
   case "answer":
     let call = cmd["call"] as? Int ?? 0
     // A call Bark could not answer rejects in the script, with why.
     let error = cmd["error"] as? String
     page.calls.removeValue(forKey: call)?(error == nil ? cmd["value"] as? String : nil, error)
-    reply(serial)
-  default: reply(serial, nil, AgentFailure("No agent request \(cmd["action"] ?? "")"))
+    engineLine.reply(serial)
+  default: engineLine.reply(serial, nil, AgentFailure("No agent request \(cmd["action"] ?? "")"))
   }
 }

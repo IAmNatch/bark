@@ -33,13 +33,56 @@ public func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {
   line.append(10)
   FileHandle.standardOutput.write(line)
 }
-public func reply(_ id: Int, _ value: Any? = nil, _ error: Error? = nil) {
+/// The answer to request `serial` as the shell reads it: its value, or why there is none.
+private func result(_ value: Any?, _ error: Error?) -> Object {
   var result: Object = ["value": value ?? NSNull()]
   if let error { result["error"] = error.localizedDescription }
   if !JSONSerialization.isValidJSONObject(result) {
     result = ["value": NSNull(), "error": "Unsupported JavaScript result"]
   }
-  emit("Result", id, result)
+  return result
+}
+/// Answers one of the host's own requests (a dialog, the Keychain), on an untagged line.
+public func reply(_ serial: Int, _ value: Any? = nil, _ error: Error? = nil) {
+  emit("Result", serial, result(value, error))
+}
+
+/// One engine's side of the native line, which the desktop gives each engine it has: everything the
+/// engine's pages say, and every answer to a request of theirs, carries the engine's tag
+/// (`"engine": "webkit"`), so the shell hears it on that engine's channel alone. Untagged lines are the
+/// host's.
+public struct EngineLine {
+  public let tag: String
+  public init(tag: String) { self.tag = tag }
+  public func emit(_ name: String, _ id: Int, _ fields: Object = [:]) {
+    var tagged = fields
+    tagged["engine"] = tag
+    BarkHost.emit(name, id, tagged)
+  }
+  public func reply(_ serial: Int, _ value: Any? = nil, _ error: Error? = nil) {
+    emit("Result", serial, result(value, error))
+  }
+}
+
+/// The pages of every engine a build has, each under its tag (`EngineLine`): a command goes to the
+/// engine it names, whatever its id, and one that names none is no page's. Nothing else decides.
+public struct EnginePages: PageHost {
+  let engines: [(tag: String, pages: any PageHost)]
+  public init(_ engines: [(tag: String, pages: any PageHost)]) { self.engines = engines }
+  public func processIds() -> Set<Int> {
+    engines.reduce(into: Set<Int>()) { ids, engine in ids.formUnion(engine.pages.processIds()) }
+  }
+  public func view(_ id: Int) -> NSView? {
+    engines.lazy.compactMap { $0.pages.view(id) }.first
+  }
+  public func isPage(_ view: NSView) -> Bool { engines.contains { $0.pages.isPage(view) } }
+  public func receive(_ command: Object) {
+    let tag = command["engine"] as? String
+    engines.first { $0.tag == tag }?.pages.receive(command)
+  }
+  public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {
+    engines.contains { $0.pages.deferStack(window, pages: pages, resume: resume) }
+  }
 }
 public let invalid = URLError(.unsupportedURL)
 extension Dictionary where Key == String, Value == Any {

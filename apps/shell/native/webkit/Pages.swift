@@ -205,10 +205,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     }
     // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
     page.keyDown = { [weak self] event in
-      if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
+      if let self, event.keyCode == 53 { engineLine.emit("KeyDown", self.id, ["key": "Escape"]) }
     }
     page.focused = { [weak self] in
-      if let self { emit("Focus", self.id) }
+      if let self { engineLine.emit("Focus", self.id) }
     }
     page.shown = { [weak self] in self?.popups.dialogs.advance() }
     page.menuOpening = { [weak self] menu in
@@ -257,7 +257,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // not the page being left losing its name.
     title = view.observe(\.title, options: .new) { [weak self] view, _ in
       if let self, !self.provisional, let text = view.title {
-        emit("Title", self.id, ["title": text])
+        engineLine.emit("Title", self.id, ["title": text])
       }
     }
     watchSound()
@@ -301,7 +301,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       keyReply = replyHandler
     }
     keySerial += 1
-    emit("SecurityKey", id, ["serial": keySerial, "origin": origin, "request": request])
+    engineLine.emit("SecurityKey", id, ["serial": keySerial, "origin": origin, "request": request])
   }
   func dispose() {
     answerKey()
@@ -336,9 +336,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
         JSONSerialization.isValidJSONObject(report),
         let data = try? JSONSerialization.data(withJSONObject: report), data.count <= 65536
       else { return }
-      emit("Message", id, ["channel": "bark:media", "payload": report])
+      engineLine.emit("Message", id, ["channel": "bark:media", "payload": report])
     case "backToTab":
-      emit("Message", id, ["channel": "bark:back-to-tab", "payload": NSNull()])
+      engineLine.emit("Message", id, ["channel": "bark:back-to-tab", "payload": NSNull()])
     default: return
     }
   }
@@ -388,21 +388,21 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       let url = view.backForwardList.currentItem?.url
     else { return false }
     moved["url"] = url.absoluteString
-    emit("InPage", id, moved)
+    engineLine.emit("InPage", id, moved)
     return true
   }
   /// The shell hears that the load it waits for was stopped, with nothing to show for it.
   private func stopped() {
     load = .none
-    emit(
+    engineLine.emit(
       "Failed", id,
       ["message": "Stopped", "domain": NSURLErrorDomain, "code": NSURLErrorCancelled])
   }
   /// The page has loaded: once for each load, whether or not WebKit said so itself.
   private func finished() {
     load = .none
-    if let title = view.title, !title.isEmpty { emit("Title", id, ["title": title]) }
-    emit("Finish", id)
+    if let title = view.title, !title.isEmpty { engineLine.emit("Title", id, ["title": title]) }
+    engineLine.emit("Finish", id)
     resolveIcon()
   }
   /// Goes to an entry of WebKit's own list. Whether that is a new document is WebKit's to say.
@@ -416,7 +416,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     travelling = false
     load = .started
     iconNavigation += 1
-    emit("Start", id)
+    engineLine.emit("Start", id)
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     answerKey()
@@ -428,7 +428,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // A new site may be drawn by another process than the last (WebKit swaps them as a page goes).
     if let pid = webProcessId(webView) { committed["pid"] = pid }
     load = .committed
-    emit("Commit", id, committed)
+    engineLine.emit("Commit", id, committed)
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished() }
   func fail(_ error: Error) {
@@ -439,7 +439,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     if failure.code != NSURLErrorCancelled {
       load = .none
       // The domain and code say which failure it is, where the message is only for reading.
-      emit(
+      engineLine.emit(
         "Failed", id,
         ["message": error.localizedDescription, "domain": failure.domain, "code": failure.code])
     }
@@ -464,7 +464,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     travelling = false
     load = .none
     popups.dialogs.dismiss()
-    emit("Crash", id, ["reason": reason])
+    engineLine.emit("Crash", id, ["reason": reason])
   }
 }
 var pages = [Int: Tab]()
@@ -510,7 +510,7 @@ extension Tab {
     context: UnsafeMutableRawPointer?
   ) {
     guard keyPath == playingKey, let playing = change?[.newKey] as? Bool else { return }
-    emit("Audio", id, ["audible": playing])
+    engineLine.emit("Audio", id, ["audible": playing])
   }
   func setMuted(_ muted: Bool) {
     let setter = NSSelectorFromString("_setPageMuted:")
@@ -774,13 +774,13 @@ final class Transfers: NSObject, WKDownloadDelegate {
     guard let profile = stores.first(where: { $0.value === store })?.key else { return }
     next += 1
     let name = url.lastPathComponent
-    emit(
+    engineLine.emit(
       "Download", next,
       [
         "profile": profile, "name": name.isEmpty || name == "/" ? "download" : name,
         "url": url.absoluteString,
       ])
-    emit("DownloadDone", next, ["state": "Interrupted", "message": message])
+    engineLine.emit("DownloadDone", next, ["state": "Interrupted", "message": message])
   }
 
   private func attach(_ download: WKDownload, to transfer: Transfer) {
@@ -800,12 +800,12 @@ final class Transfers: NSObject, WKDownloadDelegate {
     byId[transfer.id] = nil
     var fields: Object = ["state": state]
     if let message { fields["message"] = message }
-    emit("DownloadDone", transfer.id, fields)
+    engineLine.emit("DownloadDone", transfer.id, fields)
   }
 
   private func report(_ transfer: Transfer) {
     guard let progress = transfer.download?.progress else { return }
-    emit(
+    engineLine.emit(
       "DownloadProgress", transfer.id,
       ["received": progress.completedUnitCount, "total": max(0, progress.totalUnitCount)])
   }
@@ -921,7 +921,7 @@ final class Transfers: NSObject, WKDownloadDelegate {
     ]
     if let page = transfer.page { fields["page"] = page }
     if response.expectedContentLength > 0 { fields["total"] = response.expectedContentLength }
-    emit("Download", transfer.id, fields)
+    engineLine.emit("Download", transfer.id, fields)
   }
 
   func downloadDidFinish(_ download: WKDownload) {
@@ -987,7 +987,7 @@ private func apply(_ cmd: Object) {
     pages[id] = Tab(
       id, profile, cmd["store"] as? String, cmd["keyScript"] as? String,
       cmd["mediaScript"] as? String)
-    emit("Ready", id)
+    engineLine.emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
   case "mediaSeek": if let seconds = (cmd["value"] as? NSNumber)?.doubleValue { tab?.mediaSeek(seconds) }
@@ -1022,7 +1022,7 @@ private func apply(_ cmd: Object) {
     guard let tab, let raw = cmd["url"] as? String,
       let url = URL(string: raw)
     else {
-      emit("Failed", id, ["message": "Invalid navigation"])
+      engineLine.emit("Failed", id, ["message": "Invalid navigation"])
       return
     }
     // A page that slept, or closed and is back: as it was, where WebKit kept that.
@@ -1038,16 +1038,16 @@ private func apply(_ cmd: Object) {
     }
   case "script":
     guard let tab, let code = cmd["code"] as? String else {
-      reply(serial, nil, invalid)
+      engineLine.reply(serial, nil, invalid)
       return
     }
     let world = tab.scriptWorld(cmd["world"] as? Int)
     let answer = { (result: Result<Any, Error>) in
       switch result {
-      case .success(let value): reply(serial, value)
+      case .success(let value): engineLine.reply(serial, value)
       case .failure(let error):
         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
-        reply(
+        engineLine.reply(
           serial, nil,
           message.map {
             NSError(domain: "Script", code: 1, userInfo: [NSLocalizedDescriptionKey: $0])
@@ -1064,7 +1064,7 @@ private func apply(_ cmd: Object) {
     }
   case "capture":
     guard let view else {
-      reply(serial, nil, invalid)
+      engineLine.reply(serial, nil, invalid)
       return
     }
     let settings = WKSnapshotConfiguration()
@@ -1078,7 +1078,7 @@ private func apply(_ cmd: Object) {
     let jpeg = settings.snapshotWidth != nil
     view.takeSnapshot(with: settings) { image, error in
       guard let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-        reply(serial, nil, error)
+        engineLine.reply(serial, nil, error)
         return
       }
       if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
@@ -1087,13 +1087,13 @@ private func apply(_ cmd: Object) {
       }
       snapshotQueue.async {
         let data = encodedSnapshot(pixels, jpeg: jpeg)
-        DispatchQueue.main.async { reply(serial, data, error) }
+        DispatchQueue.main.async { engineLine.reply(serial, data, error) }
       }
     }
   case "captureTop":
     // The page's top strip, as it shows, for the top bar over it to take its colour from.
     guard let view, !view.isHiddenOrHasHiddenAncestor, view.bounds.height > 0 else {
-      reply(serial)
+      engineLine.reply(serial)
       return
     }
     let settings = WKSnapshotConfiguration()
@@ -1102,17 +1102,17 @@ private func apply(_ cmd: Object) {
       height: min(view.bounds.height, max(1, cmd.number("height"))))
     view.takeSnapshot(with: settings) { image, error in
       guard let strip = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-        reply(serial, nil, error)
+        engineLine.reply(serial, nil, error)
         return
       }
       snapshotQueue.async {
         let pixels = bgraPixels(strip, width: strip.width, height: strip.height)
-        DispatchQueue.main.async { reply(serial, pixels?.base64EncodedString()) }
+        DispatchQueue.main.async { engineLine.reply(serial, pixels?.base64EncodedString()) }
       }
     }
   case "clear":
     guard let profile else {
-      reply(serial)
+      engineLine.reply(serial)
       return
     }
     let store = dataStore(profile, cmd["store"] as? String)
@@ -1122,36 +1122,36 @@ private func apply(_ cmd: Object) {
       ? cache : WKWebsiteDataStore.allWebsiteDataTypes().subtracting(cache)
     if let origin = cmd["origin"] as? String {
       guard let host = URL(string: origin)?.host else {
-        reply(serial, nil, invalid)
+        engineLine.reply(serial, nil, invalid)
         return
       }
       store.fetchDataRecords(ofTypes: types) { records in
         // A record is named for its site (`netflix.com`), which the host may be a subdomain of.
         let site = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
         store.removeData(ofTypes: types, for: site) {
-          reply(serial)
+          engineLine.reply(serial)
         }
       }
     } else {
-      store.removeData(ofTypes: types, modifiedSince: .distantPast) { reply(serial) }
+      store.removeData(ofTypes: types, modifiedSince: .distantPast) { engineLine.reply(serial) }
     }
   case "cookies":
     guard let profile else {
-      reply(serial, [Any]())
+      engineLine.reply(serial, [Any]())
       return
     }
     dataStore(profile, cmd["store"] as? String).httpCookieStore.getAllCookies { cookies in
-      reply(serial, cookies.map(cookieDetails))
+      engineLine.reply(serial, cookies.map(cookieDetails))
     }
   case "setCookies":
     guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
-      reply(serial)
+      engineLine.reply(serial)
       return
     }
     // One that does not convert fails the request, rather than reading as set.
     let cookies = list.compactMap(makeCookie)
     guard cookies.count == list.count else {
-      reply(serial, nil, invalid)
+      engineLine.reply(serial, nil, invalid)
       return
     }
     let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
@@ -1160,7 +1160,7 @@ private func apply(_ cmd: Object) {
       group.enter()
       jar.setCookie(cookie) { group.leave() }
     }
-    group.notify(queue: .main) { reply(serial) }
+    group.notify(queue: .main) { engineLine.reply(serial) }
   case "find":
     let options = WKFindConfiguration()
     options.backwards = cmd["backwards"] as? Bool ?? false
@@ -1168,14 +1168,14 @@ private func apply(_ cmd: Object) {
     var found: Object = ["found": false, "request": cmd["request"] ?? 0]
     view?.find(text, configuration: options) { result in
       found["found"] = result.matchFound
-      guard result.matchFound, let view = pages[id]?.view else { return emit("Found", id, found) }
+      guard result.matchFound, let view = pages[id]?.view else { return engineLine.emit("Found", id, found) }
       view.callAsyncJavaScript(matchCount, arguments: ["text": text], in: nil, in: .defaultClient) {
         counted in
         if case .success(let value) = counted, let pair = value as? [Int], pair.count == 2 {
           found["matches"] = pair[0]
           found["active"] = pair[1]
         }
-        emit("Found", id, found)
+        engineLine.emit("Found", id, found)
       }
     }
   case "stopFind":
@@ -1197,9 +1197,13 @@ private func apply(_ cmd: Object) {
   }
 }
 
+/// WebKit's side of the native line (`EngineLine`), which the desktop gives `WebKitPages`: everything
+/// WebKit's pages say is said on it.
+var engineLine: EngineLine!
+
 public struct WebKitPages: PageHost {
   public func processIds() -> Set<Int> { Set(pages.values.compactMap { webProcessId($0.view) }) }
-  public init() {}
+  public init(line: EngineLine) { engineLine = line }
   public func view(_ id: Int) -> NSView? { pages[id]?.view }
   public func isPage(_ view: NSView) -> Bool { view is WKWebView }
   public func receive(_ command: Object) { apply(command) }

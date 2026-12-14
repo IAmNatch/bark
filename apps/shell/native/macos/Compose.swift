@@ -1,4 +1,5 @@
 import BarkDesktop
+import BarkHost
 import BarkPages
 import BarkRune
 
@@ -6,17 +7,21 @@ import BarkRune
   import BarkChromium
 #endif
 
-/// The only native entry point that selects both a renderer and a page engine: WebKit's pages, and
-/// Chromium's beside them in a build with Chromium (`HybridPages`, which routes by the `engine` tag).
+/// The only native entry point that selects both a renderer and the page engines: those this build has,
+/// each under its tag, on one line (`EnginePages`). WebKit's always, and Chromium's in a build with
+/// Chromium (`#if CHROMIUM`); the shell says which of them it uses.
 @_cdecl("bark_attach")
 public func attachHost(
   _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader
 ) {
+  var engines: [(tag: String, pages: any PageHost)] = []
   #if CHROMIUM
-    let pages = HybridPages(beside: WebKitPages())
-  #else
-    let pages = WebKitPages()
+    let chromium = EngineLine(tag: "chromium")
+    engines.append((chromium.tag, ChromiumPages(line: chromium)))
   #endif
+  let webKit = EngineLine(tag: "webkit")
+  engines.append((webKit.tag, WebKitPages(line: webKit)))
+  let pages = EnginePages(engines)
   let ui = attach(pointer, render, read, isPage: pages.isPage)
   startHost(ui: ui, pages: pages)
 }

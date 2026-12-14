@@ -19,14 +19,14 @@ const keyScript = `(${installSecurityKeys.toString()})()(request => window.webki
 const mediaScript = `(() => { const handler = window.webkit.messageHandlers.barkMedia; (${installMedia.toString()})()((channel, payload) => handler.postMessage({ channel, payload })) })()`
 
 /** Only this adapter knows what WebKit implements and how it reports native failures. */
-export const webKit: NativeEngine = {
+export const webKit: NativeEngine<"WebKit"> = {
 	name: "WebKit",
 	isolatedWorlds: true,
 	keepsPages: true,
 	hooks: webKitEngine,
 	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
-	connect(write) {
+	connect(send) {
 		const device = securityKeyDevice()
 		const readers = new Map<number, ReturnType<typeof securityKeys>>()
 		return {
@@ -50,8 +50,7 @@ export const webKit: NativeEngine = {
 				const reader = readers.get(id)
 				if (reader)
 					void reader.request(origin, request).then((value) => {
-						if (readers.get(id) === reader)
-							write(JSON.stringify({ op: "securityKey", id, serial, value }))
+						if (readers.get(id) === reader) send({ op: "securityKey", id, serial, value })
 					})
 				return true
 			},

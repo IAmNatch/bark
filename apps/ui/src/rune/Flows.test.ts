@@ -111,6 +111,6 @@ it.each(["Memory", "Hybrid"] as const)(
 				await clickShell("example.org")
 				await waitFor(() => expect(browser.state().activeTabId).toBe(first))
 			},
-			{ pins: 1, ...(engines === "Hybrid" && { trial: "Hybrid" as const }) },
+			{ pins: 1, ...(engines === "Hybrid" && { engines: ["Chromium", "WebKit"] as const }) },
 		),
 )

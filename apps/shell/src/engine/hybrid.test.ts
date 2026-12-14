@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { ShellCommand } from "@bark/protocol"
 import { type CookieDetails, EngineTrial } from "@bark/engine"
 import { webAddress } from "../web-address.ts"
-import { CHROMIUM_TAG, chromium } from "./chromium/engine.ts"
+import { chromium } from "./chromium/engine.ts"
 import type { memoryEngine } from "./portable/memory.ts"
-import { nativeTransport } from "./portable/native.ts"
+import { nativeLine } from "./portable/native.ts"
+import { engines } from "./portable/platform.ts"
 import { withBrowser } from "./portable/test-browser.ts"
-import type { Event } from "./portable/transport.ts"
+import type { Event, PageTransportDefinition } from "./portable/transport.ts"
 import { webKit } from "./webkit/bridge.ts"
 
 const until = (ready: () => boolean) =>
@@ -16,49 +17,51 @@ const until = (ready: () => boolean) =>
 	})
 
 /**
- * The native process's line as the Rune host has it, keeping what the shell wrote: WebKit's pages and the
- * host's on its untagged lines, and Chromium's beside them on the lines that name it.
+ * The native process's line as the Rune host has it, keeping what the shell wrote: the host's on its
+ * untagged lines, and each engine's pages on a channel of their own, on the lines that carry its tag.
  */
 const pipe = () => {
 	const written: Array<Record<string, unknown>> = []
-	const connection = nativeTransport(
-		webKit,
-		// SAFETY: every line the shell writes is a JSON object; read back as the native side would.
-		(line) => void written.push(JSON.parse(line) as Record<string, unknown>),
+	// SAFETY: every line the shell writes is a JSON object; read back as the native side would.
+	const line = nativeLine(
+		(said) => void written.push(JSON.parse(said) as Record<string, unknown>),
 		() => {},
-		{ tag: CHROMIUM_TAG, engine: chromium },
 	)
-	const heard = { webKit: [] as Array<Event>, chromium: [] as Array<Event> }
-	connection.transport.listen((event) => heard.webKit.push(event))
-	const besideLine = connection.beside({ root: "/bark/Chromium" })
-	if (besideLine === undefined) throw new Error("No line beside")
-	besideLine.listen((event) => heard.chromium.push(event))
+	const chromiumLine = line.pages(chromium, "/bark").transport
+	const webKitLine = line.pages(webKit, "/bark").transport
+	const heard = { webKit: [] as Array<Event>, chromium: [] as Array<Event>, host: [] as Array<Event> }
+	webKitLine.listen((event) => heard.webKit.push(event))
+	chromiumLine.listen((event) => heard.chromium.push(event))
+	line.chromeEvents.listen((event) => heard.host.push(event))
 	return {
 		written,
-		connection,
-		chromium: besideLine,
+		line,
+		chromium: chromiumLine,
+		webKit: webKitLine,
 		heard,
-		say: (line: Readonly<Record<string, unknown>>) => connection.receive(JSON.stringify(line)),
+		say: (said: Readonly<Record<string, unknown>>) => line.receive(JSON.stringify(said)),
 	}
 }
 
-describe("one native line, a page line for each engine", () => {
-	it("names Chromium and its folder on everything sent on Chromium's line, whatever it is", () => {
-		const { written, chromium } = pipe()
+describe("one native line, a channel for each engine", () => {
+	it("names each engine, and Chromium's folder, on everything sent on its channel, whatever it is", () => {
+		const { written, chromium, webKit } = pipe()
 		const named = { engine: "chromium", root: "/bark/Chromium" }
-		chromium.send({ op: "bounds", id: -1, rect: { x: 0, y: 0, width: 10, height: 10 } })
-		chromium.send({ op: "permission", id: -1, serial: 1, value: true })
+		chromium.send({ op: "bounds", id: 1, rect: { x: 0, y: 0, width: 10, height: 10 } })
+		chromium.send({ op: "permission", id: 1, serial: 1, value: true })
 		chromium.send({ op: "downloadCancel", id: 0, download: 3 })
+		webKit.send({ op: "downloadCancel", id: 0, download: 3 })
 		expect(written).toEqual([
-			{ op: "bounds", id: -1, rect: { x: 0, y: 0, width: 10, height: 10 }, ...named },
-			{ op: "permission", id: -1, serial: 1, value: true, ...named },
+			{ op: "bounds", id: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, ...named },
+			{ op: "permission", id: 1, serial: 1, value: true, ...named },
 			{ op: "downloadCancel", id: 0, download: 3, ...named },
+			{ op: "downloadCancel", id: 0, download: 3, engine: "webkit" },
 		])
 	})
 
-	it("gives each event to the engine that names it, whatever its id", () => {
+	it("gives each event to the engine that names it, whatever its id, and an untagged one to the host", () => {
 		const { heard, say } = pipe()
-		say({ _tag: "Focus", id: -1, engine: "chromium" })
+		say({ _tag: "Focus", id: 1, engine: "chromium" })
 		say({
 			_tag: "Download",
 			id: 4,
@@ -67,12 +70,25 @@ describe("one native line, a page line for each engine", () => {
 			name: "f",
 			engine: "chromium",
 		})
-		// A window's or the UI's event is the host's: a line that names Chromium never speaks for one.
+		// A window's event is the host's: a line that names an engine never speaks for one.
 		say({ _tag: "Key", id: 1, active: true, engine: "chromium" })
-		say({ _tag: "Focus", id: 2 })
-		say({ _tag: "Download", id: 4, profile: "default", url: "https://a.example/g", name: "g" })
-		expect(heard.chromium.map((event) => `${event._tag} ${event.id}`)).toEqual(["Focus -1", "Download 4"])
+		say({ _tag: "Key", id: 1, active: true, engine: "webkit" })
+		say({ _tag: "Focus", id: 2, engine: "webkit" })
+		say({
+			_tag: "Download",
+			id: 4,
+			profile: "default",
+			url: "https://a.example/g",
+			name: "g",
+			engine: "webkit",
+		})
+		// An untagged line is the host's: a page's event on it is nobody's, and an engine not here hears none.
+		say({ _tag: "Focus", id: 3 })
+		say({ _tag: "Focus", id: 3, engine: "gecko" })
+		say({ _tag: "Key", id: 1, active: false })
+		expect(heard.chromium.map((event) => `${event._tag} ${event.id}`)).toEqual(["Focus 1", "Download 4"])
 		expect(heard.webKit.map((event) => `${event._tag} ${event.id}`)).toEqual(["Focus 2", "Download 4"])
+		expect(heard.host.map((event) => `${event._tag} ${event.id}`)).toEqual(["Key 1"])
 	})
 
 	it("puts WebKit's words in the browser's only for WebKit's pages", () => {
@@ -84,35 +100,98 @@ describe("one native line, a page line for each engine", () => {
 			fingerprint: "",
 			mainFrame: true,
 		}
-		say({ ...untrusted, id: 2, error: "untrusted", code: -67843 })
-		say({ ...untrusted, id: -1, error: "net::ERR_CERT_DATE_INVALID", engine: "chromium" })
+		say({ ...untrusted, id: 2, error: "untrusted", code: -67843, engine: "webkit" })
+		say({ ...untrusted, id: 1, error: "net::ERR_CERT_DATE_INVALID", engine: "chromium" })
 		expect(heard.webKit).toMatchObject([{ error: "net::ERR_CERT_AUTHORITY_INVALID" }])
 		expect(heard.chromium).toMatchObject([{ error: "net::ERR_CERT_DATE_INVALID" }])
 	})
 
-	it("answers each request from the line's one table, and only from a line of the engine it asked", async () => {
-		const { written, chromium, connection, say } = pipe()
+	it("answers each request from the line's one table, and only from a line of whoever asked", async () => {
+		const { written, chromium, webKit, line, say } = pipe()
 		const asked = Effect.runPromise(
 			chromium.request({ op: "cookies", id: 0, profile: "default", store: null }),
 		)
 		const askedWebKit = Effect.runPromise(
-			connection.transport.request({ op: "cookies", id: 0, profile: "default", store: null }),
+			webKit.request({ op: "cookies", id: 0, profile: "default", store: null }),
 		)
+		const askedHost = Effect.runPromise(line.ask({ op: "isDefaultBrowser", id: 0 }))
 		expect(written[0]).toMatchObject({ op: "cookies", engine: "chromium", root: "/bark/Chromium" })
-		expect(written[1]).not.toHaveProperty("engine")
-		const [chromiumSerial, webKitSerial] = [written[0]?.serial, written[1]?.serial]
-		expect(chromiumSerial).not.toBe(webKitSerial)
-		// Each answer said by the other engine settles nothing.
+		expect(written[1]).toMatchObject({ op: "cookies", engine: "webkit" })
+		expect(written[2]).not.toHaveProperty("engine")
+		const [chromiumSerial, webKitSerial, hostSerial] = written.map((each) => each.serial)
+		expect(new Set([chromiumSerial, webKitSerial, hostSerial]).size).toBe(3)
+		// Each answer said by another settles nothing.
 		say({ _tag: "Result", id: chromiumSerial, value: ["wrong"] })
+		say({ _tag: "Result", id: chromiumSerial, value: ["wrong"], engine: "webkit" })
 		say({ _tag: "Result", id: webKitSerial, value: ["wrong"], engine: "chromium" })
+		say({ _tag: "Result", id: hostSerial, value: "wrong", engine: "webkit" })
 		say({ _tag: "Result", id: chromiumSerial, value: [], engine: "chromium" })
-		say({ _tag: "Result", id: webKitSerial, value: [1] })
+		say({ _tag: "Result", id: webKitSerial, value: [1], engine: "webkit" })
+		say({ _tag: "Result", id: hostSerial, value: true })
 		expect(await asked).toEqual([])
 		expect(await askedWebKit).toEqual([1])
+		expect(await askedHost).toBe(true)
+	})
+
+	it("has each engine on the line once", () => {
+		const { line } = pipe()
+		expect(() => line.pages(webKit, "/bark")).toThrow("WebKit is on the native line already")
 	})
 })
 
-describe("Chromium beside WebKit", () => {
+describe("a platform's engines", () => {
+	// SAFETY: a line no engine is ever built over: only the names in the list are read.
+	const page = { name: "WebKit", transport: {} as PageTransportDefinition }
+	it("are one engine, or Chromium then WebKit, and nothing else", () => {
+		expect(() => engines([])).toThrow("not none")
+		expect(() => engines([page, { ...page, name: "Chromium" }])).toThrow("not WebKit then Chromium")
+		expect(() => engines([{ ...page, name: "Chromium" }, page, page])).toThrow(
+			"not Chromium then WebKit then WebKit",
+		)
+		expect(Layer.isLayer(engines([page]))).toBe(true)
+		expect(Layer.isLayer(engines([{ ...page, name: "Chromium" }, page]))).toBe(true)
+	})
+
+	it("opens every site in Chromium on a platform with Chromium alone, whatever its rule says", () =>
+		withBrowser(
+			(browser, memory, engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					expect(yield* EngineTrial).toBeUndefined()
+					expect(engine.version).toBe("Chromium")
+					expect(browser.state().engineTrial).toBeUndefined()
+					const tabs = [
+						"https://a.example/",
+						"https://www.netflix.com/",
+						"https://webkit.example/",
+					].map((url) => browser.openTab(url, true, "Today"))
+					yield* until(() => tabs.every((tab) => browser.contentsOf(tab) !== undefined))
+					for (const tab of tabs) expect(chromium.live.has(browser.contentsOf(tab)!.id)).toBe(true)
+					// The host draws the windows and the UI, and no page.
+					expect(memory.commands.filter((each) => each.op === "create")).toEqual([])
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					expect(browser.state().engineTrial).toBeUndefined()
+				}),
+			{ engines: ["Chromium"], siteEngines: { "webkit.example": "WebKit" } },
+		))
+
+	it("opens every site in WebKit on a platform with WebKit alone, on lines that name it", () =>
+		withBrowser(
+			(browser, memory, engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					expect(yield* EngineTrial).toBeUndefined()
+					expect(engine.version).toBe("WebKit")
+					const tabs = ["https://a.example/", "https://chromium.example/"].map((url) =>
+						browser.openTab(url, true, "Today"),
+					)
+					yield* until(() => tabs.every((tab) => browser.contentsOf(tab) !== undefined))
+					for (const tab of tabs) expect(memory.live.has(browser.contentsOf(tab)!.id)).toBe(true)
+					expect(chromium.commands).toEqual([])
+				}),
+			{ engines: ["WebKit"], siteEngines: { "chromium.example": "Chromium" } },
+		))
+})
+
+describe("Chromium and WebKit in one browser", () => {
 	it("opens a session's pages in Chromium, and a site whose rule says so in WebKit", () =>
 		withBrowser(
 			(browser, memory, engine, _root, _desktop, chromium) =>
@@ -129,12 +208,15 @@ describe("Chromium beside WebKit", () => {
 					const chromiumPage = browser.contentsOf(inChromium)!.id
 					expect(chromium.live.has(chromiumPage)).toBe(true)
 					expect(memory.live.has(browser.contentsOf(inWebKit)!.id)).toBe(true)
-					// Chromium's pages count down, so a window stacks pages of both by id.
-					expect(chromiumPage).toBeLessThan(0)
-					// Chromium beside the memory host, by the same factory as the Rune host.
-					expect(engine.version).toBe("Chromium and Memory")
+					// Every page's id is the host's to give, so no page of one engine has another's, a window's or
+					// the UI's: a window stacks pages of both by id.
+					const ids = [...chromium.live, ...memory.live]
+					expect(new Set(ids).size).toBe(ids.length)
+					expect(ids).toContain(chromiumPage)
+					// Chromium then WebKit on the memory host, by the same factory as the Rune host.
+					expect(engine.version).toBe("Chromium and WebKit")
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("asks about an untrusted certificate in either engine, and answers each once on its own line", () => {
@@ -168,7 +250,7 @@ describe("Chromium beside WebKit", () => {
 					expect(asked).toBe(2)
 				}),
 			{
-				trial: "Hybrid",
+				engines: ["Chromium", "WebKit"],
 				desktop: {
 					ask: (_, box) => {
 						asked += 1
@@ -197,7 +279,7 @@ describe("Chromium beside WebKit", () => {
 					expect(downloads(memory)).toHaveLength(1)
 					expect(downloads(chromium)).toHaveLength(1)
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("has no engine trial with one engine", () =>
@@ -263,7 +345,7 @@ describe("Chromium beside WebKit", () => {
 					yield* Effect.yieldNow
 					expect(back.url()).toBe("https://video.example/start")
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("opens sites in Chromium, DRM sites in WebKit, and applies site rules by host", () =>
@@ -321,7 +403,7 @@ describe("Chromium beside WebKit", () => {
 					while (browser.privateOnScreen()) yield* Effect.sleep(1)
 					expect(browser.state().engineTrial?.siteEngine).toBe("WebKit")
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("carries a site's cookies into WebKit without undoing its sign-in, and back on a switch", () =>
@@ -352,7 +434,7 @@ describe("Chromium beside WebKit", () => {
 					while (browser.state().engineTrial?.current !== "Chromium") yield* Effect.sleep(1)
 					while (valueIn(chromium) !== "webkit") yield* Effect.sleep(1)
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("keeps each engine's downloads apart when both number one the same on the one native line", () =>
@@ -393,7 +475,7 @@ describe("Chromium beside WebKit", () => {
 					yield* until(() => listed("two.txt")?.state === "Cancelled")
 					expect(listed("one.txt")?.state).toBe("Completed")
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("answers each engine's requests from the one table while both engines' are under way", () =>
@@ -428,7 +510,7 @@ describe("Chromium beside WebKit", () => {
 					expect(names(chromium)).toEqual(["chromium", "webkit"])
 					expect(names(memory)).toEqual(["chromium", "webkit"])
 				}),
-			{ trial: "Hybrid" },
+			{ engines: ["Chromium", "WebKit"] },
 		))
 
 	it("routes only opted-in origins and never hands off a private tab", async () => {

@@ -26,6 +26,19 @@ import type {
 import { Context, Data, Effect, type Option, Schema, type Scope, Stream } from "effect"
 import type { MenuItem } from "./Desktop.ts"
 
+/**
+ * The engines Bark draws pages with. Which of them a platform has is the platform's to say: macOS has both
+ * (or WebKit alone, in a build without Chromium), and another platform may have one. Site rules,
+ * `EngineTrial` and the native line's tags all name an engine by this.
+ */
+export const EngineName = Schema.Literals(["Chromium", "WebKit"])
+export type EngineName = typeof EngineName.Type
+
+/** What a native line calls an engine: its name in lower case (`"engine": "chromium"`). */
+export const engineTag = <N extends EngineName>(name: N) =>
+	// SAFETY: `toLowerCase` of a literal is that literal in lower case, which is what `Lowercase` names.
+	name.toLowerCase() as Lowercase<N>
+
 /** A page's id, which the engine gives it for as long as it lives (also once destroyed). */
 export const PageId = Schema.Int.pipe(Schema.brand("PageId"))
 export type PageId = typeof PageId.Type
@@ -825,7 +838,7 @@ export class Engine extends Context.Service<Engine, EngineDefinition>()("bark/En
  */
 export const EngineTrial = Context.Reference<
 	| {
-			readonly current: "WebKit" | "Chromium"
+			readonly current: EngineName
 			readonly open: (url: string) => void
 	  }
 	| {
@@ -839,7 +852,7 @@ export const EngineTrial = Context.Reference<
 			readonly carryCookies: (
 				session: Session,
 				url: string,
-				to: "WebKit" | "Chromium",
+				to: EngineName,
 				mode: "Replace" | "Fill",
 			) => Effect.Effect<void, SessionFailed>
 	  }

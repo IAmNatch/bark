@@ -4,10 +4,9 @@
  * WebKit, and the person can move any site either way; their choices are kept in `site-engines.json`.
  * Pure, so it is tested without either engine.
  */
+import { EngineName } from "@bark/engine"
 import { Option, Schema } from "effect"
 import { wholly } from "./recovery.ts"
-
-export type SiteEngine = "Chromium" | "WebKit"
 
 /**
  * Sites that limit Chromium builds without a hardware Widevine module to low resolutions, or refuse them,
@@ -28,13 +27,13 @@ const DRM_SITES: ReadonlyArray<string> = [
 
 const SiteEnginesJson = Schema.fromJsonString(
 	Schema.Struct({
-		sites: Schema.Record(Schema.String, Schema.Literals(["Chromium", "WebKit"])),
+		sites: Schema.Record(Schema.String, EngineName),
 	}),
 )
 const decodeSiteEngines = Schema.decodeUnknownOption(SiteEnginesJson)
 
 /** The person's choices, by site (`siteOf`), over the defaults. */
-export type SiteEngineChoices = ReadonlyMap<string, SiteEngine>
+export type SiteEngineChoices = ReadonlyMap<string, EngineName>
 
 export const savedSiteEngines = {
 	name: "site-engines.json",
@@ -49,10 +48,13 @@ export const savedSiteEngines = {
 		Schema.encodeSync(SiteEnginesJson)({ sites: Object.fromEntries(choices) }),
 }
 
+/** Both engines, Chromium the browser's: a platform that moves a site between them has both. */
+export const bothEngines = ["Chromium", "WebKit"] as const
+
 const hostOf = (origin: string) => (URL.canParse(origin) ? new URL(origin).hostname : "")
 
 /** The engine Bark picks for the origin before the person chooses. */
-export const defaultEngineOf = (origin: string): SiteEngine => {
+export const defaultEngineOf = (origin: string): EngineName => {
 	const host = hostOf(origin)
 	return DRM_SITES.some((site) => host === site || host.endsWith(`.${site}`)) ? "WebKit" : "Chromium"
 }
@@ -60,15 +62,25 @@ export const defaultEngineOf = (origin: string): SiteEngine => {
 /** What a choice is kept under: the host, with `www.` and `netflix.com` one site. */
 const siteOf = (origin: string) => hostOf(origin).replace(/^www\./, "")
 
-export const engineOf = (choices: SiteEngineChoices, origin: string): SiteEngine =>
-	choices.get(siteOf(origin)) ?? defaultEngineOf(origin)
+/**
+ * The engine the origin's pages open in, of those the platform has (`available`, the browser's own first):
+ * the site's rule, or the browser's engine where the rule names one the platform lacks.
+ */
+export const engineOf = (
+	choices: SiteEngineChoices,
+	origin: string,
+	available: readonly [EngineName, ...Array<EngineName>],
+): EngineName => {
+	const wanted = choices.get(siteOf(origin)) ?? defaultEngineOf(origin)
+	return available.includes(wanted) ? wanted : available[0]
+}
 
 /** The choices with the origin's site moved to the other engine. A choice back to the default is forgotten. */
 export const toggledEngine = (choices: SiteEngineChoices, origin: string): SiteEngineChoices => {
 	const next = new Map(choices)
 	const site = siteOf(origin)
 	if (site === "") return choices
-	const chosen: SiteEngine = engineOf(choices, origin) === "WebKit" ? "Chromium" : "WebKit"
+	const chosen: EngineName = engineOf(choices, origin, bothEngines) === "WebKit" ? "Chromium" : "WebKit"
 	if (chosen === defaultEngineOf(origin)) next.delete(site)
 	else next.set(site, chosen)
 	return next
