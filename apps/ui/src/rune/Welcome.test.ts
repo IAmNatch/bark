@@ -1,3 +1,5 @@
+import { waitFor } from "./wait-for.ts"
+import { INTRO_BEATS } from "../introBeats.ts"
 import { expect, it, vi } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
@@ -67,22 +69,22 @@ it.each(["onboarding", "reveal"])("clears the intro when the palette interrupts 
 	const mask = () =>
 		controls.map((line) => JSON.parse(line)).findLast((cmd) => cmd.action === "introPhase")?.data
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		if (stage === "reveal") {
 			state(testBrowser)
-			await vi.waitFor(() => expect(mask()).toBe("Opening"))
+			await waitFor(() => expect(mask()).toBe("Opening"))
 		}
 		state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(doc.find("Search or enter URL")).toBeDefined()
 			expect(mask()).toBe("")
 			expect(intro()?.attrs.hidden).toBe("1")
 		})
 		// Dismiss before the old intro's exit timer fires. It must not reappear.
 		state(testBrowser)
-		await vi.waitFor(() => expect(doc.find("Search or enter URL")).toBeUndefined())
+		await waitFor(() => expect(doc.find("Search or enter URL")).toBeUndefined())
 		expect(intro()?.attrs.hidden).toBe("1")
 	} finally {
 		doc.dispose()
@@ -111,17 +113,17 @@ it("drains a row that is left behind, and presses the main button for Return on 
 		}
 	}
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		doc.input({ kind: "click", id: doc.find("Get Started")! })
-		await vi.waitFor(() => expect(doc.find("History")).toBeDefined())
+		await waitFor(() => expect(doc.find("History")).toBeDefined())
 		const kept = row()
 		expect(kept.row).toMatchObject({ checked: "1", opacity: "1", radius: "16", minHeight: "60" })
 		expect(kept.tick).toMatchObject({ fill: "#1c1c1e", checked: "1" })
 		expect(kept.tick?.ring).toBeUndefined()
 		doc.input({ kind: "click", id: doc.find("History")! })
-		await vi.waitFor(() => expect(row().row?.checked).toBe("0"))
+		await waitFor(() => expect(row().row?.checked).toBe("0"))
 		const left = row()
 		expect(left.row?.opacity).toBe("0.9")
 		// An empty ring where the tick was, and the swatch's colour gone to grey.
@@ -129,7 +131,7 @@ it("drains a row that is left behind, and presses the main button for Return on 
 		expect(left.swatch?.wash).not.toBe(kept.swatch?.wash)
 		// Return goes on with what is picked, wherever the keyboard is. It does not tick the row again.
 		doc.input({ kind: "keydown", value: "Enter", id: doc.find("History")! })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toContainEqual({
 				_tag: "ImportFromChromium",
 				selection: { profileId: "work", bookmarks: true, history: false },
@@ -146,9 +148,9 @@ it("sets a step's words, link, buttons and swatches as the stylesheet does", asy
 	const classed = (name: string) => all().find((item) => item.attrs.class?.split(" ").includes(name))
 	const textOf = (name: string) => projected(patches).get(classed(name)?.children[0] ?? -1)?.attrs
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		// Each part of a step comes in after the one before. `rise` is the main window's, for a margin.
 		expect(classed("ob-title")?.attrs).toMatchObject({ stagger: "0", family: "rounded" })
 		expect(classed("ob-detail")?.attrs.stagger).toBe("1")
@@ -163,17 +165,17 @@ it("sets a step's words, link, buttons and swatches as the stylesheet does", asy
 		expect(runs.find(([words]) => words === "What Bark shares")?.[1]).toBe(link)
 		expect(projected(patches).get(link)?.attrs.hidden).toBeUndefined()
 		doc.input({ kind: "click", id: link })
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "ShowPrivacyPolicy" }))
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "ShowPrivacyPolicy" }))
 		expect(commands.some((command) => command._tag === "SetUsageSharing")).toBe(false)
 		// `.ob-button:hover` tints it. `:active` only makes it smaller, so a press adds no tint.
 		const button = projected(patches).get(doc.find("Get Started")!)?.attrs
 		expect(button?.hover).toBeDefined()
 		expect(button?.press).toBeUndefined()
 		doc.input({ kind: "click", id: doc.find("Get Started")! })
-		await vi.waitFor(() => expect(doc.find("Not Now")).toBeDefined())
+		await waitFor(() => expect(doc.find("Not Now")).toBeDefined())
 		doc.input({ kind: "click", id: doc.find("Not Now")! })
 		// The swatches wrap as the web's flex row does, and one grows under the pointer.
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(classed("ob-swatches")?.attrs).toMatchObject({ flexWrap: "1", maxWidth: "370" }),
 		)
 		expect(classed("ob-swatch")?.attrs.hoverScale).toBe("1.1")
@@ -193,20 +195,20 @@ it("gives the picture of the browser's room to the swatches in a short window", 
 		return root && part(items, root.id, name)?.attrs
 	}
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		// The welcome always says what is never shared, however little room there is.
 		doc.resize({ width: 700, height: 500 })
-		await vi.waitFor(() => expect(shown("ob-title")?.size).toBe("24"))
+		await waitFor(() => expect(shown("ob-title")?.size).toBe("24"))
 		expect(shown("ob-note")?.hidden).toBeUndefined()
 		doc.resize({ width: 1440, height: 900 })
 		doc.input({ kind: "click", id: doc.find("Get Started")! })
-		await vi.waitFor(() => expect(shown("ob-window")).toMatchObject({ width: "272", height: "156" }))
+		await waitFor(() => expect(shown("ob-window")).toMatchObject({ width: "272", height: "156" }))
 		expect(shown("ob-window")?.hidden).toBeUndefined()
 		expect(shown("ob-swatches")?.["margin-top"]).toBe("12")
 		doc.resize({ width: 1000, height: 720 })
-		await vi.waitFor(() => expect(shown("ob-window")?.hidden).toBe("1"))
+		await waitFor(() => expect(shown("ob-window")?.hidden).toBe("1"))
 		expect(shown("ob-theme-name")?.hidden).toBe("1")
 		expect(shown("ob-swatches")?.["margin-top"]).toBe("24")
 	} finally {
@@ -215,39 +217,44 @@ it("gives the picture of the browser's room to the swatches in a short window", 
 })
 
 it("plays the sound once, at the first beat, and fades it once when the rest is skipped", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 	const { doc, controls } = documentFixture("view=overlay", onboarding)
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		expect(sounds(controls)).toEqual([])
 		doc.coverDrawn()
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Building"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Building"))
 		expect(sounds(controls)).toEqual([])
-		await vi.waitFor(() => expect(sounds(controls)).toEqual(["play"]), { timeout: 1500 })
+		await vi.advanceTimersByTimeAsync(INTRO_BEATS.dot * 1000)
+		await waitFor(() => expect(sounds(controls)).toEqual(["play"]))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
-		await vi.waitFor(() => expect(sounds(controls)).toEqual(["play", "fade"]))
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(sounds(controls)).toEqual(["play", "fade"]))
 		// A second key is the step's, not the build's.
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
-		await new Promise((resolve) => setTimeout(resolve, 50))
+		await vi.advanceTimersByTimeAsync(50)
 		expect(sounds(controls)).toEqual(["play", "fade"])
 	} finally {
 		doc.dispose()
+		vi.useRealTimers()
 	}
 })
 
 it("stays silent when the build is skipped before its first beat", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 	const { doc, controls, patches } = documentFixture("view=overlay", onboarding)
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.coverDrawn()
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Building"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Building"))
 		// A press anywhere on the cover, as Rune reports it.
 		const cover = [...projected(patches).values()].find((item) => item.attrs.phase !== undefined)
 		expect(doc.input({ kind: "pointerdown", id: cover!.id })).toBe(true)
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
-		await new Promise((resolve) => setTimeout(resolve, 450))
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await vi.advanceTimersByTimeAsync(450)
 		expect(sounds(controls)).not.toContain("play")
 	} finally {
 		doc.dispose()
+		vi.useRealTimers()
 	}
 })

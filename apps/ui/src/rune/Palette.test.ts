@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest"
+import { waitFor } from "./wait-for.ts"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
 import { documentFixture, sidebar } from "./fixture.ts"
@@ -27,7 +28,7 @@ it("lays the palette out as the `.palette` rules do", async () => {
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// 640 wide in the middle of a 1440 by 900 window, 18vh down, with no padding of its own.
 		const sheet = named("palette")[0]?.attrs
@@ -98,7 +99,7 @@ it("hangs the plus menu over the plus and keeps it inside the window", async () 
 	const { doc, state, patches } = documentFixture("view=overlay", anchored(300))
 	const menu = () => projected(patches).named("new-menu")[0]?.attrs
 	try {
-		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		// Eight rows of 38 and two rules of 11 in 6 of padding; its bottom 12 above the plus.
 		expect(menu()).toMatchObject({
 			width: "248",
@@ -124,12 +125,12 @@ it("hangs the plus menu over the plus and keeps it inside the window", async () 
 			projected(patches)
 				.named("new-menu-row")
 				.find((item) => item.attrs.class?.includes("highlighted"))?.attrs
-		await vi.waitFor(() => expect(lit()).toMatchObject({ label: "New Profile", fill: "new-menu-hover" }))
+		await waitFor(() => expect(lit()).toMatchObject({ label: "New Profile", fill: "new-menu-hover" }))
 		// A plus at either edge: the menu stops 8 inside the window and the arrow stays over the plus.
 		state(anchored(4))
-		await vi.waitFor(() => expect(menu()).toMatchObject({ left: "8", arrow: "4 331" }))
+		await waitFor(() => expect(menu()).toMatchObject({ left: "8", arrow: "4 331" }))
 		state(anchored(1400))
-		await vi.waitFor(() => expect(menu()).toMatchObject({ left: "1184", arrow: "224 331" }))
+		await waitFor(() => expect(menu()).toMatchObject({ left: "1184", arrow: "224 331" }))
 	} finally {
 		doc.dispose()
 	}

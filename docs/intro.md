@@ -53,7 +53,7 @@ dog enlarges, with its eye fixed over the opening.
 the live browser. Reduce Motion replaces the hop and reveal with fades.
 A serial audio queue prepares, plays and fades the startup sound off the main thread.
 
-Run `bun run test:rune` to exercise first launch on a temporary profile with muted audio. It logs
+Run `bun run test:rune:native` to exercise first launch on a temporary profile with muted audio. It logs
 frame submission times by phase, including time waiting for a Metal drawable. Where available,
 it also reports frame intervals from Metal presentation timestamps. Rune stops drawing the dog once the
 clear part of the mask covers it. The compositor finishes the reveal. Rune wakes once, when the mask

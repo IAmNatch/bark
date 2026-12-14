@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest"
+import { waitFor } from "./wait-for.ts"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture, littleState, sidebar } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
@@ -363,7 +364,7 @@ it("sends the palette as a dialog with a list of named options and the field's h
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
 		const { role, labelled, get, all } = projected(patches)
 		expect(role("dialog").map((item) => item.attrs.label)).toEqual(["Command Bar"])
 		// The sheet takes focus and clicks: neither makes it a button.
@@ -393,12 +394,12 @@ it("renames a control when the words inside it change, and moves the highlight w
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
 		const before = projected(patches)
 		const field = before.labelled("Search or enter URL")!
 		const first = before.get(Number(field.attrs.active))!
 		doc.input({ id: field.id, kind: "keydown", value: "ArrowDown" })
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			const now = projected(patches)
 			const active = now.get(Number(now.get(field.id)?.attrs.active))
 			expect(active?.id).not.toBe(first.id)
@@ -406,7 +407,7 @@ it("renames a control when the words inside it change, and moves the highlight w
 			expect(now.get(first.id)?.attrs.aria).toBeUndefined()
 		})
 		doc.input({ id: field.id, kind: "input", value: "relo" })
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			const now = projected(patches)
 			const active = now.get(Number(now.get(field.id)?.attrs.active))
 			expect(active?.attrs.label).toContain("Reload")
@@ -419,7 +420,7 @@ it("renames a control when the words inside it change, and moves the highlight w
 it("names Little Arc's controls without their shortcuts and says the shortcut apart", async () => {
 	const { doc, patches } = documentFixture("view=little&id=first", littleState)
 	try {
-		await vi.waitFor(() => expect(doc.find("little-arc-open")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-open")).toBeDefined())
 		const { labelled, all } = projected(patches)
 		expect(labelled("Open in Bark")?.attrs).toMatchObject({ role: "button", keys: "⌘O" })
 		expect(labelled("Back")?.attrs.role).toBe("button")
@@ -435,13 +436,13 @@ it("sends a menu, its items and a sheet's switches as what they are", async () =
 		overlay: { _tag: "NewMenu", anchor: { x: 220, y: 600, width: 28, height: 28 } },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		const menu = projected(patches)
 		expect(menu.role("menu")).toHaveLength(1)
 		expect(menu.role("menuitem").map((item) => item.attrs.label)).toContain("New Private Profile")
 		expect(menu.labelled("New Private Profile")?.attrs.keys).toBe("⇧⌘N")
 		state({ ...testBrowser, overlay: { _tag: "Settings", section: "General" } })
-		await vi.waitFor(() => expect(projected(patches).role("tab").length).toBeGreaterThan(3))
+		await waitFor(() => expect(projected(patches).role("tab").length).toBeGreaterThan(3))
 		const settings = projected(patches)
 		expect(settings.role("dialog").map((item) => item.attrs.label)).toEqual(["Settings"])
 		expect(settings.role("tablist")).toHaveLength(1)
@@ -473,19 +474,19 @@ it("tells a reader what a live part of a document comes to say, once for each ch
 		return said
 	}
 	try {
-		await vi.waitFor(() => expect(doc.find("Find in page")).toBeDefined())
+		await waitFor(() => expect(doc.find("Find in page")).toBeDefined())
 		const field = doc.find("Find in page")!
 		// An empty count says nothing.
 		expect(announced()).toEqual([])
 		doc.input({ id: field, kind: "input", value: "bark" })
-		await vi.waitFor(() => expect(announced()).toEqual([{ action: "announce", data: "3 of 12" }]))
+		await waitFor(() => expect(announced()).toEqual([{ action: "announce", data: "3 of 12" }]))
 		// The same state drawn again is not said again.
 		state(find(12, 3))
 		state(find(12, 4))
-		await vi.waitFor(() => expect(announced().at(-1)?.data).toBe("4 of 12"))
+		await waitFor(() => expect(announced().at(-1)?.data).toBe("4 of 12"))
 		expect(announced()).toHaveLength(2)
 		state({ ...testBrowser, overlay: { _tag: "Feedback", sending: false, failed: true } })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(announced().at(-1)).toMatchObject({
 				action: "alert",
 				data: expect.stringContaining("Couldn’t send"),
@@ -504,17 +505,17 @@ it("says nothing of what a live part holds when it appears, only of what it come
 	const announced = () =>
 		controls.filter((line) => line.includes('"action":"announce"') || line.includes('"action":"alert"'))
 	try {
-		await vi.waitFor(() => expect(doc.find("mod-listing")).toBeDefined())
+		await waitFor(() => expect(doc.find("mod-listing")).toBeDefined())
 		// A mod's page has a status line that holds its details from the start.
 		doc.input({ id: doc.find("mod-listing")!, kind: "click" })
-		await vi.waitFor(() => expect(doc.find("mod-access")).toBeDefined())
+		await waitFor(() => expect(doc.find("mod-access")).toBeDefined())
 		const statuses = projected(patches).role("status")
 		expect(statuses.length).toBeGreaterThan(0)
 		// Going to another section and back draws them again, and still says nothing.
 		state({ ...testBrowser, overlay: { _tag: "Settings", section: "General" } })
-		await vi.waitFor(() => expect(doc.find("mod-access")).toBeUndefined())
+		await waitFor(() => expect(doc.find("mod-access")).toBeUndefined())
 		state({ ...testBrowser, overlay: { _tag: "Settings", section: "Extensions" } })
-		await vi.waitFor(() => expect(doc.find("mod-access")).toBeDefined())
+		await waitFor(() => expect(doc.find("mod-access")).toBeDefined())
 		expect(announced()).toEqual([])
 	} finally {
 		doc.dispose()
