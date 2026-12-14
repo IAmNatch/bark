@@ -365,6 +365,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			palette: paint["ink-palette"],
 			top: paint.sheet,
 			bottom: paint["sheet-end"],
+			rim: paint.rim,
+			edge: paint.edge,
 		})
 		if (next !== lastToast) write(next)
 		lastToast = next
