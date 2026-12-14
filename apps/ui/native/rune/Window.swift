@@ -352,6 +352,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     surfaces[id] = SurfaceView(id)
     return
   }
+  if chromiumPage(op, id, cmd, json) { return }
   if let surface = surfaces[id] {
     surface.receive(op, cmd)
     if op == "bounds" {
@@ -366,6 +367,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     let parent = id == mainId ? content : windows[id]?.window.contentView
     let order: [NSView] = (cmd["pages"] as? [Int] ?? []).compactMap { key in
       if let surface = surfaces[key] { return surface }
+      if let page = chromiumViews[key] { return page }
       return pages[key]?.view
     }
     if id != mainId { windows[id]?.promotesOnZoom = (cmd["little"] as? Bool == true) }

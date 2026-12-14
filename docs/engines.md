@@ -1,6 +1,6 @@
 # The Rune host
 
-Bark is a macOS app: Rune draws its shell with Metal and WebKit draws the pages. The in-memory host runs
+Bark is a macOS app: Rune draws its shell with Metal, and Chromium and WebKit draw the pages. The in-memory host runs
 the same browser logic in tests. Both use the same service contracts, so a host can be tested without
 changing tab or profile logic.
 
@@ -113,6 +113,43 @@ Tabs glide when their arrangement changes, which the app marks with the `tabs` v
 folders fold in place. Profile panes follow horizontal wheel input and settle on release. Reduce Motion
 keeps the fades and drops the travel. Progress, toggle and menu animations run in Rune without
 per-frame JavaScript updates.
+
+### Pages in Chromium
+
+Bark builds Chromium into the native process through the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef)
+(CEF 158, by the [`cef`](https://crates.io/crates/cef) crate). The first build downloads it into
+`apps/shell/dist/rune/cef` (about 150 MB, 500 MB unpacked), and [the build](../apps/shell/scripts/rune.ts)
+puts the framework in `dist/rune/Frameworks`, as an app bundle has it. `BARK_CHROMIUM=0` builds WebKit
+alone. A smoke run always does, since its checks are of WebKit's pages.
+
+The browser does not know which engine a page is in. [The hybrid layer](../apps/shell/src/engine/chromium/hybrid.ts)
+is an Effect layer over WebKit's `portablePlatform`. Chromium is the browser's `Engine`, and WebKit is the
+other engine of `EngineTrial`, so each site opens in the engine its rule names
+([`site-engines.ts`](../apps/shell/src/engine/site-engines.ts)). Chromium is the default. Streaming
+sites whose DRM plays at full quality only through FairPlay open in WebKit. Moving a site to the other
+engine moves its tab with it, and carries the site's cookies along. Both engines live in the one native
+process, over one transport. A Chromium page has a negative id, and what makes a page or asks a session
+names the engine (`EngineTag` in [`transport.ts`](../apps/shell/src/engine/portable/transport.ts)).
+
+Natively ([`chromium.rs`](../apps/ui/native/rune/src/chromium.rs), [`Chromium.swift`](../apps/ui/native/rune/Chromium.swift)),
+a Chromium page is a windowed CEF browser whose `NSView` fills a container that AppKit stacks, rounds,
+hides and focuses as it does a `WKWebView`. Input goes to it as it does to any AppKit view. CEF runs in
+Rune's run loop with an external message pump. The same executable runs Chromium's helper processes
+(`--type=…`). `NSApp` is given `CefAppProtocol`'s methods at runtime, since the class is winit's.
+
+- Each profile has its own request context: on disk under `Chromium/<store>` in the profile folder for
+  a persistent profile, and in memory for a private one.
+- Back and Forward are Chromium's, and each commit and move within a document says how it stepped along
+  them, as WebKit's do.
+- A script's value, an isolated world and a picture of the page go through the DevTools protocol, which
+  the browser process speaks without code of Bark's in the renderer.
+- Titles, favicons, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab
+  reach the shell. A session's cookies are read and set for carrying a sign-in between engines.
+- Chromium's calls to Google are switched off where a switch does it: background networking, component
+  updates, sync, translation, optimization hints, Media Router, and autofill's server.
+
+What Chromium pages do not do yet, and what the next stages bring, is in
+[Chromium in Rune](rune-chromium.md).
 
 ### Pages in WebKit
 

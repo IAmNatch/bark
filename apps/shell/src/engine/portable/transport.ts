@@ -3,8 +3,17 @@ import type { HostFeature, Rect } from "@bark/protocol"
 import type { CookieDetails } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
+/**
+ * What names a command for a host's second engine (`chromium/hybrid.ts`): Chromium, beside WebKit, with its
+ * data under `root`. A command for a page of its own needs neither: the page is the engine's.
+ */
+type EngineTag = {
+	readonly engine?: "chromium"
+	readonly root?: string
+}
+
 export type Command =
-	| { op: "create"; id: number; profile: string | null; store: string | null }
+	| ({ op: "create"; id: number; profile: string | null; store: string | null } & EngineTag)
 	| {
 			op: "window"
 			id: number
@@ -43,7 +52,7 @@ export type Command =
 				| "devtools"
 			id: number
 	  }
-	| { op: "retire"; id: number; profile: string }
+	| ({ op: "retire"; id: number; profile: string } & EngineTag)
 	| { op: "resource"; id: number; mime: string; data: string }
 	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
 	| { op: "dragFile"; id: number; value: string }
@@ -85,15 +94,22 @@ type Request =
 	 * give: what Picture in Picture and playing media ask for.
 	 */
 	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean }
-	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
-	| { op: "cookies"; id: number; profile: string; store: string | null }
-	| {
+	| ({
+			op: "clear"
+			id: number
+			profile: string
+			store: string | null
+			origin?: string
+			cache: boolean
+	  } & EngineTag)
+	| ({ op: "cookies"; id: number; profile: string; store: string | null } & EngineTag)
+	| ({
 			op: "setCookies"
 			id: number
 			profile: string
 			store: string | null
 			cookies: ReadonlyArray<CookieDetails>
-	  }
+	  } & EngineTag)
 	| { op: "capture"; id: number; maxWidth?: number }
 
 const id = Schema.Int

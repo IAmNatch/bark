@@ -41,6 +41,7 @@ import { Browser } from "../../../shell/src/browser.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
+import { chromiumHybrid } from "../../../shell/src/engine/chromium/hybrid.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
@@ -69,6 +70,11 @@ const start = address && trialUrl(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 const decodeInput = Schema.decodeUnknownOption(Schema.fromJsonString(Input))
 const binary = join(import.meta.dirname, "release/bark-rune")
+/**
+ * Whether the native process has Chromium for pages beside WebKit's: a build with the `chromium` feature
+ * puts the framework beside it (`scripts/rune.ts`).
+ */
+const chromium = existsSync(join(import.meta.dirname, "Frameworks/Chromium Embedded Framework.framework"))
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
@@ -436,70 +442,73 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			web.send(cmd)
 		},
 	}
-	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, incoming).pipe(
-		Layer.provideMerge(
-			portablePlatform(transport, profileDirectory, 1, !smoke, {
-				// A smoke run asks no one anything: it keeps the stand-ins.
-				...(!smoke && {
-					...nativeDesktop(write, ask, askAtOnce),
-					// With someone to ask, the browser decides each quit (`Leaving` in `Window.swift`).
-					quits: { asked: () => !unasked, answered: answerQuit },
-				}),
-				// The menus AppKit would pop up are drawn by Rune, as a tab's is.
-				drawsMenus: true,
-				unsupported: HOST_LIMITS,
-				// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
-				...(process.env.BARK_PROFILE_DIR === undefined && {
-					downloads: join(homedir(), "Downloads"),
-				}),
-				nativeToasts: true,
-				// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
-				// opens the settings where one is chosen.
-				defaultBrowserRoute: bundled ? "Direct" : "Settings",
-				// The native process reads nothing until its window is up, and the browser asks as it starts:
-				// until then the last answer stands, and the browser asks again as its window takes the focus.
-				isDefaultBrowser: Effect.suspend(() =>
-					attached
-						? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
-								Effect.timeoutOrElse({
-									duration: "3 seconds",
-									orElse: () => Effect.succeed(false),
-								}),
-								Effect.tap((yes) =>
-									Effect.sync(() => {
-										defaultBrowser = yes
-									}),
-								),
-							)
-						: Effect.succeed(defaultBrowser),
-				),
-				makeDefaultBrowser: Effect.asVoid(askedYes({ op: "makeDefaultBrowser", id: 0 })),
-				setDockIcon: (path) => {
-					if (!existsSync(path)) return false
-					write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
-					return true
-				},
-				prefersReducedMotion: () => reduceMotion,
-				animateSidebar(duration, move) {
-					const generation = ++slideId
-					const clock = (ms: number) =>
-						write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
-					sidebarTick = (progress) => {
-						const left = move(progress)
-						if (progress < 1) write("sidebar " + left)
-					}
-					sidebarTick(0)
-					clock(duration)
-					return () => {
-						sidebarTick = undefined
-						clock(0)
-						write("sidebar end")
-					}
-				},
-				appearance: appearance.current,
-				appearanceChanges: appearance.changes,
-			}),
+	const webKitPlatform = portablePlatform(transport, profileDirectory, 1, !smoke, {
+		// A smoke run asks no one anything: it keeps the stand-ins.
+		...(!smoke && {
+			...nativeDesktop(write, ask, askAtOnce),
+			// With someone to ask, the browser decides each quit (`Leaving` in `Window.swift`).
+			quits: { asked: () => !unasked, answered: answerQuit },
+		}),
+		// The menus AppKit would pop up are drawn by Rune, as a tab's is.
+		drawsMenus: true,
+		unsupported: HOST_LIMITS,
+		// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
+		...(process.env.BARK_PROFILE_DIR === undefined && {
+			downloads: join(homedir(), "Downloads"),
+		}),
+		nativeToasts: true,
+		// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
+		// opens the settings where one is chosen.
+		defaultBrowserRoute: bundled ? "Direct" : "Settings",
+		// The native process reads nothing until its window is up, and the browser asks as it starts:
+		// until then the last answer stands, and the browser asks again as its window takes the focus.
+		isDefaultBrowser: Effect.suspend(() =>
+			attached
+				? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
+						Effect.timeoutOrElse({
+							duration: "3 seconds",
+							orElse: () => Effect.succeed(false),
+						}),
+						Effect.tap((yes) =>
+							Effect.sync(() => {
+								defaultBrowser = yes
+							}),
+						),
+					)
+				: Effect.succeed(defaultBrowser),
 		),
+		makeDefaultBrowser: Effect.asVoid(askedYes({ op: "makeDefaultBrowser", id: 0 })),
+		setDockIcon: (path) => {
+			if (!existsSync(path)) return false
+			write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
+			return true
+		},
+		prefersReducedMotion: () => reduceMotion,
+		animateSidebar(duration, move) {
+			const generation = ++slideId
+			const clock = (ms: number) =>
+				write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
+			sidebarTick = (progress) => {
+				const left = move(progress)
+				if (progress < 1) write("sidebar " + left)
+			}
+			sidebarTick(0)
+			clock(duration)
+			return () => {
+				sidebarTick = undefined
+				clock(0)
+				write("sidebar end")
+			}
+		},
+		appearance: appearance.current,
+		appearanceChanges: appearance.changes,
+	})
+	// With Chromium beside it, the browser's engine is Chromium's, and WebKit's pages are the other engine's.
+	const platform = chromium
+		? chromiumHybrid(transport, profileDirectory, !smoke).pipe(Layer.provideMerge(webKitPlatform))
+		: webKitPlatform
+	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, incoming).pipe(
+		Layer.provideMerge(platform),
 	)
 	const mainLoop = Effect.gen(function* () {
 		const browser = yield* Browser

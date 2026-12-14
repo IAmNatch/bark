@@ -1,5 +1,6 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
-import { mkdirSync, statSync } from "node:fs"
+import { mkdirSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 
 if (process.platform !== "darwin") throw new Error("Rune requires macOS and Swift")
@@ -44,6 +45,15 @@ if (!renderDockIcons("dist/rune"))
 	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
 if (time("native/haptics.swift") > time("dist/rune/haptics"))
 	run(["swiftc", "native/haptics.swift", "-o", "dist/rune/haptics"])
+// Bark builds Chromium pages beside WebKit's (`src/chromium.rs`): Cargo downloads the Chromium Embedded
+// Framework into `dist/rune/cef`, and the framework goes in `Frameworks/` beside the executable's folder, as
+// in an app bundle, where the native process and the browser look for it. `BARK_CHROMIUM=0` builds WebKit
+// alone, as a smoke run does: its checks are of WebKit's pages.
+const smoke = process.argv.includes("--smoke")
+const chromium = process.env.BARK_CHROMIUM !== "0" && !smoke
+const frameworks = "dist/rune/Frameworks"
+const framework = "Chromium Embedded Framework.framework"
+if (chromium) process.env.CEF_PATH = resolve("dist/rune/cef")
 run([
 	"cargo",
 	"build",
@@ -53,9 +63,18 @@ run([
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
 	"dist/rune",
+	...(chromium ? ["--features", "chromium"] : []),
 ])
+rmSync(frameworks, { recursive: true, force: true })
+if (chromium) {
+	const [found] = [
+		...new Bun.Glob(`*/cef_macos_*/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
+	]
+	if (found === undefined) throw new Error("Cargo left no Chromium Embedded Framework in dist/rune/cef")
+	mkdirSync(frameworks, { recursive: true })
+	symlinkSync(resolve("dist/rune/cef", dirname(dirname(found))), join(frameworks, framework))
+}
 
-const smoke = process.argv.includes("--smoke")
 const app = await Bun.build({
 	plugins: [nativeOnly],
 	entrypoints: ["../ui/src/rune/main.ts", ...(smoke ? ["src/engine/trial/launcher.ts"] : [])],

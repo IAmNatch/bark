@@ -52,6 +52,7 @@ fn main() {
     println!("cargo:rerun-if-changed=Desktop.swift");
     println!("cargo:rerun-if-changed=PageEngine.swift");
     println!("cargo:rerun-if-changed=Reader.swift");
+    println!("cargo:rerun-if-changed=Chromium.swift");
     let status = Command::new("swiftc")
         .args([
             "-emit-library",
@@ -66,6 +67,7 @@ fn main() {
             "Desktop.swift",
             "PageEngine.swift",
             "Reader.swift",
+            "Chromium.swift",
             "-D",
             "RUNE",
             "-o",

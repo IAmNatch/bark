@@ -1,0 +1,63 @@
+# Chromium in Rune (stages)
+
+The Electron build drew its pages with Chromium. Rune drew them with WebKit alone until Chromium came
+back through the Chromium Embedded Framework (CEF), beside WebKit in the same window. How Chromium pages
+work now is in [The Rune host](engines.md#pages-in-chromium). This page lists what they lack and the
+order the rest arrives in.
+
+Stock CEF is used, not a Chromium fork such as Helium or ungoogled-chromium. Neither of those ships a CEF
+build, so using one means building CEF from Chromium's source with its patches: about 100 GB and hours a
+build, again for every security release. Helium's own patches are GPL-3.0, which does not fit Bark's MIT
+licence. ungoogled-chromium's are BSD and could be applied in a custom CEF build later, once a network log
+shows which of Chromium's calls the switches in `chromium.rs` leave.
+
+## Stage 1: pages (done)
+
+CEF in the native process, Chromium as the browser's engine with WebKit beside it by site, navigation and
+history, titles, favicons, Find, zoom, muting, printing, Developer Tools, scripts and isolated worlds,
+snapshots, crashes, links opened in a new tab, and cookies for carrying sign-ins between engines.
+
+## Stage 2: what a page asks of the browser
+
+Each of these is a `transport.ts` event that WebKit's pages already send, for CEF to send too:
+
+| Missing                                | From CEF                                                                             |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| Downloads                              | `CefDownloadHandler`, to `Download`, `DownloadProgress`, `DownloadDone`              |
+| Camera, microphone, location           | `CefPermissionHandler`, to `Permission`                                              |
+| HTTP sign-in                           | `CefRequestHandler::GetAuthCredentials`, to `SignIn`                                 |
+| Untrusted certificates                 | `OnCertificateError`, to `Certificate`                                               |
+| Links for other apps (`mailto:`)       | `OnProtocolExecution`, to `External`                                                 |
+| `window.open` windows (sign-in popups) | `OnBeforePopup` with the window's features, to `Open` with `NewWindow`, then `popup` |
+| Full screen                            | `OnFullscreenModeChange`, to `FullScreen`                                            |
+| The tab's sound indicator              | `OnAudioStreamStarted` and `Stopped`, to `Audio`                                     |
+| Clearing a site's data and the cache   | DevTools `Storage.clearDataForOrigin` and `Network.clearBrowserCache`                |
+
+Today a page's popup opens as a tab, and a session's `clear` removes cookies only.
+
+## Stage 3: an app bundle, the sandbox and signing
+
+Chromium runs unsandboxed (`no_sandbox`) from the bare executable, which is its own helper. A release
+needs the bundle layout CEF expects: `Bark Helper.app` and its GPU, Renderer and Plugin variants in
+`Contents/Frameworks`, the framework beside them, the sandbox on, and every helper signed with its own
+entitlements. Packaging is being finished on another branch. This stage adds the helpers to it.
+
+## Stage 4: Widevine
+
+CEF has no Widevine. Sites that need it (Spotify, most streaming sites outside the FairPlay list in
+`site-engines.ts`) play nothing in Chromium until they are moved to WebKit. Widevine needs a CDM that the
+component updater fetches, which `chromium.rs` turns off, and a VMP signature on the app from castlabs'
+EVS for anything above the lowest quality. The Electron build used castlabs' Electron. Here it means
+letting the component updater fetch only the Widevine CDM, and signing the bundle with EVS in the release
+build.
+
+## Stage 5: extensions and agents
+
+CEF's Chrome-style browsers load Chrome extensions. Bark's `Extensions` contract
+(`packages/engine/src/Engine.ts`) comes back on Chromium pages through CEF's extension support:
+installing from the Chrome Web Store, toolbar actions and popups, and native messaging, as
+`docs/extensions.md` described them in the Electron build (in history at `87926c9`).
+
+Agent control drives a tab through the DevTools protocol, which Chromium pages now speak
+(`send_dev_tools_message`). The control server removed in `f037b2f` can drive Chromium tabs through it,
+and leave WebKit tabs out as before.
