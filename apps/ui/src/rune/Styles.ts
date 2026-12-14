@@ -21,7 +21,7 @@ import {
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
 import { mixOklab, mixSrgb } from "./mix.ts"
-import { sitePaint, themedSitePaint } from "../site-paint.ts"
+import { sitePaint, siteTurn, themedSitePaint } from "../site-paint.ts"
 import { dressTab, styleTab, tabGlyph, tabPaint, tabRecipes } from "./Tabs.ts"
 import { dressFoot, footContext, footRecipes, styleFoot } from "./Foot.ts"
 import { dressPage, pageRecipes, stylePage } from "./Page.ts"
@@ -440,6 +440,12 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	// The site surface (`--site-*`) in the theme's colour, its edges and shadows too: Rune's elevations
 	// (`paint.rs`) read them from here.
 	Object.assign(attrs, themedSitePaint(tokens.light, attrs.solid))
+	// `--cedar` and `--amber`, Bark's own mark (Settings' and About's), turned to the theme's hue as the
+	// site surface is, and the deep cedar of its shadow.
+	const turn = siteTurn(tokens.light, attrs.solid)
+	attrs.cedar = turn("#c2542d")
+	attrs.amber = turn("#f2a541")
+	attrs["cedar-deep"] = turn("#78280a")
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
 	// and a row of it under the pointer and pressed (`.new-menu-row:active`).

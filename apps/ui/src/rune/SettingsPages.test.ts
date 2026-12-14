@@ -44,10 +44,10 @@ it("lays the Bark Store out as the `.mod-*` rules do", async () => {
 			"padding-left": "13",
 		})
 		expect(listing?.attrs).not.toHaveProperty("height")
-		// The round action turns to the accent, and its plus to white, while the pointer is on the listing.
+		// The round action turns to the accent, and its plus to the palette, while the pointer is on the listing.
 		const action = named("mod-listing-action")[0]
 		expect(action?.attrs).toMatchObject({ width: "23", radius: "11.5", groupFill: "ink-accent" })
-		expect(inside(action)?.[0]?.attrs).toMatchObject({ width: "15", hoverColor: "#ffffff" })
+		expect(inside(action)?.[0]?.attrs).toMatchObject({ width: "15", hoverColor: "ink-palette" })
 		// The search field has no margin above it, where the field it is has 14.
 		expect(named("mod-search")[0]?.attrs).toMatchObject({ "margin-top": "0", "margin-bottom": "17" })
 		expect(named("mod-tabs")[0]?.attrs).toMatchObject({ justify: "between", flexWrap: "1" })
@@ -79,7 +79,7 @@ it("draws the About mark white on a cedar tile", async () => {
 		await vi.waitFor(() => expect(doc.find("settings-about-mark")).toBeDefined())
 		const { named, inside } = projected(patches)
 		const mark = named("settings-about-mark")[0]
-		expect(mark?.attrs).toMatchObject({ width: "48", height: "48", radius: "12", fill: "#c2542d" })
+		expect(mark?.attrs).toMatchObject({ width: "48", height: "48", radius: "12", fill: "cedar" })
 		expect(inside(mark)?.[0]?.attrs).toMatchObject({ width: "34", height: "34", color: "#ffffff" })
 		expect(named("settings-about")[0]?.attrs).toMatchObject({
 			axis: "row",
