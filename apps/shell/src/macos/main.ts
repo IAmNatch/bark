@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { chromiumRoot, taggedChromium } from "../engine/chromium/engine.ts"
-import { chromiumBesideWebKit } from "../engine/hybrid.ts"
+import { chromiumBeside } from "../engine/hybrid.ts"
 import { webKit } from "../engine/webkit/bridge.ts"
 import { runRune } from "./Rune.ts"
 
@@ -17,12 +16,5 @@ const chromiumBuilt = existsSync(
 // has Chromium, unless `BARK_ENGINE=webkit` asks for WebKit alone.
 await runRune(
 	webKit,
-	chromiumBuilt && process.env.BARK_ENGINE !== "webkit"
-		? {
-				tagged: taggedChromium,
-				fields: (root) => ({ root: chromiumRoot(root) }),
-				compose: (line) =>
-					chromiumBesideWebKit(webKit.hooks ?? {}, taggedChromium.engine.hooks ?? {}, line),
-			}
-		: undefined,
+	chromiumBuilt && process.env.BARK_ENGINE !== "webkit" ? chromiumBeside(webKit.hooks ?? {}) : undefined,
 )

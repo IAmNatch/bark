@@ -58,6 +58,28 @@ describe("A site's zoom", () => {
 			expect(zooms.open("work", true).of("https://a.example/")).toBe(1)
 		}))
 
+	it("is one map for a profile whose sessions in two engines are open at once, until the last closes", () =>
+		inFolder((file) => {
+			const zooms = makeSiteZooms(file)
+			// Chromium's session of the private profile, then WebKit's beside it.
+			const chromium = zooms.open("private", false)
+			chromium.set("https://a.example/", 2)
+			const webKit = zooms.open("private", false)
+			expect(webKit.of("https://a.example/")).toBe(2)
+			webKit.set("https://b.example/", 1.5)
+			expect(chromium.of("https://b.example/")).toBe(1.5)
+			zooms.close("private")
+			expect(chromium.of("https://a.example/")).toBe(2)
+			zooms.close("private")
+			expect(zooms.open("private", false).of("https://a.example/")).toBe(1)
+			// A profile that lasts is written once for both, with what either set.
+			zooms.open("work", true).set("https://a.example/", 1.25)
+			zooms.open("work", true).set("https://b.example/", 0.9)
+			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+				work: { "a.example": 1.25, "b.example": 0.9 },
+			})
+		}))
+
 	it("follows a tab from site to site, and reaches the site's other tabs", () =>
 		withBrowser((browser, memory) =>
 			Effect.gen(function* () {

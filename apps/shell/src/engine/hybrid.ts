@@ -8,18 +8,18 @@
  */
 import { Engine, type EngineDefinition, EngineTrial, type Session, type View } from "@bark/engine"
 import type { HostFeature } from "@bark/protocol"
-import { Context, Effect, Exit, Layer, Stream } from "effect"
+import { Context, Effect, Exit, FiberSet, Layer, Stream } from "effect"
+import { chromiumRoot, taggedChromium } from "./chromium/engine.ts"
 import { carryCookies } from "./cookies.ts"
+import type { TaggedEngine } from "./portable/native.ts"
 import { besideEngine, type EngineHooks, type PortableEngine, portableEngine } from "./portable/platform.ts"
 import type { PageTransportDefinition } from "./portable/transport.ts"
 
 /** Chromium's pages, beside WebKit's (`hybridEngine`). */
-export class ChromiumEngine extends Context.Service<ChromiumEngine, EngineDefinition>()(
-	"bark/ChromiumEngine",
-) {}
+class ChromiumEngine extends Context.Service<ChromiumEngine, EngineDefinition>()("bark/ChromiumEngine") {}
 
 /** WebKit's pages, beside Chromium's (`hybridEngine`). */
-export class WebKitEngine extends Context.Service<WebKitEngine, EngineDefinition>()("bark/WebKitEngine") {}
+class WebKitEngine extends Context.Service<WebKitEngine, EngineDefinition>()("bark/WebKitEngine") {}
 
 /** Runs both, and fails as the first that failed: data left in one engine would outlive the other's. */
 const both = <E>(first: Effect.Effect<void, E>, second: Effect.Effect<void, E>) =>
@@ -42,10 +42,11 @@ const hybridEngine = Layer.effectContext(
 	Effect.gen(function* () {
 		const chromium = yield* ChromiumEngine
 		const webKit = yield* WebKitEngine
+		const runFork = yield* FiberSet.makeRuntime()
 		const sessions = new WeakMap<Session, { readonly chromium: Session; readonly webKit: Session }>()
 		/** Chromium's views, of every session, while they are open. */
 		const chromiumViews = new WeakSet<View>()
-		/** Each paired session's views in Chromium, for where a download goes. */
+		/** Each paired session's open views in Chromium, for where a download goes, each until it is destroyed. */
 		const opened = new WeakMap<Session, Set<View>>()
 		const pairOf = (session: Session) => {
 			const pair = sessions.get(session)
@@ -94,10 +95,9 @@ const hybridEngine = Layer.effectContext(
 								web.setPageMenu?.(menu)
 							},
 						}),
-						download: (url) => {
-							for (const view of views) if (view.page.isDestroyed()) views.delete(view)
-							return (views.size > 0 ? own : web).download(url)
-						},
+						// A page closed a moment ago may not have left `views` yet.
+						download: (url) =>
+							([...views].some((view) => !view.page.isDestroyed()) ? own : web).download(url),
 					}
 					sessions.set(session, { chromium: own, webKit: web })
 					opened.set(session, views)
@@ -106,7 +106,16 @@ const hybridEngine = Layer.effectContext(
 			createPageView: (session) => {
 				const view = chromium.createPageView(pairOf(session).chromium)
 				chromiumViews.add(view)
-				opened.get(session)?.add(view)
+				const views = opened.get(session)
+				if (views !== undefined) {
+					views.add(view)
+					// A page's events end once it is destroyed, and the view leaves its session's with them.
+					runFork(
+						Stream.runDrain(view.page.events).pipe(
+							Effect.ensuring(Effect.sync(() => views.delete(view))),
+						),
+					)
+				}
 				return view
 			},
 		})
@@ -139,7 +148,7 @@ const webKitFrom = <E, R>(layer: Layer.Layer<Engine, E, R>) =>
  * beside it (`chromium`): each its own engine layer, over the one host. The Rune host makes it so, and
  * the tests make it the same way over memory lines.
  */
-export const chromiumBesideWebKit = (
+const chromiumBesideWebKit = (
 	webKitHooks: EngineHooks,
 	chromiumHooks: EngineHooks,
 	chromium: PageTransportDefinition,
@@ -152,3 +161,16 @@ export const chromiumBesideWebKit = (
 			),
 		),
 	)
+
+/**
+ * Chromium beside WebKit on the native process's one line, the roles the Rune host gives them and the
+ * tests give them alike: WebKit's pages are the host line's (`nativeTransport`'s own engine), Chromium's are
+ * the line it gives `tagged` beside them, every command on which carries the folder Chromium keeps its data
+ * in (`fields`), and the browser's `Engine` is the two composed over those lines (`compose`).
+ */
+export const chromiumBeside = (webKitHooks: EngineHooks, tagged: TaggedEngine = taggedChromium) => ({
+	tagged,
+	fields: (root: string): Readonly<Record<string, string>> => ({ root: chromiumRoot(root) }),
+	compose: (line: PageTransportDefinition): PortableEngine =>
+		chromiumBesideWebKit(webKitHooks, tagged.engine.hooks ?? {}, line),
+})

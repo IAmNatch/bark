@@ -47,6 +47,12 @@ export const makeSiteZooms = (file: string | undefined) => {
 	)
 	/** The profiles whose zooms are not written: those that end with their session. */
 	const passing = new Set<string>()
+	/**
+	 * How many sessions each profile has open: one in each engine, beside each other, which share its one
+	 * map of sizes. A profile's sizes start (or, for one that keeps nothing, are dropped) as its first opens,
+	 * and go as its last closes.
+	 */
+	const opened = new Map<string, number>()
 	const write = () => {
 		if (file === undefined) return
 		const lasting = [...kept].filter(([profile, sites]) => !passing.has(profile) && sites.size > 0)
@@ -66,10 +72,15 @@ export const makeSiteZooms = (file: string | undefined) => {
 	return {
 		/** A profile's session opens: one that keeps nothing (`lasting` false) starts with no zooms. */
 		open: (profile: string, lasting: boolean): SiteZooms => {
-			if (lasting) passing.delete(profile)
-			else {
-				passing.add(profile)
-				kept.delete(profile)
+			const count = opened.get(profile) ?? 0
+			opened.set(profile, count + 1)
+			// With another engine's session of the profile open, this one shares its sizes as they are.
+			if (count === 0) {
+				if (lasting) passing.delete(profile)
+				else {
+					passing.add(profile)
+					kept.delete(profile)
+				}
 			}
 			const sites = kept.get(profile) ?? new Map<string, number>()
 			kept.set(profile, sites)
@@ -91,6 +102,12 @@ export const makeSiteZooms = (file: string | undefined) => {
 		},
 		/** The session closed: what would not outlive it goes now. */
 		close: (profile: string) => {
+			const count = (opened.get(profile) ?? 1) - 1
+			if (count > 0) {
+				opened.set(profile, count)
+				return
+			}
+			opened.delete(profile)
 			if (passing.delete(profile)) kept.delete(profile)
 		},
 	}

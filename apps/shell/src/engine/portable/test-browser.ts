@@ -12,8 +12,9 @@ import { Haptics } from "../../haptics.ts"
 import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
-import { portablePlatform } from "./platform.ts"
-import { chromiumBesideWebKit } from "../hybrid.ts"
+import { memoryNative } from "./memory-native.ts"
+import { nativeLayers, portablePlatform } from "./platform.ts"
+import { chromiumBeside } from "../hybrid.ts"
 import type { Transport } from "./transport.ts"
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
@@ -34,9 +35,11 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 /**
  * Each contract gets fresh stores and pages. Close the engines before removing the profile.
  *
- * `memory` is the host's line: its windows, its UI and the pages of its engine. With `trial: "Hybrid"` that
- * engine is WebKit's, and Chromium's pages are on a line of their own beside it (`chromium`), composed as
- * the Rune host composes them (`chromiumBesideWebKit`); otherwise `chromium` carries nothing.
+ * `memory` is the host's: its windows, its UI and the pages of its engine. With `trial: "Hybrid"` the two
+ * engines have the roles the Rune host gives them, made by the same factories (`chromiumBeside`,
+ * `nativeLayers`): WebKit's pages (`memory`) on the untagged lines of one native line and Chromium's
+ * (`chromium`) on the lines that name it, with one table of serials (`memoryNative`); otherwise `chromium`
+ * carries nothing.
  */
 export const withBrowser = <E>(
 	check: (
@@ -80,18 +83,30 @@ export const withBrowser = <E>(
 					})),
 				),
 			)
+		const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
+		const beside = chromiumBeside({})
+		const line =
+			trial === "Hybrid"
+				? memoryNative(
+						{ name: host.name, isolatedWorlds: host.isolatedWorlds, features: host.features },
+						memory,
+						beside.tagged,
+						chromium,
+					)
+				: undefined
+		const besideLine = line?.beside(beside.fields(root))
+		const platform =
+			line && besideLine
+				? nativeLayers({
+						pages: line.transport,
+						chrome: host,
+						host: { root, persistent: false, idStep: 1 },
+						desktop: options.desktop,
+						engine: beside.compose(besideLine),
+					})
+				: portablePlatform(host, root, 1, false, options.desktop)
 		const browserLayer = runtime.pipe(
-			Layer.provideMerge(
-				portablePlatform(
-					{ ...memory.transport, features: options.features, uiDevTools: options.uiDevTools },
-					root,
-					1,
-					false,
-					options.desktop,
-					undefined,
-					trial === "Hybrid" ? chromiumBesideWebKit({}, {}, chromium.transport) : undefined,
-				),
-			),
+			Layer.provideMerge(platform),
 			// A trial window of WebKit, whose other engine is another app.
 			Layer.provideMerge(
 				typeof trial === "function"
@@ -103,6 +118,7 @@ export const withBrowser = <E>(
 			const browser = yield* Browser
 			yield* check(browser, memory, yield* Engine, root, yield* Desktop, chromium)
 		}).pipe(Effect.provide(browserLayer))
+		line?.close()
 		for (const line of [memory, chromium])
 			if (line.live.size || line.subscriberCount())
 				return yield* Effect.die(

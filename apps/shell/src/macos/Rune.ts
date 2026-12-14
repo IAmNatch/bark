@@ -17,6 +17,7 @@ import { SystemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "@bark/ui/rune/Styles"
 import { shownTheme } from "@bark/ui/theme"
 import { Desktop } from "@bark/engine/desktop"
+import type { Page } from "@bark/engine"
 import { Channel } from "@bark/protocol/channels"
 import { Cause, Effect, Exit, FiberSet, Layer, Option, Ref, Schedule, Schema } from "effect"
 import { spawnSync } from "node:child_process"
@@ -38,15 +39,9 @@ import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { MacUpdater } from "./Updater.ts"
 import { SyncHost } from "../sync/host.ts"
-import { type PortableEngine, portableLayers } from "../engine/portable/platform.ts"
+import { nativeLayers, type PortableEngine } from "../engine/portable/platform.ts"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
-import { PortableHost } from "../engine/portable/views.ts"
-import {
-	ChromeTransport,
-	PageTransport,
-	type ChromeTransportDefinition,
-	type PageTransportDefinition,
-} from "../engine/portable/transport.ts"
+import type { ChromeTransportDefinition, PageTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
 import type { NativeEngine, TaggedEngine } from "../engine/portable/native.ts"
@@ -170,6 +165,8 @@ const launch = (
 		const { web, exit, write, dispatch, listen, ask } = native
 		/** The engine beside the line's own, on a line of its own that names it, when there is one. */
 		const besideLine = beside && native.beside(beside.fields(profile.directory))
+		/** What a line to the engine beside carries, for what the smoke run writes to its pages itself. */
+		const besideNamed = beside && { ...beside.fields(profile.directory), engine: beside.tagged.tag }
 		/** The engine a tab opens in, which the check site names in a smoke run (`check.html`). */
 		const pagesName = besideLine?.name ?? web.name
 		yield* native.hear(heard)
@@ -378,9 +375,13 @@ const launch = (
 			// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
 			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 			Layer.provideMerge(
-				portableLayers(
-					engine.hooks,
-					{
+				nativeLayers({
+					pages: web,
+					chrome,
+					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
+					hooks: engine.hooks,
+					...(besideLine && beside && { engine: beside.compose(besideLine) }),
+					desktop: {
 						...(packaged && { packaged }),
 						// A smoke run asks no one anything: it keeps the stand-ins.
 						...(!smoke && {
@@ -452,20 +453,7 @@ const launch = (
 						appearance: appearance.current,
 						appearanceChanges: appearance.changes,
 					},
-					besideLine && beside?.compose(besideLine),
-				).pipe(
-					Layer.provide(
-						Layer.mergeAll(
-							Layer.succeed(PageTransport, PageTransport.of(web)),
-							Layer.succeed(ChromeTransport, ChromeTransport.of(chrome)),
-							Layer.succeed(PortableHost, {
-								root: profile.directory,
-								persistent: !smoke,
-								idStep: 1,
-							}),
-						),
-					),
-				),
+				}),
 			),
 		)
 		const mainLoop = Effect.gen(function* () {
@@ -633,13 +621,34 @@ const launch = (
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
 				yield* checkDownloads(page)
-				// A press on a page needs the window on screen, as a sheet over it does.
+				/**
+				 * A press goes to the engine of the page pressed, as everything sent to its pages does: the
+				 * engine beside names itself, and a WebKit page's press is the host line's. The page pressed
+				 * is the tab in front, whose engine the trial names.
+				 */
+				const pressedIn = (target: Page) => {
+					const front = browser.activeTabId()
+					const shown = front !== null && browser.contentsOf(front) === target
+					return besideNamed && shown && browser.state().engineTrial?.current === "Chromium"
+						? besideNamed
+						: {}
+				}
+				// A press on a page needs the window on screen.
 				yield* checkPages(
 					page,
 					replay
 						? undefined
 						: (target, x, y, keys) =>
-								write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...keys })),
+								write(
+									JSON.stringify({
+										op: "testClick",
+										id: target.id,
+										x,
+										y,
+										...keys,
+										...pressedIn(target),
+									}),
+								),
 				)
 				const second = browser.openTab("about:blank", true, "Today")
 				yield* wait(() => browser.activeTabId() === second && rows === 2)

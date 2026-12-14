@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Effect } from "effect"
+import { ShellCommand } from "@bark/protocol"
 import { type CookieDetails, EngineTrial } from "@bark/engine"
 import { webAddress } from "../web-address.ts"
 import { CHROMIUM_TAG, chromium } from "./chromium/engine.ts"
@@ -130,7 +131,8 @@ describe("Chromium beside WebKit", () => {
 					expect(memory.live.has(browser.contentsOf(inWebKit)!.id)).toBe(true)
 					// Chromium's pages count down, so a window stacks pages of both by id.
 					expect(chromiumPage).toBeLessThan(0)
-					expect(engine.version).toBe("Memory and Memory")
+					// Chromium beside the memory host, by the same factory as the Rune host.
+					expect(engine.version).toBe("Chromium and Memory")
 				}),
 			{ trial: "Hybrid" },
 		))
@@ -349,6 +351,82 @@ describe("Chromium beside WebKit", () => {
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					while (browser.state().engineTrial?.current !== "Chromium") yield* Effect.sleep(1)
 					while (valueIn(chromium) !== "webkit") yield* Effect.sleep(1)
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("keeps each engine's downloads apart when both number one the same on the one native line", () =>
+		withBrowser(
+			(browser, memory, _engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					const profile = browser.session().profile
+					const inChromium = chromium.downloads.start({
+						profile,
+						url: "https://a.example/one.txt",
+						content: "one",
+					})
+					const inWebKit = memory.downloads.start({
+						profile,
+						url: "https://www.netflix.com/two.txt",
+						content: "two!",
+					})
+					// Each engine numbers its own downloads (Chromium's are CEF's ids), from the same number.
+					expect(inChromium).toBe(inWebKit)
+					const listed = (name: string) =>
+						browser.state().downloads.find((each) => each.name === name)
+					const ops = (on: typeof memory, op: string) =>
+						on.commands.filter((each) => each.op === op)
+					yield* until(() => listed("one.txt") !== undefined && listed("two.txt") !== undefined)
+					// Each is placed by the engine it is in, under its own id, and in no other.
+					expect(ops(chromium, "downloadTo")).toMatchObject([{ download: inChromium }])
+					expect(ops(memory, "downloadTo")).toMatchObject([{ download: inWebKit }])
+					const placed = chromium.commands.find((each) => each.op === "downloadTo")
+					expect(placed?.op === "downloadTo" && placed.path).toMatch(/one\.txt\.part$/)
+					chromium.downloads.arrive(inChromium)
+					yield* until(() => listed("one.txt")?.state === "Completed")
+					expect(listed("two.txt")?.state).toBe("Progressing")
+					browser.run(ShellCommand.cases.CancelDownload.make({ id: listed("two.txt")!.id }))
+					expect(ops(memory, "downloadCancel")).toEqual([
+						{ op: "downloadCancel", id: 0, download: inWebKit },
+					])
+					expect(ops(chromium, "downloadCancel")).toEqual([])
+					yield* until(() => listed("two.txt")?.state === "Cancelled")
+					expect(listed("one.txt")?.state).toBe("Completed")
+				}),
+			{ trial: "Hybrid" },
+		))
+
+	it("answers each engine's requests from the one table while both engines' are under way", () =>
+		withBrowser(
+			(browser, memory, _engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					const cookie = (name: string, value: string): CookieDetails => ({
+						url: "https://a.example/",
+						name,
+						value,
+						path: "/",
+						secure: true,
+						httpOnly: false,
+						sameSite: "lax",
+					})
+					chromium.jars.set("default", [cookie("chromium", "1")])
+					memory.jars.set("default", [cookie("webkit", "2")])
+					const trial = yield* EngineTrial
+					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					const session = browser.session()
+					// Each carry asks both engines for their cookies and sets them in the other, at once:
+					// requests of both engines are under way on the line together, each with its own serial.
+					yield* Effect.all(
+						[
+							trial.carryCookies(session, "https://a.example/", "WebKit", "Fill"),
+							trial.carryCookies(session, "https://a.example/", "Chromium", "Fill"),
+						],
+						{ concurrency: "unbounded" },
+					)
+					const names = (on: typeof memory) =>
+						(on.jars.get("default") ?? []).map((each) => each.name).toSorted()
+					expect(names(chromium)).toEqual(["chromium", "webkit"])
+					expect(names(memory)).toEqual(["chromium", "webkit"])
 				}),
 			{ trial: "Hybrid" },
 		))

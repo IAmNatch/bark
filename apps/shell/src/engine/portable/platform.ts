@@ -4,7 +4,7 @@
  * Each of the four is a layer of its own (`portableEngine`, `windows.ts`, `ui.ts`, `desktop.ts`), over the
  * views they share (`views.ts`). What one engine does that another does not is its `EngineHooks`.
  */
-import { Effect, FiberSet, Layer, Stream } from "effect"
+import { Context, Effect, FiberSet, Layer, Stream } from "effect"
 import { constVoid } from "effect/Function"
 import { createHash } from "node:crypto"
 import {
@@ -22,6 +22,8 @@ import {
 	type View,
 } from "@bark/engine"
 import {
+	ChromeTransport,
+	type ChromeTransportDefinition,
 	Event,
 	events,
 	oneLine,
@@ -85,6 +87,22 @@ export interface EngineHooks {
 	readonly processesGone?: EngineDefinition["processesGone"]
 }
 
+/**
+ * Every profile's site zooms (`zoom.ts`), one store for the host: each engine's session of a profile opens
+ * it, and engines beside each other share the profile's sizes and the one file they are kept in.
+ */
+class SiteZoomStore extends Context.Service<SiteZoomStore, ReturnType<typeof makeSiteZooms>>()(
+	"bark/SiteZoomStore",
+) {
+	static readonly layer = Layer.effect(
+		SiteZoomStore,
+		Effect.gen(function* () {
+			const { root, persistent } = yield* PortableHost
+			return makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
+		}),
+	)
+}
+
 /** A store's name from the folder and the profile, for an engine that has no way of its own. */
 const hashedStore = (root: string, profile: string) =>
 	createHash("sha256").update(`${root}\0${profile}`).digest("hex").slice(0, 32)
@@ -117,7 +135,7 @@ export const portableEngine = (hooks: EngineHooks = {}) =>
 			const pageMenus = makePageMenus(transport)
 			/** A page's renderer that went unasked (`Engine.processesGone`). */
 			const renderersGone = events<ProcessGone>()
-			const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
+			const zooms = yield* SiteZoomStore
 			/**
 			 * Each open session's zooms. A site made another size is that size in every page of the profile on
 			 * it, and no other page changes.
@@ -302,20 +320,47 @@ export const besideEngine = (hooks: EngineHooks, line: PageTransportDefinition) 
 	)
 
 /** What makes the browser's `Engine` on a portable host, from the host's page line and views. */
-export type PortableEngine = Layer.Layer<Engine, never, PageTransport | PortableViews | PortableHost>
+export type PortableEngine = Layer.Layer<
+	Engine,
+	never,
+	PageTransport | PortableViews | PortableHost | SiteZoomStore
+>
 
 /**
  * The four services of a portable host (Engine, WindowHost, UiHost and Desktop) over the views they share,
  * from its two lines (`PageTransport`, `ChromeTransport`) and where it keeps things (`PortableHost`). The
  * engine is the page line's, with `hooks`, unless another is given, such as two composed (`engine/hybrid.ts`).
  */
-export const portableLayers = (hooks: EngineHooks = {}, desktop?: HostDesktop, engine?: PortableEngine) =>
+const portableLayers = (hooks: EngineHooks = {}, desktop?: HostDesktop, engine?: PortableEngine) =>
 	Layer.mergeAll(
 		engine ?? portableEngine(hooks),
 		portableWindows,
 		portableUi,
 		portableDesktop(desktop),
-	).pipe(Layer.provide(PortableViews.layer))
+	).pipe(Layer.provide(Layer.merge(PortableViews.layer, SiteZoomStore.layer)))
+
+/**
+ * A portable host on a native process's line (`nativeTransport`), as the Rune host is and as the tests
+ * make one over memory engines: its own engine's pages on the line's `pages`, its windows and UI on
+ * `chrome`, and, when an engine is beside it, the browser's `Engine` composed of both (`engine`).
+ */
+export const nativeLayers = (options: {
+	readonly pages: PageTransportDefinition
+	readonly chrome: ChromeTransportDefinition
+	readonly host: PortableHost["Service"]
+	readonly hooks?: EngineHooks
+	readonly desktop?: HostDesktop
+	readonly engine?: PortableEngine
+}) =>
+	portableLayers(options.hooks, options.desktop, options.engine).pipe(
+		Layer.provide(
+			Layer.mergeAll(
+				Layer.succeed(PageTransport, PageTransport.of(options.pages)),
+				Layer.succeed(ChromeTransport, ChromeTransport.of(options.chrome)),
+				Layer.succeed(PortableHost, options.host),
+			),
+		),
+	)
 
 /**
  * A portable host on one line (`Transport`), as the memory host and a host under test are. With
