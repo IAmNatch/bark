@@ -32,9 +32,11 @@ if (engines.length === 0)
 	throw new Error("No engine to run: BARK_SMOKE_ENGINES is " + process.env.BARK_SMOKE_ENGINES)
 const offscreen = process.env.BARK_RUNE_INPUT === "offscreen"
 const children = new Set<ReturnType<typeof fork>>()
+/** Whether the trial is stopping (a signal, or its time ran out): it fails, and starts no other run. */
 let stopping = false
 const stop = () => {
 	stopping = true
+	process.exitCode = 1
 	for (const child of children) child.kill()
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop)
@@ -47,8 +49,10 @@ const mark = (from: Readable | null, engine: Engine, to: NodeJS.WriteStream) => 
 
 /** One smoke run: whether it passed. */
 const run = async (engine: Engine) => {
-	const profile = mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`))
 	const address = await serveCheck(true)
+	// Stopped while the check site started: no process is made that nothing would stop.
+	if (stopping) return false
+	const profile = mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`))
 	console.log(`[${engine}] Starting Bark Rune`)
 	const child = fork(join(import.meta.dirname, "smoke-main.js"), [], {
 		silent: true,
@@ -86,12 +90,16 @@ const run = async (engine: Engine) => {
 const limit = 90_000 * (offscreen ? 1 : engines.length)
 setTimeout(() => {
 	console.error("Engine trial timed out")
-	process.exitCode = 1
 	stop()
 }, limit).unref()
 
 const passed: Array<boolean> = []
 if (offscreen) passed.push(...(await Promise.all(engines.map(run))))
-else for (const engine of engines) passed.push(await run(engine))
-if (passed.includes(false)) process.exitCode = 1
+else
+	for (const engine of engines) {
+		// A run stopped or timed out ends the trial: the next engine's run is not started.
+		if (stopping) break
+		passed.push(await run(engine))
+	}
+if (stopping || passed.length < engines.length || passed.includes(false)) process.exitCode = 1
 else console.log("Smoke passed in", engines.join(" and "))

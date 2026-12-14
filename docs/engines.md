@@ -229,7 +229,14 @@ the browser's `Engine`, and WebKit the other engine of `EngineTrial`, so each si
 rule names ([`site-engines.ts`](../apps/shell/src/site-engines.ts)). Streaming sites whose DRM plays at full
 quality only through FairPlay open in WebKit. Moving a site to the other engine moves its tab with it, and
 carries the site's cookies along. What concerns a profile's data (clearing it, its certificates, a mod's
-page menu) reaches both. The tests build the same layers over memory lines
+page menu) reaches both, and a site's zoom is the profile's in either: both engines' sessions of a
+profile share one map of sizes (`SiteZoomStore`), which goes once the last of them closes.
+
+`chromiumBeside` (in `hybrid.ts`) gives the roles: WebKit's pages on the host's line, Chromium's on the
+tagged line beside it with the folder its data is in, and the engine composed of both; `nativeLayers`
+puts that engine and the host's lines under the browser. The Rune host and the tests use both. The tests
+run them over memory engines on one native line (`memoryNative`), so commands, answers, tags, serials and
+downloads cross it as JSON lines, as the native process's do
 ([`test-browser.ts`](../apps/shell/src/engine/portable/test-browser.ts), `trial: "Hybrid"`).
 
 Both engines share the native process's one line ([`native.ts`](../apps/shell/src/engine/portable/native.ts)):
@@ -243,6 +250,9 @@ Both engines share the native process's one line ([`native.ts`](../apps/shell/sr
   or Chromium's. Nothing is routed by an id's sign. A download's id is CEF's own (`item.id()`), and one
   Chromium refuses counts from 2³¹. Questions are numbered by each engine, each answered on the line that
   asked it, and an answer counts only if it names the page that asked (`answerPage` in WebKit too).
+- The desktop gives a command that names an engine to the page host before it looks at anything else
+  about it (`command` in [`AppHost.swift`](../apps/shell/native/macos/AppHost.swift)), and `HybridPages`
+  routes it by the tag alone.
 
 Natively, CEF runs in Rune's run loop with an external message pump.
 
@@ -251,9 +261,18 @@ Natively, CEF runs in Rune's run loop with an external message pump.
 - Back and Forward are Chromium's, and each commit and move within a document says how it stepped along
   them, as WebKit's do.
 - A script's value, an isolated world and a picture of the page go through the DevTools protocol, which
-  the browser process speaks without code of Bark's in the renderer.
+  the browser process speaks without code of Bark's in the renderer. Each message's answer is waited for
+  by the browser it went to; when that browser's agent detaches, what it owed is taken at once and failed,
+  so an agent that replaces it keeps its own answers. An isolated world is kept only for the document it
+  was made in.
 - Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
-  shell. A page's icon is found as a WebKit page's is: the page says where its icons may be, and Swift
+  shell. A popup, and a plain link pressed with ⌘ (a tab behind), ⇧⌘ (a tab in front), ⇧ (a window) or the
+  middle button (`OnOpenURLFromTab`), opens where it was asked, and the page stays where it is.
+  `view-source:` pages are Chromium's own.
+- A page's `alert`, `confirm`, `prompt` and the question before it leaves are sheets over its window, one
+  at a time and only while the page shows (`PageDialogs`, in `BarkHost`'s
+  [`Dialogs.swift`](../apps/shell/native/macos/Dialogs.swift), which WebKit's pages use too). A smoke run
+  answers each with its first button. A page's icon is found as a WebKit page's is: the page says where its icons may be, and Swift
   fetches the first that is a picture (`fetchIcon`), SVG too. A search in a window that is not key is
   stepped to its first match, which Chromium otherwise leaves unmarked. A session's cookies are read and
   set for carrying a sign-in between engines.
@@ -261,12 +280,17 @@ Natively, CEF runs in Rune's run loop with an external message pump.
   microphone and location are asked of the shell as a WebKit page asks them
   ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts),
   [`downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). Each engine has its own downloads
-  and questions, so nothing is answered twice. A download the shell starts goes to Chromium while the
+  and questions, so nothing is answered twice. A download cancelled before Chromium was told where it
+  goes ends at once; one cancelled once placed is cancelled as soon as Chromium gives what cancels it. A download the shell starts goes to Chromium while the
   session has a Chromium page open, and to WebKit otherwise. What else a site asks of Chromium
   (notifications, the clipboard, MIDI, the screen) is refused. Chromium's own sign-in prompt is off
   (`disable-chrome-login-prompt`), since CEF asks the shell only without it.
-- Clearing a site's data or the cache goes through the DevTools protocol of an open page of the
-  profile, which clears it for the whole profile.
+- Clearing a site's data or the cache goes through the DevTools protocol of a browser of the profile,
+  which clears it for the whole profile: an open page, or, with none open, a sweeper made for it in no
+  window and closed once it is done. Clearing the profile's data clears each origin the profile knows,
+  and removes the profile's folder whole when Chromium has not opened it in this process. Clearing the
+  cache is apart, and leaves the data. A site's cookies are found, then each deleted on its own, and the
+  clearing goes on once Chromium has said every deletion is done.
 - Chromium's calls to Google are switched off where a switch does it: background networking, component
   updates, sync, translation, optimization hints, Media Router, and autofill's server.
 
@@ -382,8 +406,12 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts)): Chromium, with WebKit beside it,
   and WebKit alone. Offscreen the two run at once; on screen they take turns, since a press goes to the
   window in front. Each line says which engine it is of (`[chromium]`, `[webkit]`).
-  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener, and Find selecting its match, are
-  checked in WebKit alone (see [Chromium in Rune](rune-chromium.md)).
+  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener, Find selecting its match and a
+  page's sound are checked in WebKit alone (see [Chromium in Rune](rune-chromium.md)); clearing a search
+  is checked in Chromium by a search for the same words starting again where the first did. A page's
+  dialogs are checked offscreen too, since a hidden window takes a sheet. A press on a page
+  (`testClick`) names the engine of the page pressed. On screen, a run that is stopped or times out ends
+  the trial, failed, without starting the next engine's.
 - `BARK_RUNE_MOTION_RUNS=4 bun run dev --smoke` alternates keyboard skips and full playback
   on a temporary profile, with a pointer skip during each onboarding replay. It also measures
   the overlay, popovers, Little Arc and mod surfaces. The report separates
@@ -495,9 +523,10 @@ desktop services.
    The [host](../apps/shell/src/macos/Rune.ts) supplies `PageTransport`, `ChromeTransport` and
    `PortableHost` (profile folder, persistence and view ID step) to `portableLayers(hooks, desktop)`.
    For hosts that use a single trusted transport for both pages and chrome, `portablePlatform`
-   combines them with `oneLine`. An engine beside the host's on the same native line is a `TaggedEngine`:
-   `nativeTransport` gives it a line of its own (`beside`), and `besideEngine` an engine layer over it,
-   which `portableLayers` takes composed with the first (`engine/hybrid.ts`).
+   combines them with `oneLine`. A host on a native process's line uses `nativeLayers`. An engine beside
+   the host's on the same native line is a `TaggedEngine`: `nativeTransport` gives it a line of its own
+   (`beside`), and `besideEngine` an engine layer over it, composed with the first (`chromiumBeside` in
+   `engine/hybrid.ts`), the same in the host and in its tests (`memoryNative`).
 
 ## Tab lifecycle
 

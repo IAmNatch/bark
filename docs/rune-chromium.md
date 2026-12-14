@@ -15,7 +15,9 @@ shows which of Chromium's calls the switches in `bark-chromium` leave.
 
 CEF in the native process, Chromium as the browser's engine with WebKit beside it by site, navigation and
 history, titles, favicons, Find, zoom, muting, printing, Developer Tools, scripts and isolated worlds,
-snapshots, crashes, links opened in a new tab, and cookies for carrying sign-ins between engines.
+snapshots, crashes, links opened in a new tab or window (a popup, and a plain link pressed with ⌘, ⇧⌘, ⇧
+or the middle button), `view-source:` pages, a page's `alert`, `confirm`, `prompt` and the question
+before it leaves, and cookies for carrying sign-ins between engines.
 
 ## Stage 2: what a page asks of the browser (mostly done)
 
@@ -29,6 +31,8 @@ Each of these is a `transport.ts` event that WebKit's pages already send, which 
 | Untrusted certificates               | `OnCertificateError`, to `Certificate`, with Chromium's name for the error |
 | Links for other apps (`mailto:`)     | `OnBeforeBrowse` for a scheme that is not the web's, to `External`         |
 | Clearing a site's data and the cache | DevTools `Storage.clearDataForOrigin` and `Network.clearBrowserCache`      |
+| Clearing a profile's data            | Each origin it knows, as a site's; its folder, before Chromium opens it    |
+| A page's dialogs                     | `CefJSDialogHandler`, as sheets, as WebKit's pages show theirs             |
 
 Still to come:
 
@@ -39,11 +43,14 @@ Still to come:
 | The tab's sound indicator              | Polling `HTMLMediaElement`s, since CEF's `AudioHandler` takes the sound from the speakers |
 
 Today a page's popup opens as a tab, without its opener, which is why the smoke run checks an opener in
-WebKit alone. Clearing the whole profile's data, rather than a site's, removes its cookies and cache and
-leaves each site's storage. With no Chromium page of the profile open, clearing fails rather than say it
-cleared what it could not, and a download the shell starts goes to WebKit. `cef::shutdown()` does not
-return in CEF 158: quitting closes every page and flushes each profile's cookies, then gives Chromium a
-second before the process ends.
+WebKit alone, and a tab has no sound indicator, which is why it checks a page's sound in WebKit alone.
+Clearing a profile's data clears each origin the profile knows (`Known` in `bark-chromium`): every origin
+its pages and their frames went to, kept beside its data so the list outlives the process. Data a site
+stored partitioned under another site, as a third-party frame does, is keyed by both, and is cleared
+only where `Storage.clearDataForOrigin` reaches it. A profile whose data Chromium has not opened in this
+process has its folder removed whole. A download the shell starts with no Chromium page of the profile
+open goes to WebKit. `cef::shutdown()` does not return in CEF 158: quitting closes every page and flushes
+each profile's cookies, then gives Chromium a second before the process ends.
 macOS gives the camera, microphone and location only to an app whose bundle says why it uses them, so
 the bare executable refuses them unasked, in Chromium as in WebKit: asking a person waits for stage 3's
 bundle.

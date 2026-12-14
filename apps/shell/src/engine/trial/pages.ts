@@ -21,11 +21,10 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
 /**
  * What a page asks of the browser around it, on `page`, which shows the check site in the tab in front:
  * full screen, a counted search, its dialogs, signing in, a link for another app, going Back and Forward
- * by itself, its media told to the player and back-to-tab, a link pressed with ⌘ and with ⇧⌘, and whether
- * it is heard. The page and the tabs are left as
- * they were.
+ * by itself, its media told to the player and back-to-tab, a link pressed with ⌘ and with ⇧⌘, and, in
+ * WebKit, whether it is heard. The page and the tabs are left as they were.
  *
- * `click` is absent where the window is not on screen: nothing can be pressed there, and no sheet shows.
+ * `click` is absent where the window is not on screen: nothing can be pressed there.
  */
 export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
 	const browser = yield* Browser
@@ -87,19 +86,35 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	if (heading === "WebKit" && (yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
 		return yield* Effect.die("Find did not select its match in the page")
 	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
-	yield* inPage("the match to be cleared", page, "getSelection().isCollapsed")
+	// What clearing undoes differs by engine. WebKit's match was the page's selection, checked above: it
+	// is collapsed again. Chromium marks its match without selecting it, and no script can see the mark:
+	// what is checked is that Chromium ended its search, so the same words searched again start a new one
+	// at the first search's match, rather than step on from the match it was left at.
+	if (heading === "WebKit") yield* inPage("the match to be cleared", page, "getSelection().isCollapsed")
+	else {
+		browser.run(search)
+		yield* until("the search after clearing", () => (found()?.active ?? 0) > 0)
+		const again = found()
+		if (again?.matches !== expected || again.active !== first.active)
+			return yield* Effect.die(
+				"Chromium's search went on after it was cleared: " +
+					JSON.stringify(again) +
+					", first " +
+					first.active,
+			)
+		browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
+	}
 	browser.run(ShellCommand.cases.CloseOverlay.make({}))
 	yield* settled
 	console.log("Find counted", expected, "matches, stepped to", next, "and cleared its match")
 
-	if (click) {
-		// Each is a sheet over the window, which a smoke run's host answers with its first button.
-		const said = yield* page.run(
-			`(()=>{const yes=confirm("Bark engine check: confirm");const typed=prompt("Bark engine check: prompt","typed");alert("Bark engine check: alert");return yes+"|"+typed})()`,
-		)
-		if (said !== "true|typed") return yield* Effect.die("A page's dialogs answered " + String(said))
-		console.log("A page's confirm, prompt and alert were shown and answered in turn")
-	}
+	// Each is a sheet over the window, which a smoke run's host answers with its first button: a hidden
+	// window takes a sheet as a shown one does, so this is checked offscreen too.
+	const said = yield* page.run(
+		`(()=>{const yes=confirm("Bark engine check: confirm");const typed=prompt("Bark engine check: prompt","typed");alert("Bark engine check: alert");return yes+"|"+typed})()`,
+	)
+	if (said !== "true|typed") return yield* Effect.die("A page's dialogs answered " + String(said))
+	console.log("A page's confirm, prompt and alert were shown and answered in turn")
 
 	const asking = browser.openTab(new URL(CHECK_SIGN_IN.path, address).href, true, "Today")
 	yield* until("to be asked to sign in", () => browser.state().signIn?.realm === CHECK_SIGN_IN.realm)
@@ -214,7 +229,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	yield* unmoved
 	console.log("A video back from Picture in Picture brought its tab forward")
 
-	if (!click) return console.log("No window on screen: dialogs, ⌘-click and sound were not checked")
+	if (!click) return console.log("No window on screen: ⌘-click and sound were not checked")
 
 	// The overlay's view lets the page have the pointer a moment after the state says a prompt went,
 	// so a press is made again until the page has felt one.
@@ -248,6 +263,14 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 		yield* settled
 	}
 	console.log("⌘-click opened its link in a tab behind, ⇧⌘-click in a tab in front")
+
+	// The tab's sound indicator is WebKit's alone: CEF says a page plays only to an `AudioHandler`, which
+	// takes the sound from the speakers, and polling the page's media elements misses Web Audio, which
+	// this check plays (`docs/rune-chromium.md`).
+	if (heading !== "WebKit")
+		return console.log(
+			"A page's sound and muting were not checked: Chromium's tabs have no sound indicator yet",
+		)
 
 	// A tone too quiet to hear, which WebKit still counts as playing.
 	yield* page.run(
