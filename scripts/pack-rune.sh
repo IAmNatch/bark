@@ -319,7 +319,12 @@ for helper in $HELPERS; do
 done
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
-sign apps/shell/macos/node.entitlements $C/MacOS/bark-node
+# x86_64 V8 needs unsigned executable memory as well as JIT (node-x64.entitlements says why).
+if [[ $ARCH == x64 ]]; then
+	sign apps/shell/macos/node-x64.entitlements $C/MacOS/bark-node
+else
+	sign apps/shell/macos/node.entitlements $C/MacOS/bark-node
+fi
 sign $ENTITLEMENTS $C/MacOS/bark-rune
 sign $ENTITLEMENTS $APP
 codesign --verify --deep --strict $APP

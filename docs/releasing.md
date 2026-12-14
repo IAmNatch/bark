@@ -92,8 +92,10 @@ updates itself.
 
 Everything is signed inside out with the hardened runtime and a timestamp. `bark-rune` and the app carry
 `apps/shell/macos/Bark.entitlements`: the camera, the microphone and the location, which pages ask for.
-`bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`), and `bark`
-Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
+`bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`); on Intel also
+`allow-unsigned-executable-memory`, since x86_64 V8 makes plain pages executable rather than mapping them
+with `MAP_JIT`, and aborts at start without it (`node-x64.entitlements`). `bark`
+carries Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
 need nothing of the app. Chromium's run in the helpers, each signed on its own: `bark-rune Helper
 (Renderer)` with `allow-jit`, for V8 (`apps/shell/macos/helper-renderer.entitlements`), `bark-rune Helper
 (GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), the plain `bark-rune Helper`, which

@@ -366,9 +366,7 @@ public func command(_ json: UnsafePointer<CChar>) {
   case "maximize": window.zoom(nil)
   case "minimize": window.miniaturize(nil)
   case "fullscreen":
-    if window.styleMask.contains(.fullScreen) != (cmd["value"] as? Bool) {
-      window.toggleFullScreen(nil)
-    }
+    setFullScreen(window, cmd["value"] as? Bool == true)
   case "buttons":
     for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
       window.standardWindowButton(button)?.isHidden = cmd["value"] as? Bool == false
