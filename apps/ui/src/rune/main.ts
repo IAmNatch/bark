@@ -19,6 +19,7 @@ import { splitDrag } from "./SplitDrag.ts"
 import { join } from "node:path"
 import { homedir } from "node:os"
 import { nativeDesktop, webPicture } from "./Desktop.ts"
+import { installAppMenu } from "./app-menu.ts"
 import { systemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "./Styles.ts"
 import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
@@ -560,6 +561,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 		const desktop = yield* Desktop
 		// The socket agents and the `bark` command connect to, while agent control is on.
 		yield* serveControl
+		// The menu bar's menus, which follow the browser (`app-menu.ts`).
+		yield* installAppMenu(write)
 		// From here what nothing else caught is logged in the browser, which reports it as it does its own
 		// errors, when the user shares usage (`telemetry.ts`).
 		const runFork = Effect.runForkWith(yield* Effect.context<never>())

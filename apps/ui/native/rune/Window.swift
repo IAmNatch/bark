@@ -264,16 +264,28 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
     key = "+"
   }
   guard let action = shortcuts[prefix + key] else { return false }
-  if id != mainId
-    && ![
-      "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut",
-      "ActualSize",
-    ].contains(action)
-  {
-    return false
-  }
+  if id != mainId && !windowActions.contains(action) { return false }
   emit("Shortcut", id, ["key": action])
   return true
+}
+
+/// What a window of its own (a Little Arc, Peek) runs on its own page; its other keys are the page's.
+private let windowActions: Set<String> = [
+  "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut", "ActualSize",
+]
+
+/// An action chosen in the menu bar (`Menu.swift`): run as its shortcut would be, in the window in
+/// front when that window runs it, and in Bark's otherwise.
+func runMenuAction(_ action: String) {
+  guard let main = mainId else { return }
+  let front = NSApp.keyWindow
+  if front !== content.window, windowActions.contains(action),
+    let id = windows.first(where: { $0.value.window === front })?.key
+  {
+    emit("Shortcut", id, ["key": action])
+    return
+  }
+  emit("Shortcut", main, ["key": action])
 }
 
 @_cdecl("bark_attach")
@@ -343,6 +355,10 @@ public func command(_ json: UnsafePointer<CChar>) {
       isARepeat: false, keyCode: code)
   {
     _ = shortcut(event, window: id)
+    return
+  }
+  if op == "appMenu" {
+    AppMenu.shared.install(cmd)
     return
   }
   if op == "sidebarClock" {
