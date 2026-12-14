@@ -17,23 +17,33 @@ CEF in the native process, Chromium as the browser's engine with WebKit beside i
 history, titles, favicons, Find, zoom, muting, printing, Developer Tools, scripts and isolated worlds,
 snapshots, crashes, links opened in a new tab, and cookies for carrying sign-ins between engines.
 
-## Stage 2: what a page asks of the browser
+## Stage 2: what a page asks of the browser (mostly done)
 
-Each of these is a `transport.ts` event that WebKit's pages already send, for CEF to send too:
+Each of these is a `transport.ts` event that WebKit's pages already send, which CEF now sends too:
 
-| Missing                                | From CEF                                                                             |
-| -------------------------------------- | ------------------------------------------------------------------------------------ |
-| Downloads                              | `CefDownloadHandler`, to `Download`, `DownloadProgress`, `DownloadDone`              |
-| Camera, microphone, location           | `CefPermissionHandler`, to `Permission`                                              |
-| HTTP sign-in                           | `CefRequestHandler::GetAuthCredentials`, to `SignIn`                                 |
-| Untrusted certificates                 | `OnCertificateError`, to `Certificate`                                               |
-| Links for other apps (`mailto:`)       | `OnProtocolExecution`, to `External`                                                 |
-| `window.open` windows (sign-in popups) | `OnBeforePopup` with the window's features, to `Open` with `NewWindow`, then `popup` |
-| Full screen                            | `OnFullscreenModeChange`, to `FullScreen`                                            |
-| The tab's sound indicator              | `OnAudioStreamStarted` and `Stopped`, to `Audio`                                     |
-| Clearing a site's data and the cache   | DevTools `Storage.clearDataForOrigin` and `Network.clearBrowserCache`                |
+| Done                                 | From CEF                                                                   |
+| ------------------------------------ | -------------------------------------------------------------------------- |
+| Downloads                            | `CefDownloadHandler`, to `Download`, `DownloadProgress`, `DownloadDone`    |
+| Camera, microphone, location         | `CefPermissionHandler`, to `Permission`                                    |
+| HTTP sign-in                         | `GetAuthCredentials` (on Chromium's network thread), to `SignIn`           |
+| Untrusted certificates               | `OnCertificateError`, to `Certificate`, with Chromium's name for the error |
+| Links for other apps (`mailto:`)     | `OnBeforeBrowse` for a scheme that is not the web's, to `External`         |
+| Clearing a site's data and the cache | DevTools `Storage.clearDataForOrigin` and `Network.clearBrowserCache`      |
 
-Today a page's popup opens as a tab, and a session's `clear` removes cookies only.
+Still to come:
+
+| Missing                                | How                                                                                       |
+| -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `window.open` windows (sign-in popups) | Let CEF make the popup in a container of the shell's, so it keeps its opener (`popup`)    |
+| Full screen                            | `OnFullscreenModeChange`, filling the window with the page's container                    |
+| The tab's sound indicator              | Polling `HTMLMediaElement`s, since CEF's `AudioHandler` takes the sound from the speakers |
+
+Today a page's popup opens as a tab, without its opener. Clearing the whole profile's data, rather than
+a site's, removes its cookies and cache and leaves each site's storage. With no Chromium page of the
+profile open, clearing removes cookies only, and a download the shell starts is cut off at once.
+macOS gives the camera, microphone and location only to an app whose bundle says why it uses them, so
+the bare executable refuses them unasked, in Chromium as in WebKit: asking a person waits for stage 3's
+bundle.
 
 ## Stage 3: an app bundle, the sandbox and signing
 

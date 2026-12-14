@@ -31,6 +31,27 @@ private var handlingSendEvent = false
 /// Gives Rune's `NSApp` what Chromium asks of the app it runs in: `CefAppProtocol`, whose methods say
 /// whether an event is being sent, and a `sendEvent:` that says so. The class is winit's, so its methods
 /// are added as it runs rather than by subclassing it.
+/// Whether the app says what it uses `permission` for, as a WebKit page's asking does (`described`).
+@_cdecl("bark_chromium_described")
+public func chromiumDescribed(_ permission: UnsafePointer<CChar>) -> Bool {
+  described(String(cString: permission))
+}
+
+/// The name of the app that opens `url`, as a copy Rust frees, or none.
+@_cdecl("bark_chromium_app_for")
+public func chromiumAppFor(_ url: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+  guard let url = URL(string: String(cString: url)),
+    let app = NSWorkspace.shared.urlForApplication(toOpen: url)
+  else { return nil }
+  return strdup(FileManager.default.displayName(atPath: app.path))
+}
+
+/// Opens a link in its app, once the person let it (`external`).
+@_cdecl("bark_chromium_open")
+public func chromiumOpen(_ url: UnsafePointer<CChar>) {
+  if let url = URL(string: String(cString: url)) { NSWorkspace.shared.open(url) }
+}
+
 @_cdecl("bark_chromium_app")
 public func chromiumApp() {
   guard let app = NSApp, let type: AnyClass = object_getClass(app) else { return }
@@ -91,6 +112,11 @@ func chromiumPage(_ op: String, _ id: Int, _ cmd: Object, _ json: UnsafePointer<
     } else if let serial = cmd["serial"] as? Int {
       reply(serial, nil, invalid)
     }
+    return true
+  }
+  // A download of Chromium's, which has a negative id as its pages do.
+  if op.hasPrefix("download"), let download = cmd["download"] as? Int, download < 0 {
+    chromiumCommand?(json, nil)
     return true
   }
   guard let view = chromiumViews[id] else { return false }

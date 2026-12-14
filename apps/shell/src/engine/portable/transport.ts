@@ -68,7 +68,7 @@ export type Command =
  */
 type DownloadCommand =
 	/** Downloads `url` in the profile's store, as a link to it would: `Download` follows. */
-	| { op: "download"; id: 0; profile: string; store: string | null; url: string }
+	| ({ op: "download"; id: 0; profile: string; store: string | null; url: string } & EngineTag)
 	/** Where the download is written: a file that is not there yet, in a folder that is. */
 	| { op: "downloadTo"; id: 0; download: number; path: string }
 	/** A pause keeps what arrived for `downloadResume`; one that cannot be resumed ends, `Interrupted`. */
@@ -190,7 +190,7 @@ export const Event = Schema.TaggedUnion({
 	SignIn: { id, serial: Schema.Int, host: Schema.String, realm: Schema.String, proxy: Schema.Boolean },
 	/**
 	 * A site's certificate is not trusted. The connection waits for `trust` with this `serial`. `error` is
-	 * Chromium's name for what is wrong with it, which the host's own `code` is translated to (`certError`);
+	 * Chromium's name for what is wrong with it, which a WebKit page's `code` is translated to (`certificateError`);
 	 * `mainFrame` is whether it is the page's own site rather than something the page loads.
 	 */
 	Certificate: {

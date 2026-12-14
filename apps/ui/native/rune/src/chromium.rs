@@ -93,6 +93,14 @@ unsafe extern "C" {
         work: extern "C" fn(*mut c_void),
     );
     fn dispatch_time(when: u64, delta: i64) -> u64;
+    /// Whether the app says what it uses a permission for (`Chromium.swift`).
+    fn bark_chromium_described(permission: *const c_char) -> bool;
+    /// The name of the app that opens a link, copied with `strdup`, or null.
+    fn bark_chromium_app_for(url: *const c_char) -> *mut c_char;
+    /// Opens a link in the app the system opens it in.
+    fn bark_chromium_open(url: *const c_char);
+    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
+    fn free(pointer: *mut c_void);
 }
 
 /// Offers Chromium pages to Swift when this build has the framework beside it.
@@ -189,7 +197,32 @@ struct Page {
     /// The isolated worlds made in its document, by the shell's number for each.
     worlds: HashMap<i64, i64>,
     answers: HashMap<i32, Answer>,
+    /// The profile it is in, whose downloads and data are its.
+    profile: String,
+    /// When the person last answered its question about another app: until `EXTERNAL_QUIET_MS` after,
+    /// it asks none, as a page that asks again as soon as it hears no would ask forever.
+    external_answered: Option<std::time::Instant>,
     _observer: Option<Registration>,
+}
+
+/// A question a page waits on, until the shell answers it with its serial (`transport.ts`).
+enum Question {
+    SignIn(AuthCallback),
+    Trust(Callback),
+    Media(MediaAccessCallback, u32),
+    Prompt(PermissionPromptCallback),
+    External(String),
+}
+
+/// A download, by Chromium's id for it, from when it starts until it ends.
+#[derive(Default)]
+struct Download {
+    /// Waits to hear where the download goes (`downloadTo`): nothing arrives before.
+    before: Option<BeforeDownloadCallback>,
+    /// What pauses, resumes and cancels it, as Chromium last gave it.
+    item: Option<DownloadItemCallback>,
+    /// The shell let it go before Chromium gave what cancels it.
+    cancelled: bool,
 }
 
 #[derive(Default)]
@@ -208,6 +241,17 @@ struct State {
     waiting: Vec<(Value, usize)>,
     /// Pages the shell let go of before Chromium had made them: closed as they are made.
     dropped: std::collections::HashSet<i64>,
+    /// Each page's profile, from when the shell asks for it.
+    profiles: HashMap<i64, String>,
+    /// The questions pages wait on, by serial, with the page that asked.
+    questions: HashMap<i64, (i64, Question)>,
+    last_question: i64,
+    downloads: HashMap<u32, Download>,
+    /// Downloads the shell started (`download`), by the browser and address they started in: those are
+    /// no page's.
+    starting: Vec<(i32, String)>,
+    /// The ids of downloads that never began, below every id Chromium gives one.
+    refused: i64,
 }
 
 thread_local!(static STATE: RefCell<Option<State>> = const { RefCell::new(None) });
@@ -316,6 +360,18 @@ fn apply(cmd: &Value, view: *mut c_void) {
             let Some(serial) = serial else { return };
             session(op, cmd, serial)
         }
+        "download" => start_download(cmd),
+        "downloadTo" | "downloadPause" | "downloadResume" | "downloadCancel" => {
+            let Some(download) = cmd.get("download").and_then(Value::as_i64) else {
+                return;
+            };
+            download_command(op, cmd, download)
+        }
+        "credentials" | "trust" | "external" | "permission" => {
+            if let Some(serial) = serial {
+                answer(op, cmd, serial)
+            }
+        }
         "retire" => {
             if let Some(profile) = string(cmd, "profile") {
                 with(|state| state.contexts.remove(&profile));
@@ -357,6 +413,7 @@ fn create(cmd: &Value, id: i64, view: *mut c_void) {
         );
     }
     let waits = with(|state| {
+        state.profiles.insert(id, profile.clone());
         if !state.ready {
             state.waiting.push((cmd.clone(), view as usize));
         }
@@ -418,6 +475,7 @@ fn made(id: i64, browser: Browser) {
     });
     with(|state| {
         state.ids.insert(browser.identifier(), id);
+        let profile = state.profiles.get(&id).cloned().unwrap_or_default();
         state.pages.insert(
             id,
             Page {
@@ -430,6 +488,8 @@ fn made(id: i64, browser: Browser) {
                 find: (String::new(), 0, 0),
                 worlds: HashMap::new(),
                 answers: HashMap::new(),
+                profile,
+                external_answered: None,
                 _observer: observer,
             },
         );
@@ -778,15 +838,385 @@ fn session(op: &str, cmd: &Value, serial: i64) {
             );
         }
         _ => {
-            // Every cookie of the profile's, or of the origin's host; its cache and storage are cleared
-            // with them by Chromium's own `Storage` method in a later step.
             let origin = string(cmd, "origin");
-            if cmd.get("cache").and_then(Value::as_bool) == Some(true) {
-                return reply(serial, Ok(Value::Null));
+            let cache = cmd.get("cache").and_then(Value::as_bool) == Some(true);
+            // Every cookie of the profile's, or of the origin's.
+            if !cache {
+                let url = origin.clone().unwrap_or_default();
+                manager.delete_cookies(Some(&CefString::from(url.as_str())), None, None);
             }
-            let url = origin.unwrap_or_default();
-            manager.delete_cookies(Some(&CefString::from(url.as_str())), None, None);
-            reply(serial, Ok(Value::Null));
+            // The cache and a site's storage are cleared by the DevTools protocol, which a page of the
+            // profile speaks for the whole profile. With none open, Chromium holds none of it in memory,
+            // and what is on disk stays until one is.
+            let page = with(|state| {
+                state
+                    .pages
+                    .iter()
+                    .find(|(_, page)| page.profile == profile)
+                    .map(|(id, _)| *id)
+            })
+            .flatten();
+            let Some(page) = page else {
+                return reply(serial, Ok(Value::Null));
+            };
+            let (method, params) = match origin.filter(|_| !cache) {
+                Some(origin) => (
+                    "Storage.clearDataForOrigin",
+                    json!({ "origin": origin, "storageTypes": "all" }),
+                ),
+                None => ("Network.clearBrowserCache", json!({})),
+            };
+            devtools(
+                page,
+                method,
+                params,
+                Box::new(move |_, result| reply(serial, result.map(|_| Value::Null))),
+            );
+        }
+    }
+}
+
+/// Asks the shell `tag` for the page `id`, which waits on `question` until it answers.
+fn ask(tag: &str, id: i64, question: Question, mut fields: Value) {
+    let Some(serial) = with(|state| {
+        state.last_question += 1;
+        state
+            .questions
+            .insert(state.last_question, (id, question));
+        state.last_question
+    }) else {
+        return;
+    };
+    fields["serial"] = serial.into();
+    emit(tag, id, fields);
+}
+
+/// The shell's answer to a question a page asked.
+fn answer(op: &str, cmd: &Value, serial: i64) {
+    let Some((id, question)) = with(|state| state.questions.remove(&serial)).flatten() else {
+        return;
+    };
+    let allowed = cmd.get("value").and_then(Value::as_bool) == Some(true);
+    match (op, question) {
+        ("credentials", Question::SignIn(callback)) => {
+            match (string(cmd, "username"), string(cmd, "password")) {
+                (Some(name), Some(password)) => callback.cont(
+                    Some(&CefString::from(name.as_str())),
+                    Some(&CefString::from(password.as_str())),
+                ),
+                // Nobody signs in: the load goes on to the server's own page for that.
+                _ => callback.cancel(),
+            }
+        }
+        ("trust", Question::Trust(callback)) => {
+            if allowed {
+                callback.cont()
+            } else {
+                callback.cancel()
+            }
+        }
+        ("permission", Question::Media(callback, asked)) => {
+            if allowed {
+                callback.cont(asked)
+            } else {
+                callback.cancel()
+            }
+        }
+        ("permission", Question::Prompt(callback)) => callback.cont(if allowed {
+            PermissionRequestResult::ACCEPT
+        } else {
+            PermissionRequestResult::DENY
+        }),
+        ("external", Question::External(url)) => {
+            with(|state| {
+                state
+                    .pages
+                    .get_mut(&id)
+                    .map(|page| page.external_answered = Some(std::time::Instant::now()))
+            });
+            if allowed && let Ok(url) = CString::new(url) {
+                // SAFETY: a C string that lives through the call, on the main thread.
+                unsafe { bark_chromium_open(url.as_ptr()) }
+            }
+        }
+        // An answer of another kind than the question: it stays asked.
+        (_, question) => {
+            with(|state| state.questions.insert(serial, (id, question)));
+        }
+    }
+}
+
+/// The page is gone: what it waited on is refused, since Chromium must hear an answer.
+fn forget_questions(id: i64) {
+    let asked = with(|state| {
+        let serials: Vec<i64> = state
+            .questions
+            .iter()
+            .filter(|(_, (page, _))| *page == id)
+            .map(|(serial, _)| *serial)
+            .collect();
+        serials
+            .into_iter()
+            .filter_map(|serial| state.questions.remove(&serial))
+            .map(|(_, question)| question)
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for question in asked {
+        match question {
+            Question::SignIn(callback) => callback.cancel(),
+            Question::Trust(callback) => callback.cancel(),
+            Question::Media(callback, _) => callback.cancel(),
+            Question::Prompt(callback) => callback.cont(PermissionRequestResult::DENY),
+            Question::External(_) => {}
+        }
+    }
+}
+
+/// Whether the app says what it uses `permission` for (its `Info.plist`), without which macOS ends it
+/// when a page asks: a bare executable says nothing, so nobody is asked.
+fn described(permission: &str) -> bool {
+    let Ok(name) = CString::new(permission) else {
+        return false;
+    };
+    // SAFETY: a C string that lives through the call, on the main thread.
+    unsafe { bark_chromium_described(name.as_ptr()) }
+}
+
+/// The origin of `url` as the site controls name a site, `scheme://host[:port]`, or none for an address
+/// that has no host.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    let default = match scheme {
+        "https" | "wss" => ":443",
+        "http" | "ws" => ":80",
+        _ => "",
+    };
+    let authority = authority.strip_suffix(default).unwrap_or(authority);
+    Some(format!("{}://{}", scheme.to_lowercase(), authority.to_lowercase()))
+}
+
+/// Whether `origin` is the page's own, rather than that of a frame in it.
+fn own_origin(id: i64, origin: &str) -> bool {
+    with(|state| {
+        state
+            .pages
+            .get(&id)
+            .is_some_and(|page| origin_of(&page.url).as_deref() == Some(origin))
+    })
+    .unwrap_or(false)
+}
+
+/// What a page asks for, as the shell names it (`Permission` in `transport.ts`): none when it asks for
+/// anything else, or anything the app cannot have.
+fn permissions_of(asked: &[(bool, &'static str)]) -> Option<Vec<&'static str>> {
+    let named: Vec<&'static str> = asked
+        .iter()
+        .filter(|(wanted, _)| *wanted)
+        .map(|(_, name)| *name)
+        .collect();
+    (!named.is_empty() && named.iter().all(|name| described(name))).then_some(named)
+}
+
+/// Chromium's names for what is wrong with a certificate (`net/base/net_error_list.h`), which the
+/// browser has words for.
+fn certificate_error(code: i32) -> &'static str {
+    match code {
+        -200 => "net::ERR_CERT_COMMON_NAME_INVALID",
+        -201 => "net::ERR_CERT_DATE_INVALID",
+        -202 => "net::ERR_CERT_AUTHORITY_INVALID",
+        -203 => "net::ERR_CERT_CONTAINS_ERRORS",
+        -204 => "net::ERR_CERT_NO_REVOCATION_MECHANISM",
+        -205 => "net::ERR_CERT_UNABLE_TO_CHECK_REVOCATION",
+        -206 => "net::ERR_CERT_REVOKED",
+        -208 => "net::ERR_CERT_WEAK_SIGNATURE_ALGORITHM",
+        -210 => "net::ERR_CERT_NON_UNIQUE_NAME",
+        -211 => "net::ERR_CERT_WEAK_KEY",
+        -212 => "net::ERR_CERT_NAME_CONSTRAINT_VIOLATION",
+        -213 => "net::ERR_CERT_VALIDITY_TOO_LONG",
+        -214 => "net::ERR_CERTIFICATE_TRANSPARENCY_REQUIRED",
+        -216 => "net::ERR_CERT_KNOWN_INTERCEPTION_BLOCKED",
+        _ => "net::ERR_CERT_INVALID",
+    }
+}
+
+/// The certificate's fingerprint as WebKit's pages give it: `sha256/` and the base64 of the SHA-256 of
+/// its DER bytes.
+fn fingerprint(info: &Sslinfo) -> String {
+    use base64::Engine as _;
+    let Some(der) = info.x509_certificate().and_then(|cert| cert.derencoded()) else {
+        return String::new();
+    };
+    let mut bytes = vec![0; der.size()];
+    der.data(Some(&mut bytes), 0);
+    let mut digest = [0u8; 32];
+    // SAFETY: the digest has the 32 bytes SHA-256 writes; the bytes live through the call.
+    unsafe { CC_SHA256(bytes.as_ptr().cast(), bytes.len() as u32, digest.as_mut_ptr()) };
+    format!(
+        "sha256/{}",
+        base64::engine::general_purpose::STANDARD.encode(digest)
+    )
+}
+
+/// The schemes a page goes to itself; any other is a link another app opens.
+const WEB_SCHEMES: [&str; 14] = [
+    "http",
+    "https",
+    "about",
+    "data",
+    "blob",
+    "file",
+    "javascript",
+    "ws",
+    "wss",
+    "filesystem",
+    "chrome",
+    "chrome-error",
+    "devtools",
+    "view-source",
+];
+
+/// The name of the app that opens `url`, when one does.
+fn app_for(url: &str) -> Option<String> {
+    let url = CString::new(url).ok()?;
+    // SAFETY: a C string that lives through the call; Swift gives a copy of its own, or null.
+    let name = unsafe { bark_chromium_app_for(url.as_ptr()) };
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: a C string Swift made with `strdup`, freed once read.
+    let text = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    unsafe { free(name.cast()) };
+    Some(text)
+}
+
+/// The page went to a link another app opens: it stays where it is, and the shell asks the person,
+/// one question at a time, and none for a while after one is answered. A frame asks only when a
+/// person pressed something in it.
+fn external(id: i64, url: String, source: String, main_frame: bool, gesture: bool) {
+    let quiet = with(|state| {
+        let asking = state
+            .questions
+            .values()
+            .any(|(page, question)| *page == id && matches!(question, Question::External(_)));
+        let answered = state
+            .pages
+            .get(&id)
+            .and_then(|page| page.external_answered)
+            .is_some_and(|at| at.elapsed().as_millis() < EXTERNAL_QUIET_MS);
+        asking || answered
+    })
+    .unwrap_or(true);
+    if quiet || !(main_frame || gesture) {
+        return;
+    }
+    let Some(app) = app_for(&url) else { return };
+    ask(
+        "External",
+        id,
+        Question::External(url.clone()),
+        json!({ "url": url, "app": app, "source": source, "mainFrame": main_frame }),
+    );
+}
+
+const EXTERNAL_QUIET_MS: u128 = 3000;
+
+/// Downloads `url` in the profile, as a link to it would, in a page of the profile's (`download` in
+/// `transport.ts`). With none open there is nothing to download in: it starts, and is cut off.
+fn start_download(cmd: &Value) {
+    let (Some(profile), Some(url)) = (string(cmd, "profile"), string(cmd, "url")) else {
+        return;
+    };
+    let browser = with(|state| {
+        state
+            .pages
+            .values()
+            .find(|page| page.profile == profile)
+            .map(|page| page.browser.clone())
+    })
+    .flatten();
+    let Some(host) = browser.as_ref().and_then(Browser::host) else {
+        let Some(id) = with(|state| {
+            state.refused -= 1;
+            state.refused
+        }) else {
+            return;
+        };
+        let name = url
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("download");
+        emit(
+            "Download",
+            REFUSED_DOWNLOADS + id,
+            json!({ "profile": profile, "name": name, "url": url }),
+        );
+        return emit(
+            "DownloadDone",
+            REFUSED_DOWNLOADS + id,
+            json!({ "state": "Interrupted", "message": "No Chromium page of the profile is open." }),
+        );
+    };
+    if let Some(browser) = &browser {
+        let key = browser.identifier();
+        with(|state| state.starting.push((key, url.clone())));
+    }
+    host.start_download(Some(&CefString::from(url.as_str())));
+}
+
+/// Where the ids of downloads that never began start, below every one Chromium gives (`download_id`).
+const REFUSED_DOWNLOADS: i64 = -(1 << 33);
+
+/// The shell's id for Chromium's download: negative, as the shell's Chromium pages are.
+fn download_id(id: u32) -> i64 {
+    -i64::from(id) - 1
+}
+
+fn download_command(op: &str, cmd: &Value, download: i64) {
+    let Ok(key) = u32::try_from(-download - 1) else {
+        return;
+    };
+    let (before, item) = with(|state| {
+        let Some(found) = state.downloads.get_mut(&key) else {
+            return (None, None);
+        };
+        match op {
+            "downloadTo" => (found.before.take(), None),
+            "downloadCancel" => {
+                found.cancelled = found.item.is_none();
+                (None, found.item.clone())
+            }
+            _ => (None, found.item.clone()),
+        }
+    })
+    .unwrap_or((None, None));
+    match op {
+        "downloadTo" => {
+            let path = string(cmd, "path").unwrap_or_default();
+            if let Some(before) = before {
+                before.cont(Some(&CefString::from(path.as_str())), 0)
+            }
+        }
+        "downloadPause" => {
+            if let Some(item) = item {
+                item.pause()
+            }
+        }
+        "downloadResume" => {
+            if let Some(item) = item {
+                item.resume()
+            }
+        }
+        _ => {
+            if let Some(item) = item {
+                item.cancel()
+            }
         }
     }
 }
@@ -951,6 +1381,9 @@ wrap_app! {
                 "no-default-browser-check",
                 "no-first-run",
                 "metrics-recording-only",
+                // Signing in to a server is asked of the shell (`auth_credentials`), not in Chrome's
+                // own prompt, which a page in a view of Bark's has nowhere to show.
+                "disable-chrome-login-prompt",
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
             }
@@ -1013,6 +1446,12 @@ wrap_client! {
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(BarkRequests::new())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(BarkDownloads::new())
+        }
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(BarkPermissions::new())
         }
     }
 }
@@ -1296,11 +1735,16 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             let key = browser.identifier();
-            with(|state| {
-                if let Some(id) = state.ids.remove(&key) {
-                    state.pages.remove(&id);
-                }
-            });
+            let id = with(|state| {
+                let id = state.ids.remove(&key)?;
+                state.pages.remove(&id);
+                state.profiles.remove(&id);
+                Some(id)
+            })
+            .flatten();
+            if let Some(id) = id {
+                forget_questions(id);
+            }
         }
     }
 }
@@ -1374,6 +1818,275 @@ wrap_request_handler! {
                 emit("Crash", id, json!({}));
             }
         }
+
+        fn on_before_browse(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            user_gesture: ::std::os::raw::c_int,
+            _is_redirect: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            let Some(request) = request else { return 0 };
+            let url = CefString::from(&request.url()).to_string();
+            let scheme = url.split(':').next().unwrap_or_default().to_lowercase();
+            if WEB_SCHEMES.contains(&scheme.as_str()) {
+                return 0;
+            }
+            // A link another app opens never loads here, whether or not the person lets it open.
+            let Some(id) = page_of(browser) else { return 1 };
+            let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
+            let source = frame
+                .filter(|frame| frame.is_main() != 1)
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .or_else(|| with(|state| state.pages.get(&id).map(|page| page.url.clone())).flatten())
+                .unwrap_or_default();
+            later(0, Box::new(move || external(id, url, source, main_frame, user_gesture == 1)));
+            1
+        }
+
+        fn auth_credentials(
+            &self,
+            browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            is_proxy: ::std::os::raw::c_int,
+            host: Option<&CefString>,
+            port: ::std::os::raw::c_int,
+            realm: Option<&CefString>,
+            _scheme: Option<&CefString>,
+            callback: Option<&mut AuthCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(browser), Some(callback)) = (browser, callback) else { return 0 };
+            let host = host.map(text).unwrap_or_default();
+            let proxy = is_proxy == 1;
+            let secure = origin_url.map(text).is_none_or(|url| !url.starts_with("http:"));
+            let host = if proxy || port != if secure { 443 } else { 80 } {
+                format!("{host}:{port}")
+            } else {
+                host
+            };
+            let realm = realm.map(text).unwrap_or_default();
+            let (mut browser, callback) = (browser.clone(), callback.clone());
+            // Chromium asks on its network thread; the pages are the main thread's.
+            later(0, Box::new(move || {
+                let Some(id) = page_of(Some(&mut browser)) else { return callback.cancel() };
+                ask(
+                    "SignIn",
+                    id,
+                    Question::SignIn(callback),
+                    json!({ "host": host, "realm": realm, "proxy": proxy }),
+                );
+            }));
+            1
+        }
+
+        fn on_certificate_error(
+            &self,
+            browser: Option<&mut Browser>,
+            cert_error: Errorcode,
+            request_url: Option<&CefString>,
+            ssl_info: Option<&mut Sslinfo>,
+            callback: Option<&mut Callback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let code = sys::cef_errorcode_t::from(cert_error) as i32;
+            // Chromium asks only of what a frame goes to.
+            ask(
+                "Certificate",
+                id,
+                Question::Trust(callback.clone()),
+                json!({
+                    "url": request_url.map(text).unwrap_or_default(),
+                    "error": certificate_error(code),
+                    "fingerprint": ssl_info.map(|info| fingerprint(info)).unwrap_or_default(),
+                    "mainFrame": true,
+                }),
+            );
+            1
+        }
+    }
+}
+
+wrap_permission_handler! {
+    struct BarkPermissions;
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            use sys::cef_media_access_permission_types_t as M;
+            let audio = M::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
+            let video = M::CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE as u32;
+            // The screen, or what it plays, is never given.
+            let asked = permissions_of(&[
+                (requested_permissions & video != 0, "Camera"),
+                (requested_permissions & audio != 0, "Microphone"),
+            ]);
+            let Some(permissions) = asked.filter(|_| requested_permissions & !(audio | video) == 0)
+            else {
+                callback.cancel();
+                return 1;
+            };
+            let source = requesting_origin.map(text).and_then(|url| origin_of(&url)).unwrap_or_default();
+            ask(
+                "Permission",
+                id,
+                Question::Media(callback.clone(), requested_permissions),
+                json!({
+                    "permissions": permissions,
+                    "source": source,
+                    "mainFrame": frame.is_none_or(|frame| frame.is_main() == 1),
+                }),
+            );
+            1
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            use sys::cef_permission_request_types_t as P;
+            let camera = P::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32;
+            let microphone = P::CEF_PERMISSION_TYPE_MIC_STREAM as u32;
+            let location = P::CEF_PERMISSION_TYPE_GEOLOCATION as u32;
+            // Anything else a site asks of Chromium (notifications, the clipboard, MIDI) is refused.
+            let asked = permissions_of(&[
+                (requested_permissions & camera != 0, "Camera"),
+                (requested_permissions & microphone != 0, "Microphone"),
+                (requested_permissions & location != 0, "Location"),
+            ]);
+            let Some(permissions) =
+                asked.filter(|_| requested_permissions & !(camera | microphone | location) == 0)
+            else {
+                callback.cont(PermissionRequestResult::DENY);
+                return 1;
+            };
+            let source = requesting_origin.map(text).and_then(|url| origin_of(&url)).unwrap_or_default();
+            ask(
+                "Permission",
+                id,
+                Question::Prompt(callback.clone()),
+                json!({
+                    "permissions": permissions,
+                    "mainFrame": own_origin(id, &source),
+                    "source": source,
+                }),
+            );
+            1
+        }
+    }
+}
+
+wrap_download_handler! {
+    struct BarkDownloads;
+
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _request_method: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(browser), Some(item), Some(callback)) = (browser, download_item, callback)
+            else {
+                return 0;
+            };
+            let key = browser.identifier();
+            let url = CefString::from(&item.url()).to_string();
+            let Some((page, profile, shell)) = with(|state| {
+                let page = *state.ids.get(&key)?;
+                let profile = state.pages.get(&page)?.profile.clone();
+                let started = state.starting.iter().position(|(at, from)| *at == key && *from == url);
+                let shell = started.map(|at| state.starting.remove(at)).is_some();
+                state.downloads.insert(
+                    item.id(),
+                    Download { before: Some(callback.clone()), ..Default::default() },
+                );
+                Some((page, profile, shell))
+            })
+            .flatten() else {
+                return 0;
+            };
+            let mut fields = json!({
+                "profile": profile,
+                "url": url,
+                "name": suggested_name.map(text).unwrap_or_default(),
+            });
+            if !shell {
+                fields["page"] = page.into();
+            }
+            if item.total_bytes() > 0 {
+                fields["total"] = item.total_bytes().into();
+            }
+            emit("Download", download_id(item.id()), fields);
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else { return };
+            let key = item.id();
+            let id = download_id(key);
+            let ended = if item.is_complete() == 1 {
+                Some("Completed")
+            } else if item.is_canceled() == 1 {
+                Some("Cancelled")
+            } else if item.is_interrupted() == 1 {
+                Some("Interrupted")
+            } else {
+                None
+            };
+            let Some(cancel) = with(|state| {
+                let found = state.downloads.get_mut(&key)?;
+                if let Some(callback) = &callback {
+                    found.item = Some((*callback).clone());
+                }
+                let cancel = std::mem::take(&mut found.cancelled);
+                if ended.is_some() {
+                    state.downloads.remove(&key);
+                }
+                Some(cancel)
+            })
+            .flatten() else {
+                return;
+            };
+            if let Some(state) = ended {
+                return emit("DownloadDone", id, json!({ "state": state }));
+            }
+            if cancel && let Some(callback) = callback {
+                return callback.cancel();
+            }
+            emit(
+                "DownloadProgress",
+                id,
+                json!({ "received": item.received_bytes(), "total": item.total_bytes().max(0) }),
+            );
+        }
     }
 }
 
@@ -1414,7 +2127,7 @@ wrap_dev_tools_message_observer! {
 
 #[cfg(test)]
 mod tests {
-    use super::{Trail, level, step};
+    use super::{Trail, certificate_error, download_id, level, origin_of, step};
     use serde_json::json;
 
     #[test]
@@ -1422,6 +2135,31 @@ mod tests {
         assert_eq!(level(1.), 0.);
         assert!((level(1.2) - 1.).abs() < 1e-9);
         assert!((level(1. / 1.44) + 2.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_origin_leaves_out_the_schemes_own_port() {
+        assert_eq!(
+            origin_of("https://Example.com:443/a?b").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            origin_of("http://me:pw@127.0.0.1:8766/auth").as_deref(),
+            Some("http://127.0.0.1:8766")
+        );
+        assert_eq!(origin_of("about:blank"), None);
+    }
+
+    #[test]
+    fn a_certificate_error_has_chromiums_name() {
+        assert_eq!(certificate_error(-202), "net::ERR_CERT_AUTHORITY_INVALID");
+        assert_eq!(certificate_error(-999), "net::ERR_CERT_INVALID");
+    }
+
+    #[test]
+    fn a_download_has_a_negative_id() {
+        assert_eq!(download_id(0), -1);
+        assert_eq!(download_id(41), -42);
     }
 
     #[test]

@@ -105,7 +105,8 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 					const { code, message } = netError(event.message, event.domain, event.code)
 					return dispatch({ _tag: "Failed", id: event.id, message, code })
 				}
-				if (event._tag === "Certificate") {
+				// Chromium's pages (negative ids) name the error themselves, with no code of the system's.
+				if (event._tag === "Certificate" && event.id >= 0) {
 					const { code, ...asked } = event
 					return dispatch({ ...asked, error: certificateError(code) })
 				}

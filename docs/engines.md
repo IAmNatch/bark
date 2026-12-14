@@ -147,6 +147,16 @@ Rune's run loop with an external message pump. The same executable runs Chromium
   the browser process speaks without code of Bark's in the renderer.
 - Titles, favicons, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab
   reach the shell. A session's cookies are read and set for carrying a sign-in between engines.
+- Downloads, signing in to a server, untrusted certificates, links for other apps, and the camera,
+  microphone and location are asked of the shell as a WebKit page asks them
+  ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts),
+  [`downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). A download has a negative id, as
+  Chromium's pages do, and WebKit's platform hears none of Chromium's events (`withoutChromium`), so
+  nothing of Chromium's is answered twice. What else a site asks of Chromium (notifications, the
+  clipboard, MIDI, the screen) is refused. Chromium's own sign-in prompt is off
+  (`disable-chrome-login-prompt`), since CEF asks the shell only without it.
+- Clearing a site's data or the cache goes through the DevTools protocol of an open page of the
+  profile, which clears it for the whole profile.
 - Chromium's calls to Google are switched off where a switch does it: background networking, component
   updates, sync, translation, optimization hints, Media Router, and autofill's server.
 

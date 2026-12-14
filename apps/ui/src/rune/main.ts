@@ -41,7 +41,7 @@ import { Browser } from "../../../shell/src/browser.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
-import { chromiumHybrid } from "../../../shell/src/engine/chromium/hybrid.ts"
+import { chromiumHybrid, withoutChromium } from "../../../shell/src/engine/chromium/hybrid.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
@@ -442,7 +442,9 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			web.send(cmd)
 		},
 	}
-	const webKitPlatform = portablePlatform(transport, profileDirectory, 1, !smoke, {
+	// Chromium's pages and downloads are its own platform's to hear (`chromiumHybrid`).
+	const webKitTransport = chromium ? withoutChromium(transport) : transport
+	const webKitPlatform = portablePlatform(webKitTransport, profileDirectory, 1, !smoke, {
 		// A smoke run asks no one anything: it keeps the stand-ins.
 		...(!smoke && {
 			...nativeDesktop(write, ask, askAtOnce),

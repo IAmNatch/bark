@@ -30,7 +30,7 @@ export const chromiumTransport = (transport: Transport, root: string): Transport
 	features: ["DevTools"],
 	send: (command) =>
 		transport.send(
-			command.op === "create" || command.op === "retire"
+			command.op === "create" || command.op === "retire" || command.op === "download"
 				? { ...command, engine: "chromium", root }
 				: command,
 		),
@@ -45,6 +45,18 @@ export const chromiumTransport = (transport: Transport, root: string): Transport
 			if (event.id < 0) listener(event)
 		}),
 	quit: () => {},
+})
+
+/**
+ * The transport as WebKit's pages see it beside Chromium's: the events of Chromium's pages and downloads
+ * (negative ids) are not theirs, and a question of one is never answered as if nobody were there to ask.
+ */
+export const withoutChromium = (transport: Transport): Transport => ({
+	...transport,
+	listen: (listener) =>
+		transport.listen((event) => {
+			if (event.id >= 0) listener(event)
+		}),
 })
 
 /** Runs both, and fails as the first that failed: data left in one engine would outlive the other's. */

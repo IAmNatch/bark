@@ -5,7 +5,7 @@ import { ProfileId } from "@bark/protocol"
 import { EngineTrial } from "../trial.ts"
 import { memoryEngine } from "../portable/memory.ts"
 import { portablePlatform } from "../portable/platform.ts"
-import { chromiumHybrid, chromiumRoot, chromiumTransport } from "./hybrid.ts"
+import { chromiumHybrid, chromiumRoot, chromiumTransport, withoutChromium } from "./hybrid.ts"
 
 const handlers: SessionHandlers = {
 	requestPermission: () => Effect.succeed(false),
@@ -51,6 +51,34 @@ describe("Chromium beside WebKit", () => {
 		memory.emit({ _tag: "Focus", id: -1 })
 		expect(heard).toEqual([-1, -1])
 		expect(chromium.name).toBe("Chromium")
+	})
+
+	it("names Chromium in a download the shell starts, and keeps Chromium's events from WebKit's pages", () => {
+		const memory = memoryEngine()
+		chromiumTransport(memory.transport, "/bark/Chromium").send({
+			op: "download",
+			id: 0,
+			profile: "default",
+			store: null,
+			url: "https://example.com/file.zip",
+		})
+		expect(memory.commands).toEqual([
+			{
+				op: "download",
+				id: 0,
+				profile: "default",
+				store: null,
+				url: "https://example.com/file.zip",
+				engine: "chromium",
+				root: "/bark/Chromium",
+			},
+		])
+		const heard: Array<number> = []
+		withoutChromium(memory.transport).listen((event) => heard.push(event.id))
+		memory.emit({ _tag: "Focus", id: 1 })
+		memory.emit({ _tag: "Resigned", id: 0 })
+		memory.emit({ _tag: "DownloadDone", id: -4, state: "Completed" })
+		expect(heard).toEqual([1, 0])
 	})
 
 	it("opens a session's pages in Chromium, and in WebKit as the other engine", () =>

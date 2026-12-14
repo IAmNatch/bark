@@ -604,7 +604,7 @@ private let usageDescriptions: [String: [String]] = [
   "Location": ["NSLocationWhenInUseUsageDescription", "NSLocationUsageDescription"],
 ]
 
-private func described(_ permission: String) -> Bool {
+func described(_ permission: String) -> Bool {
   (usageDescriptions[permission] ?? []).contains {
     Bundle.main.object(forInfoDictionaryKey: $0) is String
   }
