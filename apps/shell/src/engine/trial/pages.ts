@@ -1,5 +1,5 @@
 import { Effect, Schedule } from "effect"
-import { Engine, type Page } from "@bark/engine"
+import type { Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
@@ -29,8 +29,9 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
  */
 export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
 	const browser = yield* Browser
-	const engine = yield* Engine
 	const address = page.url()
+	// The check site names the engine it is shown in: the page must still be that page after each check.
+	const heading = yield* page.run("document.querySelector('h1').textContent")
 	const tab = () => browser.state().tabs.find((each) => browser.contentsOf(each.id) === page)
 	const home = tab()?.id
 	const count = browser.state().tabs.length
@@ -55,7 +56,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	const unmoved = Effect.gen(function* () {
 		if (
 			page.url() !== address ||
-			(yield* page.run("document.querySelector('h1').textContent")) !== engine.version
+			(yield* page.run("document.querySelector('h1').textContent")) !== heading
 		)
 			return yield* Effect.die("The check site did not stay where it was: " + page.url())
 	})
@@ -82,7 +83,8 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	const next = (first.active % expected) + 1
 	browser.run(search)
 	yield* until("the next match", () => found()?.active === next)
-	if ((yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
+	// WebKit makes its active match the page's selection; Chromium marks it without selecting it.
+	if (heading === "WebKit" && (yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
 		return yield* Effect.die("Find did not select its match in the page")
 	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
 	yield* inPage("the match to be cleared", page, "getSelection().isCollapsed")

@@ -27,6 +27,7 @@ import {
 	oneLine,
 	PAGE_FEATURES,
 	PageTransport,
+	type PageTransportDefinition,
 	RequestFailed,
 	type Transport,
 } from "./transport.ts"
@@ -93,7 +94,7 @@ const hashedStore = (root: string, profile: string) =>
  * and questions, and agent control's pages where the engine can be driven. What is the engine's own and
  * not every engine's comes in `hooks`.
  */
-const portableEngine = (hooks: EngineHooks = {}) =>
+export const portableEngine = (hooks: EngineHooks = {}) =>
 	Layer.effect(
 		Engine,
 		Effect.gen(function* () {
@@ -290,13 +291,31 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 	)
 
 /**
- * The four services of a portable host (Engine, WindowHost, UiHost and Desktop) over the views they share,
- * from its two lines (`PageTransport`, `ChromeTransport`) and where it keeps things (`PortableHost`).
+ * An engine on a line of its own (`line`) beside the engine of the host's page line: its own pages,
+ * sessions, downloads and questions, as `portableEngine` makes them, in the host's windows. Its pages
+ * count their ids the other way (`PortableViews.beside`), so a window stacks pages of both by id.
  */
-export const portableLayers = (hooks: EngineHooks = {}, desktop?: HostDesktop) =>
-	Layer.mergeAll(portableEngine(hooks), portableWindows, portableUi, portableDesktop(desktop)).pipe(
-		Layer.provide(PortableViews.layer),
+export const besideEngine = (hooks: EngineHooks, line: PageTransportDefinition) =>
+	portableEngine(hooks).pipe(
+		Layer.provide(PortableViews.beside),
+		Layer.provide(Layer.succeed(PageTransport, PageTransport.of(line))),
 	)
+
+/** What makes the browser's `Engine` on a portable host, from the host's page line and views. */
+export type PortableEngine = Layer.Layer<Engine, never, PageTransport | PortableViews | PortableHost>
+
+/**
+ * The four services of a portable host (Engine, WindowHost, UiHost and Desktop) over the views they share,
+ * from its two lines (`PageTransport`, `ChromeTransport`) and where it keeps things (`PortableHost`). The
+ * engine is the page line's, with `hooks`, unless another is given, such as two composed (`engine/hybrid.ts`).
+ */
+export const portableLayers = (hooks: EngineHooks = {}, desktop?: HostDesktop, engine?: PortableEngine) =>
+	Layer.mergeAll(
+		engine ?? portableEngine(hooks),
+		portableWindows,
+		portableUi,
+		portableDesktop(desktop),
+	).pipe(Layer.provide(PortableViews.layer))
 
 /**
  * A portable host on one line (`Transport`), as the memory host and a host under test are. With
@@ -310,8 +329,9 @@ export const portablePlatform = (
 	persistent = false,
 	desktop?: HostDesktop,
 	hooks?: EngineHooks,
+	engine?: PortableEngine,
 ) =>
-	portableLayers(hooks, desktop).pipe(
+	portableLayers(hooks, desktop, engine).pipe(
 		Layer.provide(
 			Layer.merge(oneLine(transport), Layer.succeed(PortableHost, { root, persistent, idStep })),
 		),

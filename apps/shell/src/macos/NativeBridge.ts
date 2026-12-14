@@ -12,7 +12,7 @@ import type {
 	RequestFailed,
 } from "../engine/portable/transport.ts"
 import { nativeProcess } from "../engine/portable/process.ts"
-import type { NativeEngine } from "../engine/portable/native.ts"
+import type { NativeEngine, TaggedEngine } from "../engine/portable/native.ts"
 import { linkFromOtherApp } from "../links.ts"
 import { parseLine, type RuneLine } from "@bark/ui/rune/Lines"
 import { CrashReports } from "./Supervisor.ts"
@@ -20,6 +20,11 @@ import { CrashReports } from "./Supervisor.ts"
 export interface NativeBridgeDefinition {
 	/** The engine's pages, on the native process's line (`PageTransport`). */
 	readonly web: PageTransportDefinition
+	/**
+	 * The pages of the engine beside it on the same line, each command to them carrying `fields`; none
+	 * without one (`nativeTransport`).
+	 */
+	readonly beside: (fields: Readonly<Record<string, string>>) => PageTransportDefinition | undefined
 	/** Sends the native process a line. */
 	readonly write: (line: string) => void
 	/** BOUNDARY: sends a request, and waits for the native side's answer, which whoever asked decodes. */
@@ -36,14 +41,29 @@ export interface NativeBridgeDefinition {
 export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefinition>()(
 	"bark/rune/NativeBridge",
 ) {
-	/** The native process at `binary`; a link another app opens goes to `link`. */
-	static readonly layer = (engine: NativeEngine, binary: string, link: (url: string) => void) =>
+	/**
+	 * The native process at `binary`, with `engine`'s pages and those of the engine `beside` it; a link
+	 * another app opens goes to `link`.
+	 */
+	static readonly layer = (
+		engine: NativeEngine,
+		binary: string,
+		link: (url: string) => void,
+		beside?: TaggedEngine,
+	) =>
 		Layer.effect(
 			NativeBridge,
 			Effect.gen(function* () {
 				const reports = yield* CrashReports
 				let listener: ((line: RuneLine) => void) | undefined
-				const { transport, exit, write, chromeEvents, ask } = yield* nativeProcess(
+				const {
+					transport,
+					exit,
+					write,
+					chromeEvents,
+					ask,
+					beside: besideLine,
+				} = yield* nativeProcess(
 					engine,
 					binary,
 					"rune",
@@ -71,9 +91,11 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 							}),
 						})
 					},
+					beside,
 				)
 				return NativeBridge.of({
 					web: transport,
+					beside: besideLine,
 					write,
 					ask,
 					...chromeEvents,

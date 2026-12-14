@@ -1519,6 +1519,11 @@ fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
 }
 
 fn main() {
+    // Chromium runs its helper processes from this executable (`bark_chromium::child`).
+    #[cfg(feature = "chromium")]
+    if let Some(code) = bark_chromium::child() {
+        std::process::exit(code);
+    }
     // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
     // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.
     if std::env::args().nth(1).as_deref() == Some("--ask") {
@@ -1527,6 +1532,10 @@ fn main() {
         println!("{}", unsafe { bark_ask_now(message.as_ptr()) });
         return;
     }
+    // Rune ends the process without unwinding (`fast_exit`): Chromium closes its pages and shuts down
+    // last, when it was started.
+    #[cfg(feature = "chromium")]
+    rune::fast_exit(bark_chromium::shutdown);
     if std::env::args()
         .nth(1)
         .is_some_and(|s| !s.starts_with("--"))
@@ -1717,6 +1726,8 @@ fn main() {
                 unsafe { bark_attach(mac.ns_view.as_ptr(), surface::drive, reader::read) };
             })
             .unwrap();
+        #[cfg(feature = "chromium")]
+        bark_chromium::install();
         let handle = handle.clone();
         std::thread::spawn(move || {
             let mut gradients = Gradients::default();

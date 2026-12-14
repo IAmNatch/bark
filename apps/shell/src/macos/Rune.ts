@@ -38,17 +38,18 @@ import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { MacUpdater } from "./Updater.ts"
 import { SyncHost } from "../sync/host.ts"
-import { portableLayers } from "../engine/portable/platform.ts"
+import { type PortableEngine, portableLayers } from "../engine/portable/platform.ts"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
 import { PortableHost } from "../engine/portable/views.ts"
 import {
 	ChromeTransport,
 	PageTransport,
 	type ChromeTransportDefinition,
+	type PageTransportDefinition,
 } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
-import type { NativeEngine } from "../engine/portable/native.ts"
+import type { NativeEngine, TaggedEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
@@ -91,6 +92,7 @@ const DEFAULT_BROWSER_ANSWER = "2 minutes"
  */
 const launch = (
 	engine: NativeEngine,
+	beside: RuneBeside | undefined,
 	restarted: boolean,
 	defaultBrowser: Ref.Ref<boolean>,
 	incoming: ReturnType<typeof linkInbox>,
@@ -166,6 +168,10 @@ const launch = (
 				},
 			})
 		const { web, exit, write, dispatch, listen, ask } = native
+		/** The engine beside the line's own, on a line of its own that names it, when there is one. */
+		const besideLine = beside && native.beside(beside.fields(profile.directory))
+		/** The engine a tab opens in, which the check site names in a smoke run (`check.html`). */
+		const pagesName = besideLine?.name ?? web.name
 		yield* native.hear(heard)
 
 		/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
@@ -372,78 +378,82 @@ const launch = (
 			// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
 			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
 			Layer.provideMerge(
-				portableLayers(engine.hooks, {
-					...(packaged && { packaged }),
-					// A smoke run asks no one anything: it keeps the stand-ins.
-					...(!smoke && {
-						...nativeDesktop(write, ask, askAtOnce),
-						// With someone to ask, the browser decides each quit (`Leaving` in `AppHost.swift`).
-						quits: { asked: () => !unasked, answered: answerQuit },
-					}),
-					// The menus AppKit would pop up are drawn by Rune, as a tab's is.
-					drawsMenus: true,
-					platform: "darwin",
-					drawsWindowButtons: !packaged && process.env.BARK_DRAWN_BUTTONS === "1",
-					reportsAppResignation: true,
-					revealLabel: revealLabel("darwin"),
-					// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
-					...(process.env.BARK_PROFILE_DIR === undefined && {
-						downloads: join(homedir(), "Downloads"),
-					}),
-					nativeToasts: true,
-					// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
-					// opens the settings where one is chosen.
-					defaultBrowserRoute: bundled ? "Direct" : "Settings",
-					// The native process reads nothing until its window is up, and the browser asks as it starts:
-					// until then the last answer stands, and the browser asks again as its window takes the focus.
-					isDefaultBrowser: Effect.suspend(() =>
-						attached
-							? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
-									Effect.timeoutOrElse({
-										duration: "3 seconds",
-										orElse: () => Effect.succeed(false),
+				portableLayers(
+					engine.hooks,
+					{
+						...(packaged && { packaged }),
+						// A smoke run asks no one anything: it keeps the stand-ins.
+						...(!smoke && {
+							...nativeDesktop(write, ask, askAtOnce),
+							// With someone to ask, the browser decides each quit (`Leaving` in `AppHost.swift`).
+							quits: { asked: () => !unasked, answered: answerQuit },
+						}),
+						// The menus AppKit would pop up are drawn by Rune, as a tab's is.
+						drawsMenus: true,
+						platform: "darwin",
+						drawsWindowButtons: !packaged && process.env.BARK_DRAWN_BUTTONS === "1",
+						reportsAppResignation: true,
+						revealLabel: revealLabel("darwin"),
+						// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
+						...(process.env.BARK_PROFILE_DIR === undefined && {
+							downloads: join(homedir(), "Downloads"),
+						}),
+						nativeToasts: true,
+						// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
+						// opens the settings where one is chosen.
+						defaultBrowserRoute: bundled ? "Direct" : "Settings",
+						// The native process reads nothing until its window is up, and the browser asks as it starts:
+						// until then the last answer stands, and the browser asks again as its window takes the focus.
+						isDefaultBrowser: Effect.suspend(() =>
+							attached
+								? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
+										Effect.timeoutOrElse({
+											duration: "3 seconds",
+											orElse: () => Effect.succeed(false),
+										}),
+										Effect.tap((yes) => Ref.set(defaultBrowser, yes)),
+									)
+								: Ref.get(defaultBrowser),
+						),
+						// macOS asks the person, who takes their time; one that never answers is no default browser.
+						makeDefaultBrowser: askedYes({ op: "makeDefaultBrowser", id: 0 }).pipe(
+							Effect.timeoutOption(DEFAULT_BROWSER_ANSWER),
+							Effect.asVoid,
+						),
+						setDockIcon: (path) => {
+							if (!existsSync(path)) return false
+							write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
+							return true
+						},
+						prefersReducedMotion: () => reduceMotion,
+						animateSidebar(duration, move) {
+							const generation = ++slideId
+							const clock = (ms: number) =>
+								write(
+									JSON.stringify({
+										op: "sidebarClock",
+										id: windowId,
+										generation,
+										duration: ms,
 									}),
-									Effect.tap((yes) => Ref.set(defaultBrowser, yes)),
 								)
-							: Ref.get(defaultBrowser),
-					),
-					// macOS asks the person, who takes their time; one that never answers is no default browser.
-					makeDefaultBrowser: askedYes({ op: "makeDefaultBrowser", id: 0 }).pipe(
-						Effect.timeoutOption(DEFAULT_BROWSER_ANSWER),
-						Effect.asVoid,
-					),
-					setDockIcon: (path) => {
-						if (!existsSync(path)) return false
-						write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
-						return true
+							sidebarTick = (progress) => {
+								const left = move(progress)
+								if (progress < 1) write("sidebar " + left)
+							}
+							sidebarTick(0)
+							clock(duration)
+							return () => {
+								sidebarTick = undefined
+								clock(0)
+								write("sidebar end")
+							}
+						},
+						appearance: appearance.current,
+						appearanceChanges: appearance.changes,
 					},
-					prefersReducedMotion: () => reduceMotion,
-					animateSidebar(duration, move) {
-						const generation = ++slideId
-						const clock = (ms: number) =>
-							write(
-								JSON.stringify({
-									op: "sidebarClock",
-									id: windowId,
-									generation,
-									duration: ms,
-								}),
-							)
-						sidebarTick = (progress) => {
-							const left = move(progress)
-							if (progress < 1) write("sidebar " + left)
-						}
-						sidebarTick(0)
-						clock(duration)
-						return () => {
-							sidebarTick = undefined
-							clock(0)
-							write("sidebar end")
-						}
-					},
-					appearance: appearance.current,
-					appearanceChanges: appearance.changes,
-				}).pipe(
+					besideLine && beside?.compose(besideLine),
+				).pipe(
 					Layer.provide(
 						Layer.mergeAll(
 							Layer.succeed(PageTransport, PageTransport.of(web)),
@@ -530,8 +540,8 @@ const launch = (
 							patch.put.find((item) => item.attrs.class?.split(" ").includes("new-tab"))?.id ??
 							newTab
 						button =
-							patch.put.find((item) => item.attrs.label === web.name + " · Engine check")?.id ??
-							button
+							patch.put.find((item) => item.attrs.label === pagesName + " · Engine check")
+								?.id ?? button
 						rows = patch.put.find((item) => item.attrs.virtual)?.children.length ?? rows
 					}
 				},
@@ -618,7 +628,7 @@ const launch = (
 				yield* wait(() => button !== 0)
 				const id = browser.activeTabId()
 				const page = id && browser.contentsOf(id)
-				if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== web.name)
+				if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== pagesName)
 					return yield* Effect.die("Missing engine page in the Rune shell")
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
@@ -898,7 +908,7 @@ const launch = (
 				yield* wait(
 					() =>
 						toolbarId !== undefined &&
-						browser.state().littleArcs.some((a) => a.title === web.name + " · Engine check"),
+						browser.state().littleArcs.some((a) => a.title === pagesName + " · Engine check"),
 				)
 				if (toolbarId === undefined) return yield* Effect.die("Missing popup toolbar")
 				const toolbar = documents.get(toolbarId)
@@ -928,34 +938,41 @@ const launch = (
 				if (
 					!moved ||
 					!opener ||
-					(yield* opener.run("document.querySelector('h1').textContent")) !== web.name
+					(yield* opener.run("document.querySelector('h1').textContent")) !== pagesName
 				)
 					return yield* Effect.die("Popup lost its page")
-				console.log("Little Arc moved its live page into Rune")
-				const untilPage = (code: string) =>
-					opener.run(code).pipe(
-						Effect.repeat({
-							schedule: Schedule.spaced(40),
-							until: (value) => value === true,
-						}),
-						Effect.timeout("5 seconds"),
+				console.log("Little Arc moved its live", pagesName, "page into Rune")
+				// A page's feature-sized window keeps its opener in WebKit (`Popups.swift`). Chromium's pages
+				// open every window the page asks for as a tab, with no opener, until Chromium has windows of
+				// its own beside the shell's.
+				if (pagesName === "WebKit") {
+					const untilPage = (code: string) =>
+						opener.run(code).pipe(
+							Effect.repeat({
+								schedule: Schedule.spaced(40),
+								until: (value) => value === true,
+							}),
+							Effect.timeout("5 seconds"),
+						)
+					const created = yield* opener.run(
+						`(()=>{window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
 					)
-				const created = yield* opener.run(
-					`(()=>{window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
-				)
-				if (!created) return yield* Effect.die("Missing feature-sized popup")
-				yield* untilPage(
-					`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(web.name)}`,
-				)
-				yield* opener.run("window.popupCheck.close()")
-				yield* untilPage("window.popupCheck.closed")
-				console.log("Popup kept its opener and closed from script")
+					if (!created) return yield* Effect.die("Missing feature-sized popup")
+					yield* untilPage(
+						`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(pagesName)}`,
+					)
+					yield* opener.run("window.popupCheck.close()")
+					yield* untilPage("window.popupCheck.closed")
+					console.log("Popup kept its opener and closed from script")
+				} else console.log(pagesName, "opens a page's popup as a tab: its opener was not checked")
 				browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
 				const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
 				yield* opener.run(
 					`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,
+					// Pressed as a person presses it: Chromium blocks a window a script opens on its own.
+					true,
 				)
-				yield* wait(() => browser.state().peek?.title === web.name + " · Engine check")
+				yield* wait(() => browser.state().peek?.title === pagesName + " · Engine check")
 				yield* check("peek-card")
 				// Peek frames a page over the window: a reader has the frame's buttons and that page alone.
 				yield* meets((now) => {
@@ -988,7 +1005,7 @@ const launch = (
 				yield* wait(
 					() =>
 						toolbarId !== previousToolbar &&
-						browser.state().littleArcs.some((a) => a.title === web.name + " · Engine check"),
+						browser.state().littleArcs.some((a) => a.title === pagesName + " · Engine check"),
 				)
 				if (secondaryWindow === undefined || toolbarId === undefined)
 					return yield* Effect.die("Missing secondary window")
@@ -1074,7 +1091,10 @@ const launch = (
 		Effect.scoped,
 		// The run's own native process and its window's appearance; a restart has new ones.
 		Effect.provide(
-			Layer.mergeAll(NativeBridge.layer(engine, binary, incoming.deliver), SystemAppearance.layer),
+			Layer.mergeAll(
+				NativeBridge.layer(engine, binary, incoming.deliver, beside?.tagged),
+				SystemAppearance.layer,
+			),
 		),
 	)
 
@@ -1101,7 +1121,19 @@ function askAtOnce(alert: string) {
 	return asked.status === 0 ? asked.stdout : undefined
 }
 
-export const runRune = async (engine: NativeEngine) => {
+/**
+ * An engine whose pages share the native process's line with `runRune`'s engine (`TaggedEngine`): what
+ * every command to it carries beside its tag, from the browser's folder, and how the browser's `Engine` is
+ * made of the two, given its line.
+ */
+export interface RuneBeside {
+	readonly tagged: TaggedEngine
+	readonly fields: (root: string) => Readonly<Record<string, string>>
+	readonly compose: (line: PageTransportDefinition) => PortableEngine
+}
+
+/** Bark on Rune, with `engine`'s pages on the native process's line, and those of the engine `beside` it. */
+export const runRune = async (engine: NativeEngine, beside?: RuneBeside) => {
 	const address = process.argv[2]
 	const start = address && webAddress(address)
 	if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
@@ -1126,7 +1158,7 @@ export const runRune = async (engine: NativeEngine) => {
 			/** What the native process last said of whether Bark is the default browser, through a restart too. */
 			const defaultBrowser = yield* Ref.make(false)
 			return yield* supervisor.run((restarted) =>
-				launch(engine, restarted, defaultBrowser, incoming, start || undefined),
+				launch(engine, beside, restarted, defaultBrowser, incoming, start || undefined),
 			)
 		}).pipe(
 			Effect.scoped,

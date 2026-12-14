@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { Deferred, Effect } from "effect"
 import type { ProcessExit } from "../process.ts"
-import { nativeTransport, type NativeEngine } from "./native.ts"
+import { nativeTransport, type NativeEngine, type TaggedEngine } from "./native.ts"
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
 const KEPT_STDERR = 20
 
@@ -16,6 +16,8 @@ export const nativeProcess = (
 	executable: string,
 	assets: string,
 	handleLine?: (line: string) => boolean,
+	/** Another engine's pages on the same process, told apart by their tag (`nativeTransport`). */
+	beside?: TaggedEngine,
 ) =>
 	Effect.gen(function* () {
 		const gone = yield* Deferred.make<ProcessExit>()
@@ -45,9 +47,13 @@ export const nativeProcess = (
 		const write = (line: string) => {
 			if (child.stdin.writable) child.stdin.write(line + "\n")
 		}
-		const { transport, receive, chromeEvents, ask } = nativeTransport(engine, write, () =>
-			child.stdin.end(),
-		)
+		const {
+			transport,
+			receive,
+			chromeEvents,
+			ask,
+			beside: besideLine,
+		} = nativeTransport(engine, write, () => child.stdin.end(), beside)
 		child.stdin.on("error", transport.quit)
 		;(yield* lines(child.stdout)).on("line", (line) => {
 			if (!handleLine?.(line)) receive(line)
@@ -61,5 +67,5 @@ export const nativeProcess = (
 			console.error(error)
 			went({ code: 1, signal: null, stderr: [...said, String(error)] })
 		})
-		return { transport, exit: Deferred.await(gone), write, chromeEvents, ask }
+		return { transport, exit: Deferred.await(gone), write, chromeEvents, ask, beside: besideLine }
 	})

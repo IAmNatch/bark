@@ -1,0 +1,4 @@
+# Where the Chromium Embedded Framework is downloaded and kept, for every build of the Rune host,
+# wherever Cargo runs from (`apps/ui/native/rune/src/chromium.rs`).
+[env]
+CEF_PATH = { value = "apps/shell/dist/rune/cef", relative = true }

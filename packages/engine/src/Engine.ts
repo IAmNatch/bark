@@ -819,6 +819,34 @@ export class UiHost extends Context.Service<UiHost, UiHostDefinition>()("bark/Ui
 export class Engine extends Context.Service<Engine, EngineDefinition>()("bark/Engine") {}
 
 /**
+ * Another engine beside the browser's `Engine`: separate trial windows (`current` is the engine this one
+ * is, and `open` hands a page to the other), or WebKit's pages in the same window as Chromium's (`Hybrid`),
+ * where each site opens in the engine its rule says and a tab moves between them. None by default.
+ */
+export const EngineTrial = Context.Reference<
+	| {
+			readonly current: "WebKit" | "Chromium"
+			readonly open: (url: string) => void
+	  }
+	| {
+			readonly current: "Hybrid"
+			readonly isChromium: (view: View) => boolean
+			readonly createWebKit: (session: Session) => View
+			/**
+			 * Copies the cookies the URL's host would get from the other engine into `to`'s: every one,
+			 * replacing those `to` has (`Replace`), or only those it has none of (`Fill`).
+			 */
+			readonly carryCookies: (
+				session: Session,
+				url: string,
+				to: "WebKit" | "Chromium",
+				mode: "Replace" | "Fill",
+			) => Effect.Effect<void, SessionFailed>
+	  }
+	| undefined
+>("bark/EngineTrial", { defaultValue: () => undefined })
+
+/**
  * Handles each of the stream's events in order until it ends. A handler that throws costs that one event,
  * logged, as an exception in an engine's listener would: the events after it are still handled.
  */

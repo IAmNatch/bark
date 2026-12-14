@@ -90,23 +90,27 @@ it("changes theme modes without duplicating a custom theme", () =>
 		}
 	}))
 
-it("opens a URL from the palette and returns to the previous tab through the sidebar", () =>
-	runeFlow(
-		async ({ browser, action, fill, press, clickShell }) => {
-			const first = browser.state().activeTabId
-			expect(first).not.toBeNull()
-			action("NewTab")
-			await fill("Search or enter URL", "https://example.net/hello")
-			await press("https://example.net/hello", "Enter")
-			await waitFor(() => {
-				const state = browser.state()
-				expect(state.tabs.find((t) => t.id === state.activeTabId)?.url).toBe(
-					"https://example.net/hello",
-				)
-				expect(state.overlay).toBeNull()
-			})
-			await clickShell("example.org")
-			await waitFor(() => expect(browser.state().activeTabId).toBe(first))
-		},
-		{ pins: 1 },
-	))
+// The same flow with one engine, and with Chromium's pages beside WebKit's as the Rune host runs them.
+it.each(["Memory", "Hybrid"] as const)(
+	"opens a URL from the palette and returns to the previous tab through the sidebar (%s)",
+	(engines) =>
+		runeFlow(
+			async ({ browser, action, fill, press, clickShell }) => {
+				const first = browser.state().activeTabId
+				expect(first).not.toBeNull()
+				action("NewTab")
+				await fill("Search or enter URL", "https://example.net/hello")
+				await press("https://example.net/hello", "Enter")
+				await waitFor(() => {
+					const state = browser.state()
+					expect(state.tabs.find((t) => t.id === state.activeTabId)?.url).toBe(
+						"https://example.net/hello",
+					)
+					expect(state.overlay).toBeNull()
+				})
+				await clickShell("example.org")
+				await waitFor(() => expect(browser.state().activeTabId).toBe(first))
+			},
+			{ pins: 1, ...(engines === "Hybrid" && { trial: "Hybrid" as const }) },
+		),
+)

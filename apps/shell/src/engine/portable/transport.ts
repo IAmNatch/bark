@@ -118,7 +118,14 @@ type Request =
 	 * give: what Picture in Picture and playing media ask for.
 	 */
 	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean }
-	| { op: "clear"; id: number; profile: string; store: string | null; origin?: string; cache: boolean }
+	| {
+			op: "clear"
+			id: number
+			profile: string
+			store: string | null
+			origin?: string
+			cache: boolean
+	  }
 	| { op: "cookies"; id: number; profile: string; store: string | null }
 	| {
 			op: "setCookies"
@@ -236,7 +243,7 @@ export const Event = Schema.TaggedUnion({
 	SignIn: { id, serial: Schema.Int, host: Schema.String, realm: Schema.String, proxy: Schema.Boolean },
 	/**
 	 * A site's certificate is not trusted. The connection waits for `trust` with this `serial`. `error` is
-	 * Chromium's name for what is wrong with it, which the host's own `code` is translated to (`certError`);
+	 * Chromium's name for what is wrong with it, which a WebKit page's `code` is translated to (`certificateError`);
 	 * `mainFrame` is whether it is the page's own site rather than something the page loads.
 	 */
 	Certificate: {

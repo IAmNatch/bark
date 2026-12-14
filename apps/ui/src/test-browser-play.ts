@@ -65,7 +65,8 @@ export const withBrowserPlay = <E>(
 		views: Effect.Success<ReturnType<typeof mount>>,
 		browser: Browser["Service"],
 	) => Effect.Effect<void, E, TestHost.TestHost>,
-	mode: "Memory" | "FirstLaunch" = "Memory",
+	/** `Hybrid` runs Chromium's and WebKit's pages side by side, as the Rune host does (`engine/hybrid.ts`). */
+	mode: "Memory" | "Hybrid" | "FirstLaunch" = "Memory",
 ) =>
 	withBrowser(
 		(browser, memory) =>
@@ -76,6 +77,7 @@ export const withBrowserPlay = <E>(
 			),
 		{
 			firstRun: mode === "FirstLaunch",
+			...(mode === "Hybrid" && { trial: "Hybrid" as const }),
 			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
 		},
 	)

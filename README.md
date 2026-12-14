@@ -5,7 +5,8 @@
 
 Bark is a macOS browser in the spirit of Arc, with a vertical sidebar of tabs. Its shell is built with
 [Effect UI](https://github.com/Effect-TS/ui) and drawn natively with Metal by
-[Rune](https://github.com/anomalyco/rune); pages are WebKit's.
+[Rune](https://github.com/anomalyco/rune); pages are Chromium's, through the Chromium Embedded Framework,
+and WebKit's for sites that play their video through FairPlay.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/shots/window-bark-dark.webp">
@@ -70,8 +71,9 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - `packages/engine` defines the contracts for pages, sessions, windows, UI views and desktop services.
 - `packages/browser-state` owns the per-profile sidebar store. Its actions update tab order, selection,
   splits, pinned folders and recently closed tabs without needing a browser engine.
-- `apps/shell` owns browser behavior. `src/macos/main.ts` pairs Rune with the WebKit adapter.
-  `src/engine/portable` handles view and session lifetimes for both native and test hosts.
+- `apps/shell` owns browser behavior. `src/macos/main.ts` pairs Rune with Chromium and WebKit pages
+  (`src/engine/chromium`, `src/engine/webkit`), or WebKit alone. `src/engine/portable` handles view and
+  session lifetimes for both native and test hosts.
 - `apps/ui` contains the Effect UI components. `src/rune` projects their state and input into native
   surfaces in `native/rune`, the Rust and Swift host that draws them.
 - `packages/protocol` defines the schemas the shell and UI use to exchange `BrowserUpdate`, `ShellCommand`
@@ -153,7 +155,7 @@ The browser's behaviour, one topic a file:
 - [Usage data](docs/privacy-and-telemetry.md): what is sent, when the user is asked, and the events proxy.
 - [Releasing](docs/releasing.md): cutting a release, packing on a Mac, and what is in Bark.app.
 - [The landing page](docs/site.md): `apps/web`, its screenshots, privacy page and deploy.
-- [The Rune host](docs/engines.md): how Bark is drawn, its WebKit pages, and how to check them.
+- [The Rune host](docs/engines.md): how Bark is drawn, its Chromium and WebKit pages, and how to check them.
 
 ## License
 

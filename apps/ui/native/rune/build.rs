@@ -55,10 +55,13 @@ fn main() {
     };
     let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".into());
     let target = format!("{arch}-apple-macos{minimum}");
+    // Chromium's pages are a module of their own beside WebKit's, in a build with the `chromium` feature.
+    let chromium = env::var_os("CARGO_FEATURE_CHROMIUM").is_some();
     let status = Command::new("bash")
         .arg(format!("{host}/build.sh"))
         .args([&dir, &target])
         .arg(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .args(chromium.then_some("chromium"))
         .status()
         .expect("Bark Rune needs the macOS Swift toolchain");
     assert!(status.success());

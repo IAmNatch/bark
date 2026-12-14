@@ -1,0 +1,13 @@
+[package]
+name = "bark-chromium"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+# Chromium's pages, through the Chromium Embedded Framework. The Rune binary links it behind its
+# `chromium` feature and calls only `child`, `install` and `shutdown`; it reaches the window only through
+# the `@_cdecl` functions of the `BarkChromium` Swift module (`Pages.swift`).
+[dependencies]
+base64 = "0.22"
+cef = { version = "=158.1.1", default-features = false }
+serde_json = "1"

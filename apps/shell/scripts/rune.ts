@@ -1,5 +1,6 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
-import { mkdirSync, statSync } from "node:fs"
+import { mkdirSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 import shell from "../package.json" with { type: "json" }
 
@@ -79,6 +80,16 @@ if (!stage.success) throw new AggregateError(stage.logs)
 if (!renderDockIcons("dist/rune"))
 	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
 swiftHelper("native/haptics.swift", "dist/rune/haptics")
+// Bark builds Chromium pages beside WebKit's (`native/chromium`): Cargo downloads the Chromium Embedded
+// Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/`
+// beside the executable's folder, as in an app bundle, where the native process and the browser look for it.
+// `BARK_CHROMIUM=0` builds WebKit alone, and a smoke run then checks WebKit's pages only (`trial/launcher.ts`).
+const smoke = process.argv.includes("--smoke")
+const chromium = process.env.BARK_CHROMIUM !== "0"
+const frameworks = "dist/rune/Frameworks"
+const framework = "Chromium Embedded Framework.framework"
+/** The folder the `cef` crate unpacks the framework for the Mac being built for into. */
+const cefArch = rustTarget.startsWith("x86_64") ? "x86_64" : "aarch64"
 run([
 	"cargo",
 	"build",
@@ -89,9 +100,18 @@ run([
 	"--target-dir",
 	"dist/rune",
 	...(crossArch ? ["--target", rustTarget] : []),
+	...(chromium ? [] : ["--no-default-features"]),
 ])
+rmSync(frameworks, { recursive: true, force: true })
+if (chromium) {
+	const [found] = [
+		...new Bun.Glob(`*/cef_macos_${cefArch}/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
+	]
+	if (found === undefined) throw new Error("Cargo left no Chromium Embedded Framework in dist/rune/cef")
+	mkdirSync(frameworks, { recursive: true })
+	symlinkSync(resolve("dist/rune/cef", dirname(dirname(found))), join(frameworks, framework))
+}
 
-const smoke = process.argv.includes("--smoke")
 const app = await Bun.build({
 	plugins: [nativeOnly],
 	entrypoints: ["src/macos/main.ts", ...(smoke ? ["src/engine/trial/launcher.ts"] : [])],

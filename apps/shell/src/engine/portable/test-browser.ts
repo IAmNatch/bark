@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Effect, FileSystem, Layer } from "effect"
-import { Engine } from "@bark/engine"
+import { Engine, EngineTrial } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import { savedTabs } from "../../saved.ts"
 import { join } from "node:path"
@@ -13,6 +13,7 @@ import { Browser } from "../../browser.ts"
 import { developmentBrowser } from "../../runtime.ts"
 import { memoryEngine } from "./memory.ts"
 import { portablePlatform } from "./platform.ts"
+import { chromiumBesideWebKit } from "../hybrid.ts"
 import type { Transport } from "./transport.ts"
 
 /** Keep local profiles, credentials and OS integrations out of portable tests. */
@@ -30,7 +31,13 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 		...services,
 	})
 
-/** Each contract gets fresh stores and pages. Close the engine before removing the profile. */
+/**
+ * Each contract gets fresh stores and pages. Close the engines before removing the profile.
+ *
+ * `memory` is the host's line: its windows, its UI and the pages of its engine. With `trial: "Hybrid"` that
+ * engine is WebKit's, and Chromium's pages are on a line of their own beside it (`chromium`), composed as
+ * the Rune host composes them (`chromiumBesideWebKit`); otherwise `chromium` carries nothing.
+ */
 export const withBrowser = <E>(
 	check: (
 		browser: Browser["Service"],
@@ -38,10 +45,13 @@ export const withBrowser = <E>(
 		engine: Engine["Service"],
 		root: string,
 		desktop: Desktop["Service"],
+		chromium: ReturnType<typeof memoryEngine>,
 	) => Effect.Effect<void, E>,
 	options: {
 		pins?: number
 		firstRun?: boolean
+		/** Chromium beside WebKit (`Hybrid`), or a trial window of WebKit whose other engine `open`s a page. */
+		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
 		/** What the host's desktop does in place of the portable one's stand-ins, and what else it lacks. */
 		desktop?: Parameters<typeof portablePlatform>[4]
@@ -51,8 +61,9 @@ export const withBrowser = <E>(
 	} = {},
 ) =>
 	Effect.gen(function* () {
-		const { pins, runtime = memoryBrowser() } = options
+		const { pins, trial, runtime = memoryBrowser() } = options
 		const memory = memoryEngine()
+		const chromium = memoryEngine()
 		const fs = yield* FileSystem.FileSystem
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
@@ -77,17 +88,26 @@ export const withBrowser = <E>(
 					1,
 					false,
 					options.desktop,
+					undefined,
+					trial === "Hybrid" ? chromiumBesideWebKit({}, {}, chromium.transport) : undefined,
 				),
+			),
+			// A trial window of WebKit, whose other engine is another app.
+			Layer.provideMerge(
+				typeof trial === "function"
+					? Layer.succeed(EngineTrial, { current: "WebKit", open: trial })
+					: Layer.empty,
 			),
 		)
 		yield* Effect.gen(function* () {
 			const browser = yield* Browser
-			yield* check(browser, memory, yield* Engine, root, yield* Desktop)
+			yield* check(browser, memory, yield* Engine, root, yield* Desktop, chromium)
 		}).pipe(Effect.provide(browserLayer))
-		if (memory.live.size || memory.subscriberCount())
-			return yield* Effect.die(
-				new Error(
-					`After shutdown: ${memory.live.size} pages and ${memory.subscriberCount()} listeners still live`,
-				),
-			)
+		for (const line of [memory, chromium])
+			if (line.live.size || line.subscriberCount())
+				return yield* Effect.die(
+					new Error(
+						`After shutdown: ${line.live.size} pages and ${line.subscriberCount()} listeners still live`,
+					),
+				)
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.timeout("4 seconds"), Effect.runPromise)

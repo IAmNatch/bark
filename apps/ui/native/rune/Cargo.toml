@@ -31,6 +31,13 @@ wgpu = { version = "30.0.2", default-features = false, features = ["wgsl"] }
 raw-window-handle = "0.6"
 # The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
 accesskit_macos = "0.27.2"
+# Chromium pages beside WebKit's (`apps/shell/native/chromium`), in a build that asks for them.
+bark-chromium = { path = "../../../shell/native/chromium", optional = true }
+
+[features]
+# Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
+default = ["chromium"]
+chromium = ["dep:bark-chromium"]
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }

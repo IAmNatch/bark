@@ -5,7 +5,15 @@
  */
 import { Context, Effect, Layer } from "effect"
 import type { PageMessage, View, UiRole } from "@bark/engine"
-import { ChromeTransport, events, type Event, PageTransport, RequestFailed } from "./transport.ts"
+import {
+	ChromeTransport,
+	type ChromeTransportDefinition,
+	events,
+	type Event,
+	PageTransport,
+	type PageTransportDefinition,
+	RequestFailed,
+} from "./transport.ts"
 import { makeView, type ViewHost } from "./view.ts"
 import type { SiteZooms } from "./zoom.ts"
 
@@ -67,77 +75,106 @@ export interface PortableViewsDefinition {
 	readonly messages: ReturnType<typeof events<{ channel: string; message: PageMessage }>>
 }
 
+/**
+ * The views on `pageLine` and, with a `chrome`, the UI's; ids counting by `idStep`, and what the pages say
+ * told on `messages`.
+ */
+const makeViews = (
+	pageLine: PageTransportDefinition,
+	chrome: ChromeTransportDefinition | undefined,
+	idStep: 1 | -1,
+	messages = events<{ channel: string; message: PageMessage }>(),
+) =>
+	Effect.gen(function* () {
+		const pages = new Map<number, ViewEntry>()
+		const profiles = new Map<number, string>()
+		const uiPages = new Set<number>()
+		/** The UI's views are drawn by the chrome, keep nothing as they close, and are driven by nobody. */
+		const uiHost: ViewHost | undefined = chrome && {
+			send: chrome.send,
+			uiDevTools: chrome.uiDevTools,
+			request: () => Effect.fail(new RequestFailed({ cause: "UI surfaces cannot run page requests" })),
+		}
+		let next = 0
+		const nextId = () => (next += idStep)
+		const create: PortableViewsDefinition["create"] = (target, options = {}) => {
+			const profile = typeof target === "string" ? target : null
+			if (profile === null && (chrome === undefined || uiHost === undefined))
+				throw new Error("UI views are the host's")
+			const id = nextId()
+			const host = profile === null && uiHost !== undefined ? uiHost : pageLine
+			const entry = makeView(
+				host,
+				id,
+				profile,
+				(channel, message) => messages.emit({ channel, message }),
+				() => {
+					pages.delete(id)
+					profiles.delete(id)
+					uiPages.delete(id)
+					options.forget?.()
+				},
+				options.zooms,
+			)
+			pages.set(id, entry)
+			if (profile === null) uiPages.add(id)
+			else profiles.set(id, profile)
+			if (typeof target === "string")
+				pageLine.send({ op: "create", id, profile: target, store: options.store ?? null })
+			else chrome?.send({ op: "createUi", id, role: target.role })
+			return entry.view
+		}
+		// Each line's events go to the views it draws.
+		const stopPages = pageLine.listen((event) => {
+			if (isViewEvent(event) && !uiPages.has(event.id)) pages.get(event.id)?.receive(event)
+		})
+		const stopChrome = chrome?.listen((event) => {
+			if (isViewEvent(event) && uiPages.has(event.id)) pages.get(event.id)?.receive(event)
+		})
+		yield* Effect.addFinalizer(() =>
+			Effect.sync(() => {
+				stopPages()
+				stopChrome?.()
+				for (const { view } of pages.values()) view.page.close()
+				pageLine.quit()
+				chrome?.quit()
+			}),
+		)
+		return PortableViews.of({
+			nextId,
+			create,
+			entry: (id) => pages.get(id),
+			entries: () => pages.entries(),
+			profileOf: (id) => profiles.get(id),
+			messages,
+		})
+	})
+
 export class PortableViews extends Context.Service<PortableViews, PortableViewsDefinition>()(
 	"bark/engine/portable/PortableViews",
 ) {
+	/** The views of the host: its page line's pages, and the UI's own views on its chrome. */
 	static readonly layer = Layer.effect(
 		PortableViews,
 		Effect.gen(function* () {
-			const pageLine = yield* PageTransport
-			const chrome = yield* ChromeTransport
 			const { idStep } = yield* PortableHost
-			const pages = new Map<number, ViewEntry>()
-			const profiles = new Map<number, string>()
-			const uiPages = new Set<number>()
-			const messages = events<{ channel: string; message: PageMessage }>()
-			/** The UI's views are drawn by the chrome, keep nothing as they close, and are driven by nobody. */
-			const uiHost: ViewHost = {
-				send: chrome.send,
-				uiDevTools: chrome.uiDevTools,
-				request: () =>
-					Effect.fail(new RequestFailed({ cause: "UI surfaces cannot run page requests" })),
-			}
-			let next = 0
-			const nextId = () => (next += idStep)
-			const create: PortableViewsDefinition["create"] = (target, options = {}) => {
-				const profile = typeof target === "string" ? target : null
-				const id = nextId()
-				const host = profile === null ? uiHost : pageLine
-				const entry = makeView(
-					host,
-					id,
-					profile,
-					(channel, message) => messages.emit({ channel, message }),
-					() => {
-						pages.delete(id)
-						profiles.delete(id)
-						uiPages.delete(id)
-						options.forget?.()
-					},
-					options.zooms,
-				)
-				pages.set(id, entry)
-				if (profile === null) uiPages.add(id)
-				else profiles.set(id, profile)
-				if (typeof target === "string")
-					pageLine.send({ op: "create", id, profile: target, store: options.store ?? null })
-				else chrome.send({ op: "createUi", id, role: target.role })
-				return entry.view
-			}
-			// Each line's events go to the views it draws.
-			const stopPages = pageLine.listen((event) => {
-				if (isViewEvent(event) && !uiPages.has(event.id)) pages.get(event.id)?.receive(event)
-			})
-			const stopChrome = chrome.listen((event) => {
-				if (isViewEvent(event) && uiPages.has(event.id)) pages.get(event.id)?.receive(event)
-			})
-			yield* Effect.addFinalizer(() =>
-				Effect.sync(() => {
-					stopPages()
-					stopChrome()
-					for (const { view } of pages.values()) view.page.close()
-					pageLine.quit()
-					chrome.quit()
-				}),
-			)
-			return PortableViews.of({
-				nextId,
-				create,
-				entry: (id) => pages.get(id),
-				entries: () => pages.entries(),
-				profileOf: (id) => profiles.get(id),
-				messages,
-			})
+			const chrome = yield* ChromeTransport
+			return yield* makeViews(yield* PageTransport, chrome, idStep)
+		}),
+	)
+
+	/**
+	 * The views of an engine on a line of its own beside the host's (`besideEngine`): its pages only, with
+	 * ids counting the other way from the host's, and what they say to the browser said through the host's.
+	 * Closing it closes its pages, and leaves the lines to the host.
+	 */
+	static readonly beside = Layer.effect(
+		PortableViews,
+		Effect.gen(function* () {
+			const host = yield* PortableViews
+			const { idStep } = yield* PortableHost
+			// A page line beside never quits the process, and nothing here draws UI.
+			return yield* makeViews(yield* PageTransport, undefined, idStep === 1 ? -1 : 1, host.messages)
 		}),
 	)
 }

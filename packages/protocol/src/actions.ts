@@ -18,6 +18,8 @@ export const ActionId = Schema.Literals([
 	"CopyUrl",
 	"CopyMarkdownUrl",
 	"OpenInTab",
+	"OpenInOtherEngine",
+	"ToggleSiteEngine",
 	"Reload",
 	"ReloadWithoutCache",
 	"ClearCache",
@@ -93,6 +95,8 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "DuplicateTab", title: "Duplicate Tab", shortcut: null },
 	{ id: "CopyUrl", title: "Copy URL", shortcut: "⇧⌘C" },
 	{ id: "CopyMarkdownUrl", title: "Copy URL as Markdown", shortcut: "⌥⇧⌘C" },
+	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
+	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
@@ -247,6 +251,18 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"FindPrevious",
 				() => tab !== undefined,
 			),
+			Match.when(
+				"OpenInOtherEngine",
+				() => !inPrivate && tab !== undefined && state.engineTrial?.origin != null,
+			),
+			Match.when(
+				"ToggleSiteEngine",
+				() =>
+					!inPrivate &&
+					tab !== undefined &&
+					(state.engineTrial?.current === "WebKit" || state.engineTrial?.sameWindow === true) &&
+					state.engineTrial.origin !== null,
+			),
 			Match.when("ReopenClosedTab", () => state.closedTabs > 0),
 			Match.when("ClosePrivateProfile", () => state.profiles.some((each) => each.private)),
 			// The Private profile keeps nothing: no Archive, no theme of its own, nothing brought in from Arc,
@@ -311,6 +327,19 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 
 /** The action's name for the tab it would act on: `Unpin Tab` rather than `Pin or Unpin Tab`. */
 export const actionTitle = Match.fn((action: Action, _state: BrowserState) => action.id).pipe(
+	Match.when("OpenInOtherEngine", (_, action, state) =>
+		Match.value(state.engineTrial?.current).pipe(
+			Match.when("WebKit", () => "Open in Chromium"),
+			Match.when("Chromium", () => "Open in WebKit"),
+			Match.when(undefined, () => action.title),
+			Match.exhaustive,
+		),
+	),
+	Match.when("ToggleSiteEngine", (_id, _action, state) =>
+		state.engineTrial?.siteEngine === "WebKit"
+			? "Use Chromium for This Site"
+			: "Use WebKit for This Site",
+	),
 	Match.when("TogglePin", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",
 	),
