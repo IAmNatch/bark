@@ -33,14 +33,22 @@ Found a security problem? Don't open an issue: report it privately, as [SECURITY
 
 ## Testing browser interactions
 
-Run `bun run test:once apps/ui/src/*.play.test.ts` for the Play suite. The regular Vitest run includes it.
+Run `bun run test:play` for the Effect UI Play suite. Add a file filter or a test name to run
+one interaction, e.g. `bun run test:play Preferences -t "custom search"`. The combined
+`bun run test:rune` command and the regular Vitest run both include these tests.
 
-- For a component or sheet, follow [Overlay.play.test.ts](apps/ui/src/Overlay.play.test.ts). Mount the
-  real tree with `HtmlPlay`, select controls by accessible name, and publish state through `TestShell`.
-  Check the command and what the person sees after the reply. Advance `TestClock` for delayed actions.
-- For a journey that changes browser state, follow [Browser.play.test.ts](apps/ui/src/Browser.play.test.ts).
-  The sidebar and overlay have separate bridges. The portable engine handles their messages and returns
-  snapshots and changes. Use `publish` to advance the frame clock and settle both views.
+- Write each interaction as an independent `Effect.gen` in `apps/ui/src/*.play.test.ts`.
+  Seed the smallest state that makes the interaction possible. Use `HtmlLocator.role` with
+  the control's accessible name where available.
+- For a component or sheet, [runPlay](apps/ui/src/test-play.ts) supplies a scoped test host,
+  a recording shell, global events and a virtual clock. Use `yield* mountOverlay` or
+  `yield* HtmlPlay.make(Component, props)`. Check the command and what the person sees after
+  the reply. Advance `TestClock` for delayed actions. See [Popovers](apps/ui/src/Popovers.play.test.ts).
+- For changes to browser state, [withBrowserPlay](apps/ui/src/test-browser-play.ts) connects
+  the sidebar and overlay to the same temporary profile through separate bridges. Use
+  `yield* publish` after a browser change. For asynchronous file operations use `publishUntil`
+  with a predicate on the resulting state or view. Keep input outside the predicate so it runs
+  once. See [Sidebar flows](apps/ui/src/SidebarFlows.play.test.ts) and [Downloads](apps/ui/src/Downloads.play.test.ts).
 - For a delayed or failed service, supply a layer to `memoryBrowser`. The
   [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
   and wait for the submission fiber to finish before checking the result.

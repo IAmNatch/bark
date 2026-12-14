@@ -89,7 +89,8 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Developing
 
-Run `bun run test:rune` for the headless suite or `bun run test:rune Flows -t "switches profiles"`
+Run `bun run test:rune` for all headless UI tests, `bun run test:play` for Effect UI Play or
+`bun run test:play Preferences -t "custom search"`
 for one interaction. See [Checking Rune](docs/engines.md#checking-rune) for screenshots, fixtures
 and macOS integration tests. Use `bun run bench:rune --offscreen`
 to measure rendering at a simulated 144 Hz.
