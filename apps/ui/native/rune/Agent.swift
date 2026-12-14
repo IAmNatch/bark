@@ -670,7 +670,9 @@ func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
   case "scriptHost": scriptHost(id, tab, serial)
   case "answer":
     let call = cmd["call"] as? Int ?? 0
-    page.calls.removeValue(forKey: call)?(cmd["value"] as? String, nil)
+    // A call Bark could not answer rejects in the script, with why.
+    let error = cmd["error"] as? String
+    page.calls.removeValue(forKey: call)?(error == nil ? cmd["value"] as? String : nil, error)
     reply(serial)
   default: reply(serial, nil, AgentFailure("No agent request \(cmd["action"] ?? "")"))
   }
