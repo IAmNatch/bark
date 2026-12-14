@@ -121,6 +121,11 @@ export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		Object.assign(attrs, { width: "44", height: "44", color: "ink-accent", "margin-bottom": "14" })
 	if (has("empty-search") || has("empty-reopen"))
 		Object.assign(attrs, { width: "100%", pressScale: "0.985" })
+	// `.empty-search:hover { background }` takes the place of its fill, and is not laid over it.
+	if (has("empty-search") && attrs.hover) {
+		attrs.hoverFill = attrs.hover
+		delete attrs.hover
+	}
 	if (tag === "kbd" && inside("empty-search-keys")) attrs.minWidth = "20"
 
 	// A sleeping or failed page lies under a tint of the ink (`color-mix(var(--text) 5%)`).
