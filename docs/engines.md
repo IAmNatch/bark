@@ -11,7 +11,8 @@ Windows and Linux have development builds with Chromium.
 Install Bun, Node 24 and a current stable Rust toolchain. On Windows use the MSVC toolchain
 with Visual Studio C++ Build Tools, CMake and the Windows SDK. On Linux use an X11 or XWayland
 session with a Vulkan driver, a C/C++ toolchain, pkg-config, GLib and Chromium's runtime
-dependencies including GTK, NSS, ALSA and libxkbcommon-x11. The launcher selects X11 for Rune
+dependencies including GTK, NSS, ALSA and libxkbcommon-x11. On Debian and Ubuntu, install
+`libxkbcommon-dev` for linking and `libxkbcommon-x11-0` at runtime. The launcher selects X11 for Rune
 so it can embed Chromium child windows. A native Wayland session needs XWayland.
 Use a non-root session with user namespaces available to Chromium. Desktop requests use
 Python 3 with PyGObject, GTK 3, libsecret, xdg-utils and notify-send on Linux. Sync needs

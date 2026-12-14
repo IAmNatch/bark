@@ -100,11 +100,11 @@ jobs:
             - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               with:
                   node-version: 24
-            - name: Install Linux runtime and virtual display
+            - name: Install Linux build dependencies, runtime and virtual display
               if: runner.os == 'Linux'
               run: |
                   sudo apt-get update
-                  sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2 python3-gi gir1.2-gtk-3.0 gir1.2-secret-1 xdg-utils
+                  sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2 python3-gi gir1.2-gtk-3.0 gir1.2-secret-1 xdg-utils
             - name: Install Rust
               run: rustup update stable --no-self-update
             - name: Install dependencies
