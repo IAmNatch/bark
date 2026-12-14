@@ -259,7 +259,7 @@ fn card(spec: &str, left: f32, dark: bool) -> El {
         .fill(paint::CLEAR)
         .inert()
         .a11y_hidden();
-    paint::elevate(frame, "page", dark)
+    paint::elevate(frame, "page", dark, &|_| None)
 }
 
 pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El {

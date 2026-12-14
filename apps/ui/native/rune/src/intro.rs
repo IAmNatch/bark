@@ -848,7 +848,8 @@ fn preview(mut el: El, item: &Item) -> El {
             hover,
         );
         if i == 1 {
-            row = paint::elevate(row.fill(role("ink-card").unwrap_or(hover)), "card", dark);
+            let card = row.fill(role("ink-card").unwrap_or(hover));
+            row = paint::elevate(card, "card", dark, &|_| None);
         }
         el = el.child(row);
         y += 11. + 5.;

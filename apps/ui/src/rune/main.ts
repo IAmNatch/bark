@@ -21,6 +21,7 @@ import { homedir } from "node:os"
 import { nativeDesktop, webPicture } from "./Desktop.ts"
 import { systemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "./Styles.ts"
+import { shownTheme } from "../theme.ts"
 import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
 import { Channel } from "@bark/protocol/channels"
 import { Cause, Effect, Exit, FiberSet, Layer, Schedule, Schema, Option } from "effect"
@@ -320,8 +321,19 @@ const launch = (restarted: boolean) =>
 				},
 				onHistory: () => () => {},
 			},
-			(state) => presentToast(state),
+			(state) => {
+				presentScheme(state)
+				presentToast(state)
+			},
 		)
+		/** The theme's scheme, which the AppKit parts Bark draws (the sidebar's blur, alerts, choosers) take. */
+		let lastScheme: string | undefined
+		const presentScheme = (state: BrowserState) => {
+			const scheme = shownTheme(state).backdrop.scheme
+			if (windowId === undefined || scheme === lastScheme) return
+			lastScheme = scheme
+			write(JSON.stringify({ op: "scheme", id: windowId, dark: scheme === "Dark" }))
+		}
 		let lastToast = ""
 		let leaving = false
 		const presentToast = (state: BrowserState) => {
@@ -354,6 +366,8 @@ const launch = (restarted: boolean) =>
 				palette: paint["ink-palette"],
 				top: paint.sheet,
 				bottom: paint["sheet-end"],
+				rim: paint.rim,
+				edge: paint.edge,
 			})
 			if (next !== lastToast) write(next)
 			lastToast = next

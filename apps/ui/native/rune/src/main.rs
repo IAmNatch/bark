@@ -910,7 +910,7 @@ impl Tree {
             // `shadowScheme`: the palette's scheme a part on a page's colour casts its shadow in.
             let scheme = attr("shadowScheme").unwrap_or("scheme");
             let dark = self.palette.get(scheme).is_some_and(|s| s == "dark");
-            el = paint::elevate(el, token, dark);
+            el = self.elevate(el, token, dark);
         }
         // A part that is all shadow (the page's place) keeps its middle clear, as CSS does.
         if attr("fill").is_none() && item.gradient.is_none() && item.casts() {

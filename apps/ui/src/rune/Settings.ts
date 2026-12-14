@@ -30,11 +30,12 @@ export const BOX = [
 
 // The sheet's own tokens (`.palette.settings`). `light|dark` is CSS `light-dark()`, `a+b@n` its
 // `color-mix`, and `shadows` is a `box-shadow` list, each `x y blur spread colour [inset]`.
-const SURFACE = "#ffffff|ink-palette+#ffffff@0.95"
+// A light theme's cards are white with a little of its palette, which a theme of a stronger tint shows.
+const SURFACE = "ink-palette+#ffffff@0.4|ink-palette+#ffffff@0.95"
 const DIVIDER = "ink-text@0.09"
 /** `.settings-card, .settings-popular, .settings-store`: the one bordered card they all are. */
 export const CARD = { fill: SURFACE, border: DIVIDER, shadows: "0 1 2 0 #00000008" } satisfies Attributes
-const CONTROL = "#ffffff|#ffffff1a"
+const CONTROL = "ink-palette+#ffffff@0.2|#ffffff1a"
 const CONTROL_SHADOW = "0 0 0 1 ink-line;0 1 3 0 #00000014"
 /** `.settings-button:hover, .settings-select:hover { background: var(--key) }`, in place of its own. */
 const CONTROL_HOVER = { hoverFill: "ink-key" } satisfies Attributes
@@ -99,12 +100,12 @@ const part = (style: ShellStyle, extra: Attributes = {}): Attributes => ({
 const recipes = new Map<string, Attributes>(
 	Object.entries({
 		"settings-nav-head": part({ layout: "row", gap: 9, inset: [0, 8, 0, 8] }),
-		// `.settings-nav-mark`: the app's mark, white on a tile of its two colours.
+		// `.settings-nav-mark`: the app's mark, white on a tile of its two colours in the theme's hue.
 		"settings-nav-mark": part(
 			{ width: 34, height: 34, radius: 10, align: "center", justify: "center" },
 			{
-				linear: "145 #f2a541 0 #c2542d 0.7",
-				shadows: "0 1 0 0 #ffffff59 inset;0 2 6 0 #78280a4d",
+				linear: "145 amber 0 cedar 0.7",
+				shadows: "0 1 0 0 #ffffff59 inset;0 2 6 0 cedar-deep@0.3",
 			},
 		),
 		"settings-title": part({ size: 16, weight: 640, tracking: -0.4 }),
@@ -271,7 +272,7 @@ const recipes = new Map<string, Attributes>(
 		"settings-window": part({ height: 54, radius: 9 }),
 		"settings-window-page": part(
 			{ radius: 4 },
-			{ fill: "#ffffff|#1c1c1e", shadows: `0 1 3 0 #0000001f;0 0 0 1 ${DIVIDER} inset` },
+			{ fill: "surface", shadows: `0 1 3 0 #0000001f;0 0 0 1 ${DIVIDER} inset` },
 		),
 		"settings-window-tabs": part(
 			{ width: 16, height: 3, radius: 1.5 },
@@ -666,16 +667,21 @@ export function settingsStyle(
 		delete a.grow
 		delete a.radius
 		set({ width: "140", height: "16", slider: "8 16" })
-		// Its own greys while it is disabled, under the rule's `opacity`.
+		// Chromium's greys, in the theme's ink on its palette, and fainter while it is disabled, under the
+		// rule's `opacity`.
 		delete a.opacity
 		if (n.attrs.has("disabled"))
 			set({
 				sliderFade: "0.4",
-				sliderFill: "#cbcbcb|#737373",
-				sliderTrack: "#fafafa|#353535",
-				sliderEdge: "#d2d2d2|#626262",
+				sliderFill: "ink-text+ink-palette@0.22|ink-text+ink-palette@0.42",
+				sliderTrack: "ink-text+ink-palette@0.02|ink-text+ink-palette@0.12",
+				sliderEdge: "ink-text+ink-palette@0.18|ink-text+ink-palette@0.32",
 			})
-		else set({ sliderTrack: "#efefef|#3b3b3b", sliderEdge: "#b2b2b2|#858585" })
+		else
+			set({
+				sliderTrack: "ink-text+ink-palette@0.07|ink-text+ink-palette@0.14",
+				sliderEdge: "ink-text+ink-palette@0.32|ink-text+ink-palette@0.48",
+			})
 	}
 
 	if (has("settings-app-icon")) {

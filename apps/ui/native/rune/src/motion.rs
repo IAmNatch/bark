@@ -468,6 +468,7 @@ pub(super) fn tip(tree: &Tree, label: &str, below: f32) -> El {
             .fill(ink("tip")),
         "tip",
         false,
+        &|_| None,
     )
     .child(
         rune::text(label.to_owned())
