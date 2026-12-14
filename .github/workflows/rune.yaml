@@ -1,0 +1,77 @@
+name: Rune
+
+# The native macOS renderer: its Rust crate, the TypeScript host that drives it and the headless
+# smoke run of the whole app on it.
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: rune-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    rune:
+        runs-on: macos-26
+        timeout-minutes: 60
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+              with:
+                  node-version: 24
+            # The crate's Swift host (`build.rs`) builds against the macOS 26 SDK; the image may
+            # default to an older Xcode.
+            - name: Select Xcode 26
+              run: sudo xcode-select -s $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+            - name: Install Rust
+              run: |
+                  rustup toolchain install stable --profile minimal
+                  rustup default stable
+                  echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> $GITHUB_ENV
+            - name: Cache Bun packages
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: bun-${{ runner.os }}-
+            - name: Cache Cargo
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: |
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                      apps/shell/dist/rune/release
+                  key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock') }}
+                  restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+            - name: Type check
+              run: bun run typecheck
+            - name: Lint
+              run: bun run lint
+            - name: Build Rune
+              working-directory: apps/shell
+              run: bun scripts/rune.ts --build-only
+            - name: Rust tests
+              run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml
+            - name: Gestures
+              run: bun apps/ui/src/rune/gestures.ts
+            - name: Widgets
+              run: bun apps/ui/src/rune/widgets.play.ts
+            - name: Smoke
+              env:
+                  BARK_RUNE_INPUT: offscreen
+              run: bun run dev --smoke
