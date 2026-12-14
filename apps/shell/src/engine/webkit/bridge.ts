@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
-import { Effect, Option, Schema } from "effect"
-import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
+import { Deferred, Effect, Option, Schema } from "effect"
+import type { ProcessExit } from "../process.ts"
+import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
 import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
 import { webKitDevTools } from "./devtools.ts"
@@ -38,49 +39,64 @@ const runtimeVersions = (): Readonly<Record<string, string>> => {
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
 const KEPT_STDERR = 20
 
-/** How the child went: its exit code, or the signal that ended it, and the last it said on stderr. */
-export interface WebKitExit {
-	readonly code: number | null
-	readonly signal: NodeJS.Signals | null
-	readonly stderr: ReadonlyArray<string>
-}
-
-/** One local child, one ordered command pipe. Request ids are separate from page identities. */
-export const webKit = (executable: string, assets: string, handleLine?: (line: string) => boolean) => {
-	// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
-	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "pipe"] })
-	// What the child says on stderr still reaches the terminal, and its last lines are kept.
-	const said: string[] = []
-	child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk))
-	createInterface({ input: child.stderr }).on("line", (line) => {
-		said.push(line)
-		if (said.length > KEPT_STDERR) said.shift()
-	})
-	const write = (line: string) => {
-		if (child.stdin.writable) child.stdin.write(line + "\n")
-	}
-	const { transport, receive, dispatch, ask } = webKitTransport(write, () => child.stdin.end())
-	child.stdin.on("error", transport.quit)
-	createInterface({ input: child.stdout }).on("line", (line) => {
-		if (!handleLine?.(line)) receive(line)
-	})
-	const exit = new Promise<WebKitExit>((resolve) => {
-		child.once("exit", (code, signal) => {
-			transport.quit()
-			resolve({ code, signal, stderr: [...said] })
+/**
+ * One local child, one ordered command pipe. Request ids are separate from page identities. The child is
+ * the scope's: as the scope closes its stdin ends, which the native run loop exits on, the scope waits
+ * for it to go, and its readers close.
+ */
+export const webKit = (executable: string, assets: string, handleLine?: (line: string) => boolean) =>
+	Effect.gen(function* () {
+		const gone = yield* Deferred.make<ProcessExit>()
+		// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
+		const child = yield* Effect.acquireRelease(
+			Effect.sync(() =>
+				spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "pipe"] }),
+			),
+			(child) =>
+				Effect.andThen(
+					Effect.sync(() => child.stdin.end()),
+					Deferred.await(gone),
+				),
+		)
+		const lines = (input: NodeJS.ReadableStream) =>
+			Effect.acquireRelease(
+				Effect.sync(() => createInterface({ input })),
+				(reader) => Effect.sync(() => reader.close()),
+			)
+		// What the child says on stderr still reaches the terminal, and its last lines are kept.
+		const said: string[] = []
+		child.stderr.on("data", (chunk: Buffer) => process.stderr.write(chunk))
+		;(yield* lines(child.stderr)).on("line", (line) => {
+			said.push(line)
+			if (said.length > KEPT_STDERR) said.shift()
 		})
+		const write = (line: string) => {
+			if (child.stdin.writable) child.stdin.write(line + "\n")
+		}
+		const { transport, receive, dispatch, ask } = webKitTransport(write, () => child.stdin.end())
+		child.stdin.on("error", transport.quit)
+		;(yield* lines(child.stdout)).on("line", (line) => {
+			if (!handleLine?.(line)) receive(line)
+		})
+		const went = (exit: ProcessExit) => {
+			transport.quit()
+			Deferred.doneUnsafe(gone, Effect.succeed(exit))
+		}
+		child.once("exit", (code, signal) => went({ code, signal, stderr: [...said] }))
 		child.once("error", (error) => {
 			console.error(error)
-			transport.quit()
-			resolve({ code: 1, signal: null, stderr: [...said, String(error)] })
+			went({ code: 1, signal: null, stderr: [...said, String(error)] })
 		})
+		return { transport, exit: Deferred.await(gone), write, dispatch, ask }
 	})
-	const exited = exit.then(({ code }) => code ?? 1)
-	return { transport, exit, exited, write, dispatch, ask }
-}
 
 /** The standalone child and the embedded WKWebView use the same commands and native events. */
-export const webKitTransport = (write: (line: string) => void, stop: () => void) => {
+export const webKitTransport = (
+	write: (line: string) => void,
+	stop: () => void,
+	/** The security key this transport's pages share with every other page of the app's. */
+	device = securityKeyDevice(),
+) => {
 	// BOUNDARY: JavaScript evaluation can return any JSON value.
 	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
 	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
@@ -164,7 +180,7 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 		send: (cmd) => {
 			if (stopped) return
 			if (cmd.op === "create" && cmd.profile !== null && securityKeysAvailable) {
-				readers.set(cmd.id, securityKeys())
+				readers.set(cmd.id, securityKeys(device))
 				return write(JSON.stringify({ ...cmd, keyScript }))
 			}
 			if (cmd.op === "dispose") {

@@ -1216,6 +1216,30 @@ describe("A portable host's quit", () => {
 		)
 	})
 
+	it("is gone only once what the quit holds for is done", () => {
+		const { told, desktop: host } = routed()
+		return withBrowser(
+			(_browser, _memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					const release = yield* Deferred.make<void>()
+					desktop.holdQuit(
+						Effect.andThen(
+							Deferred.await(release),
+							Effect.sync(() => told.push("sent")),
+						),
+					)
+					desktop.quit()
+					const gone = yield* Effect.forkChild(desktop.quitGone)
+					yield* Effect.sleep(5)
+					expect(gone.pollUnsafe()).toBeUndefined()
+					yield* Deferred.succeed(release, undefined)
+					yield* Fiber.join(gone)
+					expect(told).toEqual(["sent", "true"])
+				}),
+			{ desktop: host },
+		)
+	})
+
 	it("asks no guard on a signal, with nobody to answer", () => {
 		const { told, desktop: host } = routed(false)
 		return withBrowser(

@@ -775,14 +775,20 @@ export interface Automation {
 	 * A page of the session's, out of sight and drawn off screen at `size`, never slowed down, until the
 	 * scope closes.
 	 */
-	readonly createOffscreenPage: (session: Session, size: Size) => Effect.Effect<Page, never, Scope.Scope>
-	/** A page for an agent's script; `call` answers what it asks of the browser. Closed with the scope. */
+	readonly createOffscreenPage: (
+		session: Session,
+		size: Size,
+	) => Effect.Effect<Page, ViewFailed, Scope.Scope>
+	/**
+	 * A page for an agent's script; `call` answers what it asks of the browser, and a call that rejects is
+	 * rejected in the script. Closed with the scope.
+	 */
 	readonly createScriptHost: (
 		// BOUNDARY: what the script passed, and what goes back to it; the control server decodes and encodes.
 		call: (tag: string, payload: unknown) => Promise<unknown>,
 		/** Called at once with each message the page logs, so none is lost as the script ends. */
 		onConsole: (message: ConsoleMessage) => void,
-	) => Effect.Effect<ScriptHost, never, Scope.Scope>
+	) => Effect.Effect<ScriptHost, ViewFailed, Scope.Scope>
 }
 export interface WindowHostDefinition {
 	readonly createWindow: (options: WindowOptions) => HostWindow

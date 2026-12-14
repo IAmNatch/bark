@@ -163,6 +163,11 @@ export interface DesktopDefinition {
 	 */
 	readonly holdQuit: (work: Effect.Effect<void>) => void
 	readonly quit: () => void
+	/**
+	 * Done once a quit has gone ahead: what it was held for is done (`holdQuit`), or the couple of seconds
+	 * passed. What ends the app after a quit waits for it, so nothing held for is cut off.
+	 */
+	readonly quitGone: Effect.Effect<void>
 	/** Whether the system opens http and https links in this app; Windows and Linux are asked by a command. */
 	readonly isDefaultBrowser: Effect.Effect<boolean>
 	/**

@@ -12,7 +12,9 @@ import { Haptics } from "./haptics.ts"
 import { Storage } from "./storage.ts"
 import { Telemetry, TelemetryExport } from "./telemetry.ts"
 import type { Desktop } from "@bark/engine/desktop"
-import { Layer } from "effect"
+import { type FileSystem, Layer } from "effect"
+import { FetchHttpClient, type HttpClient } from "effect/http"
+import type { ChildProcessSpawner } from "effect/process"
 
 /** The same application graph runs in Bark Rune and the engine tests. */
 const browserRuntime = ({
@@ -41,16 +43,30 @@ const browserRuntime = ({
 		Layer.provideMerge(NodeServices.layer),
 	)
 
+/** What an updater may use beside the Desktop: the files, processes and HTTP this runtime gives it. */
+type UpdaterNeeds =
+	| Desktop
+	| FileSystem.FileSystem
+	| ChildProcessSpawner.ChildProcessSpawner
+	| HttpClient.HttpClient
+
 /**
  * A host under test supplies only Engine, WindowHost, UiHost and Desktop. Bark Rune supplies its updater
- * (`MacUpdater`), which needs the Desktop too; a test's never updates.
+ * (`MacUpdater`), which needs the Desktop too, and the file system, processes and HTTP, which are given
+ * here; a test's never updates.
  */
 export const developmentBrowser = (
 	url = "about:blank",
 	services?: Parameters<typeof browserRuntime>[0],
 	links: LinkInbox = { take: () => {} },
-	updater: Layer.Layer<Updater, never, Desktop> = Updater.development,
+	updater: Layer.Layer<Updater, never, UpdaterNeeds> = Updater.development,
 ) =>
 	browserRuntime(services).pipe(
-		Layer.provide(Layer.mergeAll(Layer.succeed(StartUrl, url), updater, IncomingLinks.layer(links))),
+		Layer.provide(
+			Layer.mergeAll(
+				Layer.succeed(StartUrl, url),
+				updater.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer))),
+				IncomingLinks.layer(links),
+			),
+		),
 	)

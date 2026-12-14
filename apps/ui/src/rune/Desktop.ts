@@ -1,8 +1,8 @@
 /**
  * The system services of Bark's desktop contract that AppKit answers under Rune (`native/rune/Desktop.swift`):
  * alerts, the file picker, the share sheet, the Finder, files' pictures, pictures on the clipboard and
- * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each goes to the native process as one line; what a person answers comes back when
- * they answer.
+ * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each
+ * goes to the native process as one line; what a person answers comes back when they answer.
  */
 import { Effect, Option, Schema } from "effect"
 import {
@@ -31,10 +31,45 @@ type NativeDesktop = Pick<
 	| "downloadFinished"
 >
 
-const Answer = Schema.Struct({ button: Schema.Int, checked: Schema.Boolean })
-const decodeAnswer = Schema.decodeUnknownOption(Answer)
-/** A path, a picture as base64, or the id of what was chosen. */
-const decodePath = Schema.decodeUnknownOption(Schema.String)
+const decodeAnswer = Schema.decodeUnknownEffect(
+	Schema.Struct({ button: Schema.Int, checked: Schema.Boolean }),
+)
+/** A path, a picture as base64, or the id of what was chosen; `null` for none (dismissed, or nothing). */
+const decodePath = Schema.decodeUnknownEffect(Schema.NullOr(Schema.String))
+
+/**
+ * The longest the native side takes over what asks nobody (the clipboard, the Trash, a file's or the
+ * web's picture): past it the native process is stuck, and the request fails as if it were gone.
+ */
+export const NATIVE_REQUEST_TIMEOUT = "15 seconds"
+
+/** What the native side said, decoded; what it could not have said is logged, and answered as `orElse`. */
+const decoded = <A, B>(
+	answer: Effect.Effect<unknown, unknown>,
+	decode: (answer: unknown) => Effect.Effect<A, Schema.SchemaError>,
+	orElse: () => B,
+	what: string,
+): Effect.Effect<A | B> =>
+	answer.pipe(
+		Effect.flatMap((value) =>
+			decode(value).pipe(
+				Effect.catch((error) =>
+					Effect.as(Effect.logWarning(`The native side's ${what} is unreadable`, error), orElse()),
+				),
+			),
+		),
+		// The native process is gone, or stuck: it answers as the stand-ins do.
+		Effect.orElseSucceed(orElse),
+	)
+
+/** A path or nothing, from the native side. */
+const pathOf = (answer: Effect.Effect<unknown, unknown>, what: string) =>
+	decoded(
+		answer,
+		(value) => Effect.map(decodePath(value), Option.fromNullishOr),
+		() => Option.none<string>(),
+		what,
+	)
 
 /** What the native side measures of memory (`memorySample` in `Desktop.swift`): bytes, by process id. */
 const MemorySample = Schema.Struct({
@@ -106,9 +141,10 @@ const alertOf = (box: MessageBox, checkbox: string | null) => ({
 })
 
 /**
- * `write` sends a line that needs no answer, and `request` one the native side answers, however long the
- * person takes. A request that fails (the native process is gone) answers as the stand-ins do: the alert's
- * cancel button, no file, no choice.
+ * `write` sends a line that needs no answer, and `request` one the native side answers: what asks a person
+ * however long they take, and anything else within `NATIVE_REQUEST_TIMEOUT`. A request that fails (the
+ * native process is gone or stuck) answers as the stand-ins do: the alert's cancel button, no file, no
+ * choice; an answer the native side could not have given is logged, and answered so too.
  *
  * `askAtOnce` shows an alert whose asker cannot wait for an answer (`askNow`), in a process of its own
  * (`bark-rune --ask`), and gives what that printed: the button pressed, or nothing when it failed.
@@ -126,15 +162,27 @@ export const nativeDesktop = (
 		Effect.suspend(() => {
 			const token = ++alerts
 			const cancelled = { button: box.cancelButton ?? 0, checked: false }
-			return request({ op: "ask", id: 0, token, ...alertOf(box, checkbox) }).pipe(
-				Effect.map((answer) => Option.getOrElse(decodeAnswer(answer), () => cancelled)),
-				Effect.orElseSucceed(() => cancelled),
+			// A person answers in their own time: an alert waits as long as they take.
+			return decoded(
+				request({ op: "ask", id: 0, token, ...alertOf(box, checkbox) }),
+				decodeAnswer,
+				() => cancelled,
+				"alert's answer",
+			).pipe(
 				// Nobody waits for the answer any more: the alert goes.
 				Effect.onInterrupt(() => Effect.sync(() => send("dismiss", { token }))),
 			)
 		})
-	const done = (op: string, fields: Readonly<Record<string, unknown>>) =>
+	/** A request nobody is asked about, which the native side answers soon or not at all. */
+	const quick = (op: string, fields: Readonly<Record<string, unknown>>) =>
 		request({ op, id: 0, ...fields }).pipe(
+			Effect.timeoutOrElse({
+				duration: NATIVE_REQUEST_TIMEOUT,
+				orElse: () => Effect.fail(`The native side did not answer ${op}`),
+			}),
+		)
+	const done = (op: string, fields: Readonly<Record<string, unknown>>) =>
+		quick(op, fields).pipe(
 			Effect.asVoid,
 			Effect.mapError((cause) => new DesktopFailed({ cause })),
 		)
@@ -148,22 +196,18 @@ export const nativeDesktop = (
 			return Number.isInteger(button) && button >= 0 && button < count ? button : cancel
 		},
 		askWithCheckbox: (_, box, checkbox) => alert(box, checkbox),
-		choose: (_, sections) =>
-			request({ op: "choose", id: 0, sections }).pipe(
-				Effect.map(decodePath),
-				Effect.orElseSucceed(() => Option.none<string>()),
-			),
+		choose: (_, sections) => pathOf(request({ op: "choose", id: 0, sections }), "choice"),
 		pickFile: (_, picker) =>
-			request({
-				op: "pickFile",
-				id: 0,
-				title: picker.title,
-				message: picker.message,
-				button: picker.button,
-				extensions: picker.filter.extensions,
-			}).pipe(
-				Effect.map(decodePath),
-				Effect.orElseSucceed(() => Option.none<string>()),
+			pathOf(
+				request({
+					op: "pickFile",
+					id: 0,
+					title: picker.title,
+					message: picker.message,
+					button: picker.button,
+					extensions: picker.filter.extensions,
+				}),
+				"file",
 			),
 		share: (_, url, x, y) => send("share", { value: url, x, y }),
 		writePng: (png) => done("clipboardPng", { value: Buffer.from(png).toString("base64") }),
@@ -171,25 +215,18 @@ export const nativeDesktop = (
 		reveal: (path) => send("reveal", { value: path }),
 		trash: (path) => done("trash", { value: path }),
 		thumbnail: (path, size) =>
-			request({ op: "thumbnail", id: 0, value: path, size }).pipe(
-				Effect.map((png) =>
-					Option.map(decodePath(png), (base64) => new Uint8Array(Buffer.from(base64, "base64"))),
-				),
-				Effect.orElseSucceed(() => Option.none<Uint8Array>()),
+			pathOf(quick("thumbnail", { value: path, size }), "thumbnail").pipe(
+				Effect.map(Option.map((base64) => new Uint8Array(Buffer.from(base64, "base64")))),
 			),
 		pixels: (image, size) =>
-			request({ op: "pixels", id: 0, value: Buffer.from(image).toString("base64"), size }).pipe(
+			pathOf(quick("pixels", { value: Buffer.from(image).toString("base64"), size }), "pixels").pipe(
 				Effect.map((answer) =>
 					Option.filter(
-						Option.map(
-							decodePath(answer),
-							(base64) => new Uint8Array(Buffer.from(base64, "base64")),
-						),
+						Option.map(answer, (base64) => new Uint8Array(Buffer.from(base64, "base64"))),
 						// Anything else is no picture of that size.
 						(pixels) => pixels.length === size * size * 4,
 					),
 				),
-				Effect.orElseSucceed(() => Option.none<Uint8Array>()),
 			),
 		...memorySampler(request),
 		downloadFinished: (path) => send("downloadFinished", { value: path }),
@@ -207,7 +244,12 @@ export const webPicture = (
 	url: string,
 	side: number,
 ) =>
-	request({ op: "fetchPicture", id: 0, value: url, size: side }).pipe(
-		Effect.map(decodePath),
-		Effect.orElseSucceed(() => Option.none<string>()),
+	pathOf(
+		request({ op: "fetchPicture", id: 0, value: url, size: side }).pipe(
+			Effect.timeoutOrElse({
+				duration: NATIVE_REQUEST_TIMEOUT,
+				orElse: () => Effect.fail("The native side did not fetch the picture"),
+			}),
+		),
+		"picture",
 	)
