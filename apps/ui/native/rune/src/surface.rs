@@ -37,13 +37,17 @@ pub(super) fn with_runtime<R>(
 
 // The pipe reader decodes patches off the main thread. Apply them in the
 // same queue as create, focus and disposal, coalescing redraws in SurfaceView.
-pub fn patch(id: i32, patch: super::Patch) {
+pub fn patch(id: i32, patch: super::Patch, snapshot: bool) {
     SURFACES.with_borrow_mut(|hosts| {
         if let Some(host) = hosts.get_mut(&id) {
             let rt = host.runtime_mut();
             let first_pad = rt.state.pad.is_none();
             rt.update(move |tree, tx| {
-                tree.receive(patch);
+                if snapshot {
+                    tree.snapshot(patch)
+                } else {
+                    tree.receive(patch)
+                }
                 tree.follow_focus(tx);
             });
             // Upload both colour wheels at first open, before switching modes.

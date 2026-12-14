@@ -11,7 +11,9 @@ import UniformTypeIdentifiers
 /// The alerts on screen, by the token their request came with, so one nobody waits for can go.
 private var alerts = [Int: NSAlert]()
 
-private func ask(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
+/// The alert a request describes: its message, its buttons, and which of them Return and
+/// Escape press.
+private func makeAlert(_ cmd: Object) -> NSAlert {
   let alert = NSAlert()
   alert.messageText = cmd["message"] as? String ?? ""
   alert.informativeText = cmd["detail"] as? String ?? ""
@@ -36,15 +38,85 @@ private func ask(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
     alert.showsSuppressionButton = true
     alert.suppressionButton?.title = label
   }
+  return alert
+}
+
+/// The button pressed, counted from the first, or `cancel` when none was.
+private func pressed(_ response: NSApplication.ModalResponse, _ cancel: Int?) -> Int {
+  let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+  return response.rawValue >= first ? response.rawValue - first : cancel ?? 0
+}
+
+private func ask(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
+  let alert = makeAlert(cmd)
+  let cancel = cmd["cancelButton"] as? Int
   let token = cmd["token"] as? Int ?? 0
   alerts[token] = alert
   alert.beginSheetModal(for: window) { response in
     alerts[token] = nil
-    let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     // Taken away without a button pressed (`dismiss`): the cancel button's answer.
-    let button = response.rawValue >= first ? response.rawValue - first : cancel ?? 0
-    reply(serial, ["button": button, "checked": alert.suppressionButton?.state == .on])
+    reply(
+      serial,
+      ["button": pressed(response, cancel), "checked": alert.suppressionButton?.state == .on])
   }
+}
+
+/// An alert its asker waits on, unable to take an answer later (`askNow` in `rune/Desktop.ts`): a
+/// process of its own shows it in front of the other apps and gives back the button pressed.
+@_cdecl("bark_ask_now")
+public func askNow(_ json: UnsafePointer<CChar>) -> Int32 {
+  guard
+    let cmd = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json)))
+      as? Object
+  else { return -1 }
+  let app = NSApplication.shared
+  // No Dock icon of its own: the alert is Bark's.
+  app.setActivationPolicy(.accessory)
+  app.activate(ignoringOtherApps: true)
+  return Int32(pressed(makeAlert(cmd).runModal(), cmd["cancelButton"] as? Int))
+}
+
+/// Takes the choice made in a chooser's menu.
+private final class Chooser: NSObject {
+  var chosen: String?
+  @objc func pick(_ item: NSMenuItem) { chosen = item.representedObject as? String }
+}
+
+/// Asks which one with a menu at the pointer, each section a header then its choices: the id
+/// of the one chosen, or nothing when the menu is dismissed.
+private func choose(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
+  let menu = NSMenu()
+  menu.autoenablesItems = false
+  let chooser = Chooser()
+  for section in cmd["sections"] as? [Object] ?? [] {
+    if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+    let header = NSMenuItem(title: section["title"] as? String ?? "", action: nil, keyEquivalent: "")
+    header.isEnabled = false
+    menu.addItem(header)
+    let choices = section["choices"] as? [Object] ?? []
+    if choices.isEmpty {
+      let none = NSMenuItem(title: "None Found", action: nil, keyEquivalent: "")
+      none.isEnabled = false
+      menu.addItem(none)
+    }
+    for choice in choices {
+      let item = NSMenuItem(
+        title: choice["label"] as? String ?? "", action: #selector(Chooser.pick(_:)),
+        keyEquivalent: "")
+      item.target = chooser
+      item.representedObject = choice["id"] as? String
+      menu.addItem(item)
+    }
+  }
+  guard let view = window.contentView else {
+    reply(serial)
+    return
+  }
+  // Tracks the menu until it closes, the chosen item's action run by then.
+  menu.popUp(
+    positioning: nil, at: view.convert(window.mouseLocationOutsideOfEventStream, from: nil),
+    in: view)
+  reply(serial, chooser.chosen)
 }
 
 private func pickFile(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
@@ -322,6 +394,7 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
       window.endSheet(alert.window, returnCode: .abort)
     }
   case "pickFile": pickFile(cmd, serial, window)
+  case "choose": choose(cmd, serial, window)
   case "share": share(cmd, window)
   case "openPath":
     if let value { NSWorkspace.shared.open(URL(fileURLWithPath: value)) }

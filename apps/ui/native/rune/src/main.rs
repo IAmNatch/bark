@@ -41,6 +41,70 @@ unsafe extern "C" {
     fn bark_click(surface: i32, x: f32, y: f32);
     fn bark_attach(view: *mut c_void, driver: surface::Driver, reader: reader::Read);
     fn bark_command(json: *const c_char);
+    fn bark_ask_now(json: *const c_char) -> i32;
+}
+
+/// What a line from the host asks of the window.
+enum Line {
+    /// A patch of the window's own tree, and whether it is a whole snapshot of it.
+    Patch(Patch, bool),
+    /// A patch of a surface's tree, and whether it is a whole snapshot of it.
+    Surface(i32, Patch, bool),
+    /// A patch that could not be read, so the tree it was for has fallen behind the host's: the
+    /// line that asks the host for a snapshot of it (`patch-lost`, `surface-lost <id>`).
+    Lost(String),
+    Sidebar(Option<f32>),
+    Click(Id),
+    Command(CString),
+    Skip,
+}
+
+/// Reads a line of the host's. A patch that does not decode is left out rather than ending the
+/// browser: the host is told, and sends the whole tree again.
+fn read(line: String, gradients: &mut Gradients) -> Line {
+    let (json, snapshot) = match (line.strip_prefix("patch "), line.strip_prefix("snapshot ")) {
+        (Some(json), _) => (Some(json), false),
+        (_, Some(json)) => (Some(json), true),
+        _ => (None, false),
+    };
+    if let Some(json) = json {
+        return match gradients.decode(json) {
+            Ok(patch) => Line::Patch(patch, snapshot),
+            Err(error) => {
+                eprintln!("Invalid Rune patch, asking for a snapshot: {error}");
+                Line::Lost("patch-lost".into())
+            }
+        };
+    }
+    let surface = match (line.strip_prefix("surface "), line.strip_prefix("surface-snapshot ")) {
+        (Some(payload), _) => Some((payload, false)),
+        (_, Some(payload)) => Some((payload, true)),
+        _ => None,
+    };
+    if let Some((payload, snapshot)) = surface {
+        let Some((id, data)) = payload.split_once(' ') else {
+            eprintln!("Invalid Rune surface line");
+            return Line::Skip;
+        };
+        let Ok(id) = id.parse::<i32>() else {
+            eprintln!("Invalid Rune surface id");
+            return Line::Skip;
+        };
+        return match gradients.decode(data) {
+            Ok(patch) => Line::Surface(id, patch, snapshot),
+            Err(error) => {
+                eprintln!("Invalid Rune surface patch, asking for a snapshot: {error}");
+                Line::Lost(format!("surface-lost {id}"))
+            }
+        };
+    }
+    if let Some(value) = line.strip_prefix("sidebar ") {
+        return Line::Sidebar(value.parse::<f32>().ok());
+    }
+    if let Some(id) = line.strip_prefix("click ").and_then(|v| v.parse().ok()) {
+        return Line::Click(id);
+    }
+    CString::new(line).map_or(Line::Skip, Line::Command)
 }
 
 include!(concat!(env!("OUT_DIR"), "/glyphs.rs"));
@@ -155,6 +219,16 @@ struct Tree {
 }
 
 impl Tree {
+    /// A snapshot is the whole tree: what it leaves out is gone, as the patches that were lost
+    /// would have said.
+    fn snapshot(&mut self, mut patch: Patch) {
+        let kept: std::collections::HashSet<Id> = patch.put.iter().map(|item| item.id).collect();
+        patch
+            .drop
+            .extend(self.nodes.keys().filter(|id| !kept.contains(id)));
+        self.receive(patch)
+    }
+
     fn apply(&mut self, patch: Patch) {
         self.revision += 1;
         for id in patch.drop {
@@ -1436,6 +1510,14 @@ fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
 }
 
 fn main() {
+    // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
+    // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.
+    if std::env::args().nth(1).as_deref() == Some("--ask") {
+        let message = CString::new(std::env::args().nth(2).unwrap_or_default()).unwrap_or_default();
+        // SAFETY: Swift reads the string synchronously, on this, the main thread.
+        println!("{}", unsafe { bark_ask_now(message.as_ptr()) });
+        return;
+    }
     if std::env::args()
         .nth(1)
         .is_some_and(|s| !s.starts_with("--"))
@@ -1452,7 +1534,7 @@ fn main() {
     // Before any text is laid out: the parts whose rule sets `text-wrap: pretty` break as
     // Chromium breaks them, and the rest opt out (`fields::breaks`).
     rune::text::set_pretty_wrap(true);
-    let mut spec = AppSpec::new("Bark · Rune", (1440., 900.), Tree::default, view);
+    let mut spec = AppSpec::new("Bark", (1440., 900.), Tree::default, view);
     spec.families = FAMILIES;
     spec.on_key = Some(unhandled_key);
     spec.setup = Some(|tree, wake| {
@@ -1535,7 +1617,11 @@ fn main() {
                         handle.update(move |tree, tx| tree.control(tx, &op, &key));
                         continue;
                     }
-                    let patch = gradients.decode(&line).expect("stream patch");
+                    // A line that is not a patch is left out, as the window's own loop does.
+                    let Ok(patch) = gradients.decode(&line) else {
+                        eprintln!("Invalid Rune stream patch");
+                        continue;
+                    };
                     let latest = latest.clone();
                     handle.update(move |tree, tx| {
                         tree.receive(patch);
@@ -1617,54 +1703,104 @@ fn main() {
         std::thread::spawn(move || {
             let mut gradients = Gradients::default();
             for line in io::stdin().lock().lines().map_while(Result::ok) {
-                if let Some(json) = line.strip_prefix("patch ") {
-                    let start = bench.then(std::time::Instant::now);
-                    let Ok(patch) = gradients.decode(json) else {
-                        eprintln!("Invalid Rune patch");
-                        std::process::exit(1)
-                    };
-                    let decode = start.map(|t| t.elapsed());
-                    handle.update(move |tree, tx| {
-                        let start = bench.then(std::time::Instant::now);
-                        tree.receive(patch);
-                        tree.follow_focus(tx);
-                        if let (Some(decode), Some(start)) = (decode, start) {
-                            tree.patch_ms.set(
-                                tree.patch_ms.get()
-                                    + (decode + start.elapsed()).as_secs_f64() * 1000.,
-                            );
-                        }
-                    });
-                } else if let Some(value) = line.strip_prefix("sidebar ") {
-                    let left = value.parse::<f32>().ok();
-                    handle.update(move |tree, tx| {
+                let start = bench.then(std::time::Instant::now);
+                match read(line, &mut gradients) {
+                    Line::Patch(patch, snapshot) => {
+                        let decode = start.map(|t| t.elapsed());
+                        handle.update(move |tree, tx| {
+                            let start = bench.then(std::time::Instant::now);
+                            if snapshot {
+                                tree.snapshot(patch)
+                            } else {
+                                tree.receive(patch)
+                            }
+                            tree.follow_focus(tx);
+                            if let (Some(decode), Some(start)) = (decode, start) {
+                                tree.patch_ms.set(
+                                    tree.patch_ms.get()
+                                        + (decode + start.elapsed()).as_secs_f64() * 1000.,
+                                );
+                            }
+                        });
+                    }
+                    Line::Surface(id, patch, snapshot) => handle.update_if(move |_, _| {
+                        surface::patch(id, patch, snapshot);
+                        false
+                    }),
+                    Line::Lost(report) => println!("{report}"),
+                    Line::Sidebar(left) => handle.update(move |tree, tx| {
                         tx.instant();
                         tree.sidebar_left = left;
-                    });
-                } else if let Some(payload) = line.strip_prefix("surface ") {
-                    let Some((id, data)) = payload.split_once(' ') else {
-                        continue;
-                    };
-                    let (Ok(id), Ok(patch)) = (id.parse::<i32>(), gradients.decode(data)) else {
-                        eprintln!("Invalid Rune surface patch");
-                        continue;
-                    };
-                    handle.update_if(move |_, _| {
-                        surface::patch(id, patch);
-                        false
-                    });
-                } else if let Some(id) = line.strip_prefix("click ").and_then(|v| v.parse().ok()) {
-                    handle.update(move |tree, _| tree.click.set(Some(id)));
-                } else if let Ok(cmd) = CString::new(line) {
-                    handle.update_if(move |_, _| {
+                    }),
+                    Line::Click(id) => handle.update(move |tree, _| tree.click.set(Some(id))),
+                    Line::Command(cmd) => handle.update_if(move |_, _| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
                         unsafe { bark_command(cmd.as_ptr()) };
                         false
-                    });
+                    }),
+                    Line::Skip => {}
                 }
             }
             handle.quit();
         });
     })
     .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Gradients, Line, Patch, Tree, read};
+    use serde_json::json;
+
+    fn put(nodes: serde_json::Value) -> Patch {
+        Patch {
+            put: serde_json::from_value(nodes).unwrap(),
+            drop: vec![],
+        }
+    }
+
+    #[test]
+    fn a_patch_that_does_not_decode_is_skipped_and_reported() {
+        let mut gradients = Gradients::default();
+        let lost = |line: &str, gradients: &mut Gradients| match read(line.into(), gradients) {
+            Line::Lost(report) => report,
+            _ => String::new(),
+        };
+        assert_eq!(lost("patch {\"put\":[", &mut gradients), "patch-lost");
+        assert_eq!(lost("snapshot nonsense", &mut gradients), "patch-lost");
+        assert_eq!(lost("surface 7 {\"put\":1}", &mut gradients), "surface-lost 7");
+        assert!(matches!(read("surface x {}".into(), &mut gradients), Line::Skip));
+        // What follows a lost patch is still read.
+        assert!(matches!(
+            read(r#"patch {"put":[],"drop":[3]}"#.into(), &mut gradients),
+            Line::Patch(patch, false) if patch.drop == [3]
+        ));
+        assert!(matches!(
+            read(r#"surface-snapshot 4 {"put":[],"drop":[]}"#.into(), &mut gradients),
+            Line::Surface(4, _, true)
+        ));
+        assert!(matches!(read("sidebar 12".into(), &mut gradients), Line::Sidebar(Some(12.))));
+        assert!(matches!(read("click 9".into(), &mut gradients), Line::Click(9)));
+        assert!(matches!(read(r#"{"op":"show"}"#.into(), &mut gradients), Line::Command(_)));
+    }
+
+    #[test]
+    fn a_snapshot_drops_what_it_leaves_out() {
+        let mut tree = Tree::default();
+        tree.apply(put(json!([
+            {"id":0,"tag":"root","attrs":{},"children":[1, 2]},
+            {"id":1,"tag":"div","attrs":{},"children":[]},
+            {"id":2,"tag":"div","attrs":{},"children":[]},
+        ])));
+        // The patch that dropped 2 and added 3 was lost: the snapshot says what is there.
+        tree.snapshot(put(json!([
+            {"id":0,"tag":"root","attrs":{},"children":[1, 3]},
+            {"id":1,"tag":"div","attrs":{"class":"kept"},"children":[]},
+            {"id":3,"tag":"div","attrs":{},"children":[]},
+        ])));
+        let mut ids: Vec<_> = tree.nodes.keys().copied().collect();
+        ids.sort();
+        assert_eq!(ids, [0, 1, 3]);
+        assert!(tree.nodes[&1].class("kept"));
+    }
 }

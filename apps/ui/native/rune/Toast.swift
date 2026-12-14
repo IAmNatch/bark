@@ -266,7 +266,8 @@ final class ToastSurface: NSView {
     icon.glyph = cmd["glyph"] as? String ?? ""
     icon.tint = color("muted", "#2c1a11ad")
     tick.tint = color("palette", "#ffffff")
-    check.isHidden = zoom != nil
+    // A toast that says something failed has nothing to tick.
+    check.isHidden = zoom != nil || cmd["failed"] as? Bool == true
     label.font =
       zoom == nil
       ? .systemFont(ofSize: 13, weight: .medium)
