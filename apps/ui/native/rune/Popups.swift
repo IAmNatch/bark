@@ -101,18 +101,27 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
   func webView(
     _ view: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
-  ) { dialogs.ask(view, frame, message, buttons: ["OK"]) { _ in completionHandler() } }
+  ) {
+    if agentAsks(id, "alert", message, nil, { _, _ in completionHandler() }) { return }
+    dialogs.ask(view, frame, message, buttons: ["OK"]) { _ in completionHandler() }
+  }
 
   func webView(
     _ view: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
-  ) { dialogs.ask(view, frame, message, buttons: ["OK", "Cancel"], completionHandler) }
+  ) {
+    if agentAsks(id, "confirm", message, nil, { accepted, _ in completionHandler(accepted) }) { return }
+    dialogs.ask(view, frame, message, buttons: ["OK", "Cancel"], completionHandler)
+  }
 
   func webView(
     _ view: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
     defaultText: String?, initiatedByFrame frame: WKFrameInfo,
     completionHandler: @escaping (String?) -> Void
   ) {
+    if agentAsks(id, "prompt", prompt, defaultText ?? "", { accepted, text in
+      completionHandler(accepted ? (text ?? defaultText ?? "") : nil)
+    }) { return }
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
     field.stringValue = defaultText ?? ""
     dialogs.ask(view, frame, prompt, buttons: ["OK", "Cancel"], field: field) { accepted in
@@ -135,6 +144,8 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
     _ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
   ) {
+    // Files an agent staged for the page (`DOM.setFileInputFiles`), in place of the panel.
+    if let staged = agentFiles(id) { return completionHandler(staged) }
     guard let window = view.window else {
       completionHandler(nil)
       return

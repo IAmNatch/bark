@@ -21,7 +21,8 @@ import {
 	WindowHost,
 } from "@bark/engine"
 import { constVoid } from "effect/Function"
-import { events, Event, type Transport } from "./transport.ts"
+import { events, Event, RequestFailed, type Transport } from "./transport.ts"
+import { portableAutomation } from "./automation.ts"
 import { makeView } from "./view.ts"
 import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
@@ -108,6 +109,12 @@ export interface HostQuits {
 	readonly answered: (going: boolean) => void
 }
 
+/** The installed app a host runs from: its version, and the folder with what it carries (the `bark` it links). */
+export interface PackagedApp {
+	readonly version: string
+	readonly resourcesPath: string
+}
+
 /** The longest a quit waits for what it was asked to hold for (`Desktop.holdQuit`), as Electron's does. */
 const QUIT_HOLD = "2 seconds"
 
@@ -152,7 +159,12 @@ export const portablePlatform = (
 			| "thumbnail"
 			| "downloadFinished"
 		>
-	> & { readonly downloads?: string; readonly quits?: HostQuits },
+	> & {
+		readonly downloads?: string
+		readonly quits?: HostQuits
+		/** The installed app this runs from, when it does (`PackagedApp`); otherwise a run from the workspace. */
+		readonly packaged?: PackagedApp
+	},
 ) =>
 	Layer.effectContext(
 		Effect.gen(function* () {
@@ -300,6 +312,16 @@ export const portablePlatform = (
 					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
 				},
 				processesGone: Stream.empty,
+				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
+				...(transport.drive !== undefined && {
+					automation: portableAutomation(
+						transport,
+						create,
+						(page, fields) =>
+							pages.get(page.id)?.agent(fields) ??
+							Effect.fail(new RequestFailed({ cause: "The page closed" })),
+					),
+				}),
 				handleCertificates: (handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
@@ -443,8 +465,9 @@ export const portablePlatform = (
 						isFullScreen: () => full,
 						setFullScreen: (value) => transport.send({ op: "fullscreen", id, value }),
 						setButtonsVisible: (value) => transport.send({ op: "buttons", id, value }),
-						setTranslucent: () => {},
-						translucency: () => "Unsupported",
+						// The host's window is always clear; this puts the desktop's blur behind it or not.
+						setTranslucent: (value) => transport.send({ op: "translucent", id, value }),
+						translucency: () => "Live",
 						minimize: () => transport.send({ op: "minimize", id }),
 						toggleMaximized: () => transport.send({ op: "maximize", id }),
 						setProgress: (progress) =>
@@ -511,6 +534,7 @@ export const portablePlatform = (
 						minWidth: options.minimumSize.width,
 						minHeight: options.minimumSize.height,
 						fullScreenable: options.fullScreenable ?? true,
+						translucent: options.translucent === true,
 					})
 					return host
 				},
@@ -550,9 +574,9 @@ export const portablePlatform = (
 			const desktop = Desktop.of({
 				path: (name) =>
 					name === "downloads" ? (appearance?.downloads ?? join(root, "Downloads")) : root,
-				resourcesPath: root,
-				isPackaged: false,
-				version: "dev",
+				resourcesPath: appearance?.packaged?.resourcesPath ?? root,
+				isPackaged: appearance?.packaged !== undefined,
+				version: appearance?.packaged?.version ?? "dev",
 				appearance: appearance?.appearance ?? (() => "Light"),
 				nativeToasts: appearance?.nativeToasts ?? false,
 				...(appearance?.animateSidebar && { animateSidebar: appearance.animateSidebar }),

@@ -2,8 +2,8 @@
 
 The Electron build had both. Its extensions came from `electron-chrome-extensions` on Chromium, and agent
 control spoke the DevTools protocol to Chromium pages. Rune's pages are WKWebViews, so neither carries over.
-This is the plan to bring both back on WebKit. Neither exists yet: `platform.ts` answers "Extensions
-unavailable", and `HOST_LIMITS` in `apps/ui/src/rune/main.ts` leaves out `AgentControl`.
+This is the plan to bring both back on WebKit. Agent control is back (below); extensions are not yet:
+`platform.ts` answers "Extensions unavailable".
 
 ## Agent control
 
@@ -25,30 +25,46 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
 | `Emulation.setDeviceMetricsOverride`, `setUserAgentOverride`       | device screenshots, styled shots | a hidden offscreen `WKWebView` of the device's size with `customUserAgent`; `pageZoom` for the pixel ratio                                |
 | `Emulation.setTouchEmulationEnabled`, `setScrollbarsHidden`, focus | device fidelity                  | no touch emulation in WebKit: inject `ontouchstart` and the `pointer: coarse` media override in the page script; scrollbars hidden by CSS |
 
-### Plan
+### Status
 
-1. **Implement `DevTools` for WebKit pages** in the portable engine (`engine/webkit`). Expose one native
-   call per row of the table through the WebKit bridge, and map the protocol method names the control code
-   sends onto them. This lets `control/pages.ts` stay unchanged, and the same tests run against both.
-   Anything without an equivalent should fail with a `ControlError` naming it, not hang.
-2. **Serve the control socket from the Rune shell.** `browser.ts`' `toggleAgentControl` and the socket in
-   `packages/control` are engine-free already. Drop `AgentControl` from `HOST_LIMITS` once step 1 passes
-   `control`'s tests.
-3. **Ship `bark` in the bundle.** Put the CLI in the Rune `.app` at `Contents/Resources/bark`, as the
-   Electron app did, so **Install Command Line Tool…** and `bark launch` work unchanged.
-4. **Verify with the CLI end to end:** `snapshot -i`, `click`, `fill`, `fill-form`, dialogs, uploads,
-   background-tab screenshots, `screenshots -d mobile,laptop` and `shot`. Check the timings in
-   `docs/agents.md` (four devices in about 400 ms) against WebKit.
+1. **Done: `DevTools` for WebKit pages**, in `engine/webkit/devtools.ts`, over one `agent` request per row
+   of the table (`apps/ui/native/rune/Agent.swift`); `control/pages.ts`, `devices.ts` and `shot/render.ts`
+   are unchanged. Frames are reached through WebKit's frame tree (`_frames:`, each node's `WKFrameInfo`),
+   named by their path of `window.frames` indexes from the main frame, so a cross-origin iframe's element
+   in its parent gives its frame without a message the page could see. A command without an equivalent
+   fails as `DevToolsFailed` naming it (`WebKit has no equivalent of …`), and so a `ControlError`.
+   `Engine.automation` comes with it (`engine/portable/automation.ts`): offscreen pages for devices and
+   styled shots, and the `run_code` script page, in memory, with a content rule that blocks every load.
+2. **Done: the control socket is served from the Rune shell** (`serveControl` in
+   `apps/ui/src/rune/main.ts`), and `AgentControl` is no longer one of its `HOST_LIMITS`. `control`'s tests
+   are back and pass, with `engine/webkit/devtools.test.ts` for the mapping.
+3. **Not done: `bark` in the bundle.** `scripts/pack-rune.sh` should put the CLI at
+   `Contents/Resources/bark`, and `dist/rune/shot-stage.js` (the 3D stage, which `scripts/rune.ts` now
+   builds) beside `main.js` in `Contents/Resources/app`.
+4. **Verified with the CLI end to end** against `bun run dev` on a profile of its own (`BARK_PROFILE_DIR`):
+   `snapshot -i` (both iframes, one cross-origin), `click`, `fill`, `fill-form` (text, checkbox, select,
+   date), `type`, `press` (`Meta+a`, `Enter`, `Shift+Tab`), `select`, `hover`, `scroll`, `wait`, alerts,
+   confirms and prompts, `upload`, screenshots of a background tab (viewport, `--full`, `--ref`),
+   `screenshots -d mobile,laptop` and the four defaults, `shot` (flat, phone and laptop in 3D, tilted),
+   and `run`. Every click and key reached the page with `isTrusted` true. Four devices take about 600 ms
+   (each about 450 ms, side by side) against Chromium's 400; the other timings are in
+   [Agents](agents.md#on-the-rune-app).
 
-### Risks
+### What it found
 
-- **Background tabs.** WebKit may throttle a hidden web view's timers and rendering. Screenshots of
-  background tabs need `afterScreenUpdates: true` on a view kept attached offscreen, as Bark already does
-  for snapshots.
-- **Cross-origin iframes.** These run in other processes. `callAsyncJavaScript(in: frame)` reaches them,
-  but they have to be enumerated as navigations report them.
-- **Trusted input.** Synthesized `NSEvent`s go through the window. A tab that isn't front-most needs
-  `WKWebView` event methods called directly. Test it on sites that check `isTrusted`.
+- **Background tabs.** A hidden view is pictured without waiting for a frame (`afterScreenUpdates` is off
+  for it, or the snapshot would wait for a frame that never comes), and that is the page as it is.
+- **Pictures past the viewport.** `takeSnapshot` paints only what is in the view: the rest of a full page
+  came out blank. The view is made tall enough for a moment instead, as `captureBeyondViewport` does,
+  and put back scrolled where it was.
+- **Trusted input.** `NSEvent`s sent to the view's own methods (`mouseDown(with:)`, `keyDown(with:)`) reach
+  a page in a tab that is not front-most, trusted; an answer waits until WebKit has handled them
+  (`_doAfterProcessingAllPendingMouseEvents:`). Text goes through `NSTextInputClient.insertText`. A right
+  click's menu is closed again as it opens.
+- **Devices.** The pixel ratio is `_setOverrideDeviceScaleFactor:`, and a hidden window off the screen
+  keeps the page drawing with WebKit's occlusion detection off. There is no touch emulation: the page
+  script is told of touch, but CSS media queries for the pointer still see the Mac's.
+- **WebP.** ImageIO cannot write it, so a picture asked for as WebP fails saying so.
 
 ## Extensions
 

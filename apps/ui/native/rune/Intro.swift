@@ -5,8 +5,13 @@ import QuartzCore
 // Rune paints the complete cover. Mask only its transparent overlay surface so
 // opening the eye reveals the live page, even when it is a separate native view.
 final class IntroEffects {
-  private let assets = URL(fileURLWithPath: CommandLine.arguments[0])
-    .deletingLastPathComponent().deletingLastPathComponent()
+  // Beside the shell's bundle: in the app's Resources/app (`scripts/pack-rune.sh`), or in the
+  // workspace's dist/rune, the folder above the executable's.
+  private let assets =
+    Bundle.main.bundleURL.pathExtension == "app"
+    ? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/app")
+    : URL(fileURLWithPath: CommandLine.arguments[0])
+      .deletingLastPathComponent().deletingLastPathComponent()
   private var player: AVAudioPlayer?
   private var specks: [CGImage] = []
   private let smoke = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"

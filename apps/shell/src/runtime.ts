@@ -11,6 +11,7 @@ import { GitHub } from "./github.ts"
 import { Haptics } from "./haptics.ts"
 import { Storage } from "./storage.ts"
 import { Telemetry, TelemetryExport } from "./telemetry.ts"
+import type { Desktop } from "@bark/engine/desktop"
 import { Layer } from "effect"
 
 /** The same application graph runs in Bark Rune and the engine tests. */
@@ -40,14 +41,16 @@ const browserRuntime = ({
 		Layer.provideMerge(NodeServices.layer),
 	)
 
-/** A host under test supplies only Engine, WindowHost, UiHost and Desktop. */
+/**
+ * A host under test supplies only Engine, WindowHost, UiHost and Desktop. Bark Rune supplies its updater
+ * (`MacUpdater`), which needs the Desktop too; a test's never updates.
+ */
 export const developmentBrowser = (
 	url = "about:blank",
 	services?: Parameters<typeof browserRuntime>[0],
 	links: LinkInbox = { take: () => {} },
+	updater: Layer.Layer<Updater, never, Desktop> = Updater.development,
 ) =>
 	browserRuntime(services).pipe(
-		Layer.provide(
-			Layer.mergeAll(Layer.succeed(StartUrl, url), Updater.development, IncomingLinks.layer(links)),
-		),
+		Layer.provide(Layer.mergeAll(Layer.succeed(StartUrl, url), updater, IncomingLinks.layer(links))),
 	)

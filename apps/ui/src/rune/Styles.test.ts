@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
 import { backdropPaint, compileStyles, nativeStyle, styleEnvironment, themePaint } from "./Styles.ts"
+import { shownWindowOpacity } from "../theme.ts"
 
 it("resolves Bark tokens and caches by both native parent and local style", () => {
 	const compute = compileStyles(styleEnvironment(null))
@@ -452,4 +453,32 @@ it("gives the bar the scheme, accent and warning ink of the page it sits on", ()
 	})
 	// The root's own attributes are the palette: no role may be named as an attribute that draws.
 	for (const drawn of ["shine", "loadingBar", "card", "shadow"]) expect(plain[drawn]).toBeUndefined()
+})
+
+it("draws the window's theme as solid as Settings says, with a veil behind the sidebar's text", () => {
+	const [theme] = PRESET_THEMES
+	if (!theme) throw new Error("no preset theme")
+	const solid = themePaint({ backdrop: backdropOf(theme, "Light"), page: null })
+	expect(solid).toMatchObject({ windowOpacity: "1", "window-veil": "#ffffff00" })
+	const clear = themePaint({ backdrop: backdropOf(theme, "Dark"), page: null, opacity: 0.3 })
+	expect(clear.windowOpacity).toBe("0.3")
+	// Black, for a dark theme, and strong enough to keep its text readable over a white desktop.
+	expect(clear["window-veil"]).toMatch(/^#000000[0-9a-f]{2}$/)
+	expect(parseInt(clear["window-veil"]?.slice(7) ?? "0", 16)).toBeGreaterThan(128)
+	const sidebar = compileStyles(styleEnvironment(null))({
+		tag: "nav",
+		attrs: new Map([["class", "sidebar"]]),
+	})
+	expect(sidebar.attrs.fill).toBe("window-veil")
+})
+
+it("shows the window's opacity only where the host lets the desktop through", () => {
+	const browser = (windowTranslucency: "Live" | "AfterRestart" | "Unsupported") => ({
+		windowOpacity: 0.4,
+		windowTranslucency,
+	})
+	expect(shownWindowOpacity(browser("Live"))).toBe(0.4)
+	expect(shownWindowOpacity(browser("AfterRestart"))).toBe(1)
+	expect(shownWindowOpacity(browser("Unsupported"))).toBe(1)
+	expect(shownWindowOpacity(null)).toBe(1)
 })
