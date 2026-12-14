@@ -255,7 +255,7 @@ describe("Onboarding", () => {
 			Effect.gen(function* () {
 				yield* says({
 					...browser({ _tag: "NotFound" }, false),
-					windowButtons: "System",
+					windowButtons: "Hidden",
 					defaultBrowserRoute: "Settings",
 				})
 				yield* press("Get Started")
@@ -267,24 +267,31 @@ describe("Onboarding", () => {
 			}),
 		))
 
-	it("says on Windows that Settings is where Bark is chosen, and opens it there", () =>
-		onboarding(({ root, says, press, sent }) =>
-			Effect.gen(function* () {
-				yield* says({
-					...browser({ _tag: "NotFound" }, false),
-					windowButtons: "Windows",
-					defaultBrowserRoute: "Settings",
-				})
-				yield* press("Get Started")
-				yield* press("Continue")
-				expect(root.text()).toContain("Windows asks you to choose it there")
-				yield* press("Choose Bark in Settings")
-				expect(sent).toEqual([
-					{ _tag: "SetUsageSharing", enabled: true },
-					{ _tag: "RunAction", id: "MakeDefaultBrowser" },
-				])
-			}),
-		))
+	it.each([
+		{ platform: "win32", settings: "Windows Settings" },
+		{ platform: "linux", settings: "system settings" },
+	])(
+		"uses the default browser settings for $platform with the same window buttons",
+		({ platform, settings }) =>
+			onboarding(({ root, says, press, sent }) =>
+				Effect.gen(function* () {
+					yield* says({
+						...browser({ _tag: "NotFound" }, false),
+						platform,
+						windowButtons: "Windows",
+						defaultBrowserRoute: "Settings",
+					})
+					yield* press("Get Started")
+					yield* press("Continue")
+					expect(root.text()).toContain("Choose Bark for web links in " + settings)
+					yield* press("Choose Bark in Settings")
+					expect(sent).toEqual([
+						{ _tag: "SetUsageSharing", enabled: true },
+						{ _tag: "RunAction", id: "MakeDefaultBrowser" },
+					])
+				}),
+			),
+	)
 
 	it("asks to be the default browser, and opens once it is or is not to be", () =>
 		onboarding(({ root, says, press, sent }) =>

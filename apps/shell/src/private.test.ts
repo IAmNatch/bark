@@ -153,6 +153,8 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	searchEngine: { _tag: "Google" } as never,
 	appIcon: "Default",
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 })
 

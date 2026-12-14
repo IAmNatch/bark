@@ -97,7 +97,7 @@ export const memoryEngine = () => {
 			commands.push(command)
 			if (command.op === "message") for (const receive of messages) receive(command)
 			const { id } = command
-			if (command.op === "create") {
+			if (command.op === "create" || command.op === "createUi") {
 				live.add(id)
 				if (!delayed) emit({ _tag: "Ready", id })
 			}

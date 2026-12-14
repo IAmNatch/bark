@@ -1,31 +1,9 @@
 import AppKit
+import BarkHost
 import ImageIO
 import UniformTypeIdentifiers
 import WebKit
 
-// Only the parent owns stdin. Web pages never receive this transport.
-typealias Object = [String: Any]
-func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {
-  var event = fields
-  event["_tag"] = tag
-  event["id"] = id
-  guard var line = try? JSONSerialization.data(withJSONObject: event) else { return }
-  line.append(10)
-  FileHandle.standardOutput.write(line)
-}
-func reply(_ id: Int, _ value: Any? = nil, _ error: Error? = nil) {
-  var result: Object = ["value": value ?? NSNull()]
-  // What a page's script threw, rather than WebKit's words for there having been an exception.
-  if let error {
-    result["error"] =
-      (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
-  }
-  if !JSONSerialization.isValidJSONObject(result) {
-    result = ["value": NSNull(), "error": "Unsupported JavaScript result"]
-  }
-  emit("Result", id, result)
-}
-let invalid = URLError(.unsupportedURL)
 var stores = [String: WKWebsiteDataStore]()
 /// A profile's website data: kept on disk under `store`, a UUID, from macOS 14, and in memory otherwise.
 /// A profile without one is private or experimental and never shares Safari's or Electron's data.
@@ -85,33 +63,33 @@ final class PageWebView: WKWebView {
     keyDown?(event)
     super.keyDown(with: event)
   }
-    /// The keyboard arriving in the page, by a click or by Tab, so the pane of a split it is in
-    /// becomes the focused one (`PageEvent.Focused`).
-    var focused: (() -> Void)?
-    override func becomeFirstResponder() -> Bool {
-      let became = super.becomeFirstResponder()
-      if became { focused?() }
-      return became
-    }
-    /// WebKit's menu for what was pressed, about to open: Bark's link items go in (`LinkMenu`).
-    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
-      super.willOpenMenu(menu, with: event)
-      if agentClosesMenu(self, menu) { return }
-      LinkMenu.shared.customise(menu)
-      menuOpening?(menu)
-    }
-    /// The page's menu about to open, for its profile's own items (`PageMenus`).
-    var menuOpening: ((NSMenu) -> Void)?
-    /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
-    var shown: (() -> Void)?
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      shown?()
-    }
-    override func viewDidUnhide() {
-      super.viewDidUnhide()
-      shown?()
-    }
+  /// The keyboard arriving in the page, by a click or by Tab, so the pane of a split it is in
+  /// becomes the focused one (`PageEvent.Focused`).
+  var focused: (() -> Void)?
+  override func becomeFirstResponder() -> Bool {
+    let became = super.becomeFirstResponder()
+    if became { focused?() }
+    return became
+  }
+  /// WebKit's menu for what was pressed, about to open: Bark's link items go in (`LinkMenu`).
+  override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+    super.willOpenMenu(menu, with: event)
+    if agentClosesMenu(self, menu) { return }
+    LinkMenu.shared.customise(menu)
+    menuOpening?(menu)
+  }
+  /// The page's menu about to open, for its profile's own items (`PageMenus`).
+  var menuOpening: ((NSMenu) -> Void)?
+  /// The page came on screen, where what it waited to say can be shown (`PageDialogs`).
+  var shown: (() -> Void)?
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    shown?()
+  }
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    shown?()
+  }
 }
 
 /// Where a page is in WebKit's own Back and Forward, as the shell was last told.
@@ -147,14 +125,13 @@ final class Trail {
   }
 }
 
-final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
+  WKScriptMessageHandlerWithReply
+{
   let id: Int
-  let ui: Bool
-  /// The profile whose page this is, or `nil` for the browser's own UI.
-  let profile: String?
-    lazy var popups = PagePopups(id)
-    var iconNavigation = 0
-    let host = PageState()
+  lazy var popups = PagePopups(id)
+  var iconNavigation = 0
+  let host = PageState()
   private let trail = Trail()
   /// A new document is on its way and has not committed: until it does, what changes is its doing,
   /// not the shown page moving within itself.
@@ -182,111 +159,108 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   var address: NSKeyValueObservation?
   private var keySerial = 0
   private var keyReply: ((Any?, String?) -> Void)?
-  init(_ id: Int, _ profile: String?, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?) {
+  init(
+    _ id: Int, _ profile: String, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?
+  ) {
     self.id = id
-    ui = profile == nil
-    self.profile = profile
     let config = WKWebViewConfiguration()
-    if let profile {
-      // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
-      let environment = ProcessInfo.processInfo.environment
-      let test = true
-      if test && environment["BARK_TRIAL_FAIRPLAY"] == "1" {
-        config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
-      }
-      config.websiteDataStore = dataStore(profile, storeId)
-        // Without it a video's full screen button, and `requestFullscreen`, do nothing.
-        config.preferences.isElementFullscreenEnabled = true
-        pagePreferences(config.preferences)
-        // A page's source, which WebKit has no page of its own for (`SourcePages`).
-        if !WKWebView.handlesURLScheme("view-source") {
-          config.setURLSchemeHandler(sourcePages, forURLScheme: "view-source")
-        }
-        if config.applicationNameForUserAgent?.contains("Safari/") != true {
-          config.applicationNameForUserAgent = safariToken
-        }
-    } else {
+    // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
+    let environment = ProcessInfo.processInfo.environment
+    if environment["BARK_TRIAL_FAIRPLAY"] == "1" {
+      config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
     }
-    let page = PageWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+    config.websiteDataStore = dataStore(profile, storeId)
+    // Without it a video's full screen button, and `requestFullscreen`, do nothing.
+    config.preferences.isElementFullscreenEnabled = true
+    pagePreferences(config.preferences)
+    // A page's source, which WebKit has no page of its own for (`SourcePages`).
+    if !WKWebView.handlesURLScheme("view-source") {
+      config.setURLSchemeHandler(sourcePages, forURLScheme: "view-source")
+    }
+    if config.applicationNameForUserAgent?.contains("Safari/") != true {
+      config.applicationNameForUserAgent = safariToken
+    }
+    let page = PageWebView(
+      frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
     view = page
     super.init()
-    if !ui {
-        // Two fingers swiped go Back and Forward, and pinched or double-tapped zoom, as in Safari.
-        page.allowsBackForwardNavigationGestures = true
-        page.allowsMagnification = true
-        // WebKit's inspector opens in the window (`openInspector`), and Safari's Develop menu lists
-        // the page too.
-        if #available(macOS 13.3, *) { page.isInspectable = true }
-      if let keyScript {
-        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "securityKey")
-        config.userContentController.addUserScript(
-          WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-      }
-      // The sidebar's media player and Picture in Picture's back-to-tab button (`media-page.ts`), in the
-      // page's world, where its Media Session is, and in every frame.
-      if let mediaScript {
-        config.userContentController.add(self, contentWorld: .page, name: "barkMedia")
-        config.userContentController.addUserScript(
-          WKUserScript(source: mediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-      }
-      // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
-      page.keyDown = { [weak self] event in
-        if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
-      }
-        page.focused = { [weak self] in
-          if let self { emit("Focus", self.id) }
-        }
-        page.shown = { [weak self] in self?.popups.dialogs.advance() }
-        page.menuOpening = { [weak self] menu in
-          if let self, let profile = self.profile { PageMenus.shared.customise(menu, page: self.id, profile: profile) }
-        }
-        watchFullscreen()
+    // Two fingers swiped go Back and Forward, and pinched or double-tapped zoom, as in Safari.
+    page.allowsBackForwardNavigationGestures = true
+    page.allowsMagnification = true
+    // WebKit's inspector opens in the window (`openInspector`), and Safari's Develop menu lists
+    // the page too.
+    if #available(macOS 13.3, *) { page.isInspectable = true }
+    if let keyScript {
+      config.userContentController.addScriptMessageHandler(
+        self, contentWorld: .page, name: "securityKey")
+      config.userContentController.addUserScript(
+        WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-      if !ui { view.uiDelegate = popups }
+    // The sidebar's media player and Picture in Picture's back-to-tab button (`media-page.ts`), in the
+    // page's world, where its Media Session is, and in every frame.
+    if let mediaScript {
+      config.userContentController.add(self, contentWorld: .page, name: "barkMedia")
+      config.userContentController.addUserScript(
+        WKUserScript(source: mediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
+    // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
+    page.keyDown = { [weak self] event in
+      if let self, event.keyCode == 53 { emit("KeyDown", self.id, ["key": "Escape"]) }
+    }
+    page.focused = { [weak self] in
+      if let self { emit("Focus", self.id) }
+    }
+    page.shown = { [weak self] in self?.popups.dialogs.advance() }
+    page.menuOpening = { [weak self] menu in
+      if let self { PageMenus.shared.customise(menu, page: self.id, profile: profile) }
+    }
+    watchFullscreen()
+    view.uiDelegate = popups
     view.navigationDelegate = self
     view.wantsLayer = true
     view.layer?.masksToBounds = true
-    if ui {
-    } else {
-      // A page moves within its document (`pushState`, a fragment, Back to either) with no word to
-      // the navigation delegate: only its address, and its place in the list, say so.
-      address = view.observe(\.url, options: .new) { [weak self] view, _ in
-        guard let self, !self.provisional, !self.travelling else { return }
-        // A page that is not loading moved within itself. One that is may be a new document just
-        // starting, whose address WebKit shows before it tells the delegate, in the same turn.
-        if !view.isLoading {
-          self.movedWithin()
-          return
-        }
-        DispatchQueue.main.async { [weak self] in
-          if let self, !self.provisional, !self.travelling { self.movedWithin() }
-        }
+    // A page moves within its document (`pushState`, a fragment, Back to either) with no word to
+    // the navigation delegate: only its address, and its place in the list, say so.
+    address = view.observe(\.url, options: .new) { [weak self] view, _ in
+      guard let self, !self.provisional, !self.travelling else { return }
+      // A page that is not loading moved within itself. One that is may be a new document just
+      // starting, whose address WebKit shows before it tells the delegate, in the same turn.
+      if !view.isLoading {
+        self.movedWithin()
+        return
       }
-      loading = view.observe(\.isLoading, options: .new) { [weak self] view, _ in
-        guard let self, !view.isLoading else { return }
-        // A move along the list that the shell asked for and no document followed has ended
-        // within the page once WebKit is done with it. One that went nowhere was stopped.
-        if self.travelling {
-          self.travelling = false
-          if !self.provisional && !self.movedWithin() { self.stopped() }
-        }
-        // WebKit is done before it tells the delegate, in the same turn. Asked after that turn, a
-        // load nobody ended is one WebKit will say no more of: a page back from its cache as it
-        // was left mid-load never finishes, and a load that was stopped is not said to have failed.
-        DispatchQueue.main.async { [weak self] in
-          guard let self, !self.view.isLoading, !self.provisional else { return }
-          if self.load == .committed { self.finished() } else if self.load == .started { self.stopped() }
-        }
+      DispatchQueue.main.async { [weak self] in
+        if let self, !self.provisional, !self.travelling { self.movedWithin() }
       }
-      // WebKit empties the title as the next document commits, before it says that it has: that is
-      // not the page being left losing its name.
-      title = view.observe(\.title, options: .new) { [weak self] view, _ in
-        if let self, !self.provisional, let text = view.title {
-          emit("Title", self.id, ["title": text])
-        }
-      }
-      watchSound()
     }
+    loading = view.observe(\.isLoading, options: .new) { [weak self] view, _ in
+      guard let self, !view.isLoading else { return }
+      // A move along the list that the shell asked for and no document followed has ended
+      // within the page once WebKit is done with it. One that went nowhere was stopped.
+      if self.travelling {
+        self.travelling = false
+        if !self.provisional && !self.movedWithin() { self.stopped() }
+      }
+      // WebKit is done before it tells the delegate, in the same turn. Asked after that turn, a
+      // load nobody ended is one WebKit will say no more of: a page back from its cache as it
+      // was left mid-load never finishes, and a load that was stopped is not said to have failed.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.view.isLoading, !self.provisional else { return }
+        if self.load == .committed {
+          self.finished()
+        } else if self.load == .started {
+          self.stopped()
+        }
+      }
+    }
+    // WebKit empties the title as the next document commits, before it says that it has: that is
+    // not the page being left losing its name.
+    title = view.observe(\.title, options: .new) { [weak self] view, _ in
+      if let self, !self.provisional, let text = view.title {
+        emit("Title", self.id, ["title": text])
+      }
+    }
+    watchSound()
   }
   func answerKey(_ serial: Int? = nil, _ value: String = "null") {
     guard serial == nil || serial == keySerial else { return }
@@ -299,22 +273,31 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
     let source = message.frameInfo.securityOrigin
-    guard !ui, message.webView === view, message.frameInfo.isMainFrame,
+    guard message.webView === view, message.frameInfo.isMainFrame,
       message.name == "securityKey", let request = message.body as? String,
       request.utf8.count <= 262144, source.protocol == "https", !source.host.isEmpty
-    else { replyHandler("null", nil); return }
+    else {
+      replyHandler("null", nil)
+      return
+    }
     let port = source.port == 0 || source.port == 443 ? "" : ":\(source.port)"
     let origin = "https://\(source.host)\(port)"
     if request.isEmpty {
       answerKey()
       replyHandler("null", nil)
     } else {
-        // A certificate the person chose to go past must never let its site ask for a credential.
-        if certificateFailed(source.host, source.port) { replyHandler("null", nil); return }
+      // A certificate the person chose to go past must never let its site ask for a credential.
+      if certificateFailed(source.host, source.port) {
+        replyHandler("null", nil)
+        return
+      }
       guard keyReply == nil, view.window?.isKeyWindow == true, !view.isHiddenOrHasHiddenAncestor,
         let url = view.url, url.scheme == "https", url.host == source.host,
         (url.port ?? 443) == (source.port == 0 ? 443 : source.port)
-      else { replyHandler("null", nil); return }
+      else {
+        replyHandler("null", nil)
+        return
+      }
       keyReply = replyHandler
     }
     keySerial += 1
@@ -322,14 +305,14 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   }
   func dispose() {
     answerKey()
-    view.configuration.userContentController.removeScriptMessageHandler(forName: "securityKey", contentWorld: .page)
-    view.configuration.userContentController.removeScriptMessageHandler(forName: "barkMedia", contentWorld: .page)
-      if !ui {
-        popups.closeAll()
-        keepPage(id, view)
-      }
-      host.watching = nil
-      forgetQuestions(of: id)
+    view.configuration.userContentController.removeScriptMessageHandler(
+      forName: "barkMedia", contentWorld: .page)
+    view.configuration.userContentController.removeScriptMessageHandler(
+      forName: "securityKey", contentWorld: .page)
+    popups.closeAll()
+    keepPage(id, view)
+    host.watching = nil
+    forgetQuestions(of: id)
     unwatchSound()
     loading = nil
     address = nil
@@ -344,7 +327,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   func userContentController(
     _ controller: WKUserContentController, didReceive message: WKScriptMessage
   ) {
-    guard !ui, message.webView === view, message.name == "barkMedia",
+    guard message.webView === view, message.name == "barkMedia",
       let body = message.body as? [String: Any], let channel = body["channel"] as? String
     else { return }
     switch channel {
@@ -362,7 +345,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
   /// Runs one of the media player's buttons in the page, as if the person had clicked: a page's handler
   /// may play, which WebKit lets only a click do.
   func mediaAction(_ action: String) {
-    guard !ui, ["play", "pause", "previoustrack", "nexttrack"].contains(action) else { return }
+    guard ["play", "pause", "previoustrack", "nexttrack"].contains(action) else { return }
     view.callAsyncJavaScript(
       "const act = window[Symbol.for('bark.mediaAction')]; if (typeof act === 'function') act(action)",
       arguments: ["action": action], in: nil, in: .page, completionHandler: nil)
@@ -375,20 +358,18 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       decisionHandler(.cancel)
       return
     }
-      if action.targetFrame?.isMainFrame == true {
-        host.navigating = siteKey(url.host ?? "", url.port, secure: url.scheme != "http")
-      }
-      if let policy = pagePolicy(id, webView, action) {
-        decisionHandler(policy)
-        return
-      }
+    if action.targetFrame?.isMainFrame == true {
+      host.navigating = siteKey(url.host ?? "", url.port, secure: url.scheme != "http")
+    }
+    if let policy = pagePolicy(id, webView, action) {
+      decisionHandler(policy)
+      return
+    }
     if !["https", "http", "about", "data", "blob"].contains(url.scheme ?? "") {
       decisionHandler(.cancel)
     } else if action.shouldPerformDownload {
       // A link with the `download` attribute: its file is kept, whatever it is.
       decisionHandler(.download)
-    } else if action.targetFrame == nil {
-        decisionHandler(.allow)
     } else {
       decisionHandler(.allow)
     }
@@ -415,7 +396,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     load = .none
     if let title = view.title, !title.isEmpty { emit("Title", id, ["title": title]) }
     emit("Finish", id)
-      if !ui { resolveIcon() }
+    resolveIcon()
   }
   /// Goes to an entry of WebKit's own list. Whether that is a new document is WebKit's to say.
   func travel(to item: WKBackForwardListItem) {
@@ -427,7 +408,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     provisional = true
     travelling = false
     load = .started
-      iconNavigation += 1
+    iconNavigation += 1
     emit("Start", id)
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -435,10 +416,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     provisional = false
     // The same entry again is the page loaded again.
     var committed: Object =
-      ui ? [:] : trail.step(webView.backForwardList) ?? ["entry": "Move", "by": 0]
+      trail.step(webView.backForwardList) ?? ["entry": "Move", "by": 0]
     committed["url"] = webView.url?.absoluteString ?? ""
     // A new site may be drawn by another process than the last (WebKit swaps them as a page goes).
-    if !ui, let pid = webProcessId(webView) { committed["pid"] = pid }
+    if let pid = webProcessId(webView) { committed["pid"] = pid }
     load = .committed
     emit("Commit", id, committed)
   }
@@ -475,7 +456,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
     provisional = false
     travelling = false
     load = .none
-      popups.dialogs.dismiss()
+    popups.dialogs.dismiss()
     emit("Crash", id, ["reason": reason])
   }
 }
@@ -788,8 +769,10 @@ final class Transfers: NSObject, WKDownloadDelegate {
     let name = url.lastPathComponent
     emit(
       "Download", next,
-      ["profile": profile, "name": name.isEmpty || name == "/" ? "download" : name,
-       "url": url.absoluteString])
+      [
+        "profile": profile, "name": name.isEmpty || name == "/" ? "download" : name,
+        "url": url.absoluteString,
+      ])
     emit("DownloadDone", next, ["state": "Interrupted", "message": message])
   }
 
@@ -955,7 +938,7 @@ extension Tab {
     _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
   ) {
-    decisionHandler(!ui && keptAsFile(response) ? .download : .allow)
+    decisionHandler(keptAsFile(response) ? .download : .allow)
   }
   func webView(
     _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
@@ -970,118 +953,33 @@ extension Tab {
     transfers.adopt(download, from: webView, page: id)
   }
 }
-final class Surface: NSView { override var isFlipped: Bool { true } }
-final class Host: NSObject, NSWindowDelegate {
-    var promotesOnZoom = false
-  let window: NSWindow
-  let id: Int
-  init(_ id: Int, _ cmd: Object) {
-    self.id = id
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: cmd.number("width"), height: cmd.number("height")),
-      styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
-      backing: .buffered, defer: false)
-    super.init()
-    window.isReleasedWhenClosed = false
-    window.delegate = self
-    window.minSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
-    if cmd["fullScreenable"] as? Bool == false { window.collectionBehavior.insert(.fullScreenNone) }
-    window.title = "Bark · WebKit"
-    window.titleVisibility = .hidden
-    window.titlebarAppearsTransparent = true
-    window.contentView = Surface()
-    window.center()
-  }
-  func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
-    // Let Little Arc perform its own growth into a tab from the current frame.
-      guard promotesOnZoom else { return true }
-    emit("Maximized", id)
-    return false
-  }
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
-    emit("Close", id)
-    return false
-  }
-  func windowDidMove(_ notification: Notification) { publishBounds() }
-  func windowDidResize(_ notification: Notification) { publishBounds() }
-  func publishBounds() {
-    guard let size = window.contentView?.bounds.size else { return }
-    let origin = window.contentRect(forFrameRect: window.frame).origin
-    emit("Size", id, ["x": origin.x, "y": origin.y, "width": size.width, "height": size.height])
-  }
-  func windowDidBecomeKey(_ notification: Notification) { emit("Key", id, ["active": true]) }
-  func windowDidResignKey(_ notification: Notification) { emit("Key", id, ["active": false]) }
-  func windowDidMiniaturize(_ notification: Notification) { emit("Minimized", id, ["value": true]) }
-  func windowDidDeminiaturize(_ notification: Notification) {
-    emit("Minimized", id, ["value": false])
-  }
-  func windowDidEnterFullScreen(_ notification: Notification) {
-    emit("FullScreen", id, ["value": true])
-  }
-  func windowDidExitFullScreen(_ notification: Notification) {
-    emit("FullScreen", id, ["value": false])
-  }
-}
-var windows = [Int: Host]()
-extension Dictionary where Key == String, Value == Any {
-  func number(_ key: String) -> CGFloat { CGFloat((self[key] as? NSNumber)?.doubleValue ?? 0) }
-  var rect: NSRect {
-    let r = self["rect"] as? Object ?? [:]
-    return NSRect(
-      x: r.number("x"), y: r.number("y"), width: r.number("width"), height: r.number("height"))
-  }
-}
-
 // Retain the immutable pixels, not the WebKit view. A serial worker bounds
 // concurrent encodes when several tabs are switched in quick succession.
 private let snapshotQueue = DispatchQueue(label: "bark.snapshots", qos: .userInitiated)
 private func encodedSnapshot(_ image: CGImage, jpeg: Bool) -> String? {
   let bytes = NSMutableData()
   let type = jpeg ? UTType.jpeg : UTType.png
-  guard let destination = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil)
+  guard
+    let destination = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil)
   else { return nil }
   CGImageDestinationAddImage(destination, image, nil)
   guard CGImageDestinationFinalize(destination) else { return nil }
   return bytes.base64EncodedString()
 }
 
-/// The picture as `width` by `height` BGRA pixels (premultiplied, little-endian first: B, G, R, A in
-/// memory), scaled to fill them, or `nil` when it cannot be drawn.
-func bgraPixels(_ image: CGImage, width: Int, height: Int) -> Data? {
-  guard width > 0, height > 0 else { return nil }
-  var bytes = Data(count: width * height * 4)
-  let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
-    guard
-      let context = CGContext(
-        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-        bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    else { return false }
-    context.interpolationQuality = .high
-    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-    return true
-  }
-  return drawn ? bytes : nil
-}
-
-func apply(_ cmd: Object) {
+private func apply(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
-  let window = windows[id]?.window
   let tab = pages[id]
   let view = tab?.view
   let value = cmd["value"] as? Bool ?? false
   let serial = cmd["serial"] as? Int ?? 0
   let profile = cmd["profile"] as? String
   switch op {
-  case "window":
-    let host = Host(id, cmd)
-    windows[id] = host
-    host.publishBounds()
   case "create":
-    // A Rune shell surface must never create a WKWebView or install the web UI bridge.
-    guard profile != nil else { return }
+    guard let profile else { return }
     pages[id] = Tab(
-      id, profile, cmd["store"] as? String, cmd["keyScript"] as? String, cmd["mediaScript"] as? String)
+      id, profile, cmd["store"] as? String, cmd["keyScript"] as? String,
+      cmd["mediaScript"] as? String)
     emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
@@ -1090,17 +988,12 @@ func apply(_ cmd: Object) {
     pages.removeValue(forKey: id)?.dispose()
   case "retire":
     if let profile, let store = stores.removeValue(forKey: profile) { transfers.retire(store) }
-  case "frame":
-    if let window { window.setFrame(window.frameRect(forContentRect: cmd.rect), display: true) }
   case "bounds":
-      if let tab, tab.holds(frame: cmd.rect) { return }
+    if let tab, tab.holds(frame: cmd.rect) { return }
     view?.frame = cmd.rect
-  case "stack":
-    let order = (cmd["pages"] as? [Int] ?? []).compactMap { pages[$0]?.view }
-    if let content = window?.contentView { content.subviews = order }
   case "visible": view?.isHidden = !value
   case "radius":
-      if let tab, tab.holds(radius: cmd.number("value")) { return }
+    if let tab, tab.holds(radius: cmd.number("value")) { return }
     view?.layer?.cornerRadius = cmd.number("value")
   case "mute": tab?.setMuted(value)
   case "background": if let color = cmd["value"] as? String { tab?.setBackground(color) }
@@ -1113,37 +1006,20 @@ func apply(_ cmd: Object) {
   case "pageMenu": if let profile { PageMenus.shared.set(profile, cmd) }
   case "agent": agentRequest(id, cmd, serial)
   case "testClick": tab?.testClick(cmd)
-  case "buttons":
-    for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-      window?.standardWindowButton(button)?.isHidden = !value
-    }
-  case "show":
-    window?.makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
-  case "showInactive": window?.orderBack(nil)
-  case "focusWindow": window?.makeKey()
-  case "close": windows.removeValue(forKey: id)?.window.close()
-  case "fullscreen":
-    if window?.styleMask.contains(.fullScreen) != value { window?.toggleFullScreen(nil) }
-  case "minimize": window?.miniaturize(nil)
-  case "maximize":
-    // Match a title-bar double-click without synchronously animating a
-    // simulated press of the green button before the delegate sees it.
-    window?.zoom(nil)
   case "focus": view?.window?.makeFirstResponder(view)
   case "zoom": view?.pageZoom = cmd.number("value")
   case "reload":
     if cmd["fromOrigin"] as? Bool == true { view?.reloadFromOrigin() } else { view?.reload() }
   case "navigate":
-    guard let tab, !tab.ui, let raw = cmd["url"] as? String,
+    guard let tab, let raw = cmd["url"] as? String,
       let url = URL(string: raw)
     else {
       emit("Failed", id, ["message": "Invalid navigation"])
       return
     }
-      // A page that slept, or closed and is back: as it was, where WebKit kept that.
-      if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
-      if tab.loadsItself(url) { return }
+    // A page that slept, or closed and is back: as it was, where WebKit kept that.
+    if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
+    if tab.loadsItself(url) { return }
     // A sleeping tab can have a saved history that predates this native view.
     if let offset = cmd["offset"] as? Int, offset != 0,
       let item = tab.view.backForwardList.item(at: offset), item.url == url
@@ -1161,7 +1037,13 @@ func apply(_ cmd: Object) {
     let answer = { (result: Result<Any, Error>) in
       switch result {
       case .success(let value): reply(serial, value)
-      case .failure(let error): reply(serial, nil, error)
+      case .failure(let error):
+        let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
+        reply(
+          serial, nil,
+          message.map {
+            NSError(domain: "Script", code: 1, userInfo: [NSLocalizedDescriptionKey: $0])
+          } ?? error)
       }
     }
     // An expression run as a person's click whose promise is waited for: Picture in Picture and
@@ -1192,7 +1074,8 @@ func apply(_ cmd: Object) {
         return
       }
       if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
-        FileHandle.standardError.write(Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
+        FileHandle.standardError.write(
+          Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
       }
       snapshotQueue.async {
         let data = encodedSnapshot(pixels, jpeg: jpeg)
@@ -1207,7 +1090,8 @@ func apply(_ cmd: Object) {
     }
     let settings = WKSnapshotConfiguration()
     settings.rect = CGRect(
-      x: 0, y: 0, width: view.bounds.width, height: min(view.bounds.height, max(1, cmd.number("height"))))
+      x: 0, y: 0, width: view.bounds.width,
+      height: min(view.bounds.height, max(1, cmd.number("height"))))
     view.takeSnapshot(with: settings) { image, error in
       guard let strip = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
         reply(serial, nil, error)
@@ -1269,11 +1153,6 @@ func apply(_ cmd: Object) {
       jar.setCookie(cookie) { group.leave() }
     }
     group.notify(queue: .main) { reply(serial) }
-  case "clipboard":
-    if let text = cmd["value"] as? String {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-    }
   case "find":
     let options = WKFindConfiguration()
     options.backwards = cmd["backwards"] as? Bool ?? false
@@ -1295,7 +1174,9 @@ func apply(_ cmd: Object) {
     // WebKit marks the match it found as the page's selection, and marks nothing else: ending a
     // search leaves that selected, as Chrome does, and clearing one takes the selection away.
     if cmd["clear"] as? Bool == true {
-      view?.evaluateJavaScript("getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+      view?.evaluateJavaScript("getSelection().removeAllRanges()", in: nil, in: .defaultClient) {
+        _ in
+      }
     }
   case "print":
     // WebKit's print view has no size of its own and prints blank pages without one, and its
@@ -1305,5 +1186,16 @@ func apply(_ cmd: Object) {
     operation.view?.frame = view.bounds
     operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
   default: transfers.command(op, cmd)
+  }
+}
+
+public struct WebKitPages: PageHost {
+  public func processIds() -> Set<Int> { Set(pages.values.compactMap { webProcessId($0.view) }) }
+  public init() {}
+  public func view(_ id: Int) -> NSView? { pages[id]?.view }
+  public func isPage(_ view: NSView) -> Bool { view is WKWebView }
+  public func receive(_ command: Object) { apply(command) }
+  public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {
+    holdsStack(window, pages, resume)
   }
 }

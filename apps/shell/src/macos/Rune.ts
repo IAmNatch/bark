@@ -1,29 +1,22 @@
 import { openProfile } from "./profile.ts"
-import { trialUrl } from "../../../shell/src/engine/trial.ts"
+import { webAddress } from "../web-address.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { runeDocument } from "./Document.ts"
-import { Done, Heard, nameOf, reading, type Reading } from "./Reader.ts"
-import { pictureResources } from "./Pictures.ts"
-import {
-	ACTIONS,
-	ModManifest,
-	ShellCommand,
-	actionSupported,
-	type BrowserState,
-	type HostFeature,
-} from "@bark/protocol"
-import { wordsOf } from "../Toast.ts"
-import { offscreenInput } from "./offscreen.ts"
-import type { Input } from "./Host.ts"
-import { splitDrag } from "./SplitDrag.ts"
+import { runeDocument } from "@bark/ui/rune/Document"
+import { Done, Heard, nameOf, reading, type Reading } from "@bark/ui/rune/Reader"
+import { pictureResources } from "@bark/ui/rune/Pictures"
+import { type ActionId, ModManifest, ShellCommand, type BrowserState } from "@bark/protocol"
+import { wordsOf } from "@bark/ui/Toast"
+import { offscreenInput } from "@bark/ui/rune/offscreen"
+import type { Input } from "@bark/ui/rune/Host"
+import { splitDrag } from "@bark/ui/rune/SplitDrag"
 import { join } from "node:path"
 import { homedir } from "node:os"
 import { nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
 import { installAppMenu } from "./app-menu.ts"
 import { systemAppearance } from "./Appearance.ts"
-import { paintEnvironment, themePaint } from "./Styles.ts"
-import { shownTheme } from "../theme.ts"
-import { Desktop } from "../../../../packages/engine/src/Desktop.ts"
+import { paintEnvironment, themePaint } from "@bark/ui/rune/Styles"
+import { shownTheme } from "@bark/ui/theme"
+import { Desktop } from "@bark/engine/desktop"
 import { Channel } from "@bark/protocol/channels"
 import { Cause, Effect, Exit, FiberSet, Layer, Schedule, Schema, Option } from "effect"
 import { spawnSync } from "node:child_process"
@@ -36,24 +29,26 @@ import {
 	supervise,
 	type Outcome,
 } from "./Supervisor.ts"
-import type { ProcessExit } from "../../../shell/src/engine/process.ts"
-import { parseLine, RuneLine } from "./Lines.ts"
-import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
-import { mountShell } from "./Shell.ts"
-import { Browser } from "../../../shell/src/browser.ts"
-import { serveControl } from "../../../shell/src/control/Control.ts"
-import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
-import { developmentBrowser } from "../../../shell/src/runtime.ts"
-import { MacUpdater } from "../../../shell/src/mac-updater.ts"
-import { SyncHost } from "../../../shell/src/sync/vault.ts"
-import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
-import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
-import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
-import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
-import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
-import { acceptPages, smoke } from "../../../shell/src/engine/trial/window.ts"
-import { checkDownloads } from "../../../shell/src/engine/trial/downloads.ts"
-import { checkPages } from "../../../shell/src/engine/trial/pages.ts"
+import type { ProcessExit } from "../engine/process.ts"
+import { parseLine, RuneLine } from "@bark/ui/rune/Lines"
+import { bridgeFrom, ShellBridge, type BarkPreload } from "@bark/ui/ShellBridge"
+import { mountShell } from "@bark/ui/rune/Shell"
+import { Browser } from "../browser.ts"
+import { serveControl } from "../control/Control.ts"
+import { emptyImports } from "../engine/trial/empty-imports.ts"
+import { developmentBrowser } from "../runtime.ts"
+import { MacUpdater } from "../mac-updater.ts"
+import { SyncHost } from "../sync/host.ts"
+import { portablePlatform } from "../engine/portable/platform.ts"
+import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
+import type { Transport } from "../engine/portable/transport.ts"
+import { openMenuLink } from "../menu-link.ts"
+import { nativeProcess } from "../engine/portable/process.ts"
+import type { NativeEngine } from "../engine/portable/native.ts"
+import { revealLabel } from "../download-files.ts"
+import { acceptPages, smoke } from "../engine/trial/window.ts"
+import { checkDownloads } from "../engine/trial/downloads.ts"
+import { checkPages } from "../engine/trial/pages.ts"
 
 /**
  * The installed app this runs from, when this is `Bark.app/Contents/Resources/app/main.js`
@@ -93,25 +88,8 @@ const profileDirectory = (() => {
 		throw error
 	}
 })()
-/**
- * What this host lacks beside what the portable platform never has: nothing. Agents drive its WebKit
- * pages (`engine/webkit/devtools.ts`, `Agent.swift`) through the control socket (`control/Control.ts`).
- */
-const HOST_LIMITS: ReadonlyArray<HostFeature> = []
-/**
- * What the native host's pages do of what a portable host otherwise lacks (`PageEngine.swift`): WebKit's
- * inspector, `view-source:` pages, the site's camera, microphone and location asked of the browser, and
- * WebKit's Picture in Picture. The desktop changes the Dock's icon (`Desktop.swift`).
- */
-const RUNE_FEATURES: ReadonlyArray<HostFeature> = [
-	"DevTools",
-	"ViewSource",
-	"SitePermissions",
-	"PictureInPicture",
-]
-const unsupported = [...portableLimits(RUNE_FEATURES, true), ...HOST_LIMITS]
 const address = process.argv[2]
-const start = address && trialUrl(address)
+const start = address && webAddress(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
@@ -179,7 +157,7 @@ const DEFAULT_BROWSER_ANSWER = "2 minutes"
  * One run of the browser on a native process of its own, until the browser quits or the process goes.
  * `restarted` when the last one crashed: the browser comes back as it was saved.
  */
-const launch = (restarted: boolean) =>
+const launch = (engine: NativeEngine, restarted: boolean) =>
 	Effect.gen(function* () {
 		const documents = new Map<number, ReturnType<typeof runeDocument>>()
 		const appearance = systemAppearance()
@@ -195,7 +173,7 @@ const launch = (restarted: boolean) =>
 		let slideId = 0
 		let sidebarTick: ((progress: number) => void) | undefined
 		let selectAt: ((profile: boolean, index: number) => void) | undefined
-		let popup: (() => void) | undefined
+		let menuAction: ((id: ActionId) => void) | undefined
 		/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
 		let openLink: ReturnType<typeof openMenuLink> | undefined
 		let windowId: number | undefined
@@ -224,7 +202,7 @@ const launch = (restarted: boolean) =>
 					if (generation === slideId) sidebarTick?.(time)
 				},
 				SelectAt: ({ target, index }) => selectAt?.(target === "profile", index),
-				Little: () => popup?.(),
+				MenuAction: ({ id }) => menuAction?.(id),
 				Link: ({ place, page, address }) => openLink?.(place, page, address),
 				Motion: ({ reduce }) => {
 					reduceMotion = reduce
@@ -258,7 +236,7 @@ const launch = (restarted: boolean) =>
 			write,
 			dispatch,
 			ask,
-		} = yield* webKit(binary, "rune", (line) => {
+		} = yield* nativeProcess(engine, binary, "rune", (line) => {
 			const link = linkFromOtherApp(line)
 			if (link !== undefined || line.startsWith("open-url ") || line.startsWith("open-file ")) {
 				if (link !== undefined) incoming.deliver(link)
@@ -306,8 +284,7 @@ const launch = (restarted: boolean) =>
 		/** What a document that failed twice does: the overlay goes, and a toast says so (`showFailure`). */
 		let showFailure: (() => void) | undefined
 
-		// Browser creates the main UI first, then the transparent overlay. Keep the primary
-		// page identity for the state publisher and command checks, without creating a WKWebView.
+		// The main surface has an identity for the state publisher and command checks.
 		let main: number | undefined
 		let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
 		const bridge = bridgeFrom(
@@ -407,38 +384,28 @@ const launch = (restarted: boolean) =>
 		})
 		const transport: Transport = {
 			...web,
-			// The native host keeps a closed page's scroll and form (`keepPage` in `PageEngine.swift`).
-			keepsPages: true,
-			features: RUNE_FEATURES,
 			quit() {
 				stopped = true
 				web.quit()
 			},
 			send(cmd) {
-				if (cmd.op === "resource" && pictures.receive(cmd.id, cmd.mime, cmd.data)) return
+				if (cmd.op === "resource") return void pictures.receive(cmd.id, cmd.mime, cmd.data)
 				if (cmd.op === "ui") {
 					const { id, query } = cmd
-					if (query.view === "overlay") overlayId = id
-					if (query.view === "little") toolbarId = id
 					documents.get(id)?.mount(query)
 					dispatch({ _tag: "Finish", id })
 					return
 				}
 				if (cmd.op === "window") {
-					if (windowId === undefined) {
+					if (cmd.role === "main") {
 						windowId = cmd.id
-						// A shortcut of an action this host cannot run stays the page's key.
-						const shortcuts = Object.fromEntries(
-							ACTIONS.flatMap(({ id, shortcut }) =>
-								shortcut && actionSupported(id, { unsupported }) ? [[shortcut, id]] : [],
-							),
-						)
-						return write(JSON.stringify({ ...cmd, shortcuts }))
 					} else if (smoke) secondaryWindow = cmd.id
 				}
-				if (cmd.op === "create" && cmd.profile === null) {
+				if (cmd.op === "createUi") {
 					const id = cmd.id
-					if (main === undefined) main = id
+					if (cmd.role === "overlay") overlayId = id
+					if (cmd.role === "little") toolbarId = id
+					if (cmd.role === "main") main = id
 					else {
 						write(JSON.stringify({ op: "surface", id }))
 						documents.set(
@@ -470,6 +437,7 @@ const launch = (restarted: boolean) =>
 						doc.dispose()
 						documents.delete(cmd.id)
 					}
+					return write(JSON.stringify(cmd))
 				}
 				if (cmd.id === main) {
 					if (cmd.op === "message" && cmd.channel === Channel.state) receiveState?.(cmd.payload)
@@ -482,16 +450,7 @@ const launch = (restarted: boolean) =>
 				// native panels and website views in their requested order above it.
 				if (cmd.op === "stack" && main !== undefined) {
 					const pages = cmd.pages.slice(cmd.pages.indexOf(main) + 1)
-					return write(
-						JSON.stringify({
-							...cmd,
-							pages,
-							little:
-								cmd.id !== windowId &&
-								pages.some((id) => documents.has(id)) &&
-								pages.some((id) => !documents.has(id)),
-						}),
-					)
+					return write(JSON.stringify({ ...cmd, pages }))
 				}
 				web.send(cmd)
 			},
@@ -515,7 +474,10 @@ const launch = (restarted: boolean) =>
 					}),
 					// The menus AppKit would pop up are drawn by Rune, as a tab's is.
 					drawsMenus: true,
-					unsupported: HOST_LIMITS,
+					platform: "darwin",
+					drawsWindowButtons: !packaged && process.env.BARK_DRAWN_BUTTONS === "1",
+					reportsAppResignation: true,
+					revealLabel: revealLabel("darwin"),
 					// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
 					...(process.env.BARK_PROFILE_DIR === undefined && {
 						downloads: join(homedir(), "Downloads"),
@@ -588,7 +550,7 @@ const launch = (restarted: boolean) =>
 			// The socket agents and the `bark` command connect to, while agent control is on.
 			yield* serveControl
 			// The menu bar's menus, which follow the browser (`app-menu.ts`).
-			yield* installAppMenu(write)
+			yield* installAppMenu(browser, write)
 			// From here what nothing else caught is logged in the browser, which reports it as it does its own
 			// errors, when the user shares usage (`telemetry.ts`).
 			const runFork = Effect.runForkWith(yield* Effect.context<never>())
@@ -612,11 +574,7 @@ const launch = (restarted: boolean) =>
 				else browser.selectTabAt(index)
 			}
 			openLink = openMenuLink(browser, incoming.deliver)
-			popup = () => {
-				const id = browser.activeTabId()
-				const url = id && browser.contentsOf(id)?.url()
-				if (url && /^https?:/.test(url)) incoming.deliver(url)
-			}
+			menuAction = (id) => browser.runUserAction(id, "Ui")
 			let logSession = 0,
 				compact = 0,
 				openFocus = 0
@@ -654,7 +612,7 @@ const launch = (restarted: boolean) =>
 							patch.put.find((item) => item.attrs.class?.split(" ").includes("new-tab"))?.id ??
 							newTab
 						button =
-							patch.put.find((item) => item.attrs.label === "WebKit · Engine check")?.id ??
+							patch.put.find((item) => item.attrs.label === web.name + " · Engine check")?.id ??
 							button
 						rows = patch.put.find((item) => item.attrs.virtual)?.children.length ?? rows
 					}
@@ -742,8 +700,8 @@ const launch = (restarted: boolean) =>
 				yield* wait(() => button !== 0)
 				const id = browser.activeTabId()
 				const page = id && browser.contentsOf(id)
-				if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== "WebKit")
-					return yield* Effect.die("Missing WebKit page in the Rune shell")
+				if (!page || (yield* page.run("document.querySelector('h1').textContent")) !== web.name)
+					return yield* Effect.die("Missing engine page in the Rune shell")
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
 				yield* checkDownloads(page)
@@ -818,9 +776,9 @@ const launch = (restarted: boolean) =>
 								overlay.find("palette-input") === undefined,
 						)
 					})
-				const shortcut = (key: string, code: number) =>
-					write(JSON.stringify({ op: "testShortcut", id: windowId, key, code }))
-				shortcut("tab", 48)
+				const shortcut = (key: string, code: number, modifiers = "⌘") =>
+					write(JSON.stringify({ op: "testShortcut", id: windowId, key, code, modifiers }))
+				shortcut("tab", 48, "⌃")
 				yield* wait(() => browser.activeTabId() === second)
 				const first = browser.state().tabs[0]?.id === id
 				shortcut(first ? "1" : "9", first ? 18 : 25)
@@ -1018,11 +976,11 @@ const launch = (restarted: boolean) =>
 				yield* check("Log session")
 				yield* dismiss()
 				console.log("Native mod command returned to the new tab widget")
-				popup()
+				shortcut("n", 45, "⌃⌥⌘")
 				yield* wait(
 					() =>
 						toolbarId !== undefined &&
-						browser.state().littleArcs.some((a) => a.title === "WebKit · Engine check"),
+						browser.state().littleArcs.some((a) => a.title === web.name + " · Engine check"),
 				)
 				if (toolbarId === undefined) return yield* Effect.die("Missing popup toolbar")
 				const toolbar = documents.get(toolbarId)
@@ -1052,10 +1010,10 @@ const launch = (restarted: boolean) =>
 				if (
 					!moved ||
 					!opener ||
-					(yield* opener.run("document.querySelector('h1').textContent")) !== "WebKit"
+					(yield* opener.run("document.querySelector('h1').textContent")) !== web.name
 				)
 					return yield* Effect.die("Popup lost its page")
-				console.log("Little Arc moved its live WebKit page into Rune")
+				console.log("Little Arc moved its live page into Rune")
 				const untilPage = (code: string) =>
 					opener.run(code).pipe(
 						Effect.repeat({
@@ -1069,7 +1027,7 @@ const launch = (restarted: boolean) =>
 				)
 				if (!created) return yield* Effect.die("Missing feature-sized popup")
 				yield* untilPage(
-					`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent==="WebKit"`,
+					`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(web.name)}`,
 				)
 				yield* opener.run("window.popupCheck.close()")
 				yield* untilPage("window.popupCheck.closed")
@@ -1079,7 +1037,7 @@ const launch = (restarted: boolean) =>
 				yield* opener.run(
 					`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,
 				)
-				yield* wait(() => browser.state().peek?.title === "WebKit · Engine check")
+				yield* wait(() => browser.state().peek?.title === web.name + " · Engine check")
 				yield* check("peek-card")
 				// Peek frames a page over the window: a reader has the frame's buttons and that page alone.
 				yield* meets((now) => {
@@ -1108,11 +1066,11 @@ const launch = (restarted: boolean) =>
 				console.log("Peek promoted the same live page and released input to the palette")
 				const source = browser.activeTabId()
 				const previousToolbar = toolbarId
-				popup()
+				shortcut("n", 45, "⌃⌥⌘")
 				yield* wait(
 					() =>
 						toolbarId !== previousToolbar &&
-						browser.state().littleArcs.some((a) => a.title === "WebKit · Engine check"),
+						browser.state().littleArcs.some((a) => a.title === web.name + " · Engine check"),
 				)
 				if (secondaryWindow === undefined || toolbarId === undefined)
 					return yield* Effect.die("Missing secondary window")
@@ -1218,40 +1176,42 @@ for (const signal of ["SIGTERM", "SIGINT", "disconnect"] as const)
 		stopping = true
 		quitCurrent?.()
 	})
-const restarts = budget(RESTARTS, RESTART_WINDOW_MS)
-const ran = await Effect.runPromiseExit(
-	supervise(
-		launch,
-		(exit, restarting) =>
-			Effect.sync(() =>
-				console.error(
-					describeExit(exit) +
-						(restarting
-							? "\nStarting Bark's window again."
-							: stopping
-								? ""
-								: "\nIt keeps crashing, so Bark quits."),
+export const runRune = async (engine: NativeEngine) => {
+	const restarts = budget(RESTARTS, RESTART_WINDOW_MS)
+	const ran = await Effect.runPromiseExit(
+		supervise(
+			(restarted) => launch(engine, restarted),
+			(exit, restarting) =>
+				Effect.sync(() =>
+					console.error(
+						describeExit(exit) +
+							(restarting
+								? "\nStarting Bark's window again."
+								: stopping
+									? ""
+									: "\nIt keeps crashing, so Bark quits."),
+					),
 				),
-			),
-		(now) => !stopping && restarts(now),
-	),
-)
-if (Exit.isFailure(ran)) {
-	// The browser could not start, or failed: said on the console, and by an alert in the installed app,
-	// which has no terminal. What failed once it was up was reported in it too (`mainLoop`).
-	logToConsole("Bark failed", ran.cause)
-	if (packaged !== undefined && !smoke)
-		askAtOnce(
-			JSON.stringify({
-				kind: "Warning",
-				message: "Bark quit unexpectedly",
-				detail: Cause.pretty(ran.cause).split("\n")[0] ?? "",
-				buttons: ["Quit"],
-				defaultButton: 0,
-				cancelButton: null,
-				checkbox: null,
-			}),
-		)
-	process.exitCode = 1
-} else if (ran.value !== undefined) process.exitCode = 1
-if (process.connected) process.disconnect?.()
+			(now) => !stopping && restarts(now),
+		),
+	)
+	if (Exit.isFailure(ran)) {
+		// The browser could not start, or failed: said on the console, and by an alert in the installed app,
+		// which has no terminal. What failed once it was up was reported in it too (`mainLoop`).
+		logToConsole("Bark failed", ran.cause)
+		if (packaged !== undefined && !smoke)
+			askAtOnce(
+				JSON.stringify({
+					kind: "Warning",
+					message: "Bark quit unexpectedly",
+					detail: Cause.pretty(ran.cause).split("\n")[0] ?? "",
+					buttons: ["Quit"],
+					defaultButton: 0,
+					cancelButton: null,
+					checkbox: null,
+				}),
+			)
+		process.exitCode = 1
+	} else if (ran.value !== undefined) process.exitCode = 1
+	if (process.connected) process.disconnect?.()
+}

@@ -1,8 +1,25 @@
 # The Rune host
 
-Bark is a macOS app: Rune draws its shell with Metal and WebKit draws the pages. The in-memory host runs
-the same browser logic in tests. Both use the same service contracts, so a host can be tested without
-changing tab or profile logic.
+The shipping combination is macOS, Rune and WebKit. The in-memory host runs the same
+[browser](../apps/shell/src/browser.ts) in tests. It can exercise other desktop configurations.
+There is no production Windows or Linux host in this tree.
+
+## Ownership
+
+- Bark owns tabs, profiles, permissions, window roles and shortcut behavior. It uses
+  [service contracts](../packages/engine/src/Engine.ts) and publishes state through
+  [the protocol](../packages/protocol/src/state.ts). A page engine never chooses an action for a key.
+- The [Effect UI components](../apps/ui/src/App.ts) consume that state. [Rune](../apps/ui/src/rune)
+  draws them and returns input. Each UI surface has an explicit role, independent of creation order.
+  Only in-process UI documents can send UI messages and request profile resources.
+- The [portable host](../apps/shell/src/engine/portable/platform.ts) handles view lifetimes,
+  readiness and sessions. The [native transport](../apps/shell/src/engine/portable/native.ts)
+  matches replies to requests. The [WebKit adapter](../apps/shell/src/engine/webkit/bridge.ts)
+  declares page capabilities, translates errors and manages its credential helper.
+- The [macOS entry point](../apps/shell/src/macos/main.ts) selects the renderer and engine.
+  [Swift composition](../apps/shell/native/macos/Compose.swift) supplies the corresponding
+  [page host](../apps/shell/native/macos/Host.swift). The build compiles the desktop, Rune
+  and WebKit as separate Swift modules. Rune stacks opaque views and cannot inspect WebKit tabs.
 
 ## From a tab action to the window
 
@@ -63,7 +80,7 @@ through, announce their text to assistive technology and respect Reduce Motion.
 - Press ⌃⌥⌘N on an HTTP or HTTPS page to open it in Little Arc. Choose Open in Bark, press ⌘O or use
   the green window button to move its page into the main window.
 - A pinned tab's link to another site that opens in a new tab appears in Peek. WebKit supplies the
-  configuration for [sized popup windows](../apps/ui/native/rune/Popups.swift) so the page can maintain
+  configuration for [sized popup windows](../apps/shell/native/webkit/Popups.swift) so the page can maintain
   its opener relationship.
 - Press ⌘+ or ⌘− to zoom. Repeated zoom changes update the number in place. Opening a popover
   dismisses the readout immediately.
@@ -86,7 +103,7 @@ mounts, CSS, browser APIs and some control variants such as custom badge imagery
 equivalent yet.
 
 The native side reads the icon a page declares once it has loaded, and its `/favicon.ico` when it
-declares none, with a request that carries no cookies ([`PageEngine.swift`](../apps/ui/native/rune/PageEngine.swift)).
+declares none, with a request that carries no cookies ([`PageEngine.swift`](../apps/shell/native/webkit/PageEngine.swift)).
 The shell passes a small PNG through the [profile resource bridge](../apps/ui/src/rune/Pictures.ts).
 A page with no icon says so, and the tab drops the icon of the page it left. Rune uses a monogram when
 the site has no icon or the browser cannot read it. The same bridge supplies saved page snapshots and file
@@ -98,15 +115,12 @@ where it goes, so a file the person has yet to be asked about writes nothing. It
 `<name>.part` beside its place and takes its name once it is whole
 ([`portable/downloads.ts`](../apps/shell/src/engine/portable/downloads.ts)). A download the shell starts
 itself (Retry) goes to the address out of sight in the profile's store, as a tab would, so the site
-gets its cookies. A finished download drags out of the bucket to the Finder or another app, and the
-Dock icon shows the downloads' progress bar (both in [`Desktop.swift`](../apps/ui/native/rune/Desktop.swift)).
+gets its cookies. The macOS desktop handles file dragging and Dock progress.
 
-The menu bar is Bark's own: Bark, File, Edit, View, Profiles, Tabs, Archive, Extensions, Window and Help,
-built from the [action registry](../packages/protocol/src/actions.ts) less what the host cannot run
-([`app-menu.ts`](../apps/ui/src/rune/app-menu.ts), [`Menu.swift`](../apps/ui/native/rune/Menu.swift)),
-and sent again whenever what it shows changes. It shows each action's shortcut, but the AppKit key
-monitor, which reads the same registry, runs them, so none runs twice; AppKit's own items (Copy, Hide,
-Quit, Minimize) keep their keys. ⌥⌘N creates a folder. Embedded editors send marked text and selections through Rune's
+Bark builds window shortcuts and the [macOS menu bar](../apps/shell/src/macos/app-menu.ts)
+from the [action registry](../packages/protocol/src/actions.ts). The [native menu](../apps/shell/native/macos/Menu.swift)
+sends choices to Bark, which handles them for the focused window.
+AppKit matches only the keys registered for that window. ⌥⌘N creates a folder. Embedded editors send marked text and selections through Rune's
 input method support. A display link advances the sidebar and page together, starting a reversal
 from the current position. Reduce Motion applies the final position immediately.
 
@@ -123,7 +137,7 @@ per-frame JavaScript updates.
 
 A page's Back and Forward list is WebKit's. A swipe, the page's own `history.back()` and a page restored
 from WebKit's cache move along it without the shell asking, and `pushState`, `replaceState` and a
-fragment change it with no word to the navigation delegate. The [native side](../apps/shell/native/webkit.swift)
+fragment change it with no word to the navigation delegate. The [native side](../apps/shell/native/webkit/Pages.swift)
 compares the list with what it last saw (`Trail`) and says of every commit and every move within a
 document whether it added an entry, rewrote the current one or moved by a number of entries. The
 [view](../apps/shell/src/engine/portable/view.ts) applies that step to its own history, so Back,
@@ -145,7 +159,7 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - Developer Tools opens WebKit's inspector in the window, and "Inspect Element" is in the page's menu.
   Safari's Develop menu lists the pages under Bark too.
 - View Page Source opens a `view-source:` tab: the page fetched again with the profile's cookies and
-  shown as numbered lines (`SourcePages` in [`PageEngine.swift`](../apps/ui/native/rune/PageEngine.swift)).
+  shown as numbered lines (`SourcePages` in [`PageEngine.swift`](../apps/shell/native/webkit/PageEngine.swift)).
   Only the shell can send a page there.
 - Camera, microphone and location are asked of the site's settings, or its tab's prompt, as on Chromium
   ([`questions.ts`](../apps/shell/src/engine/portable/questions.ts)). macOS gives them only to an app
@@ -154,17 +168,17 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
   Protected media plays through FairPlay, with WebKit's own defaults.
 - A link another app opens while Bark is the default browser, and a web page on disk opened with Bark,
   arrive as Apple events and open in a Little Arc (`Links` in
-  [`Desktop.swift`](../apps/ui/native/rune/Desktop.swift)). Make Default Browser asks the system from
+  [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift)). Make Default Browser asks the system from
   an app bundle, and opens the settings from the bare executable.
 - The app icon chosen in Settings shows in the Dock (`dock-icons`, rendered beside the bundle).
 - The top bar takes its colour from the page's top strip, a snapshot of it (`captureTop`), and a
   Favorite's ring its colour from the site's icon, which ImageIO decodes (`pixels` in
-  [`Desktop.swift`](../apps/ui/native/rune/Desktop.swift)).
+  [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift)).
 - A page's renderer that crashes, or that WebKit ends for its memory, is said as `Engine.processesGone`
   (its reason from `_webView:webContentProcessDidTerminateWithReason:`), and the tab offers to reload.
 - A mod's commands for the page's menu (`contextMenu` in its manifest) are added to WebKit's own menu,
   under Bark mods, where what they are for is under the pointer: a link, an image or a selection
-  (`PageMenus` in [`PageEngine.swift`](../apps/ui/native/rune/PageEngine.swift), `Session.setPageMenu`).
+  (`PageMenus` in [`PageEngine.swift`](../apps/shell/native/webkit/PageEngine.swift), `Session.setPageMenu`).
   WebKit's menu opens with no time to ask the shell, so each profile's items wait in the native process.
 - A link that launches Bark reaches the shell from the app's launcher
   ([`launcher.swift`](../apps/shell/native/launcher.swift)): those it heard before the shell started in
@@ -173,17 +187,11 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - A load that fails shows Bark's error page under Chromium's name for the failure
   ([`errors.ts`](../apps/shell/src/engine/webkit/errors.ts)). A stopped load shows nothing.
 
-What this engine does not do is named in `PORTABLE_LIMITS`, less what the host's pages do
-(`Transport.features`; [`platform.ts`](../apps/shell/src/engine/portable/platform.ts)), and `HOST_LIMITS`
-([`main.ts`](../apps/ui/src/rune/main.ts)), and the UI draws no control for it:
-
-| Missing            | Why                                                                                       |
-| ------------------ | ----------------------------------------------------------------------------------------- |
-| `WebNotifications` | WebKit gives an app's view no way to show a page's notifications, so the site has no row. |
-
-Agent control drives WebKit's pages ([Rune: extensions and agents](rune-extensions-and-agents.md)), and
-the signed `Bark.app` updates itself (`mac-updater.ts`): its installer waits for the shell and for the
-window's process (`bark-rune`) to go before it swaps the app.
+Bark combines the page capabilities with those of the desktop and UI. The same list controls
+the palette, shortcuts and settings. WebKit supplies a page inspector and an
+[automation driver](../apps/shell/src/engine/webkit/devtools.ts). Rune has no UI inspector.
+An engine without a driver disables agent control. WebKit does not offer site notifications
+through this adapter. The installed app uses the [macOS updater](../apps/shell/src/mac-updater.ts).
 
 The window's opacity (Settings ▸ Appearance) is `Live`. Rune's window is always made clear, and the
 window draws its theme as a wash at the chosen opacity (`windowOpacity` on the `app` part,
@@ -257,8 +265,8 @@ synced password managers depend on WebKit.
 [The helper](../apps/shell/native/security-key/src/main.rs) uses Mozilla's `authenticator` crate.
 It checks the relying party against the engine's origin and the public suffix list, constructs the
 client data, and collects the PIN in a native secure field. The PIN stays in the helper. Install Rust
-with Cargo to build it. `scripts/pack-rune.sh` builds it and puts `bark-security-key` beside `main.js` in
-`Bark.app`; run from the workspace without it, WebKit's normal WebAuthn behavior applies.
+with Cargo to build it. The release build includes `bark-security-key` beside
+`main.js`. Without the helper, WebKit handles WebAuthn itself.
 
 To connect another engine, install [the page script](../apps/shell/src/engine/webauthn/page.ts) at
 document start when `securityKeysAvailable` is true. Give each tab its own
@@ -275,7 +283,8 @@ retry.
 
 ## Test a host
 
-- `bun run check:engine` checks that the sidebar store builds without a host. CI runs it on Linux.
+- `bun run check:engine` checks layer imports, including type-only dependencies and re-exports,
+  and builds the sidebar store without a host. CI runs it on Linux.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
 - `bun run test:rune` runs the Rune smoke test, the native input replays and the Rust tests (see
@@ -288,14 +297,20 @@ Start with [the contracts](../packages/engine/src/Engine.ts) and
 
 - `Engine` owns profile sessions, web pages, capabilities and optional automation. Map Bark's profile
   IDs to native storage inside the adapter. Release session handlers and preloads when its scope ends.
-- `UiHost` loads Bark's built UI and handles its messages. Only the trusted main UI document receives
-  the privileged bridge. Ordinary pages and subframes must never receive it.
+- `UiHost` loads Bark's built UI and handles its messages. Assign each document its role
+  (`main`, `overlay`, `little` or `mod`). Keep the bridge away from ordinary pages and subframes.
 - `WindowHost` owns native windows, view stacking, focus and layout.
 - [`Desktop`](../packages/engine/src/Desktop.ts) supplies platform services such as paths and dialogs.
 
 Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`, as
-[the Rune entry](../apps/ui/src/rune/main.ts) does. The development runtime supplies inactive updates and
-external links.
+[the macOS host](../apps/shell/src/macos/Rune.ts) does. Supply updates and incoming links at launch.
+
+To add a page engine to this native host, implement `NativeEngine` in a separate adapter folder
+and `PageHost` in its own Swift module. Select them in the two entry points and the native build.
+Keep the existing browser, UI and desktop services. To add a desktop, supply its window and desktop
+services and report capabilities independently of the platform name. Test each combination with
+[the browser contracts](../apps/shell/src/engine/portable/platform.test.ts) and run native smoke
+tests on the target system.
 
 For an asynchronous host, see [the portable adapter](../apps/shell/src/engine/portable/platform.ts)
 and its [in-memory transport](../apps/shell/src/engine/portable/memory.ts). Allocate a view ID immediately,
@@ -306,7 +321,7 @@ until readiness and discards queued work on close.
 
 The shell [plans background work](../apps/shell/src/tab-lifecycle.ts) across all profiles once a minute.
 `Desktop.memory` supplies physical and available bytes (on Rune, the Mac's memory less what Activity
-Monitor counts as used, sampled at most every ten seconds in [`Desktop.swift`](../apps/ui/native/rune/Desktop.swift)). A host without readings gets the 8 GiB policy
+Monitor counts as used, sampled at most every ten seconds in [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift)). A host without readings gets the 8 GiB policy
 with no pressure adjustment. With Memory Saver at Balanced, the normal target is about 1.5 live pages
 per GiB, with a minimum of six and a maximum of 48. Protected pages count toward the target. Recently
 viewed pages get five minutes of grace. Even within budget, unused pages sleep after 30, 60 or 120

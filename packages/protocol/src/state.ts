@@ -26,10 +26,7 @@ import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split,
 export const WindowButtons = Schema.Literals(["System", "FullScreen", "Windows", "Hidden"])
 export type WindowButtons = typeof WindowButtons.Type
 
-/**
- * Whether Bark draws the window's buttons itself, off macOS, shown or not: there, and not under macOS's
- * traffic lights, Settings ▸ General offers to hide them, and shortcuts read Ctrl rather than ⌘.
- */
+/** Whether Bark draws the window controls, including when the user has hidden them. */
 export const drawsOwnButtons = (buttons: WindowButtons): boolean =>
 	buttons === "Windows" || buttons === "Hidden"
 
@@ -83,7 +80,8 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  * What a host may be unable to do, each offered somewhere in the UI. A host names the ones it lacks
  * (`BrowserState.unsupported`) and the UI then leaves them out, rather than show a control that does nothing.
  *
- * - `DevTools`: the page's and the UI's developer tools.
+ * - `DevTools`: the page inspector.
+ * - `UiDevTools`: an inspector for the browser UI, independent of the page engine.
  * - `ViewSource`: `view-source:` pages.
  * - `PictureInPicture`: floating a page's video.
  * - `Sound`: muting a page.
@@ -98,6 +96,7 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  */
 export const HostFeature = Schema.Literals([
 	"DevTools",
+	"UiDevTools",
 	"ViewSource",
 	"PictureInPicture",
 	"Sound",
@@ -112,6 +111,9 @@ export const HostFeature = Schema.Literals([
 export type HostFeature = typeof HostFeature.Type
 
 export const BrowserState = Schema.Struct({
+	/** Desktop conventions stay the same when the user changes the window layout. */
+	platform: Schema.String,
+	revealLabel: Schema.String,
 	sync: Schema.optional(SyncStatus),
 	/** Every profile, in the order they sit side by side in the sidebar. */
 	profiles: Schema.Array(Profile),

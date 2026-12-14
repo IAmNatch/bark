@@ -837,7 +837,9 @@ const Default = (h: H, model: OnboardingModel, browser: BrowserState) =>
 							Icon(h, "gear"),
 							isMac(browser)
 								? "Choose an installed copy of Bark under Desktop & Dock. This development build cannot register as a default browser."
-								: "Windows asks you to choose it there: Bark opens Settings at its own page, where you pick it for web links.",
+								: browser.platform === "win32"
+									? "Choose Bark for web links in Windows Settings."
+									: "Choose Bark for web links in system settings.",
 						),
 				h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
 			]

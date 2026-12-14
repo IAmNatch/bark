@@ -4,8 +4,8 @@
  * choice here, as the page's menu on the Electron host calls the browser itself.
  */
 import { privateOnScreen, ShellCommand } from "@bark/protocol"
-import type { Browser } from "../../browser.ts"
-import { trialUrl } from "../trial.ts"
+import type { Browser } from "./browser.ts"
+import { webAddress } from "./web-address.ts"
 
 /** Where a menu's link opens. */
 export type LinkPlace = "split" | "little"
@@ -17,7 +17,7 @@ export type LinkPlace = "split" | "little"
 export const openMenuLink =
 	(browser: Browser["Service"], openLittleArc: (url: string) => void) =>
 	(place: LinkPlace, page: number, address: string) => {
-		const url = trialUrl(address)?.href
+		const url = webAddress(address)?.href
 		if (url === undefined) return
 		const state = browser.state()
 		const inPrivate = privateOnScreen(state)

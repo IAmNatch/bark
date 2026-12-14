@@ -1,7 +1,7 @@
 /**
  * The desktop the browser runs on: its menus, dialogs, clipboard, share sheet and files, and the app's
  * own place in it (its paths, the system's appearance, being the default browser). Like `Engine`, the
- * browser reaches it only through this service; `electron/ElectronDesktop.ts` is Electron's.
+ * browser reaches it only through this service.
  */
 import type { AppMenu, DefaultBrowserRoute, HostFeature, Scheme } from "@bark/protocol"
 import { Context, Data, type Effect, type Option, type Stream } from "effect"
@@ -65,6 +65,11 @@ export interface SystemMemory {
 }
 
 export interface DesktopDefinition {
+	/** Window controls, focus reporting and file manager terminology come from the desktop. */
+	readonly drawsWindowButtons: boolean
+	readonly reportsAppResignation: boolean
+	readonly revealLabel: string
+	readonly platform: string
 	/** A fresh sample when this host can measure memory. */
 	readonly memory?: () => SystemMemory | undefined
 	/** The memory each of the host's processes holds now, in bytes, by process id, when it can measure it. */

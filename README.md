@@ -70,8 +70,8 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - `packages/engine` defines the contracts for pages, sessions, windows, UI views and desktop services.
 - `packages/browser-state` owns the per-profile sidebar store. Its actions update tab order, selection,
   splits, pinned folders and recently closed tabs without needing a browser engine.
-- `apps/shell` owns browser behavior. `src/engine/portable` and `src/engine/webkit` drive the WebKit
-  pages in the native process, and `scripts/rune.ts` builds Bark.
+- `apps/shell` owns browser behavior. `src/macos/main.ts` pairs Rune with the WebKit adapter.
+  `src/engine/portable` handles view and session lifetimes for both native and test hosts.
 - `apps/ui` contains the Effect UI components. `src/rune` projects their state and input into native
   surfaces in `native/rune`, the Rust and Swift host that draws them.
 - `packages/protocol` defines the schemas the shell and UI use to exchange `BrowserUpdate`, `ShellCommand`
@@ -109,7 +109,7 @@ Environment variables for development:
 anti-slop and test-slop, by way of Maple), `bun run format`, `bun run test:once`, `bun run knip`.
 
 `bun run format:check` checks the formatting without changing anything, and `bun run check:engine` checks
-that the sidebar store builds without a host. `bun run test:rune` and the Rust tests check the Rune host
+layer imports and builds the sidebar store without a host. `bun run test:rune` and the Rust tests check the Rune host
 (see [Checking Rune](docs/engines.md#checking-rune)).
 
 ## Releases

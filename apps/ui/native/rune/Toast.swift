@@ -1,3 +1,4 @@
+import BarkHost
 import AppKit
 import QuartzCore
 
@@ -360,6 +361,6 @@ final class ToastSurface: NSView {
     let keys =
       (pill.layer?.animationKeys() ?? []) + (label.layer?.animationKeys() ?? [])
       + (check.layer?.animationKeys() ?? [])
-    return label.stringValue + " " + (reduced ? "reduced" : keys.joined(separator: ","))
+    return label.stringValue + " " + (reduced ? "reduced " : "") + keys.joined(separator: ",")
   }
 }

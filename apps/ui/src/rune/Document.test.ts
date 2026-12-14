@@ -609,6 +609,7 @@ it("draws no control for what the host says it cannot do, and every one where it
 	const limits = {
 		unsupported: [
 			"DevTools",
+			"UiDevTools",
 			"ViewSource",
 			"PictureInPicture",
 			"Sound",

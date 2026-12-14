@@ -59,7 +59,7 @@ to the folder provider. Every replica must authenticate and decode before Bark a
 The local `sync-v1` file holds an encrypted checkpoint and OS-protected connection details, including
 the derived key. The passphrase is never saved by Bark. The connection details are sealed with AES-256-GCM
 under a key of this Mac's own, which Bark makes in the login Keychain the first time (the **Bark Sync**
-item) and which never leaves the native process (`syncProtect` in `apps/ui/native/rune/Desktop.swift`). A
+item) and which never leaves the native process (`syncProtect` in `apps/shell/native/macos/Desktop.swift`). A
 connection made by the Electron build was sealed with its safeStorage key: disconnect and join again to use
 it in the Rune app. Existing local browser files retain their usual format.
 Never put the browser's data directory in the shared folder.

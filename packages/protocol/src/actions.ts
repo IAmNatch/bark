@@ -4,7 +4,7 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
-import { hasOverlay, type HostFeature, supports } from "./state.ts"
+import { drawsOwnButtons, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
@@ -172,7 +172,7 @@ export const privateOnScreen = (state: BrowserState): boolean =>
 /** The actions that are nothing without something a host may lack (`HostFeature`). */
 const ACTION_NEEDS = new Map<ActionId, HostFeature>([
 	["OpenDevTools", "DevTools"],
-	["OpenUiDevTools", "DevTools"],
+	["OpenUiDevTools", "UiDevTools"],
 	["ViewSource", "ViewSource"],
 	["PictureInPicture", "PictureInPicture"],
 	["ToggleAgentControl", "AgentControl"],
@@ -210,6 +210,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"SwitchAddressBar",
 				"ToggleFullScreen",
 				"OpenUiDevTools",
+				"ChangeAppIcon",
 				"ShowDownloads",
 				"ToggleAgentControl",
 				"InstallCommandLineTool",
@@ -285,11 +286,6 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 			// where Restart to Update is.
 			Match.when("CheckForUpdates", () => !(state.update.manual && updateBusy(state.update.status))),
 			Match.when("RestartToUpdate", () => UpdateStatus.guards.Ready(state.update.status)),
-			// The Dock is macOS's: where the system draws the window's buttons, not Bark.
-			Match.when(
-				"ChangeAppIcon",
-				() => state.windowButtons === "System" || state.windowButtons === "FullScreen",
-			),
 		)
 		.pipe(
 			// Nothing installed while the Private profile is open would stay.
@@ -322,7 +318,7 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
-		Match.value(nextAddressBar(state.addressBar, state.windowButtons === "Windows")).pipe(
+		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(
 			Match.when("Sidebar", () => "Move Address Bar to Sidebar"),
 			Match.when("TopBar", () => "Move Address Bar to Top"),
 			Match.when("Unified", () => "Use Unified Top Bar"),

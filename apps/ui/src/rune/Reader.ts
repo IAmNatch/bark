@@ -24,7 +24,7 @@ export interface Part {
 	readonly disabled?: boolean
 	readonly selected?: boolean
 	readonly modal?: boolean
-	/** A `WKWebView`, whose own parts belong to its web process. */
+	/** A page view whose own parts belong to its web process. */
 	readonly page?: boolean
 	/** The surface that drew a top-level part. Rune's own window draws those with none. */
 	readonly surface?: number

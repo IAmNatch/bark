@@ -1,10 +1,10 @@
+import BarkHost
 import AppKit
-import WebKit
 
 // A screen reader's way to what AppKit stacks over Rune's window view.
 //
 // Rune's view answers for its own tree alone: AccessKit replaces its `accessibilityChildren` and
-// its hit test, and neither looks at a subview. So a page (a `WKWebView`) and a surface (an
+// its hit test, and neither looks at a subview. So a page (an engine view) and a surface (an
 // overlay, a Little Arc's toolbar or a mod's window, each drawn by a Rune runtime of its own)
 // were in the window for the eye and the pointer, and not for VoiceOver.
 //
@@ -181,7 +181,7 @@ private enum Heard {
     var node: Object = ["type": NSStringFromClass(type(of: part as AnyObject))]
     if part as AnyObject === focused { node["focused"] = true }
     // A page's parts are its web process's, which this process cannot walk.
-    if let page = part as? WKWebView {
+    if let page = part as? NSView, pageHost.isPage(page) {
       node["page"] = true
       node["frame"] = rect(page.accessibilityFrame())
       return node
@@ -210,7 +210,8 @@ private enum Heard {
   static func part(_ key: String, in window: NSWindow, of owner: Int?) -> NSAccessibilityProtocol? {
     func find(_ parts: [Any], _ depth: Int) -> NSAccessibilityProtocol? {
       for part in parts {
-        guard !(part is WKWebView), let part = part as? NSAccessibilityProtocol else { continue }
+        if let view = part as? NSView, pageHost.isPage(view) { continue }
+        guard let part = part as? NSAccessibilityProtocol else { continue }
         if part.accessibilityIdentifier() == key { return part }
         if depth < 64, let found = find(part.accessibilityChildren() ?? [], depth + 1) {
           return found

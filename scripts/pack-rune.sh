@@ -13,7 +13,7 @@
 #   Contents/MacOS/bark-node         Node, from nodejs.org (NODE_VERSION, checked against its SHASUMS256),
 #                                    running Resources/app/main.js, the shell, which starts and keeps up
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
-#   Contents/Frameworks/libBarkWebKit.dylib, its Swift half.
+#   Contents/Frameworks/libBarkNative.dylib, its Swift half.
 #   Contents/Resources/app/          main.js and what it loads beside it: the widget and haptics helpers,
 #                                    the styled shots' 3D stage (shot-stage.js),
 #                                    the USB security key helper, widget.js, the intro's sound and grain.
@@ -153,11 +153,11 @@ cp $WORK/$NODE_DIST/bin/node $C/MacOS/bark-node
 cp $WORK/$NODE_DIST/LICENSE $C/Resources/node-LICENSE
 cp $RUNE $C/MacOS/bark-rune
 # bark-rune names its Swift half by the path Cargo built it at: point it into the app instead.
-WEBKIT_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkWebKit\.dylib/ { print $1 }')
-[[ -f $WEBKIT_LIB ]] || { echo "bark-rune does not link libBarkWebKit.dylib" >&2; exit 1; }
-cp $WEBKIT_LIB $C/Frameworks/libBarkWebKit.dylib
-install_name_tool -id @rpath/libBarkWebKit.dylib $C/Frameworks/libBarkWebKit.dylib
-install_name_tool -change $WEBKIT_LIB @executable_path/../Frameworks/libBarkWebKit.dylib $C/MacOS/bark-rune
+NATIVE_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkNative\.dylib/ { print $1 }')
+[[ -f $NATIVE_LIB ]] || { echo "bark-rune does not link libBarkNative.dylib" >&2; exit 1; }
+cp $NATIVE_LIB $C/Frameworks/libBarkNative.dylib
+install_name_tool -id @rpath/libBarkNative.dylib $C/Frameworks/libBarkNative.dylib
+install_name_tool -change $NATIVE_LIB @executable_path/../Frameworks/libBarkNative.dylib $C/MacOS/bark-rune
 cp $DIST/{main.js,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
@@ -224,7 +224,7 @@ plutil -lint -s $C/Info.plist
 # (apps/shell/macos/Bark.provisionprofile) embedded; the Rune app keeps no passkeys, so it needs neither.
 step "Signing Bark.app"
 ENTITLEMENTS=apps/shell/macos/Bark.entitlements
-sign "" $C/Frameworks/libBarkWebKit.dylib
+sign "" $C/Frameworks/libBarkNative.dylib
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
 sign apps/shell/macos/node.entitlements $C/MacOS/bark-node

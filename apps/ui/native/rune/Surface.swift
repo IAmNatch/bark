@@ -1,3 +1,5 @@
+import BarkDesktop
+import BarkHost
 import AppKit
 import QuartzCore
 
@@ -474,7 +476,7 @@ final class SurfaceView: NSView {
     invalidate()
   }
 
-  // Opening a page can synchronously launch its WebKit process. The palette
+  // Opening a page can synchronously launch its engine process. The palette
   // only changes opacity on exit, so let Core Animation fade its last frame.
   // Keep the layer transparent until the next overlay submits a fresh frame.
   // With motion reduced the sheet still fades, as the web's does: a fade is not travel.
@@ -659,3 +661,5 @@ extension SurfaceView: NSTextInputClient {
     return window?.convertToScreen(convert(rect, to: nil)) ?? .zero
   }
 }
+
+extension SurfaceView: FileDragView {}

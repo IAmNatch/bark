@@ -18,11 +18,11 @@ import { join } from "node:path"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import type { Browser } from "../../browser.ts"
 import { makeUiUpdates } from "../../ui-updates.ts"
-import { trialUrl } from "../trial.ts"
+import { webAddress } from "../../web-address.ts"
 import { makeDownloads } from "./downloads.ts"
-import { openMenuLink } from "./links.ts"
+import { openMenuLink } from "../../menu-link.ts"
 import { memoryEngine } from "./memory.ts"
-import { PORTABLE_LIMITS, portableLimits, storeIdOf } from "./platform.ts"
+import { storeIdOf } from "./platform.ts"
 import { memoryBrowser, withBrowser } from "./test-browser.ts"
 import { Event } from "./transport.ts"
 import { makeView } from "./view.ts"
@@ -30,6 +30,62 @@ import { makeView } from "./view.ts"
 const decode = Schema.decodeUnknownSync(BrowserUpdate)
 
 describe("Browser on the portable host", () => {
+	it.each([
+		{ platform: "darwin", drawn: true, inspector: false },
+		{ platform: "win32", drawn: false, inspector: true },
+		{ platform: "linux", drawn: true, inspector: true },
+	])(
+		"runs the same tab lifecycle on $platform with independent window and engine features",
+		({ platform, drawn, inspector }) =>
+			withBrowser(
+				(browser, memory) =>
+					Effect.gen(function* () {
+						const first = yield* loadedTab(browser, "https://a.example/")
+						const second = yield* loadedTab(browser, "https://b.example/")
+						browser.run(ShellCommand.cases.CloseTab.make({ id: second.id }))
+						yield* until(() => !browser.state().tabs.some((tab) => tab.id === second.id))
+						expect(second.page.isDestroyed()).toBe(true)
+						const state = browser.state()
+						expect(state.tabs.map((tab) => tab.id)).toContain(first.id)
+						expect(state.tabs.map((tab) => tab.id)).not.toContain(second.id)
+						expect(state).toMatchObject({
+							platform,
+							revealLabel: "Locate file",
+							windowButtons: drawn ? "Windows" : "System",
+							addressBar: drawn ? "Unified" : "Sidebar",
+						})
+						expect(actionAvailable("ChangeAppIcon", state)).toBe(true)
+						expect(actionAvailable("OpenDevTools", state)).toBe(inspector)
+						expect(actionAvailable("OpenUiDevTools", state)).toBe(false)
+						expect(actionAvailable("ToggleAgentControl", state)).toBe(false)
+						const main = memory.commands.find((cmd) => cmd.op === "window")
+						expect(main?.role).toBe("main")
+						expect(main?.shortcuts.includes("⌥⌘I")).toBe(inspector)
+						expect(main?.shortcuts).not.toContain("⌥⇧⌘I")
+						const sidebar = state.sidebarVisible
+						memory.emit({ _tag: "Shortcut", id: main!.id, key: "ToggleSidebar" })
+						expect(browser.state().sidebarVisible).toBe(sidebar)
+						memory.emit({ _tag: "Shortcut", id: main!.id, key: "⌘S" })
+						expect(browser.state().sidebarVisible).toBe(!sidebar)
+						expect(memory.commands.filter((cmd) => cmd.op === "createUi")).toEqual(
+							expect.arrayContaining([
+								{ op: "createUi", role: "main", id: expect.any(Number) },
+								{ op: "createUi", role: "overlay", id: expect.any(Number) },
+							]),
+						)
+					}),
+				{
+					desktop: {
+						platform,
+						drawsWindowButtons: drawn,
+						revealLabel: "Locate file",
+						setDockIcon: () => true,
+					},
+					features: inspector ? ["DevTools"] : [],
+				},
+			),
+	)
+
 	it("toggles the same sheet and replaces the palette when its mode changes", () =>
 		withBrowser((browser) =>
 			Effect.sync(() => {
@@ -70,9 +126,9 @@ describe("Browser on the portable host", () => {
 			"data:text/html,test",
 			"invalid",
 		]) {
-			expect(trialUrl(url)).toBeUndefined()
+			expect(webAddress(url)).toBeUndefined()
 		}
-		expect(trialUrl("http://localhost:3000/path?q=1#test")?.href).toBe(
+		expect(webAddress("http://localhost:3000/path?q=1#test")?.href).toBe(
 			"http://localhost:3000/path?q=1#test",
 		)
 	})
@@ -522,33 +578,40 @@ it("closes a stuck page only once its unload deadline expires", () => {
 
 describe("What a portable host cannot do", () => {
 	it("is in its state with what its host adds, so none of it is offered or run", () =>
-		withBrowser(
-			(browser) =>
-				Effect.gen(function* () {
-					browser.openTab("https://a.example/", true, "Today")
-					yield* Effect.yieldNow
-					const state = browser.state()
-					expect(state.unsupported).toEqual(
-						expect.arrayContaining([...PORTABLE_LIMITS, "AgentControl"]),
-					)
-					for (const id of [
-						"OpenDevTools",
-						"OpenUiDevTools",
+		withBrowser((browser) =>
+			Effect.gen(function* () {
+				browser.openTab("https://a.example/", true, "Today")
+				yield* Effect.yieldNow
+				const state = browser.state()
+				expect(state.unsupported).toEqual(
+					expect.arrayContaining([
+						"DevTools",
+						"UiDevTools",
 						"ViewSource",
+						"SitePermissions",
 						"PictureInPicture",
-						"ToggleAgentControl",
-						"InstallCommandLineTool",
-						"ChangeAppIcon",
-						"AddExtension",
-					] as const)
-						expect(actionAvailable(id, state), id).toBe(false)
-					expect(actionAvailable("Reload", state)).toBe(true)
-					// Updates were not named by this host, and the portable desktop has no say about them.
-					expect(actionAvailable("CheckForUpdates", state)).toBe(true)
-					browser.runUserAction("ToggleAgentControl", "Ui")
-					expect(browser.state().agent.enabled).toBe(state.agent.enabled)
-				}),
-			{ desktop: { unsupported: ["AgentControl"] } },
+						"WebNotifications",
+						"AppIcon",
+						"AgentControl",
+					]),
+				)
+				for (const id of [
+					"OpenDevTools",
+					"OpenUiDevTools",
+					"ViewSource",
+					"PictureInPicture",
+					"ToggleAgentControl",
+					"InstallCommandLineTool",
+					"ChangeAppIcon",
+					"AddExtension",
+				] as const)
+					expect(actionAvailable(id, state), id).toBe(false)
+				expect(actionAvailable("Reload", state)).toBe(true)
+				// Updates were not named by this host, and the portable desktop has no say about them.
+				expect(actionAvailable("CheckForUpdates", state)).toBe(true)
+				browser.runUserAction("ToggleAgentControl", "Ui")
+				expect(browser.state().agent.enabled).toBe(state.agent.enabled)
+			}),
 		))
 
 	it("draws the menus the system would pop up, over what is open", () =>
@@ -583,7 +646,7 @@ describe("What a portable host cannot do", () => {
 				Effect.gen(function* () {
 					const { page } = yield* loadedTab(browser, "https://a.example/")
 					const [, overlayView] = memory.commands.flatMap((each) =>
-						each.op === "create" && each.profile === null ? [each.id] : [],
+						each.op === "createUi" ? [each.id] : [],
 					)
 					const focused = () => memory.commands.filter((each) => each.op === "focus").at(-1)?.id
 					browser.run(ShellCommand.cases.OpenDownloads.make({ anchor: null, expanded: false }))
@@ -1616,12 +1679,6 @@ describe("What a portable host's page asks the browser", () => {
 			{ features: ["DevTools"] },
 		))
 
-	it("says what a host's pages and desktop add to the platform", () => {
-		expect(portableLimits()).toEqual(PORTABLE_LIMITS)
-		const rune = portableLimits(["DevTools", "ViewSource", "SitePermissions", "PictureInPicture"], true)
-		expect(rune).toEqual(["WebNotifications", "Extensions"])
-	})
-
 	it("hears the window go to the Dock and the app stop being the active one", () =>
 		withBrowser((browser, memory, _engine, _root, desktop) =>
 			Effect.gen(function* () {
@@ -1677,7 +1734,7 @@ describe("What a portable host's page asks the browser", () => {
 	it("hears a page that plays, and mutes it", () =>
 		withBrowser((browser, memory) =>
 			Effect.gen(function* () {
-				expect(PORTABLE_LIMITS).not.toContain("Sound")
+				expect(browser.state().unsupported).not.toContain("Sound")
 				const { id, page } = yield* loadedTab(browser, "https://a.example/")
 				const tab = () => browser.state().tabs.find((each) => each.id === id)
 				expect(tab()).toMatchObject({ audible: false, muted: false })

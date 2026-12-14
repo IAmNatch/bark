@@ -26,7 +26,6 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { detailOf, kindOf } from "./download-text.ts"
 import { type Glyph, Icon } from "./Icon.ts"
-import { isMac } from "./keys.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -123,7 +122,7 @@ const RoundButton = (h: H, glyph: Glyph, label: string, message: DownloadsMessag
 		.children(Icon(h, glyph))
 
 /** What every download is, in either view: open it, drag it out, or right-click it. */
-const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile", mac: boolean) => {
+const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile", reveal: string) => {
 	const active = isActive(download)
 	const failed = download.state === "Cancelled" || download.state === "Interrupted"
 	const progress = downloadProgress(download)
@@ -160,12 +159,7 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 					)
 				: canRetry(download)
 					? RoundButton(h, "reload", "Retry", DownloadsMessage.ClickedRetry({ id: download.id }))
-					: RoundButton(
-							h,
-							"search",
-							mac ? "Show in Finder" : "Show in Folder",
-							DownloadsMessage.ClickedReveal({ id: download.id }),
-						),
+					: RoundButton(h, "search", reveal, DownloadsMessage.ClickedReveal({ id: download.id })),
 		)
 }
 
@@ -174,11 +168,12 @@ const Empty = (h: H) =>
 
 const Peek = (h: H, browser: BrowserState, now: number) => {
 	const shown = browser.downloads.slice(0, PEEK_COUNT)
-	const mac = isMac(browser)
 	return [
 		shown.length === 0
 			? Empty(h)
-			: h.ul.class("dl-list").children(shown.map((each) => DownloadItem(h, each, now, "row", mac))),
+			: h.ul
+					.class("dl-list")
+					.children(shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
 		h.footer.class("dl-peek-footer").children(
 			h.button
 				.class("dl-show-all")
@@ -194,7 +189,6 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 }
 
 const Big = (h: H, browser: BrowserState, now: number) => {
-	const mac = isMac(browser)
 	return [
 		h.header
 			.class("dl-header")
@@ -212,7 +206,11 @@ const Big = (h: H, browser: BrowserState, now: number) => {
 			? Empty(h)
 			: h.ul
 					.class("dl-grid")
-					.children(browser.downloads.map((each) => DownloadItem(h, each, now, "tile", mac))),
+					.children(
+						browser.downloads.map((each) =>
+							DownloadItem(h, each, now, "tile", browser.revealLabel),
+						),
+					),
 	]
 }
 

@@ -3,6 +3,12 @@
 	"private": true,
 	"license": "MIT",
 	"type": "module",
+	"exports": {
+		"./rune/*": "./src/rune/*.ts",
+		"./ShellBridge": "./src/ShellBridge.ts",
+		"./theme": "./src/theme.ts",
+		"./Toast": "./src/Toast.ts"
+	},
 	"scripts": {
 		"dev": "bun ../shell/scripts/desktop.ts dev",
 		"build": "bun ../shell/scripts/desktop.ts build",

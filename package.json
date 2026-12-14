@@ -50,6 +50,7 @@
 		"@oxlint/plugins": "1.94.0",
 		"@types/node": "^24.19.2",
 		"knip": "^6.48.0",
+		"oxc-parser": "0.160.0",
 		"oxfmt": "^0.79.0",
 		"oxlint": "1.94.0",
 		"tsrs": "7.1.0-beta.tsrs3",

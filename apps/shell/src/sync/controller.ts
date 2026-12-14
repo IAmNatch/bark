@@ -1,10 +1,11 @@
+import { SyncHost } from "./host.ts"
 import { SyncRequest, type SyncStatus, type ProfileId } from "@bark/protocol"
 import { Data, Effect } from "effect"
 import type { ProfileMeta } from "../profiles.ts"
 import { Item, itemKey, sameItems } from "./items.ts"
 import { reconcile } from "./journal.ts"
 import { materialize, type Model, snapshot } from "./model.ts"
-import { configured, connect, disconnect, resume, SyncHost, ensureNewProfile, type Session } from "./vault.ts"
+import { configured, connect, disconnect, resume, ensureNewProfile, type Session } from "./vault.ts"
 
 interface Restored {
 	readonly sidebarsMissing: ReadonlySet<ProfileId>

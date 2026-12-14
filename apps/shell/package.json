@@ -22,6 +22,7 @@
 		"@bark/control": "workspace:*",
 		"@bark/engine": "workspace:*",
 		"@bark/protocol": "workspace:*",
+		"@bark/ui": "workspace:*",
 		"@effect/platform-node": "catalog:effect",
 		"@maple-dev/effect-sdk": "0.17.2",
 		"effect": "catalog:effect"

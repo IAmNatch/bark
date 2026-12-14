@@ -9,7 +9,11 @@ import { join } from "node:path"
 import { makeDownloads } from "../portable/downloads.ts"
 import { Event } from "../portable/transport.ts"
 import { makeView } from "../portable/view.ts"
-import { webKitBuild, webKitTransport } from "./bridge.ts"
+import { webKit, webKitBuild } from "./bridge.ts"
+import { nativeTransport } from "../portable/native.ts"
+
+const webKitTransport = (write: (line: string) => void, stop: () => void) =>
+	nativeTransport(webKit, write, stop)
 
 const script = { op: "script", id: 1, code: "1" } as const
 const result = (id: number, value: number) => JSON.stringify({ _tag: "Result", id, value })

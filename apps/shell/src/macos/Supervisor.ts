@@ -5,7 +5,7 @@
  * Bark quits with an error rather than flashing a window again and again.
  */
 import { Clock, Effect } from "effect"
-import type { ProcessExit } from "../../../shell/src/engine/process.ts"
+import type { ProcessExit } from "../engine/process.ts"
 
 /** How many crashes Bark starts again after within `RESTART_WINDOW_MS`; one more and it quits. */
 export const RESTARTS = 3

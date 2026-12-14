@@ -1,6 +1,7 @@
 import AppKit
+import BarkHost
 
-// The menu bar (`rune/app-menu.ts`): Bark's menus as the shell sends them, whole, whenever what they show
+// The menu bar (`macos/app-menu.ts`): Bark's menus as the shell sends them, whole, whenever what they show
 // changes, in place of the one winit puts up. An action is run as its shortcut would be
 // (`runMenuAction` in `Window.swift`).
 //
@@ -66,11 +67,11 @@ private let roles: [String: Selector] = [
   "front": #selector(NSApplication.arrangeInFront(_:)),
 ]
 
-final class AppMenu: NSObject, NSMenuItemValidation {
-  static let shared = AppMenu()
+public final class AppMenu: NSObject, NSMenuItemValidation {
+  public static let shared = AppMenu()
 
   /// Puts up the menus the shell sent (`appMenu`), in place of those there were.
-  func install(_ cmd: Object) {
+  public func install(_ cmd: Object) {
     let bar = NSMenu(title: "Main Menu")
     for menu in cmd["menus"] as? [Object] ?? [] {
       let title = menu["title"] as? String ?? ""
@@ -114,7 +115,9 @@ final class AppMenu: NSObject, NSMenuItemValidation {
         guard let action = item["action"] as? String else { continue }
         menu.addItem(chosen(title, .action(action), item))
       case "select":
-        guard let target = item["target"] as? String, let index = item["index"] as? Int else { continue }
+        guard let target = item["target"] as? String, let index = item["index"] as? Int else {
+          continue
+        }
         let entry = chosen(title, .select(target, index), item)
         entry.state = item["checked"] as? Bool == true ? .on : .off
         menu.addItem(entry)
@@ -140,7 +143,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
 
   /// Whether Bark's item can be chosen: as the shell said, and never by a key, which is the keyboard
   /// monitor's to run or to leave to the page (`shortcut` in `Window.swift`).
-  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+  public func validateMenuItem(_ item: NSMenuItem) -> Bool {
     guard let choice = item.representedObject as? Choice else { return true }
     if NSApp.currentEvent?.type == .keyDown { return false }
     return choice.enabled
@@ -149,7 +152,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   @objc private func choose(_ sender: NSMenuItem) {
     guard let choice = sender.representedObject as? Choice else { return }
     switch choice.picked {
-    case .action(let action): runMenuAction(action)
+    case .action(let action): FileHandle.standardOutput.write(Data("app-action \(action)\n".utf8))
     case .select(let target, let index):
       FileHandle.standardOutput.write(Data("select-at \(target) \(index)\n".utf8))
     }

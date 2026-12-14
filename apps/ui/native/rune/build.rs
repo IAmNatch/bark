@@ -39,22 +39,13 @@ fn main() {
     }
     source.push_str("_=>None}}");
     std::fs::write(format!("{dir}/app_icons.rs"), source).unwrap();
-    let webkit = "../../../shell/native/webkit.swift";
-    println!("cargo:rerun-if-changed={webkit}");
-    println!("cargo:rerun-if-changed=Window.swift");
-    println!("cargo:rerun-if-changed=Intro.swift");
+    let host = "../../../shell/native/macos";
+    println!("cargo:rerun-if-changed={host}");
+    for file in ["Window", "Intro", "Toast", "Surface", "Frames", "Reader", "Pointer"] {
+        println!("cargo:rerun-if-changed={file}.swift");
+    }
     println!("cargo:rerun-if-changed=body.svg");
     println!("cargo:rerun-if-changed=../../../../assets/brand/mark-color.svg");
-    println!("cargo:rerun-if-changed=Toast.swift");
-    println!("cargo:rerun-if-changed=Popups.swift");
-    println!("cargo:rerun-if-changed=Surface.swift");
-    println!("cargo:rerun-if-changed=Frames.swift");
-    println!("cargo:rerun-if-changed=Desktop.swift");
-    println!("cargo:rerun-if-changed=PageEngine.swift");
-    println!("cargo:rerun-if-changed=Reader.swift");
-    println!("cargo:rerun-if-changed=Agent.swift");
-    println!("cargo:rerun-if-changed=Menu.swift");
-    println!("cargo:rerun-if-changed=Pointer.swift");
     // The Swift half is built for the arch the Rust half is, and for the oldest macOS Bark runs on
     // (`MACOSX_DEPLOYMENT_TARGET`, as `scripts/rune.ts` sets it), not only the Mac that builds it.
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
@@ -64,33 +55,12 @@ fn main() {
     };
     let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "13.0".into());
     let target = format!("{arch}-apple-macos{minimum}");
-    let status = Command::new("swiftc")
-        .args([
-            "-emit-library",
-            "-O",
-            "-target",
-            &target,
-            webkit,
-            "Window.swift",
-            "Intro.swift",
-            "Toast.swift",
-            "Surface.swift",
-            "Frames.swift",
-            "Popups.swift",
-            "Desktop.swift",
-            "PageEngine.swift",
-            "Reader.swift",
-            "Agent.swift",
-            "Menu.swift",
-            "Pointer.swift",
-            "-D",
-            "RUNE",
-            "-o",
-            &format!("{dir}/libBarkWebKit.dylib"),
-        ])
+    let status = Command::new("bash")
+        .arg(format!("{host}/build.sh"))
+        .args([&dir, &target])
         .status()
         .expect("Bark Rune needs the macOS Swift toolchain");
     assert!(status.success());
     println!("cargo:rustc-link-search=native={dir}");
-    println!("cargo:rustc-link-lib=dylib=BarkWebKit");
+    println!("cargo:rustc-link-lib=dylib=BarkNative");
 }

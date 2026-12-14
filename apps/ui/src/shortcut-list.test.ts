@@ -34,7 +34,7 @@ describe("shortcutMatches", () => {
 	it("leaves out the actions the host cannot run, and keeps the numbered rows", () => {
 		const titles = (sections: ReturnType<typeof shortcutMatches>) =>
 			sections.flatMap((section) => section.rows.map((row) => row.title))
-		const limited = titles(shortcutMatches("", { unsupported: ["DevTools", "ViewSource"] }))
+		const limited = titles(shortcutMatches("", { unsupported: ["DevTools", "UiDevTools", "ViewSource"] }))
 		expect(titles(shortcutMatches(""))).toContain("Developer Tools")
 		expect(limited).not.toContain("Developer Tools")
 		expect(limited).not.toContain("View Page Source")

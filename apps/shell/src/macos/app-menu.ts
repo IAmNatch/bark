@@ -1,5 +1,5 @@
 /**
- * The macOS menu bar under Rune (`native/rune/Menu.swift`): the app's menus, built from the browser's actions
+ * The macOS menu bar under Rune (`native/macos/Menu.swift`): the app's menus, built from the browser's actions
  * (`ACTIONS`) and sent to the native process whole, again whenever what they show changes. An action this
  * host cannot run is left out; one it cannot run now shows dimmed.
  *
@@ -15,7 +15,6 @@ import {
 	type BrowserState,
 } from "@bark/protocol"
 import { Effect } from "effect"
-import { Browser } from "../../../shell/src/browser.ts"
 
 /** What AppKit does itself, by the name `Menu.swift` knows it by. */
 type Role =
@@ -291,9 +290,11 @@ export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
  * Keeps the menu bar as the browser is: `write` sends the native process a line. It is sent once now, and
  * again only when what it shows changed.
  */
-export const installAppMenu = (write: (line: string) => void) =>
+export const installAppMenu = (
+	browser: { state: () => BrowserState; onChange: (listener: () => void) => () => void },
+	write: (line: string) => void,
+) =>
 	Effect.gen(function* () {
-		const browser = yield* Browser
 		let shown = ""
 		const send = () => {
 			const menus = JSON.stringify(appMenuOf(browser.state()))

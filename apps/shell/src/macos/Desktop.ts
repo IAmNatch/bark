@@ -1,5 +1,5 @@
 /**
- * The system services of Bark's desktop contract that AppKit answers under Rune (`native/rune/Desktop.swift`):
+ * The system services of Bark's desktop contract that AppKit answers under Rune (`native/macos/Desktop.swift`):
  * alerts, the file picker, the share sheet, the Finder, files' pictures, pictures on the clipboard and
  * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each
  * goes to the native process as one line; what a person answers comes back when they answer.
@@ -10,8 +10,8 @@ import {
 	type DesktopDefinition,
 	type MessageBox,
 	type SystemMemory,
-} from "../../../../packages/engine/src/Desktop.ts"
-import type { SyncPlatform } from "../../../shell/src/sync/vault.ts"
+} from "@bark/engine/desktop"
+import type { SyncPlatform } from "../sync/host.ts"
 
 type NativeDesktop = Pick<
 	DesktopDefinition,

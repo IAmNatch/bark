@@ -1,5 +1,6 @@
 import AppKit
-import WebKit
+import BarkDesktop
+import BarkHost
 
 // Leave the Rune window and its delegate in place. A page only takes input inside its bounds.
 private final class Pages: NSView {
@@ -179,10 +180,9 @@ func followWindow(_ view: NSView) {
 // only as strongly as the setting says, so under that the sidebar's material blurs the desktop, as
 // AppKit's own sidebars do. It sits in Rune's view under its Metal layer and every page: a layer of
 // a lower zPosition composites below its siblings whatever order AppKit sorts them in.
-// The theme's light or dark scheme (`presentScheme` in `rune/main.ts`), which the AppKit parts Bark
+// The theme's light or dark scheme (`presentScheme` in `macos/Rune.ts`), which the AppKit parts Bark
 // draws take in place of the system's: the sidebar's blur, alerts and choosers. Never the window's
 // own, whose views would then hide the system's appearance from `Pages`, which reports it.
-var themeAppearance: NSAppearance?
 
 private enum Vibrancy {
   // Seen, never pressed: a press falls through to Rune's view, which owns the sidebar.
@@ -237,7 +237,7 @@ private let sidebarClock = SidebarClock()
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
 private var mainId: Int?
-private var shortcuts = [String: String]()
+private var shortcuts = [Int: Set<String>]()
 
 // Match the glyphs published by the Effect action registry. Asking for the
 // unshifted key also handles shifted digits and punctuation on other layouts.
@@ -250,18 +250,6 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
     ? event.characters(byApplyingModifiers: []) : event.charactersIgnoringModifiers
   guard var key = special[event.keyCode] ?? unshifted?.uppercased()
   else { return false }
-  if id == mainId {
-    if flags == [.control, .option, .command] && key == "N" {
-      FileHandle.standardOutput.write(Data("little\n".utf8))
-      return true
-    }
-    if flags == .command || flags == .control, let n = Int(key), (1...9).contains(n) {
-      let target = flags == .command ? "tab" : "profile"
-      let index = flags == .command && n == 9 ? -1 : n - 1
-      FileHandle.standardOutput.write(Data("select-at \(target) \(index)\n".utf8))
-      return true
-    }
-  }
   var prefix = ""
   if flags.contains(.control) { prefix += "⌃" }
   if flags.contains(.option) { prefix += "⌥" }
@@ -271,35 +259,18 @@ private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
     prefix = "⌘"
     key = "+"
   }
-  guard let action = shortcuts[prefix + key] else { return false }
-  if id != mainId && !windowActions.contains(action) { return false }
-  emit("Shortcut", id, ["key": action])
+  let binding = prefix + key
+  guard shortcuts[id]?.contains(binding) == true else { return false }
+  emit("Shortcut", id, ["key": binding])
   return true
 }
 
-/// What a window of its own (a Little Arc, Peek) runs on its own page; its other keys are the page's.
-private let windowActions: Set<String> = [
-  "OpenInTab", "CloseTab", "Reload", "CopyUrl", "GoBack", "GoForward", "ZoomIn", "ZoomOut", "ActualSize",
-]
+var pageHost: (any PageHost)!
 
-/// An action chosen in the menu bar (`Menu.swift`): run as its shortcut would be, in the window in
-/// front when that window runs it, and in Bark's otherwise.
-func runMenuAction(_ action: String) {
-  guard let main = mainId else { return }
-  let front = NSApp.keyWindow
-  if front !== content.window, windowActions.contains(action),
-    let id = windows.first(where: { $0.value.window === front })?.key
-  {
-    emit("Shortcut", id, ["key": action])
-    return
-  }
-  emit("Shortcut", main, ["key": action])
-}
-
-@_cdecl("bark_attach")
 public func attach(
-  _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader
+  _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader, pages: any PageHost
 ) {
+  pageHost = pages
   driver = render
   reader = read
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
@@ -329,7 +300,7 @@ public func attach(
   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
     guard
       let id = event.window === content.window
-        ? mainId : windows.first(where: { $0.value.window === event.window })?.key
+        ? mainId : secondaryId(event.window)
     else { return event }
     return shortcut(event, window: id) ? nil : event
   }
@@ -338,6 +309,22 @@ public func attach(
 private let profileCommands =
   ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
   && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil
+
+private func stack(_ id: Int, _ cmd: Object) {
+  let ids = cmd["pages"] as? [Int] ?? []
+  if pageHost.deferStack(id, pages: ids, resume: { stack(id, cmd) }) { return }
+  let parent = id == mainId ? content : secondaryWindow(id)?.contentView
+  let order: [NSView] = ids.compactMap { key in
+    if let surface = surfaces[key] { return surface }
+    return pageHost.view(key)
+  }
+  // Restacking an unchanged page tree detaches live Metal layers and
+  // page views from their window, interrupting the display link.
+  if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
+    parent.subviews = order
+    WindowTree.changed(parent.window)
+  }
+}
 
 @_cdecl("bark_command")
 public func command(_ json: UnsafePointer<CChar>) {
@@ -354,11 +341,19 @@ public func command(_ json: UnsafePointer<CChar>) {
       FileHandle.standardError.write(Data("AppKit \(op) \(id) \(ms) ms\n".utf8))
     }
   }
+  func testModifiers(_ symbols: String) -> NSEvent.ModifierFlags {
+    var flags: NSEvent.ModifierFlags = []
+    if symbols.contains("⌘") { flags.insert(.command) }
+    if symbols.contains("⌥") { flags.insert(.option) }
+    if symbols.contains("⌃") { flags.insert(.control) }
+    if symbols.contains("⇧") { flags.insert(.shift) }
+    return flags
+  }
   if op == "testShortcut" && ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1",
     let key = cmd["key"] as? String, let code = cmd["code"] as? UInt16,
     let event = NSEvent.keyEvent(
       with: .keyDown, location: .zero,
-      modifierFlags: key == "tab" ? .control : .command,
+      modifierFlags: testModifiers(cmd["modifiers"] as? String ?? ""),
       timestamp: ProcessInfo.processInfo.systemUptime,
       windowNumber: window.windowNumber, context: nil, characters: key,
       charactersIgnoringModifiers: key,
@@ -375,13 +370,16 @@ public func command(_ json: UnsafePointer<CChar>) {
     sidebarClock.run(cmd)
     return
   }
-  if desktopService(op, cmd, window) { return }
-  if smokeReader(op, cmd, windows[id]?.window ?? window) { return }
-  if op == "window" && mainId == nil {
+  if desktopService(op, cmd, window, surfaces[id], pageHost.processIds) { return }
+  if smokeReader(op, cmd, secondaryWindow(id) ?? window) { return }
+  if op == "window" { shortcuts[id] = Set(cmd["shortcuts"] as? [String] ?? []) }
+  if op == "close" { shortcuts.removeValue(forKey: id) }
+  if op == "window" && cmd["role"] as? String == "main" {
     mainId = id
-    shortcuts = cmd["shortcuts"] as? [String: String] ?? [:]
     window.contentMinSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
-    if let shell = content.superview { Vibrancy.show(cmd["translucent"] as? Bool == true, in: shell) }
+    if let shell = content.superview {
+      Vibrancy.show(cmd["translucent"] as? Bool == true, in: shell)
+    }
     placeOnActiveScreen(window)
     func size() {
       let origin = window.contentRect(forFrameRect: window.frame).origin
@@ -438,27 +436,12 @@ public func command(_ json: UnsafePointer<CChar>) {
     }
     return
   }
-  if op == "stack" {
-    // A page WebKit shows full screen is out of its window until it is back (`PageEngine.swift`).
-    if holdsStack(id, cmd) { return }
-    let parent = id == mainId ? content : windows[id]?.window.contentView
-    let order: [NSView] = (cmd["pages"] as? [Int] ?? []).compactMap { key in
-      if let surface = surfaces[key] { return surface }
-      return pages[key]?.view
-    }
-    if id != mainId { windows[id]?.promotesOnZoom = (cmd["little"] as? Bool == true) }
-    // Restacking an unchanged page tree detaches live Metal layers and
-    // WebKit views from their window, interrupting the display link.
-    if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
-      parent.subviews = order
-      WindowTree.changed(parent.window)
-    }
-    return
-  }
+  if op == "stack" { return stack(id, cmd) }
   guard id == mainId else {
-    apply(cmd)
+    if windowCommand(op, id, cmd) { return }
+    pageHost.receive(cmd)
     if op == "bounds" {
-      if let page = pages[id]?.view { followWindow(page) }
+      if let page = pageHost.view(id) { followWindow(page) }
       toast.place()
     }
     return
@@ -474,7 +457,7 @@ public func command(_ json: UnsafePointer<CChar>) {
   // dismissed overlay keeps the keyboard until the window gives it back.
   case "focusShell": window.makeFirstResponder(content.superview)
   case "show":
-    // As every other window of Bark's is shown (`apply`): in front of the other apps too.
+    // As every other window of Bark's is shown (`windowCommand`): in front of the other apps too.
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   case "focusWindow": window.makeKeyAndOrderFront(nil)

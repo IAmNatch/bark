@@ -1,6 +1,4 @@
 import { Context, Deferred, Effect, FiberSet, Layer, Stream } from "effect"
-import type { HostFeature } from "@bark/protocol"
-import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/desktop"
@@ -18,11 +16,12 @@ import {
 	SessionFailed,
 	UiHost,
 	type View,
+	type UiRole,
 	WindowEvent,
 	WindowHost,
 } from "@bark/engine"
 import { constVoid } from "effect/Function"
-import { events, Event, RequestFailed, type Transport } from "./transport.ts"
+import { events, Event, PAGE_FEATURES, RequestFailed, type Transport } from "./transport.ts"
 import { portableAutomation } from "./automation.ts"
 import { makeView } from "./view.ts"
 import { makeDownloads } from "./downloads.ts"
@@ -60,43 +59,6 @@ export const storeIdOf = (root: string, profile: string) => {
 	const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
-
-/**
- * What a page of this platform's cannot do that the UI offers (`view.ts`), unless its host's pages say
- * they can (`Transport.features`): developer tools, `view-source:` pages, asking the browser before a
- * page uses the camera, the microphone or the location, Picture in Picture, and Chrome extensions, which no
- * portable host installs yet (`docs/rune-extensions-and-agents.md`). Of the site permissions
- * a link for another app is asked of the browser on every host. No host here shows a page's
- * notifications, so none offers them.
- */
-const ENGINE_LIMITS = [
-	"DevTools",
-	"ViewSource",
-	"SitePermissions",
-	"PictureInPicture",
-	"WebNotifications",
-	"Extensions",
-] as const
-
-/** What this desktop does only where its host says so: changing the Dock's icon (`setDockIcon`). */
-const DESKTOP_LIMITS = ["AppIcon"] as const
-
-/**
- * Everything a browser on this platform lacks when its host adds nothing (`portableLimits`), before what
- * the host itself lacks. One whose host does not send its quits here (`HostQuits`) also lacks
- * `QuitConfirmation`.
- */
-export const PORTABLE_LIMITS: ReadonlyArray<HostFeature> = [...ENGINE_LIMITS, ...DESKTOP_LIMITS]
-
-/**
- * What a browser on this platform lacks with a host whose pages do `features` (`Transport.features`), and
- * whose desktop can change the Dock's icon (`dockIcon`) or not.
- */
-export const portableLimits = (
-	features: ReadonlyArray<HostFeature> = [],
-	dockIcon = false,
-): ReadonlyArray<HostFeature> =>
-	PORTABLE_LIMITS.filter((feature) => !features.includes(feature) && !(dockIcon && feature === "AppIcon"))
 
 /**
  * A host that sends its own quits to the browser rather than quitting: ⌘Q and its menu's Quit to
@@ -139,6 +101,10 @@ export const portablePlatform = (
 	appearance?: Partial<
 		Pick<
 			DesktopDefinition,
+			| "platform"
+			| "drawsWindowButtons"
+			| "reportsAppResignation"
+			| "revealLabel"
 			| "appearance"
 			| "appearanceChanges"
 			| "nativeToasts"
@@ -184,7 +150,7 @@ export const portablePlatform = (
 			/** A page's renderer that went unasked (`Engine.processesGone`). */
 			const processesGone = events<ProcessGone>()
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
-			const uiPages = new Set<number>()
+
 			const owners = new Map<string, Set<View>>()
 			/** Each session's store on disk, or `null` for one in memory. */
 			const stores = new Map<string, string | null>()
@@ -239,7 +205,8 @@ export const portablePlatform = (
 			)
 			let focused: HostWindow | undefined
 			let next = 0
-			const create = (profile: string | null) => {
+			const create = (target: string | { role: UiRole }) => {
+				const profile = typeof target === "string" ? target : null
 				const id = (next += idStep)
 				const entry = makeView(
 					transport,
@@ -249,21 +216,20 @@ export const portablePlatform = (
 					() => {
 						pages.delete(id)
 						profiles.delete(id)
-						uiPages.delete(id)
 						if (profile !== null) owners.get(profile)?.delete(entry.view)
 					},
 					profile === null ? undefined : zoomsOf(profile),
 				)
 				pages.set(id, entry)
-				if (profile === null) uiPages.add(id)
-				else profiles.set(id, profile)
-				if (profile !== null) owners.get(profile)?.add(entry.view)
-				transport.send({
-					op: "create",
-					id,
-					profile,
-					store: profile === null ? null : (stores.get(profile) ?? null),
-				})
+				if (profile !== null) {
+					profiles.set(id, profile)
+					owners.get(profile)?.add(entry.view)
+				}
+				transport.send(
+					typeof target === "string"
+						? { op: "create", id, profile: target, store: stores.get(target) ?? null }
+						: { op: "createUi", id, role: target.role },
+				)
 				return entry.view
 			}
 			const receive = Event.matchOrElse(
@@ -298,9 +264,11 @@ export const portablePlatform = (
 					},
 				},
 				(event) => {
-					// A page's own renderer: WebKit's pages each have one, which crash recovery reloads.
-					if (event._tag === "Crash" && pages.has(event.id))
+					// Only engine pages have a profile. UI surfaces share the view registry.
+					if (event._tag === "Crash") {
+						if (!profiles.has(event.id)) return
 						processesGone.emit({ process: "Renderer", reason: event.reason ?? "crashed" })
+					}
 					windows.get(event.id)?.(event)
 					pages.get(event.id)?.receive(event)
 				},
@@ -320,10 +288,11 @@ export const portablePlatform = (
 					extensions: false,
 					isolatedWorlds: transport.isolatedWorlds,
 					pictureInPicture: features.includes("PictureInPicture"),
-					// WebKit plays protected media through FairPlay, which needs no module of its own, and has no
-					// Widevine.
 					widevine: "Unsupported",
-					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
+					unsupported: [
+						...PAGE_FEATURES.filter((feature) => !features.includes(feature)),
+						...(transport.drive ? [] : (["AgentControl"] as const)),
+					],
 				},
 				...(transport.runtimeVersions !== undefined && {
 					runtimeVersions: transport.runtimeVersions,
@@ -416,7 +385,7 @@ export const portablePlatform = (
 					),
 			})
 			const ui = UiHost.of({
-				createUiView: () => create(null),
+				createUiView: (role) => create({ role }),
 				loadUi: (view, query) => pages.get(view.page.id)?.loadUi(query),
 				serveUi: (scheme, handler) => resources.set(scheme, handler),
 				messages: (channel) =>
@@ -529,25 +498,15 @@ export const portablePlatform = (
 								if (!changed) return
 								resizing.forEach((listener) => listener())
 							},
-							Shortcut: ({ key }) => {
-								const page = views.find((view) => uiPages.has(view.page.id))?.page
-								if (!page) return
-								messages.emit({
-									channel: Channel.command,
-									message: {
-										page,
-										fromUiDocument: true,
-										fromMainFrame: true,
-										payload: { _tag: "RunAction", id: key },
-									},
-								})
-							},
+							Shortcut: ({ key }) => options.shortcuts?.get(key)?.(),
 						},
 						constVoid,
 					)
 					windows.set(id, onWindow)
 					transport.send({
 						op: "window",
+						role: options.role,
+						shortcuts: Array.from(options.shortcuts?.keys() ?? []),
 						id,
 						...options.size,
 						minWidth: options.minimumSize.width,
@@ -592,7 +551,12 @@ export const portablePlatform = (
 					),
 				)
 			}
+			const platform = appearance?.platform ?? process.platform
 			const desktop = Desktop.of({
+				platform,
+				drawsWindowButtons: appearance?.drawsWindowButtons ?? platform !== "darwin",
+				reportsAppResignation: appearance?.reportsAppResignation ?? false,
+				revealLabel: appearance?.revealLabel ?? "Show in Folder",
 				path: (name) =>
 					name === "downloads" ? (appearance?.downloads ?? join(root, "Downloads")) : root,
 				resourcesPath: appearance?.packaged?.resourcesPath ?? root,
@@ -607,7 +571,8 @@ export const portablePlatform = (
 				popup: () => {},
 				...(appearance?.drawsMenus !== undefined && { drawsMenus: appearance.drawsMenus }),
 				unsupported: [
-					...(appearance?.setDockIcon ? [] : DESKTOP_LIMITS),
+					"UiDevTools",
+					...(appearance?.setDockIcon ? [] : (["AppIcon"] as const)),
 					...(appearance?.quits ? [] : (["QuitConfirmation"] as const)),
 					...(appearance?.unsupported ?? []),
 				],

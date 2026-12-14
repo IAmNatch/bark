@@ -34,10 +34,11 @@ describe("A portable host's pages, as Electron's were", () => {
 				)
 				yield* Effect.yieldNow
 				const page = browser.contentsOf(browser.openTab("https://crash.example/", true, "Today"))!
+				const ui = memory.commands.find((cmd) => cmd.op === "createUi")!
+				memory.emit({ _tag: "Crash", id: ui.id })
+				memory.emit({ _tag: "Crash", id: 9999 })
 				memory.emit({ _tag: "Crash", id: page.id, reason: "oom" })
 				memory.emit({ _tag: "Crash", id: page.id })
-				// Not a page's: nothing of the engine's went.
-				memory.emit({ _tag: "Crash", id: 9999 })
 				yield* Effect.yieldNow
 				expect([...(yield* Fiber.join(gone))]).toEqual([
 					{ process: "Renderer", reason: "oom" },

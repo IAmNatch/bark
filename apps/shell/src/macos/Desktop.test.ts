@@ -1,7 +1,7 @@
 import { Deferred, Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
-import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
+import type { HostWindow } from "@bark/engine"
 import { memorySampler, NATIVE_REQUEST_TIMEOUT, nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.

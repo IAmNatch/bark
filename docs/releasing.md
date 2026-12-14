@@ -63,7 +63,7 @@ Contents/
   MacOS/Bark                    the launcher (apps/shell/native/launcher.swift)
   MacOS/bark-node               Node 24, from nodejs.org, checked against its SHASUMS256
   MacOS/bark-rune               the native window (apps/ui/native/rune)
-  Frameworks/libBarkWebKit.dylib  its Swift half
+  Frameworks/libBarkNative.dylib  its Swift half
   Resources/app/main.js         the shell, with its helpers, the intro's sound and grain beside it
   Resources/bark                the command line tool (apps/cli), which Install Command Line Tool… links
   Resources/dock-icons/         the app icons' pictures for the Dock

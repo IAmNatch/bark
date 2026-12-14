@@ -22,7 +22,6 @@ import {
 	keptDownloads,
 	newDownloadId,
 	restoredDownloads,
-	revealLabel,
 	SavedDownload,
 	thumbnailIdOf,
 	withDownload,
@@ -322,6 +321,9 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 						Updated: () =>
 							Effect.sync(() => {
 								const state = item.state()
+								// An update can be queued when the engine finishes. Only Done can publish a
+								// terminal state, after the file is in place and marked as downloaded.
+								if (state !== "Progressing" && state !== "Paused") return
 								const before = find(id)?.state
 								update(id, (each) => ({ ...each, ...progressed(), state }))
 								changed(before !== state)
@@ -458,7 +460,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 						run: act(() => void runFork(openFile(download))),
 					}),
 					MenuItem.Action({
-						label: revealLabel(process.platform),
+						label: desktop.revealLabel,
 						run: act(() => desktop.reveal(download.path)),
 					}),
 					...(canRetry(download)

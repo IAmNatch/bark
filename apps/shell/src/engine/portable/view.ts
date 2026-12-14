@@ -15,9 +15,17 @@ import {
 	type View,
 	ViewFailed,
 } from "@bark/engine"
-import { type AgentFields, events, type Command, Event, RequestFailed, type Transport } from "./transport.ts"
+import {
+	type AgentFields,
+	events,
+	type Command,
+	Event,
+	PAGE_CHANNELS,
+	RequestFailed,
+	type Transport,
+} from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
-import { sessionAction } from "../webkit/media-page.ts"
+import { sessionAction } from "./media.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
 const FAILED = -2
@@ -25,8 +33,6 @@ const ABORTED = -3
 
 const decodeMediaAction = Schema.decodeUnknownOption(MediaAction)
 
-/** What a web page's own script may tell the shell (`media-page.ts`); the rest is the UI's alone. */
-const PAGE_CHANNELS: ReadonlySet<string> = new Set([Channel.media, Channel.backToTab])
 /** What the browser's own UI tells the shell. */
 const UI_CHANNELS: ReadonlySet<string> = new Set([Channel.command, Channel.ready, Channel.sync])
 
@@ -463,7 +469,7 @@ export const makeView = (
 								},
 					),
 				),
-			// The host drops a page's media report from any frame but its main one (`webkit.swift`).
+			// Page adapters only forward media reports from the main frame.
 			Message: (event) => {
 				if ((profile === null ? UI_CHANNELS : PAGE_CHANNELS).has(event.channel))
 					deliver(event.channel, {

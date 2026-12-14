@@ -1,12 +1,19 @@
+import { Channel } from "@bark/protocol/channels"
 import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
-import type { HostFeature, Rect } from "@bark/protocol"
-import type { CookieDetails, DevTools, PageMenuContext } from "@bark/engine"
+import type { Rect } from "@bark/protocol"
+import type { CookieDetails, DevTools, PageMenuContext, UiRole, WindowOptions } from "@bark/engine"
+
+/** What a web page's own script may tell the shell (`media-page.ts`); the rest is the UI's alone. */
+export const PAGE_CHANNELS: ReadonlySet<string> = new Set([Channel.media, Channel.backToTab])
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
-	| { op: "create"; id: number; profile: string | null; store: string | null }
+	| { op: "create"; id: number; profile: string; store: string | null }
+	| { op: "createUi"; id: number; role: UiRole }
 	| {
 			op: "window"
+			role: WindowOptions["role"]
+			shortcuts: string[]
 			id: number
 			width: number
 			height: number
@@ -305,6 +312,15 @@ export type Event = typeof Event.Type
 
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
 
+/** Page engines cannot claim desktop capabilities such as changing the app icon. */
+export const PAGE_FEATURES = [
+	"DevTools",
+	"ViewSource",
+	"SitePermissions",
+	"PictureInPicture",
+	"WebNotifications",
+] as const
+
 export interface Transport {
 	readonly name: string
 	readonly isolatedWorlds: boolean
@@ -313,14 +329,10 @@ export interface Transport {
 	 * a page restored from the history that page gave to come back the same.
 	 */
 	readonly keepsPages?: boolean
-	/**
-	 * What the host's pages do of what a portable host otherwise lacks (`PORTABLE_LIMITS` in `platform.ts`):
-	 * its developer tools, `view-source:` pages, asking before a page uses the camera or the location, and
-	 * Picture in Picture.
-	 */
-	readonly features?: ReadonlyArray<HostFeature>
-	/** The host's runtime and engine versions, by name, for diagnostics (`Engine.runtimeVersions`). */
+	/** Runtime and engine versions for diagnostics. */
 	readonly runtimeVersions?: Readonly<Record<string, string>>
+	/** The page features this engine implements. Desktop and UI capabilities are supplied separately. */
+	readonly features?: ReadonlyArray<(typeof PAGE_FEATURES)[number]>
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>

@@ -45,7 +45,7 @@ Run `bun run test:once apps/ui/src/*.play.test.ts` for the Play suite. The regul
   [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
   and wait for the submission fiber to finish before checking the result.
 - For focus, layout, input and native page behavior, extend the Rune smoke run
-  ([`rune/main.ts`](apps/ui/src/rune/main.ts) and [`engine/trial`](apps/shell/src/engine/trial)). Run
+  ([`macos/Rune.ts`](apps/shell/src/macos/Rune.ts) and [`engine/trial`](apps/shell/src/engine/trial)). Run
   `bun run test:rune` on macOS. It uses a disposable profile.
 
 ## License

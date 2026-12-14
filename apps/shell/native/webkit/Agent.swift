@@ -1,3 +1,4 @@
+import BarkHost
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -620,7 +621,7 @@ private func scriptHost(_ id: Int, _ tab: Tab, _ serial: Int) {
 
 /// One of agent control's requests of a page (`agent` in `apply`), answered with `serial`.
 func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
-  guard let tab = pages[id], !tab.ui else { return reply(serial, nil, AgentFailure("No such page")) }
+  guard let tab = pages[id] else { return reply(serial, nil, AgentFailure("No such page")) }
   let view = tab.view
   let page = agentPage(id)
   switch cmd["action"] as? String ?? "" {

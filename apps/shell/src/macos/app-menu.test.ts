@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Effect } from "effect"
 import { actionAvailable, actionOf, actionSupported } from "@bark/protocol"
-import { withBrowser } from "../../../shell/src/engine/portable/test-browser.ts"
+import { withBrowser } from "../engine/portable/test-browser.ts"
 import { appMenuOf, type NativeMenuItem } from "./app-menu.ts"
 
 /** Every item, in submenus too. */
@@ -17,7 +17,7 @@ const straySeparator = (items: ReadonlyArray<NativeMenuItem>): boolean =>
 			(item.kind === "submenu" && straySeparator(item.items)),
 	)
 
-describe("Rune's menu bar", () => {
+describe("The macOS menu bar", () => {
 	it("is Bark's menus, of the actions this host runs, with their shortcuts and whether they can run now", () =>
 		withBrowser(
 			(browser) =>
@@ -61,9 +61,8 @@ describe("Rune's menu bar", () => {
 					// What the host said it cannot do is in no menu.
 					expect(ids).not.toContain("CheckForUpdates")
 					expect(ids).not.toContain("OpenDevTools")
-					expect(ids).toEqual(
-						expect.arrayContaining(["ToggleAgentControl", "InstallCommandLineTool"]),
-					)
+					expect(ids).not.toContain("ToggleAgentControl")
+					expect(ids).not.toContain("InstallCommandLineTool")
 					expect(menus.some(({ items }) => straySeparator(items))).toBe(false)
 				}),
 			{ desktop: { unsupported: ["Updates"] } },
@@ -92,11 +91,14 @@ describe("Rune's menu bar", () => {
 	it("names an action as it is now: agent control turned on or off", () =>
 		withBrowser((browser) =>
 			Effect.sync(() => {
-				const titleOf = () =>
-					appMenuOf(browser.state())
+				const state = browser.state()
+				const unsupported = (state.unsupported ?? []).filter((feature) => feature !== "AgentControl")
+				const agentItem = (enabled: boolean) =>
+					appMenuOf({ ...state, unsupported, agent: { ...state.agent, enabled } })
 						.flatMap(({ items }) => everyItem(items))
 						.find((item) => item.kind === "action" && item.action === "ToggleAgentControl")
-				expect(titleOf()).toMatchObject({ title: "Turn On Agent Control" })
+				expect(agentItem(false)).toMatchObject({ title: "Turn On Agent Control" })
+				expect(agentItem(true)).toMatchObject({ title: "Turn Off Agent Control" })
 			}),
 		))
 })

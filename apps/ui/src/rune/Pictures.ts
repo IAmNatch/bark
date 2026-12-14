@@ -31,7 +31,7 @@ export function pictureResources(
 	request: (id: number, url: string) => void,
 	fromWeb?: (id: number, url: string, side: number) => void,
 ) {
-	// Native WebKit uses positive resource IDs. Keep this namespace separate
+	// The host reserves positive resource IDs. Keep this namespace separate
 	// from those requests, and coalesce concurrent loads across Rune surfaces.
 	let next = 0
 	const loads = new Map<number, Load>()

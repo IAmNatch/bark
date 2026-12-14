@@ -516,7 +516,9 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					: browser.defaultBrowserRoute === "Settings"
 						? mac
 							? "Choose an installed copy of Bark in Desktop & Dock."
-							: "Choose Bark for web links in Windows Settings."
+							: browser.platform === "win32"
+								? "Choose Bark for web links in Windows Settings."
+								: "Choose Bark for web links in system settings."
 						: "Open links from other apps in Bark.",
 				browser.defaultBrowser
 					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
@@ -537,7 +539,9 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 				Segmented(
 					h,
 					"Address bar",
-					mac ? ADDRESS_PLACES.filter(({ value }) => value !== "Unified") : ADDRESS_PLACES,
+					drawsOwnButtons(browser.windowButtons)
+						? ADDRESS_PLACES
+						: ADDRESS_PLACES.filter(({ value }) => value !== "Unified"),
 					browser.addressBar,
 					(place) => SettingsMessage.ClickedAddressBar({ place }),
 					(place) => LayoutPreview(h, place),
@@ -649,7 +653,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 const windowOpacityDetail = (browser: BrowserState) =>
 	Match.value(browser.windowTranslucency).pipe(
 		Match.when("Unsupported", () =>
-			isMac(browser)
+			browser.platform !== "win32"
 				? "This build of Bark cannot show the desktop through its window yet."
 				: "Seeing through the window needs Windows 11, version 22H2 or later.",
 		),
@@ -699,7 +703,7 @@ export const appIconTitle = (icon: AppIcon) => {
 
 /** On macOS, which icon the Dock shows: the chosen one large, and every one to pick from beneath it. */
 const AppIconGroup = (h: H, browser: BrowserState) => {
-	if (!isMac(browser) || !supports(browser, "AppIcon")) return null
+	if (!supports(browser, "AppIcon")) return null
 	const chosen = browser.appIcon
 	const icons = APP_ICONS.map(({ id }) => id)
 	return h.section.class("settings-group").children(
@@ -1647,15 +1651,19 @@ const Agents = (h: H, browser: BrowserState) => {
 						.children("Disconnect"),
 				),
 		]),
-		isMac(browser) &&
-			Group(h, "Command line", [
-				Row(
+		Group(h, "Command line", [
+			Row(
+				h,
+				"bark",
+				"Control Bark from your terminal.",
+				ActionButton(
 					h,
-					"bark",
-					"Control Bark from your terminal.",
-					ActionButton(h, browser, "InstallCommandLineTool", "Install…"),
+					browser,
+					"InstallCommandLineTool",
+					isMac(browser) ? "Install…" : "Show location…",
 				),
-			]),
+			),
+		]),
 	]
 }
 

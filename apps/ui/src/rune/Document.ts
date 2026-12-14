@@ -199,7 +199,8 @@ export function runeDocument(
 					yield* Renderer.mount(LittleArc, { id: LittleArcId.make(name) }, host.root)
 				else if (view === "mod")
 					yield* Renderer.mount(ModWindow, { id: name, command: query.command ?? "" }, host.root)
-				else if (view === "overlay") yield* Renderer.mount(Overlay, { nativeToasts: true }, host.root)
+				else if (view === "overlay")
+					yield* Renderer.mount(Overlay, { nativeToasts: query.nativeToasts === "1" }, host.root)
 				else return yield* Effect.die("Unknown Rune document " + view)
 				return yield* Effect.never
 			})

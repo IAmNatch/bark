@@ -15,7 +15,6 @@
  *   one the person is asked (a permission, a sign-in, a device).
  */
 import type {
-	AppLink,
 	Credentials,
 	HostFeature,
 	ModProvider,
@@ -350,6 +349,9 @@ export type WindowEvent = Data.TaggedEnum<{
 export const WindowEvent = Data.taggedEnum<WindowEvent>()
 
 export interface WindowOptions {
+	readonly role: "main" | "little" | "mod"
+	/** Only bindings the browser can run. Other keys stay with the page. */
+	readonly shortcuts?: ReadonlyMap<string, () => void>
 	readonly size: Size
 	readonly minimumSize: Size
 	readonly center?: boolean
@@ -437,7 +439,7 @@ export interface PermissionRequest {
 	readonly mainFrame: boolean
 	readonly permissions: ReadonlyArray<SitePermission>
 	/** The link to open, when the page asks to open one in another app (`Apps`). */
-	readonly link: AppLink | null
+	readonly link: { readonly url: string; readonly app: string | undefined } | null
 }
 
 interface PermissionCheck {
@@ -798,13 +800,14 @@ export interface WindowHostDefinition {
 	readonly focusedWindow: () => HostWindow | undefined
 }
 export class WindowHost extends Context.Service<WindowHost, WindowHostDefinition>()("bark/WindowHost") {}
+export type UiRole = "main" | "overlay" | "little" | "mod"
 export interface UiHostDefinition {
 	/**
 	 * A view for the browser's own UI: transparent, with the UI's bridge, in the UI's own session. It stays
 	 * on the UI's document: it cannot be navigated away, opens no windows, and a link dropped on it does
 	 * not load there.
 	 */
-	readonly createUiView: (role?: "overlay") => View
+	readonly createUiView: (role: UiRole) => View
 	/** Loads the UI's build in the UI's view, as the page `query` names, or the sidebar without one. */
 	readonly loadUi: (view: View, query?: Readonly<Record<string, string>>) => void
 	/** Serves `scheme:` URLs to the UI's views. */

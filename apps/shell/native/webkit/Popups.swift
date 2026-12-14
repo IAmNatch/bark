@@ -1,3 +1,4 @@
+import BarkHost
 import AppKit
 import WebKit
 
@@ -208,7 +209,7 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
   }
 }
 
-// A popup's downloads are its opener's page's: they go where a tab's do (`webkit.swift`).
+// A popup's downloads are its opener's page's: they go where a tab's do (`webkit/Pages.swift`).
 extension PagePopups {
   func webView(
     _ view: WKWebView, decidePolicyFor response: WKNavigationResponse,

@@ -5,6 +5,7 @@
  * starts with a word here but does not decode is reported, not taken for something else.
  */
 import { Option, Schema } from "effect"
+import { ActionId } from "@bark/protocol"
 import { Input } from "./Host.ts"
 
 const Count = Schema.FiniteFromString
@@ -21,8 +22,7 @@ export const RuneLine = Schema.TaggedUnion({
 	SidebarFrame: { generation: Count, time: Count },
 	/** ⌘ and a number: the profile or the tab at `index`. */
 	SelectAt: { target: Schema.Literals(["profile", "tab"]), index: Count },
-	/** The toolbar's Little Arc button. */
-	Little: {},
+	MenuAction: { id: ActionId },
 	/** A link chosen in a page's menu for a split or a Little Arc (`LinkMenu` in `PageEngine.swift`). */
 	Link: { place: Schema.Literals(["split", "little"]), page: Count, address: Schema.String },
 	/** Whether the system asks for less motion. */
@@ -64,7 +64,7 @@ const WORDS = {
 		const [target, index] = fields(rest, 2)
 		return { _tag: "SelectAt", target, index }
 	},
-	little: () => ({ _tag: "Little" }),
+	"app-action": (id) => ({ _tag: "MenuAction", id }),
 	link: (rest) => {
 		const [place, page, address] = fields(rest, 3)
 		return { _tag: "Link", place, page, address }

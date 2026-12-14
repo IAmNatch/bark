@@ -1,7 +1,7 @@
 /**
  * The sidebar's media player and Picture in Picture's back-to-tab button, from inside a tab's page: what
  * Electron's tab preload (`media-preload.ts`) did, as a script WebKit runs in the page's own world before
- * the page's scripts (`webkit.swift`). It tells the shell what the page is playing, from its Media
+ * the page's scripts (`webkit/Pages.swift`). It tells the shell what the page is playing, from its Media
  * Session, and runs the player's buttons through the handlers the page gave the session, or, for play and
  * pause without one, on the media elements it has seen play.
  *
@@ -11,8 +11,6 @@
  * BOUNDARY: the report crosses to the shell as the page shaped it, and a page can call the handler
  * itself: the shell decodes it with `MediaReport` from `@bark/protocol`.
  */
-import { Match } from "effect"
-import type { MediaAction } from "@bark/protocol"
 
 /** What the page tells the shell: `media` with a report, or `backToTab`. */
 type Post = (channel: "media" | "backToTab", payload?: unknown) => void
@@ -185,17 +183,7 @@ export const installMedia = () => (post: Post) => {
 			for (const element of chosen) void element.play().catch(() => undefined)
 		}
 	}
-	// Where `mediaAction` in `webkit.swift` finds it. It cannot be replaced, and calling it acts only on
+	// Where `mediaAction` in `webkit/Pages.swift` finds it. It cannot be replaced, and calling it acts only on
 	// this page.
 	Object.defineProperty(window, Symbol.for("bark.mediaAction"), { value: act })
 }
-
-/** The player's buttons, as the Media Session names their actions: what `mediaAction` sends the page. */
-export const sessionAction = (action: MediaAction) =>
-	Match.value(action).pipe(
-		Match.when("Play", () => "play" as const),
-		Match.when("Pause", () => "pause" as const),
-		Match.when("PreviousTrack", () => "previoustrack" as const),
-		Match.when("NextTrack", () => "nexttrack" as const),
-		Match.exhaustive,
-	)

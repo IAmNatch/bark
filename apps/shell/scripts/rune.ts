@@ -94,7 +94,7 @@ run([
 const smoke = process.argv.includes("--smoke")
 const app = await Bun.build({
 	plugins: [nativeOnly],
-	entrypoints: ["../ui/src/rune/main.ts", ...(smoke ? ["src/engine/trial/launcher.ts"] : [])],
+	entrypoints: ["src/macos/main.ts", ...(smoke ? ["src/engine/trial/launcher.ts"] : [])],
 	outdir: "dist/rune",
 	naming: smoke ? "smoke-[name].js" : "[name].js",
 	target: "node",

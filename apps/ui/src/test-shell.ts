@@ -63,6 +63,8 @@ export const testBrowser: BrowserState = {
 	usageAsked: true,
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",

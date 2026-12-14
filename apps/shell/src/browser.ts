@@ -13,6 +13,8 @@
  */
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import {
+	ACTIONS,
+	actionSupported,
 	actionAvailable,
 	updateBusy,
 	modCommand,
@@ -140,7 +142,7 @@ import { randomUUID } from "node:crypto"
 import { release } from "node:os"
 import { join } from "node:path"
 import { arcThemeId, arcThemes } from "./arc-themes.ts"
-import { CLI_LINK, CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
+import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
@@ -207,6 +209,8 @@ import { edgeColorOf, PAGE_EDGE_HEIGHT } from "./page-color.ts"
 import { isWebLink, opensFromPage, sameSite } from "./link-sites.ts"
 import { IncomingLinks } from "./links.ts"
 import {
+	appNameOf,
+	appSchemeOf,
 	type Decision,
 	decodeDecisions,
 	decisionsReadable,
@@ -285,6 +289,7 @@ import {
 	type DisplayRequest,
 	Engine,
 	WindowHost,
+	type WindowOptions,
 	UiHost,
 	type ExtensionAction,
 	type ExtensionPopup,
@@ -418,13 +423,6 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 
-/**
- * `BARK_DRAWN_BUTTONS=1` has a Bark run from this workspace on macOS draw its own window buttons, as it
- * does on Linux and Windows, with the traffic lights hidden, so that path (and hiding them) can be tried
- * there. A packaged Bark ignores it.
- */
-const DRAWN_BUTTONS_FOR_DEVELOPMENT = process.env.BARK_DRAWN_BUTTONS === "1"
-
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
 	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(import.meta.dirname, DOCK_ICONS_DIR)
@@ -495,14 +493,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const profilesFile = join(userData, "profiles.json")
 
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
-		const restoredLayout = savedLayout.read(layoutText)
-		/** Whether the UI draws the window's buttons rather than macOS's traffic lights: off macOS. */
-		const drawnButtons =
-			process.platform !== "darwin" || (!desktop.isPackaged && DRAWN_BUTTONS_FOR_DEVELOPMENT)
-		/**
-		 * The unified full-width top bar is offered where Bark draws the window's buttons (Windows and Linux,
-		 * or `BARK_DRAWN_BUTTONS`), not under macOS's traffic lights.
-		 */
+		const drawnButtons = desktop.drawsWindowButtons
+		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
 		const allowUnified = drawnButtons
 		/**
 		 * The window's layout and the settings kept with it (`layout-prefs.ts`). The address bar is where
@@ -535,14 +527,50 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const untrustedHosts = new Set<string>()
 		const certificateErrorOf = (url: string) =>
 			/^https:\/\//i.test(url) && URL.canParse(url) && untrustedHosts.has(new URL(url).host)
+		// Window hosts only match keys. Bark decides what each window can do and handles the action.
+		let shortcutsReady = false
+		const selectTabAt = (index: number) => {
+			const placed = profile.order.at(index)
+			if (placed !== undefined) select(placed.id)
+		}
+		const selectProfileAt = (index: number) => {
+			const next = profiles[index]
+			if (next !== undefined) selectProfile(next)
+		}
+		const shortcutsFor = (role: WindowOptions["role"]) => {
+			const keys = new Map<string, () => void>()
+			const bind = (key: string, run: () => void) =>
+				keys.set(key, () => {
+					if (shortcutsReady) run()
+				})
+			for (const { id, shortcut } of ACTIONS) {
+				if (!shortcut || !actionSupported(id, { unsupported })) continue
+				if (role === "mod" && id !== "CloseTab") continue
+				if (role === "little" && !isPageAction(id) && id !== "OpenInTab") continue
+				bind(shortcut, () => runUserAction(id, "Ui", true))
+			}
+			if (role === "main") {
+				for (let n = 1; n <= 9; n++) {
+					bind("⌘" + n, () => selectTabAt(n === 9 ? -1 : n - 1))
+					bind("⌃" + n, () => selectProfileAt(n - 1))
+				}
+				bind("⌃⌥⌘N", () => {
+					const url = active()?.url()
+					if (!profile.private && url && /^https?:/.test(url)) openLittleArc(url)
+				})
+			}
+			return keys
+		}
 		const window = windowHost.createWindow({
+			role: "main",
+			shortcuts: shortcutsFor("main"),
 			size: { width: 1440, height: 900 },
 			minimumSize: { width: 720, height: 480 },
 			buttons: { x: 18, y: 18 },
 			translucent: prefs.windowOpacity < 1,
 			drawsButtons: true,
 		})
-		const ui = uiHost.createUiView()
+		const ui = uiHost.createUiView("main")
 		window.addView(ui)
 		/**
 		 * The command palette and the site controls float over the page, which the UI's view cannot: it
@@ -719,9 +747,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const agentControl = yield* agentControlOf(process.env)
 		let agent: AgentState = {
 			// `BARK_CONTROL` decides for this launch alone, and saves nothing.
-			enabled: Option.isSome(agentControl)
-				? agentControl.value
-				: savedAgent.read(yield* storage.load(agentFile, savedAgent.readable)),
+			enabled:
+				!unsupported.includes("AgentControl") &&
+				(Option.isSome(agentControl)
+					? agentControl.value
+					: savedAgent.read(yield* storage.load(agentFile, savedAgent.readable))),
 			clients: 0,
 			driving: [],
 		}
@@ -970,6 +1000,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			searchEngine: prefs.searchEngine,
 			appIcon: prefs.appIcon,
 			toast: overlayFits === "Toast" ? toast : null,
+			platform: desktop.platform,
+			revealLabel: desktop.revealLabel,
 			windowButtons: windowButtonsOf({
 				drawn: drawnButtons,
 				shown: prefs.windowButtonsShown,
@@ -1093,7 +1125,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Puts the chosen icon in the Dock, on macOS, unless the app's own already shows there (`dockIconFile`). */
 		const showAppIcon = () => {
-			if (process.platform !== "darwin") return
+			if (unsupported.includes("AppIcon")) return
 			const file = dockIconFile({
 				icon: prefs.appIcon,
 				scheme: appearance(),
@@ -2229,9 +2261,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const askPermission = (
 			owner: Profile,
-			{ page: contents, requestingUrl, mainFrame, permissions, link }: PermissionRequest,
+			{ page: contents, requestingUrl, mainFrame, permissions, link: external }: PermissionRequest,
 			respond: (granted: boolean) => void,
 		) => {
+			// Check the original address before consulting any saved grant, for every engine.
+			const scheme = appSchemeOf(external?.url)
+			if (permissions.includes("Apps") && scheme === null) return respond(false)
+			const link = scheme === null ? null : { scheme, app: appNameOf(external?.app ?? "") }
 			const tab = tabIdOf(contents)
 			const origin = originOf(requestingUrl)
 			const verdict = verdictFor(owner.decisions, origin, permissions, grantedOnceIn(tab, origin))
@@ -2280,13 +2316,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 			if (existing && !existing.window.isDestroyed()) return existing.window.activate()
 			const panel = windowHost.createWindow({
+				role: "mod",
+				shortcuts: shortcutsFor("mod"),
 				size: { width: 380, height: Math.max(168, height + 60) },
 				minimumSize: { width: 300, height: 144 },
 				center: true,
 				fullScreenable: false,
 				buttons: { x: 14, y: 13 },
 			})
-			const view = uiHost.createUiView()
+			const view = uiHost.createUiView("mod")
 			modWindows.set(view.page, { window: panel, owner, id, command })
 			panel.addView(view)
 			const place = () => view.setBounds({ x: 0, y: 0, ...panel.contentSize() })
@@ -2464,17 +2502,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							"The bark command comes with the installed app",
 							"In this workspace, run it with “bun apps/cli/src/main.ts” or build it with “bun run build” in apps/cli.",
 						)
-					// `/usr/local/bin` and the administrator's prompt are macOS's: elsewhere, say where it is.
-					if (process.platform !== "darwin")
+					const cli = yield* commandLineTool.install(desktop.resourcesPath)
+					if (!cli.linked)
 						return yield* notify(
 							"The bark command comes with Bark",
-							`It is at ${join(desktop.resourcesPath, process.platform === "win32" ? "bark.exe" : "bark")}. Add its folder to your PATH, then “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
+							`It is at ${cli.path}. Add its folder to your PATH, then “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
 						)
-					yield* commandLineTool.install(join(desktop.resourcesPath, "bark"))
 					const response = yield* desktop.ask(window, {
 						kind: "Info",
 						message: "The bark command line tool is installed",
-						detail: `It is at ${CLI_LINK}. “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
+						detail: `It is at ${cli.path}. “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
 						buttons: ["Copy MCP Command", "Done"],
 						defaultButton: 0,
 						cancelButton: 1,
@@ -3970,6 +4007,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// A link from another app is not private: it opens in the profile shown before the Private one.
 			const owner = publicProfile()
 			const littleWindow = windowHost.createWindow({
+				role: "little",
+				shortcuts: shortcutsFor("little"),
 				size: { width: LITTLE_ARC_WIDTH, height: LITTLE_ARC_HEIGHT },
 				minimumSize: { width: 420, height: 320 },
 				center: true,
@@ -3978,7 +4017,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				buttons: { x: 14, y: 13 },
 			})
 			// The toolbar is the whole window, under the page: its colour frames the page as the sidebar's does.
-			const toolbar = uiHost.createUiView()
+			const toolbar = uiHost.createUiView("little")
 			const view = loosePage(owner)
 			view.setBorderRadius(8)
 			littleWindow.addView(toolbar)
@@ -4394,7 +4433,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
 		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
 			version: desktop.version,
-			platform: process.platform,
+			platform: desktop.platform,
 			arch: process.arch,
 			osVersion: release(),
 			engine: engine.version,
@@ -5635,7 +5674,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayDeadline.cancel()
 		})
 		/** Leaving Bark floats the video on screen, as leaving its tab does (`floatShownVideos`). */
-		const leftOnBlur = process.platform !== "darwin"
+		const leftOnBlur = !desktop.reportsAppResignation
 		window.onResize(layout)
 		yield* forEachEvent(
 			window.events,
@@ -6124,6 +6163,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			actions[id](active(), reopenable)
 		}
 
+		shortcutsReady = true
 		telemetry.record(launchUsage(state()))
 		// What kind of process went and why, and nothing of what it showed.
 		yield* forEachEvent(
@@ -6189,16 +6229,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openTab: (url: string, activate: boolean, zone: TabZone) =>
 				openTab(profile, url, activate, zone).id,
 			select,
-			/** Selects the tab at `index` in the sidebar's order, or from its end when negative (⌘1 to ⌘9). */
-			selectTabAt: (index: number) => {
-				const placed = profile.order.at(index)
-				if (placed !== undefined) select(placed.id)
-			},
-			/** Shows the profile at `index` in the sidebar's order (⌃1 to ⌃9). */
-			selectProfileAt: (index: number) => {
-				const next = profiles[index]
-				if (next !== undefined) selectProfile(next)
-			},
+			selectTabAt,
+			selectProfileAt,
 			/** An agent's close: its tabs stay out of the ones ⇧⌘T brings back. */
 			close: (id: TabId) => close(id, false),
 			move,

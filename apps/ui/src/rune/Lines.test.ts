@@ -14,6 +14,8 @@ describe("the native process's lines", () => {
 		expect(read("patch-lost")).toEqual({ _tag: "PatchLost" })
 		expect(read("surface-lost 12")).toEqual({ _tag: "SurfaceLost", id: 12 })
 		expect(read("sidebar-frame 3 0.5")).toEqual({ _tag: "SidebarFrame", generation: 3, time: 0.5 })
+		expect(read("app-action OpenLocation")).toEqual({ _tag: "MenuAction", id: "OpenLocation" })
+		expect(read("app-action bogus")).toBe("unreadable")
 		expect(read("select-at tab -1")).toEqual({ _tag: "SelectAt", target: "tab", index: -1 })
 		expect(read("link split 4 https://example.com/a b")).toEqual({
 			_tag: "Link",

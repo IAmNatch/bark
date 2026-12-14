@@ -163,7 +163,7 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
 The Rune app serves agents as the Electron app did, through the same control server
 (`apps/shell/src/control`). Its pages are WebKit's, so the DevTools protocol commands agent control sends
 are done with what WebKit has instead (`apps/shell/src/engine/webkit/devtools.ts`, natively
-`apps/ui/native/rune/Agent.swift`):
+`apps/shell/native/webkit/Agent.swift`):
 
 - The page script runs in a `WKContentWorld` of Bark's own, in each frame through WebKit's frame tree,
   so snapshots reach cross-origin frames as they did.

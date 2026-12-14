@@ -28,7 +28,7 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
 ### Status
 
 1. **Done: `DevTools` for WebKit pages**, in `engine/webkit/devtools.ts`, over one `agent` request per row
-   of the table (`apps/ui/native/rune/Agent.swift`); `control/pages.ts`, `devices.ts` and `shot/render.ts`
+   of the table (`apps/shell/native/webkit/Agent.swift`); `control/pages.ts`, `devices.ts` and `shot/render.ts`
    are unchanged. Frames are reached through WebKit's frame tree (`_frames:`, each node's `WKFrameInfo`),
    named by their path of `window.frames` indexes from the main frame, so a cross-origin iframe's element
    in its parent gives its frame without a message the page could see. A command without an equivalent
@@ -36,7 +36,7 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
    `Engine.automation` comes with it (`engine/portable/automation.ts`): offscreen pages for devices and
    styled shots, and the `run_code` script page, in memory, with a content rule that blocks every load.
 2. **Done: the control socket is served from the Rune shell** (`serveControl` in
-   `apps/ui/src/rune/main.ts`), and `AgentControl` is no longer one of its `HOST_LIMITS`. `control`'s tests
+   `apps/shell/src/macos/Rune.ts`). The page adapter supplies the driver that enables `AgentControl`. The control tests
    are back and pass, with `engine/webkit/devtools.test.ts` for the mapping.
 3. **Done: `bark` in the bundle.** `scripts/pack-rune.sh` puts the CLI at `Contents/Resources/bark`, and
    `dist/rune/shot-stage.js` (the 3D stage, which `scripts/rune.ts` builds) and `bark-security-key` beside

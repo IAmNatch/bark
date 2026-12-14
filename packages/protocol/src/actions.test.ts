@@ -97,6 +97,8 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	usageAsked: true,
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",
@@ -153,7 +155,15 @@ describe("actionAvailable", () => {
 		for (const id of ["OpenDevTools", "ViewSource", "ToggleAgentControl", "CheckForUpdates"] as const)
 			expect(actionAvailable(id, whole), id).toBe(true)
 		const limited = browser(page, {
-			unsupported: ["DevTools", "ViewSource", "PictureInPicture", "AgentControl", "AppIcon", "Updates"],
+			unsupported: [
+				"DevTools",
+				"UiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"AgentControl",
+				"AppIcon",
+				"Updates",
+			],
 		})
 		const gone = ACTIONS.filter(({ id }) => !actionSupported(id, limited)).map(({ id }) => id)
 		expect(gone.toSorted()).toEqual(

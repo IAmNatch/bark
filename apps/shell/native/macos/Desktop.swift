@@ -1,11 +1,14 @@
 import AppKit
+import BarkHost
 import CryptoKit
 import ImageIO
 import QuickLookThumbnailing
 import Security
 import UniformTypeIdentifiers
 
-// The system services Bark's desktop contract asks of AppKit (`rune/Desktop.ts`): alerts, the file
+public var themeAppearance: NSAppearance?
+
+// The system services Bark's desktop contract asks of AppKit (`macos/Desktop.ts`): alerts, the file
 // picker, the share sheet, the Finder, pictures on the clipboard and from the web, a file dragged
 // out of the window and the Dock's progress bar. A request carries a `serial` and is answered once
 // with `reply`. Everything is asked over the main window.
@@ -65,7 +68,7 @@ private func ask(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
   }
 }
 
-/// An alert its asker waits on, unable to take an answer later (`askNow` in `rune/Desktop.ts`): a
+/// An alert its asker waits on, unable to take an answer later (`askNow` in `macos/Desktop.ts`): a
 /// process of its own shows it in front of the other apps and gives back the button pressed.
 @_cdecl("bark_ask_now")
 public func askNow(_ json: UnsafePointer<CChar>) -> Int32 {
@@ -95,7 +98,8 @@ private func choose(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
   let chooser = Chooser()
   for section in cmd["sections"] as? [Object] ?? [] {
     if menu.numberOfItems > 0 { menu.addItem(.separator()) }
-    let header = NSMenuItem(title: section["title"] as? String ?? "", action: nil, keyEquivalent: "")
+    let header = NSMenuItem(
+      title: section["title"] as? String ?? "", action: nil, keyEquivalent: "")
     header.isEnabled = false
     menu.addItem(header)
     let choices = section["choices"] as? [Object] ?? []
@@ -227,7 +231,8 @@ private final class PictureLoads: NSObject, URLSessionDataDelegate {
   }
   /// A page on plain HTTP may name a picture there, and a redirect stays on the web.
   func urlSession(
-    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
   ) {
     completionHandler(webAddress(request.url) ? request : nil)
@@ -300,7 +305,11 @@ private let fileDragSource = FileDragSource()
 /// The side of the file's icon under the pointer, in points.
 private let dragIconSide: CGFloat = 48
 
-private func dragFile(_ path: String, from view: NSView) {
+public protocol FileDragView: NSView {
+  func pressTaken(at point: NSPoint)
+}
+
+private func dragFile(_ path: String, from view: any FileDragView) {
   guard FileManager.default.fileExists(atPath: path), NSEvent.pressedMouseButtons & 1 == 1,
     let window = view.window
   else { return }
@@ -325,7 +334,7 @@ private func dragFile(_ path: String, from view: NSView) {
   session.animatesToStartingPositionsOnCancelOrFail = true
   session.draggingFormation = .none
   // AppKit follows the drag to its end: the row's own release never comes.
-  (view as? SurfaceView)?.pressTaken(at: point)
+  view.pressTaken(at: point)
 }
 
 // MARK: - The Dock's progress bar
@@ -344,7 +353,8 @@ final class DockProgress: NSView {
     NSColor(white: 0, alpha: 0.55).setFill()
     NSBezierPath(roundedRect: track, xRadius: round, yRadius: round).fill()
     NSColor(white: 1, alpha: 0.9).setStroke()
-    let edge = NSBezierPath(roundedRect: track.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round)
+    let edge = NSBezierPath(
+      roundedRect: track.insetBy(dx: 0.5, dy: 0.5), xRadius: round, yRadius: round)
     edge.lineWidth = 1
     edge.stroke()
     let inner = track.insetBy(dx: 2, dy: 2)
@@ -446,15 +456,19 @@ private final class Links: NSObject {
     FileHandle.standardOutput.write(Data("\(kind) \(value)\n".utf8))
   }
 
-  @objc func openLink(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
-    if let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue { say("open-url", link) }
+  @objc func openLink(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor)
+  {
+    if let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue {
+      say("open-url", link)
+    }
   }
 
   @objc func openDocuments(
     _ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor
   ) {
     guard let list = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
-    let items = list.numberOfItems == 0 ? [list] : (1...list.numberOfItems).compactMap { list.atIndex($0) }
+    let items =
+      list.numberOfItems == 0 ? [list] : (1...list.numberOfItems).compactMap { list.atIndex($0) }
     for item in items {
       guard let url = item.fileURLValue ?? item.coerce(toDescriptorType: typeFileURL)?.fileURLValue,
         webPageExtensions.contains(url.pathExtension.lowercased())
@@ -525,7 +539,9 @@ private func syncKey(create: Bool) throws -> SymmetricKey {
   let query = item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 }
   let status = SecItemCopyMatching(query as CFDictionary, &found)
   if status == errSecSuccess {
-    guard let data = found as? Data, data.count == 32 else { throw KeychainFailed(status: errSecDecode) }
+    guard let data = found as? Data, data.count == 32 else {
+      throw KeychainFailed(status: errSecDecode)
+    }
     return SymmetricKey(data: data)
   }
   guard status == errSecItemNotFound, create else { throw KeychainFailed(status: status) }
@@ -544,7 +560,8 @@ private func syncKey(create: Bool) throws -> SymmetricKey {
 
 /// The text sealed with the Mac's key, as base64.
 func syncProtect(_ text: String) throws -> String {
-  let box = try AES.GCM.seal(Data(text.utf8), using: syncKey(create: true), authenticating: sealContext)
+  let box = try AES.GCM.seal(
+    Data(text.utf8), using: syncKey(create: true), authenticating: sealContext)
   guard let combined = box.combined else { throw KeychainFailed(status: errSecInternalError) }
   return (Data([sealVersion]) + combined).base64EncodedString()
 }
@@ -556,7 +573,9 @@ func syncUnlock(_ sealed: String) throws -> String {
   }
   let box = try AES.GCM.SealedBox(combined: data.dropFirst())
   let opened = try AES.GCM.open(box, using: syncKey(create: false), authenticating: sealContext)
-  guard let text = String(data: opened, encoding: .utf8) else { throw KeychainFailed(status: errSecDecode) }
+  guard let text = String(data: opened, encoding: .utf8) else {
+    throw KeychainFailed(status: errSecDecode)
+  }
   return text
 }
 
@@ -625,7 +644,8 @@ private func memoryInUse() -> UInt64? {
   }
   guard result == KERN_SUCCESS else { return nil }
   let pages =
-    UInt64(stats.internal_page_count) - min(UInt64(stats.internal_page_count), UInt64(stats.purgeable_count))
+    UInt64(stats.internal_page_count)
+    - min(UInt64(stats.internal_page_count), UInt64(stats.purgeable_count))
     + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
   return pages * UInt64(vm_kernel_page_size)
 }
@@ -642,20 +662,23 @@ private func footprint(_ pid: Int) -> UInt64? {
 }
 
 /// The Mac's memory, and what each process that draws a page holds, by its process id.
-private func memorySample() -> Object {
+private func memorySample(_ processIds: Set<Int>) -> Object {
   let total = ProcessInfo.processInfo.physicalMemory
   var sample: Object = ["total": Double(total)]
   if let used = memoryInUse() { sample["available"] = Double(total - min(total, used)) }
   var processes = [String: Double]()
-  for tab in pages.values where !tab.ui {
-    if let pid = webProcessId(tab.view), let bytes = footprint(pid) { processes[String(pid)] = Double(bytes) }
+  for pid in processIds {
+    if let bytes = footprint(pid) { processes[String(pid)] = Double(bytes) }
   }
   sample["processes"] = processes
   return sample
 }
 
 /// Whether `op` was one of the desktop's, which is then done.
-func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
+public func desktopService(
+  _ op: String, _ cmd: Object, _ window: NSWindow, _ source: (any FileDragView)?,
+  _ processIds: () -> Set<Int>
+) -> Bool {
   let serial = cmd["serial"] as? Int ?? 0
   let value = cmd["value"] as? String
   switch op {
@@ -667,10 +690,16 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   case "pickFile": pickFile(cmd, serial, window)
   case "chooseFolder": chooseFolder(cmd, serial, window)
   case "syncProtect":
-    guard let value else { reply(serial, nil, invalid); return true }
+    guard let value else {
+      reply(serial, nil, invalid)
+      return true
+    }
     keychainReply(serial) { try syncProtect(value) }
   case "syncUnlock":
-    guard let value else { reply(serial, nil, invalid); return true }
+    guard let value else {
+      reply(serial, nil, invalid)
+      return true
+    }
     keychainReply(serial) { try syncUnlock(value) }
   case "choose": choose(cmd, serial, window)
   case "share": share(cmd, window)
@@ -681,7 +710,10 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: value)])
     }
   case "trash":
-    guard let value else { reply(serial, nil, invalid); return true }
+    guard let value else {
+      reply(serial, nil, invalid)
+      return true
+    }
     do {
       try FileManager.default.trashItem(at: URL(fileURLWithPath: value), resultingItemURL: nil)
       reply(serial)
@@ -689,21 +721,30 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
       reply(serial, nil, error)
     }
   case "thumbnail":
-    guard let value else { reply(serial); return true }
+    guard let value else {
+      reply(serial)
+      return true
+    }
     thumbnail(value, max(16, min(1024, cmd.number("size"))), serial)
   case "fetchPicture":
-    guard let value else { reply(serial); return true }
+    guard let value else {
+      reply(serial)
+      return true
+    }
     fetchPicture(value, max(16, min(1024, cmd.number("size"))), serial)
   case "pixels":
-    guard let value, let data = Data(base64Encoded: value) else { reply(serial); return true }
+    guard let value, let data = Data(base64Encoded: value) else {
+      reply(serial)
+      return true
+    }
     let side = Int(max(1, min(256, cmd.number("size"))))
     DispatchQueue.global(qos: .utility).async {
       let pixels = decodedPixels(data, side: side)?.base64EncodedString()
       DispatchQueue.main.async { reply(serial, pixels) }
     }
-  case "memory": reply(serial, memorySample())
+  case "memory": reply(serial, memorySample(processIds()))
   case "dragFile":
-    if let value, let view = surfaces[cmd["id"] as? Int ?? 0] { dragFile(value, from: view) }
+    if let value, let view = source { dragFile(value, from: view) }
   case "dockProgress": showDockProgress(cmd)
   case "dockIcon": if let value { showDockIcon(value) }
   case "isDefaultBrowser": reply(serial, isDefaultBrowser())

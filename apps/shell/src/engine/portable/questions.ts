@@ -7,7 +7,6 @@
  */
 import type { CertificateHandlers, Page, SessionHandlers } from "@bark/engine"
 import { Effect, Option } from "effect"
-import { appNameOf, appSchemeOf } from "../../permissions.ts"
 import type { Event, Transport } from "./transport.ts"
 
 type Asked<Tag extends Event["_tag"]> = Extract<Event, { readonly _tag: Tag }>
@@ -59,8 +58,7 @@ export const makeQuestions = (
 	const external = ({ id, serial, url, app, source, mainFrame }: Asked<"External">) => {
 		const answer = (value: boolean) => transport.send({ op: "external", id, serial, value })
 		const asker = askerOf(id)
-		const scheme = appSchemeOf(url)
-		if (asker === undefined || scheme === null) return answer(false)
+		if (asker === undefined) return answer(false)
 		ask(
 			"A request to open another app",
 			asker.handlers.requestPermission({
@@ -68,7 +66,7 @@ export const makeQuestions = (
 				requestingUrl: source === "" ? asker.page.url() : source,
 				mainFrame,
 				permissions: ["Apps"],
-				link: { scheme, app: appNameOf(app ?? "") },
+				link: { url, app },
 			}),
 			answer,
 			false,

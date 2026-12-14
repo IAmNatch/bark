@@ -1,3 +1,4 @@
+import BarkHost
 import AppKit
 import CryptoKit
 import WebKit
@@ -6,7 +7,7 @@ import WebKit
 // another app, signing in, a certificate that is not trusted, full screen, and its menu. The shell
 // answers each (`portable/platform.ts`); a page's own tab and the windows it opened ask alike.
 
-/// What the Rune host keeps of a page beside WebKit's own state.
+/// What the adapter keeps of a page beside WebKit's own state.
 final class PageState {
   /// The site (`host:port`) the page itself is going to, which tells its own certificate from that of
   /// something it loads.
@@ -586,7 +587,6 @@ extension Tab {
     _ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
   ) {
-    if ui { return completionHandler(.performDefaultHandling, nil) }
     answerChallenge(id, webView, challenge, navigating: host.navigating, completionHandler)
   }
 }
@@ -885,7 +885,7 @@ final class PageDialogs {
 // MARK: - Full screen
 
 /// Where each window's pages were last stacked, kept while one of them is full screen.
-private var heldStacks = [Int: Object]()
+private var heldStacks = [Int: () -> Void]()
 
 extension Tab {
   /// WebKit shows an element full screen (a video's button, `requestFullscreen`) in a window of its
@@ -904,11 +904,7 @@ extension Tab {
       view.layer?.cornerRadius = self.host.radius
       if let frame = self.host.frame { view.frame = frame }
       self.host.frame = nil
-      guard let window = self.host.window, let stack = heldStacks.removeValue(forKey: window),
-        let data = try? JSONSerialization.data(withJSONObject: stack),
-        let json = String(data: data, encoding: .utf8)
-      else { return }
-      json.withCString(command)
+      if let window = self.host.window { heldStacks.removeValue(forKey: window)?() }
     }
   }
 
@@ -925,12 +921,11 @@ extension Tab {
 }
 
 /// Whether a window's `stack` waits for a page of its to leave full screen. It is kept, and done then.
-func holdsStack(_ window: Int, _ cmd: Object) -> Bool {
-  let order = cmd["pages"] as? [Int] ?? []
+func holdsStack(_ window: Int, _ order: [Int], _ resume: @escaping () -> Void) -> Bool {
   if pages.values.contains(where: {
     $0.host.fullscreen && ($0.host.window == window || order.contains($0.id))
   }) {
-    heldStacks[window] = cmd
+    heldStacks[window] = resume
     return true
   }
   heldStacks[window] = nil

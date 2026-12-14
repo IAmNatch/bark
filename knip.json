@@ -12,11 +12,9 @@
 		"packages/mod-ui": {
 			"entry": ["examples/*/widget.ts", "src/*.typetest.ts", "src/rune.ts"]
 		},
-		"apps/ui": {
-			"entry": ["src/rune/main.ts"]
-		},
 		"apps/shell": {
 			"entry": [
+				"src/macos/main.ts",
 				"src/engine/trial/launcher.ts",
 				// Built on its own into `dist/rune/shot-stage.js`, which a styled shot's page runs.
 				"src/control/shot/stage/main.ts"

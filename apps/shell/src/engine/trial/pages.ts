@@ -1,5 +1,5 @@
 import { Effect, Schedule } from "effect"
-import type { Page } from "@bark/engine"
+import { Engine, type Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
@@ -29,6 +29,7 @@ const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147
  */
 export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
 	const browser = yield* Browser
+	const engine = yield* Engine
 	const address = page.url()
 	const tab = () => browser.state().tabs.find((each) => browser.contentsOf(each.id) === page)
 	const home = tab()?.id
@@ -54,7 +55,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	const unmoved = Effect.gen(function* () {
 		if (
 			page.url() !== address ||
-			(yield* page.run("document.querySelector('h1').textContent")) !== "WebKit"
+			(yield* page.run("document.querySelector('h1').textContent")) !== engine.version
 		)
 			return yield* Effect.die("The check site did not stay where it was: " + page.url())
 	})

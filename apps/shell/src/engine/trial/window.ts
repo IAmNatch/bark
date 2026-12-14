@@ -1,7 +1,7 @@
 import { DEFAULT_PROFILE_ID } from "@bark/protocol"
 import { Effect } from "effect"
 import { Browser } from "../../browser.ts"
-import { trialUrl } from "../trial.ts"
+import { webAddress } from "../../web-address.ts"
 
 export const smoke = process.env.BARK_TRIAL_SMOKE === "1"
 
@@ -12,7 +12,7 @@ export const acceptPages = (initialUrl?: string) =>
 		// BOUNDARY: the launcher forwards only HTTP(S) addresses, never arbitrary shell commands.
 		const receive = (value: unknown) => {
 			if (typeof value !== "string") return
-			const url = trialUrl(value)
+			const url = webAddress(value)
 			if (!url || browser.window.isDestroyed()) return
 			browser.run({ _tag: "SelectProfile", id: DEFAULT_PROFILE_ID })
 			if (browser.state().activeProfileId !== DEFAULT_PROFILE_ID) return
