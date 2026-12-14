@@ -30,16 +30,20 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 		...services,
 	})
 
+type BrowserCheck<E> = (
+	browser: Browser["Service"],
+	memory: ReturnType<typeof memoryEngine>,
+	engine: Engine["Service"],
+	root: string,
+	desktop: Desktop["Service"],
+) => Effect.Effect<void, E>
+
 /** Each contract gets fresh stores and pages. Close the engine before removing the profile. */
 export const withBrowser = <E>(
-	check: (
-		browser: Browser["Service"],
-		memory: ReturnType<typeof memoryEngine>,
-		engine: Engine["Service"],
-		root: string,
-		desktop: Desktop["Service"],
-	) => Effect.Effect<void, E>,
+	check: BrowserCheck<E>,
 	options: {
+		/** Rebuild the engine and browser over the same files after the first scope closes. */
+		afterRestart?: BrowserCheck<E>
 		pins?: number
 		firstRun?: boolean
 		runtime?: ReturnType<typeof developmentBrowser>
@@ -52,7 +56,6 @@ export const withBrowser = <E>(
 ) =>
 	Effect.gen(function* () {
 		const { pins, runtime = memoryBrowser() } = options
-		const memory = memoryEngine()
 		const fs = yield* FileSystem.FileSystem
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
@@ -69,25 +72,34 @@ export const withBrowser = <E>(
 					})),
 				),
 			)
-		const browserLayer = runtime.pipe(
-			Layer.provideMerge(
-				portablePlatform(
-					{ ...memory.transport, features: options.features, uiDevTools: options.uiDevTools },
-					root,
-					1,
-					false,
-					options.desktop,
-				),
-			),
-		)
-		yield* Effect.gen(function* () {
-			const browser = yield* Browser
-			yield* check(browser, memory, yield* Engine, root, yield* Desktop)
-		}).pipe(Effect.provide(browserLayer))
-		if (memory.live.size || memory.subscriberCount())
-			return yield* Effect.die(
-				new Error(
-					`After shutdown: ${memory.live.size} pages and ${memory.subscriberCount()} listeners still live`,
+		for (const run of [check, options.afterRestart]) {
+			if (!run) continue
+			const memory = memoryEngine()
+			const browserLayer = runtime.pipe(
+				Layer.provideMerge(
+					portablePlatform(
+						{ ...memory.transport, features: options.features, uiDevTools: options.uiDevTools },
+						root,
+						1,
+						false,
+						options.desktop,
+					),
 				),
 			)
+			yield* Effect.gen(function* () {
+				const browser = yield* Browser
+				const desktop = yield* Desktop
+				yield* run(browser, memory, yield* Engine, root, desktop)
+				if (run === check && options.afterRestart) {
+					desktop.quit()
+					yield* desktop.quitGone
+				}
+			}).pipe(Effect.provide(browserLayer))
+			if (memory.live.size || memory.subscriberCount())
+				return yield* Effect.die(
+					new Error(
+						`After shutdown: ${memory.live.size} pages and ${memory.subscriberCount()} listeners still live`,
+					),
+				)
+		}
 	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.timeout("4 seconds"), Effect.runPromise)

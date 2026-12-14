@@ -49,7 +49,12 @@ one interaction, e.g. `bun run test:play Preferences -t "custom search"`. The co
   `yield* publish` after a browser change. For asynchronous file operations use `publishUntil`
   with a predicate on the resulting state or view. Keep input outside the predicate so it runs
   once. See [Sidebar flows](apps/ui/src/SidebarFlows.play.test.ts) and [Downloads](apps/ui/src/Downloads.play.test.ts).
-- For a delayed or failed service, supply a layer to `memoryBrowser`. The
+- To check persistence, pass an `afterRestart` Effect callback in the third argument to
+  `withBrowserPlay`. The first browser quits before the next engine and both views start
+  from the same temporary profile. See [First launch](apps/ui/src/FirstLaunch.play.test.ts)
+  for an import fixture and [Live folders](apps/ui/src/LiveFolders.play.test.ts) for a GitHub fixture.
+- For a delayed or failed service, pass Effect layers in the `services` option or supply a
+  layer to `memoryBrowser`. The
   [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
   and wait for the submission fiber to finish before checking the result.
 - Run `bun run test:rune` for headless Rune tests. Use [runeFlow](apps/ui/src/rune/flow.ts) to

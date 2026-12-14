@@ -248,17 +248,19 @@ unless you pass `{ firstRun: true }`. Use `{ pins: 2 }` to start with two pinned
 
 ```ts
 import { expect, it } from "vitest"
-import { runeFlow } from "./flow.ts"
-import { waitFor } from "./wait-for.ts"
+import { Effect } from "effect"
+import { runeFlow, waitForPatch } from "./flow.ts"
 
 it("applies Graphite from the theme editor", () =>
-	runeFlow(async ({ action, click, browser, control, capture }) => {
-		action("EditTheme")
-		await click("Graphite")
-		await waitFor(() => expect(browser.state().themeId).toBe("graphite"))
-		await control("Edit Theme: Graphite")
-		capture("graphite")
-	}))
+	runeFlow(({ action, click, browser, control, capture }) =>
+		Effect.gen(function* () {
+			action("EditTheme")
+			yield* click("Graphite")
+			yield* waitForPatch(() => expect(browser.state().themeId).toBe("graphite"))
+			yield* control("Edit Theme: Graphite")
+			capture("graphite")
+		}),
+	))
 ```
 
 Use `click`, `fill` and `press` for overlay controls and `clickShell` for sidebar labels. For lower-level

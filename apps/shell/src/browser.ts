@@ -473,11 +473,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const runFork = yield* FiberSet.makeRuntime()
 		/** The layer's scope: what listens for as long as the browser runs. */
 		const browserScope = yield* Effect.scope
-		/**
-		 * Writes the profile file in the background, keeping the version it replaces; one that cannot be
-		 * written is logged (`storage.ts`).
-		 */
-		const write = (file: string, text: string) => void runFork(storage.save(file, text))
+		// Let pending profile writes finish before shutdown interrupts the browser's fibers.
+		// Otherwise a profile deleted just before quitting can return on the next launch.
+		const pendingWrites = yield* FiberSet.make<boolean, never>()
+		const save = yield* FiberSet.runtime(pendingWrites)()
+		desktop.holdQuit(FiberSet.awaitEmpty(pendingWrites))
+		const write = (file: string, text: string) => void save(storage.save(file, text))
 		const userData = desktop.path("userData")
 		/** What this host cannot do of what the UI offers. It does not change while Bark runs. */
 		const unsupported: ReadonlyArray<HostFeature> = [

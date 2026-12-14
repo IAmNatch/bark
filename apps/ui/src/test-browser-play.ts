@@ -26,6 +26,7 @@ const mount = (memory: Memory) =>
 				if (!view) return yield* Effect.die(new Error("Missing UI view"))
 				const id = view.id
 				return bridgeFrom({
+					sync: (payload) => memory.emit({ _tag: "Message", id, channel: Channel.sync, payload }),
 					send: (payload) => {
 						commands.push(payload._tag)
 						memory.emit({ _tag: "Message", id, channel: Channel.command, payload })
@@ -50,32 +51,44 @@ export const publish = TestClock.adjust("32 millis").pipe(Effect.andThen(TestHos
 
 // File-backed operations complete outside TestClock. Advance one frame at a time
 // until the browser or a rendered view observes the reply. Never repeat an input.
-export const publishUntil = (description: string, ready: () => boolean) =>
+export const publishUntil = (description: string, ready: () => boolean, attempts = 100) =>
 	TestClock.withLive(Effect.sleep(1)).pipe(
 		Effect.andThen(publish),
 		Effect.map(ready),
-		Effect.repeat({ until: Boolean, schedule: Schedule.recurs(100) }),
+		Effect.repeat({ until: Boolean, schedule: Schedule.recurs(attempts) }),
 		Effect.flatMap((done) =>
 			done ? Effect.void : Effect.die(new Error("Timed out waiting for " + description)),
 		),
 	)
 
+type PlaySteps<E> = (
+	views: Effect.Success<ReturnType<typeof mount>>,
+	browser: Browser["Service"],
+) => Effect.Effect<void, E, TestHost.TestHost>
+
+type PlayOptions<E> = Pick<NonNullable<Parameters<typeof withBrowser>[1]>, "desktop" | "features"> & {
+	readonly afterRestart?: PlaySteps<E>
+	readonly runtime?: ReturnType<typeof memoryBrowser>
+	readonly services?: Parameters<typeof memoryBrowser>[0]
+}
+
+const runSteps =
+	<E>(steps: PlaySteps<E>) =>
+	(browser: Browser["Service"], memory: Memory) =>
+		mount(memory).pipe(
+			Effect.flatMap((views) => steps(views, browser)),
+			Effect.scoped,
+			Effect.provide(overlayHost),
+		)
+
 export const withBrowserPlay = <E>(
-	steps: (
-		views: Effect.Success<ReturnType<typeof mount>>,
-		browser: Browser["Service"],
-	) => Effect.Effect<void, E, TestHost.TestHost>,
+	steps: PlaySteps<E>,
 	mode: "Memory" | "FirstLaunch" = "Memory",
+	{ services, runtime = memoryBrowser(services), afterRestart, ...options }: PlayOptions<E> = {},
 ) =>
-	withBrowser(
-		(browser, memory) =>
-			mount(memory).pipe(
-				Effect.flatMap((views) => steps(views, browser)),
-				Effect.scoped,
-				Effect.provide(overlayHost),
-			),
-		{
-			firstRun: mode === "FirstLaunch",
-			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
-		},
-	)
+	withBrowser(runSteps(steps), {
+		afterRestart: afterRestart && runSteps(afterRestart),
+		...options,
+		firstRun: mode === "FirstLaunch",
+		runtime: runtime.pipe(Layer.provideMerge(TestClock.layer())),
+	})
