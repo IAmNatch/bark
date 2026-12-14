@@ -38,6 +38,7 @@ import type { WebKitExit } from "../../../shell/src/engine/webkit/bridge.ts"
 import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
+import { serveControl } from "../../../shell/src/control/Control.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { MacUpdater } from "../../../shell/src/mac-updater.ts"
@@ -88,8 +89,11 @@ const profileDirectory = (() => {
 		throw error
 	}
 })()
-/** What this host lacks beside what the portable platform never has: nothing here serves agents. */
-const HOST_LIMITS: ReadonlyArray<HostFeature> = ["AgentControl"]
+/**
+ * What this host lacks beside what the portable platform never has: nothing. Agents drive its WebKit
+ * pages (`engine/webkit/devtools.ts`, `Agent.swift`) through the control socket (`control/Control.ts`).
+ */
+const HOST_LIMITS: ReadonlyArray<HostFeature> = []
 /**
  * What the native host's pages do of what a portable host otherwise lacks (`PageEngine.swift`): WebKit's
  * inspector, `view-source:` pages, the site's camera, microphone and location asked of the browser, and
@@ -554,6 +558,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 	const mainLoop = Effect.gen(function* () {
 		const browser = yield* Browser
 		const desktop = yield* Desktop
+		// The socket agents and the `bark` command connect to, while agent control is on.
+		yield* serveControl
 		// From here what nothing else caught is logged in the browser, which reports it as it does its own
 		// errors, when the user shares usage (`telemetry.ts`).
 		const runFork = Effect.runForkWith(yield* Effect.context<never>())
