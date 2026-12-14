@@ -480,8 +480,8 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 - `bun run dev --smoke` checks each engine the build has on a profile and check site of its own
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts), from `macos/engines.ts`): each run
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
-  the sites whose rule says so, and WebKit's runs WebKit alone. Offscreen the two run at once; on screen they take turns, since a press goes to the
-  window in front. Each line says which engine it is of (`[chromium]`, `[webkit]`).
+  the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so the visible window has focus
+  and offscreen replays have the GPU to themselves. Each line says which engine it is of (`[chromium]`, `[webkit]`).
   `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener, Find selecting its match and a
   page's sound are checked in WebKit alone (see [Chromium in Rune](rune-chromium.md)); clearing a search
   is checked in Chromium by a search for the same words starting again where the first did. A page's
