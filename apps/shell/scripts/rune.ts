@@ -63,6 +63,17 @@ const runtime = await Bun.build({
 	define: { "process.env.NODE_ENV": '"production"' },
 })
 if (!runtime.success) throw new AggregateError(runtime.logs)
+// The script a styled shot's page draws its thing in space with (`control/shot/stage`), beside `main.js`:
+// the shell reads it and runs it in the page, which loads no script of its own.
+const stage = await Bun.build({
+	entrypoints: ["src/control/shot/stage/main.ts"],
+	outdir: "dist/rune",
+	naming: "shot-stage.js",
+	target: "browser",
+	format: "iife",
+	minify: true,
+})
+if (!stage.success) throw new AggregateError(stage.logs)
 
 // The Dock's pictures of the app icons, beside the bundle that shows them (`dockIconsIn` in `browser.ts`).
 if (!renderDockIcons("dist/rune"))
