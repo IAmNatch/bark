@@ -44,9 +44,9 @@ Run `bun run test:once apps/ui/src/*.play.test.ts` for the Play suite. The regul
 - For a delayed or failed service, supply a layer to `memoryBrowser`. The
   [feedback tests](apps/shell/src/engine/portable/feedback.test.ts) hold a response with `Deferred`
   and wait for the submission fiber to finish before checking the result.
-- For DOM mount listeners, focus, layout, and native page behavior, extend the shared
-  [engine smoke test](apps/shell/src/engine/smoke.ts). Run `bun run test:electron` and, on macOS,
-  `bun run test:webkit` and `bun run test:hybrid`. These use disposable profiles.
+- For focus, layout, input and native page behavior, extend the Rune smoke run
+  ([`rune/main.ts`](apps/ui/src/rune/main.ts) and [`engine/trial`](apps/shell/src/engine/trial)). Run
+  `bun run test:rune` on macOS. It uses a disposable profile.
 
 ## License
 

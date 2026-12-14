@@ -10,14 +10,9 @@ host. `bun run dev` in `apps/web` serves it at `http://localhost:5198`, mounted 
 
 The browser on the page is the browser, photographed: the window in the hero, in each theme the swatches
 under it offer, and the pieces of it on the cards (an agent's group in the sidebar, the Stop bar, the
-question Bark asks before an agent types into a password field). `bun run shots` in `apps/web` takes the
-pictures again (`scripts/shots`), after `apps/ui` and `apps/shell` are built: it starts this workspace's
-Bark in a profile of its own, on made-up `.example` sites it serves itself, opens a tab as a person does,
-connects as an agent that opens three tabs in a group, and takes the window's picture with macOS's
-`screencapture`, light and dark. The window comes forward for the half minute that takes. It needs a
-screen that draws two pixels a point, `cwebp` (`brew install webp`) and `swift`, and writes WebP to
-`public/shots` and the pieces' sizes to `src/shots.json`, which are committed. Take them again when the
-sidebar's look changes.
+question Bark asks before an agent types into a password field). The pictures in
+`public/shots` and the pieces' sizes in `src/shots.json` are committed. The script that took them drove
+the Electron app, which is gone; they are taken by hand until the Rune app has a script of its own.
 
 Nothing on the page moves unless the reader makes it. Primary download buttons point to the latest release's
 version-less installer names (`ASSET_NAMES = "Stable"` in `src/release.ts`), while the displayed version and

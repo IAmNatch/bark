@@ -22,8 +22,8 @@ link that launches Bark is caught before the app is ready (`apps/shell/src/links
 over on the command line too, after `--`, so a link can never pass for one of Chromium's switches.
 
 **Make Bark the Default Browser** (File menu or the palette) registers Bark for http and https; macOS asks
-to confirm. The released app declares both schemes in its `Info.plist` (`scripts/pack-mac.sh`). Run as
-`electron .`, it registers Electron's own bundle instead, so try it with a built Bark.app.
+to confirm. A packaged app declares both schemes in its `Info.plist`. The development executable cannot register
+itself, so Bark opens Desktop & Dock instead.
 
 Windows lets no app make itself the default browser, so there it goes another way
 (`apps/shell/src/default-browser.ts`). Bark says it is a browser in the registry, for the user alone: a

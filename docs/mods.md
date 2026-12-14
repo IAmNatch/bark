@@ -491,4 +491,4 @@ through `sidebar.source`. Bark handles the UI and refresh schedule. The shell us
 
 Version 1 has no Chrome API shim, isolated extension worker, native messaging, vault or privileged
 autofill. Page scripts share the site's environment and should never handle passwords or tokens.
-For a password manager, see the [1Password provider](#use-1password) and [extension support](extensions.md).
+For a password manager, see the [1Password provider](#use-1password).

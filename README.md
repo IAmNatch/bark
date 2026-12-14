@@ -3,9 +3,9 @@
 [![CI](https://github.com/Makisuo/bark/actions/workflows/ci.yaml/badge.svg)](https://github.com/Makisuo/bark/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Bark is a browser in the spirit of Arc with a vertical sidebar of tabs and a shell built with
-[Effect UI](https://github.com/Effect-TS/ui). On macOS, the workspace runs the shell in Rune and draws
-it with Metal. Published builds use Electron.
+Bark is a macOS browser in the spirit of Arc, with a vertical sidebar of tabs. Its shell is built with
+[Effect UI](https://github.com/Effect-TS/ui) and drawn natively with Metal by
+[Rune](https://github.com/anomalyco/rune); pages are WebKit's.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/shots/window-bark-dark.webp">
@@ -26,48 +26,34 @@ it with Metal. Published builds use Electron.
 - **[Bark Store](docs/mods.md)** (`bark://store`) for live widgets, toolbar controls, palette commands and site
   changes. Choose a built-in mod, [ship a custom Effect UI component](docs/mods.md#custom-effect-ui-widgets)
   or ask your agent to make one.
-- **Chrome extensions** from the Chrome Web Store. [Extension support](docs/extensions.md) lists which
-  were tried and what is still missing.
 - **[Importing](docs/importing.md)** tabs, sign-ins and extensions from Arc, and bookmarks and history
   from Chrome and its kind.
 - **[Agents](docs/agents.md)**: a control API, the `bark` CLI and an MCP server, so agents browse in tabs
-  of their own while you watch.
+  of their own while you watch. The Rune app does not serve agents yet.
 
 ## Download
 
-| Platform             | Download                                                                                                                                                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| macOS, Apple Silicon | [Bark-mac-arm64.dmg](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-mac-arm64.dmg)                                                                                                                                 |
-| macOS, Intel         | [Bark-mac-x64.dmg](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-mac-x64.dmg)                                                                                                                                     |
-| Windows, x64         | [Bark-windows-x64.exe](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-windows-x64.exe)                                                                                                                             |
-| Linux, x64           | [Bark-linux-x64.AppImage](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-x64.AppImage) or [Bark-linux-x64.deb](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-x64.deb)         |
-| Linux, ARM64         | [Bark-linux-arm64.AppImage](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-arm64.AppImage) or [Bark-linux-arm64.deb](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-arm64.deb) |
-
-Every release, with its notes, checksums and system requirements, is on
-[bark-releases](https://github.com/Makisuo/bark-releases/releases), which installed copies update from. See
-[barkbrowser.com](https://barkbrowser.com) for more. Report bugs and ask for features on
+Releases are being moved to the Rune app. Earlier builds, with their notes, are on
+[bark-releases](https://github.com/Makisuo/bark-releases/releases). See [barkbrowser.com](https://barkbrowser.com)
+for more. Report bugs and ask for features on
 [bark-releases](https://github.com/Makisuo/bark-releases/issues/new/choose).
 
 ## Quick start
 
-Install [Bun](https://bun.sh) 1.2.14 or later. On macOS, install Node 24, a current Rust toolchain
-and the Xcode command line tools. From the repository root, run
+Bark builds and runs only on macOS. Install [Bun](https://bun.sh) 1.2.14 or later, Node 24, a current
+Rust toolchain and the Xcode command line tools. From the repository root, run
 
 ```sh
 bun install
 bun run dev
 ```
 
-On macOS this builds Rune and opens Bark. Use `bun run build` and then `bun run start` to launch
+This builds Rune and opens Bark. Use `bun run build` and then `bun run start` to launch
 the compiled shell without rebuilding. First launch plays the intro and opens onboarding. Press ⌘T
 and choose **Welcome to Bark…** to revisit it. You can also pass a URL, for example `bun run dev https://example.com/`. The profile lives in
 `~/Library/Application Support/Bark Rune`. Set `BARK_PROFILE_DIR` to choose another directory.
 
-Windows and Linux use Electron. Run `bun run dev:electron` for the Electron host on macOS.
-The first Electron launch downloads its binary. The agent control socket and `bark launch` still use
-Electron. Run `bun run build:electron` for those workflows.
-
-See [Swapping browser engines](docs/engines.md) for the host contracts and how to run the engine tests.
+See [The Rune host](docs/engines.md) for how the host works and how to run its tests.
 
 This README is the front page for working in this repo. How the browser behaves, feature by feature, is
 in [`docs/`](docs) (see [Docs](#docs) below), and `CLAUDE.md` has the conventions code here follows. To
@@ -78,11 +64,10 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - `packages/engine` defines the contracts for pages, sessions, windows, UI views and desktop services.
 - `packages/browser-state` owns the per-profile sidebar store. Its actions update tab order, selection,
   splits, pinned folders and recently closed tabs without needing a browser engine.
-- `apps/shell` owns browser behavior and selects a host at startup. The production Electron host supplies
-  a `WebContentsView` per tab, persistent sessions, Chrome extensions, the Chrome Web Store and the app menu.
-- `apps/ui` contains the shared Effect UI components. `src/rune` projects their state and input into
-  native surfaces in `native/rune`. The web renderer and its styles live in `src/web` for Electron
-  and the WebKit engine trials.
+- `apps/shell` owns browser behavior. `src/engine/portable` and `src/engine/webkit` drive the WebKit
+  pages in the native process, and `scripts/rune.ts` builds Bark.
+- `apps/ui` contains the Effect UI components. `src/rune` projects their state and input into native
+  surfaces in `native/rune`, the Rust and Swift host that draws them.
 - `packages/protocol` defines the schemas the shell and UI use to exchange `BrowserUpdate`, `ShellCommand`
   and `UiRequest` messages. The UI reconstructs `BrowserState` from the updates.
 - `packages/control` is the agent control API (`ControlRpcs`, an Effect `RpcGroup`) and where a running
@@ -91,52 +76,38 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - `apps/web` is the landing page: one Effect UI page, rendered to HTML when it is built.
 - `apps/events` is the Cloudflare Worker (`events.barkbrowser.com`) that filters and forwards anonymous
   usage and errors to Maple.
-- `apps/bench` is the performance and screenshot benchmark harness (`bun run bench`).
 - `assets/brand` holds the Bark mark and app icon (see [its README](assets/brand/README.md) for the palette).
 - `release-repo/` holds the files of the public [bark-releases](https://github.com/Makisuo/bark-releases)
   repo (its README, license and security policy), kept here and copied over when they change.
-- `patches/` holds the patches Bun applies to dependencies on install (`patchedDependencies` in
-  `package.json`).
-- `scripts/` holds the release, Mac packaging and app icon scripts, and the oxlint plugins the lint runs.
+- `scripts/` holds the app icon and mod scripts, and the oxlint plugins the lint runs.
 
 ## Developing
 
 Run `bun run test:rune` to exercise Rune with a temporary profile. Use `bun run bench:rune --offscreen`
-to measure rendering at a simulated 144 Hz. For web UI hot reload, `bun run dev:electron` starts Vite
-on port 5199 and sets `BARK_UI_URL` for Electron.
+to measure rendering at a simulated 144 Hz.
 
 Environment variables for development:
 
-- `BARK_PROFILE_DIR`: use this directory as the profile (cookies, extensions) instead of the real one.
-- `BARK_EXTENSIONS`: Chrome Web Store ids to install at startup if missing, comma separated.
-- `BARK_UI_URL`: load the UI from a dev server instead of `apps/ui/dist` (not in a packaged Bark).
-- `BARK_WINDOW`: `background` shows the window without focus, `hidden` never shows it (for `bark launch`).
-- `BARK_CONTROL=0` or `1`: turn agent control off or on for this launch, whatever Settings says.
-- `BARK_DRAWN_BUTTONS=1`: on macOS, draw the window's buttons as on Linux and Windows, with the traffic lights
-  hidden, to try Settings ▸ General ▸ Show window buttons (not in a packaged Bark).
-- `BARK_UPDATE_URL`: read updates from this feed instead of the latest release's (a packaged Bark only, and
-  only a feed on this machine: `localhost`, `127.0.0.1` or `[::1]`).
-- `BARK_UPDATES=0`: turn updates off.
+- `BARK_PROFILE_DIR`: use this directory as the profile instead of `~/Library/Application Support/Bark Rune`.
+- `BARK_WINDOW`: `background` shows the window without focus, `hidden` never shows it.
+- `BARK_RUNE_INPUT=offscreen`: in `bun run dev --smoke`, replay input against a copy of the Rune tree, so
+  the window can stay hidden.
 - `BARK_TELEMETRY=0` or `1`: force anonymous telemetry (including the daily count) off or on.
 - `BARK_EVENTS_URL`: send telemetry to this endpoint instead of `https://events.barkbrowser.com`.
-
-Pass `--remote-debugging-port=9333` to drive the UI, the tabs and extension workers over the DevTools
-protocol.
 
 ## Checks
 
 `bun run typecheck` (Effect's patched tsrs, with Effect diagnostics), `bun run lint` (oxlint with
 anti-slop and test-slop, by way of Maple), `bun run format`, `bun run test:once`, `bun run knip`.
 
-`bun run format:check` checks the formatting without changing anything, and `bun run bench` measures the
-browser (see [Benchmarks](docs/benchmarks.md)).
+`bun run format:check` checks the formatting without changing anything, and `bun run check:engine` checks
+that the sidebar store builds without a host. `bun run test:rune` and the Rust tests check the Rune host
+(see [Checking Rune](docs/engines.md#checking-rune)).
 
 ## Releases
 
-Releases are built by the **Release** workflow on GitHub (`bun run release <version>` starts it) and
-published to the public [bark-releases](https://github.com/Makisuo/bark-releases) repo, whose latest
-release every installed Bark updates from. How to cut one, sign it, pack the Mac app without releasing and
-try an update is in [docs/releasing.md](docs/releasing.md).
+Releases are being moved to the Rune app, and there is no release workflow until its packager lands. See
+[docs/releasing.md](docs/releasing.md).
 
 ## Docs
 
@@ -168,12 +139,10 @@ The browser's behaviour, one topic a file:
 - [Updates](docs/updates.md): how Bark updates itself.
 - [Feedback](docs/feedback.md): the feedback sheet, and how reports become GitHub issues.
 - [Usage data](docs/privacy-and-telemetry.md): what is sent, when the user is asked, and the events proxy.
-- [Releasing](docs/releasing.md): the Release workflow, signing, dry runs, and the Mac installer.
+- [Releasing](docs/releasing.md): where releases stand.
 - [The landing page](docs/site.md): `apps/web`, its screenshots, privacy page and deploy.
-- [Benchmarks](docs/benchmarks.md): `bun run bench` and its scenarios.
-- [Extension support](docs/extensions.md): which Chrome extensions were tried and what is still missing.
+- [The Rune host](docs/engines.md): how Bark is drawn, its WebKit pages, and how to check them.
 
 ## License
 
-Bark is [MIT licensed](LICENSE). It bundles Chromium, Electron and other open-source software under their own
-licenses. Security problems go to the maintainers privately: see [SECURITY.md](SECURITY.md).
+Bark is [MIT licensed](LICENSE). It bundles other open-source software under their own licenses. Security problems go to the maintainers privately: see [SECURITY.md](SECURITY.md).

@@ -43,9 +43,8 @@ know). Finder, Launchpad and the Applications folder keep Bark's own icon: macOS
 Dock picture while it runs (`app.dock.setIcon`).
 
 Each icon is an Icon Composer document: Bark's own is `assets/brand/Bark.icon`, the alternates are in
-`assets/brand/app-icons`. The shell's build renders them with Xcode 26's `ictool` into
-`apps/shell/dist/dock-icons` (256 pixels; again only when a document changes), which the Mac app carries in
-its Resources (`scripts/pack-mac.sh`). A packaged Bark with its own icon chosen leaves the Dock to its bundle,
+`assets/brand/app-icons`. The Electron build rendered them with Xcode 26's `ictool` into
+Dock pictures; the Rune app has no Dock icon of its own yet (`AppIcon` in its host limits). A packaged Bark with its own icon chosen leaves the Dock to its bundle,
 which macOS draws in light, dark, clear or tinted; once another was shown, Bark's own comes back as a picture
 in the system's light or dark, and follows it (`apps/shell/src/app-icon.ts`). The pictures Settings shows are
 committed in `apps/ui/public/app-icons`; `scripts/app-icons.sh` renders them again after a document changes.

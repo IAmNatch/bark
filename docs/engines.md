@@ -1,8 +1,8 @@
-# Swapping browser engines
+# The Rune host
 
-Rune is the default macOS workspace host. Releases and other platforms use Electron.
-The in-memory host runs the same browser logic in tests.
-All hosts use the same service contracts so a new host can be tested without changing tab or profile logic.
+Bark is a macOS app: Rune draws its shell with Metal and WebKit draws the pages. The in-memory host runs
+the same browser logic in tests. Both use the same service contracts, so a host can be tested without
+changing tab or profile logic.
 
 ## From a tab action to the window
 
@@ -29,21 +29,19 @@ Normal launches store settings and tabs in `~/Library/Application Support/Bark R
 `BARK_PROFILE_DIR`. One process at a time can open that directory. On macOS 14 and later each
 persistent profile uses its own WebKit website data store. Older systems keep website data in memory.
 `bun run dev --smoke` starts a local check page and discards its temporary profile on quit.
-`bun run dev:electron` starts the web renderer explicitly.
 
-[Rune](https://github.com/anomalyco/rune) draws the primary shell with Metal. The [mount](../apps/ui/src/rune/Shell.ts)
-runs the same Effect UI [App](../apps/ui/src/App.ts) as the web renderer. Its [host](../apps/ui/src/rune/Host.ts)
+[Rune](https://github.com/anomalyco/rune) draws the shell with Metal. The [mount](../apps/ui/src/rune/Shell.ts)
+runs the Effect UI [App](../apps/ui/src/App.ts). Its [host](../apps/ui/src/rune/Host.ts)
 uses the HTML vocabulary as a tree of named parts, keeps handlers in Node and sends only changed
-elements and removed IDs to Rust. The host rejects inline CSS. Only the [web entry](../apps/ui/src/web/main.ts)
-installs DOM mounts and web styles. The [Rune build](../apps/shell/scripts/rune.ts) rejects imports
-of that renderer, browser mounts, WebGL helpers and stylesheets.
+elements and removed IDs to Rust. The host rejects inline CSS. The [Rune build](../apps/shell/scripts/rune.ts)
+rejects imports of stylesheets and Effect UI's DOM host.
 
 The [native styles](../apps/ui/src/rune/Styles.ts) use Bark's [style language](../packages/mod-ui/src/style.ts).
 Add a recipe for a named part there. The shared resolver expands spacing and font tokens. The active theme supplies color roles.
 The shell adds geometry for individual edges, window drag regions, hover and press feedback.
-The [theme](../apps/ui/src/theme.ts) supplies ink, accent and backdrop colors to both hosts.
-Both use the same [SVGs](../apps/ui/src/glyphs), embedded into the native binary at build time.
-Rune has no stylesheet parser or dependency on the web stylesheet.
+The [theme](../apps/ui/src/theme.ts) supplies ink, accent and backdrop colors. The
+[SVGs](../apps/ui/src/glyphs) are embedded into the native binary at build time. Rune has no stylesheet
+parser.
 
 The [native host](../apps/ui/native/rune/src/main.rs) lays out favorites, profiles, folders and tabs.
 Long Today lists use virtual rows. Rune handles hover, focus, editing and drag capture locally.
@@ -57,7 +55,7 @@ The [AppKit adapter](../apps/ui/native/rune/Window.swift) stacks website views w
 detached command gets a [document](../apps/ui/src/rune/Document.ts) with its own Effect UI subscriptions,
 key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts) position popovers
 from Rune's hit rectangles. WebKit draws website content including the live page inside a Little Arc
-or Peek window. The Rune build skips Vite, the web UI and Electron.
+or Peek window.
 [Native toasts](../apps/ui/native/rune/Toast.swift) sit above the page, pass clicks
 through, announce their text to assistive technology and respect Reduce Motion.
 
@@ -108,7 +106,7 @@ input method support. A display link advances the sidebar and page together, sta
 from the current position. Reduce Motion applies the final position immediately.
 
 [Rune transitions](../apps/ui/native/rune/src/motion.rs) give each surface the origin, travel and
-timing of its CSS rule: springs are fitted to the web's curves, and an anchored panel opens about the
+timing the retired web stylesheet gave it: springs are fitted to its curves, and an anchored panel opens about the
 `pivot` its layout names. A patch lands at once unless it moves something that should travel, and the
 decision is taken once per frame, so a still patch cannot stop a surface that opened in the same frame.
 Tabs glide when their arrangement changes, which the app marks with the `tabs` view transition, and
@@ -206,56 +204,19 @@ The page menu also finds WebKit's "Open Link in New Window" items by their ident
   both pipe crossings and the wait for Rune to submit a frame. It excludes browser state production,
   website rendering, physical input and scanout.
 
-## Switch engines in one window on macOS
-
-Beta builds on macOS 14 and later run Chromium and WebKit in one window. Sites open in Chromium. The
-streaming services in `apps/shell/src/engine/site-engines.ts` open in WebKit, because they play in full
-quality only through FairPlay. **Settings → General → Open this site in WebKit** moves the shown site
-either way, along with its tab. The choice is kept in `site-engines.json` in the browser's folder. Set
-`BARK_HYBRID=1` or `0` to turn this on or off in Electron builds, including `bun run dev:electron`.
-
-WebKit keeps each persistent profile's website data on disk, in a store whose UUID comes from the
-browser's folder and the profile (`storeIdOf`). Private profiles keep it in memory. Extensions run in
-Chromium tabs only.
-
-Chromium's cookies are the main copy (`engine/cookies.ts`). A tab that switches engine carries its
-site's cookies, the host's and its parent domains', into the other engine before the page loads, and
-replaces what that engine had. A tab that opens in WebKit first fills in the site's cookies WebKit
-lacks, without replacing any, so a sign-in made in Chromium carries over and one made in WebKit stays.
-Local storage and IndexedDB stay with each engine, and a sign-in that lives on another domain (Prime
-Video's on amazon.com) carries only once that domain's page switches.
-
-Run `bun run dev:hybrid` with Bun, Node (including its C headers) and the Xcode command line tools
-to try it on a throwaway profile. The local engine check starts orange in Chromium. Press ⌘T and choose
-**Open in WebKit** to turn it blue, then **Open in Chromium** to turn it orange again. Both actions
-are also in **Settings → General**. You can start with another page using
-`bun run dev:hybrid https://example.com/`. `bun run test:hybrid` runs the same window's smoke test.
-
-The switch reloads the HTTP or HTTPS address in the same tab, including its query and fragment.
-Save edits first. Form contents and playback position do not move between engines.
-
-Electron runs for the lifetime of this window. It draws the sidebar and hosts Chromium pages
-with Widevine support. The command bar and Settings use a transparent WKWebView above both engines.
-Electron composites its own views together, so an Electron overlay would be hidden behind WebKit.
-AppKit draws every WKWebView over Electron's views, whatever order Bark stacks them in, so each
-WKWebView is cut away, and leaves clicks, where a Chromium view stacked above it is
-(`src/engine/webkit/holes.ts`). A Chromium page in Peek shows through the overlay that draws its card, and
-through a WebKit tab under it, so any view can be over any other.
-
 ## USB security keys and passkeys
 
-On macOS, Chromium and WebKit share a USB security key prompt for registration and sign-in on top-level
-HTTPS pages. Choose **Use USB Security Key**, then follow the prompts to insert the key, enter its PIN
+WebKit pages get a USB security key prompt for registration and sign-in on top-level HTTPS pages. Choose **Use USB Security Key**, then follow the prompts to insert the key, enter its PIN
 if requested and touch it. **Other Options** continues with the engine's own provider when the site
 allows one. Platform-only requests, conditional autofill, iframes and unsupported extensions go
 straight to the engine. This helper supports USB, including passkeys stored on a FIDO2 key. NFC and
-synced password managers depend on the engine.
+synced password managers depend on WebKit.
 
 [The helper](../apps/shell/native/security-key/src/main.rs) uses Mozilla's `authenticator` crate.
 It checks the relying party against the engine's origin and the public suffix list, constructs the
 client data, and collects the PIN in a native secure field. The PIN stays in the helper. Install Rust
-with Cargo to build it. Development without Cargo uses the engine's normal WebAuthn behavior. Both Mac
-packagers require the helper. Cross-building Intel on Apple Silicon needs `rustup target add x86_64-apple-darwin`.
+with Cargo to build it. The Rune build does not build it yet, so without `bark-security-key` beside
+`main.js` WebKit's normal WebAuthn behavior applies.
 
 To connect another engine, install [the page script](../apps/shell/src/engine/webauthn/page.ts) at
 document start when `securityKeysAvailable` is true. Give each tab its own
@@ -266,108 +227,17 @@ An empty message aborts a pending request. Call `cancel()` on navigation, render
 The WebKit adapter uses a separate reply channel and never exposes the UI bridge.
 
 Run `cargo test --locked --manifest-path apps/shell/native/security-key/Cargo.toml --target-dir apps/shell/dist/keys`
-on macOS for the native checks. `bun run test:electron` exercises the sandboxed preload with a simulated
-response. To check a physical key, use a test account with a backup sign-in method. Register a USB key,
-sign out and sign back in with the same key in each engine. Also cancel the PIN prompt and retry.
-
-## Package a local preview
-
-Run `bun run package:hybrid` on a Mac with the same prerequisites and npm. It builds **Bark Hybrid.app**
-for the current architecture under `apps/shell/dist/preview/`, verifies the Electron fuses and local
-signature, and runs the same-window smoke test. Keep the window visible for native clicks. The script
-prints the app path after checking that the temporary Chromium profile disappeared on exit.
-
-The preview uses a separate bundle ID (`dev.bark.hybrid`), a fresh temporary profile on every launch
-and in-memory WebKit storage. It disables updates, extensions, telemetry and agent control. Anything
-saved in this profile is disposable. The app is ad hoc signed for local testing only.
-
-### Still to verify on beta
-
-- `scripts/pack-mac.sh` builds the universal WebKit addon and signs it with the app. Check
-  notarization, castLabs VMP signing and update installation on both Apple Silicon and Intel.
-- Check licensed titles with real accounts, including sound, seeking and full-screen playback.
-- WebKit tabs do not run extensions yet. With a WebKit tab shown, an extension's button acts on the
-  last Chromium tab.
-- WebKit tabs download into the same bucket as Chromium's (`portable/downloads.ts`). Check a download
-  from a WebKit tab in the packaged app, where the addon is the host.
-- The engine is chosen when a tab opens and when an address is typed. A link or redirect to a DRM site
-  inside a Chromium tab stays in Chromium.
-- Cookies are copied, not synced: a sign-out that only deletes cookies in one engine can come back from
-  the other when a WebKit tab fills in what it lacks.
-- Deleting a profile clears its WebKit data, but leaves the empty store's folder.
-
-## Start without Electron on macOS
-
-Run `bun run dev:webkit` from the repository root with Node, Bun and the Xcode command line tools
-installed. The trial opens a local engine check that turns blue for WebKit and orange for Chromium.
-Both windows receive the same HTML. The page checks browser features and identification hints, and
-shows grey if it cannot tell. The address appears in the terminal and lasts until the trial exits.
-To choose a different starting address, run `bun run dev:webkit https://example.com/`.
-
-The first window uses AppKit and WKWebView for both Bark’s UI and web pages. Press ⌘T and choose
-**Open in Chromium** to send the current address to a second Bark window. The same action appears in
-**Settings → General** (⌘,). Choose **Open in WebKit** in Chromium to go back. The source tab stays
-open. Only HTTP and HTTPS addresses in the default profile can cross windows. The address includes
-the query and fragment. An address with embedded credentials stays local. Each engine has its own
-cookies, sign-ins and browsing history.
-
-In WebKit, **Use Chromium for This Site** sends future addresses entered in the command bar for that
-exact origin (scheme, host and port) to Chromium. Choose **Use WebKit for This Site** to undo it.
-The rule lasts until the WebKit window closes. Links inside pages and redirects stay in their window.
-
-The [launcher](../apps/shell/src/engine/trial/launcher.ts) starts castLabs Electron on demand and
-reuses it. Five seconds after the last Chromium tab closes, the window quits if no overlay is open.
-Chromium keeps its temporary profile and Widevine download until both engines exit. WebKit uses
-in-memory website data. The trial leaves your regular Bark profile alone.
-
-WebKit is experimental. Chrome extensions, Widevine and several desktop controls are unavailable
-there. Chromium uses the regular Electron adapter. The development build lacks release
-VMP signing, so a streaming service can still refuse playback. The release build remains Electron-only.
-
-## Test FairPlay without an account on macOS
-
-Run `bun run test:fairplay` and keep the window visible. This opens the public
-[EZDRM demo](https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm) in standalone
-WebKit. Run `bun run package:hybrid --fairplay` for the same check in the packaged app after
-switching from WebKit to Chromium and back. Only the explicit FairPlay tests add a Safari
-compatibility token to the user agent so the demo selects its FairPlay stream. The test plays
-muted and requires a license report, keys attached to the player and at least 60 video frame
-callbacks over at least five seconds of playback.
-The window closes automatically. The check depends on the network and the demo's status messages.
-It cannot establish whether a subscription service will accept Bark.
-
-## Try Netflix in WebKit on macOS
-
-Run `bun run dev:netflix`. Sign in directly in the temporary WebKit window, select a profile and
-play a full title. Leave that tab selected. The terminal reports whether the video clock advances
-with MediaKeys attached. Confirm picture and sound in the player. A preview or a successful key
-system request alone cannot establish that a protected title plays. Close the trial to discard
-the session.
+on macOS for the native checks. To check a physical key, use a test account with a backup sign-in
+method. Register a USB key, sign out and sign back in with the same key. Also cancel the PIN prompt and
+retry.
 
 ## Test a host
 
-- `bun run check:engine` bundles the browser runtime, control server and in-memory host. It fails on
-  a transitive import of Electron or its adapter. A separate browser build checks that the sidebar
-  store stays independent of the host. CI runs both checks on Linux.
+- `bun run check:engine` checks that the sidebar store builds without a host. CI runs it on Linux.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
-- `bun run test:hybrid` opens a visible test window to exercise native clicks in both engines and the
-  palette. It checks window and tab identities, the address, separate storage, the return through
-  Settings and clearing the local site's storage in both engines. When the window is completely
-  covered, the log reports a native hit test in place of click delivery. It also checks Widevine
-  MediaKeys when the component is available.
-- `bun run test:webkit` runs the offline browsing checks in WebKit, opens a local test page in Chromium
-  from the palette, sends it back through Settings and checks site routing and idle shutdown. If the
-  Widevine component loads, it also requests the key system and creates MediaKeys. The first download
-  needs network access. The test reports a skipped Widevine check if the component misses its deadline.
-- `bun run test:electron` runs the [smoke test](../apps/shell/src/engine/smoke.ts) with a fresh profile.
-  It waits for both UI views, sends a command through the UI bridge, opens a tab, loads two local
-  documents, reads the DOM, goes back, verifies script isolation and the sidebar title, then closes the
-  tab. Electron also tests an unpacked extension and a private session's listener cleanup.
-
-The reported time runs from host startup through the browsing checks. Builds and the additional
-Electron checks are outside that measurement. A fresh Electron profile may wait for Widevine.
-Only the dedicated FairPlay check attempts protected playback automatically.
+- `bun run test:rune` runs the Rune smoke test, the native input replays and the Rust tests (see
+  [Checking Rune](#checking-rune)).
 
 ## Add a host
 
@@ -381,15 +251,14 @@ Start with [the contracts](../packages/engine/src/Engine.ts) and
 - `WindowHost` owns native windows, view stacking, focus and layout.
 - [`Desktop`](../packages/engine/src/Desktop.ts) supplies platform services such as paths and dialogs.
 
-Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`. The development
-runtime supplies inactive updates and external links. Production provides those integrations in
-[main.ts](../apps/shell/src/main.ts).
+Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`, as
+[the Rune entry](../apps/ui/src/rune/main.ts) does. The development runtime supplies inactive updates and
+external links.
 
 For an asynchronous host, see [the portable adapter](../apps/shell/src/engine/portable/platform.ts)
 and its [in-memory transport](../apps/shell/src/engine/portable/memory.ts). Allocate a view ID immediately,
 acknowledge it with `Ready` or `Failed`, and deliver events in order. The adapter buffers commands
-until readiness and discards queued work on close. A native host in the same process can implement
-the services directly, as Electron does.
+until readiness and discards queued work on close.
 
 ## Tab lifecycle
 
@@ -407,11 +276,9 @@ Pages are put to sleep in the order Firefox's tab unloader uses (`sleepOrder`): 
 how long ago it was shown is added to its rank by memory, and the lowest total goes first.
 `Page.processId` and `Desktop.processMemory` give a page's memory, an even share of its renderer's
 working set when pages share one. A host that cannot measure a page is taken to hold 80 MiB, as Chrome
-assumes. Chrome's own Memory Saver is in Chrome's code rather than Chromium's content layer, so
-Electron does not have it.
+assumes.
 
 `Page.isInUse` reports additional activity the host can observe. Hosts may provide `Page.freezing` if
 they can safely suspend a background page in place and resume it synchronously. A frozen page still
-counts toward the live budget. Electron uses background throttling and skips freezing because taking
-over the debugger would interfere with agents and DevTools. Sleeping releases the page and keeps its
-history, independent of the profile's Archive deadline.
+counts toward the live budget. Sleeping releases the page and keeps its history, independent of the
+profile's Archive deadline.

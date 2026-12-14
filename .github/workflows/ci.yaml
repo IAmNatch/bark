@@ -20,7 +20,7 @@ jobs:
                   bun-version-file: package.json
             - name: Install dependencies
               run: bun install --frozen-lockfile
-            - name: Engine boundary
+            - name: State boundary
               run: bun run check:engine
             - name: Type check
               run: bun run typecheck
@@ -32,5 +32,6 @@ jobs:
               run: bun run knip
             - name: Test
               run: bun run test:once
+            # Bark itself builds only on macOS (`bun run build`); this builds the landing page and the CLI.
             - name: Build
-              run: bunx turbo build
+              run: bunx turbo build --filter=!@bark/ui --filter=!@bark/shell
