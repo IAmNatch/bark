@@ -1,0 +1,14 @@
+[package]
+name = "bark-chromium-helper"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+# Chromium's helper processes in Bark.app: the executable of `bark-rune Helper.app` and its GPU, Renderer,
+# Plugin and Alerts variants in `Contents/Frameworks` (`scripts/pack-rune.sh`). The bare `bark-rune` of
+# a workspace run is its own helper instead (`bark_chromium::child`).
+[dependencies]
+cef = { version = "=158.1.1", default-features = false }
+
+[profile.release]
+strip = true
