@@ -31,7 +31,9 @@ Deploy barkbrowser.com after a stable release (`bun run deploy` in `apps/web`): 
 The workflow needs these repository secrets: `MAC_CERTIFICATE_P12` and `MAC_CERTIFICATE_PASSWORD` (the
 Developer ID Application certificate with its key, exported as .p12 and base64-encoded), `ASC_KEY_P8`,
 `ASC_KEY_ID` and `ASC_ISSUER_ID` (an App Store Connect API key, for notarizing) and `BARK_RELEASES_TOKEN`
-(a token that can write releases on bark-releases).
+(a token that can write releases on bark-releases). `EVS_ACCOUNT_NAME` and `EVS_PASSWD`, a castlabs EVS
+account, are optional: with them the app is VMP-signed for Widevine ([VMP](#vmp-for-widevine)), and without
+them the run says it was not.
 
 ## Packing on a Mac
 
@@ -94,10 +96,12 @@ Everything is signed inside out with the hardened runtime and a timestamp. `bark
 Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
 need nothing of the app. Chromium's run in the helpers, each signed on its own: `bark-rune Helper
 (Renderer)` with `allow-jit`, for V8 (`apps/shell/macos/helper-renderer.entitlements`), `bark-rune Helper
-(GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), and the rest, which run the network,
-storage and audio services and the GPU process when SwiftShader is off, with nothing. None needs
-`allow-unsigned-executable-memory` or `disable-library-validation`: the helpers load only the framework,
-signed with the app. The framework and its `Libraries/` are signed too, before the helpers.
+(GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), the plain `bark-rune Helper`, which
+runs the utility processes (the network, storage and audio services, and Widevine's CDM), with
+`disable-library-validation` alone (`helper.entitlements`), since the CDM is Google's library, signed by
+Google's team, and the rest, the GPU process when SwiftShader is off among them, with nothing. None needs
+`allow-unsigned-executable-memory`, and the others load only the framework, signed with the app. The
+framework and its `Libraries/` are signed too, before the helpers.
 
 Chromium finds the helpers by the name of the executable that starts it (CEF's rule), which is why they are
 `bark-rune Helper`: Chromium takes a renderer's helper, and the GPU process's when SwiftShader may run,
@@ -111,3 +115,29 @@ identifier); an item something else made, such as an older workspace build, asks
 executable of a workspace run uses a stand-in key instead. The Rune app keeps no passkeys of its own (WebKit's are Safari's, and USB security keys
 go through `bark-security-key`), so it needs no keychain group, and with it no provisioning profile;
 `apps/shell/macos/Bark.provisionprofile` is what one would embed if that changes.
+
+## VMP for Widevine
+
+Chromium's pages play Widevine's protected media with Google's CDM, which Chromium's component updater
+fetches on first launch ([Chromium in Rune](rune-chromium.md#stage-4-widevine)). Widevine's license servers
+give their better streams only to a browser whose CDM host is signed for Verified Media Path (VMP), which
+castlabs' EVS does. Without it Widevine still plays at its lowest level (L3, software, unverified), and a
+site decides what that gets: many give it a lower resolution, and some (Netflix among them) refuse it.
+
+`scripts/pack-rune.sh` VMP-signs when `EVS_ACCOUNT_NAME` and `EVS_PASSWD` are set, with castlabs' client
+(`castlabs-evs`, installed into a throwaway Python environment), after staging the app and **before** Apple's
+signing: on macOS the VMP signatures are files that Apple's signature then seals with the rest (on Windows
+it would be the other way round). It signs the two files Chromium checks in the process the CDM runs in:
+`bark-rune Helper` (the signature goes in `Contents/Resources/bark-rune Helper.sig`) and the framework
+(`Chromium Embedded Framework.framework/Resources/Chromium Embedded Framework.sig`). castlabs'
+`vmp sign-pkg` knows only the layout of castlabs' Electron, so each file is signed on its own (`vmp sign`).
+
+To set it up:
+
+1. Make an EVS account: `python3 -m pip install castlabs-evs`, then `python3 -m castlabs_evs.account signup`.
+2. Ask castlabs (3pl@castlabs.com) for VMP of a custom Chromium (their "3PL" certification): EVS's free
+   signing covers castlabs' own Electron builds only, and signs Bark's CEF only once that is granted, after
+   castlabs' audit. Refresh the account's sign-in after (`python3 -m castlabs_evs.account reauth`).
+3. Set `EVS_ACCOUNT_NAME` and `EVS_PASSWD` as repository secrets, or in the environment of a local pack.
+
+castlabs' sign-in lasts about a month; each pack signs in again with the account, so nothing expires.

@@ -49,7 +49,7 @@ import type { NativeEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
-import { checkPages } from "../engine/trial/pages.ts"
+import { checkPages, checkWidevine } from "../engine/trial/pages.ts"
 
 /**
  * The installed app this runs from (`bundle.ts`): its version, baked in by `scripts/rune.ts`, and its
@@ -640,6 +640,11 @@ const launch = (
 									}),
 								),
 				)
+				if (pagesName === "Chromium") {
+					const tabs = browser.state().tabs.length
+					yield* checkWidevine(page.url())
+					yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
+				}
 				const second = browser.openTab("about:blank", true, "Today")
 				yield* wait(() => browser.activeTabId() === second && rows === 2)
 				const click = (id: number) => {

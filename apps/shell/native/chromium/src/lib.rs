@@ -2808,10 +2808,10 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             let Some(line) = command_line else { return };
-            // Chromium's calls to Google that a browser of Bark's does not make.
+            // Chromium's calls to Google that a browser of Bark's does not make. The component updater
+            // stays on for Widevine alone (`widevine`).
             for switch in [
                 "disable-background-networking",
-                "disable-component-update",
                 "disable-domain-reliability",
                 "disable-sync",
                 "no-default-browser-check",
@@ -2823,6 +2823,10 @@ wrap_app! {
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
             }
+            line.append_switch_with_value(
+                Some(&CefString::from("component-updater")),
+                Some(&CefString::from(WIDEVINE_ONLY)),
+            );
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
             // by every run in the workspace, would ask for the login password each time. Only Bark.app,
@@ -2862,11 +2866,99 @@ wrap_browser_process_handler! {
             for cmd in held {
                 apply(&cmd, std::ptr::null_mut());
             }
+            widevine();
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             // Asked from any of CEF's threads.
             schedule_pump(delay_ms);
+        }
+    }
+}
+
+/// Widevine's CDM, by its id among Chromium's components: Google's module that plays protected media.
+const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
+
+/// How the component updater runs (`--component-updater`): its periodic check, which would fetch every
+/// component Chromium registers, waits a year, so no session reaches it, and it sends Google no pings.
+/// Only `widevine` asks it for anything, and only for Widevine. A CDM installed before registers as
+/// Chromium starts, without asking.
+const WIDEVINE_ONLY: &str = "initial-delay=31536000,disable-pings";
+
+/// Whether Widevine's CDM is installed, which is when Chromium plays protected media with it.
+fn widevine_installed(updater: &ComponentUpdater) -> bool {
+    updater
+        .component_by_id(Some(&CefString::from(WIDEVINE)))
+        .is_some_and(|component| {
+            let version = CefString::from(&component.version()).to_string();
+            !version.is_empty() && version != "0.0.0.0"
+        })
+}
+
+/// Tells the shell where Widevine is (`engine/chromium/engine.ts`): `Ready`, `Pending` while its CDM is
+/// fetched, or `Unsupported` when it could not be.
+fn widevine_state(state: &str) {
+    emit("Widevine", 0, json!({ "state": state }));
+}
+
+/// Asks the component updater for Widevine's CDM, the one component it fetches, once Chromium's context is
+/// up: the first time to install it, and after that to update it. A page loaded before it is installed
+/// finds no key system until it loads again.
+fn widevine() {
+    widevine_state("Pending");
+    widevine_registered(0);
+}
+
+/// How often, and how many times, `widevine_registered` looks for Widevine among the components.
+const WIDEVINE_LOOK_MS: i64 = 250;
+const WIDEVINE_LOOKS: u32 = 120;
+
+/// Asks for Widevine's CDM once Chromium has registered its components, which it does a moment after its
+/// context is up: asked before, the updater does not know it.
+fn widevine_registered(looked: u32) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(updater) = component_updater_get() else {
+        return widevine_state("Unsupported");
+    };
+    if updater
+        .component_by_id(Some(&CefString::from(WIDEVINE)))
+        .is_none()
+    {
+        if looked >= WIDEVINE_LOOKS {
+            eprintln!("Chromium registered no Widevine component");
+            return widevine_state("Unsupported");
+        }
+        return later(
+            WIDEVINE_LOOK_MS,
+            Box::new(move || widevine_registered(looked + 1)),
+        );
+    }
+    // Installed on an earlier launch, it registered as Chromium started, and plays now.
+    if widevine_installed(&updater) {
+        widevine_state("Ready");
+    }
+    let mut done = BarkWidevine::new();
+    updater.update(
+        Some(&CefString::from(WIDEVINE)),
+        ComponentUpdatePriority::from(
+            sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_FOREGROUND,
+        ),
+        Some(&mut done),
+    );
+}
+
+wrap_component_update_callback! {
+    struct BarkWidevine;
+
+    impl ComponentUpdateCallback {
+        fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            let installed = component_updater_get().is_some_and(|updater| widevine_installed(&updater));
+            if !installed {
+                eprintln!("Widevine's CDM was not installed ({:?})", error.as_ref());
+            }
+            widevine_state(if installed { "Ready" } else { "Unsupported" });
         }
     }
 }
