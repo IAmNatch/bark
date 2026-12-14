@@ -15,7 +15,9 @@ const roots = [
 ]
 const layer = (file: string) => {
 	if (file === "apps/shell/src/macos/main.ts") return "entry"
-	if (file === "apps/shell/src/macos/Rune.ts") return "host"
+	if (file === "apps/ui/src/rune/flow.ts") return "integration-test"
+	if (file === "apps/shell/src/macos/Rune.ts" || file === "apps/shell/src/macos/NativeBridge.ts")
+		return "host"
 	if (file === "apps/shell/src/sync/host.ts") return "sync-host"
 	if (file.startsWith("apps/shell/src/macos/")) return "desktop"
 	if (file.startsWith("apps/shell/src/engine/trial/") || file.endsWith("/test-browser.ts")) return "trial"
@@ -40,6 +42,7 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["desktop", ["portable", "engine", "sync-host"]],
 	["host", ["sync-host", "browser", "desktop", "portable", "engine", "ui", "rune", "trial"]],
 	["trial", ["browser", "portable", "engine"]],
+	["integration-test", ["browser", "portable", "trial", "ui", "rune"]],
 ])
 const errors: string[] = []
 const scan = new Bun.Transpiler({ loader: "ts" })

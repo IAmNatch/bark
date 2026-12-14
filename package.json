@@ -30,7 +30,8 @@
 	"scripts": {
 		"dev": "bun apps/shell/scripts/desktop.ts dev",
 		"dev:rune": "cd apps/shell && bun scripts/rune.ts",
-		"test:rune": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
+		"test:rune": "vitest run --root apps/ui/src/rune --no-isolate --maxWorkers=6",
+		"test:rune:native": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
 		"check:engine": "bun scripts/check-engine.ts",
 		"build": "bun apps/shell/scripts/desktop.ts build",
 		"typecheck": "bun scripts/effect-rules.ts && turbo typecheck",

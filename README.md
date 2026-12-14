@@ -89,7 +89,9 @@ send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Developing
 
-Run `bun run test:rune` to exercise Rune with a temporary profile. Use `bun run bench:rune --offscreen`
+Run `bun run test:rune` for the headless suite or `bun run test:rune Flows -t "switches profiles"`
+for one interaction. See [Checking Rune](docs/engines.md#checking-rune) for screenshots, fixtures
+and macOS integration tests. Use `bun run bench:rune --offscreen`
 to measure rendering at a simulated 144 Hz.
 
 Environment variables for development:
@@ -109,7 +111,7 @@ Environment variables for development:
 anti-slop and test-slop, by way of Maple), `bun run format`, `bun run test:once`, `bun run knip`.
 
 `bun run format:check` checks the formatting without changing anything, and `bun run check:engine` checks
-layer imports and builds the sidebar store without a host. `bun run test:rune` and the Rust tests check the Rune host
+layer imports and builds the sidebar store without a host. `bun run test:rune:native` and the Rust tests check the Rune host
 (see [Checking Rune](docs/engines.md#checking-rune)).
 
 ## Releases

@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest"
+import { waitFor } from "./wait-for.ts"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import type { Patch } from "./Host.ts"
 import { settingsFrame } from "./Settings.ts"
@@ -50,12 +51,12 @@ it("sizes the sheet as its media queries do", () => {
 it("slides the navigation's indicator to the chosen section over 230ms", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-nav-indicator")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-nav-indicator")).toBeDefined())
 		const indicator = () => projected(patches).named("settings-nav-indicator")[0]?.attrs
 		expect(indicator()).toMatchObject({ shift: "0 0", shiftMs: "230" })
 		doc.input({ kind: "click", id: doc.find("Profiles")! })
 		// Two rows of 40 down, with the 2 between each.
-		await vi.waitFor(() => expect(indicator()).toMatchObject({ shift: "0 84", shiftMs: "230" }))
+		await waitFor(() => expect(indicator()).toMatchObject({ shift: "0 84", shiftMs: "230" }))
 	} finally {
 		doc.dispose()
 	}
@@ -64,7 +65,7 @@ it("slides the navigation's indicator to the chosen section over 230ms", async (
 it("hands the host each part's CSS radius, which draws the squircle and leaves circles round", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
 		const { named } = projected(patches)
 		// `border-radius: 15px` under `corner-shape: squircle`: the host scales it, as for every surface
 		// (`Corner::of` in `paint.rs`), so a recipe that scaled it too would draw it twice as tight.
@@ -80,7 +81,7 @@ it("hands the host each part's CSS radius, which draws the squircle and leaves c
 it("shows a shut select as its chosen option, and its list with the keyboard on that option", async () => {
 	const { doc, patches, controls } = settings("General")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-select")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-select")).toBeDefined())
 		const select = () => projected(patches).named("settings-select")[0]!
 		const options = () => projected(patches).tagged("option")
 		expect(select().attrs).toMatchObject({ select: "12 20 6", chosen: "Google", height: "30" })
@@ -91,7 +92,7 @@ it("shows a shut select as its chosen option, and its list with the keyboard on 
 		expect(shown.map((option) => option.attrs.value)).toEqual(["Google"])
 
 		doc.input({ kind: "click", id: shown[0]!.id })
-		await vi.waitFor(() => expect(select().attrs.expanded).toBe("1"))
+		await waitFor(() => expect(select().attrs.expanded).toBe("1"))
 		expect(options().every((option) => option.attrs.hidden === undefined)).toBe(true)
 		expect(options().map((option) => option.attrs.check)).toEqual([
 			"1",
@@ -107,7 +108,7 @@ it("shows a shut select as its chosen option, and its list with the keyboard on 
 		expect(controls.findLast((line) => line.includes('"focus"'))).toContain(asked)
 
 		doc.input({ kind: "keydown", id: shown[0]!.id, value: "Escape" })
-		await vi.waitFor(() => expect(select().attrs).not.toHaveProperty("expanded"))
+		await waitFor(() => expect(select().attrs).not.toHaveProperty("expanded"))
 	} finally {
 		doc.dispose()
 	}
@@ -116,7 +117,7 @@ it("shows a shut select as its chosen option, and its list with the keyboard on 
 it("draws a range as Chromium's: an 8 point track 140 long under a 16 point thumb", async () => {
 	const { doc, patches } = settings("Appearance")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-range")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-range")).toBeDefined())
 		const { named, tagged } = projected(patches)
 		const range = tagged("input").find((item) => item.attrs.slider !== undefined)
 		expect(range?.attrs).toMatchObject({ width: "140", height: "16", slider: "8 16" })
@@ -131,7 +132,7 @@ it("draws a range as Chromium's: an 8 point track 140 long under a 16 point thum
 it("keeps a theme's column as wide as the others whatever its name is", async () => {
 	const { doc, patches } = settings("Appearance")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-theme")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-theme")).toBeDefined())
 		const { named } = projected(patches)
 		expect(named("settings-themes")[0]?.attrs).toMatchObject({ gap: "14" })
 		for (const name of ["settings-theme", "settings-theme-pick", "settings-theme-name"])
@@ -145,11 +146,11 @@ it("keeps a theme's column as wide as the others whatever its name is", async ()
 it("opens a profile's menu where its button is", async () => {
 	const { doc, patches, commands } = settings("Profiles")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-icon-button")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-icon-button")).toBeDefined())
 		// The native side reports where an `anchor` is with its click.
 		expect(projected(patches).named("settings-icon-button")[0]?.attrs).toMatchObject({ anchor: "1" })
 		doc.input({ kind: "click", id: doc.find("settings-icon-button")!, rect: [865, 232, 30, 30] })
-		await vi.waitFor(() => expect(commands).toContainEqual(expect.objectContaining({ x: 880, y: 247 })))
+		await waitFor(() => expect(commands).toContainEqual(expect.objectContaining({ x: 880, y: 247 })))
 		expect(commands.at(-1)).toMatchObject({ _tag: "ShowProfileMenu" })
 	} finally {
 		doc.dispose()
@@ -159,7 +160,7 @@ it("opens a profile's menu where its button is", async () => {
 it("names what its parts do under the pointer as their `:hover` rules do", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
 		const { named, tagged } = projected(patches)
 		// `background: var(--key)` takes the place of the control's own fill, where a wash over it
 		// would light a dark sheet's button, whose two fills are the same.
@@ -196,7 +197,7 @@ it("names what its parts do under the pointer as their `:hover` rules do", async
 it("scrolls under the system's scroll bar and breaks what a row says as `text-wrap: pretty` does", async () => {
 	const { doc, patches } = settings("General")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-card")).toBeDefined())
 		const { named, tagged } = projected(patches)
 		for (const name of ["settings-nav", "settings-content"])
 			expect(named(name)[0]?.attrs).toMatchObject({ scroll: "1", scrollBar: "1" })
@@ -219,26 +220,26 @@ it("scrolls under the system's scroll bar and breaks what a row says as `text-wr
 it("puts a profile's name back on Escape, and closes the sheet on the next one", async () => {
 	const { doc, patches, commands } = settings("Profiles")
 	try {
-		await vi.waitFor(() => expect(doc.find("settings-profile-name")).toBeDefined())
+		await waitFor(() => expect(doc.find("settings-profile-name")).toBeDefined())
 		const field = doc.find("settings-profile-name")!
 		const shown = () => projected(patches).named("settings-profile-name")[0]?.attrs.value
 		const name = shown()
 		doc.input({ id: field, kind: "input", value: "Renamed" })
-		await vi.waitFor(() => expect(shown()).toBe("Renamed"))
+		await waitFor(() => expect(shown()).toBe("Renamed"))
 		// The key reaches the field and then the document, as it bubbles in a page.
 		doc.input({ id: field, kind: "keydown", value: "Escape" })
-		await vi.waitFor(() => expect(shown()).toBe(name))
+		await waitFor(() => expect(shown()).toBe(name))
 		expect(commands).toEqual([])
 		doc.input({ id: field, kind: "input", value: "Renamed" })
 		doc.input({ id: field, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toContainEqual(
 				expect.objectContaining({ _tag: "RenameProfile", name: "Renamed" }),
 			),
 		)
 		expect(commands).toHaveLength(1)
 		doc.input({ id: field, kind: "keydown", value: "Escape" })
-		await vi.waitFor(() => expect(commands.at(-1)).toMatchObject({ _tag: "CloseOverlay" }))
+		await waitFor(() => expect(commands.at(-1)).toMatchObject({ _tag: "CloseOverlay" }))
 	} finally {
 		doc.dispose()
 	}

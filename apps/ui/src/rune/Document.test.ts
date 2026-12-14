@@ -1,3 +1,4 @@
+import { waitFor } from "./wait-for.ts"
 import { ArchivedTabId, DownloadId } from "@bark/protocol"
 import type { Patch } from "./Host.ts"
 import { expect, it, vi } from "vitest"
@@ -33,7 +34,7 @@ it("routes the same Rune element keys to the owning Little Arc and ignores disab
 	const first = documentFixture("view=little&id=first", littleState)
 	const second = documentFixture("view=little&id=second", littleState)
 	try {
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(first.doc.find("Back")).toBeDefined()
 			expect(second.doc.find("Back")).toBeDefined()
 		})
@@ -42,12 +43,12 @@ it("routes the same Rune element keys to the owning Little Arc and ignores disab
 		expect(second.doc.input({ kind: "click", id: second.doc.find("Forward")! })).toBe(false)
 		second.doc.input({ kind: "click", id: back })
 		first.doc.input({ kind: "click", id: first.doc.find("little-arc-open")! })
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(first.commands).toEqual([{ _tag: "OpenLittleArcInWindow", id: "first" }])
 			expect(second.commands).toEqual([{ _tag: "NavigateLittleArc", id: "second", navigation: "Back" }])
 		})
 		second.state({ ...littleState, littleArcs: littleState.littleArcs.slice(0, 1) })
-		await vi.waitFor(() => expect(second.doc.find("Back")).toBeUndefined())
+		await waitFor(() => expect(second.doc.find("Back")).toBeUndefined())
 		expect(second.doc.input({ kind: "click", id: back })).toBe(false)
 	} finally {
 		first.doc.dispose()
@@ -62,22 +63,22 @@ it("accepts native edits, hides a dismissed palette and routes subsequent keyboa
 	})
 	try {
 		const name = "Search or enter URL"
-		await vi.waitFor(() => expect(doc.find(name)).toBeDefined())
+		await waitFor(() => expect(doc.find(name)).toBeDefined())
 		const field = doc.find(name)!
 		doc.input({ id: field, kind: "input", value: "example.org" })
-		await vi.waitFor(() => expect(doc.find("example.org")).toEqual(field))
+		await waitFor(() => expect(doc.find("example.org")).toEqual(field))
 		doc.input({ id: field, kind: "input", value: "exam" })
-		await vi.waitFor(() => expect(doc.find("exam")).toEqual(field))
+		await waitFor(() => expect(doc.find("exam")).toEqual(field))
 		state({
 			...testBrowser,
 			overlay: { _tag: "NewMenu", anchor: { x: 220, y: 600, width: 28, height: 28 } },
 		})
-		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		expect(doc.input({ id: field, kind: "keydown", value: "Enter" })).toBe(false)
 		doc.input({ id: 0, kind: "keydown", value: "ArrowUp" })
-		await vi.waitFor(() => expect(doc.find("highlighted")).toBeDefined())
+		await waitFor(() => expect(doc.find("highlighted")).toBeDefined())
 		doc.input({ id: 0, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands.filter((command) => command._tag !== "FinishedOverlayExit")).toEqual([
 				{ _tag: "RunAction", id: "NewTab" },
 			]),
@@ -95,19 +96,19 @@ it("replays repeated Little Arc confirmations and returns to the current page ti
 			littleArcs: littleState.littleArcs.map((page) => ({ ...page, toast: { id, kind: "CopiedUrl" } })),
 		})
 	try {
-		await vi.waitFor(() => expect(doc.find("little-arc-page")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-page")).toBeDefined())
 		copy(1)
-		await vi.waitFor(() => expect(doc.find("little-arc-toast")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-toast")).toBeDefined())
 		const first = doc.find("little-arc-toast")
 		expect(doc.find("little-arc-page")).toBeUndefined()
 		expect(doc.find("spark")).toBeDefined()
 		copy(2)
-		await vi.waitFor(() => {
+		await waitFor(() => {
 			expect(doc.find("little-arc-toast")).toBeDefined()
 			expect(doc.find("little-arc-toast")).not.toBe(first)
 		})
 		state(littleState)
-		await vi.waitFor(() => expect(doc.find("little-arc-page")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-page")).toBeDefined())
 		expect(doc.find("little-arc-toast")).toBeUndefined()
 		expect(doc.find("spark")).toBeUndefined()
 	} finally {
@@ -116,6 +117,7 @@ it("replays repeated Little Arc confirmations and returns to the current page ti
 })
 
 it("waits for the Rune cover and preserves the privacy decision when skipping the build", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 	const { doc, commands, state } = documentFixture("view=overlay", {
 		...testBrowser,
 		arcImport: { _tag: "NotFound" },
@@ -123,25 +125,28 @@ it("waits for the Rune cover and preserves the privacy decision when skipping th
 		overlay: { _tag: "Intro", onboarding: true },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.coverDrawn()
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Building"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Building"))
 		const key = (value: string) => doc.input({ kind: "keydown", value, id: 0 })
 		key("Escape")
-		await vi.waitFor(() => expect(doc.find("Get Started")).toBeDefined())
+		await waitFor(() => expect(doc.find("Get Started")).toBeDefined())
 		const privacy = doc.find("Share anonymous usage")!
 		doc.input({ id: privacy, kind: "click" })
 		key("Enter")
-		await vi.waitFor(() => expect(doc.find("Dusk")).toBeDefined())
+		await waitFor(() => expect(doc.find("Dusk")).toBeDefined())
 		expect(commands).toContainEqual({ _tag: "SetUsageSharing", enabled: false })
 		expect(doc.input({ id: privacy, kind: "click" })).toBe(false)
 		doc.input({ id: doc.find("Start Browsing")!, kind: "click" })
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Returning"))
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "CloseOverlay" }))
+		await waitFor(() => expect(doc.introPhase()).toBe("Returning"))
+		await vi.advanceTimersByTimeAsync(520)
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "CloseOverlay" }))
 		state(testBrowser)
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Opening"))
-		await vi.waitFor(() => expect(doc.introPhase()).toBe(""), { timeout: 2000 })
+		await waitFor(() => expect(doc.introPhase()).toBe("Opening"))
+		await vi.advanceTimersByTimeAsync(1000)
+		await waitFor(() => expect(doc.introPhase()).toBe(""))
 	} finally {
+		vi.useRealTimers()
 		doc.dispose()
 	}
 })
@@ -167,16 +172,16 @@ it("imports only the Chromium data selected in native onboarding and can continu
 	}
 	const { doc, commands, state } = documentFixture("view=overlay", initial)
 	const click = async (name: string) => {
-		await vi.waitFor(() => expect(doc.find(name), name).toBeDefined())
+		await waitFor(() => expect(doc.find(name), name).toBeDefined())
 		doc.input({ kind: "click", id: doc.find(name)! })
 	}
 	try {
-		await vi.waitFor(() => expect(doc.introPhase()).toBe("Covering"))
+		await waitFor(() => expect(doc.introPhase()).toBe("Covering"))
 		doc.input({ kind: "keydown", value: "Escape", id: 0 })
 		await click("Get Started")
 		await click("History")
 		await click("Import 3 Bookmarks")
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toContainEqual({
 				_tag: "ImportFromChromium",
 				selection: { profileId: "work", bookmarks: true, history: false },
@@ -184,7 +189,7 @@ it("imports only the Chromium data selected in native onboarding and can continu
 		)
 		state({ ...initial, chromiumImport: { _tag: "Importing", step: "Bookmarks" } })
 		await click("Continue")
-		await vi.waitFor(() => expect(doc.find("Dusk")).toBeDefined())
+		await waitFor(() => expect(doc.find("Dusk")).toBeDefined())
 		expect(commands.filter((c) => c._tag === "ImportFromChromium")).toHaveLength(1)
 	} finally {
 		doc.dispose()
@@ -203,17 +208,17 @@ it("releases Peek input once and restores it when a palette interrupts its exit"
 		},
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("peek-card")).toBeDefined())
+		await waitFor(() => expect(doc.find("peek-card")).toBeDefined())
 		state(testBrowser)
 		state(testBrowser)
 		state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
-		await vi.waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
+		await waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
 		state(testBrowser)
 		state({
 			...testBrowser,
 			overlay: { _tag: "NewMenu", anchor: { x: 10, y: 30, width: 20, height: 20 } },
 		})
-		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		const hitTest = { op: "control", id: 3, action: "hitTest" }
 		expect(controls.filter((line) => line.includes('"hitTest"')).map((line) => JSON.parse(line))).toEqual(
 			[
@@ -241,11 +246,11 @@ it("fades the last frame of each overlay that borrows the palette's layer, and o
 			{ _tag: "Settings", section: null },
 			{ _tag: "NewMenu", anchor: { x: 10, y: 30, width: 20, height: 20 } },
 		] as const
-		await vi.waitFor(() => expect(closed()).toHaveLength(1))
+		await waitFor(() => expect(closed()).toHaveLength(1))
 		for (const [index, overlay] of overlays.entries()) {
 			state({ ...testBrowser, overlay })
 			state(testBrowser)
-			await vi.waitFor(() => expect(closed()).toHaveLength(index + 2))
+			await waitFor(() => expect(closed()).toHaveLength(index + 2))
 		}
 		// The document starts closed, then each overlay closes in turn.
 		expect(closed().map((line) => line.duration)).toEqual([
@@ -272,7 +277,7 @@ it("tells an anchored panel the point it hangs from, in units of its own box", a
 	}
 	try {
 		// The new menu's arrow tip, 4 above the plus's top middle (`.new-menu`'s `transform-origin`).
-		await vi.waitFor(() => expect(doc.find("new-menu")).toBeDefined())
+		await waitFor(() => expect(doc.find("new-menu")).toBeDefined())
 		expect(hangs("new-menu")).toEqual([314, 596])
 		// The site controls' arrow tip, 3 under the sliders button's bottom middle (`.site-layer`).
 		state({
@@ -293,7 +298,7 @@ it("tells an anchored panel the point it hangs from, in units of its own box", a
 				boost: null,
 			},
 		})
-		await vi.waitFor(() => expect(doc.find("site-popover")).toBeDefined())
+		await waitFor(() => expect(doc.find("site-popover")).toBeDefined())
 		const [x, y] = hangs("site-popover")
 		expect([x, y]).toEqual([expect.closeTo(314, 6), expect.closeTo(631, 6)])
 	} finally {
@@ -317,12 +322,12 @@ it("keeps the palette query focused while a visible completion is accepted and c
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
+		await waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
 		const field = doc.find("Search or enter URL")!
 		expect(projected(patches).get(field)?.attrs).toMatchObject({ navigate: "1", autofocus: "1" })
 		expect(projected(patches).get(field)?.attrs.completion).toBeUndefined()
 		doc.input({ id: field, kind: "input", value: "exam" })
-		await vi.waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
 		const items = projected(patches)
 		expect(items.get(field)?.attrs.completion).toBe("ple.org")
 		expect(items.get(doc.find("palette-completion")!)?.attrs).toMatchObject({ absolute: "1", inert: "1" })
@@ -332,7 +337,7 @@ it("keeps the palette query focused while a visible completion is accepted and c
 			expect(items.get(text!)?.attrs.pre).toBe("1")
 		}
 		doc.input({ id: field, kind: "keydown", value: "Tab" })
-		await vi.waitFor(() => expect(projected(patches).get(field)?.attrs.value).toBe("example.org"))
+		await waitFor(() => expect(projected(patches).get(field)?.attrs.value).toBe("example.org"))
 		expect(doc.find("palette-completion")).toBeUndefined()
 		expect(projected(patches).get(field)?.attrs.completion).toBeUndefined()
 	} finally {
@@ -357,12 +362,12 @@ it("moves the Archive highlight from the focused search field and restores that 
 		overlay: { _tag: "Archive" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Search the Archive")).toBeDefined())
+		await waitFor(() => expect(doc.find("Search the Archive")).toBeDefined())
 		const field = doc.find("Search the Archive")!
 		expect(projected(patches).get(field)?.attrs).toMatchObject({ navigate: "1", autofocus: "1" })
 		doc.input({ id: field, kind: "keydown", value: "ArrowDown" })
 		doc.input({ id: field, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "RestoreArchivedTab", id: "second" }))
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "RestoreArchivedTab", id: "second" }))
 	} finally {
 		doc.dispose()
 	}
@@ -371,9 +376,9 @@ it("moves the Archive highlight from the focused search field and restores that 
 it("drops only the shortcut from a narrow Little Arc and brings it back when the window grows", async () => {
 	const { doc, patches } = documentFixture("view=little&id=first", littleState)
 	try {
-		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
 		doc.resize({ width: 420, height: 520 })
-		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeUndefined())
+		await waitFor(() => expect(doc.find("little-arc-keys")).toBeUndefined())
 		// The web's toolbar keeps the address at every width: the title is what gives way.
 		expect(doc.find("little-arc-address")).toBeDefined()
 		const narrow = projected(patches)
@@ -382,7 +387,7 @@ it("drops only the shortcut from a narrow Little Arc and brings it back when the
 		expect(narrow.get(doc.find("little-arc-address")!)?.attrs.shrink).toBe("1")
 		expect(narrow.get(doc.find("little-arc-open")!)?.attrs["padding-right"]).toBe("10")
 		doc.resize({ width: 900, height: 520 })
-		await vi.waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("little-arc-keys")).toBeDefined())
 		expect(projected(patches).get(doc.find("little-arc-open")!)?.attrs["padding-right"]).toBe("4")
 	} finally {
 		doc.dispose()
@@ -400,7 +405,7 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 		return picture.children.map((id) => items.get(id)?.attrs.src).find(Boolean)
 	}
 	try {
-		await vi.waitFor(() => expect(doc.find("Gold")).toBeDefined())
+		await waitFor(() => expect(doc.find("Gold")).toBeDefined())
 		const swatches = [...projected(patches).values()].filter(
 			(item) => item.attrs.class === "settings-theme-swatch",
 		)
@@ -411,9 +416,9 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 		}
 		expect(selected()).toBe("./app-icons/Default.webp")
 		doc.input({ id: doc.find("Gold")!, kind: "click" })
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "SetAppIcon", icon: "Gold" }))
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "SetAppIcon", icon: "Gold" }))
 		state({ ...initial, appIcon: "Gold" })
-		await vi.waitFor(() => expect(selected()).toBe("./app-icons/Gold.webp"))
+		await waitFor(() => expect(selected()).toBe("./app-icons/Gold.webp"))
 		expect(projected(patches).get(doc.find("settings-app-icon-hero")!)?.attrs).toMatchObject({
 			width: "64",
 			height: "64",
@@ -432,18 +437,18 @@ it("expands the download preview without moving its bottom edge or losing the cl
 	})
 	const card = () => projected(patches).get(doc.find("dl-card")!)!.attrs
 	try {
-		await vi.waitFor(() => expect(doc.find("dl-show-all")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-show-all")).toBeDefined())
 		const preview = card()
 		doc.input({ kind: "click", id: doc.find("dl-show-all")! })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toContainEqual({ _tag: "OpenDownloads", anchor: null, expanded: true }),
 		)
 		state({ ...testBrowser, overlay: { ...open, expanded: true } })
-		await vi.waitFor(() => expect(doc.find("dl-header")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-header")).toBeDefined())
 		expect(Number(card().width)).toBeGreaterThan(Number(preview.width))
 		expect(Number(card().top) + Number(card().height)).toBe(Number(preview.top) + Number(preview.height))
 		doc.input({ kind: "click", id: doc.find("Close")! })
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "CloseOverlay" }))
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "CloseOverlay" }))
 	} finally {
 		doc.dispose()
 	}
@@ -457,14 +462,14 @@ it.each(["meta", "ctrl"])(
 			overlay: { _tag: "Feedback", sending: false, failed: false },
 		})
 		try {
-			await vi.waitFor(() => expect(doc.find("feedback-details")).toBeDefined())
+			await waitFor(() => expect(doc.find("feedback-details")).toBeDefined())
 			doc.input({ id: doc.find("feedback-field")!, kind: "input", value: "Sidebar width" })
-			await vi.waitFor(() => expect(doc.find("Sidebar width")).toBeDefined())
+			await waitFor(() => expect(doc.find("Sidebar width")).toBeDefined())
 			const id = doc.find("feedback-details")!
 			doc.input({ id, kind: "keydown", value: "Enter" })
 			expect(commands).toHaveLength(0)
 			doc.input({ id, kind: "keydown", value: "Enter", [modifier]: true })
-			await vi.waitFor(() =>
+			await waitFor(() =>
 				expect(commands).toEqual([
 					expect.objectContaining({ _tag: "SubmitFeedback", title: "Sidebar width" }),
 				]),
@@ -481,7 +486,7 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("palette-detail")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-detail")).toBeDefined())
 		const items = new Map<number, Patch["put"][number]>()
 		// SAFETY: the fixture records the patches this host serialized for the native process.
 		for (const line of patches)
@@ -511,15 +516,15 @@ it("names a replaced selection an insertion, so the palette keeps completing wha
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
+		await waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
 		const field = doc.find("Search or enter URL")!
 		doc.input({ id: field, kind: "input", value: "example.org/1", inputType: "insertText" })
-		await vi.waitFor(() => expect(doc.find("example.org/1")).toEqual(field))
+		await waitFor(() => expect(doc.find("example.org/1")).toEqual(field))
 		// Typed over the whole query: shorter than before, and still typing.
 		doc.input({ id: field, kind: "input", value: "exam", inputType: "insertText" })
-		await vi.waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
+		await waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
 		doc.input({ id: field, kind: "input", value: "exa", inputType: "deleteContentBackward" })
-		await vi.waitFor(() => expect(doc.find("exa")).toEqual(field))
+		await waitFor(() => expect(doc.find("exa")).toEqual(field))
 		expect(doc.find("palette-rest")).toBeUndefined()
 	} finally {
 		doc.dispose()
@@ -532,7 +537,7 @@ it("gives a key to the focused part, then the document, and presses a button onl
 		overlay: { _tag: "Settings", section: null },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Appearance")).toBeDefined())
+		await waitFor(() => expect(doc.find("Appearance")).toBeDefined())
 		const items = projected(patches)
 		const general = doc.find("General")!
 		const appearance = doc.find("Appearance")!
@@ -540,7 +545,7 @@ it("gives a key to the focused part, then the document, and presses a button onl
 		expect(items.get(general)?.attrs.tabindex).toBe("0")
 		expect(items.get(appearance)?.attrs.tabindex).toBe("-1")
 		doc.input({ id: general, kind: "keydown", value: "ArrowDown" })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(controls.map((line) => JSON.parse(line))).toContainEqual(
 				expect.objectContaining({ action: "focus", data: String(appearance) }),
 			),
@@ -550,7 +555,7 @@ it("gives a key to the focused part, then the document, and presses a button onl
 		expect(doc.input({ id: close, kind: "keydown", value: "Enter", meta: true })).toBe(true)
 		expect(commands).toEqual([])
 		doc.input({ id: close, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
+		await waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
 	} finally {
 		doc.dispose()
 	}
@@ -563,14 +568,14 @@ it("presses the sheet's main button for Return wherever the keyboard is, and onl
 		overlay: { _tag: "ArcImport" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
+		await waitFor(() => expect(doc.find("arc-sheet")).toBeDefined())
 		// The sheet takes focus itself, so Return is not the first button's.
 		expect(projected(patches).get(doc.find("arc-sheet")!)?.attrs.tabindex).toBe("-1")
 		doc.input({ id: 0, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
+		await waitFor(() => expect(commands).toEqual([{ _tag: "CloseOverlay" }]))
 		// On a focused button the document still answers, and cancels that button's own press.
 		doc.input({ id: doc.find("arc-button")!, kind: "keydown", value: "Enter" })
-		await vi.waitFor(() => expect(commands).toHaveLength(2))
+		await waitFor(() => expect(commands).toHaveLength(2))
 		await new Promise((resolve) => setTimeout(resolve, 30))
 		expect(commands).toHaveLength(2)
 	} finally {
@@ -585,9 +590,9 @@ it("sends a sync request from Settings on its own channel, never as a command", 
 		overlay: { _tag: "Settings", section: "Profiles" },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Sync now")).toBeDefined())
+		await waitFor(() => expect(doc.find("Sync now")).toBeDefined())
 		doc.input({ id: doc.find("Sync now")!, kind: "click" })
-		await vi.waitFor(() => expect(syncs).toEqual([{ _tag: "Now" }]))
+		await waitFor(() => expect(syncs).toEqual([{ _tag: "Now" }]))
 		expect(commands).toEqual([])
 	} finally {
 		doc.dispose()
@@ -623,26 +628,26 @@ it("draws no control for what the host says it cannot do, and every one where it
 	const { doc, state, patches } = documentFixture("view=overlay", settings)
 	const texts = () => [...projected(patches).values()].map((item) => item.text)
 	try {
-		await vi.waitFor(() => expect(doc.find("Open Archive")).toBeDefined())
+		await waitFor(() => expect(doc.find("Open Archive")).toBeDefined())
 		expect(doc.find("Agents")).toBeDefined()
 		expect(doc.find("Ask before quitting")).toBeDefined()
 		state({ ...settings, ...limits })
-		await vi.waitFor(() => expect(doc.find("Ask before quitting")).toBeUndefined())
+		await waitFor(() => expect(doc.find("Ask before quitting")).toBeUndefined())
 		expect(doc.find("Agents")).toBeUndefined()
 		expect(doc.find("About")).toBeDefined()
 		expect(doc.find("Open Archive")).toBeDefined()
 
 		state({ ...settings, overlay: { _tag: "Settings", section: "About" } })
-		await vi.waitFor(() => expect(texts()).toContain("Software update"))
+		await waitFor(() => expect(texts()).toContain("Software update"))
 		state({ ...settings, ...limits, overlay: { _tag: "Settings", section: "About" } })
-		await vi.waitFor(() => expect(texts()).not.toContain("Software update"))
+		await waitFor(() => expect(texts()).not.toContain("Software update"))
 		expect(texts()).toContain("Keyboard shortcuts")
 
 		state(controls)
-		await vi.waitFor(() => expect(doc.find("Developer Tools")).toBeDefined())
+		await waitFor(() => expect(doc.find("Developer Tools")).toBeDefined())
 		expect(texts()).toEqual(expect.arrayContaining(["Camera", "Apps", "Sound", "Zoom"]))
 		state({ ...controls, ...limits })
-		await vi.waitFor(() => expect(doc.find("Developer Tools")).toBeUndefined())
+		await waitFor(() => expect(doc.find("Developer Tools")).toBeUndefined())
 		expect(doc.find("Copy Link")).toBeDefined()
 		expect(texts()).toContain("Zoom")
 		expect(texts()).not.toContain("Camera")
@@ -671,9 +676,9 @@ it("asks for a download's menu where it was right-clicked, for a host that draws
 		overlay: { _tag: "Downloads", expanded: true, anchor: null },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-tile")).toBeDefined())
 		doc.input({ kind: "contextmenu", id: doc.find("dl-tile")!, x: 120.4, y: 310.6 })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toEqual([{ _tag: "ShowDownloadMenu", id: "d1", x: 120, y: 311 }]),
 		)
 	} finally {
@@ -698,7 +703,7 @@ it("carries a finished download out by the button that fills its row, and still 
 		overlay: { _tag: "Downloads", expanded: false, anchor: null },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("dl-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("dl-row")).toBeDefined())
 		const row = doc.find("dl-row")!
 		// The press lands on the button, the innermost part: the renderer is told whose drag it starts.
 		// SAFETY: the fixture records the patches this host serialized for the native process.
@@ -706,9 +711,9 @@ it("carries a finished download out by the button that fills its row, and still 
 		const open = items.findLast((item) => item.attrs.class?.split(" ").includes("dl-open"))
 		expect(open?.attrs.dragSource).toBe(String(row))
 		doc.input({ kind: "dragstart", id: row })
-		await vi.waitFor(() => expect(commands).toEqual([{ _tag: "DragDownload", id: "d1" }]))
+		await waitFor(() => expect(commands).toEqual([{ _tag: "DragDownload", id: "d1" }]))
 		doc.input({ kind: "click", id: open!.id })
-		await vi.waitFor(() => expect(commands).toContainEqual({ _tag: "OpenDownload", id: "d1" }))
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "OpenDownload", id: "d1" }))
 	} finally {
 		doc.dispose()
 	}
@@ -737,9 +742,9 @@ it("updates permission rows and action feedback in an open site panel", async ()
 	try {
 		const click = (name: string) => doc.input({ kind: "click", id: doc.find(name)! })
 		// A row is named by what it says, as the web's accessible name joins its text.
-		await vi.waitFor(() => expect(doc.find("Camera Ask")).toBeDefined())
+		await waitFor(() => expect(doc.find("Camera Ask")).toBeDefined())
 		click("Camera Ask")
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(commands).toContainEqual({
 				_tag: "SetSitePermission",
 				permission: "Camera",
@@ -753,13 +758,13 @@ it("updates permission rows and action feedback in an open site panel", async ()
 				permissions: { ...initial.site.permissions, Camera: "Allow", Microphone: "Block" },
 			},
 		})
-		await vi.waitFor(() => expect(doc.find("Camera Allowed")).toBeDefined())
+		await waitFor(() => expect(doc.find("Camera Allowed")).toBeDefined())
 		expect(doc.find("Microphone Blocked")).toBeDefined()
 		click("Sound On")
 		click("Zoom In")
 		click("boost-row-button")
 		click("Copy Link")
-		await vi.waitFor(() => expect(doc.find("Copied")).toBeDefined())
+		await waitFor(() => expect(doc.find("Copied")).toBeDefined())
 		expect(commands).toContainEqual({ _tag: "ToggleSiteMuted" })
 		expect(commands).toContainEqual({ _tag: "ZoomSite", direction: "In" })
 		expect(commands).toContainEqual({ _tag: "ZapElements" })

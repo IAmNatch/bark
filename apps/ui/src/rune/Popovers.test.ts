@@ -1,5 +1,6 @@
+import { waitFor } from "./wait-for.ts"
 import { type BrowserState, MenuId, PromptId } from "@bark/protocol"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { testBrowser } from "../test-shell.ts"
 import { documentFixture, sidebar } from "./fixture.ts"
 import type { Patch } from "./Host.ts"
@@ -44,7 +45,7 @@ it("lets the site controls be as tall as their sections, scrolling them in a sho
 		site,
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("site-popover")).toBeDefined())
+		await waitFor(() => expect(doc.find("site-popover")).toBeDefined())
 		const items = projected(patches)
 		const panel = items.get(doc.find("site-popover")!)!.attrs
 		// No height of its own: fewer rows make a shorter panel, and the window only limits it.
@@ -70,7 +71,7 @@ it("offers an extension's pin half there under the pointer, and keeps a pinned o
 		site,
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("site-pin")).toBeDefined())
+		await waitFor(() => expect(doc.find("site-pin")).toBeDefined())
 		const pins = [...projected(patches).values()].filter((item) => item.attrs.class?.includes("site-pin"))
 		// `.site-extension:hover .site-pin { opacity: 0.5 }`, and `.pinned` is always 1.
 		expect(pins.map((pin) => pin.attrs.reveal)).toEqual([undefined, "0.5"])
@@ -90,7 +91,7 @@ it("draws a prompt with no arrow when its address is in the hidden sidebar", asy
 	const shown = { ...sidebar(1), overlay: { _tag: "PermissionPrompt" as const }, prompt }
 	const { doc, patches, state } = documentFixture("view=overlay", shown)
 	try {
-		await vi.waitFor(() => expect(doc.find("prompt-popover")).toBeDefined())
+		await waitFor(() => expect(doc.find("prompt-popover")).toBeDefined())
 		const attrs = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
 		const arrow = doc.find("site-arrow")!
 		expect(projected(patches).get(arrow)!.attrs.hidden).toBeUndefined()
@@ -100,7 +101,7 @@ it("draws a prompt with no arrow when its address is in the hidden sidebar", asy
 		expect(attrs("prompt-frame")["margin-top"]).toBe("14")
 		expect(attrs("prompt-buttons")).toMatchObject({ "margin-top": "16", columns: "3" })
 		state({ ...shown, sidebarVisible: false })
-		await vi.waitFor(() => expect(projected(patches).get(arrow)!.attrs.hidden).toBe("1"))
+		await waitFor(() => expect(projected(patches).get(arrow)!.attrs.hidden).toBe("1"))
 		expect(attrs("prompt-popover")).toMatchObject({ left: "8", top: "12" })
 	} finally {
 		doc.dispose()
@@ -121,12 +122,12 @@ it("scrolls a long menu to the row the arrow keys reach", async () => {
 		menu: { id: MenuId.make(1), label: "History", x: 300, y: 200, viewport: WINDOW, items },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("Page 59")).toBeDefined())
+		await waitFor(() => expect(doc.find("Page 59")).toBeDefined())
 		const menu = projected(patches).get(doc.find("bark-menu")!)!.attrs
 		// Taller than the window, it is cut 8 short of the foot and scrolls.
 		expect(menu).toMatchObject({ top: "8", maxHeight: "884", scroll: "1" })
 		doc.input({ id: 0, kind: "keydown", value: "ArrowUp" })
-		await vi.waitFor(() =>
+		await waitFor(() =>
 			expect(controls.map((line) => JSON.parse(line))).toContainEqual(
 				expect.objectContaining({ action: "scroll", data: String(doc.find("Page 59")) }),
 			),
@@ -143,7 +144,7 @@ it("sets the find bar 16 into its fitted view, with a field as tall as the bar",
 		overlay: { _tag: "Find", request: 1, searched: true, matches: 0, active: 0 },
 	})
 	try {
-		await vi.waitFor(() => expect(doc.find("find-bar")).toBeDefined())
+		await waitFor(() => expect(doc.find("find-bar")).toBeDefined())
 		const items = projected(patches)
 		expect(items.get(doc.find("find-bar")!)!.attrs).toMatchObject({
 			left: "16",

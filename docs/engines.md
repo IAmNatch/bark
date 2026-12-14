@@ -221,7 +221,59 @@ The page menu also finds WebKit's "Open Link in New Window" items by their ident
 
 ### Checking Rune
 
-- `bun run test:rune` needs a visible window for AppKit mouse delivery. The test switches tabs,
+Run these from the repository root after installing dependencies. The default suite needs no native
+build, window or network. A file filter selects a group and `-t` matches test names.
+
+```sh
+bun run test:rune
+bun run test:rune Flows
+bun run test:rune Flows -t "switches profiles"
+bun run test:rune Styles -t "start page"
+```
+
+For a single layout or overlay, seed [documentFixture](../apps/ui/src/rune/fixture.ts) with the
+state you want. For a user flow, add a `*.test.ts` file under `apps/ui/src/rune`. Each
+[runeFlow](../apps/ui/src/rune/flow.ts) gets a temporary profile, Bark's browser, a memory page
+engine and the Rune shell and overlay. Commands and state updates cross the portable IPC boundary.
+The memory engine simulates navigation and does not execute page JavaScript. Onboarding is skipped
+unless you pass `{ firstRun: true }`. Use `{ pins: 2 }` to start with two pinned tabs.
+
+```ts
+import { expect, it } from "vitest"
+import { runeFlow } from "./flow.ts"
+import { waitFor } from "./wait-for.ts"
+
+it("applies Graphite from the theme editor", () =>
+	runeFlow(async ({ action, click, browser, control, capture }) => {
+		action("EditTheme")
+		await click("Graphite")
+		await waitFor(() => expect(browser.state().themeId).toBe("graphite"))
+		await control("Edit Theme: Graphite")
+		capture("graphite")
+	}))
+```
+
+Use `click`, `fill` and `press` for overlay controls and `clickShell` for sidebar labels. For lower-level
+input and assertions, inspect `shell.nodes` and `overlay.nodes`, then use `shell.input` or
+`overlay.doc.input`. Wait for a rendered change before taking a capture. See
+[Flows.test.ts](../apps/ui/src/rune/Flows.test.ts) for profile, theme and navigation examples.
+
+On macOS, build the renderer once and rebuild after native changes. Set `BARK_RUNE_CAPTURE` to an
+absolute directory to write a PNG and a Rune layout tree for each surface at each named capture.
+Use a distinct name per checkpoint. Captures are opt-in and do not include WebKit page pixels.
+
+```sh
+bun run dev:rune --build-only
+BARK_RUNE_CAPTURE=/tmp/bark-theme bun run test:rune Flows -t "switches presets"
+bun apps/ui/src/rune/gestures.ts
+```
+
+The gesture replay runs native layout and hit testing offscreen. The default tests send events to
+Rune controls by ID. They do not measure display timing or verify macOS event delivery.
+
+#### Native integration
+
+- `bun run test:rune:native` needs a visible window for AppKit mouse delivery. The test switches tabs,
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
   [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
@@ -231,7 +283,7 @@ The page menu also finds WebKit's "Open Link in New Window" items by their ident
   Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
   state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
   rectangles and opacity at 144 Hz, including reversals and Reduce Motion.
-- `BARK_RUNE_INPUT=offscreen bun run test:rune` replays pointer input against a copy of the current
+- `BARK_RUNE_INPUT=offscreen bun run test:rune:native` replays pointer input against a copy of the current
   Rune tree when macOS suspends drawing of a covered window. It still runs the AppKit and WebKit
   surfaces. This misses AppKit's routing of the mouse to Metal.
 - `BARK_RUNE_MOTION_RUNS=4 bun run dev --smoke` alternates keyboard skips and full playback
@@ -287,7 +339,7 @@ retry.
   and builds the sidebar store without a host. CI runs it on Linux.
 - `bun run test:once` checks delayed creation, failed creation, closure, crashes, history restoration,
   UI message isolation and private profile retirement without a native app.
-- `bun run test:rune` runs the Rune smoke test, the native input replays and the Rust tests (see
+- `bun run test:rune:native` runs the Rune smoke test, the native input replays and the Rust tests (see
   [Checking Rune](#checking-rune)).
 
 ## Add a host
