@@ -72,7 +72,7 @@ import { type CallAnswer, runCode } from "./code.ts"
 import { captureDevices } from "./devices.ts"
 import { fail } from "./errors.ts"
 import { pictureOut } from "./pictures.ts"
-import { dataUrlOf, renderShot } from "./shot/render.ts"
+import { dataUrlOf, makeShotRenderer } from "./shot/render.ts"
 import { deviceNamed, kindOn, type Pictured, type Resolved, styleOf } from "./shot/style.ts"
 import { makePages } from "./pages.ts"
 import { makePopups } from "./popups.ts"
@@ -230,6 +230,7 @@ export const serveControl = Effect.gen(function* () {
 	/** A tab's page, or an extension popup's: page requests take either id as their `tab`. */
 	const contentsOf = (id: TabId) => browser.contentsOf(id) ?? popups.contentsOf(id)
 	const pages = makePages(contentsOf, runFork)
+	const renderShot = yield* makeShotRenderer
 	const profile = desktop.path("userData")
 	const socket = socketPath(profile, process.pid)
 	const logFile = join(profile, "agent-log.ndjson")

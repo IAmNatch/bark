@@ -17,9 +17,8 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { Desktop } from "@bark/engine/desktop"
 import { updateBusy, type UpdateState } from "@bark/protocol"
-import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Data, Effect, FiberSet, FileSystem, Layer, Schedule, Stream } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { makeTimer } from "./timers.ts"
 import {
@@ -279,4 +278,4 @@ export const MacUpdater = Layer.effect(
 			},
 		}
 	}),
-).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)))
+)
