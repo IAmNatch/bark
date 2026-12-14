@@ -119,8 +119,10 @@ per-frame JavaScript updates.
 Bark builds Chromium into the native process through the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef)
 (CEF 158, by the [`cef`](https://crates.io/crates/cef) crate). The first build downloads it into
 `apps/shell/dist/rune/cef` (about 150 MB, 500 MB unpacked), and [the build](../apps/shell/scripts/rune.ts)
-puts the framework in `dist/rune/Frameworks`, as an app bundle has it. `BARK_CHROMIUM=0` builds WebKit
-alone. A smoke run always does, since its checks are of WebKit's pages.
+puts the framework in `dist/rune/Frameworks`, as an app bundle has it. Chromium is the crate's default
+feature, and `.cargo/config.toml` keeps every Cargo run's download in that one folder, which CI caches.
+`BARK_CHROMIUM=0` builds WebKit alone (`--no-default-features`). A smoke run always does, since its
+checks are of WebKit's pages.
 
 The browser does not know which engine a page is in. [The hybrid layer](../apps/shell/src/engine/chromium/hybrid.ts)
 is an Effect layer over WebKit's `portablePlatform`. Chromium is the browser's `Engine`, and WebKit is the

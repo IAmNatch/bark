@@ -46,14 +46,13 @@ if (!renderDockIcons("dist/rune"))
 if (time("native/haptics.swift") > time("dist/rune/haptics"))
 	run(["swiftc", "native/haptics.swift", "-o", "dist/rune/haptics"])
 // Bark builds Chromium pages beside WebKit's (`src/chromium.rs`): Cargo downloads the Chromium Embedded
-// Framework into `dist/rune/cef`, and the framework goes in `Frameworks/` beside the executable's folder, as
+// Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/` beside the executable's folder, as
 // in an app bundle, where the native process and the browser look for it. `BARK_CHROMIUM=0` builds WebKit
 // alone, as a smoke run does: its checks are of WebKit's pages.
 const smoke = process.argv.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0" && !smoke
 const frameworks = "dist/rune/Frameworks"
 const framework = "Chromium Embedded Framework.framework"
-if (chromium) process.env.CEF_PATH = resolve("dist/rune/cef")
 run([
 	"cargo",
 	"build",
@@ -63,7 +62,7 @@ run([
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
 	"dist/rune",
-	...(chromium ? ["--features", "chromium"] : []),
+	...(chromium ? [] : ["--no-default-features"]),
 ])
 rmSync(frameworks, { recursive: true, force: true })
 if (chromium) {

@@ -35,6 +35,8 @@ accesskit_macos = "0.27.2"
 cef = { version = "=158.1.1", optional = true, default-features = false }
 
 [features]
+# Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
+default = ["chromium"]
 chromium = ["dep:cef"]
 
 [patch.crates-io]
