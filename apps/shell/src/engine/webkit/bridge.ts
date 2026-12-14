@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 import { Effect, Option, Schema } from "effect"
 import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
@@ -15,6 +16,24 @@ const keyRequest = Schema.TaggedStruct("SecurityKey", {
 })
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
+
+/** The system's WebKit, whose version is the engine's: pages are drawn by the one macOS carries. */
+const WEBKIT_INFO = "/System/Library/Frameworks/WebKit.framework/Versions/A/Resources/Info.plist"
+
+/** The build of WebKit an `Info.plist` names (`CFBundleVersion`), or none when it names none. */
+export const webKitBuild = (plist: string): string | undefined =>
+	/<key>CFBundleVersion<\/key>\s*<string>([^<]{1,64})<\/string>/.exec(plist)?.[1]
+
+/** What the pages and the shell run on, for diagnostics: the system's WebKit, where it can be read, and Node. */
+const runtimeVersions = (): Readonly<Record<string, string>> => {
+	let webkit: string | undefined
+	try {
+		webkit = webKitBuild(readFileSync(WEBKIT_INFO, "utf8"))
+	} catch {
+		// Off macOS, or a system that keeps it elsewhere: the version is not known.
+	}
+	return { ...(webkit !== undefined && { webkit }), node: process.versions.node }
+}
 
 /** How many of the child's last lines on stderr are kept, to say what it was doing when it went. */
 const KEPT_STDERR = 20
@@ -135,6 +154,7 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 	const transport: Transport = {
 		name: "WebKit",
 		isolatedWorlds: true,
+		runtimeVersions: runtimeVersions(),
 		listen: (listener) => {
 			listeners.add(listener)
 			return () => {

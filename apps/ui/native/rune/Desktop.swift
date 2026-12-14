@@ -488,6 +488,75 @@ private func showDockIcon(_ path: String) {
   NSApp.dockTile.display()
 }
 
+// MARK: - Pictures as pixels
+//
+// A favicon's main colour, which a Favorite's ring is drawn in, is read from its pixels: ImageIO
+// decodes whatever the system can (PNG, JPEG, GIF, WebP, ICO, ICNS), at the size asked.
+
+/// The image in `data` as `side` by `side` BGRA pixels, or `nil` when the system cannot decode it.
+func decodedPixels(_ data: Data, side: Int) -> Data? {
+  guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+    CGImageSourceGetCount(source) > 0
+  else { return nil }
+  let options: [CFString: Any] = [
+    kCGImageSourceCreateThumbnailFromImageAlways: true,
+    kCGImageSourceThumbnailMaxPixelSize: side,
+    kCGImageSourceCreateThumbnailWithTransform: true,
+  ]
+  guard
+    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+      ?? CGImageSourceCreateImageAtIndex(source, 0, nil)
+  else { return nil }
+  return bgraPixels(image, width: side, height: side)
+}
+
+// MARK: - Memory
+//
+// Memory Saver puts tabs to sleep sooner as the Mac runs short, and first those whose page holds the
+// most (`Desktop.memory`, `Desktop.processMemory`).
+
+/// The bytes in use as Activity Monitor counts them: apps' own, less what they let go of first, the
+/// wired and the compressed. What is left is available without swapping.
+private func memoryInUse() -> UInt64? {
+  var stats = vm_statistics64()
+  var count = mach_msg_type_number_t(
+    MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+  let result = withUnsafeMutablePointer(to: &stats) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+      host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+    }
+  }
+  guard result == KERN_SUCCESS else { return nil }
+  let pages =
+    UInt64(stats.internal_page_count) - min(UInt64(stats.internal_page_count), UInt64(stats.purgeable_count))
+    + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
+  return pages * UInt64(vm_kernel_page_size)
+}
+
+/// The memory the process holds, as the system charges it (its footprint), or `nil` when it cannot say.
+private func footprint(_ pid: Int) -> UInt64? {
+  var info = rusage_info_v4()
+  let result = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      proc_pid_rusage(pid_t(pid), RUSAGE_INFO_V4, $0)
+    }
+  }
+  return result == 0 ? info.ri_phys_footprint : nil
+}
+
+/// The Mac's memory, and what each process that draws a page holds, by its process id.
+private func memorySample() -> Object {
+  let total = ProcessInfo.processInfo.physicalMemory
+  var sample: Object = ["total": Double(total)]
+  if let used = memoryInUse() { sample["available"] = Double(total - min(total, used)) }
+  var processes = [String: Double]()
+  for tab in pages.values where !tab.ui {
+    if let pid = webProcessId(tab.view), let bytes = footprint(pid) { processes[String(pid)] = Double(bytes) }
+  }
+  sample["processes"] = processes
+  return sample
+}
+
 /// Whether `op` was one of the desktop's, which is then done.
 func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   let serial = cmd["serial"] as? Int ?? 0
@@ -521,6 +590,14 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   case "fetchPicture":
     guard let value else { reply(serial); return true }
     fetchPicture(value, max(16, min(1024, cmd.number("size"))), serial)
+  case "pixels":
+    guard let value, let data = Data(base64Encoded: value) else { reply(serial); return true }
+    let side = Int(max(1, min(256, cmd.number("size"))))
+    DispatchQueue.global(qos: .utility).async {
+      let pixels = decodedPixels(data, side: side)?.base64EncodedString()
+      DispatchQueue.main.async { reply(serial, pixels) }
+    }
+  case "memory": reply(serial, memorySample())
   case "dragFile":
     if let value, let view = surfaces[cmd["id"] as? Int ?? 0] { dragFile(value, from: view) }
   case "dockProgress": showDockProgress(cmd)

@@ -85,6 +85,8 @@ export const makeView = (
 	let own = 1
 	let title = ""
 	let url = ""
+	/** The process the page renders in, as its host last said (`Commit`). */
+	let pid: number | undefined
 	let handlers: PageHandlers = {}
 	let history: PageHistory = { entries: [], index: -1 }
 	/** `history` as its owner reads it, and the `history` that was made from. */
@@ -184,14 +186,15 @@ export const makeView = (
 			world,
 			...(gesture === true && { gesture }),
 		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
+	/** Bytes the host sent as base64, or none when it sent nothing (a page that shows nothing). */
+	const bytesOf = (value: unknown) =>
+		typeof value === "string" && value !== ""
+			? Option.some(new Uint8Array(Buffer.from(value, "base64")))
+			: Option.none()
 	const capture = (maxWidth?: number) =>
 		request({ op: "capture", id, maxWidth }).pipe(
 			Effect.mapError((cause) => new CaptureFailed({ cause })),
-			Effect.map((value) =>
-				typeof value === "string"
-					? Option.some(new Uint8Array(Buffer.from(value, "base64")))
-					: Option.none(),
-			),
+			Effect.map(bytesOf),
 		)
 	/** A request of agent control's (`Agent.swift`), once the page's host has it. */
 	const agent = (fields: AgentFields) =>
@@ -221,6 +224,7 @@ export const makeView = (
 		isDestroyed: frame.isDestroyed,
 		isLoading: () => loading,
 		isAudible: () => audible,
+		processId: () => pid,
 		isMuted: () => muted,
 		setMuted: (value) => {
 			muted = value
@@ -309,7 +313,14 @@ export const makeView = (
 		setVisible: (value) => send({ op: "visible", id, value }),
 		setBorderRadius: (value) => send({ op: "radius", id, value }),
 		setBackgroundColor: (value) => send({ op: "background", id, value }),
-		captureTop: () => Effect.succeedNone,
+		// The browser's own UI is no page's: its colour is the theme's.
+		captureTop: (height) =>
+			profile === null
+				? Effect.succeedNone
+				: request({ op: "captureTop", id, height }).pipe(
+						Effect.mapError((cause) => new CaptureFailed({ cause })),
+						Effect.map(bytesOf),
+					),
 	}
 	const receive = (event: Event) => {
 		if (closed || creationFailed) return
@@ -330,6 +341,7 @@ export const makeView = (
 			// how; one that cannot say went to a new entry.
 			Commit: (event) => {
 				url = event.url
+				if (event.pid !== undefined) pid = event.pid
 				title = ""
 				history =
 					target === undefined
@@ -400,6 +412,7 @@ export const makeView = (
 				settled()
 			},
 			Crash: () => {
+				pid = undefined
 				if (audible) {
 					audible = false
 					bus.emit(PageEvent.AudioChanged({ audible }))
@@ -458,6 +471,8 @@ export const makeView = (
 			Resource: () => {},
 			Result: () => {},
 			Shortcut: () => {},
+			// What it runs is the session's (`page-menu.ts`).
+			MenuItem: () => {},
 			// A download is its profile's session's, whichever page it came from (`downloads.ts`).
 			// What a page asks its session or the browser is answered where those are known (`platform.ts`).
 			SignIn: () => {},

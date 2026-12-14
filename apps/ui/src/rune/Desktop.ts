@@ -1,7 +1,7 @@
 /**
  * The system services of Bark's desktop contract that AppKit answers under Rune (`native/rune/Desktop.swift`):
  * alerts, the file picker, the share sheet, the Finder, files' pictures, pictures on the clipboard and
- * pictures from the web. Each goes to the native process as one line; what a person answers comes back when
+ * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each goes to the native process as one line; what a person answers comes back when
  * they answer.
  */
 import { Effect, Option, Schema } from "effect"
@@ -9,6 +9,7 @@ import {
 	DesktopFailed,
 	type DesktopDefinition,
 	type MessageBox,
+	type SystemMemory,
 } from "../../../../packages/engine/src/Desktop.ts"
 
 type NativeDesktop = Pick<
@@ -24,6 +25,9 @@ type NativeDesktop = Pick<
 	| "reveal"
 	| "trash"
 	| "thumbnail"
+	| "pixels"
+	| "memory"
+	| "processMemory"
 	| "downloadFinished"
 >
 
@@ -31,6 +35,64 @@ const Answer = Schema.Struct({ button: Schema.Int, checked: Schema.Boolean })
 const decodeAnswer = Schema.decodeUnknownOption(Answer)
 /** A path, a picture as base64, or the id of what was chosen. */
 const decodePath = Schema.decodeUnknownOption(Schema.String)
+
+/** What the native side measures of memory (`memorySample` in `Desktop.swift`): bytes, by process id. */
+const MemorySample = Schema.Struct({
+	total: Schema.Finite,
+	available: Schema.optional(Schema.Finite),
+	processes: Schema.Record(Schema.String, Schema.Finite),
+})
+const decodeMemory = Schema.decodeUnknownOption(MemorySample)
+
+/** How long a memory sample stands before the next read asks for another. */
+const MEMORY_SAMPLE_MS = 10_000
+
+/**
+ * The last memory sample, read at once as Memory Saver reads it, and asked for again once it is older than
+ * `MEMORY_SAMPLE_MS`: what the next read sees. Until the first comes back there is none.
+ */
+export const memorySampler = (
+	// BOUNDARY: the native side's answer, decoded here.
+	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
+	now: () => number = Date.now,
+) => {
+	let system: SystemMemory | undefined
+	let processes: ReadonlyMap<number, number> = new Map()
+	let asked = Number.NEGATIVE_INFINITY
+	const refresh = () => {
+		if (now() - asked < MEMORY_SAMPLE_MS) return
+		asked = now()
+		Effect.runFork(
+			request({ op: "memory", id: 0 }).pipe(
+				Effect.map(decodeMemory),
+				Effect.tap((sample) =>
+					Effect.sync(() => {
+						if (Option.isNone(sample)) return
+						const { total, available } = sample.value
+						system = available === undefined ? { total } : { total, available }
+						processes = new Map(
+							Object.entries(sample.value.processes).map(([pid, bytes]) => [
+								Number(pid),
+								bytes,
+							]),
+						)
+					}),
+				),
+				Effect.ignore,
+			),
+		)
+	}
+	return {
+		memory: () => {
+			refresh()
+			return system
+		},
+		processMemory: () => {
+			refresh()
+			return processes
+		},
+	}
+}
 
 /** What AppKit is told of an alert. */
 const alertOf = (box: MessageBox, checkbox: string | null) => ({
@@ -115,6 +177,21 @@ export const nativeDesktop = (
 				),
 				Effect.orElseSucceed(() => Option.none<Uint8Array>()),
 			),
+		pixels: (image, size) =>
+			request({ op: "pixels", id: 0, value: Buffer.from(image).toString("base64"), size }).pipe(
+				Effect.map((answer) =>
+					Option.filter(
+						Option.map(
+							decodePath(answer),
+							(base64) => new Uint8Array(Buffer.from(base64, "base64")),
+						),
+						// Anything else is no picture of that size.
+						(pixels) => pixels.length === size * size * 4,
+					),
+				),
+				Effect.orElseSucceed(() => Option.none<Uint8Array>()),
+			),
+		...memorySampler(request),
 		downloadFinished: (path) => send("downloadFinished", { value: path }),
 	}
 }

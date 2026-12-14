@@ -688,6 +688,25 @@ export interface Session {
 	readonly download: (url: string) => void
 	/** Fetches `url` as the session's pages would, with its cookies. */
 	readonly fetch: (url: string) => Effect.Effect<Response, SessionFailed>
+	/**
+	 * On an engine that shows its pages' menus itself, with nobody asked (no `PageEvent.ContextMenu`): what
+	 * it adds to each of the session's pages' menus, in place of what was there. Each item shows where its
+	 * `context` is under the pointer.
+	 */
+	readonly setPageMenu?: (menu: PageMenu) => void
+}
+
+/** Where in a page an item of its menu shows: anywhere, or over a link, a selection or an image. */
+export type PageMenuContext = "page" | "link" | "selection" | "image"
+
+/** Items an engine adds to its own menu for a session's pages, under a submenu named `label`. */
+export interface PageMenu {
+	readonly label: string
+	readonly items: ReadonlyArray<{
+		readonly label: string
+		readonly context: PageMenuContext
+		readonly run: () => void
+	}>
 }
 
 /** A certificate a page's site sent that the engine does not trust. */

@@ -1,7 +1,7 @@
 import { Deferred, Effect, Fiber, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import type { HostWindow } from "../../../../packages/engine/src/Engine.ts"
-import { nativeDesktop } from "./Desktop.ts"
+import { memorySampler, nativeDesktop } from "./Desktop.ts"
 
 // SAFETY: the native desktop never reads the window it is asked about: there is one, and AppKit has it.
 const window = {} as HostWindow
@@ -192,5 +192,71 @@ describe("nativeDesktop", () => {
 			_tag: "DesktopFailed",
 			cause: "The file doesn’t exist.",
 		})
+	})
+})
+
+describe("Pictures as pixels under Rune", () => {
+	it("are decoded by the native side at the size asked, and none when it cannot", async () => {
+		const square = Buffer.alloc(2 * 2 * 4, 7).toString("base64")
+		const { desktop, requests } = native((request) =>
+			Effect.succeed(request.size === 2 ? square : Buffer.alloc(3).toString("base64")),
+		)
+		const png = new Uint8Array([137, 80, 78, 71])
+		const pixels = await Effect.runPromise(desktop.pixels(png, 2))
+		expect(Option.getOrThrow(pixels)).toEqual(new Uint8Array(16).fill(7))
+		expect(requests).toEqual([
+			{ op: "pixels", id: 0, value: Buffer.from(png).toString("base64"), size: 2 },
+		])
+		// Bytes of the wrong size are no picture of that size.
+		expect(Option.isNone(await Effect.runPromise(desktop.pixels(png, 3)))).toBe(true)
+		const failing = native(() => Effect.fail("gone"))
+		expect(Option.isNone(await Effect.runPromise(failing.desktop.pixels(png, 2)))).toBe(true)
+	})
+})
+
+describe("Memory under Rune", () => {
+	it("is the last sample, asked for again once it is ten seconds old", async () => {
+		let now = 0
+		let samples = 0
+		const sampler = memorySampler(
+			() => {
+				samples++
+				return Effect.succeed({
+					total: 16e9,
+					available: 4e9 * samples,
+					processes: { "501": 3e8, "502": 1e8 },
+				})
+			},
+			() => now,
+		)
+		// The first read asks, and sees an answer that came at once.
+		expect(sampler.memory()).toEqual({ total: 16e9, available: 4e9 })
+		expect(sampler.processMemory()).toEqual(
+			new Map([
+				[501, 3e8],
+				[502, 1e8],
+			]),
+		)
+		expect(samples).toBe(1)
+		now = 10_000
+		sampler.memory()
+		await Effect.runPromise(Effect.yieldNow)
+		expect(samples).toBe(2)
+		expect(sampler.memory()).toEqual({ total: 16e9, available: 8e9 })
+	})
+
+	it("is none until an answer that comes later, and none from a native side that cannot say", async () => {
+		const answer = Deferred.makeUnsafe<unknown>()
+		const later = memorySampler(() => Deferred.await(answer))
+		expect(later.memory()).toBeUndefined()
+		Deferred.doneUnsafe(answer, Effect.succeed({ total: 8e9, processes: {} }))
+		await Effect.runPromise(Effect.yieldNow)
+		expect(later.memory()).toEqual({ total: 8e9 })
+
+		const sampler = memorySampler(() => Effect.succeed({ nonsense: true }))
+		sampler.memory()
+		await Effect.runPromise(Effect.yieldNow)
+		expect(sampler.memory()).toBeUndefined()
+		expect(sampler.processMemory().size).toBe(0)
 	})
 })

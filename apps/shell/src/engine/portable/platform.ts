@@ -1,4 +1,4 @@
-import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
+import { Context, Effect, FiberSet, Layer, Stream } from "effect"
 import type { HostFeature } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { createHash } from "node:crypto"
@@ -7,6 +7,7 @@ import { Desktop, DesktopFailed, type DesktopDefinition } from "@bark/engine/des
 import {
 	type CertificateHandlers,
 	Engine,
+	type ProcessGone,
 	ExtensionInstallFailed,
 	type Extensions,
 	type HostWindow,
@@ -26,6 +27,7 @@ import { portableAutomation } from "./automation.ts"
 import { makeView } from "./view.ts"
 import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
+import { makePageMenus } from "./page-menu.ts"
 import { makeSiteZooms, siteZoomFile, type SiteZooms } from "./zoom.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
 import { sessionFetch } from "./fetch.ts"
@@ -157,6 +159,9 @@ export const portablePlatform = (
 			| "reveal"
 			| "trash"
 			| "thumbnail"
+			| "pixels"
+			| "memory"
+			| "processMemory"
 			| "downloadFinished"
 		>
 	> & {
@@ -174,6 +179,8 @@ export const portablePlatform = (
 			const messages = events<{ channel: string; message: PageMessage }>()
 			/** The app stopped being the active one (`Desktop.resigned`). */
 			const resigned = events<void>()
+			/** A page's renderer that went unasked (`Engine.processesGone`). */
+			const processesGone = events<ProcessGone>()
 			const resources = new Map<string, (request: Request) => Effect.Effect<Response>>()
 			const uiPages = new Set<number>()
 			const owners = new Map<string, Set<View>>()
@@ -189,6 +196,7 @@ export const portablePlatform = (
 			/** What each open session answers its pages, and the profile of each page that has one. */
 			const sessions = new Map<string, SessionHandlers>()
 			const profiles = new Map<number, string>()
+			const pageMenus = makePageMenus(transport)
 			const zooms = makeSiteZooms(persistent ? siteZoomFile(root) : undefined)
 			/**
 			 * Each open session's zooms. A site made another size is that size in every page of the profile on
@@ -266,6 +274,7 @@ export const portablePlatform = (
 					External: questions.external,
 					Permission: questions.permission,
 					Resigned: () => resigned.emit(undefined),
+					MenuItem: pageMenus.chosen,
 					Resource: ({ id, url }) => {
 						const address = new URL(url)
 						const resource = resources.get(address.protocol.slice(0, -1))
@@ -287,6 +296,9 @@ export const portablePlatform = (
 					},
 				},
 				(event) => {
+					// A page's own renderer: WebKit's pages each have one, which crash recovery reloads.
+					if (event._tag === "Crash" && pages.has(event.id))
+						processesGone.emit({ process: "Renderer", reason: event.reason ?? "crashed" })
 					windows.get(event.id)?.(event)
 					pages.get(event.id)?.receive(event)
 				},
@@ -311,7 +323,10 @@ export const portablePlatform = (
 					widevine: "Unsupported",
 					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
 				},
-				processesGone: Stream.empty,
+				...(transport.runtimeVersions !== undefined && {
+					runtimeVersions: transport.runtimeVersions,
+				}),
+				processesGone: processesGone.stream,
 				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
 				...(transport.drive !== undefined && {
 					automation: portableAutomation(
@@ -380,6 +395,7 @@ export const portablePlatform = (
 									transport.send({ op: "download", id: 0, profile, store, url }),
 								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
 								fetch: sessionFetch(cookiesFor),
+								setPageMenu: (menu) => pageMenus.set(profile, menu),
 							}
 							return session
 						}),
@@ -392,6 +408,7 @@ export const portablePlatform = (
 								zooms.close(profile)
 								downloadHandlers.delete(profile)
 								sessions.delete(profile)
+								pageMenus.forget(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
 					),
@@ -611,7 +628,9 @@ export const portablePlatform = (
 				downloadFinished: appearance?.downloadFinished ?? (() => {}),
 				setDockIcon: appearance?.setDockIcon ?? (() => false),
 				thumbnail: appearance?.thumbnail ?? (() => Effect.succeedNone),
-				pixels: () => Option.none(),
+				pixels: appearance?.pixels ?? (() => Effect.succeedNone),
+				...(appearance?.memory && { memory: appearance.memory }),
+				...(appearance?.processMemory && { processMemory: appearance.processMemory }),
 				guardQuit: (guard) => void quitGuards.push(guard),
 				beforeQuit: (listener) => void beforeQuit.push(listener),
 				willQuit: (listener) => void willQuit.push(listener),
