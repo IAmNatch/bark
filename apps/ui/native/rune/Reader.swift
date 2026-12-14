@@ -151,6 +151,12 @@ enum WindowTree {
   }
 }
 
+/// `part` when it is a page: WebKit's view, or the container of Chromium's.
+private func pageView(_ part: Any) -> NSView? {
+  guard let view = part as? NSView, view is WKWebView || view is ChromiumView else { return nil }
+  return view
+}
+
 // The smoke run reads a window as an assistive client does: from the `NSWindow` down through
 // `accessibilityChildren`, with no knowledge of what drew a part. `main.ts` asserts on what it met.
 private enum Heard {
@@ -181,7 +187,7 @@ private enum Heard {
     var node: Object = ["type": NSStringFromClass(type(of: part as AnyObject))]
     if part as AnyObject === focused { node["focused"] = true }
     // A page's parts are its web process's, which this process cannot walk.
-    if let page = part as? WKWebView {
+    if let page = pageView(part) {
       node["page"] = true
       node["frame"] = rect(page.accessibilityFrame())
       return node
@@ -210,7 +216,7 @@ private enum Heard {
   static func part(_ key: String, in window: NSWindow, of owner: Int?) -> NSAccessibilityProtocol? {
     func find(_ parts: [Any], _ depth: Int) -> NSAccessibilityProtocol? {
       for part in parts {
-        guard !(part is WKWebView), let part = part as? NSAccessibilityProtocol else { continue }
+        guard pageView(part) == nil, let part = part as? NSAccessibilityProtocol else { continue }
         if part.accessibilityIdentifier() == key { return part }
         if depth < 64, let found = find(part.accessibilityChildren() ?? [], depth + 1) {
           return found

@@ -111,6 +111,14 @@ unsafe extern "C" {
     fn bark_chromium_app_for(url: *const c_char) -> *mut c_char;
     /// Opens a link in the app the system opens it in.
     fn bark_chromium_open(url: *const c_char);
+    /// WebKit's script for where a page's icon may be, copied with `strdup`.
+    fn bark_chromium_icon_script() -> *mut c_char;
+    /// Fetches the first of the addresses (a JSON array) that is a picture, and gives `done` it, or "".
+    fn bark_chromium_icon(
+        candidates: *const c_char,
+        context: *mut c_void,
+        done: extern "C" fn(*mut c_void, *const c_char),
+    );
     fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
     fn free(pointer: *mut c_void);
 }
@@ -371,6 +379,22 @@ struct Trail {
 /// What to do with the DevTools protocol's answer to a message a page sent.
 type Answer = Box<dyn FnOnce(i64, Result<Value, String>)>;
 
+/// The search the shell last asked of a page: what it found is told under its request.
+#[derive(Default)]
+struct Search {
+    text: String,
+    request: i64,
+    /// The match Chromium last said is the active one, counted from 1.
+    active: i32,
+    /// How many matches there are, once Chromium has finished counting.
+    matches: Option<i32>,
+    /// Whether it goes toward the end of the page.
+    forward: bool,
+    /// Whether it was stepped to its first match: Chromium counts a page that is not in the key window
+    /// without making any match the active one.
+    stepped: bool,
+}
+
 struct Page {
     browser: Browser,
     container: Container,
@@ -389,9 +413,8 @@ struct Page {
     navigated: bool,
     /// Whether it asked to close (`window.close()`), which is said to the shell once.
     close_asked: bool,
-    /// Its search: the text, the shell's number for the request, and the match it is on, which Chromium
-    /// may say before its last word on the search.
-    find: (String, i64, i32),
+    /// The search the shell last asked of it.
+    find: Search,
     /// The isolated worlds made in its document, by the shell's number for each.
     worlds: HashMap<i64, i64>,
     answers: HashMap<i32, Answer>,
@@ -984,7 +1007,7 @@ fn made(id: i64, browser: Browser) {
                     navigating: None,
                     navigated: sent,
                     close_asked: false,
-                    find: (String::new(), 0, 0),
+                    find: Search::default(),
                     worlds: HashMap::new(),
                     answers: HashMap::new(),
                     profile: making.profile,
@@ -1147,8 +1170,13 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
             let backwards = cmd.get("backwards").and_then(Value::as_bool) == Some(true);
             let next = with(|state| {
                 state.pages.get_mut(&id).is_some_and(|page| {
-                    let again = page.find.0 == text;
-                    page.find = (text.clone(), request, 0);
+                    let again = page.find.text == text;
+                    page.find = Search {
+                        text: text.clone(),
+                        request,
+                        forward: !backwards,
+                        ..Search::default()
+                    };
                     again
                 })
             })
@@ -1168,7 +1196,7 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 state
                     .pages
                     .get_mut(&id)
-                    .map(|page| page.find = (String::new(), 0, 0))
+                    .map(|page| page.find = Search::default())
             });
             if let Some(host) = host {
                 host.stop_finding(clear.into())
@@ -2391,6 +2419,7 @@ wrap_load_handler! {
                 emit("Start", id, json!({}));
             } else if !loading && was && !failed {
                 emit("Finish", id, json!({}));
+                resolve_icon(id);
             }
         }
 
@@ -2490,64 +2519,66 @@ wrap_display_handler! {
             let Some(id) = shown_page(browser) else { return };
             emit("Title", id, json!({ "title": title.map(text).unwrap_or_default() }));
         }
+    }
+}
 
-        fn on_favicon_urlchange(
-            &self,
-            browser: Option<&mut Browser>,
-            icon_urls: Option<&mut CefStringList>,
-        ) {
-            let Some(browser) = browser.cloned() else { return };
-            let Some(id) = shown_page(Some(&mut browser.clone())) else { return };
-            let Some(url) = icon_urls.and_then(|urls| urls.clone().into_iter().next()) else {
-                return;
-            };
-            let commits = with(|state| state.pages.get(&id).map(|page| page.commits))
-                .flatten()
-                .unwrap_or_default();
-            if let Some(host) = browser.host() {
-                let mut icon = BarkIcon::new(id, commits);
-                host.download_image(Some(&CefString::from(url.as_str())), 1, 64, 0, Some(&mut icon));
-            }
+/// Finds a loaded page's icon as WebKit's pages find theirs: the page says where its icons may be
+/// (WebKit's `iconCandidates`, run in the page), and Swift fetches the first that is a picture, with no
+/// cookies and apart from every profile (`fetchIcon`), and draws it as the sidebar does, SVG too. An icon
+/// that arrives once the page has another document is dropped.
+fn resolve_icon(id: i64) {
+    let page = with(|state| {
+        state
+            .pages
+            .get(&id)
+            .map(|page| (page.commits, page.url.clone()))
+    });
+    let Some((commits, url)) = page.flatten() else {
+        return;
+    };
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    let script = ICON_SCRIPT.with(|script| script.clone());
+    let params = json!({ "expression": format!("(() => {{\n{script}\n}})()"), "returnByValue": true });
+    devtools(
+        id,
+        "Runtime.evaluate",
+        params,
+        Box::new(move |id, result| {
+            let Ok(Value::Array(candidates)) = evaluated(result) else { return };
+            let Ok(text) = CString::new(Value::Array(candidates).to_string()) else { return };
+            let context = Box::into_raw(Box::new((id, commits))).cast::<c_void>();
+            // SAFETY: Swift calls `found` once, on the main thread, with the context given here.
+            unsafe { bark_chromium_icon(text.as_ptr(), context, found) };
+        }),
+    );
+    extern "C" fn found(context: *mut c_void, picture: *const c_char) {
+        // SAFETY: the context is the box `resolve_icon` made, given back exactly once.
+        let (id, commits) = *unsafe { Box::from_raw(context.cast::<(i64, u64)>()) };
+        // SAFETY: Swift passes a NUL-terminated string that lives for this call.
+        let picture = unsafe { CStr::from_ptr(picture) }.to_string_lossy().into_owned();
+        let current = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
+        if current == Some(commits) {
+            emit("Favicon", id, json!({ "icon": picture }));
         }
     }
 }
 
-wrap_download_image_callback! {
-    struct BarkIcon {
-        id: i64,
-        // The document it is the icon of: one that arrives once the page has another is dropped.
-        commits: u64,
-    }
-
-    impl DownloadImageCallback {
-        fn on_download_image_finished(
-            &self,
-            _image_url: Option<&CefString>,
-            _http_status_code: ::std::os::raw::c_int,
-            image: Option<&mut Image>,
-        ) {
-            use base64::Engine as _;
-            let current = with(|state| state.pages.get(&self.id).map(|page| page.commits)).flatten();
-            if current != Some(self.commits) {
-                return;
+thread_local! {
+    /// WebKit's script for where a page's icon may be, from Swift once.
+    static ICON_SCRIPT: String = {
+        // SAFETY: Swift returns a `strdup` copy, freed here once it is read.
+        unsafe {
+            let copy = bark_chromium_icon_script();
+            if copy.is_null() {
+                return String::new();
             }
-            let png = image.and_then(|image| image.as_png(2., 1, None, None)).map(|binary| {
-                let mut bytes = vec![0; binary.size()];
-                binary.data(Some(&mut bytes), 0);
-                bytes
-            });
-            let icon = png
-                .filter(|bytes| !bytes.is_empty())
-                .map(|bytes| {
-                    format!(
-                        "data:image/png;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    )
-                })
-                .unwrap_or_default();
-            emit("Favicon", self.id, json!({ "icon": icon }));
+            let script = CStr::from_ptr(copy).to_string_lossy().into_owned();
+            free(copy.cast());
+            script
         }
-    }
+    };
 }
 
 /// What a browser's close is, when Chromium asks (`do_close`).
@@ -2681,28 +2712,50 @@ wrap_find_handler! {
             final_update: ::std::os::raw::c_int,
         ) {
             let Some(id) = page_of(browser) else { return };
-            let found = with(|state| {
-                state.pages.get_mut(&id).map(|page| {
-                    if active_match_ordinal > 0 {
-                        page.find.2 = active_match_ordinal;
-                    }
-                    (page.find.1, page.find.2)
-                })
+            // Chromium counts in steps, and says which match is the active one in an update after the
+            // one it calls final: the count is told once final, then again as the active match moves.
+            let told = with(|state| {
+                let search = &mut state.pages.get_mut(&id)?.find;
+                if search.request == 0 {
+                    return None;
+                }
+                let moved = active_match_ordinal > 0 && active_match_ordinal != search.active;
+                if moved {
+                    search.active = active_match_ordinal;
+                }
+                if final_update == 1 {
+                    search.matches = Some(count);
+                } else if !moved {
+                    return None;
+                }
+                let step =
+                    count > 0 && search.active == 0 && !std::mem::replace(&mut search.stepped, true);
+                let again = step.then(|| (search.text.clone(), search.forward));
+                Some((search.request, search.matches?, search.active, again))
             })
             .flatten();
-            if final_update != 1 {
+            let Some((request, matches, active, again)) = told else { return };
+            if let Some((text, forward)) = again {
+                // The active match is told as the step lands.
+                let host = with(|state| state.pages.get(&id)?.browser.host()).flatten();
+                if let Some(host) = host {
+                    later(
+                        0,
+                        Box::new(move || {
+                            host.find(Some(&CefString::from(text.as_str())), forward.into(), 0, 1)
+                        }),
+                    );
+                }
                 return;
             }
-            let (request, active) = found.unzip();
-            let Some(request) = request.filter(|request| *request != 0) else { return };
             emit(
                 "Found",
                 id,
                 json!({
                     "request": request,
-                    "found": count > 0,
-                    "matches": count,
-                    "active": active.unwrap_or(0),
+                    "found": matches > 0,
+                    "matches": matches,
+                    "active": active,
                 }),
             );
         }

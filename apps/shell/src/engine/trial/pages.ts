@@ -82,7 +82,8 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 	const next = (first.active % expected) + 1
 	browser.run(search)
 	yield* until("the next match", () => found()?.active === next)
-	if ((yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
+	// WebKit makes its active match the page's selection; Chromium marks it without selecting it.
+	if (heading === "WebKit" && (yield* page.run("getSelection().toString().toLowerCase()")) !== "engine")
 		return yield* Effect.die("Find did not select its match in the page")
 	browser.run(ShellCommand.cases.FindInPage.make({ text: "", forward: true }))
 	yield* inPage("the match to be cleared", page, "getSelection().isCollapsed")

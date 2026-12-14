@@ -993,27 +993,35 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			)
 				return yield* Effect.die("Popup lost its page")
 			console.log("Little Arc moved its live", engine, "page into Rune")
-			const untilPage = (code: string) =>
-				opener
-					.run(code)
-					.pipe(
-						Effect.repeat({ schedule: Schedule.spaced(40), until: (value) => value === true }),
+			// A page's feature-sized window keeps its opener in WebKit (`Popups.swift`). Chromium's pages
+			// open every window the page asks for as a tab, with no opener, until Chromium has windows of its
+			// own beside the shell's.
+			if (engine === "WebKit") {
+				const untilPage = (code: string) =>
+					opener.run(code).pipe(
+						Effect.repeat({
+							schedule: Schedule.spaced(40),
+							until: (value) => value === true,
+						}),
 						Effect.timeout("5 seconds"),
 					)
-			const created = yield* opener.run(
-				`(()=>{window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
-			)
-			if (!created) return yield* Effect.die("Missing feature-sized popup")
-			yield* untilPage(
-				`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(engine)}`,
-			)
-			yield* opener.run("window.popupCheck.close()")
-			yield* untilPage("window.popupCheck.closed")
-			console.log("Popup kept its opener and closed from script")
+				const created = yield* opener.run(
+					`(()=>{window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
+				)
+				if (!created) return yield* Effect.die("Missing feature-sized popup")
+				yield* untilPage(
+					`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(engine)}`,
+				)
+				yield* opener.run("window.popupCheck.close()")
+				yield* untilPage("window.popupCheck.closed")
+				console.log("Popup kept its opener and closed from script")
+			} else console.log("Chromium opens a page's popup as a tab: its opener was not checked")
 			browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
 			const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
+			// Pressed as a person presses it: Chromium blocks a window a script opens on its own.
 			yield* opener.run(
 				`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,
+				true,
 			)
 			yield* wait(() => browser.state().peek?.title === checkTitle)
 			yield* check("peek-card")

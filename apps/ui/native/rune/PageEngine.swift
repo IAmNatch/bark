@@ -55,7 +55,7 @@ let safariToken: String = {
 /// The addresses a page's icon may be at, the likeliest first: what it declares, the one nearest the
 /// size the sidebar draws before the others, then the icon it made for a home screen, then
 /// `/favicon.ico`, where a site that declares none keeps one.
-private let iconCandidates = """
+let iconCandidates = """
   const wanted = 32
   const size = (link) => {
     const sizes = (link.getAttribute('sizes') || '').toLowerCase()
@@ -239,7 +239,7 @@ private func dataBytes(_ address: String) -> Data? {
 }
 
 /// The first of `candidates` that is an image, as the sidebar draws it; `nil` when none is.
-private func fetchIcon(_ candidates: [String], _ done: @escaping (String?) -> Void) {
+func fetchIcon(_ candidates: [String], _ done: @escaping (String?) -> Void) {
   guard let first = candidates.first else { return done(nil) }
   let rest = Array(candidates.dropFirst())
   if let known = fetchedIcons[first] {

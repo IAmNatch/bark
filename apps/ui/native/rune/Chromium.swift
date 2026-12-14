@@ -12,6 +12,9 @@ var chromiumViews = [Int: ChromiumView]()
 
 final class ChromiumView: NSView {
   override var isFlipped: Bool { true }
+  // A reader stops on the page, as on a `WKWebView`, and finds Chromium's tree of it inside.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
   override func didAddSubview(_ subview: NSView) {
     super.didAddSubview(subview)
     subview.frame = bounds
@@ -169,4 +172,25 @@ func chromiumPage(_ op: String, _ id: Int, _ cmd: Object, _ json: UnsafePointer<
   default: send(json, nil)
   }
   return true
+}
+
+/// Gives Rust WebKit's script for where a page's icon may be (`iconCandidates`), as a copy Rust frees.
+@_cdecl("bark_chromium_icon_script")
+public func chromiumIconScript() -> UnsafeMutablePointer<CChar>? {
+  strdup(iconCandidates)
+}
+
+/// Fetches the first of the addresses a Chromium page gave (a JSON array) that is a picture, as WebKit's
+/// pages' icons are (`fetchIcon`), and hands `done` the picture, or an empty string for none.
+@_cdecl("bark_chromium_icon")
+public func chromiumIcon(
+  _ candidates: UnsafePointer<CChar>,
+  _ context: UnsafeMutableRawPointer?,
+  _ done: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void
+) {
+  let text = Data(String(cString: candidates).utf8)
+  let found = (try? JSONSerialization.jsonObject(with: text)) as? [String] ?? []
+  fetchIcon(found.filter { $0.utf8.count <= 65536 }.prefix(5).map { $0 }) { picture in
+    (picture ?? "").withCString { done(context, $0) }
+  }
 }
