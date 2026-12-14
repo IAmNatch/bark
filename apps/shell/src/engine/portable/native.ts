@@ -190,7 +190,8 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 					Result: (event) => answer(tag, event),
 					Key: constVoid,
 					Size: constVoid,
-					FullScreen: constVoid,
+					// What it says is full screen is a page's element, never a window.
+					FullScreen: events.dispatch,
 					Maximized: constVoid,
 					Minimized: constVoid,
 					Resigned: constVoid,

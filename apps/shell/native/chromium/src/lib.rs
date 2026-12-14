@@ -15,6 +15,9 @@
 //! (`helper/`); a bare executable, as a workspace run builds, runs them as itself (`child`), unsandboxed. CEF shares the main thread's run
 //! loop: it asks for its work to be done (`on_schedule_message_pump_work`) and the main queue does it.
 
+mod popups;
+mod sound;
+
 use cef::*;
 use serde_json::{Value, json};
 use std::{
@@ -778,11 +781,13 @@ pub fn shutdown() {
     for id in sweepers {
         retire_sweeper(id);
     }
+    popups::close_of(None);
     let open = || {
         with(|state| {
             !state.closing.is_empty() || state.making.values().any(|making| making.submitted)
         })
         .unwrap_or(false)
+            || popups::any()
     };
     // No run loop turns while the app quits: what CEF's work lets go of goes in a pool of its own.
     let work = || {
@@ -1166,6 +1171,9 @@ fn dispose(id: i64) {
         Some(Gone::Live(page)) => {
             forget_questions(id);
             forget_dialogs(id);
+            sound::forget(id);
+            // The windows it opened close with it, as a WebKit page's do.
+            popups::close_of(Some(id));
             for (asked, then) in take_answers(page.browser.identifier()) {
                 then(asked, Err("The page closed".into()));
             }
@@ -1312,6 +1320,12 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 capture(id, serial, cmd.get("maxWidth").and_then(Value::as_f64))
             }
         }
+        // A link the page's owner let be a window (`popups.rs`).
+        "popup" => {
+            if let Some(url) = string(cmd, "url") {
+                popups::open(id, browser, &url)
+            }
+        }
         // The sidebar's media player's buttons, and its progress bar (`media-page.ts`).
         "mediaAction" => {
             let action = string(cmd, "value").unwrap_or_default();
@@ -1392,6 +1406,8 @@ fn media_said(id: i64, said: &str) {
             id,
             json!({ "channel": "bark:back-to-tab", "payload": null }),
         ),
+        // Whether a frame is heard (`sound.rs`).
+        Some("sound") => sound::said(id, said.get("payload")),
         _ => {}
     }
 }
@@ -3079,6 +3095,7 @@ wrap_load_handler! {
             event["url"] = url.into();
             emit("Commit", id, event);
             emit("Favicon", id, json!({ "icon": "" }));
+            sound::reset(id);
         }
 
         fn on_load_error(
@@ -3151,6 +3168,13 @@ wrap_display_handler! {
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let Some(id) = shown_page(browser) else { return };
             emit("Title", id, json!({ "title": title.map(text).unwrap_or_default() }));
+        }
+
+        // An element shown full screen (a video's button, `requestFullscreen`): the shell fills the window
+        // with the page, and puts it back once the page leaves full screen (`FullScreen` in `view.ts`).
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: ::std::os::raw::c_int) {
+            let Some(id) = shown_page(browser) else { return };
+            emit("FullScreen", id, json!({ "value": fullscreen == 1 }));
         }
     }
 }
@@ -3241,26 +3265,40 @@ wrap_life_span_handler! {
             &self,
             browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _popup_id: ::std::os::raw::c_int,
+            popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             _user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            // The page stays where it is, and the shell opens the link in a tab, or a window
-            // (`Open` in `view.ts`). A popup is a tab in front.
-            if let Some(id) = shown_page(browser) {
-                let disposition = elsewhere(target_disposition).unwrap_or("ForegroundTab");
-                let url = target_url.map(text).unwrap_or_default();
-                emit("Open", id, json!({ "url": url, "disposition": disposition }));
+            // A window the page asks a size of is made here, keeping its opener (`popups.rs`); for any
+            // other the page stays where it is, and the shell opens the link in a tab, or a window
+            // (`Open` in `view.ts`).
+            let Some(browser) = browser else { return 1 };
+            let source = browser.identifier();
+            let Some(id) = shown_page(Some(browser)) else { return 1 };
+            popups::before_popup(
+                id,
+                source,
+                popup_id,
+                target_url,
+                target_disposition,
+                popup_features,
+                window_info,
+                client,
+            )
+        }
+
+        fn on_before_popup_aborted(&self, browser: Option<&mut Browser>, popup_id: ::std::os::raw::c_int) {
+            if let Some(browser) = browser {
+                popups::aborted(browser.identifier(), popup_id);
             }
-            1
         }
 
         fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
@@ -3311,6 +3349,8 @@ wrap_life_span_handler! {
             if unasked {
                 forget_questions(id);
                 forget_dialogs(id);
+                sound::forget(id);
+                popups::close_of(Some(id));
             }
             if let Some(container) = container {
                 release(id, container);
@@ -3394,7 +3434,7 @@ wrap_jsdialog_handler! {
             callback: Option<&mut JsdialogCallback>,
             suppress_message: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else {
+            let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else {
                 // Not a page of the shell's: nobody is asked, and the page hears it dismissed.
                 if let Some(suppress) = suppress_message {
                     *suppress = 1;
@@ -3425,14 +3465,14 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else { return 0 };
             // Browsers no longer show a page's own words here.
             dialog(id, "leave", "", "", "", callback.clone());
             1
         }
 
         fn on_reset_dialog_state(&self, browser: Option<&mut Browser>) {
-            if let Some(id) = page_of(browser) {
+            if let Some(id) = popups::dialog_owner(browser) {
                 forget_dialogs(id);
             }
         }
@@ -3587,14 +3627,16 @@ wrap_request_handler! {
             let url = CefString::from(&request.url()).to_string();
             let scheme = url.split(':').next().unwrap_or_default().to_lowercase();
             let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
-            let id = page_of(browser);
+            // A window the page opened asks as the page does (`popups.rs`).
+            let popup = browser.as_ref().is_some_and(|browser| popups::is_popup(browser.identifier()));
+            let id = popups::asker_of(browser);
             if WEB_SCHEMES.contains(&scheme.as_str()) {
                 // What it or a frame in it stores is the profile's to clear.
                 if let Some(id) = id {
                     remember(id, &url);
                 }
                 // Where its main frame goes, which a certificate or a sign-in of that site is the page's.
-                if main_frame && let Some(id) = id {
+                if main_frame && !popup && let Some(id) = id {
                     with(|state| {
                         state.pages.get_mut(&id).map(|page| page.navigating = Some(url.clone()))
                     });
@@ -3637,7 +3679,7 @@ wrap_request_handler! {
             // Chromium asks on its network thread; the pages are the main thread's.
             on_main(Box::new(move || {
                 let (mut browser, callback) = asked.into_inner();
-                let Some(id) = page_of(Some(&mut browser)) else { return callback.cancel() };
+                let Some(id) = popups::asker_of(Some(&mut browser)) else { return callback.cancel() };
                 ask(
                     "SignIn",
                     id,
@@ -3657,7 +3699,7 @@ wrap_request_handler! {
             callback: Option<&mut Callback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cancel();
                 return 1;
             };
@@ -3701,7 +3743,7 @@ wrap_permission_handler! {
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
             // Not a page of the shell's: refused here, rather than in Chrome's own prompt.
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cancel();
                 return 1;
             };
@@ -3741,7 +3783,7 @@ wrap_permission_handler! {
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cont(PermissionRequestResult::DENY);
                 return 1;
             };
@@ -3823,7 +3865,7 @@ wrap_download_handler! {
             let url = CefString::from(&item.url()).to_string();
             let original = CefString::from(&item.original_url()).to_string();
             let placed = with(|state| {
-                let page = browser.and_then(|browser| state.ids.get(&browser).copied());
+                let page = browser.and_then(|browser| state.ids.get(&browser).copied().or_else(|| popups::opener_of(browser)));
                 let profile = page.and_then(|page| state.pages.get(&page)).map(|page| page.profile.clone());
                 let (Some(page), Some(profile), false) = (page, profile, state.ended.contains(&key))
                 else {

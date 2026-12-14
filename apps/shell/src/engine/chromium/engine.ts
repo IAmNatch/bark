@@ -6,6 +6,7 @@
  */
 import { join } from "node:path"
 import { installMedia } from "../media-page.ts"
+import { installSound } from "./sound-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
 
@@ -19,15 +20,18 @@ const chromiumRoot = (root: string) => join(root, "Chromium")
 const chromiumHooks: EngineHooks = { widevine: "Unsupported" }
 
 /**
- * The sidebar's media player in the page (`media-page.ts`), told through the binding Chromium gives the
- * page's world (`Runtime.addBinding`), with the binding taken before the page's own scripts run.
+ * The sidebar's media player in the page (`media-page.ts`) and whether the page is heard
+ * (`sound-page.ts`), told through the binding Chromium gives the page's world (`Runtime.addBinding`),
+ * with the binding taken before the page's own scripts run.
  */
-const mediaScript = `(() => { const send = window.__barkMedia; (${installMedia.toString()})()((channel, payload) => send(JSON.stringify({ channel, payload }))) })()`
+const mediaScript = `(() => { const send = window.__barkMedia; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installMedia.toString()})()(post) })()`
 
 /**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
- * in Picture, and `view-source:` pages, which Chromium shows itself. It keeps nothing of a page that
- * closes, and agent control does not drive it.
+ * in Picture, and `view-source:` pages, which Chromium shows itself. A window a page opens with a size
+ * keeps its opener, in a window beside the browser's (`popups.rs`); an element shown full screen fills
+ * the window (`FullScreen`); and the tab's sound is its media elements' (`sound-page.ts`). It keeps
+ * nothing of a page that closes, and agent control does not drive it.
  */
 export const chromium: NativeEngine<"Chromium"> = {
 	name: "Chromium",
@@ -37,6 +41,7 @@ export const chromium: NativeEngine<"Chromium"> = {
 	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource"],
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
 	fields: (root) => ({ root: chromiumRoot(root) }),
-	// Every page runs the media player's script (`bark-chromium` installs it as it makes the page).
+	// Every page runs the media player's and the sound's script (`bark-chromium` installs it as it makes
+	// the page).
 	connect: () => ({ create: () => ({ mediaScript }) }),
 }
