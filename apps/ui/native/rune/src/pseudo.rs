@@ -4,6 +4,8 @@
 //! - `before`, `after`: a box out of flow, `left top right bottom width height radius fill`,
 //!   `-` for a free edge or size; two more words, a width and a colour, give it a border, and
 //!   one more names the shadow it casts (an elevation, as `shadow` does).
+//! - `metal`: `outset radius width colour`, a band out from the part's edge, `radius` round at
+//!   its outside, in a polished-metal sweep of the colour that turns (`metal.rs` paints it).
 //! - `between`: the same box, on every such part but the first in its parent (`a + a::before`).
 //! - `groupBox`: the same box, drawn only while the pointer is on the hover group the part is
 //!   in (`a:hover b { box-shadow }`).
@@ -116,6 +118,26 @@ impl Tree {
                     drawn = drawn.group_opacity(0., 1.);
                 }
                 el = el.child(drawn);
+            }
+        }
+        if let Some(spec) = attr("metal") {
+            let [outset, radius, width] = numbers(spec);
+            if let (Some(outset), Some(radius), Some(width), Some(color)) = (
+                outset,
+                radius,
+                width,
+                spec.split(' ').nth(3).and_then(|v| self.tint(v)),
+            ) {
+                let edge = Some(-outset);
+                el = el.child(
+                    col()
+                        .key(format!("{id}-metal"))
+                        .pin(edge, edge, edge, edge)
+                        .effect(super::metal::RING)
+                        .effect_data(super::metal::data(color, radius, width))
+                        .inert()
+                        .a11y_hidden(),
+                );
             }
         }
         if let Some(spec) = attr("dash") {

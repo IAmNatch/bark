@@ -113,7 +113,7 @@ it("draws a Favorite's tile in its icon's colour, and in the theme's accent with
 	const open = tile("favorite active")
 	expect(open.attrs).toMatchObject({
 		fill: "favorite-card",
-		before: "-2 -2 -2 -2 - - 14 - 2 favorite-ring",
+		metal: "2 14 2 favorite-ring",
 	})
 	expect(open.attrs.shadows?.split(";")).toEqual([
 		"0 0 0 5 favorite-halo",
@@ -124,8 +124,8 @@ it("draws a Favorite's tile in its icon's colour, and in the theme's accent with
 	expect(open.attrs.hover).toBeUndefined()
 	// A vivid icon rings in its own hue, and each colour keeps its own tiles.
 	const green = tile("favorite tinted active", "#22aa55")
-	expect(green.attrs.before).toMatch(/^-2 -2 -2 -2 - - 14 - 2 #[0-9a-f]{8}$/)
-	expect(green.attrs.before).not.toBe(tile("favorite tinted active", "#2255cc").attrs.before)
+	expect(green.attrs.metal).toMatch(/^2 14 2 #[0-9a-f]{8}$/)
+	expect(green.attrs.metal).not.toBe(tile("favorite tinted active", "#2255cc").attrs.metal)
 	expect(compute(part("favicon", "img"), open).attrs).toMatchObject({
 		width: "20",
 		radius: "5",

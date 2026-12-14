@@ -26,6 +26,8 @@ image = { version = "0.25", default-features = false, features = [
 	"ico",
 ] }
 rustc-hash = "2"
+# The open Favorite's ring is a shader of its own, drawn into Rune's frame (`src/metal.rs`).
+wgpu = { version = "30.0.2", default-features = false, features = ["wgsl"] }
 raw-window-handle = "0.6"
 # The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
 accesskit_macos = "0.27.2"

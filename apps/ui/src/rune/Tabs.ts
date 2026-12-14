@@ -345,8 +345,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 				`0 1 0 0 ${light ? "#ffffffb3" : "#ffffff29"} inset`,
 			].join(";")
 			delete attrs.shadow
-			// `::before`: the ring, 2 wide and 2 out from the card.
-			attrs.before = `-2 -2 -2 -2 - - 14 - 2 ${paint.ring}`
+			// `::before`: the ring of polished metal, 2 out from the card, 14 round and 2 wide.
+			attrs.metal = `2 14 2 ${paint.ring}`
 		} else attrs.hover = paint.hover
 	}
 	if (has("favicon") && favorite) {

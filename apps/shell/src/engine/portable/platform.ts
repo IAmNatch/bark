@@ -27,6 +27,7 @@ import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
 import { makeSiteZooms, siteZoomFile, type SiteZooms } from "./zoom.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
+import { sessionFetch } from "./fetch.ts"
 
 const noExtensions: Extensions = {
 	provider: () => undefined,
@@ -299,6 +300,12 @@ export const portablePlatform = (
 									Effect.asVoid,
 									Effect.mapError((cause) => new SessionFailed({ cause })),
 								)
+							const cookiesFor = (url: string) =>
+								transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
+									Effect.flatMap(decodeCookies),
+									Effect.map((cookies) => cookiesForUrl(cookies, url)),
+									Effect.mapError((cause) => new SessionFailed({ cause })),
+								)
 							const session: Session = {
 								profile,
 								extensions: noExtensions,
@@ -319,16 +326,11 @@ export const portablePlatform = (
 											Effect.asVoid,
 											Effect.mapError((cause) => new SessionFailed({ cause })),
 										),
-								cookiesFor: (url) =>
-									transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
-										Effect.flatMap(decodeCookies),
-										Effect.map((cookies) => cookiesForUrl(cookies, url)),
-										Effect.mapError((cause) => new SessionFailed({ cause })),
-									),
+								cookiesFor,
 								download: (url) =>
 									transport.send({ op: "download", id: 0, profile, store, url }),
-								fetch: () =>
-									Effect.fail(new SessionFailed({ cause: "Session fetch unavailable" })),
+								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
+								fetch: sessionFetch(cookiesFor),
 							}
 							return session
 						}),

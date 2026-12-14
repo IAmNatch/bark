@@ -204,7 +204,8 @@ pub unsafe extern "C" fn drive(
             let mut host = unsafe {
                 LayerHost::from_core_animation_layer(layer, &spec, tree, (x, y), scale, false, wake)
             }
-            .expect("Rune Metal surface");
+            .expect("Rune Metal surface")
+            .with_compositor(super::metal::Metal::default());
             host.runtime_mut().transparent = true;
             host.runtime_mut().set_font_smoothing(super::SMOOTHING);
             // The first embedded runtime is the long-lived overlay. Resolve

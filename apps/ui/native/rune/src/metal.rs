@@ -1,0 +1,299 @@
+//! The open Favorite's ring of polished metal (`.favorite.active .favorite-select::before`): a
+//! band round the tile filled with a conic sweep of its colour that turns once every six
+//! seconds. Rune has no conic gradient, so the band is an effect slot (`pseudo.rs`, the `metal`
+//! attribute) this compositor paints with its own shader. A frame with no ring in it is Rune's
+//! own, drawn by `Frame::draw_ui`.
+use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::render::{CLIP_WGSL, EffectSite, KIND_EFFECT};
+
+/// The slot's `El::effect` mark.
+pub const RING: u32 = 0x6d65_7461;
+/// `animation: favorite-sheen 6s linear infinite`.
+const TURN: f64 = 6.;
+/// `--sheen` under `prefers-reduced-motion`: 315deg.
+const STILL: f32 = 315. / 360.;
+/// One draw's uniforms: six `vec4`s, at the offsets a dynamic uniform binding may take.
+const SIZE: u64 = 96;
+const STRIDE: u64 = 256;
+
+const SHADER: &str = r"
+struct U { rect: vec4f, clip: vec4f, fade: vec4<u32>, frame: vec4f, color: vec4f, shape: vec4f }
+@group(0) @binding(0) var<uniform> u: U;
+struct V { @builtin(position) pos: vec4f }
+
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> V {
+    let c = vec2f(f32(vi & 1u), f32(vi >> 1u));
+    let l = (u.rect.xy + c * u.rect.zw - u.frame.xy) / u.frame.zw;
+    return V(vec4f(l.x * 2.0 - 1.0, 1.0 - l.y * 2.0, 0.0, 1.0));
+}
+
+fn decode(x: vec3f) -> vec3f {
+    return select(pow((x + 0.055) / 1.055, vec3f(2.4)), x / 12.92, x <= vec3f(0.04045));
+}
+
+// `color-mix(in srgb, ring p%, other)`, in the sRGB-encoded values CSS mixes.
+fn mixed(ring: vec3f, p: f32, other: f32) -> vec3f {
+    return ring * p + vec3f(other * (1.0 - p));
+}
+
+// The conic gradient's stops, `t` from 0 to 1 clockwise from its start.
+fn sweep(ring: vec3f, t: f32) -> vec3f {
+    var at = array<f32, 13>(0.0, 0.12, 0.22, 0.25, 0.28, 0.38, 0.5, 0.62, 0.72, 0.75, 0.78, 0.88, 1.0);
+    var stop = array<vec3f, 13>(
+        mixed(ring, 0.7, 0.0),
+        ring,
+        mixed(ring, 0.25, 1.0),
+        vec3f(1.0),
+        mixed(ring, 0.25, 1.0),
+        ring,
+        mixed(ring, 0.55, 0.0),
+        ring,
+        mixed(ring, 0.4, 1.0),
+        mixed(ring, 0.85, 1.0),
+        mixed(ring, 0.4, 1.0),
+        ring,
+        mixed(ring, 0.7, 0.0),
+    );
+    for (var i = 1u; i < 13u; i++) {
+        if (t <= at[i]) {
+            return mix(stop[i - 1u], stop[i], (t - at[i - 1u]) / (at[i] - at[i - 1u]));
+        }
+    }
+    return stop[12];
+}
+
+@fragment fn fs(v: V) -> @location(0) vec4f {
+    let p = v.pos.xy + u.frame.xy;
+    let half = u.rect.zw * 0.5;
+    let q = p - u.rect.xy - half;
+    let radius = u.shape.x;
+    let width = u.shape.y;
+    // The band between the box's rounded edge and its padding box's, one device pixel soft.
+    let outer = sd_rounded(q, half, vec4f(radius));
+    let inner = sd_rounded(q, half - vec2f(width), vec4f(max(radius - width, 0.0)));
+    let band = clamp(0.5 - outer, 0.0, 1.0) * clamp(0.5 + inner, 0.0, 1.0);
+    // CSS turns a conic gradient clockwise from straight up, `from` the sheen's angle.
+    let angle = atan2(q.x, -q.y) / 6.28318531;
+    let t = fract(angle - u.shape.z);
+    var rgb = sweep(u.color.rgb, t);
+    if (u.shape.w < 0.5) { rgb = decode(rgb); }
+    let a = band * u.color.a * clip_alpha(p, u.clip, u.fade);
+    return vec4f(rgb * a, a);
+}
+";
+
+/// What the compositor made on one device.
+struct Gpu {
+    key: DeviceKey,
+    layout: wgpu::BindGroupLayout,
+    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    /// One `STRIDE` per ring a frame draws, and its binding.
+    buffer: Option<(u64, wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl Gpu {
+    fn new(device: &wgpu::Device, key: DeviceKey) -> Gpu {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("metal ring"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(SIZE),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("metal ring"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("metal ring"),
+            source: wgpu::ShaderSource::Wgsl(format!("{CLIP_WGSL}\n{SHADER}").into()),
+        });
+        Gpu {
+            key,
+            layout,
+            pipelines: Vec::new(),
+            module,
+            pipeline_layout,
+            buffer: None,
+        }
+    }
+
+    /// Room for `rings` draws this frame.
+    fn reserve(&mut self, device: &wgpu::Device, rings: u64) {
+        if self
+            .buffer
+            .as_ref()
+            .is_some_and(|(room, ..)| *room >= rings)
+        {
+            return;
+        }
+        let room = rings.next_power_of_two().max(4);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("metal ring"),
+            size: room * STRIDE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("metal ring"),
+            layout: &self.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(SIZE),
+                }),
+            }],
+        });
+        self.buffer = Some((room, buffer, group));
+    }
+
+    fn pipeline(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> usize {
+        if let Some(at) = self.pipelines.iter().position(|(f, _)| *f == format) {
+            return at;
+        }
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("metal ring"),
+            layout: Some(&self.pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &self.module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        self.pipelines.push((format, pipeline));
+        self.pipelines.len() - 1
+    }
+}
+
+/// The compositor that draws the rings, and whether the last frame had one turning.
+#[derive(Default)]
+pub struct Metal {
+    gpu: Option<Gpu>,
+    turning: bool,
+    drew: bool,
+}
+
+/// The slot's payload (`El::effect_data`): its colour as sRGB bytes, its radius and its width.
+pub fn data(color: rune::Color, radius: f32, width: f32) -> [f32; 4] {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    let [r, g, b] = [color.r, color.g, color.b].map(|v| byte(rune::color::srgb_encode(v)));
+    let rgba = r << 24 | g << 16 | b << 8 | byte(color.a);
+    [f32::from_bits(rgba), radius, width, 0.]
+}
+
+impl<S: 'static> Compositor<S> for Metal {
+    fn render(&mut self, f: &mut Frame<'_, S>) {
+        let rings =
+            f.rt.instances
+                .iter()
+                .filter(|i| i.params[1] == KIND_EFFECT)
+                .count() as u64;
+        self.drew = rings > 0;
+        self.turning = self.drew && !f.rt.reduced_motion;
+        if rings == 0 {
+            f.draw_ui();
+            return;
+        }
+        let (device, queue, size) = (f.device, f.queue, f.size);
+        let key = f.device_key();
+        if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
+            self.gpu = Some(Gpu::new(device, key));
+        }
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        gpu.reserve(device, rings);
+        let phase = if f.rt.reduced_motion {
+            STILL
+        } else {
+            (f.rt.t / TURN).rem_euclid(1.) as f32
+        };
+        let clear = f.rt.clear_color();
+        f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, size);
+        let mut next = 0u64;
+        f.ui.draw_with(
+            f.encoder,
+            f.target,
+            clear,
+            &mut |pass, site: &EffectSite<'_>| {
+                if site.mark != RING || next >= rings {
+                    return;
+                }
+                let at = gpu.pipeline(device, site.format);
+                let Some((_, buffer, group)) = &gpu.buffer else {
+                    return;
+                };
+                let i = site.instance;
+                let rgba = site.data[0].to_bits();
+                let channel = |shift: u32| ((rgba >> shift) & 0xff) as f32 / 255.;
+                let fade = i.fade.map(f32::from_bits);
+                let words: [[f32; 4]; 6] = [
+                    i.rect,
+                    i.clip,
+                    fade,
+                    [
+                        site.origin[0],
+                        site.origin[1],
+                        site.size[0] as f32,
+                        site.size[1] as f32,
+                    ],
+                    [channel(24), channel(16), channel(8), channel(0)],
+                    [
+                        site.data[1] * site.scale,
+                        site.data[2] * site.scale,
+                        phase,
+                        if site.srgb_blend { 1. } else { 0. },
+                    ],
+                ];
+                let bytes: Vec<u8> = words
+                    .iter()
+                    .flatten()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                let offset = next * STRIDE;
+                next += 1;
+                queue.write_buffer(buffer, offset, &bytes);
+                pass.set_pipeline(&gpu.pipelines[at].1);
+                // The offset is under the buffer's room, a multiple of 256: it fits in a u32.
+                pass.set_bind_group(0, group, &[offset as u32]);
+                pass.draw(0..4, 0..1);
+            },
+        );
+    }
+
+    fn animating(&self) -> bool {
+        self.turning
+    }
+
+    fn draws_own(&self) -> bool {
+        self.drew
+    }
+}

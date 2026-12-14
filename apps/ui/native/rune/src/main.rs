@@ -7,6 +7,7 @@ mod fields;
 mod foot;
 mod images;
 mod intro;
+mod metal;
 mod motion;
 mod paint;
 mod pseudo;
@@ -1497,6 +1498,7 @@ fn main() {
     let app = App::new(spec)
         .args(args)
         .font_smoothing(SMOOTHING)
+        .compositor(metal::Metal::default())
         .chrome(Chrome {
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
