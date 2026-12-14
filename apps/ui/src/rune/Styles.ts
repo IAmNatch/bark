@@ -437,10 +437,9 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	// covers another does not show through it.
 	attrs.solid = averageColor(tokens.colors)
 	attrs["card-solid"] = mixSrgb("#ffffff", tokens.light ? 0.84 : 0.11, attrs.solid)
-	// The site surface (`--site-*`) in the theme's colour.
-	const site = themedSitePaint(tokens.light, attrs.solid)
-	for (const [role, color] of Object.entries(site))
-		if (shellRoles.has(role) || role === "sheet-end") attrs[role] = color
+	// The site surface (`--site-*`) in the theme's colour, its edges and shadows too: Rune's elevations
+	// (`paint.rs`) read them from here.
+	Object.assign(attrs, themedSitePaint(tokens.light, attrs.solid))
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
 	// and a row of it under the pointer and pressed (`.new-menu-row:active`).
