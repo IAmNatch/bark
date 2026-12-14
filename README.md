@@ -29,7 +29,7 @@ Bark is a macOS browser in the spirit of Arc, with a vertical sidebar of tabs. I
 - **[Importing](docs/importing.md)** tabs, sign-ins and extensions from Arc, and bookmarks and history
   from Chrome and its kind.
 - **[Agents](docs/agents.md)**: a control API, the `bark` CLI and an MCP server, so agents browse in tabs
-  of their own while you watch. The Rune app does not serve agents yet.
+  of their own while you watch, in the Rune app's WebKit pages too.
 
 ## Download
 
