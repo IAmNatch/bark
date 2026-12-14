@@ -98,6 +98,15 @@ export const NowPlaying = Schema.Struct({
 	muted: Schema.Boolean,
 	canPrevious: Schema.Boolean,
 	canNext: Schema.Boolean,
+	/** Where it was, in seconds, at `positionAt`: from then on it moves at `rate` while it plays. */
+	position: Schema.Finite,
+	/** When the page last said where it was, in milliseconds since the epoch. */
+	positionAt: Schema.Finite,
+	/** How long its media is, in seconds, or `null` when it has no end to seek to (a live stream). */
+	duration: Schema.NullOr(Schema.Finite),
+	rate: Schema.Finite,
+	/** Whether it is a video, which the player can float in Picture in Picture. */
+	video: Schema.Boolean,
 })
 export type NowPlaying = typeof NowPlaying.Type
 

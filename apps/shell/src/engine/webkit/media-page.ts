@@ -73,10 +73,32 @@ export const installMedia = () => (post: Post) => {
 	const sounding = (element: HTMLMediaElement) =>
 		!element.paused && !element.ended && !element.muted && element.volume > 0
 
+	/** What the page last gave `setPositionState`, and when, or `null` when it gave nothing or cleared it. */
+	let positionState: { position: number; duration: number; rate: number; at: number } | null = null
+	/** The element the player shows: the last to play that is playing, or the last to play. */
+	const current = () => {
+		const known = [...elements]
+		return known.findLast(sounding) ?? known.at(-1)
+	}
+	const finite = (value: number) => (Number.isFinite(value) && value > 0 ? value : null)
+	const timing = () => {
+		if (positionState !== null) {
+			const { position, duration, rate, at } = positionState
+			const moved = session.playbackState === "paused" ? 0 : ((performance.now() - at) / 1000) * rate
+			return { position: Math.max(0, position + moved), duration: finite(duration), rate }
+		}
+		const element = current()
+		if (element === undefined) return { position: 0, duration: null, rate: 1 }
+		const time = Number.isFinite(element.currentTime) ? element.currentTime : 0
+		return { position: time, duration: finite(element.duration), rate: element.playbackRate || 1 }
+	}
+
 	const read = () => {
 		const metadata = session.metadata
 		const known = [...elements]
 		return {
+			...timing(),
+			video: current() instanceof HTMLVideoElement,
 			title: metadata?.title ?? "",
 			artist: metadata?.artist ?? "",
 			album: metadata?.album ?? "",
@@ -99,7 +121,8 @@ export const installMedia = () => (post: Post) => {
 		})
 	}
 
-	const EVENTS = ["play", "pause", "ended"]
+	// Where it is and how long it runs change with these; `timeupdate` is not one, as the player counts on.
+	const EVENTS = ["play", "pause", "ended", "seeked", "ratechange", "durationchange", "loadedmetadata"]
 	const forget = (element: HTMLMediaElement) => {
 		elements.delete(element)
 		for (const type of EVENTS) element.removeEventListener(type, changed)
@@ -153,6 +176,24 @@ export const installMedia = () => (post: Post) => {
 		}
 		return result
 	}
+	const setPositionState = prototype.setPositionState
+	if (setPositionState !== undefined)
+		prototype.setPositionState = function (this: MediaSession, state?: MediaPositionState) {
+			const result = setPositionState.call(this, state)
+			if (this === session) {
+				positionState =
+					state?.duration === undefined
+						? null
+						: {
+								position: state.position ?? 0,
+								duration: state.duration,
+								rate: state.playbackRate ?? 1,
+								at: performance.now(),
+							}
+				changed()
+			}
+			return result
+		}
 	for (const name of ["metadata", "playbackState"] as const) {
 		const property = Object.getOwnPropertyDescriptor(prototype, name)
 		const set = property?.set
@@ -183,7 +224,16 @@ export const installMedia = () => (post: Post) => {
 			for (const element of chosen) void element.play().catch(() => undefined)
 		}
 	}
-	// Where `mediaAction` in `webkit/Pages.swift` finds it. It cannot be replaced, and calling it acts only on
-	// this page.
+	/** Seeks to `to` seconds in: through the page's `seekto` handler, or on the element the player shows. */
+	const seek = (to: unknown) => {
+		if (typeof to !== "number" || !Number.isFinite(to) || to < 0) return
+		const handler = handlers.get("seekto")
+		if (handler !== undefined) return void handler({ action: "seekto", seekTime: to })
+		const element = current()
+		if (element !== undefined) element.currentTime = to
+	}
+	// Where `mediaAction` and `mediaSeek` in `webkit/Pages.swift` find them. They cannot be replaced, and calling
+	// them acts only on this page.
 	Object.defineProperty(window, Symbol.for("bark.mediaAction"), { value: act })
+	Object.defineProperty(window, Symbol.for("bark.mediaSeek"), { value: seek })
 }

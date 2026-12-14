@@ -125,6 +125,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	ToggleTabMuted: { id: TabId },
 	/** One of the media player's buttons, for the tab it shows. */
 	ControlMedia: { id: TabId, action: MediaAction },
+	/** The media player's progress bar, or its skips back and forward: to `position` seconds in. */
+	SeekMedia: { id: TabId, position: Schema.Finite },
+	/** The media player's Picture in Picture button: floats the tab's video, or puts it back. */
+	PictureInPictureMedia: { id: TabId },
 	/** The media player's close button: pauses the tab's media and hides the player until it plays again. */
 	DismissMedia: { id: TabId },
 	ZoomSite: { direction: ZoomDirection },

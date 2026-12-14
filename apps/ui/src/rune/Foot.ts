@@ -32,7 +32,7 @@ const button: ShellStyle = {
 }
 
 /** `--media-card`, `--media-peek` and `--media-gap`: a player's height, and how the stack piles and fans. */
-const MEDIA_PILE = "90 8 6"
+const MEDIA_PILE = "116 8 6"
 /** What the players fade by for each one in front of them, and the shadow they fan out under. */
 const MEDIA_FADE = "0.28"
 // `--site-edge` at 0.6 is Bark's `#421e0c1f`, in the theme's hue.
@@ -75,21 +75,28 @@ export const footRecipes = {
 	"update-label": { expand: true },
 	"update-version": { foreground: "muted", weight: 400, numeric: "tabular" },
 	"media-stack": { margin: [4, 0, 4, 0] },
-	"media-player": { gap: 8, padding: 8, height: 90, radius: 12, shadow: "card" },
-	// Its highlight reaches 4 past the artwork and the title, halfway to the card's edge.
-	"media-open": { layout: "row", gap: 10, padding: 4, margin: [-4, -4, -4, -4], radius: 9 },
-	"media-artwork": { width: 38, height: 38 },
-	"media-tile": { radius: 6, align: "center", justify: "center", foreground: "muted" },
+	// The head, the timeline and the controls, 40, 14 and 30 tall, inside 10 of padding.
+	"media-player": { gap: 6, padding: 10, height: 116, radius: 12, shadow: "card" },
+	"media-head": { layout: "row", gap: 4, height: 40 },
+	"media-open": { layout: "row", gap: 10, expand: true },
+	"media-artwork": { width: 40, height: 40 },
+	"media-tile": { radius: 7, align: "center", justify: "center", foreground: "muted" },
 	"media-icon": { width: 20, height: 20, radius: 5 },
 	// The tile's own size: a picture is resampled to the part it is shown in.
-	"media-haze": { width: 38, height: 38 },
-	"media-art": { width: 38, height: 38 },
+	"media-haze": { width: 40, height: 40 },
+	"media-art": { width: 40, height: 40 },
 	"media-text": { expand: true, gap: 1 },
 	"media-title": { size: 12.5, weight: 600, leading: 16 / 12.5 },
 	"media-byline": { size: 11.5, foreground: "muted", leading: 15 / 11.5 },
-	"media-controls": { layout: "row", gap: 4, justify: "center" },
-	"media-button": { ...button, width: 30, radius: 8 },
-	"media-close": { ...button, width: 20, height: 20, radius: 10, shadow: "card", reveal: true },
+	"media-close": { ...button, width: 22, height: 22, radius: 11, reveal: true },
+	"media-timeline": { layout: "row", gap: 8, height: 14 },
+	// Wide enough for `-59:59`, so the bar does not move as the time counts.
+	"media-time": { layout: "row", width: 36, size: 10.5, foreground: "muted", numeric: "tabular" },
+	// The thumb's height, so the row centres the bar on the times.
+	"media-seek": { expand: true, height: 9 },
+	"media-live": { size: 10.5, weight: 600, foreground: "accent" },
+	"media-controls": { layout: "row", gap: 4, height: 30, justify: "center" },
+	"media-button": { ...button, width: 30, height: 30, radius: 8 },
 	// The rule's box less its border, which is drawn round it.
 	"media-bars": {
 		layout: "row",
@@ -121,7 +128,8 @@ export const styleFoot = ({ tag, has, inside }: Part, recipe: Recipe) => {
 		} satisfies ShellStyle)
 	if (has("update-bar") && has("failed")) recipe.inset = [7, 10, 7, 10]
 	if (has("media-button") && has("primary"))
-		Object.assign(recipe, { width: 28, radius: 14, foreground: "text" })
+		Object.assign(recipe, { width: 30, radius: 15, foreground: "text" })
+	if (has("media-time") && has("remaining")) recipe.justify = "end"
 	if (has("bucket") && has("busy")) recipe.foreground = "accent"
 	if ((has("bucket") || has("feedback-button")) && has("open")) recipe.foreground = "text"
 	// `.new-button.open`: the plus sits on a pressed square while its menu is open.
@@ -143,7 +151,10 @@ export const styleFoot = ({ tag, has, inside }: Part, recipe: Recipe) => {
  * `.media-player:not(.playing) .media-tile`, the pictures in it, and `.update-bar.failed`'s sentence.
  */
 export const footContext = ({ has, inside }: Part): string | undefined => {
-	if ((has("media-open") || has("media-artwork") || has("media-tile")) && inside("playing"))
+	if (
+		(has("media-head") || has("media-open") || has("media-artwork") || has("media-tile")) &&
+		inside("playing")
+	)
 		return "playing"
 	if (has("update-label") && inside("failed")) return "failed"
 	return undefined
@@ -175,7 +186,12 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 			pileFade: MEDIA_FADE,
 			pileLift: MEDIA_LIFT,
 		})
-	if (has("media-open")) Object.assign(attrs, { hover: tint(0.08), press: tint(0.13) })
+	// The artwork and title go to the tab: they press in, with no box drawn round them.
+	if (has("media-open")) {
+		attrs.pressScale = "0.98"
+		delete attrs.hover
+		delete attrs.press
+	}
 	if (has("media-tile")) {
 		Object.assign(attrs, { pin: "0 0 0 0", fill: tint(0.1), clip: "1", ring: ink + "line" })
 		// `.media-player:not(.playing) .media-tile`: a paused player's picture dims.
@@ -200,16 +216,25 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		Object.assign(attrs, { hover: tint(0.08), press: tint(0.13), pressScale: "0.96" })
 		delete attrs.hoverColor
 		if (has("primary")) Object.assign(attrs, { fill: tint(0.08), hover: tint(0.13), press: tint(0.18) })
-		// Mute keeps to the card's edge, and the three track buttons stay under its middle.
-		if (has("sound")) attrs.pin = "- 0 0 -"
+		// Picture in Picture and mute keep to the card's edges, and the three track buttons stay under its
+		// middle.
+		if (has("start")) attrs.pin = "0 0 - -"
+		if (has("end")) attrs.pin = "- 0 0 -"
 		if (attrs.opacity) attrs.opacity = "0.3"
 	}
-	if (has("icon") && inside("sound")) attrs.width = attrs.height = "15"
-	if (has("media-close")) {
-		Object.assign(attrs, { pin: "- 4 4 -", fill: "card-solid", order: "1" })
-		delete attrs.hover
-	}
+	if (has("icon") && (inside("start") || inside("end"))) attrs.width = attrs.height = "15"
+	if (has("media-close")) Object.assign(attrs, { hover: tint(0.08), press: tint(0.13) })
 	if (has("icon") && inside("media-close")) attrs.width = attrs.height = "11"
+	// A thin bar in the ink, its thumb small: where the media is, to drag.
+	if (has("media-seek"))
+		Object.assign(attrs, {
+			range: attrs.value ?? "0",
+			min: "0",
+			step: "1",
+			slider: "3 9",
+			sliderFill: tint(0.72),
+			sliderTrack: tint(0.14),
+		})
 
 	// `.bottom-bar`'s grid centres the profiles under the sidebar while its ends leave them the room.
 	if (has("spaces")) attrs.offCentre = String(BAR_LEAD)

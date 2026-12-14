@@ -34,6 +34,8 @@ export type ViewCommand =
 	| { op: "popup"; id: number; url: string }
 	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
 	| { op: "mediaAction"; id: number; value: "play" | "pause" | "previoustrack" | "nexttrack" }
+	/** The sidebar's media player seeking a tab's page to a time in seconds (`media-page.ts`). */
+	| { op: "mediaSeek"; id: number; value: number }
 
 /** What the platform says to the engine of its pages, their sessions and their downloads. */
 type PageCommand =

@@ -869,6 +869,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									muted: contents.isMuted(),
 									heardAt: open.heardAt,
 									media: open.media,
+									mediaAt: open.mediaAt,
 								},
 							]
 				}),
@@ -3105,6 +3106,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
+		/** The media player's progress bar and skips: through the page's `seekto` handler, or on its media. */
+		const seekMedia = (id: TabId, position: number) => {
+			const open = tabs.get(id)
+			const contents = open === undefined ? undefined : live(open)
+			if (open?.media == null || contents === undefined) return
+			contents.freezing?.resume()
+			const { duration } = open.media
+			contents.send(
+				Channel.mediaSeek,
+				Math.max(0, duration === null ? position : Math.min(position, duration)),
+			)
+		}
+
+		/** The media player's Picture in Picture button, for a tab off screen: floats its video, or puts it back. */
+		const pictureInPictureMedia = (id: TabId) => {
+			const open = tabs.get(id)
+			const contents = open === undefined ? undefined : live(open)
+			if (!engine.capabilities.pictureInPicture || contents === undefined) return
+			contents.freezing?.resume()
+			autoPictured.delete(id)
+			void runFork(togglePictureInPicture(contents))
+		}
+
 		/**
 		 * The media player's close button: pauses what the tab plays and forgets it was heard, so the player
 		 * goes until the page makes sound again.
@@ -3484,6 +3508,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				lastShown: clock.currentTimeMillisUnsafe(),
 				heardAt: null,
 				media: null,
+				mediaAt: 0,
 				problem: null,
 				waking: null,
 				color: null,
@@ -4873,6 +4898,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ToggleSiteMuted: toggleSiteMuted,
 				ToggleTabMuted: ({ id }) => toggleTabMuted(id),
 				ControlMedia: ({ id, action }) => controlMedia(id, action),
+				SeekMedia: ({ id, position }) => seekMedia(id, position),
+				PictureInPictureMedia: ({ id }) => pictureInPictureMedia(id),
 				DismissMedia: ({ id }) => dismissMedia(id),
 				ZoomSite: ({ direction }) => zoomSite(direction),
 				CreateBoost: createBoost,
@@ -5664,6 +5691,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
 			open.media = report.value
+			open.mediaAt = clock.currentTimeMillisUnsafe()
 			publish()
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):

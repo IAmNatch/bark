@@ -11,6 +11,8 @@ export const Channel = {
 	frameInUse: "bark:frame-in-use",
 	/** The shell asking a tab's page to play, pause or skip (`MediaAction`). */
 	mediaAction: "bark:media-action",
+	/** The shell asking a tab's page to seek its media to a time in seconds. */
+	mediaSeek: "bark:media-seek",
 	/**
 	 * A frame of a tab saying its video left Picture in Picture through the player's back-to-tab button, for
 	 * the shell to bring the tab and the window forward. Electron does nothing with the button itself.

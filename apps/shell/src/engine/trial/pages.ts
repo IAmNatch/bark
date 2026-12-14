@@ -174,7 +174,17 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, c
 			Effect.sync(() => console.error("Timed out waiting for the player's next track")),
 		),
 	)
-	console.log("The page told of its media, and the player's next track ran its handler")
+	// The player's progress bar seeks through the page's own `seekto` handler.
+	yield* page.run(
+		`(()=>{navigator.mediaSession.setActionHandler("seekto",(details)=>{window.barkCheckSeek=details.seekTime});return true})()`,
+	)
+	yield* Effect.sync(() => browser.run(ShellCommand.cases.SeekMedia.make({ id: home, position: 7 }))).pipe(
+		Effect.andThen(page.run("window.barkCheckSeek===7")),
+		Effect.repeat({ schedule: Schedule.spaced(40), until: (value) => value === true }),
+		Effect.timeout("10 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for the player's seek"))),
+	)
+	console.log("The page told of its media, and the player's next track and seek ran its handlers")
 
 	// A video still playing as it leaves Picture in Picture went back to its tab, which comes forward. It
 	// plays two seconds of silence, over and over, with its sound on: WebKit pauses a muted one when its

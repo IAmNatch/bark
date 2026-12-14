@@ -32,6 +32,7 @@ const FAILED = -2
 const ABORTED = -3
 
 const decodeMediaAction = Schema.decodeUnknownOption(MediaAction)
+const decodeSeconds = Schema.decodeUnknownOption(Schema.Finite)
 
 /** What the browser's own UI tells the shell. */
 const UI_CHANNELS: ReadonlySet<string> = new Set([Channel.command, Channel.ready, Channel.sync])
@@ -296,13 +297,16 @@ export const makeView = (
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
 		close,
-		// A web page hears only the media player's buttons, which its host runs in it (`media-page.ts`).
+		// A web page hears only the media player's buttons and seeks, which its host runs in it
+		// (`media-page.ts`).
 		send: (channel, payload) => {
 			if (profile === null) return send({ op: "message", id, channel, payload })
-			if (channel !== Channel.mediaAction) return
-			Option.map(decodeMediaAction(payload), (action) =>
-				send({ op: "mediaAction", id, value: sessionAction(action) }),
-			)
+			if (channel === Channel.mediaAction)
+				Option.map(decodeMediaAction(payload), (action) =>
+					send({ op: "mediaAction", id, value: sessionAction(action) }),
+				)
+			if (channel === Channel.mediaSeek)
+				Option.map(decodeSeconds(payload), (value) => send({ op: "mediaSeek", id, value }))
 		},
 		find: (text, forward) => {
 			findId++
