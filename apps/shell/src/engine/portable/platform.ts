@@ -21,7 +21,8 @@ import {
 	WindowHost,
 } from "@bark/engine"
 import { constVoid } from "effect/Function"
-import { events, Event, type Transport } from "./transport.ts"
+import { events, Event, RequestFailed, type Transport } from "./transport.ts"
+import { portableAutomation } from "./automation.ts"
 import { makeView } from "./view.ts"
 import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
@@ -311,6 +312,16 @@ export const portablePlatform = (
 					unsupported: ENGINE_LIMITS.filter((feature) => !features.includes(feature)),
 				},
 				processesGone: Stream.empty,
+				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
+				...(transport.drive !== undefined && {
+					automation: portableAutomation(
+						transport,
+						create,
+						(page, fields) =>
+							pages.get(page.id)?.agent(fields) ??
+							Effect.fail(new RequestFailed({ cause: "The page closed" })),
+					),
+				}),
 				handleCertificates: (handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {

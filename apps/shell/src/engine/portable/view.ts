@@ -14,7 +14,7 @@ import {
 	type View,
 	ViewFailed,
 } from "@bark/engine"
-import { events, type Command, Event, type Transport } from "./transport.ts"
+import { type AgentFields, events, type Command, Event, RequestFailed, type Transport } from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
@@ -125,6 +125,7 @@ export const makeView = (
 		Deferred.doneUnsafe(ready, Effect.fail(new ViewFailed({ cause: "Closed before ready" })))
 		Deferred.doneUnsafe(loaded, Effect.void)
 		transport.send({ op: "dispose", id })
+		driver?.close()
 		forget()
 		bus.end(PageEvent.Destroyed())
 	}
@@ -192,6 +193,17 @@ export const makeView = (
 					: Option.none(),
 			),
 		)
+	/** A request of agent control's (`Agent.swift`), once the page's host has it. */
+	const agent = (fields: AgentFields) =>
+		request({ ...fields, op: "agent", id }).pipe(
+			// A page that closed, or never was, answers nothing.
+			Effect.catchTag("ViewFailed", ({ cause }) => Effect.fail(new RequestFailed({ cause }))),
+		)
+	/** What drives the page for agent control, on a host that can; never the browser's own UI. */
+	const driver =
+		profile === null
+			? undefined
+			: transport.drive?.(id, agent, () => send({ op: "agent", id, action: "watch", value: false }))
 	const frame: Frame = {
 		url: () => url,
 		isDestroyed: () => closed,
@@ -269,7 +281,7 @@ export const makeView = (
 		runIsolated: (world, code) => run(code, world),
 		capture: capture(),
 		snapshot: capture,
-		devTools: Option.none(),
+		devTools: driver === undefined ? Option.none() : Option.some(driver.devTools),
 		// The engine's own inspector, where its host has one (`Transport.features`). Whether it is open is
 		// the inspector's to know: it closes itself.
 		isDevToolsOpen: () => false,
@@ -462,6 +474,12 @@ export const makeView = (
 			KeyDown: ({ key }) => {
 				if (profile !== null) handlers.keyDown?.(key)
 			},
+			// A dialog that waits for an agent is the driver's to tell of (`devtools.ts`).
+			Dialog: (event) => driver?.receive(event),
+			DialogClosed: (event) => driver?.receive(event),
+			// An agent's script's page, which `automation.ts` hears.
+			Call: () => {},
+			Console: () => {},
 		})
 	}
 	return {
@@ -469,5 +487,6 @@ export const makeView = (
 		receive,
 		resize,
 		loadUi: (query: Readonly<Record<string, string>> = {}) => send({ op: "ui", id, query }),
+		agent,
 	}
 }

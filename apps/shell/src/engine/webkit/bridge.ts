@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
 import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
+import { webKitDevTools } from "./devtools.ts"
 import { certificateError, netError } from "./errors.ts"
 
 const keyRequest = Schema.TaggedStruct("SecurityKey", {
@@ -160,6 +161,8 @@ export const webKitTransport = (write: (line: string) => void, stop: () => void)
 				}),
 			),
 		quit,
+		// Agent control drives a page through what WebKit has (`devtools.ts`, `Agent.swift`).
+		drive: webKitDevTools,
 	}
 	return { transport, receive, dispatch, ask: call }
 }
