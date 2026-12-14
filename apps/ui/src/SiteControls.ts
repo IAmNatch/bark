@@ -725,7 +725,7 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 										.class("site-scroll")
 										.children(
 											BoostSection(h, browser.site),
-											browser.supportsExtensions && Extensions(h, browser),
+											supports(browser, "Extensions") && Extensions(h, browser),
 											Settings(h, browser.site, browser),
 										),
 									Footer(h, tab),

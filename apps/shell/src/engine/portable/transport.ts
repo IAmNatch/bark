@@ -1,6 +1,6 @@
 import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
 import type { HostFeature, Rect } from "@bark/protocol"
-import type { CookieDetails, DevTools } from "@bark/engine"
+import type { CookieDetails, DevTools, PageMenuContext } from "@bark/engine"
 
 /** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
 export type Command =
@@ -31,6 +31,8 @@ export type Command =
 	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
 	| { op: "reload"; id: number; fromOrigin?: boolean }
 	| { op: "message"; id: number; channel: string; payload: unknown }
+	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
+	| { op: "mediaAction"; id: number; value: "play" | "pause" | "previoustrack" | "nexttrack" }
 	| {
 			op:
 				| "dispose"
@@ -54,6 +56,17 @@ export type Command =
 	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
 	| PageCommand
 	| DownloadCommand
+	/**
+	 * What the profile's pages' own menus add, under a submenu named `label`, each where its `context` is
+	 * under the pointer, as `Session.setPageMenu` says. The one chosen comes back as `MenuItem`.
+	 */
+	| {
+			op: "pageMenu"
+			id: 0
+			profile: string
+			label: string
+			items: ReadonlyArray<{ key: number; label: string; context: PageMenuContext }>
+	  }
 	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
 	| { op: "agent"; id: number; action: "watch"; value: false }
 
@@ -99,6 +112,8 @@ type Request =
 			cookies: ReadonlyArray<CookieDetails>
 	  }
 	| { op: "capture"; id: number; maxWidth?: number }
+	/** The page's top `height` points across its width, as BGRA pixels at the screen's scale, in base64. */
+	| { op: "captureTop"; id: number; height: number }
 	| AgentRequest
 
 /**
@@ -144,14 +159,19 @@ export const Event = Schema.TaggedUnion({
 		domain: Schema.optional(Schema.String),
 	},
 	Start: { id },
-	Commit: { id, url: Schema.String, ...step },
+	/** `pid` is the process the page now renders in, where the host can say (`Page.processId`). */
+	Commit: { id, url: Schema.String, pid: Schema.optional(Schema.Int), ...step },
 	/** The page moved within its document: a fragment, `pushState`, `replaceState`, or Back to one of those. */
 	InPage: { id, url: Schema.String, ...step },
 	Title: { id, title: Schema.String },
 	/** The loaded page's icon, as a `data:` address the sidebar can draw, or "" for a page that has none. */
 	Favicon: { id, icon: Schema.String },
 	Finish: { id },
-	Crash: { id },
+	/**
+	 * The page's renderer went. `reason` is why, as `ProcessGone` names it (`crashed`, `oom`, `killed`),
+	 * where the host can say.
+	 */
+	Crash: { id, reason: Schema.optional(Schema.Literals(["crashed", "oom", "killed"])) },
 	Focus: { id },
 	/**
 	 * The page asks for `url` in a tab or a window, and stays where it is. `disposition` is where, by how
@@ -188,6 +208,8 @@ export const Event = Schema.TaggedUnion({
 		active: Schema.optional(Schema.Int),
 	},
 	Shortcut: { id, key: Schema.String },
+	/** An item of a page's menu that the shell added (`pageMenu`) was chosen in page `id`. */
+	MenuItem: { id, key: Schema.Int },
 	KeyDown: { id, key: Schema.String },
 	/** The page started to be heard, or stopped. */
 	Audio: { id, audible: Schema.Boolean },
@@ -297,6 +319,8 @@ export interface Transport {
 	 * Picture in Picture.
 	 */
 	readonly features?: ReadonlyArray<HostFeature>
+	/** The host's runtime and engine versions, by name, for diagnostics (`Engine.runtimeVersions`). */
+	readonly runtimeVersions?: Readonly<Record<string, string>>
 	readonly send: (command: Command) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>

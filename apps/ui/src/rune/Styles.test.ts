@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
 import { backdropPaint, compileStyles, nativeStyle, styleEnvironment, themePaint } from "./Styles.ts"
+import { sitePaint } from "../site-paint.ts"
 import { shownWindowOpacity } from "../theme.ts"
 
 it("resolves Bark tokens and caches by both native parent and local style", () => {
@@ -194,6 +195,57 @@ it("paints popovers and menus in the theme's colour, as Bark's own surface turne
 	const [, gr, gg, gb] = /^#(..)(..)(..)/.exec(paint("graphite", "Dark").sheet ?? "") ?? []
 	const spread = [gr, gg, gb].map((channel) => Number.parseInt(channel!, 16))
 	expect(Math.max(...spread) - Math.min(...spread)).toBeLessThan(8)
+})
+
+it("hands Rune's elevations the theme's edges, rims and drops, and Bark's own unchanged", () => {
+	const theme = (id: string) => PRESET_THEMES.find((each) => each.id === id) ?? PRESET_THEMES[0]!
+	const paint = (id: string, scheme: "Light" | "Dark") =>
+		themePaint({ backdrop: backdropOf(theme(id), scheme), page: null })
+	const roles = [
+		"edge",
+		"rim",
+		"raised-edge",
+		"raised-sheen",
+		"raised-shadow",
+		"drop-near",
+		"drop-mid",
+		"drop-far",
+	]
+	for (const [scheme, light] of [
+		["Light", true],
+		["Dark", false],
+	] as const) {
+		const bark = paint("bark", scheme)
+		for (const [role, color] of Object.entries(sitePaint(light))) expect(bark[role]).toBe(color)
+	}
+	const channels = (color: string | undefined) =>
+		(/^#(..)(..)(..)/.exec(color ?? "") ?? []).slice(1).map((channel) => Number.parseInt(channel, 16))
+	const ocean = paint("ocean", "Light")
+	for (const role of roles) expect(ocean[role]).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/)
+	// Bark's brown edge and umber drops turn blue on Ocean, keeping their alpha.
+	for (const role of [
+		"edge",
+		"raised-edge",
+		"raised-shadow",
+		"drop-near",
+		"drop-mid",
+		"drop-far",
+		"shade",
+	]) {
+		const [r, , b] = channels(ocean[role])
+		expect(b).toBeGreaterThan(r!)
+		expect(ocean[role]?.slice(7)).toBe(
+			sitePaint(true)[role as keyof ReturnType<typeof sitePaint>].slice(7),
+		)
+	}
+	// Graphite's are grey in either scheme.
+	for (const scheme of ["Light", "Dark"] as const) {
+		const graphite = paint("graphite", scheme)
+		for (const role of [...roles, "shade"]) {
+			const spread = channels(graphite[role])
+			expect(Math.max(...spread) - Math.min(...spread)).toBeLessThan(10)
+		}
+	}
 })
 
 it("hands colour and font down and records which of them a part did not set itself", () => {

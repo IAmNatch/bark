@@ -3,16 +3,24 @@
 use super::{Item, Tree};
 use rune::{Color, El, Shadow, Span, TextStyle, color::hex, rich};
 
+// A layer's colour: a fixed one, or a site role (`--site-edge` and the rest, turned to the theme's
+// hue in `themedSitePaint`) with Bark's own colour where the tree has none.
+#[derive(Clone, Copy)]
+enum Ink {
+    Hex(&'static str),
+    Role(&'static str, &'static str),
+}
+
 struct Layer {
     y: f32,
     blur: f32,
     spread: f32,
     inset: bool,
-    light: (&'static str, f32),
-    dark: (&'static str, f32),
+    light: (Ink, f32),
+    dark: (Ink, f32),
 }
 
-const fn drop(y: f32, blur: f32, light: (&'static str, f32), dark: (&'static str, f32)) -> Layer {
+const fn drop(y: f32, blur: f32, light: (Ink, f32), dark: (Ink, f32)) -> Layer {
     Layer {
         y,
         blur,
@@ -23,7 +31,7 @@ const fn drop(y: f32, blur: f32, light: (&'static str, f32), dark: (&'static str
     }
 }
 // A hairline outside the box. Rune draws it as a ring, so a translucent fill stays clean.
-const fn edge(light: (&'static str, f32), dark: (&'static str, f32)) -> Layer {
+const fn edge(light: (Ink, f32), dark: (Ink, f32)) -> Layer {
     Layer {
         y: 0.,
         blur: 0.,
@@ -33,12 +41,7 @@ const fn edge(light: (&'static str, f32), dark: (&'static str, f32)) -> Layer {
         dark,
     }
 }
-const fn inner(
-    y: f32,
-    spread: f32,
-    light: (&'static str, f32),
-    dark: (&'static str, f32),
-) -> Layer {
+const fn inner(y: f32, spread: f32, light: (Ink, f32), dark: (Ink, f32)) -> Layer {
     Layer {
         y,
         blur: 0.,
@@ -49,10 +52,23 @@ const fn inner(
     }
 }
 
-const BLACK: &str = "#000000";
-const WHITE: &str = "#ffffff";
+const BLACK: Ink = Ink::Hex("#000000");
+const WHITE: Ink = Ink::Hex("#ffffff");
+// Bark's own umber and bark, which the site roles below turn to the theme's hue. A role gives
+// the colour and the layer its alpha, the role's own in Bark's tables.
 const UMBER: &str = "#281208";
 const BARK: &str = "#421e0c";
+const SHADE: Ink = Ink::Role("shade", UMBER);
+const RIM_LIGHT: Ink = Ink::Role("rim", "#ffffff");
+const RIM_DARK: Ink = Ink::Role("rim", "#ffe2d0");
+const EDGE_LIGHT: Ink = Ink::Role("edge", BARK);
+const EDGE_DARK: Ink = Ink::Role("edge", "#000000");
+const NEAR_LIGHT: Ink = Ink::Role("drop-near", UMBER);
+const NEAR_DARK: Ink = Ink::Role("drop-near", "#000000");
+const MID_LIGHT: Ink = Ink::Role("drop-mid", UMBER);
+const MID_DARK: Ink = Ink::Role("drop-mid", "#000000");
+const FAR_LIGHT: Ink = Ink::Role("drop-far", UMBER);
+const FAR_DARK: Ink = Ink::Role("drop-far", "#000000");
 
 // `--card-shadow`: the active tab, a selected segment, the media card.
 const CARD: &[Layer] = &[
@@ -73,33 +89,47 @@ const PAGE: &[Layer] = &[
 ];
 // `--palette-shadow`: sheets in the palette colour (palette, settings, theme editor, downloads, Peek).
 const PALETTE: &[Layer] = &[
-    edge((BARK, 0.14), (WHITE, 0.14)),
-    drop(4., 12., (UMBER, 0.10), (UMBER, 0.10)),
-    drop(24., 64., (UMBER, 0.28), (UMBER, 0.28)),
+    edge((EDGE_LIGHT, 0.14), (WHITE, 0.14)),
+    drop(4., 12., (SHADE, 0.10), (SHADE, 0.10)),
+    drop(24., 64., (SHADE, 0.28), (SHADE, 0.28)),
 ];
 // `--site-rim`, `--site-edge` and `--site-shadow`: popovers and menus on the site surface.
 const SITE: &[Layer] = &[
-    inner(0., 0.5, (WHITE, 0.85), ("#ffe2d0", 0.20)),
-    edge((BARK, 0.20), (BLACK, 0.50)),
-    drop(1., 2., (UMBER, 0.08), (BLACK, 0.28)),
-    drop(8., 22., (UMBER, 0.13), (BLACK, 0.32)),
-    drop(28., 64., (UMBER, 0.22), (BLACK, 0.46)),
+    inner(0., 0.5, (RIM_LIGHT, 0.85), (RIM_DARK, 0.20)),
+    edge((EDGE_LIGHT, 0.20), (EDGE_DARK, 0.50)),
+    drop(1., 2., (NEAR_LIGHT, 0.08), (NEAR_DARK, 0.28)),
+    drop(8., 22., (MID_LIGHT, 0.13), (MID_DARK, 0.32)),
+    drop(28., 64., (FAR_LIGHT, 0.22), (FAR_DARK, 0.46)),
 ];
-const SHEEN: Layer = inner(1., 0., (WHITE, 1.), ("#ffece0", 0.11));
-const KEY_EDGE: Layer = edge((BARK, 0.15), (BLACK, 0.55));
+const SHEEN: Layer = inner(
+    1.,
+    0.,
+    (Ink::Role("raised-sheen", "#ffffff"), 1.),
+    (Ink::Role("raised-sheen", "#ffece0"), 0.11),
+);
+const KEY_EDGE: Layer = edge(
+    (Ink::Role("raised-edge", BARK), 0.15),
+    (Ink::Role("raised-edge", "#000000"), 0.55),
+);
+const KEY_DROP_LIGHT: Ink = Ink::Role("raised-shadow", BARK);
+const KEY_DROP_DARK: Ink = Ink::Role("raised-shadow", "#000000");
 // `.site-action`: a raised key on the site surface, lit along its top edge, on a short shadow.
 const KEY: &[Layer] = &[
     SHEEN,
     KEY_EDGE,
-    drop(1., 1., (BARK, 0.10), (BLACK, 0.32)),
-    drop(2., 5., (BARK, 0.10), (BLACK, 0.32)),
+    drop(1., 1., (KEY_DROP_LIGHT, 0.10), (KEY_DROP_DARK, 0.32)),
+    drop(2., 5., (KEY_DROP_LIGHT, 0.10), (KEY_DROP_DARK, 0.32)),
 ];
 // `.prompt-button`: the same key, flatter.
-const BUTTON: &[Layer] = &[SHEEN, KEY_EDGE, drop(1., 2., (BARK, 0.10), (BLACK, 0.32))];
+const BUTTON: &[Layer] = &[
+    SHEEN,
+    KEY_EDGE,
+    drop(1., 2., (KEY_DROP_LIGHT, 0.10), (KEY_DROP_DARK, 0.32)),
+];
 // `.find-bar`: the site surface's rim and edge over one soft drop.
 const BAR: &[Layer] = &[
-    inner(0., 0.5, (WHITE, 0.85), ("#ffe2d0", 0.20)),
-    edge((BARK, 0.20), (BLACK, 0.50)),
+    inner(0., 0.5, (RIM_LIGHT, 0.85), (RIM_DARK, 0.20)),
+    edge((EDGE_LIGHT, 0.20), (EDGE_DARK, 0.50)),
     drop(4., 12., (BLACK, 0.14), (BLACK, 0.14)),
 ];
 // `.site-action::after`, a key's label under it.
@@ -150,23 +180,47 @@ impl Item {
 
 // A token's layers in the order Rune paints them, which puts the last one added on top. A
 // token lists them as its CSS does, where the first is on top: a card's drop falls over its
-// hairline, a page's hairline lies over its drops.
-fn shadows(token: &str, dark: bool) -> impl Iterator<Item = Shadow> {
+// hairline, a page's hairline lies over its drops. `roles` gives a site role's colour in the
+// scheme drawn, or nothing for Bark's own.
+fn shadows<'a>(
+    token: &str,
+    dark: bool,
+    roles: &'a dyn Fn(&str) -> Option<Color>,
+) -> impl Iterator<Item = Shadow> + 'a {
     layers(token).iter().rev().map(move |layer| {
         let (ink, alpha) = if dark { layer.dark } else { layer.light };
+        let color = match ink {
+            Ink::Hex(color) => hex(color),
+            Ink::Role(role, bark) => roles(role).or_else(|| hex(bark)),
+        };
         Shadow {
             x: 0.,
             y: layer.y,
             blur: layer.blur,
             spread: layer.spread,
-            color: hex(ink).unwrap_or(Color::BLACK).alpha(alpha),
+            color: color.unwrap_or(Color::BLACK).alpha(alpha),
             inset: layer.inset,
         }
     })
 }
 
-pub(super) fn elevate(el: El, token: &str, dark: bool) -> El {
-    shadows(token, dark).fold(el, El::box_shadow)
+pub(super) fn elevate(
+    el: El,
+    token: &str,
+    dark: bool,
+    roles: &dyn Fn(&str) -> Option<Color>,
+) -> El {
+    shadows(token, dark, roles).fold(el, El::box_shadow)
+}
+
+impl Tree {
+    /// A part raised by `token` in the scheme `dark`, its site roles in the theme's colours where
+    /// the tree's palette is drawn in that scheme, and Bark's where a part casts the other's.
+    pub(super) fn elevate(&self, el: El, token: &str, dark: bool) -> El {
+        let ours = self.palette.get("scheme").is_some_and(|s| s == "dark") == dark;
+        let roles = |role: &str| self.palette.get(role).filter(|_| ours).and_then(|v| hex(v));
+        elevate(el, token, dark, &roles)
+    }
 }
 
 // A ring just inside the box at its exact width, as CSS `box-shadow: inset 0 0 0 0.5px` draws.
@@ -430,10 +484,13 @@ mod tests {
         ];
         for token in tokens {
             for layer in layers(token) {
-                assert!(hex(layer.light.0).is_some() && hex(layer.dark.0).is_some());
+                for (ink, _) in [layer.light, layer.dark] {
+                    let (Ink::Hex(color) | Ink::Role(_, color)) = ink;
+                    assert!(hex(color).is_some());
+                }
             }
             for dark in [false, true] {
-                let _ = elevate(col(), token, dark);
+                let _ = elevate(col(), token, dark, &|_| None);
             }
         }
         assert_eq!(layers("1").len(), CARD.len());
@@ -443,10 +500,30 @@ mod tests {
     #[test]
     fn a_token_paints_its_first_css_layer_on_top() {
         // `--page-shadow` starts with its hairline, `--card-shadow` with its drop.
-        let top = |token: &str| shadows(token, true).last().unwrap();
+        let top = |token: &str| shadows(token, true, &|_| None).last().unwrap();
         assert_eq!((top("page").spread, top("page").blur), (0.5, 0.));
-        assert_eq!((top("card").y, top("card").blur, top("card").inset), (1., 3., false));
-        assert_eq!(shadows("site", false).count(), 5);
+        assert_eq!(
+            (top("card").y, top("card").blur, top("card").inset),
+            (1., 3., false)
+        );
+        assert_eq!(shadows("site", false, &|_| None).count(), 5);
+    }
+
+    #[test]
+    fn a_site_shadow_takes_the_themes_roles_and_keeps_its_own_alpha() {
+        let bark: Vec<Shadow> = shadows("site", false, &|_| None).collect();
+        let ocean = |role: &str| (role == "edge").then(|| hex("#0c2a42").unwrap());
+        let themed: Vec<Shadow> = shadows("site", false, &ocean).collect();
+        // The edge, second from the top, is the role's colour at the layer's alpha.
+        let edge = themed[3];
+        assert_eq!(edge.color, hex("#0c2a42").unwrap().alpha(0.20));
+        assert_eq!(bark[3].color, hex(BARK).unwrap().alpha(0.20));
+        // Every other layer, with no role in the tree, keeps Bark's own.
+        for (i, (a, b)) in bark.iter().zip(&themed).enumerate() {
+            if i != 3 {
+                assert_eq!(a.color, b.color);
+            }
+        }
     }
 
     #[test]

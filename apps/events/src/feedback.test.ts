@@ -11,8 +11,8 @@ const DIAGNOSTICS = {
 	platform: "darwin",
 	arch: "arm64",
 	osVersion: "25.6.0",
-	electron: "40.0.0",
-	chromium: "144.0.0",
+	engine: "WebKit",
+	runtime: { webkit: "21624.5.1", node: "24.1.0" },
 	extensions: 4,
 	profiles: 2,
 }
@@ -166,6 +166,24 @@ describe("issueBody", () => {
 		)
 		expect(body).toContain("| System | darwin 14.5 \\| x \\| Injected \\| row \\| (arm64) |")
 		expect(body).not.toContain("\n| Injected")
+	})
+
+	it("gives the engine and a row for each runtime version", () => {
+		const body = issueBody(report(), null)
+		expect(body).toContain("| Engine | WebKit |")
+		expect(body).toContain("| webkit | 21624.5.1 |")
+		expect(body).toContain("| node | 24.1.0 |")
+		expect(body).not.toContain("Electron")
+	})
+
+	it("still reads an Electron Bark's versions", () => {
+		const { engine: _engine, runtime: _runtime, ...older } = DIAGNOSTICS
+		const body = issueBody(
+			report({ diagnostics: { ...older, electron: "40.0.0", chromium: "144.0.0" } }),
+			null,
+		)
+		expect(body).toContain("| Electron | 40.0.0 |")
+		expect(body).toContain("| Chromium | 144.0.0 |")
 	})
 })
 

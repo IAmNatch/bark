@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { makeDownloads } from "../portable/downloads.ts"
 import { Event } from "../portable/transport.ts"
 import { makeView } from "../portable/view.ts"
-import { webKitTransport } from "./bridge.ts"
+import { webKitBuild, webKitTransport } from "./bridge.ts"
 
 const script = { op: "script", id: 1, code: "1" } as const
 const result = (id: number, value: number) => JSON.stringify({ _tag: "Result", id, value })
@@ -313,4 +313,19 @@ describe("WebKit downloads on the line", () => {
 				expect(items[1]!.state()).toBe("Interrupted")
 			}).pipe(Effect.scoped),
 		))
+})
+
+describe("WebKit's version", () => {
+	it("is the build its framework names, for diagnostics", () => {
+		const plist = `<dict>
+	<key>CFBundleShortVersionString</key>
+	<string>21624</string>
+	<key>CFBundleVersion</key>
+	<string>21624.5.1.11.3</string>
+</dict>`
+		expect(webKitBuild(plist)).toBe("21624.5.1.11.3")
+		expect(webKitBuild("<dict></dict>")).toBeUndefined()
+		const { transport } = webKitTransport(constVoid, constVoid)
+		expect(transport.runtimeVersions?.node).toBe(process.versions.node)
+	})
 })

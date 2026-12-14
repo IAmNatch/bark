@@ -124,8 +124,11 @@ export interface DesktopDefinition {
 	readonly setDockIcon: (path: string) => boolean
 	/** A PNG of the file, `size` wide: its Quick Look thumbnail, or its icon when it has none. */
 	readonly thumbnail: (path: string, size: number) => Effect.Effect<Option.Option<Uint8Array>>
-	/** The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels. */
-	readonly pixels: (image: Uint8Array, size: number) => Option.Option<Uint8Array>
+	/**
+	 * The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels, or none when the
+	 * system cannot decode it.
+	 */
+	readonly pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>
 
 	/** The app's directories. */
 	readonly path: (name: "userData" | "appData" | "downloads") => string
@@ -160,6 +163,11 @@ export interface DesktopDefinition {
 	 */
 	readonly holdQuit: (work: Effect.Effect<void>) => void
 	readonly quit: () => void
+	/**
+	 * Done once a quit has gone ahead: what it was held for is done (`holdQuit`), or the couple of seconds
+	 * passed. What ends the app after a quit waits for it, so nothing held for is cut off.
+	 */
+	readonly quitGone: Effect.Effect<void>
 	/** Whether the system opens http and https links in this app; Windows and Linux are asked by a command. */
 	readonly isDefaultBrowser: Effect.Effect<boolean>
 	/**

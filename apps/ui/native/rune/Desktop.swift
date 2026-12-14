@@ -1,6 +1,8 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import QuickLookThumbnailing
+import Security
 import UniformTypeIdentifiers
 
 // The system services Bark's desktop contract asks of AppKit (`rune/Desktop.ts`): alerts, the file
@@ -15,6 +17,8 @@ private var alerts = [Int: NSAlert]()
 /// Escape press.
 private func makeAlert(_ cmd: Object) -> NSAlert {
   let alert = NSAlert()
+  // In the theme's scheme, as the window it hangs from. An alert of a process of its own has none.
+  alert.window.appearance = themeAppearance
   alert.messageText = cmd["message"] as? String ?? ""
   alert.informativeText = cmd["detail"] as? String ?? ""
   alert.alertStyle = cmd["kind"] as? String == "Warning" ? .warning : .informational
@@ -86,6 +90,7 @@ private final class Chooser: NSObject {
 /// of the one chosen, or nothing when the menu is dismissed.
 private func choose(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
   let menu = NSMenu()
+  menu.appearance = themeAppearance
   menu.autoenablesItems = false
   let chooser = Chooser()
   for section in cmd["sections"] as? [Object] ?? [] {
@@ -477,6 +482,98 @@ public func listenForLinks() {
   }
 }
 
+// MARK: - Bark Sync's folder and key
+//
+// Bark Sync (`apps/shell/src/sync/vault.ts`) asks for the folder its vault is in, and keeps the vault's key
+// on this Mac sealed with a key of the Mac's own: one AES-256 key in the login Keychain, made the first
+// time, which never leaves this process. What the shell keeps on disk is the sealed bytes alone.
+
+/// The folder to create Bark Sync in, or the one with Bark Sync in it.
+private func chooseFolder(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
+  let panel = NSOpenPanel()
+  panel.title = cmd["title"] as? String ?? ""
+  panel.message = cmd["message"] as? String ?? ""
+  panel.prompt = cmd["button"] as? String ?? "Choose"
+  panel.canChooseFiles = false
+  panel.canChooseDirectories = true
+  panel.canCreateDirectories = cmd["create"] as? Bool == true
+  panel.allowsMultipleSelection = false
+  panel.beginSheetModal(for: window) { response in
+    reply(serial, response == .OK ? panel.url?.path : nil)
+  }
+}
+
+private struct KeychainFailed: LocalizedError {
+  let status: OSStatus
+  var errorDescription: String? {
+    SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status)"
+  }
+}
+
+/// What tells sealed bytes from another version's.
+private let sealVersion: UInt8 = 1
+private let sealContext = Data("Bark Sync/local key".utf8)
+
+/// The Mac's key for Bark Sync, from the Keychain: made there with `create` when there is none.
+private func syncKey(create: Bool) throws -> SymmetricKey {
+  let item: [CFString: Any] = [
+    kSecClass: kSecClassGenericPassword,
+    kSecAttrService: "Bark Sync",
+    kSecAttrAccount: "Local key",
+  ]
+  var found: CFTypeRef?
+  let query = item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 }
+  let status = SecItemCopyMatching(query as CFDictionary, &found)
+  if status == errSecSuccess {
+    guard let data = found as? Data, data.count == 32 else { throw KeychainFailed(status: errSecDecode) }
+    return SymmetricKey(data: data)
+  }
+  guard status == errSecItemNotFound, create else { throw KeychainFailed(status: status) }
+  let key = SymmetricKey(size: .bits256)
+  let added = item.merging([
+    kSecValueData: key.withUnsafeBytes { Data($0) },
+    kSecAttrLabel: "Bark Sync",
+    kSecAttrDescription: "Unlocks Bark Sync on this Mac",
+  ]) { $1 }
+  let adding = SecItemAdd(added as CFDictionary, nil)
+  // Another request made it first.
+  if adding == errSecDuplicateItem { return try syncKey(create: false) }
+  guard adding == errSecSuccess else { throw KeychainFailed(status: adding) }
+  return key
+}
+
+/// The text sealed with the Mac's key, as base64.
+func syncProtect(_ text: String) throws -> String {
+  let box = try AES.GCM.seal(Data(text.utf8), using: syncKey(create: true), authenticating: sealContext)
+  guard let combined = box.combined else { throw KeychainFailed(status: errSecInternalError) }
+  return (Data([sealVersion]) + combined).base64EncodedString()
+}
+
+/// The text `syncProtect` sealed.
+func syncUnlock(_ sealed: String) throws -> String {
+  guard let data = Data(base64Encoded: sealed), data.first == sealVersion else {
+    throw KeychainFailed(status: errSecDecode)
+  }
+  let box = try AES.GCM.SealedBox(combined: data.dropFirst())
+  let opened = try AES.GCM.open(box, using: syncKey(create: false), authenticating: sealContext)
+  guard let text = String(data: opened, encoding: .utf8) else { throw KeychainFailed(status: errSecDecode) }
+  return text
+}
+
+/// Seals or opens off the main thread, which the Keychain may hold while it asks the person, and answers
+/// on it.
+private func keychainReply(_ serial: Int, _ work: @escaping () throws -> String) {
+  DispatchQueue.global(qos: .userInitiated).async {
+    let result = Result { try work() }
+    DispatchQueue.main.async {
+      switch result {
+      case .success(let value): reply(serial, value)
+      case .failure(let error): reply(serial, nil, error)
+      }
+    }
+  }
+}
+
 // MARK: - The Dock's icon
 
 /// Shows the picture at `path` as the app's icon until Bark quits or another replaces it, under the
@@ -486,6 +583,75 @@ private func showDockIcon(_ path: String) {
   NSApp.applicationIconImage = image
   dockProgress?.needsDisplay = true
   NSApp.dockTile.display()
+}
+
+// MARK: - Pictures as pixels
+//
+// A favicon's main colour, which a Favorite's ring is drawn in, is read from its pixels: ImageIO
+// decodes whatever the system can (PNG, JPEG, GIF, WebP, ICO, ICNS), at the size asked.
+
+/// The image in `data` as `side` by `side` BGRA pixels, or `nil` when the system cannot decode it.
+func decodedPixels(_ data: Data, side: Int) -> Data? {
+  guard side > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+    CGImageSourceGetCount(source) > 0
+  else { return nil }
+  let options: [CFString: Any] = [
+    kCGImageSourceCreateThumbnailFromImageAlways: true,
+    kCGImageSourceThumbnailMaxPixelSize: side,
+    kCGImageSourceCreateThumbnailWithTransform: true,
+  ]
+  guard
+    let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+      ?? CGImageSourceCreateImageAtIndex(source, 0, nil)
+  else { return nil }
+  return bgraPixels(image, width: side, height: side)
+}
+
+// MARK: - Memory
+//
+// Memory Saver puts tabs to sleep sooner as the Mac runs short, and first those whose page holds the
+// most (`Desktop.memory`, `Desktop.processMemory`).
+
+/// The bytes in use as Activity Monitor counts them: apps' own, less what they let go of first, the
+/// wired and the compressed. What is left is available without swapping.
+private func memoryInUse() -> UInt64? {
+  var stats = vm_statistics64()
+  var count = mach_msg_type_number_t(
+    MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
+  let result = withUnsafeMutablePointer(to: &stats) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+      host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+    }
+  }
+  guard result == KERN_SUCCESS else { return nil }
+  let pages =
+    UInt64(stats.internal_page_count) - min(UInt64(stats.internal_page_count), UInt64(stats.purgeable_count))
+    + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)
+  return pages * UInt64(vm_kernel_page_size)
+}
+
+/// The memory the process holds, as the system charges it (its footprint), or `nil` when it cannot say.
+private func footprint(_ pid: Int) -> UInt64? {
+  var info = rusage_info_v4()
+  let result = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+      proc_pid_rusage(pid_t(pid), RUSAGE_INFO_V4, $0)
+    }
+  }
+  return result == 0 ? info.ri_phys_footprint : nil
+}
+
+/// The Mac's memory, and what each process that draws a page holds, by its process id.
+private func memorySample() -> Object {
+  let total = ProcessInfo.processInfo.physicalMemory
+  var sample: Object = ["total": Double(total)]
+  if let used = memoryInUse() { sample["available"] = Double(total - min(total, used)) }
+  var processes = [String: Double]()
+  for tab in pages.values where !tab.ui {
+    if let pid = webProcessId(tab.view), let bytes = footprint(pid) { processes[String(pid)] = Double(bytes) }
+  }
+  sample["processes"] = processes
+  return sample
 }
 
 /// Whether `op` was one of the desktop's, which is then done.
@@ -499,6 +665,13 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
       window.endSheet(alert.window, returnCode: .abort)
     }
   case "pickFile": pickFile(cmd, serial, window)
+  case "chooseFolder": chooseFolder(cmd, serial, window)
+  case "syncProtect":
+    guard let value else { reply(serial, nil, invalid); return true }
+    keychainReply(serial) { try syncProtect(value) }
+  case "syncUnlock":
+    guard let value else { reply(serial, nil, invalid); return true }
+    keychainReply(serial) { try syncUnlock(value) }
   case "choose": choose(cmd, serial, window)
   case "share": share(cmd, window)
   case "openPath":
@@ -521,6 +694,14 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   case "fetchPicture":
     guard let value else { reply(serial); return true }
     fetchPicture(value, max(16, min(1024, cmd.number("size"))), serial)
+  case "pixels":
+    guard let value, let data = Data(base64Encoded: value) else { reply(serial); return true }
+    let side = Int(max(1, min(256, cmd.number("size"))))
+    DispatchQueue.global(qos: .utility).async {
+      let pixels = decodedPixels(data, side: side)?.base64EncodedString()
+      DispatchQueue.main.async { reply(serial, pixels) }
+    }
+  case "memory": reply(serial, memorySample())
   case "dragFile":
     if let value, let view = surfaces[cmd["id"] as? Int ?? 0] { dragFile(value, from: view) }
   case "dockProgress": showDockProgress(cmd)

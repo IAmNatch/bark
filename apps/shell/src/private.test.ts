@@ -79,7 +79,6 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	tabs: [active === privateId ? hidden : personal],
 	activeTabId: active === privateId ? hidden.id : personal.id,
 	extensions: [],
-	supportsExtensions: true,
 	extensionInstall: null,
 	chromiumImport: null,
 	defaultBrowserRoute: "Direct",

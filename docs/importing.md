@@ -13,13 +13,16 @@ over what is ticked, in this order:
 - Cookies first, so the tabs open signed in, on a Mac. Arc encrypts them as Chrome does on macOS; the key
   comes from the "Arc Safe Storage" Keychain item, which macOS asks before giving out. Partitioned cookies
   are skipped. On Windows Arc's sign-ins are not offered: their key is not Bark's to read.
-- Extensions Arc installed from the Chrome Web Store, installed again from there.
+- Extensions Arc installed from the Chrome Web Store, installed again from there, on a host that runs
+  Chrome extensions. The Rune app does not yet (`Extensions` in `HostFeature`,
+  [the plan](rune-extensions-and-agents.md)), so its import lists none and leaves Arc's extensions where
+  they are.
 - Arc's Favorites as Favorites in the profile on screen, and each chosen space's pinned tabs as Pinned in a
   profile of its own (`spaceHomes` in `apps/shell/src/arc.ts`): a space matching an existing profile's name
   joins it, the first unmatched space goes into the profile on screen, and each remaining space creates a
   new profile carrying its Arc name, emoji and theme. Tabs keep their folders (nested ones too), collapsed
   by default as in Arc, after what is already pinned; URLs a profile already has are skipped, and a folder
-  none of whose tabs came over is not made. Cookies and extensions are installed into every target profile.
+  none of whose tabs came over is not made. Cookies (and extensions, where they run) are installed into every target profile.
   Arc's live folders are left out.
 
 The import keeps running if the sheet is closed; opening it again shows its progress.

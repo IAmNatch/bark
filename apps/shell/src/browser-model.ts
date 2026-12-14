@@ -160,7 +160,7 @@ export interface OpenTab {
 	 * sidebar's media player can show (`now-playing.ts`).
 	 */
 	heardAt: number | null
-	/** What its page last said of its media (`media-preload.ts`), or `null` when it has said nothing. */
+	/** What its page last said of its media (`media-page.ts`), or `null` when it has said nothing. */
 	media: MediaReport | null
 	/** Why its page could not load or went, which the UI draws in its place; `null` while all is well. */
 	problem: PageProblem | null

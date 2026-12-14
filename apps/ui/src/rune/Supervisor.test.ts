@@ -1,3 +1,5 @@
+import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
 import { budget, crashed, describeExit, supervise, type Outcome } from "./Supervisor.ts"
 
@@ -34,12 +36,15 @@ it("launches the browser again after a crash, until it quits", async () => {
 	const outcomes = [crash(null, "SIGSEGV"), crash(1), { _tag: "Quit" as const }]
 	const launches: Array<boolean> = []
 	const reports: Array<boolean> = []
-	const gaveUp = await supervise(
-		async (restarted) => {
-			launches.push(restarted)
-			return outcomes.shift() ?? { _tag: "Quit" }
-		},
-		(_, restarting) => reports.push(restarting),
+	const gaveUp = await Effect.runPromise(
+		supervise(
+			(restarted) =>
+				Effect.sync(() => {
+					launches.push(restarted)
+					return outcomes.shift() ?? { _tag: "Quit" }
+				}),
+			(_, restarting) => Effect.sync(() => void reports.push(restarting)),
+		),
 	)
 	expect(gaveUp).toBeUndefined()
 	expect(launches).toEqual([false, true, true])
@@ -47,18 +52,21 @@ it("launches the browser again after a crash, until it quits", async () => {
 })
 
 it("gives up on a native process that keeps crashing, and says so", async () => {
-	let clock = 0
 	let launches = 0
 	const reports: Array<boolean> = []
-	const gaveUp = await supervise(
-		async () => {
-			launches++
-			clock += 1_000
-			return crash(null, "SIGBUS")
-		},
-		(_, restarting) => reports.push(restarting),
-		budget(3, 60_000),
-		() => clock,
+	const gaveUp = await Effect.runPromise(
+		supervise(
+			() =>
+				Effect.as(
+					Effect.andThen(
+						Effect.sync(() => launches++),
+						TestClock.adjust("1 second"),
+					),
+					crash(null, "SIGBUS"),
+				),
+			(_, restarting) => Effect.sync(() => void reports.push(restarting)),
+			budget(3, 60_000),
+		).pipe(Effect.provide(TestClock.layer())),
 	)
 	expect(gaveUp?.signal).toBe("SIGBUS")
 	expect(launches).toBe(4)

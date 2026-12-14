@@ -18,14 +18,27 @@ export const MAX_FEEDBACK_DETAILS = 20_000
 /** The largest screenshot, base64 included: a JPEG of the tab at most 1600 pixels wide is far less. */
 export const MAX_FEEDBACK_SCREENSHOT = 3 * 1024 * 1024
 
+/** The most runtime versions a report carries. */
+export const MAX_RUNTIME_VERSIONS = 8
+
 /** What Bark runs on, attached to a bug report unless the user unticks it. */
 export const FeedbackDiagnostics = Schema.Struct({
 	version: Schema.String.check(Schema.isMaxLength(32)),
 	platform: Schema.String.check(Schema.isMaxLength(32)),
 	arch: Schema.String.check(Schema.isMaxLength(16)),
 	osVersion: Schema.String.check(Schema.isMaxLength(64)),
-	electron: Schema.String.check(Schema.isMaxLength(32)),
-	chromium: Schema.String.check(Schema.isMaxLength(32)),
+	/** The engine pages are drawn with, as it names itself (`WebKit`). */
+	engine: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+	/** The engine's and its runtime's versions by name, as the host says them (`Engine.runtimeVersions`). */
+	runtime: Schema.optionalKey(
+		Schema.Record(
+			Schema.String.check(Schema.isMaxLength(32)),
+			Schema.String.check(Schema.isMaxLength(64)),
+		).check(Schema.isMaxProperties(MAX_RUNTIME_VERSIONS)),
+	),
+	/** What a Bark that ran on Electron said in place of `runtime`, which the proxy still reads. */
+	electron: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
+	chromium: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
 	extensions: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 	profiles: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 })

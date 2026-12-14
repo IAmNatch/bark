@@ -69,28 +69,36 @@ export const runCode = (run: CodeRun) =>
 			// Made before the host, so it closes after it: no call starts once the page is gone, and the
 			// calls still going are interrupted.
 			const runCall = yield* FiberSet.makeRuntimePromise<never, CallAnswer, never>()
-			const host = yield* engine.createScriptHost(
-				// A call for a request the script may not make is answered as one bark does not have.
-				(tag, payload) =>
-					runCall(
-						run.tags.includes(tag)
-							? run.call(tag, payload)
-							: Effect.succeed<CallAnswer>({
-									ok: false,
-									reason: "Invalid",
-									message: `bark has no ${tag}`,
-								}),
+			const host = yield* engine
+				.createScriptHost(
+					// A call for a request the script may not make is answered as one bark does not have.
+					(tag, payload) =>
+						runCall(
+							run.tags.includes(tag)
+								? run.call(tag, payload)
+								: Effect.succeed<CallAnswer>({
+										ok: false,
+										reason: "Invalid",
+										message: `bark has no ${tag}`,
+									}),
+						),
+					// Kept as it is logged, so the lines a script logs as it ends are not lost.
+					({ level, message }) => {
+						if (logged > MAX_LOG_CHARS) return
+						const line = level === "info" || level === "debug" ? message : `${level}: ${message}`
+						logged += line.length
+						logs.push(
+							logged > MAX_LOG_CHARS
+								? `${line.slice(0, 200)} … (more output was dropped)`
+								: line,
+						)
+					},
+				)
+				.pipe(
+					Effect.mapError(({ cause }) =>
+						fail("NotAvailable", `The script's page could not be set up: ${String(cause)}`),
 					),
-				// Kept as it is logged, so the lines a script logs as it ends are not lost.
-				({ level, message }) => {
-					if (logged > MAX_LOG_CHARS) return
-					const line = level === "info" || level === "debug" ? message : `${level}: ${message}`
-					logged += line.length
-					logs.push(
-						logged > MAX_LOG_CHARS ? `${line.slice(0, 200)} … (more output was dropped)` : line,
-					)
-				},
-			)
+				)
 			const started = Date.now()
 			yield* host.page.loadAndWait("about:blank")
 			const value = yield* host.page.run(wrap(run.code, run.tags), true).pipe(
@@ -118,11 +126,11 @@ export const runCode = (run: CodeRun) =>
 
 /**
  * An error's message as the page threw it. A host's failure holds what the page said as its `cause`
- * (`RequestFailed`); WebKit says what a script threw after its own words, which say nothing new.
+ * (`RequestFailed`), which its engine's bridge gives as the page put it.
  * BOUNDARY: whatever the page's host failed with.
  */
 const messageOf = (error: unknown): string => {
 	if (error instanceof Error && error.message === "" && error.cause !== undefined)
 		return messageOf(error.cause)
-	return (error instanceof Error ? error.message : String(error)).replace(/^exception: /, "")
+	return error instanceof Error ? error.message : String(error)
 }

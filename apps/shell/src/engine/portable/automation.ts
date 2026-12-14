@@ -4,7 +4,7 @@
  * (`run_code`). Only on a host whose pages can be driven (`Transport.drive`).
  */
 import { Effect, FiberSet, Schema } from "effect"
-import type { Automation, Page, View } from "@bark/engine"
+import { type Automation, type Page, type View, ViewFailed } from "@bark/engine"
 import type { AgentFields, Event, RequestFailed, Transport } from "./transport.ts"
 
 /** A picture in what a script and Bark send each other, which JSON has no bytes for. */
@@ -44,8 +44,9 @@ export const portableAutomation = (
 		createOffscreenPage: (session, size) =>
 			Effect.gen(function* () {
 				const page = yield* opened(session.profile)
+				// A page that is not drawn off screen pictures nothing: it is not handed back half made.
 				yield* agent(page, { action: "offscreen", width: size.width, height: size.height }).pipe(
-					Effect.catch((error) => Effect.logWarning("An offscreen page stays in no window", error)),
+					Effect.mapError(({ cause }) => new ViewFailed({ cause })),
 				)
 				return page
 			}),
@@ -59,16 +60,21 @@ export const portableAutomation = (
 					if (event._tag !== "Call") return
 					const decoded = decodePayload(event.payload)
 					const payload = decoded._tag === "Some" ? revive(decoded.value) : {}
+					// The script waits on every call it makes: one that fails is answered with why, as a rejection.
 					runFork(
-						Effect.promise(() => call(event.tag, payload)).pipe(
-							Effect.flatMap((value) =>
-								agent(page, {
-									action: "answer",
-									call: event.serial,
-									value: encodeAnswer(value),
+						Effect.tryPromise(() => call(event.tag, payload)).pipe(
+							Effect.match({
+								onSuccess: (value) => ({ value: encodeAnswer(value) }),
+								onFailure: ({ cause }) => ({
+									error: cause instanceof Error ? cause.message : String(cause),
 								}),
+							}),
+							Effect.flatMap((answer) =>
+								agent(page, { action: "answer", call: event.serial, ...answer }),
 							),
-							Effect.ignore,
+							Effect.catch((error) =>
+								Effect.logWarning("A script's call went unanswered", error),
+							),
 						),
 					)
 				}
@@ -76,8 +82,9 @@ export const portableAutomation = (
 					Effect.sync(() => transport.listen(heard)),
 					(stop) => Effect.sync(stop),
 				)
+				// A page without the script's bridge could never call: it is not handed back half made.
 				yield* agent(page, { action: "scriptHost" }).pipe(
-					Effect.catch((error) => Effect.logWarning("A script's page could not be set up", error)),
+					Effect.mapError(({ cause }) => new ViewFailed({ cause })),
 				)
 				return { page }
 			}),
