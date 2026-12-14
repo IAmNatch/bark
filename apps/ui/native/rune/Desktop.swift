@@ -383,6 +383,111 @@ private func showDockProgress(_ cmd: Object) {
   tile.display()
 }
 
+// MARK: - The default browser
+//
+// Only an app bundle can be the browser the system opens web links in: run from the workspace, the
+// native process is a bare executable, and the settings where a browser is chosen open instead.
+
+/// The app bundle the process runs from, or `nil` for a bare executable.
+private func appBundle() -> URL? {
+  let url = Bundle.main.bundleURL
+  return url.pathExtension == "app" && Bundle.main.bundleIdentifier != nil ? url : nil
+}
+
+private func sameFile(_ a: URL, _ b: URL) -> Bool {
+  a.standardizedFileURL.resolvingSymlinksInPath() == b.standardizedFileURL.resolvingSymlinksInPath()
+}
+
+private func isDefaultBrowser() -> Bool {
+  guard let app = appBundle(), let probe = URL(string: "https://example.com/"),
+    let handler = NSWorkspace.shared.urlForApplication(toOpen: probe)
+  else { return false }
+  return sameFile(handler, app)
+}
+
+/// Asks the system to open http and https links in Bark; macOS asks the person to confirm. Answers
+/// whether it did.
+private func makeDefaultBrowser(_ serial: Int) {
+  guard #available(macOS 12.0, *), let app = appBundle() else {
+    if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+      NSWorkspace.shared.open(url)
+    }
+    return reply(serial, false)
+  }
+  NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
+    guard error == nil else { return DispatchQueue.main.async { reply(serial, false) } }
+    NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https") { error in
+      DispatchQueue.main.async { reply(serial, error == nil) }
+    }
+  }
+}
+
+// MARK: - Links from other apps
+//
+// A link another app opens while Bark is the default browser comes as an Apple event (`kAEGetURL`), and
+// a web page on disk the Finder opens with Bark as one to open documents. macOS sends the one that
+// launched Bark as it finishes launching, before the window and well before the browser: each goes to
+// the shell as it comes (`open-url`, `open-file`), which keeps it until the browser takes it.
+
+/// The pages on disk Bark opens as a browser: what its bundle says it views (`CFBundleDocumentTypes`).
+private let webPageExtensions: Set<String> = ["html", "htm", "xhtml", "xht", "shtml"]
+
+private final class Links: NSObject {
+  static let shared = Links()
+
+  private func say(_ kind: String, _ value: String) {
+    // One line each: a link or a path that would break it is no link.
+    guard !value.isEmpty, !value.contains(where: { $0 == "\n" || $0 == "\r" }) else { return }
+    FileHandle.standardOutput.write(Data("\(kind) \(value)\n".utf8))
+  }
+
+  @objc func openLink(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+    if let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue { say("open-url", link) }
+  }
+
+  @objc func openDocuments(
+    _ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor
+  ) {
+    guard let list = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+    let items = list.numberOfItems == 0 ? [list] : (1...list.numberOfItems).compactMap { list.atIndex($0) }
+    for item in items {
+      guard let url = item.fileURLValue ?? item.coerce(toDescriptorType: typeFileURL)?.fileURLValue,
+        webPageExtensions.contains(url.pathExtension.lowercased())
+      else { continue }
+      say("open-file", url.path)
+    }
+  }
+}
+
+/// Listens for links from other apps from the moment AppKit can deliver them. Called before the app
+/// runs: AppKit puts its own handlers in place as it starts to finish launching, and these replace them
+/// then, before the event that launched Bark is read.
+@_cdecl("bark_listen_links")
+public func listenForLinks() {
+  _ = NotificationCenter.default.addObserver(
+    forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
+  ) { _ in
+    let events = NSAppleEventManager.shared()
+    events.setEventHandler(
+      Links.shared, andSelector: #selector(Links.openLink(_:withReplyEvent:)),
+      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    events.setEventHandler(
+      Links.shared, andSelector: #selector(Links.openDocuments(_:withReplyEvent:)),
+      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments))
+  }
+}
+
+// MARK: - The Dock's icon
+
+/// Shows the picture at `path` as the app's icon until Bark quits or another replaces it, under the
+/// downloads' progress bar too.
+private func showDockIcon(_ path: String) {
+  guard let image = NSImage(contentsOfFile: path), image.isValid else { return }
+  NSApp.applicationIconImage = image
+  dockProgress?.needsDisplay = true
+  NSApp.dockTile.display()
+}
+
 /// Whether `op` was one of the desktop's, which is then done.
 func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   let serial = cmd["serial"] as? Int ?? 0
@@ -419,6 +524,9 @@ func desktopService(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   case "dragFile":
     if let value, let view = surfaces[cmd["id"] as? Int ?? 0] { dragFile(value, from: view) }
   case "dockProgress": showDockProgress(cmd)
+  case "dockIcon": if let value { showDockIcon(value) }
+  case "isDefaultBrowser": reply(serial, isDefaultBrowser())
+  case "makeDefaultBrowser": makeDefaultBrowser(serial)
   case "downloadFinished":
     // The Downloads stack in the Dock bounces for a file that arrived in it, as for Safari's.
     if let value {

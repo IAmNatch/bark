@@ -1,6 +1,6 @@
 import { openProfile } from "./profile.ts"
 import { trialUrl } from "../../../shell/src/engine/trial.ts"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { runeDocument } from "./Document.ts"
 import { Done, Heard, nameOf, reading, type Reading } from "./Reader.ts"
 import { pictureResources } from "./Pictures.ts"
@@ -40,7 +40,8 @@ import { mountShell } from "./Shell.ts"
 import { Browser } from "../../../shell/src/browser.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
-import { PORTABLE_LIMITS, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
+import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
+import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
 import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
 import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
@@ -51,12 +52,35 @@ import { checkPages } from "../../../shell/src/engine/trial/pages.ts"
 const profileDirectory = openProfile(smoke)
 /** What this host lacks beside what the portable platform never has: nothing here serves agents or updates Bark. */
 const HOST_LIMITS: ReadonlyArray<HostFeature> = ["AgentControl", "Updates"]
-const unsupported = [...PORTABLE_LIMITS, ...HOST_LIMITS]
+/**
+ * What the native host's pages do of what a portable host otherwise lacks (`PageEngine.swift`): WebKit's
+ * inspector, `view-source:` pages, the site's camera, microphone and location asked of the browser, and
+ * WebKit's Picture in Picture. The desktop changes the Dock's icon (`Desktop.swift`).
+ */
+const RUNE_FEATURES: ReadonlyArray<HostFeature> = [
+	"DevTools",
+	"ViewSource",
+	"SitePermissions",
+	"PictureInPicture",
+]
+const unsupported = [...portableLimits(RUNE_FEATURES, true), ...HOST_LIMITS]
 const address = process.argv[2]
 const start = address && trialUrl(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 const decodeInput = Schema.decodeUnknownOption(Schema.fromJsonString(Input))
 const binary = join(import.meta.dirname, "release/bark-rune")
+/**
+ * Whether the native process runs from an app bundle, which the system can make the default browser and
+ * which may name the camera and the location. Run from the workspace it is a bare executable.
+ */
+const bundled = existsSync(binary) && realpathSync(binary).includes(".app/Contents/")
+/**
+ * Links from other apps (`Links` in `Desktop.swift`), the one that launched Bark first, and those Bark's
+ * own menus open in a Little Arc: each waits for the browser, through a restart too.
+ */
+const incoming = linkInbox()
+/** What the native process last said of whether Bark is the default browser. */
+let defaultBrowser = false
 
 /** How many failures nothing else caught are logged; past it they are let go, so one that repeats does not flood. */
 const MAX_STRAYS = 20
@@ -105,7 +129,8 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 	/** Every other quit: the Dock's, the system's, a signal's. */
 	let leave: (() => void) | undefined
 	let reduceMotion = false
-	let openIncoming: ((url: string) => void) | undefined
+	/** The native window is up and reads commands (`bark_attach`). */
+	let attached = false
 	let slideId = 0
 	let sidebarTick: ((progress: number) => void) | undefined
 	let selectAt: ((profile: boolean, index: number) => void) | undefined
@@ -167,6 +192,11 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			if (place === "split" || place === "little") openLink?.(place, Number(page), address.join(" "))
 			return true
 		}
+		const link = linkFromOtherApp(line)
+		if (link !== undefined || line.startsWith("open-url ") || line.startsWith("open-file ")) {
+			if (link !== undefined) incoming.deliver(link)
+			return true
+		}
 		if (line.startsWith("motion ")) {
 			reduceMotion = line === "motion reduce"
 			return true
@@ -180,7 +210,11 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			heard.set(Number(line.slice(3, at)), line.slice(at + 1))
 			return true
 		}
-		if (appearance.report(line)) return true
+		if (appearance.report(line)) {
+			// The window says how the system looks as it attaches, and reads commands from then on.
+			attached = true
+			return true
+		}
 		// The native process asks before it quits (`Leaving` in `Window.swift`). Before there is a browser
 		// there is nothing to save.
 		if (line === "quit asked") {
@@ -206,6 +240,12 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 	/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
 	const answerQuit = (going: boolean) =>
 		write(JSON.stringify({ op: "terminate", id: windowId, value: going }))
+	/** Whether the native process answered yes; no when it could not say (`Desktop.swift`). */
+	const askedYes = (request: Readonly<Record<string, unknown>>) =>
+		ask(request).pipe(
+			Effect.map((answer) => answer === true),
+			Effect.orElseSucceed(() => false),
+		)
 	/** The native process was asked to go: its exit is no crash. */
 	let stopped = false
 	const quitNow = () => {
@@ -311,6 +351,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 		...web,
 		// The native host keeps a closed page's scroll and form (`keepPage` in `PageEngine.swift`).
 		keepsPages: true,
+		features: RUNE_FEATURES,
 		quit() {
 			stopped = true
 			web.quit()
@@ -395,11 +436,7 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			web.send(cmd)
 		},
 	}
-	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, {
-		take: (handle) => {
-			openIncoming = handle
-		},
-	}).pipe(
+	const runtime = developmentBrowser("about:blank", smoke ? emptyImports : undefined, incoming).pipe(
 		Layer.provideMerge(
 			portablePlatform(transport, profileDirectory, 1, !smoke, {
 				// A smoke run asks no one anything: it keeps the stand-ins.
@@ -416,11 +453,32 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 					downloads: join(homedir(), "Downloads"),
 				}),
 				nativeToasts: true,
-				defaultBrowserRoute: "Settings",
-				makeDefaultBrowser: Effect.sync(() => {
-					write(JSON.stringify({ op: "defaultSettings", id: 0 }))
-					return false
-				}),
+				// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
+				// opens the settings where one is chosen.
+				defaultBrowserRoute: bundled ? "Direct" : "Settings",
+				// The native process reads nothing until its window is up, and the browser asks as it starts:
+				// until then the last answer stands, and the browser asks again as its window takes the focus.
+				isDefaultBrowser: Effect.suspend(() =>
+					attached
+						? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
+								Effect.timeoutOrElse({
+									duration: "3 seconds",
+									orElse: () => Effect.succeed(false),
+								}),
+								Effect.tap((yes) =>
+									Effect.sync(() => {
+										defaultBrowser = yes
+									}),
+								),
+							)
+						: Effect.succeed(defaultBrowser),
+				),
+				makeDefaultBrowser: Effect.asVoid(askedYes({ op: "makeDefaultBrowser", id: 0 })),
+				setDockIcon: (path) => {
+					if (!existsSync(path)) return false
+					write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
+					return true
+				},
 				prefersReducedMotion: () => reduceMotion,
 				animateSidebar(duration, move) {
 					const generation = ++slideId
@@ -467,11 +525,11 @@ const launch = async (restarted: boolean): Promise<Outcome> => {
 			if (profile) browser.selectProfileAt(index)
 			else browser.selectTabAt(index)
 		}
-		openLink = openMenuLink(browser, (url) => openIncoming?.(url))
+		openLink = openMenuLink(browser, incoming.deliver)
 		popup = () => {
 			const id = browser.activeTabId()
 			const url = id && browser.contentsOf(id)?.url()
-			if (url && /^https?:/.test(url)) openIncoming?.(url)
+			if (url && /^https?:/.test(url)) incoming.deliver(url)
 		}
 		let logSession = 0,
 			compact = 0,

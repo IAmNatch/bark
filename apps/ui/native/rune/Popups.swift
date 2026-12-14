@@ -148,6 +148,42 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
     }
   }
 
+  // The camera, the microphone and the location, which the site's settings or its tab's prompt
+  // answer (`askPermission`), for the page and the windows it opened alike.
+
+  @available(macOS 12.0, *)
+  func webView(
+    _ view: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    let permissions: [String]
+    switch type {
+    case .camera: permissions = ["Camera"]
+    case .microphone: permissions = ["Microphone"]
+    case .cameraAndMicrophone: permissions = ["Camera", "Microphone"]
+    @unknown default: permissions = []
+    }
+    askPermission(id, permissions, origin, frame) { decisionHandler($0 ? .grant : .deny) }
+  }
+
+  @available(macOS 27.0, *)
+  func webView(
+    _ view: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    askPermission(id, ["Location"], origin, frame) { decisionHandler($0 ? .grant : .deny) }
+  }
+
+  /// The location before macOS 27, which has no public delegate for it: WebKit's own name, asked
+  /// only where WebKit still has it (`docs/engines.md`).
+  @objc(_webView:requestGeolocationPermissionForFrame:decisionHandler:)
+  func geolocation(
+    _ view: WKWebView, frame: WKFrameInfo, decisionHandler: @escaping (Bool) -> Void
+  ) {
+    askPermission(id, ["Location"], frame.securityOrigin, frame, decisionHandler)
+  }
+
   func windowWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow else { return }
     windows.removeValue(forKey: window)

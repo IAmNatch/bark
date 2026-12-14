@@ -247,6 +247,10 @@ public func attach(
     FileHandle.standardOutput.write(Data("motion \(reduced ? "reduce" : "full")\n".utf8))
   }
   publishMotion()
+  // Another app became the active one, or Bark was hidden: a video playing on screen floats on.
+  _ = NotificationCenter.default.addObserver(
+    forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+  ) { _ in emit("Resigned", 0) }
   _ = NSWorkspace.shared.notificationCenter.addObserver(
     forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
   ) { _ in publishMotion() }
@@ -297,12 +301,6 @@ public func command(_ json: UnsafePointer<CChar>) {
   }
   if desktopService(op, cmd, window) { return }
   if smokeReader(op, cmd, windows[id]?.window ?? window) { return }
-  if op == "defaultSettings" {
-    if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
-      NSWorkspace.shared.open(url)
-    }
-    return
-  }
   if op == "window" && mainId == nil {
     mainId = id
     shortcuts = cmd["shortcuts"] as? [String: String] ?? [:]
@@ -333,6 +331,8 @@ public func command(_ json: UnsafePointer<CChar>) {
       (NSWindow.didResignKeyNotification, "Key", "active", false),
       (NSWindow.didEnterFullScreenNotification, "FullScreen", "value", true),
       (NSWindow.didExitFullScreenNotification, "FullScreen", "value", false),
+      (NSWindow.didMiniaturizeNotification, "Minimized", "value", true),
+      (NSWindow.didDeminiaturizeNotification, "Minimized", "value", false),
     ] {
       _ = center.addObserver(forName: name, object: window, queue: nil) { _ in
         if name == NSWindow.didResignKeyNotification {

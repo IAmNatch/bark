@@ -19,6 +19,10 @@ final class PageState {
   var radius: CGFloat = 0
   /// The window the page was last laid out in.
   var window: Int?
+  /// The `view-source:` address the shell sent the page to, which only it may go to.
+  var source: URL?
+  /// The folder of the web page on disk the shell opened in the page, which its links may stay in.
+  var files: URL?
 }
 
 private let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
@@ -357,6 +361,7 @@ private func mayOpen(_ id: Int) -> Bool {
 /// page staying where it is either way.
 func pagePolicy(_ id: Int, _ view: WKWebView, _ action: WKNavigationAction) -> WKNavigationActionPolicy? {
   guard let url = action.request.url else { return .cancel }
+  if let host = pages[id]?.host, shellOpened(url, host, action) { return .allow }
   if !webSchemes.contains(url.scheme?.lowercased() ?? "") {
     askToOpenElsewhere(id, view, url, action)
     return .cancel
@@ -371,6 +376,33 @@ func pagePolicy(_ id: Int, _ view: WKWebView, _ action: WKNavigationAction) -> W
     return .cancel
   }
   return nil
+}
+
+// MARK: - Pages only the shell opens
+
+/// Whether `url` is a page the shell itself sent this page to that WebKit would not show otherwise: the
+/// `view-source:` page it asked for, loaded again or gone back to, or a web page in the folder on disk it
+/// opened (a file another app handed Bark). No page can send itself to either.
+private func shellOpened(_ url: URL, _ host: PageState, _ action: WKNavigationAction) -> Bool {
+  guard action.targetFrame?.isMainFrame == true else { return false }
+  if url.scheme?.lowercased() == "view-source" {
+    return url == host.source || [.reload, .backForward].contains(action.navigationType)
+  }
+  guard url.isFileURL, let folder = host.files else { return false }
+  return url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
+}
+
+extension Tab {
+  /// Readies the page for an address the shell sends it to. Whether the load was started here: a web
+  /// page on disk is read from its folder, which WebKit must be given leave to read.
+  func loadsItself(_ url: URL) -> Bool {
+    if url.scheme?.lowercased() == "view-source" { host.source = url }
+    guard url.isFileURL else { return false }
+    let folder = url.deletingLastPathComponent()
+    host.files = folder
+    view.loadFileURL(url, allowingReadAccessTo: folder)
+    return true
+  }
 }
 
 // MARK: - Links for other apps
@@ -523,6 +555,8 @@ func answerPage(_ op: String, _ cmd: Object) -> Bool {
     guard let asked = externals.removeValue(forKey: serial) else { return true }
     externalAnswered[asked.page] = CACurrentMediaTime()
     if allowed { NSWorkspace.shared.open(asked.url) }
+  case "permission":
+    permissionAsks.removeValue(forKey: serial)?.decide(allowed)
   default: return false
   }
   return true
@@ -538,6 +572,10 @@ func forgetQuestions(of id: Int) {
     trusts[serial] = nil
     asked.answer(.cancelAuthenticationChallenge, nil)
   }
+  for (serial, asked) in permissionAsks where asked.page == id {
+    permissionAsks[serial] = nil
+    asked.decide(false)
+  }
   externals = externals.filter { $0.value.page != id }
   externalAnswered[id] = nil
   recentOpens[id] = nil
@@ -551,6 +589,209 @@ extension Tab {
     if ui { return completionHandler(.performDefaultHandling, nil) }
     answerChallenge(id, webView, challenge, navigating: host.navigating, completionHandler)
   }
+}
+
+// MARK: - Site permissions
+
+/// A page's question about the camera, the microphone or the location, until the shell answers it.
+private var permissionAsks = [Int: (page: Int, decide: (Bool) -> Void)]()
+
+/// What the app must say it uses each for (its `Info.plist`), without which macOS refuses it to Bark
+/// whatever the person answers: a bare executable says nothing, so nobody is asked.
+private let usageDescriptions: [String: [String]] = [
+  "Camera": ["NSCameraUsageDescription"],
+  "Microphone": ["NSMicrophoneUsageDescription"],
+  "Location": ["NSLocationWhenInUseUsageDescription", "NSLocationUsageDescription"],
+]
+
+private func described(_ permission: String) -> Bool {
+  (usageDescriptions[permission] ?? []).contains {
+    Bundle.main.object(forInfoDictionaryKey: $0) is String
+  }
+}
+
+/// The origin a frame's request comes from, as the site controls name a site.
+private func originOf(_ origin: WKSecurityOrigin) -> String {
+  guard !origin.host.isEmpty else { return "" }
+  let secure = origin.protocol != "http"
+  let port = origin.port == 0 || origin.port == (secure ? 443 : 80) ? "" : ":\(origin.port)"
+  return "\(origin.protocol)://\(origin.host)\(port)"
+}
+
+/// Asks the shell whether the page `id` (or a window it opened) may have `permissions`, which the site's
+/// settings answer or its tab's prompt (`portable/questions.ts`). `decide` hears exactly once.
+func askPermission(
+  _ id: Int, _ permissions: [String], _ origin: WKSecurityOrigin, _ frame: WKFrameInfo,
+  _ decide: @escaping (Bool) -> Void
+) {
+  guard pages[id] != nil, !permissions.isEmpty, permissions.allSatisfy(described) else {
+    return decide(false)
+  }
+  lastQuestion += 1
+  permissionAsks[lastQuestion] = (id, decide)
+  emit(
+    "Permission", id,
+    [
+      "serial": lastQuestion, "permissions": permissions, "source": originOf(origin),
+      "mainFrame": frame.isMainFrame,
+    ])
+}
+
+// MARK: - Preferences WebKit keeps to itself
+
+/// Sets a switch of WebKit's preferences that it names no public property for, where it still has it.
+private func setPreference(_ preferences: WKPreferences, _ setter: String, _ on: Bool) {
+  let selector = NSSelectorFromString(setter)
+  guard preferences.responds(to: selector), let method = preferences.method(for: selector) else {
+    return
+  }
+  typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+  unsafeBitCast(method, to: Setter.self)(preferences, selector, on)
+}
+
+/// A page's preferences beside the public ones: WebKit's inspector from the page's menu ("Inspect
+/// Element"), and a video's Picture in Picture, which WebKit leaves off in a view of an app's own.
+/// Protected media plays through FairPlay with WebKit's own defaults, the legacy API included.
+func pagePreferences(_ preferences: WKPreferences) {
+  setPreference(preferences, "_setDeveloperExtrasEnabled:", true)
+  setPreference(preferences, "_setAllowsPictureInPictureMediaPlayback:", true)
+}
+
+// MARK: - The inspector
+
+extension Tab {
+  /// Shows WebKit's inspector for the page, in the window, as "Inspect Element" does. WebKit names no
+  /// public way to, so where its own (`_inspector`) is gone the person is told where Safari has it.
+  func openInspector() {
+    let show = NSSelectorFromString("show")
+    if view.responds(to: NSSelectorFromString("_inspector")),
+      let inspector = view.value(forKey: "_inspector") as? NSObject, inspector.responds(to: show)
+    {
+      inspector.perform(show)
+      return
+    }
+    guard let window = view.window else { return }
+    let alert = NSAlert()
+    alert.messageText = "Inspect this page from Safari"
+    alert.informativeText =
+      "In Safari, turn on Show features for web developers in Settings ▸ Advanced, then choose this page under Develop ▸ \(Foundation.Host.current().localizedName ?? "this Mac") ▸ Bark."
+    alert.beginSheetModal(for: window, completionHandler: nil)
+  }
+}
+
+// MARK: - Page source
+
+/// The longest page whose source is shown, and how long it is waited for.
+private let sourceLimit = 16 << 20
+private let sourceWait: TimeInterval = 30
+
+/// `view-source:` pages: the page at the address fetched again, as the profile's pages would with its
+/// cookies, and shown as its text with each line numbered, as Chromium shows it. Nothing in it runs.
+final class SourcePages: NSObject, WKURLSchemeHandler {
+  private var running = Set<ObjectIdentifier>()
+  private lazy var session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieAcceptPolicy = .never
+    config.httpShouldSetCookies = false
+    config.timeoutIntervalForRequest = sourceWait
+    config.timeoutIntervalForResource = sourceWait
+    return URLSession(configuration: config)
+  }()
+
+  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+    guard let address = task.request.url, let page = sourceAddress(address) else {
+      task.didFailWithError(invalid)
+      return
+    }
+    let key = ObjectIdentifier(task)
+    running.insert(key)
+    webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+      guard let self else { return }
+      var request = URLRequest(url: page)
+      request.httpShouldHandleCookies = false
+      for (field, value) in HTTPCookie.requestHeaderFields(with: cookies.filter { sends($0, to: page) }) {
+        request.setValue(value, forHTTPHeaderField: field)
+      }
+      request.setValue(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) \(safariToken)",
+        forHTTPHeaderField: "User-Agent")
+      self.session.dataTask(with: request) { data, response, error in
+        DispatchQueue.main.async {
+          guard self.running.remove(key) != nil else { return }
+          if let error { return task.didFailWithError(error) }
+          guard let data, data.count <= sourceLimit else { return task.didFailWithError(invalid) }
+          let text = sourceText(data, response?.textEncodingName)
+          let body = Data(sourcePage(page.absoluteString, text).utf8)
+          task.didReceive(
+            URLResponse(
+              url: address, mimeType: "text/html", expectedContentLength: body.count,
+              textEncodingName: "utf-8"))
+          task.didReceive(body)
+          task.didFinish()
+        }
+      }.resume()
+    }
+  }
+
+  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+    running.remove(ObjectIdentifier(task))
+  }
+}
+let sourcePages = SourcePages()
+
+/// The web address a `view-source:` address shows the source of; only one on the web.
+private func sourceAddress(_ address: URL) -> URL? {
+  let text = address.absoluteString
+  guard text.lowercased().hasPrefix("view-source:"),
+    let page = URL(string: String(text.dropFirst("view-source:".count))),
+    ["http", "https"].contains(page.scheme?.lowercased() ?? "")
+  else { return nil }
+  return page
+}
+
+/// Whether the profile's pages would send `cookie` with a request for `url`.
+private func sends(_ cookie: HTTPCookie, to url: URL) -> Bool {
+  guard let host = url.host?.lowercased() else { return false }
+  if let expires = cookie.expiresDate, expires < Date() { return false }
+  if cookie.isSecure && url.scheme?.lowercased() != "https" { return false }
+  let domain = cookie.domain.lowercased()
+  let matches =
+    domain.hasPrefix(".")
+    ? host == domain.dropFirst() || host.hasSuffix(domain) : host == domain
+  let path = url.path.isEmpty ? "/" : url.path
+  return matches && (path == cookie.path || path.hasPrefix(cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/"))
+}
+
+/// The page's bytes as text, in the encoding its server named, or UTF-8 and then Latin-1.
+private func sourceText(_ data: Data, _ encoding: String?) -> String {
+  if let name = encoding {
+    let found = CFStringConvertIANACharSetNameToEncoding(name as CFString)
+    if found != kCFStringEncodingInvalidId,
+      let text = String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(found)))
+    {
+      return text
+    }
+  }
+  return String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+}
+
+/// The source as a page: each line numbered, wrapped, in the system's light or dark.
+private func sourcePage(_ address: String, _ text: String) -> String {
+  func escaped(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+      .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+  }
+  let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
+    "<li>\(escaped(String($0.hasSuffix("\r") ? $0.dropLast() : $0)))</li>"
+  }
+  return """
+    <!doctype html><html><head><meta charset="utf-8">\
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">\
+    <meta name="color-scheme" content="light dark"><title>view-source:\(escaped(address))</title>\
+    <style>body{margin:0;font:12px/1.5 ui-monospace,Menlo,monospace}\
+    ol{margin:0;padding:8px 16px 8px 6em}li{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:1em}\
+    li::marker{color:GrayText;font-size:11px}</style></head><body><ol>\(lines.joined())</ol></body></html>
+    """
 }
 
 // MARK: - Dialogs

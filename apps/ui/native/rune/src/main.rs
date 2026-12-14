@@ -42,6 +42,7 @@ unsafe extern "C" {
     fn bark_attach(view: *mut c_void, driver: surface::Driver, reader: reader::Read);
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
+    fn bark_listen_links();
 }
 
 /// What a line from the host asks of the window.
@@ -1530,6 +1531,9 @@ fn main() {
             backdrop::color_pad(true);
         });
         rune::embed::prewarm();
+        // Before the app runs, so the link or web page that launched Bark reaches the browser.
+        // SAFETY: it only registers an observer, on the main thread, before AppKit starts.
+        unsafe { bark_listen_links() };
     }
     // Before any text is laid out: the parts whose rule sets `text-wrap: pretty` break as
     // Chromium breaks them, and the rest opt out (`fields::breaks`).

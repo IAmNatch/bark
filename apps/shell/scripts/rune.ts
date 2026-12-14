@@ -1,5 +1,6 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
 import { mkdirSync, statSync } from "node:fs"
+import { renderDockIcons } from "./dock-icons.ts"
 
 if (process.platform !== "darwin") throw new Error("Rune requires macOS and Swift")
 mkdirSync("dist/rune", { recursive: true })
@@ -38,6 +39,9 @@ const runtime = await Bun.build({
 })
 if (!runtime.success) throw new AggregateError(runtime.logs)
 
+// The Dock's pictures of the app icons, beside the bundle that shows them (`dockIconsIn` in `browser.ts`).
+if (!renderDockIcons("dist/rune"))
+	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
 if (time("native/haptics.swift") > time("dist/rune/haptics"))
 	run(["swiftc", "native/haptics.swift", "-o", "dist/rune/haptics"])
 run([

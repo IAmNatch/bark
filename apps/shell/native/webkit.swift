@@ -186,6 +186,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
       config.websiteDataStore = dataStore(profile, storeId)
         // Without it a video's full screen button, and `requestFullscreen`, do nothing.
         config.preferences.isElementFullscreenEnabled = true
+        pagePreferences(config.preferences)
+        // A page's source, which WebKit has no page of its own for (`SourcePages`).
+        if !WKWebView.handlesURLScheme("view-source") {
+          config.setURLSchemeHandler(sourcePages, forURLScheme: "view-source")
+        }
         if config.applicationNameForUserAgent?.contains("Safari/") != true {
           config.applicationNameForUserAgent = safariToken
         }
@@ -198,7 +203,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScrip
         // Two fingers swiped go Back and Forward, and pinched or double-tapped zoom, as in Safari.
         page.allowsBackForwardNavigationGestures = true
         page.allowsMagnification = true
-        // Bark has no developer tools of its own here: Safari's Develop menu can open a page's.
+        // WebKit's inspector opens in the window (`openInspector`), and Safari's Develop menu lists
+        // the page too.
         if #available(macOS 13.3, *) { page.isInspectable = true }
       if let keyScript {
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "securityKey")
@@ -941,6 +947,10 @@ final class Host: NSObject, NSWindowDelegate {
   }
   func windowDidBecomeKey(_ notification: Notification) { emit("Key", id, ["active": true]) }
   func windowDidResignKey(_ notification: Notification) { emit("Key", id, ["active": false]) }
+  func windowDidMiniaturize(_ notification: Notification) { emit("Minimized", id, ["value": true]) }
+  func windowDidDeminiaturize(_ notification: Notification) {
+    emit("Minimized", id, ["value": false])
+  }
   func windowDidEnterFullScreen(_ notification: Notification) {
     emit("FullScreen", id, ["value": true])
   }
@@ -1011,7 +1021,8 @@ func apply(_ cmd: Object) {
     if let tab, let url = (cmd["url"] as? String).flatMap({ URL(string: $0) }) {
       tab.popups.open(url, beside: tab.view)
     }
-  case "credentials", "trust", "external": _ = answerPage(op, cmd)
+  case "credentials", "trust", "external", "permission": _ = answerPage(op, cmd)
+  case "devtools": tab?.openInspector()
   case "testClick": tab?.testClick(cmd)
   case "buttons":
     for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
@@ -1043,6 +1054,7 @@ func apply(_ cmd: Object) {
     }
       // A page that slept, or closed and is back: as it was, where WebKit kept that.
       if let kept = cmd["state"] as? String, restorePage(kept, to: url, in: tab.view) { return }
+      if tab.loadsItself(url) { return }
     // A sleeping tab can have a saved history that predates this native view.
     if let offset = cmd["offset"] as? Int, offset != 0,
       let item = tab.view.backForwardList.item(at: offset), item.url == url
@@ -1057,11 +1069,19 @@ func apply(_ cmd: Object) {
       return
     }
     let world = tab.scriptWorld(cmd["world"] as? Int)
-    tab.view.evaluateJavaScript(code, in: nil, in: world) { result in
+    let answer = { (result: Result<Any, Error>) in
       switch result {
       case .success(let value): reply(serial, value)
       case .failure(let error): reply(serial, nil, error)
       }
+    }
+    // An expression run as a person's click whose promise is waited for: Picture in Picture and
+    // playing media ask for both.
+    if cmd["gesture"] as? Bool == true {
+      tab.view.callAsyncJavaScript(
+        "return (\n\(code)\n)", arguments: [:], in: nil, in: world, completionHandler: answer)
+    } else {
+      tab.view.evaluateJavaScript(code, in: nil, in: world, completionHandler: answer)
     }
   case "capture":
     guard let view else {
