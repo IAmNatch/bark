@@ -1,22 +1,25 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
-import { mkdirSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { copyFileSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 import shell from "../package.json" with { type: "json" }
 
-if (process.platform !== "darwin") throw new Error("Rune requires macOS and Swift")
+const mac = process.platform === "darwin"
+if (!mac && process.platform !== "linux" && process.platform !== "win32")
+	throw new Error("Unsupported Rune platform")
+if (!mac && process.env.BARK_CHROMIUM === "0") throw new Error("This platform requires Chromium")
 mkdirSync("dist/rune", { recursive: true })
 /**
  * The oldest macOS Bark runs on, which the app's `LSMinimumSystemVersion` says too (`scripts/pack-rune.sh`).
  * Rust and the Swift build in `native/rune/build.rs` read it from the environment.
  */
 const MINIMUM_MACOS = "13.0"
-process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
+if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
 /**
  * The Mac the native process is built for: this one's, or `BARK_MAC_ARCH` (`arm64` or `x64`) when packing
  * for the other, whose `bark-rune` is then in `dist/rune/<triple>/release`. The helpers are built for both.
  */
-const crossArch = process.env.BARK_MAC_ARCH !== undefined && process.env.BARK_MAC_ARCH !== process.arch
+const crossArch = mac && process.env.BARK_MAC_ARCH !== undefined && process.env.BARK_MAC_ARCH !== process.arch
 if (crossArch && process.env.BARK_MAC_ARCH !== "arm64" && process.env.BARK_MAC_ARCH !== "x64")
 	throw new Error("BARK_MAC_ARCH is arm64 or x64")
 const rustTarget = process.env.BARK_MAC_ARCH === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"
@@ -30,10 +33,14 @@ const run = (cmd: string[]) => {
 const nativeOnly: Bun.BunPlugin = {
 	name: "native-ui-only",
 	setup(build) {
-		build.onLoad({ filter: /\.css$|\/BrowserHost\./ }, ({ path }) => {
+		build.onLoad({ filter: /\.css$|[\\/]BrowserHost\./ }, ({ path }) => {
 			throw new Error("Browser dependency in Rune: " + path)
 		})
 	},
+}
+if (!mac) {
+	const helper = process.platform === "win32" ? "desktop.ps1" : "desktop.py"
+	await Bun.write(join("dist/rune", helper), Bun.file(join("native/desktop", helper)))
 }
 await Bun.write("dist/rune/intro.mp3", Bun.file("../ui/public/intro.mp3"))
 for (const n of [1, 2, 3]) {
@@ -51,13 +58,31 @@ const swiftHelper = (source: string, out: string, flags: ReadonlyArray<string> =
 	run(["lipo", "-create", ...slices, "-output", out])
 	for (const slice of slices) Bun.spawnSync(["rm", "-f", slice])
 }
-swiftHelper("../ui/native/rune/Widget.swift", "dist/rune/widget", ["-O"])
-// JavaScriptCore evaluates a self-contained script with no Node built-ins.
+if (mac) swiftHelper("../ui/native/rune/Widget.swift", "dist/rune/widget", ["-O"])
+else {
+	run([
+		"cargo",
+		"build",
+		"--locked",
+		"--release",
+		"--manifest-path",
+		"native/widget/Cargo.toml",
+		"--target-dir",
+		"dist/rune",
+	])
+	const widget = process.platform === "win32" ? "widget.exe" : "widget"
+	copyFileSync(join("dist/rune/release", widget), join("dist/rune", widget))
+}
+// Both bare JS engines get the same timer, text and console globals.
+const prelude = await Bun.file("../ui/native/rune/widget-prelude.js").text()
+const widgetPlatform = mac ? "MacIntel" : process.platform === "win32" ? "Win32" : "Linux"
+
 const runtime = await Bun.build({
 	plugins: [nativeOnly],
 	entrypoints: ["../../packages/mod-ui/src/rune.ts"],
 	outdir: "dist/rune",
 	naming: "widget.js",
+	banner: prelude.replace("__platform", JSON.stringify(widgetPlatform)) + ";",
 	target: "browser",
 	format: "iife",
 	minify: true,
@@ -77,14 +102,15 @@ const stage = await Bun.build({
 if (!stage.success) throw new AggregateError(stage.logs)
 
 // The Dock's pictures of the app icons, beside the bundle that shows them (`dockIconsIn` in `browser.ts`).
-if (!renderDockIcons("dist/rune"))
+if (mac && !renderDockIcons("dist/rune"))
 	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
-swiftHelper("native/haptics.swift", "dist/rune/haptics")
+if (mac) swiftHelper("native/haptics.swift", "dist/rune/haptics")
 // Bark builds Chromium's pages as well as WebKit's (`native/chromium`): Cargo downloads the Chromium Embedded
 // Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/`
 // beside the executable's folder, as in an app bundle, where the native process and the browser look for it.
 // `BARK_CHROMIUM=0` builds WebKit alone, and a smoke run then checks WebKit's pages only (`trial/launcher.ts`).
-const smoke = process.argv.includes("--smoke")
+const smoke = mac && process.argv.includes("--smoke")
+const desktopSmoke = !mac && process.argv.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
 const framework = "Chromium Embedded Framework.framework"
@@ -100,10 +126,16 @@ run([
 	"--target-dir",
 	"dist/rune",
 	...(crossArch ? ["--target", rustTarget] : []),
+	...(process.platform === "win32" ? ["--example", "bark_windows", "--features", "windows-bootstrap"] : []),
 	...(chromium ? [] : ["--no-default-features"]),
 ])
-rmSync(frameworks, { recursive: true, force: true })
-if (chromium) {
+if (process.platform === "win32") {
+	const release = "dist/rune/release"
+	copyFileSync(join(release, "examples/bark_windows.dll"), join(release, "bark-rune.dll"))
+	copyFileSync(join(release, "bootstrapc.exe"), join(release, "bark-rune.exe"))
+}
+if (mac) rmSync(frameworks, { recursive: true, force: true })
+if (mac && chromium) {
 	const [found] = [
 		...new Bun.Glob(`*/cef_macos_${cefArch}/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
 	]
@@ -114,7 +146,11 @@ if (chromium) {
 
 const app = await Bun.build({
 	plugins: [nativeOnly],
-	entrypoints: ["src/macos/main.ts", ...(smoke ? ["src/engine/trial/launcher.ts"] : [])],
+	entrypoints: [
+		mac ? "src/macos/main.ts" : "src/desktop/main.ts",
+		...(smoke ? ["src/engine/trial/launcher.ts"] : []),
+		...(desktopSmoke ? ["src/desktop/smoke.ts"] : []),
+	],
 	outdir: "dist/rune",
 	naming: smoke ? "smoke-[name].js" : "[name].js",
 	target: "node",
@@ -131,7 +167,8 @@ const app = await Bun.build({
 	},
 })
 if (!app.success) throw new AggregateError(app.logs)
-if (smoke) {
+if (desktopSmoke) run(["node", "dist/rune/smoke.js"])
+else if (smoke) {
 	const mark = await Bun.file("../../assets/brand/mark.svg").text()
 	const check = await Bun.file("src/engine/trial/check.html").text()
 	await Bun.write(
@@ -140,6 +177,6 @@ if (smoke) {
 			.replace('document.querySelector("footer").hidden = false', "")
 			.replace("<!-- bark-mark -->", mark),
 	)
-	run(["node", "dist/rune/smoke-launcher.js"])
+	run(["node", "dist/rune/smoke-launcher.js", ...(chromium ? ["chromium"] : []), "webkit"])
 } else if (!process.argv.includes("--build-only"))
 	run(["node", "dist/rune/main.js", ...process.argv.slice(2)])

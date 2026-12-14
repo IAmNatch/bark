@@ -1,9 +1,4 @@
-/**
- * The system services of Bark's desktop contract that AppKit answers under Rune (`native/macos/Desktop.swift`):
- * alerts, the file picker, the share sheet, the Finder, files' pictures, pictures on the clipboard and
- * pictures from the web, images decoded to pixels, and how much memory the Mac and its pages use. Each
- * goes to the native process as one line; what a person answers comes back when they answer.
- */
+/** Shared desktop protocol. AppKit and the Windows and Linux adapters implement these requests. */
 import { Effect, Option, Schema } from "effect"
 import {
 	DesktopFailed,
@@ -130,7 +125,7 @@ export const memorySampler = (
 	}
 }
 
-/** What AppKit is told of an alert. */
+/** What the host is told of an alert. */
 const alertOf = (box: MessageBox, checkbox: string | null) => ({
 	kind: box.kind,
 	message: box.message,
@@ -151,13 +146,12 @@ const alertOf = (box: MessageBox, checkbox: string | null) => ({
  * (`bark-rune --ask`), and gives what that printed: the button pressed, or nothing when it failed.
  */
 export const nativeDesktop = (
-	write: (line: string) => void,
+	write: (command: Readonly<Record<string, unknown>>) => void,
 	// BOUNDARY: the native side's answer, decoded here.
 	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
 	askAtOnce: (alert: string) => string | undefined = () => undefined,
 ): NativeDesktop => {
-	const send = (op: string, fields: Readonly<Record<string, unknown>>) =>
-		write(JSON.stringify({ op, id: 0, ...fields }))
+	const send = (op: string, fields: Readonly<Record<string, unknown>>) => write({ op, id: 0, ...fields })
 	let alerts = 0
 	const alert = (box: MessageBox, checkbox: string | null) =>
 		Effect.suspend(() => {
@@ -256,9 +250,9 @@ export const webPicture = (
 	)
 
 /**
- * What Bark Sync asks of the Mac (`Desktop.swift`): the folder its vault is in, and its key sealed with a
- * key the Keychain keeps, which never comes here. A request that fails (the native process is gone, the
- * Keychain refused) rejects, and the sync says it could not.
+ * What Bark Sync asks of the host: the folder its vault is in, and its key sealed with a
+ * key the system credential store keeps, which never comes here. A request that fails (the native process is gone, the
+ * credential store refused) rejects, and the sync says it could not.
  */
 export const nativeSync = (
 	// BOUNDARY: the native side's answer, decoded here.

@@ -31,6 +31,24 @@ import { makeView } from "./view.ts"
 const decode = Schema.decodeUnknownSync(BrowserUpdate)
 
 describe("Browser on the portable host", () => {
+	it.each(["linux", "win32"] as const)(
+		"keeps %s chrome separate from a single Chromium engine",
+		(platform) =>
+			withBrowser(
+				(browser, chrome, _engine, _root, desktop, chromium) =>
+					Effect.gen(function* () {
+						const { page } = yield* loadedTab(browser, "https://desktop.example/")
+						expect(desktop.platform).toBe(platform)
+						expect(chromium.commands).toContainEqual(
+							expect.objectContaining({ op: "create", id: page.id }),
+						)
+						expect(chrome.commands.some((c) => c.op === "create")).toBe(false)
+						expect(chrome.commands.some((c) => c.op === "window")).toBe(true)
+						expect(chromium.commands.some((c) => c.op === "window")).toBe(false)
+					}),
+				{ engines: ["Chromium"], desktop: { platform } },
+			),
+	)
 	it.each([
 		{ platform: "darwin", drawn: true, inspector: false },
 		{ platform: "win32", drawn: false, inspector: true },

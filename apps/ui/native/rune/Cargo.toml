@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
-rune = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false, features = [
 	"accessibility",
 	"embedded-fonts",
 	"metal-backend",
@@ -14,7 +14,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b5
 	"tooling",
 ] }
 # Rune's own controls, for the scroll bar a text area shows (`src/fields.rs`).
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = [
@@ -29,19 +29,34 @@ rustc-hash = "2"
 # The open Favorite's ring is a shader of its own, drawn into Rune's frame (`src/metal.rs`).
 wgpu = { version = "30.0.2", default-features = false, features = ["wgsl"] }
 raw-window-handle = "0.6"
-# The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
-accesskit_macos = "0.27.2"
+
 # Chromium pages beside WebKit's (`apps/shell/native/chromium`), in a build that asks for them.
 bark-chromium = { path = "../../../shell/native/chromium", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The adapter Rune gives its own window, for the surfaces Rune gives none (`src/reader.rs`).
+accesskit_macos = "0.27.2"
 
 [features]
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
 default = ["chromium"]
 chromium = ["dep:bark-chromium"]
+windows-bootstrap = ["chromium","bark-chromium/windows-bootstrap"]
 
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "db7c080eb7e7813e643b58c6905cdca5af01b4dd" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "c8578e3f16e349cd54a076b5abefe1b01ea81c6e" }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+bark-desktop = { path = "../../../shell/native/desktop" }
+
+# CEF's signed Windows bootstrap loads the host as a DLL in every process.
+[[example]]
+name = "bark_windows"
+path = "src/windows.rs"
+crate-type = ["cdylib"]
+required-features = ["windows-bootstrap"]

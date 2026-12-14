@@ -1,3 +1,4 @@
+import { RunePlatform } from "./Platform.ts"
 /**
  * One run's native process (`bark-rune`) and its line: a page line for each engine the platform has on it
  * (`pages`), what the shell writes to it, what it asks of it, and what it says that is the shell's, decoded
@@ -36,59 +37,59 @@ export interface NativeBridgeDefinition {
 export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefinition>()(
 	"bark/rune/NativeBridge",
 ) {
-	/** The native process at `binary`; a link another app opens goes to `link`. */
-	static readonly layer = (binary: string, link: (url: string) => void) =>
-		Layer.effect(
-			NativeBridge,
-			Effect.gen(function* () {
-				const reports = yield* CrashReports
-				let listener: ((line: RuneLine) => void) | undefined
-				const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
-					binary,
-					"rune",
-					(line) => {
-						const opened = linkFromOtherApp(line)
-						if (
-							opened !== undefined ||
-							line.startsWith("open-url ") ||
-							line.startsWith("open-file ")
-						) {
-							if (opened !== undefined) link(opened)
-							return true
-						}
-						return Option.match(parseLine(line), {
-							onNone: () => false,
-							onSome: Exit.match({
-								onSuccess: (said) => {
-									listener?.(said)
-									return true
-								},
-								onFailure: (cause) => {
-									reports.log("Unreadable line from Bark's native process: " + line, cause)
-									return true
-								},
-							}),
-						})
-					},
-				)
-				return NativeBridge.of({
-					pages,
-					quit,
-					write,
-					ask,
-					...chromeEvents,
-					exit,
-					hear: (next) =>
-						Effect.acquireRelease(
+	/** The native process and incoming links belong to the same application. */
+	static readonly layer = Layer.effect(
+		NativeBridge,
+		Effect.gen(function* () {
+			const { binary, incoming } = yield* RunePlatform
+			const reports = yield* CrashReports
+			let listener: ((line: RuneLine) => void) | undefined
+			const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
+				binary,
+				"rune",
+				(line) => {
+					const opened = linkFromOtherApp(line)
+					if (
+						opened !== undefined ||
+						line.startsWith("open-url ") ||
+						line.startsWith("open-file ")
+					) {
+						if (opened !== undefined) incoming.deliver(opened)
+						return true
+					}
+					return Option.match(parseLine(line), {
+						onNone: () => false,
+						onSome: Exit.match({
+							onSuccess: (said) => {
+								listener?.(said)
+								return true
+							},
+							onFailure: (cause) => {
+								reports.log("Unreadable line from Bark's native process: " + line, cause)
+								return true
+							},
+						}),
+					})
+				},
+			)
+			return NativeBridge.of({
+				pages,
+				quit,
+				write,
+				ask,
+				...chromeEvents,
+				exit,
+				hear: (next) =>
+					Effect.acquireRelease(
+						Effect.sync(() => {
+							listener = next
+						}),
+						() =>
 							Effect.sync(() => {
-								listener = next
+								if (listener === next) listener = undefined
 							}),
-							() =>
-								Effect.sync(() => {
-									if (listener === next) listener = undefined
-								}),
-						),
-				})
-			}),
-		)
+					),
+			})
+		}),
+	)
 }

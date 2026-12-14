@@ -1,6 +1,6 @@
 /**
  * Development only: runs Bark Rune's smoke test against the local check site, once for each engine the
- * build has (`builtEngines`), each on a throwaway profile and a check site of its own.
+ * build has (passed by the build script), each on a throwaway profile and a check site of its own.
  *
  * Each run makes its engine the browser's (`BARK_ENGINE`), with the platform's engines after it: Chromium's
  * opens the check site in Chromium, with WebKit for the sites whose rule says so, and WebKit's runs WebKit
@@ -16,14 +16,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
-import { engineTag } from "@bark/engine"
-import { builtEngines } from "../../macos/engines.ts"
 import { serveCheck } from "./check.ts"
 
 /** An engine's run, by its tag. */
 type Engine = string
 
-const built: ReadonlyArray<Engine> = builtEngines.map(engineTag)
+const built: ReadonlyArray<Engine> = process.argv.slice(2)
 const asked = process.env.BARK_SMOKE_ENGINES?.split(",").map((each) => each.trim())
 const missing = asked?.filter((engine) => !built.includes(engine)) ?? []
 if (missing.length > 0)

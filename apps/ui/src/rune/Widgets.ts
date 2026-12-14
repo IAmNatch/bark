@@ -706,6 +706,7 @@ export const helperProcess =
 	(dir: string): Launch =>
 	({ line, gone }) => {
 		const child = spawn(join(dir, "widget"), [join(dir, "widget.js")], {
+			windowsHide: true,
 			stdio: ["pipe", "pipe", "ignore"],
 			env: {},
 		})
@@ -1012,7 +1013,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 		// A stale helper's last lines and exit must never end its replacement.
 		const running: Helper = launch({
 			line: (line) => receive(running, line),
-			// An error nothing in the widget caught ends its helper (`exceptionHandler` in `Widget.swift`).
+			// An error nothing in the widget caught ends its helper.
 			gone: () => {
 				if (helper === running) fail(true)
 			},

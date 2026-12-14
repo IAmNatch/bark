@@ -17,7 +17,11 @@ export const nativeProcess = (executable: string, assets: string, handleLine?: (
 		// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
 		const child = yield* Effect.acquireRelease(
 			Effect.sync(() =>
-				spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "pipe"] }),
+				spawn(executable, [assets], {
+					detached: process.platform !== "win32",
+					windowsHide: true,
+					stdio: ["pipe", "pipe", "pipe"],
+				}),
 			),
 			(child) =>
 				Effect.andThen(

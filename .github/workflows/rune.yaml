@@ -1,7 +1,6 @@
 name: Rune
 
-# The native macOS renderer: its Rust crate, the TypeScript host that drives it and the headless
-# smoke run of the whole app on it.
+# Native Rune builds and host integration tests.
 
 on:
     push:
@@ -83,3 +82,45 @@ jobs:
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke
+
+    desktop:
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [windows-2025, ubuntu-22.04]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 90
+        env:
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+              with:
+                  node-version: 24
+            - name: Install Linux runtime and virtual display
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2 python3-gi gir1.2-gtk-3.0 gir1.2-secret-1 xdg-utils
+            - name: Install Rust
+              run: rustup update stable --no-self-update
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
+            - name: Build and smoke test Windows host
+              if: runner.os == 'Windows'
+              run: bun run dev --smoke
+            - name: Build and smoke test Linux host
+              if: runner.os == 'Linux'
+              run: xvfb-run -a bun run dev --smoke
+
+            - name: Package Debian application
+              if: runner.os == 'Linux'
+              run: node apps/shell/scripts/pack-desktop.ts
+            - name: Package Windows application
+              if: runner.os == 'Windows'
+              run: |
+                  $env:ISCC = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+                  node apps/shell/scripts/pack-desktop.ts

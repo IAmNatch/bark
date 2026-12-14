@@ -1,8 +1,12 @@
 mod a11y;
 mod backdrop;
 mod cards;
-mod dress;
+#[cfg(not(target_os = "macos"))]
+mod desktop;
+#[cfg(not(target_os = "macos"))]
+mod desktop_images;
 mod drag;
+mod dress;
 mod fields;
 mod foot;
 mod images;
@@ -12,32 +16,38 @@ mod motion;
 mod paint;
 mod pseudo;
 mod rate;
+#[cfg(target_os = "macos")]
 mod reader;
 mod select;
 mod shell;
+#[cfg(target_os = "macos")]
 mod surface;
 mod widget;
 use backdrop::{Gradients, TILE};
+#[cfg(target_os = "macos")]
 use raw_window_handle::RawWindowHandle;
 use rune::Live;
 use rune::{
-    App, AppSpec, Chrome, Cx, El, GrowthSpec, ScrollSpec, TextStyle, WindowOptions, col, color::hex, row,
-    text,
+    App, AppSpec, Chrome, Cx, El, GrowthSpec, ScrollSpec, TextStyle, WindowOptions, col,
+    color::hex, row, text,
 };
 use rune::{Cursor, ImageCache, Phase};
 use rune::{Key, Pixels, TextEdit};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::RefCell;
+#[cfg(target_os = "macos")]
+use std::ffi::{c_char, c_void};
 // All keys are generated host IDs or a closed set of style and event names.
 use rustc_hash::FxHashMap as HashMap;
 type Rect = Live<[f32; 4]>;
 
 use std::{
-    ffi::{CString, c_char, c_void},
+    ffi::CString,
     io::{self, BufRead},
 };
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn bark_click(surface: i32, x: f32, y: f32);
     fn bark_attach(view: *mut c_void, driver: surface::Driver, reader: reader::Read);
@@ -78,7 +88,10 @@ fn read(line: String, gradients: &mut Gradients) -> Line {
             }
         };
     }
-    let surface = match (line.strip_prefix("surface "), line.strip_prefix("surface-snapshot ")) {
+    let surface = match (
+        line.strip_prefix("surface "),
+        line.strip_prefix("surface-snapshot "),
+    ) {
         (Some(payload), _) => Some((payload, false)),
         (_, Some(payload)) => Some((payload, true)),
         _ => None,
@@ -292,7 +305,8 @@ impl Tree {
                     edit
                 });
                 let value = item.attrs.get("value");
-                let unchanged = self.nodes.get(&item.id).and_then(|n| n.attrs.get("value")) == value;
+                let unchanged =
+                    self.nodes.get(&item.id).and_then(|n| n.attrs.get("value")) == value;
                 if unchanged
                     && let Some(value) = value
                     && edit.text == *value
@@ -414,7 +428,9 @@ impl Tree {
 
     // Report a field's new text, and remember it to tell its echo from a real change.
     fn edited(&mut self, id: Id) {
-        let Some(edit) = self.edits.get(&id) else { return };
+        let Some(edit) = self.edits.get(&id) else {
+            return;
+        };
         let kind = fields::input_type(self.removal.take(), edit.text.len());
         self.echoes.entry(id).or_default().record(&edit.text);
         println!(
@@ -461,7 +477,9 @@ impl Tree {
     fn key(&self, id: Id, name: &str, mods: rune::Mods) {
         let mut event = json!({"surface":self.surface,"id":id,"kind":"keydown","value":name,"shift":mods.shift,"meta":mods.cmd,"alt":mods.alt,"ctrl":mods.ctrl});
         #[cfg(test)]
-        self.values.borrow_mut().push(format!("keydown {id} {name}"));
+        self.values
+            .borrow_mut()
+            .push(format!("keydown {id} {name}"));
         if let Some(rect) = self.anchors.get(&id) {
             event["rect"] = json!(rect.get())
         }
@@ -470,7 +488,9 @@ impl Tree {
 
     fn event_value(&self, id: Id, kind: &str, value: &str) {
         #[cfg(test)]
-        self.values.borrow_mut().push(format!("{kind} {id} {value}"));
+        self.values
+            .borrow_mut()
+            .push(format!("{kind} {id} {value}"));
         println!(
             "event {}",
             json!({"surface":self.surface,"id":id,"kind":kind,"value":value})
@@ -513,7 +533,11 @@ impl Tree {
         // The grain over the theme, where this part draws it.
         let film = item.film(env.grain_scale);
         // Text and glyphs with no colour of their own take the theme's ink, never a fixed grey.
-        let ink_text = || self.palette.get("ink-text").map_or("#222222", String::as_str);
+        let ink_text = || {
+            self.palette
+                .get("ink-text")
+                .map_or("#222222", String::as_str)
+        };
         let target = if self.dragging && item.drop_value().is_some() {
             let bounds = self
                 .anchors
@@ -591,16 +615,34 @@ impl Tree {
         } else if attr("rich").is_some() {
             fields::breaks(item, paint::paragraph(self, item))
                 .shrink()
-                .color(color("color").or_else(|| hex(ink_text())).unwrap_or(rune::Color::BLACK))
+                .color(
+                    color("color")
+                        .or_else(|| hex(ink_text()))
+                        .unwrap_or(rune::Color::BLACK),
+                )
                 .font(paint::font(item))
         } else if let Some(value) = &item.text {
-            let label=text(fields::collapsed(value, attr("pre")).into_owned());
- let label=if attr("wrap").is_some(){fields::breaks(item, label.wrap())}else if let Some(fade)=number("fade"){label.truncate_fade_width(fade/number("size").unwrap_or(13.))}else{label.truncate()};
- let label=if attr("centerText").is_some(){label.align(rune::Align::Center)}else{label};
- let label=item.text_layout(label);
- label
+            let label = text(fields::collapsed(value, attr("pre")).into_owned());
+            let label = if attr("wrap").is_some() {
+                fields::breaks(item, label.wrap())
+            } else if let Some(fade) = number("fade") {
+                label.truncate_fade_width(fade / number("size").unwrap_or(13.))
+            } else {
+                label.truncate()
+            };
+            let label = if attr("centerText").is_some() {
+                label.align(rune::Align::Center)
+            } else {
+                label
+            };
+            let label = item.text_layout(label);
+            label
                 .shrink()
-                .color(color("color").or_else(|| hex(ink_text())).unwrap_or(rune::Color::BLACK))
+                .color(
+                    color("color")
+                        .or_else(|| hex(ink_text()))
+                        .unwrap_or(rune::Color::BLACK),
+                )
                 .font(paint::font(item))
         } else if let Some(edit) = self.edits.get(&id) {
             fielded.set(true);
@@ -614,7 +656,9 @@ impl Tree {
             let drawn = self.glyph(cache, svg, width, rest, line);
             // `:hover { color }` reaches a glyph as its other ink, shown while its group is hovered.
             // `hoverTurn`: that one is drawn turned so many degrees (`a:hover b { rotate }`).
-            let turn = number("hoverTurn").filter(|_| !env.reduced_motion).unwrap_or(0.);
+            let turn = number("hoverTurn")
+                .filter(|_| !env.reduced_motion)
+                .unwrap_or(0.);
             match ink("hoverColor").filter(|over| *over != rest || turn != 0.) {
                 Some(over) => {
                     let hovered = self.glyph(cache, svg, width, over, line);
@@ -624,11 +668,16 @@ impl Tree {
             }
         } else if attr("line").is_some() {
             self.line(item, env)
-        } else if let Some(image) = &item.gradient && (class("ob-window") || class("ob-swatch")) {
+        } else if let Some(image) = &item.gradient
+            && (class("ob-window") || class("ob-swatch"))
+        {
             col().pixels(image.at(1.))
         } else if attr("select").is_some() {
             self.select(id, item, env)
-        } else if class("profile-track") && !env.reduced_motion && let Some(span) = number("span") {
+        } else if class("profile-track")
+            && !env.reduced_motion
+            && let Some(span) = number("span")
+        {
             self.sliding_track(item, env, span)
         } else if attr("virtual").is_some() && item.children.len() > 40 {
             col()
@@ -648,7 +697,13 @@ impl Tree {
                         if tree.dragging || !tree.edits.is_empty() {
                             build()
                         } else {
-                            let version = (tree.row_version(row), tree.ink_version, env.reduced_motion, tree.address_hover, tree.holds_pointer(row));
+                            let version = (
+                                tree.row_version(row),
+                                tree.ink_version,
+                                env.reduced_motion,
+                                tree.address_hover,
+                                tree.holds_pointer(row),
+                            );
                             rune::memo(row.to_string(), version, build)
                         }
                     },
@@ -698,7 +753,11 @@ impl Tree {
                     })
                 })
             };
-            let veil = tiled("grain", film.map(|film| film.tile()), film.map_or(0., |film| film.layer()));
+            let veil = tiled(
+                "grain",
+                film.map(|film| film.tile()),
+                film.map_or(0., |film| film.layer()),
+            );
             if let Some(image) = item.wash(env.grain_scale) {
                 // `backdrop` under 1: the theme washed over what is behind the part, then its
                 // grain, both cut to the part's own box. The web keeps such a part apart from
@@ -706,7 +765,11 @@ impl Tree {
                 // only as far as the wash covers and laid as it is over the rest: here the noise
                 // itself over what is behind, then the theme under its film, faded as one.
                 let pinned = || col().pin(Some(0.), Some(0.), Some(0.), Some(0.));
-                let specks = tiled("speck", film.map(|_| backdrop::specks()), film.map_or(0., |film| film.opacity()));
+                let specks = tiled(
+                    "speck",
+                    film.map(|_| backdrop::specks()),
+                    film.map_or(0., |film| film.opacity()),
+                );
                 let theme = pinned()
                     .clip_rounded(0.)
                     .child(pinned().pixels(image))
@@ -730,7 +793,14 @@ impl Tree {
             // viewport ends at that child, so the room follows it as a child of its own.
             if let Some(room) = number("padding-bottom").filter(|_| scrolls) {
                 end_room.set(true);
-                wrap = wrap.child(col().key("scroll-end").h(room).mt(-gap).inert().a11y_hidden());
+                wrap = wrap.child(
+                    col()
+                        .key("scroll-end")
+                        .h(room)
+                        .mt(-gap)
+                        .inert()
+                        .a11y_hidden(),
+                );
             }
             wrap
         };
@@ -1420,10 +1490,17 @@ impl Tree {
         // a page's own `overflow: auto` shows one. Last: its area takes the part's place.
         if scrolls && attr("scrollBar").is_some() {
             use rune_kit::{ScrollBar, ScrollBarStyle};
-            let ink = color("color").or_else(|| hex(ink_text())).unwrap_or(rune::Color::BLACK);
-            let dark = self.palette.get("scheme").is_some_and(|scheme| scheme == "dark");
+            let ink = color("color")
+                .or_else(|| hex(ink_text()))
+                .unwrap_or(rune::Color::BLACK);
+            let dark = self
+                .palette
+                .get("scheme")
+                .is_some_and(|scheme| scheme == "dark");
             el = el.scroll_bar_styled(
-                ScrollBarStyle::neutral(dark).thumb(ink.alpha(0.3)).thumb_hover(ink.alpha(0.5)),
+                ScrollBarStyle::neutral(dark)
+                    .thumb(ink.alpha(0.3))
+                    .thumb_hover(ink.alpha(0.5)),
             );
         }
         el
@@ -1464,6 +1541,10 @@ impl Item {
 // in the tree took and leave them unconsumed, so Rune still scrolls and moves focus.
 fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
     if let Some(name) = fields::document_key(e) {
+        #[cfg(not(target_os = "macos"))]
+        if bark_desktop::shortcut(name, e.mods.ctrl, e.mods.shift, e.mods.alt) {
+            return true;
+        }
         tree.key(0, name, e.mods);
     }
     false
@@ -1526,6 +1607,7 @@ fn main() {
     }
     // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
     // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.
+    #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--ask") {
         let message = CString::new(std::env::args().nth(2).unwrap_or_default()).unwrap_or_default();
         // SAFETY: Swift reads the string synchronously, on this, the main thread.
@@ -1547,10 +1629,14 @@ fn main() {
             backdrop::color_pad(false);
             backdrop::color_pad(true);
         });
+        #[cfg(target_os = "macos")]
         rune::embed::prewarm();
         // Before the app runs, so the link or web page that launched Bark reaches the browser.
         // SAFETY: it only registers an observer, on the main thread, before AppKit starts.
-        unsafe { bark_listen_links() };
+        #[cfg(target_os = "macos")]
+        unsafe {
+            bark_listen_links()
+        };
     }
     // Before any text is laid out: the parts whose rule sets `text-wrap: pretty` break as
     // Chromium breaks them, and the rest opt out (`fields::breaks`).
@@ -1604,15 +1690,28 @@ fn main() {
         // A clear window, so a theme drawn under full strength (`windowOpacity`) lets the
         // desktop through, blurred by the vibrancy `Window.swift` puts behind Rune's layer.
         .window_options(WindowOptions {
-            transparent: true,
+            transparent: cfg!(target_os = "macos"),
             ..WindowOptions::default()
         })
         .font_smoothing(SMOOTHING)
         .compositor(metal::Metal::default())
         .chrome(Chrome {
+            full_size_content: cfg!(target_os = "macos"),
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
             ..Chrome::DEFAULT
+        });
+    #[cfg(not(target_os = "macos"))]
+    let app = app
+        .keep_running()
+        .on_focus(|_, active, _| {
+            if active {
+                desktop::activate_main()
+            }
+        })
+        .on_close(|_, _| {
+            // The browser drains writes and checks outstanding downloads before sending terminate.
+            println!("quit");
         });
     let handle = app.handle();
     let bench = std::env::args().nth(1).as_deref() == Some("--bench");
@@ -1689,6 +1788,8 @@ fn main() {
     };
     app.on_frame_drawn(move |rt| {
         rate::window();
+        #[cfg(not(target_os = "macos"))]
+        desktop::frame(rt);
         let focused = rt
             .state
             .edits
@@ -1708,6 +1809,7 @@ fn main() {
                 rt.state.patch_ms.take()
             );
         }
+        #[cfg(target_os = "macos")]
         if let Some(id) = rt.state.click.get()
             && let Some((x, y)) = rt.find(&id.to_string())
         {
@@ -1717,6 +1819,7 @@ fn main() {
         }
     })
     .on_window(move |window| {
+        #[cfg(target_os = "macos")]
         window
             .with_raw_handle(|raw| {
                 let RawWindowHandle::AppKit(mac) = raw.as_raw() else {
@@ -1726,8 +1829,10 @@ fn main() {
                 unsafe { bark_attach(mac.ns_view.as_ptr(), surface::drive, reader::read) };
             })
             .unwrap();
-        #[cfg(feature = "chromium")]
+        #[cfg(all(feature = "chromium", target_os = "macos"))]
         bark_chromium::install();
+        #[cfg(not(target_os = "macos"))]
+        desktop::attach(window, handle.clone());
         let handle = handle.clone();
         std::thread::spawn(move || {
             let mut gradients = Gradients::default();
@@ -1753,7 +1858,10 @@ fn main() {
                         });
                     }
                     Line::Surface(id, patch, snapshot) => handle.update_if(move |_, _| {
+                        #[cfg(target_os = "macos")]
                         surface::patch(id, patch, snapshot);
+                        #[cfg(not(target_os = "macos"))]
+                        desktop::patch(id, patch, snapshot);
                         false
                     }),
                     Line::Lost(report) => println!("{report}"),
@@ -1762,9 +1870,14 @@ fn main() {
                         tree.sidebar_left = left;
                     }),
                     Line::Click(id) => handle.update(move |tree, _| tree.click.set(Some(id))),
-                    Line::Command(cmd) => handle.update_if(move |_, _| {
+                    Line::Command(cmd) => handle.update_if(move |_, _tx| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
-                        unsafe { bark_command(cmd.as_ptr()) };
+                        #[cfg(target_os = "macos")]
+                        unsafe {
+                            bark_command(cmd.as_ptr())
+                        };
+                        #[cfg(not(target_os = "macos"))]
+                        desktop::command(&cmd, _tx);
                         false
                     }),
                     Line::Skip => {}
@@ -1781,6 +1894,7 @@ mod tests {
     use super::{Gradients, Line, Patch, Tree, read};
     use serde_json::json;
 
+    #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn bark_pointer_check() -> i32;
     }
@@ -1788,6 +1902,7 @@ mod tests {
     // AppKit gives a mouse-moved event to the first responder only, which a page or a surface is
     // once clicked: Rune's view then saw no move, and nothing it drew lit up under the pointer.
     #[test]
+    #[cfg(target_os = "macos")]
     fn rune_hears_the_pointer_while_a_page_or_a_surface_has_the_keyboard() {
         // SAFETY: the check builds its own views and touches no window or shared state.
         assert_eq!(unsafe { bark_pointer_check() }, 0);
@@ -1809,20 +1924,38 @@ mod tests {
         };
         assert_eq!(lost("patch {\"put\":[", &mut gradients), "patch-lost");
         assert_eq!(lost("snapshot nonsense", &mut gradients), "patch-lost");
-        assert_eq!(lost("surface 7 {\"put\":1}", &mut gradients), "surface-lost 7");
-        assert!(matches!(read("surface x {}".into(), &mut gradients), Line::Skip));
+        assert_eq!(
+            lost("surface 7 {\"put\":1}", &mut gradients),
+            "surface-lost 7"
+        );
+        assert!(matches!(
+            read("surface x {}".into(), &mut gradients),
+            Line::Skip
+        ));
         // What follows a lost patch is still read.
         assert!(matches!(
             read(r#"patch {"put":[],"drop":[3]}"#.into(), &mut gradients),
             Line::Patch(patch, false) if patch.drop == [3]
         ));
         assert!(matches!(
-            read(r#"surface-snapshot 4 {"put":[],"drop":[]}"#.into(), &mut gradients),
+            read(
+                r#"surface-snapshot 4 {"put":[],"drop":[]}"#.into(),
+                &mut gradients
+            ),
             Line::Surface(4, _, true)
         ));
-        assert!(matches!(read("sidebar 12".into(), &mut gradients), Line::Sidebar(Some(12.))));
-        assert!(matches!(read("click 9".into(), &mut gradients), Line::Click(9)));
-        assert!(matches!(read(r#"{"op":"show"}"#.into(), &mut gradients), Line::Command(_)));
+        assert!(matches!(
+            read("sidebar 12".into(), &mut gradients),
+            Line::Sidebar(Some(12.))
+        ));
+        assert!(matches!(
+            read("click 9".into(), &mut gradients),
+            Line::Click(9)
+        ));
+        assert!(matches!(
+            read(r#"{"op":"show"}"#.into(), &mut gradients),
+            Line::Command(_)
+        ));
     }
 
     #[test]
