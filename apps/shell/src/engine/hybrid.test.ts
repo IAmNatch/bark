@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option, Stream } from "effect"
 import { ShellCommand } from "@bark/protocol"
-import { type CookieDetails, EngineTrial } from "@bark/engine"
+import { type CookieDetails, DevToolsEvent, EngineTrial } from "@bark/engine"
 import { webAddress } from "../web-address.ts"
 import { chromium } from "./chromium/engine.ts"
 import type { memoryEngine } from "./portable/memory.ts"
@@ -133,6 +133,22 @@ describe("one native line, a channel for each engine", () => {
 		expect(await askedHost).toBe(true)
 	})
 
+	it("gives a driven Chromium page's protocol events to Chromium's pages alone, never from the host", () => {
+		const { heard, say } = pipe()
+		const event = {
+			_tag: "Protocol",
+			id: 3,
+			method: "Target.attachedToTarget",
+			params: { sessionId: "S" },
+			sessionId: "P",
+		}
+		say({ ...event, engine: "chromium" })
+		say(event)
+		expect(heard.chromium).toEqual([event])
+		expect(heard.host).toEqual([])
+		expect(heard.webKit).toEqual([])
+	})
+
 	it("has each engine on the line once", () => {
 		const { line } = pipe()
 		expect(() => line.pages(webKit, "/bark")).toThrow("WebKit is on the native line already")
@@ -216,6 +232,51 @@ describe("Chromium and WebKit in one browser", () => {
 					// Chromium then WebKit on the memory host, by the same factory as the Rune host.
 					expect(engine.version).toBe("Chromium and WebKit")
 				}),
+			{ engines: ["Chromium", "WebKit"] },
+		))
+
+	it("lets agent control drive a Chromium tab through the page's own protocol, on Chromium's line", () =>
+		withBrowser(
+			(browser, _memory, engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					// Chromium's tabs are driven; the pages agent control makes are WebKit's, which here has none.
+					expect(engine.capabilities.unsupported).not.toContain("AgentControl")
+					expect(engine.automation).toBeUndefined()
+					const tab = browser.openTab("https://a.example/", true, "Today")
+					yield* until(() => browser.contentsOf(tab) !== undefined)
+					const page = browser.contentsOf(tab)!
+					if (Option.isNone(page.devTools))
+						return yield* Effect.die("A Chromium tab cannot be driven")
+					const client = page.devTools.value
+					const heard: Array<DevToolsEvent> = []
+					yield* Stream.runForEach(client.events, (event) =>
+						Effect.sync(() => heard.push(event)),
+					).pipe(Effect.forkScoped({ startImmediately: true }))
+					yield* client.attach
+					yield* client.send("Page.enable", {})
+					chromium.emit({
+						_tag: "Protocol",
+						id: page.id,
+						method: "Page.javascriptDialogOpening",
+						params: { type: "alert", message: "Hi" },
+					})
+					yield* until(() => heard.length > 0)
+					expect(heard).toEqual([
+						DevToolsEvent.Message({
+							method: "Page.javascriptDialogOpening",
+							params: { type: "alert", message: "Hi" },
+							sessionId: undefined,
+						}),
+					])
+					client.detach()
+					// Letting go is said to Chromium's pages, which show the page's dialogs again.
+					expect(chromium.commands).toContainEqual({
+						op: "agent",
+						id: page.id,
+						action: "watch",
+						value: false,
+					})
+				}).pipe(Effect.scoped),
 			{ engines: ["Chromium", "WebKit"] },
 		))
 

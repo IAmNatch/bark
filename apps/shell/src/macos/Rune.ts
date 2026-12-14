@@ -48,6 +48,7 @@ import { appBundle, nativeBinary } from "./bundle.ts"
 import type { NativeEngine } from "../engine/portable/native.ts"
 import { revealLabel } from "../download-files.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
+import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
 import { checkPages } from "../engine/trial/pages.ts"
 
@@ -612,6 +613,7 @@ const launch = (
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
 				yield* checkDownloads(page)
+				yield* checkAgent(page)
 				/**
 				 * A press goes to the engine of the page pressed, with its tag, as everything sent to its pages
 				 * does. The page pressed is the tab in front, whose engine the trial names when there are two;

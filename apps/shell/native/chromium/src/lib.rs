@@ -1339,6 +1339,8 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 media_call(id, "mediaSeek", json!(seconds))
             }
         }
+        // Agent control's requests (`engine/chromium/devtools.ts`).
+        "agent" => agent(id, serial, cmd),
         _ => {
             if let Some(serial) = serial {
                 reply(serial, Err(format!("Chromium pages do not do {op} yet")))
@@ -1430,6 +1432,12 @@ fn media_call(id: i64, call: &str, argument: Value) {
 /// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`, exactly
 /// once: an error when the page is gone, or goes before it answers.
 fn devtools(id: i64, method: &str, params: Value, then: Answer) {
+    devtools_in(id, None, method, params, then)
+}
+
+/// `devtools` in a session of the page's: a frame's or a popup's that Chromium attached the page's agent
+/// to (`Target.attachedToTarget`), or none for the page's own.
+fn devtools_in(id: i64, session: Option<&str>, method: &str, params: Value, then: Answer) {
     let target = with(|state| {
         let browser = &state.pages.get(&id)?.browser;
         Some((browser.identifier(), browser.host()?))
@@ -1438,12 +1446,24 @@ fn devtools(id: i64, method: &str, params: Value, then: Answer) {
     let Some((key, host)) = target else {
         return then(id, Err("The page is gone".into()));
     };
-    send_devtools(key, id, &host, method, params, then);
+    send_devtools_in(key, id, &host, session, method, params, then);
 }
 
 /// Sends the browser `key` (the shell's page `id`, or 0 for none) a DevTools protocol message through
 /// `host`, and gives what it answers to `then`, exactly once.
 fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Value, then: Answer) {
+    send_devtools_in(key, id, host, None, method, params, then)
+}
+
+fn send_devtools_in(
+    key: i32,
+    id: i64,
+    host: &BrowserHost,
+    session: Option<&str>,
+    method: &str,
+    params: Value,
+    then: Answer,
+) {
     let Some(message) = with(|state| {
         state.next_message += 1;
         state.next_message
@@ -1451,7 +1471,11 @@ fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Va
         return then(id, Err("Chromium is gone".into()));
     };
     with(|state| state.answers.insert(message, (key, id, then)));
-    let text = json!({ "id": message, "method": method, "params": params }).to_string();
+    let mut text = json!({ "id": message, "method": method, "params": params });
+    if let Some(session) = session {
+        text["sessionId"] = session.into();
+    }
+    let text = text.to_string();
     if host.send_dev_tools_message(Some(text.as_bytes())) != 1 {
         let then = with(|state| state.answers.remove(&message)).flatten();
         if let Some((_, id, then)) = then {
@@ -1619,6 +1643,240 @@ fn capture(id: i64, serial: i64, max_width: Option<f64>) {
         }),
     );
 }
+
+/// A page's dialog that waits for the agent driving it, unshown (`agent_dialog`).
+struct AgentDialog {
+    kind: String,
+    origin: String,
+    message: String,
+    fill: String,
+    callback: JsdialogCallback,
+}
+
+thread_local! {
+    /// The pages an agent drives (`watch`), each with the dialogs that wait for it.
+    static DRIVEN: RefCell<HashMap<i64, Vec<AgentDialog>>> = RefCell::new(HashMap::new());
+}
+
+fn driven(id: i64) -> bool {
+    DRIVEN.with(|driven| driven.borrow().contains_key(&id))
+}
+
+/// Agent control's requests of a page (`engine/chromium/devtools.ts`), which speak the page's own DevTools
+/// protocol: `protocol` sends a command, in a session of the page's or its own, and answers what Chromium
+/// answered; `watch` starts or stops the page's events coming back on the line (`Protocol`), and its
+/// dialogs waiting for the agent.
+fn agent(id: i64, serial: Option<i64>, cmd: &Value) {
+    match cmd
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    {
+        "watch" => {
+            watch(id, cmd.get("value").and_then(Value::as_bool) == Some(true));
+            if let Some(serial) = serial {
+                reply(serial, Ok(Value::Null))
+            }
+        }
+        "protocol" => {
+            let Some(serial) = serial else { return };
+            let pending = Pending::new(serial);
+            let Some(method) = string(cmd, "method") else {
+                return pending.answer(Err("A protocol command names its method".into()));
+            };
+            let params = string(cmd, "params")
+                .and_then(|params| serde_json::from_str::<Value>(&params).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            // The page's dialog is answered where it waits (`agent_dialog`), in whichever frame's session.
+            let waiting = (method == "Page.handleJavaScriptDialog")
+                .then(|| answer_agent_dialog(id))
+                .flatten();
+            if let Some(waiting) = waiting {
+                let accept = params.get("accept").and_then(Value::as_bool) == Some(true);
+                let text = params
+                    .get("promptText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                waiting
+                    .callback
+                    .cont(accept.into(), Some(&CefString::from(text)));
+                return pending.answer(Ok(json!({})));
+            }
+            let session = string(cmd, "session");
+            devtools_in(
+                id,
+                session.as_deref(),
+                &method,
+                params,
+                Box::new(move |_, result| pending.answer(result)),
+            );
+        }
+        action => {
+            if let Some(serial) = serial {
+                reply(
+                    serial,
+                    Err(format!("Chromium pages do not do {action} for agents")),
+                )
+            }
+        }
+    }
+}
+
+/// An agent starts or stops driving the page. Letting go undoes what agent control turned on in the
+/// page's session, which the shell's own requests share (its frames' sessions, focus emulation), and shows
+/// the dialogs that waited for it.
+fn watch(id: i64, on: bool) {
+    if on {
+        DRIVEN.with(|driven| {
+            driven.borrow_mut().entry(id).or_default();
+        });
+        return;
+    }
+    let Some(waiting) = DRIVEN.with(|driven| driven.borrow_mut().remove(&id)) else {
+        return;
+    };
+    let ignore = || -> Answer { Box::new(|_, _| {}) };
+    devtools(
+        id,
+        "Target.setAutoAttach",
+        json!({ "autoAttach": false, "waitForDebuggerOnStart": false }),
+        ignore(),
+    );
+    devtools(
+        id,
+        "Emulation.setFocusEmulationEnabled",
+        json!({ "enabled": false }),
+        ignore(),
+    );
+    for each in waiting {
+        dialog(
+            id,
+            &each.kind,
+            &each.origin,
+            &each.message,
+            &each.fill,
+            each.callback,
+        );
+    }
+}
+
+/// Keeps the dialog of a page an agent drives from showing: Chromium tells the agent of it
+/// (`Page.javascriptDialogOpening`), which answers it (`Page.handleJavaScriptDialog`), and it shows as any
+/// other once the agent lets go first. `false` when no agent drives the page.
+fn agent_dialog(
+    id: i64,
+    kind: &str,
+    origin: &str,
+    message: &str,
+    fill: &str,
+    callback: &JsdialogCallback,
+) -> bool {
+    DRIVEN.with(|driven| {
+        let mut driven = driven.borrow_mut();
+        let Some(waiting) = driven.get_mut(&id) else {
+            return false;
+        };
+        waiting.push(AgentDialog {
+            kind: kind.to_owned(),
+            origin: origin.to_owned(),
+            message: message.to_owned(),
+            fill: fill.to_owned(),
+            callback: callback.clone(),
+        });
+        true
+    })
+}
+
+/// The dialog that has waited longest for the agent driving page `id`, taken to be answered. The agent
+/// answers it here rather than through Chromium's own `Page.handleJavaScriptDialog`, which would answer
+/// the page apart from the callback CEF holds, and leave that to answer it twice.
+fn answer_agent_dialog(id: i64) -> Option<AgentDialog> {
+    DRIVEN.with(|driven| {
+        let mut driven = driven.borrow_mut();
+        let waiting = driven.get_mut(&id)?;
+        (!waiting.is_empty()).then(|| waiting.remove(0))
+    })
+}
+
+/// The dialogs that waited for the agent driving page `id` are over: Chromium took them away with the
+/// page's.
+fn forget_agent_dialogs(id: i64) {
+    DRIVEN.with(|driven| {
+        if let Some(waiting) = driven.borrow_mut().get_mut(&id) {
+            waiting.clear()
+        }
+    });
+}
+
+/// What a driven page's DevTools agent said that the observer's parsed calls leave out (`protocol_message`).
+#[derive(Debug, PartialEq)]
+enum Said {
+    /// An event, as the shell hears it (`Protocol` in `transport.ts`): its method, its parameters and the
+    /// session it is from.
+    Event(Value),
+    /// The answer to a message sent in a session of the page's (a frame's, a popup's), which CEF passes
+    /// on only whole.
+    Answer(i32, Result<Value, String>),
+}
+
+/// What a message from a driven page's DevTools agent is to the shell: an event, the answer to a message
+/// sent in a session, or nothing (an answer in the page's own session, which CEF gives parsed, and what
+/// agent control never reads and a page says often: its console, the media player's binding).
+fn protocol_message(message: &[u8]) -> Option<Said> {
+    let message = serde_json::from_slice::<Value>(message).ok()?;
+    let session = message.get("sessionId").and_then(Value::as_str);
+    if let Some(id) = message.get("id").and_then(Value::as_i64) {
+        session?;
+        let answer = match message.get("error") {
+            Some(error) => Err(failure(error)),
+            None => Ok(message.get("result").cloned().unwrap_or_else(|| json!({}))),
+        };
+        return Some(Said::Answer(i32::try_from(id).ok()?, answer));
+    }
+    let method = message.get("method").and_then(Value::as_str)?;
+    if QUIET_EVENTS.contains(&method) {
+        return None;
+    }
+    let mut event = json!({
+        "method": method,
+        "params": message.get("params").cloned().unwrap_or_else(|| json!({})),
+    });
+    if let Some(session) = session {
+        event["sessionId"] = session.into();
+    }
+    Some(Said::Event(event))
+}
+
+/// What the DevTools protocol said of a message that failed.
+fn failure(error: &Value) -> String {
+    error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("DevTools method failed")
+        .to_owned()
+}
+
+/// Gives the answer to DevTools message `message` to what waits for it, when it came from the browser
+/// `key` the message went to.
+fn settle(key: i32, message: i32, answer: Result<Value, String>) {
+    // An answer counts only from the browser its message went to.
+    let then = with(|state| match state.answers.get(&message) {
+        Some((at, _, _)) if *at == key => state.answers.remove(&message),
+        _ => None,
+    })
+    .flatten();
+    let Some((_, id, then)) = then else { return };
+    // Answered outside CEF's call, so what follows may send the page another message.
+    later(0, Box::new(move || then(id, answer)));
+}
+
+/// The events of a driven page that never reach the shell.
+const QUIET_EVENTS: [&str; 3] = [
+    "Runtime.consoleAPICalled",
+    "Runtime.bindingCalled",
+    "Runtime.exceptionThrown",
+];
 
 /// Waits for Chromium's context with `cmd`, when Chromium is starting: `true` when it waits.
 fn hold(cmd: &Value) -> bool {
@@ -3447,14 +3705,14 @@ wrap_jsdialog_handler! {
                 J::JSDIALOGTYPE_PROMPT => "prompt",
                 _ => "alert",
             };
-            dialog(
-                id,
-                kind,
-                &origin_url.map(text).unwrap_or_default(),
-                &message_text.map(text).unwrap_or_default(),
-                &default_prompt_text.map(text).unwrap_or_default(),
-                callback.clone(),
+            let (origin, message, fill) = (
+                origin_url.map(text).unwrap_or_default(),
+                message_text.map(text).unwrap_or_default(),
+                default_prompt_text.map(text).unwrap_or_default(),
             );
+            if !agent_dialog(id, kind, &origin, &message, &fill, callback) {
+                dialog(id, kind, &origin, &message, &fill, callback.clone());
+            }
             1
         }
 
@@ -3467,13 +3725,16 @@ wrap_jsdialog_handler! {
         ) -> ::std::os::raw::c_int {
             let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else { return 0 };
             // Browsers no longer show a page's own words here.
-            dialog(id, "leave", "", "", "", callback.clone());
+            if !agent_dialog(id, "leave", "", "", "", callback) {
+                dialog(id, "leave", "", "", "", callback.clone());
+            }
             1
         }
 
         fn on_reset_dialog_state(&self, browser: Option<&mut Browser>) {
             if let Some(id) = popups::dialog_owner(browser) {
                 forget_dialogs(id);
+                forget_agent_dialogs(id);
             }
         }
     }
@@ -3976,6 +4237,25 @@ wrap_dev_tools_message_observer! {
     struct BarkDevTools;
 
     impl DevToolsMessageObserver {
+        // A driven page's events go to the shell as they are, with their session, which the parsed
+        // event below leaves out; then on as before, as does every other message.
+        fn on_dev_tools_message(
+            &self,
+            browser: Option<&mut Browser>,
+            message: Option<&[u8]>,
+        ) -> ::std::os::raw::c_int {
+            let Some(key) = browser.as_ref().map(|browser| browser.identifier()) else { return 0 };
+            let Some(id) = page_of(browser).filter(|id| driven(*id)) else { return 0 };
+            match message.and_then(protocol_message) {
+                // In order with the answers, which are given outside CEF's call too.
+                Some(Said::Event(event)) => later(0, Box::new(move || emit("Protocol", id, event))),
+                // CEF hears no answer from a session but the page's own.
+                Some(Said::Answer(message, answer)) => settle(key, message, answer),
+                None => {}
+            }
+            0
+        }
+
         fn on_dev_tools_method_result(
             &self,
             browser: Option<&mut Browser>,
@@ -3984,27 +4264,15 @@ wrap_dev_tools_message_observer! {
             result: Option<&[u8]>,
         ) {
             let Some(key) = browser.map(|browser| browser.identifier()) else { return };
-            // An answer counts only from the browser its message went to.
-            let then = with(|state| match state.answers.get(&message_id) {
-                Some((at, _, _)) if *at == key => state.answers.remove(&message_id),
-                _ => None,
-            })
-            .flatten();
-            let Some((_, id, then)) = then else { return };
             let value = result
                 .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
                 .unwrap_or(Value::Null);
             let answer = if success == 1 {
                 Ok(value)
             } else {
-                Err(value
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("DevTools method failed")
-                    .to_owned())
+                Err(failure(&value))
             };
-            // Answered outside CEF's call, so what follows may send the page another message.
-            later(0, Box::new(move || then(id, answer)));
+            settle(key, message_id, answer);
         }
 
         fn on_dev_tools_event(
@@ -4254,5 +4522,63 @@ mod tests {
             vec![Step::Let("before"), Step::Cancel("item")]
         );
         assert_eq!(flow.before("late"), vec![Step::Let("late")]);
+    }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::{Said, protocol_message};
+    use serde_json::{Value, json};
+
+    fn said(message: Value) -> Option<Said> {
+        protocol_message(message.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_driven_pages_event_keeps_its_session() {
+        let attached = json!({
+            "method": "Target.attachedToTarget",
+            "params": { "sessionId": "S", "targetInfo": { "targetId": "F", "type": "iframe" } },
+        });
+        assert_eq!(
+            said(attached.clone()),
+            Some(Said::Event(json!({
+                "method": "Target.attachedToTarget",
+                "params": attached["params"],
+            })))
+        );
+        let opening = json!({
+            "method": "Page.javascriptDialogOpening",
+            "params": { "type": "alert" },
+            "sessionId": "S",
+        });
+        assert_eq!(said(opening.clone()), Some(Said::Event(opening)));
+        assert_eq!(
+            said(json!({ "method": "Page.javascriptDialogClosed" })),
+            Some(Said::Event(
+                json!({ "method": "Page.javascriptDialogClosed", "params": {} })
+            ))
+        );
+    }
+
+    #[test]
+    fn an_answer_in_a_session_is_taken_whole() {
+        assert_eq!(
+            said(json!({ "id": 3, "sessionId": "S", "result": { "executionContextId": 4 } })),
+            Some(Said::Answer(3, Ok(json!({ "executionContextId": 4 }))))
+        );
+        let failed = json!({ "id": 4, "sessionId": "S", "error": { "message": "No frame" } });
+        assert_eq!(said(failed), Some(Said::Answer(4, Err("No frame".into()))));
+        // The page's own answers are CEF's to parse.
+        assert_eq!(said(json!({ "id": 3, "result": {} })), None);
+    }
+
+    #[test]
+    fn chatter_is_no_event() {
+        assert_eq!(
+            said(json!({ "method": "Runtime.consoleAPICalled", "params": {} })),
+            None
+        );
+        assert_eq!(protocol_message(b"not json"), None);
     }
 }

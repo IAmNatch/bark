@@ -222,16 +222,17 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 					],
 				},
 				processesGone: hooks.processesGone ?? renderersGone.stream,
-				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
-				...(transport.drive !== undefined && {
-					automation: portableAutomation(
-						transport,
-						create,
-						(page, fields) =>
-							views.entry(page.id)?.agent(fields) ??
-							Effect.fail(new RequestFailed({ cause: "The page closed" })),
-					),
-				}),
+				// Agent control's offscreen pages and scripts, on a host that makes them for it.
+				...(transport.drive !== undefined &&
+					transport.automates === true && {
+						automation: portableAutomation(
+							transport,
+							create,
+							(page, fields) =>
+								views.entry(page.id)?.agent(fields) ??
+								Effect.fail(new RequestFailed({ cause: "The page closed" })),
+						),
+					}),
 				handleCertificates: (handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {

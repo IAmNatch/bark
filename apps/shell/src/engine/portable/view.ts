@@ -539,6 +539,8 @@ export const makeView = (
 			// A dialog that waits for an agent is the driver's to tell of (`devtools.ts`).
 			Dialog: (event) => driver?.receive(event),
 			DialogClosed: (event) => driver?.receive(event),
+			// A page that speaks the protocol itself tells its driver its events (`chromium/devtools.ts`).
+			Protocol: (event) => driver?.receive(event),
 			// An agent's script's page, which `automation.ts` hears.
 			Call: () => {},
 			Console: () => {},
