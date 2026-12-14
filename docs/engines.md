@@ -291,7 +291,8 @@ Natively, CEF runs in Rune's run loop with an external message pump.
   the browser process speaks without code of Bark's in the renderer. Each message's answer is waited for
   by the browser it went to; when that browser's agent detaches, what it owed is taken at once and failed,
   so an agent that replaces it keeps its own answers. An isolated world is kept only for the document it
-  was made in.
+  was made in. Agent control speaks the same protocol to the page, in the session of the frame it means,
+  and hears the page's events while it drives it ([Agents](agents.md#on-the-rune-app)).
 - Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
   shell. A popup, and a plain link pressed with ⌘ (a tab behind), ⇧⌘ (a tab in front), ⇧ (a window) or the
   middle button (`OnOpenURLFromTab`), opens where it was asked, and the page stays where it is.
@@ -326,7 +327,8 @@ What Chromium pages do not do yet, and what the next stages bring, is in
 
 Bark combines the page capabilities with those of the desktop and UI. The same list controls
 the palette, shortcuts and settings. WebKit supplies a page inspector and an
-[automation driver](../apps/shell/src/engine/webkit/devtools.ts). Rune has no UI inspector.
+[automation driver](../apps/shell/src/engine/webkit/devtools.ts), and Chromium
+[its own protocol](../apps/shell/src/engine/chromium/devtools.ts). Rune has no UI inspector.
 An engine without a driver disables agent control. WebKit does not offer site notifications
 through this adapter. The installed app uses the [macOS updater](../apps/shell/src/macos/Updater.ts).
 

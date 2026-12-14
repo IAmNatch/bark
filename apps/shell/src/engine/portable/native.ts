@@ -18,7 +18,10 @@ import {
 } from "./transport.ts"
 
 type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" | "Certificate" }>
-type PageCapabilities = Pick<PageTransportDefinition, "isolatedWorlds" | "features" | "keepsPages" | "drive">
+type PageCapabilities = Pick<
+	PageTransportDefinition,
+	"isolatedWorlds" | "features" | "keepsPages" | "drive" | "automates"
+>
 
 /**
  * An engine's adapter: what the engine is (`name`, which its tag on the line is made of), what its pages

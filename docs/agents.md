@@ -126,8 +126,8 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   from before a navigation fails with `StaleRef` instead of naming another element.
 - **Pages are read and acted on** from an isolated world and the tab's own DevTools protocol client, so no
   debugging port is opened. A tab an agent acts on keeps rendering in the background. On the Rune app
-  that client is WebKit's equivalents of the commands agent control sends (see
-  [below](#on-the-rune-app)).
+  that client is Chromium's own protocol in a Chromium tab, and WebKit's equivalents of the commands
+  agent control sends in a WebKit tab (see [below](#on-the-rune-app)).
 - **Frames**: a snapshot shows what is in every iframe, cross-origin and out-of-process ones too, indented
   under it, with refs that work like any other. `text` and `wait --text` read the main frame only.
 - **Asking first**: running JavaScript (`eval`), uploading files, typing into password or card fields
@@ -161,9 +161,22 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
 ## On the Rune app
 
 The Rune app serves agents as the Electron app did, through the same control server
-(`apps/shell/src/control`). Its pages are WebKit's, so the DevTools protocol commands agent control sends
-are done with what WebKit has instead (`apps/shell/src/engine/webkit/devtools.ts`, natively
-`apps/shell/native/webkit/Agent.swift`):
+(`apps/shell/src/control`), in a tab of either engine.
+
+**A Chromium tab** speaks the DevTools protocol itself. Each command agent control sends goes down the
+native line to `bark-chromium` (`apps/shell/src/engine/chromium/devtools.ts`, natively `agent` in
+`apps/shell/native/chromium/src/lib.rs`), which hands it to the page's own DevTools agent
+(`send_dev_tools_message`), in the session of the frame it is for, and sends Chromium's answer back.
+While an agent drives the tab, the page's protocol events come back too (`Protocol` on the line), with
+their sessions, so out-of-process frames attach as they did in the Electron build. The page's DevTools
+agent is the one the shell's own requests use (scripts, snapshots, the media player): letting go turns
+off what agent control turned on in it (its frames' sessions, focus emulation) rather than detaching.
+A JavaScript dialog waits for `bark dialog` instead of showing as a sheet, and is answered through the
+callback CEF holds for it, until the agent lets go, when it shows. Input, screenshots of a background
+tab, `--full` and `upload` are Chromium's own.
+
+**A WebKit tab** has no such protocol, so the commands are done with what WebKit has instead
+(`apps/shell/src/engine/webkit/devtools.ts`, natively `apps/shell/native/webkit/Agent.swift`):
 
 - The page script runs in a `WKContentWorld` of Bark's own, in each frame through WebKit's frame tree,
   so snapshots reach cross-origin frames as they did.
@@ -175,11 +188,15 @@ are done with what WebKit has instead (`apps/shell/src/engine/webkit/devtools.ts
 - A JavaScript dialog in a tab an agent drives waits for `bark dialog` instead of showing on the
   window, until the agent lets go of the tab.
 - `upload` stages the files and clicks the input: its file panel is given them instead of opening.
-- Devices and styled shots render in a hidden window off the screen. WebKit has no touch emulation, so a
-  phone or tablet's page is told it has touch (`ontouchstart`, `maxTouchPoints`, `matchMedia` for a
-  coarse pointer); CSS `@media (pointer: coarse)` still sees the Mac's pointer.
 - Pictures are PNG or JPEG: asking for WebP fails, saying so.
 
-Timings measured on an M5 Max against a local page, through the CLI: `snapshot -i` about 130 ms, a screenshot of a
+Devices, styled shots and `run_code` render in pages agent control makes for itself, which are WebKit's
+in either case (Chromium makes none: `automates` in `transport.ts`), in a hidden window off the screen.
+WebKit has no touch emulation, so a phone or tablet's page is told it has touch (`ontouchstart`,
+`maxTouchPoints`, `matchMedia` for a coarse pointer); CSS `@media (pointer: coarse)` still sees the Mac's
+pointer. A build with Chromium alone drives its tabs, and says those three are unavailable.
+
+Timings measured on an M5 Max against a local page, through the CLI, in a WebKit tab: `snapshot -i` about 130 ms, a screenshot of a
 background tab about 170 ms (a full page about 270 ms), four devices about 600 ms, a flat styled shot
-about half a second and one on a 3D device about two seconds.
+about half a second and one on a 3D device about two seconds. In a Chromium tab a screenshot takes about
+170 ms, and two devices about 500 ms.

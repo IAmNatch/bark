@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { installMedia } from "../media-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
+import { chromiumDevTools } from "./devtools.ts"
 
 /** Where Chromium keeps its profiles' data, in the browser's folder. */
 const chromiumRoot = (root: string) => join(root, "Chromium")
@@ -27,7 +28,9 @@ const mediaScript = `(() => { const send = window.__barkMedia; (${installMedia.t
 /**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
  * in Picture, and `view-source:` pages, which Chromium shows itself. It keeps nothing of a page that
- * closes, and agent control does not drive it.
+ * closes. Agent control drives a tab through the page's own DevTools protocol (`devtools.ts`), and makes
+ * no page of its own here (`automates`): a device's picture, a styled shot and an agent's script are
+ * WebKit's, beside it (`hybrid.ts`), and on a platform with Chromium alone fail as unavailable.
  */
 export const chromium: NativeEngine<"Chromium"> = {
 	name: "Chromium",
@@ -35,6 +38,7 @@ export const chromium: NativeEngine<"Chromium"> = {
 	keepsPages: false,
 	hooks: chromiumHooks,
 	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource"],
+	drive: chromiumDevTools,
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
 	fields: (root) => ({ root: chromiumRoot(root) }),
 	// Every page runs the media player's script (`bark-chromium` installs it as it makes the page).

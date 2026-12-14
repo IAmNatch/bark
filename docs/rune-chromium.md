@@ -99,6 +99,12 @@ CEF's Chrome-style browsers load Chrome extensions. Bark's `Extensions` contract
 installing from the Chrome Web Store, toolbar actions and popups, and native messaging, as
 `docs/extensions.md` described them in the Electron build (in history at `87926c9`).
 
-Agent control drives a tab through the DevTools protocol, which Chromium pages now speak
-(`send_dev_tools_message`). The control server removed in `f037b2f` can drive Chromium tabs through it,
-and leave WebKit tabs out as before.
+Agents (done): agent control drives a Chromium tab through the page's own DevTools protocol, as the
+Electron build's `webContents.debugger` did, and a WebKit tab through WebKit's equivalents as before
+([Agents](agents.md#on-the-rune-app)). Each command is an `agent` request on Chromium's line, which
+`bark-chromium` sends the page's DevTools agent (`send_dev_tools_message`) in the session it names, and
+the page's events come back while an agent drives it, through a `CefDevToolsMessageObserver` that reads
+each message whole (`on_dev_tools_message`), since the parsed calls leave out the session. A driven
+page's dialogs wait for the agent instead of showing as sheets. The pages agent control makes for itself
+(devices, styled shots, `run_code`) are WebKit's; a platform with Chromium alone drives its tabs without
+them.

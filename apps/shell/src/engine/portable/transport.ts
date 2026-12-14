@@ -315,6 +315,17 @@ export const Event = Schema.TaggedUnion({
 		prompt: Schema.optional(Schema.String),
 	},
 	DialogClosed: { id },
+	/**
+	 * A DevTools protocol event of a page an agent drives (`watch`), on a host whose pages speak the
+	 * protocol themselves (Chromium's): `sessionId` is the session of the frame or popup it is from, and
+	 * none for the page's own. Its parameters are the protocol's, which whoever reads them decodes.
+	 */
+	Protocol: {
+		id,
+		method: Schema.String,
+		params: Schema.Unknown,
+		sessionId: Schema.optional(Schema.String),
+	},
 	/** An agent's script (`run_code`) makes a request, `payload` as JSON, answered with `serial`. */
 	Call: { id, serial: Schema.Int, tag: Schema.String, payload: Schema.String },
 	/** An agent's script logged something. */
@@ -362,8 +373,9 @@ export interface PageTransportDefinition {
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
 	/**
-	 * How agent control drives the host's pages (`engine/webkit/devtools.ts`): a page's `DevTools` over
-	 * `ask`, which sends the page's host an agent request. None on a host whose pages cannot be driven.
+	 * How agent control drives the host's pages: a page's `DevTools` over `ask`, which sends the page's
+	 * host an agent request. WebKit's emulate the protocol (`engine/webkit/devtools.ts`), and Chromium's
+	 * pass it through (`engine/chromium/devtools.ts`). None on a host whose pages cannot be driven.
 	 */
 	readonly drive?: (
 		id: number,
@@ -371,6 +383,12 @@ export interface PageTransportDefinition {
 		/** Says, without waiting, that the page's dialogs show again. */
 		release: () => void,
 	) => PageDriver
+	/**
+	 * Whether the host also makes agent control's own pages (`Engine.automation`): a page out of sight at
+	 * a device's size, and the page an agent's script runs in (`offscreen`, `scriptHost` and `answer` in
+	 * `Agent.swift`). A host whose pages can be driven without them drives tabs alone.
+	 */
+	readonly automates?: boolean
 }
 
 /**
