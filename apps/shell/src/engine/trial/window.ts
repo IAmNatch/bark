@@ -1,17 +1,9 @@
 import { DEFAULT_PROFILE_ID } from "@bark/protocol"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { Browser } from "../../browser.ts"
-import { EngineTrial, trialUrl } from "../trial.ts"
+import { trialUrl } from "../trial.ts"
 
-export const launcherProfile = () => {
-	const root = process.env.BARK_PROFILE_DIR
-	if (!root || !process.send) throw new Error("Start this host through the WebKit trial launcher")
-	return root
-}
 export const smoke = process.env.BARK_TRIAL_SMOKE === "1"
-
-export const handoff = (current: "Chromium" | "WebKit") =>
-	Layer.succeed(EngineTrial, { current, open: (url) => process.send?.(url) })
 
 export const acceptPages = (initialUrl?: string) =>
 	Effect.gen(function* () {

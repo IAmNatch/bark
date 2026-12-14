@@ -13,7 +13,7 @@ import { Storage } from "./storage.ts"
 import { Telemetry, TelemetryExport } from "./telemetry.ts"
 import { Layer } from "effect"
 
-/** The same application graph runs in the packaged app and the engine tests. */
+/** The same application graph runs in Bark Rune and the engine tests. */
 const browserRuntime = ({
 	feedback = Feedback.layer,
 	arc = Arc.layer,
@@ -39,8 +39,6 @@ const browserRuntime = ({
 		Layer.provideMerge(Storage.layer),
 		Layer.provideMerge(NodeServices.layer),
 	)
-
-export const BrowserRuntime = browserRuntime()
 
 /** A host under test supplies only Engine, WindowHost, UiHost and Desktop. */
 export const developmentBrowser = (

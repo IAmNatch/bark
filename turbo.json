@@ -2,8 +2,6 @@
 	"$schema": "https://turborepo.com/schema.json",
 	"ui": "tui",
 	"tasks": {
-		"dev:electron": { "persistent": true, "cache": false },
-		"build:electron": { "outputs": ["dist/**", "!dist/rune/**"] },
 		"build": {
 			"dependsOn": ["^build"],
 			"outputs": ["dist/**"]

@@ -1,4 +1,3 @@
-import { profilePartition } from "./engine/electron/partition.ts"
 import { DEFAULT_PROFILE_ID, DEFAULT_THEME_ID, ProfileId, ThemeId } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
 import { encodeSavedProfiles, profileDir, readableProfiles, readProfiles } from "./profiles.ts"
@@ -62,11 +61,9 @@ describe("readProfiles", () => {
 describe("profile storage", () => {
 	it("keeps the default profile where the browser kept everything before profiles", () => {
 		expect(profileDir("/data", DEFAULT_PROFILE_ID)).toBe("/data")
-		expect(profilePartition(DEFAULT_PROFILE_ID)).toBe("persist:bark")
 	})
 
-	it("gives every other profile a directory and a session of its own", () => {
+	it("gives every other profile a directory of its own", () => {
 		expect(profileDir("/data", work.id)).toBe("/data/profiles/w0rk")
-		expect(profilePartition(work.id)).toBe("persist:bark-w0rk")
 	})
 })

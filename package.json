@@ -1,7 +1,7 @@
 {
 	"name": "bark",
 	"private": true,
-	"description": "A browser in the spirit of Arc, built with Effect UI and Rune on macOS",
+	"description": "A browser in the spirit of Arc for macOS, drawn by Rune and built with Effect",
 	"homepage": "https://barkbrowser.com",
 	"bugs": {
 		"url": "https://github.com/Makisuo/bark-releases/issues"
@@ -29,16 +29,8 @@
 	"type": "module",
 	"scripts": {
 		"dev": "bun apps/shell/scripts/desktop.ts dev",
-		"dev:webkit": "bun run --cwd apps/ui build:electron && cd apps/shell && bun run build:electron && bun scripts/webkit.ts",
 		"dev:rune": "cd apps/shell && bun scripts/rune.ts",
 		"test:rune": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
-		"dev:netflix": "bun run dev:webkit --netflix",
-		"dev:hybrid": "bun run dev:webkit --hybrid",
-		"package:hybrid": "scripts/pack-hybrid.sh",
-		"test:fairplay": "bun run dev:webkit --fairplay",
-		"test:hybrid": "bun run dev:hybrid --smoke",
-		"test:webkit": "bun run dev:webkit --smoke",
-		"test:electron": "bun run --cwd apps/ui build:electron && cd apps/shell && bun run build:electron && bun scripts/electron-smoke.ts",
 		"check:engine": "bun scripts/check-engine.ts",
 		"build": "bun apps/shell/scripts/desktop.ts build",
 		"typecheck": "bun scripts/effect-rules.ts && turbo typecheck",
@@ -48,15 +40,10 @@
 		"test": "vitest",
 		"test:once": "vitest run",
 		"knip": "knip",
-		"release": "scripts/release.sh",
 		"mod:pack": "bun scripts/pack-mod.ts",
 		"mod:check-swiftui": "bun scripts/check-mod-styles.ts",
-		"bench": "bun apps/bench/src/main.ts",
 		"bench:rune": "bun run dev:rune --build-only && bun apps/ui/src/rune/bench.ts",
-		"bench:mods": "bun run build:electron && bun apps/bench/src/mods.ts",
-		"start": "bun apps/shell/scripts/desktop.ts start",
-		"dev:electron": "turbo dev:electron",
-		"build:electron": "turbo build:electron typecheck"
+		"start": "bun apps/shell/scripts/desktop.ts start"
 	},
 	"devDependencies": {
 		"@effect/tsgo": "0.73.2",
@@ -73,11 +60,5 @@
 	"engines": {
 		"bun": ">=1.2.14"
 	},
-	"packageManager": "bun@1.4.3",
-	"patchedDependencies": {
-		"electron-chrome-extensions@4.10.0": "patches/electron-chrome-extensions@4.10.0.patch"
-	},
-	"trustedDependencies": [
-		"electron"
-	]
+	"packageManager": "bun@1.4.3"
 }

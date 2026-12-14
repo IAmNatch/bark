@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join } from "node:path"
 
-export const fairPlayDemo = "https://www.ezdrm.com/demonstration-of-shaka-player-security-ezdrm"
-
 /** A small file the check site sends to be kept, not shown, for the smoke tests to find in Downloads. */
 export const CHECK_FILE = {
 	path: "/download/bark-check.txt",

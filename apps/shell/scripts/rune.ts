@@ -9,15 +9,13 @@ const run = (cmd: string[]) => {
 	if (!result.success) process.exit(result.exitCode || 1)
 }
 
+// Rune has no DOM: keep stylesheets and Effect UI's DOM host out of its bundles.
 const nativeOnly: Bun.BunPlugin = {
 	name: "native-ui-only",
 	setup(build) {
-		build.onLoad(
-			{ filter: /\/apps\/ui\/src\/web\/|\.css$|\/ogl\/|\/html-style\.|\/BrowserHost\./ },
-			({ path }) => {
-				throw new Error("Browser dependency in Rune: " + path)
-			},
-		)
+		build.onLoad({ filter: /\.css$|\/BrowserHost\./ }, ({ path }) => {
+			throw new Error("Browser dependency in Rune: " + path)
+		})
 	},
 }
 await Bun.write("dist/rune/intro.mp3", Bun.file("../ui/public/intro.mp3"))
@@ -76,6 +74,6 @@ if (smoke) {
 			.replace('document.querySelector("footer").hidden = false', "")
 			.replace("<!-- bark-mark -->", mark),
 	)
-	run(["node", "dist/rune/smoke-launcher.js", "--rune", "--smoke"])
+	run(["node", "dist/rune/smoke-launcher.js"])
 } else if (!process.argv.includes("--build-only"))
 	run(["node", "dist/rune/main.js", ...process.argv.slice(2)])
