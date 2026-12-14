@@ -58,6 +58,7 @@ fn main() {
     let status = Command::new("bash")
         .arg(format!("{host}/build.sh"))
         .args([&dir, &target])
+        .arg(env::var("CARGO_MANIFEST_DIR").unwrap())
         .status()
         .expect("Bark Rune needs the macOS Swift toolchain");
     assert!(status.success());

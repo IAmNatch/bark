@@ -1,3 +1,4 @@
+import BarkDesktop
 import BarkPages
 import BarkRune
 
@@ -6,5 +7,7 @@ import BarkRune
 public func attachHost(
   _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader
 ) {
-  attach(pointer, render, read, pages: WebKitPages())
+  let pages = WebKitPages()
+  let ui = attach(pointer, render, read, isPage: pages.isPage)
+  startHost(ui: ui, pages: pages)
 }

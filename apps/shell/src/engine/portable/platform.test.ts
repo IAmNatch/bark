@@ -1749,6 +1749,54 @@ describe("What a portable host's page asks the browser", () => {
 			}),
 		))
 
+	it("allows an inspector for UI only, without giving pages developer tools", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					yield* loadedTab(browser, "https://a.example/")
+					const main = memory.commands
+						.filter((cmd) => cmd.op === "createUi")
+						.find((cmd) => cmd.role === "main")!
+					expect(actionAvailable("OpenDevTools", browser.state())).toBe(false)
+					expect(actionAvailable("OpenUiDevTools", browser.state())).toBe(true)
+					browser.runUserAction("OpenUiDevTools", "Menu")
+					expect(memory.commands.findLast((cmd) => cmd.op === "devtools")).toEqual({
+						op: "devtools",
+						id: main.id,
+					})
+				}),
+			{ uiDevTools: true },
+		))
+
+	it("blocks unsupported page actions in Peek and Little Arc and leaves app icon preferences alone", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				const id = browser.openTab("https://a.example/", true, "Pinned")
+				const page = browser.contentsOf(id)!
+				yield* until(() => page.url() === "https://a.example/")
+				browser.run({ _tag: "SetAppIcon", icon: "Gold" })
+				expect(browser.state().appIcon).toBe("Default")
+				memory.emit({
+					_tag: "Open",
+					id: page.id,
+					url: "https://b.example/",
+					disposition: "ForegroundTab",
+				})
+				yield* until(() => browser.state().peek !== null)
+				browser.runUserAction("OpenDevTools", "Menu")
+				browser.run({ _tag: "CloseOverlay" })
+				const main = memory.commands.find((cmd) => cmd.op === "window")!
+				memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
+				const little = memory.commands
+					.filter((cmd) => cmd.op === "window")
+					.find((cmd) => cmd.role === "little")!
+				memory.emit({ _tag: "Key", id: little.id, active: true })
+				browser.runAgentAction("OpenDevTools")
+				browser.run({ _tag: "RunAction", id: "OpenDevTools" })
+				expect(memory.commands.filter((cmd) => cmd.op === "devtools")).toEqual([])
+			}),
+		))
+
 	it("opens the page's inspector where its host has one", () =>
 		withBrowser(
 			(browser, memory) =>

@@ -19,7 +19,9 @@ There is no production Windows or Linux host in this tree.
 - The [macOS entry point](../apps/shell/src/macos/main.ts) selects the renderer and engine.
   [Swift composition](../apps/shell/native/macos/Compose.swift) supplies the corresponding
   [page host](../apps/shell/native/macos/Host.swift). The build compiles the desktop, Rune
-  and WebKit as separate Swift modules. Rune stacks opaque views and cannot inspect WebKit tabs.
+  and WebKit as separate Swift modules. The desktop routes commands and stacks opaque views.
+  [Rune](../apps/ui/native/rune/Window.swift) implements `RendererHost`. It receives a predicate
+  for accessibility traversal and has no access to the page engine’s commands or the desktop module.
 
 ## From a tab action to the window
 
@@ -68,7 +70,7 @@ The [backdrop](../apps/ui/native/rune/src/backdrop.rs) keeps the gradient and no
 moving the grain dial changes opacity without regenerating either texture. The tile stays at the same
 scale while the window resizes.
 
-The [AppKit adapter](../apps/ui/native/rune/Window.swift) stacks website views with
+The [AppKit adapter](../apps/shell/native/macos/AppHost.swift) stacks website views with
 [embedded Rune views](../apps/ui/native/rune/Surface.swift). Each overlay, Little Arc toolbar and
 detached command gets a [document](../apps/ui/src/rune/Document.ts) with its own Effect UI subscriptions,
 key handlers and Metal layer. The [panel recipes](../apps/ui/src/rune/Panels.ts) position popovers
@@ -196,7 +198,7 @@ through this adapter. The installed app uses the [macOS updater](../apps/shell/s
 The window's opacity (Settings ▸ Appearance) is `Live`. Rune's window is always made clear, and the
 window draws its theme as a wash at the chosen opacity (`windowOpacity` on the `app` part,
 [`main.rs`](../apps/ui/native/rune/src/main.rs)), with a veil of the scheme's paper behind the
-sidebar's text. Below solid, [`Window.swift`](../apps/ui/native/rune/Window.swift) puts the sidebar
+sidebar's text. Below solid, [`AppHost.swift`](../apps/shell/native/macos/AppHost.swift) puts the sidebar
 material (`NSVisualEffectView`, behind window) under Rune's Metal layer, so the desktop shows through
 blurred. Pages, the intro and onboarding stay opaque.
 
@@ -389,7 +391,7 @@ UI and desktop services.
    Omit unsupported hooks. See [WebKit’s hooks](../apps/shell/src/engine/webkit/engine.ts).
 3. **Connect the window.** On macOS, implement [`PageHost`](../apps/shell/native/macos/Host.swift)
    in a separate Swift module, as [`WebKitPages`](../apps/shell/native/webkit/Pages.swift) does.
-   [Rune’s window](../apps/ui/native/rune/Window.swift) stacks the supplied views alongside its UI.
+   [The macOS host](../apps/shell/native/macos/AppHost.swift) stacks the supplied views alongside its UI.
    Register the module in the [native build](../apps/shell/native/macos/build.sh) and select the
    provider in [Compose.swift](../apps/shell/native/macos/Compose.swift).
 4. **Wire the services together.** Select the adapter in the [macOS entry point](../apps/shell/src/macos/main.ts).

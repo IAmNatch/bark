@@ -352,7 +352,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   }
   /// The media player's progress bar: seeks the page's media to `seconds` in (`media-page.ts`).
   func mediaSeek(_ seconds: Double) {
-    guard !ui, seconds.isFinite, seconds >= 0 else { return }
+    guard seconds.isFinite, seconds >= 0 else { return }
     view.callAsyncJavaScript(
       "const seek = window[Symbol.for('bark.mediaSeek')]; if (typeof seek === 'function') seek(seconds)",
       arguments: ["seconds": seconds], in: nil, in: .page, completionHandler: nil)

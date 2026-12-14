@@ -47,6 +47,7 @@ export const withBrowser = <E>(
 		desktop?: Parameters<typeof portablePlatform>[4]
 		/** What the host's pages do of what the platform otherwise lacks (`Transport.features`). */
 		features?: Transport["features"]
+		uiDevTools?: boolean
 	} = {},
 ) =>
 	Effect.gen(function* () {
@@ -71,7 +72,7 @@ export const withBrowser = <E>(
 		const browserLayer = runtime.pipe(
 			Layer.provideMerge(
 				portablePlatform(
-					options.features ? { ...memory.transport, features: options.features } : memory.transport,
+					{ ...memory.transport, features: options.features, uiDevTools: options.uiDevTools },
 					root,
 					1,
 					false,

@@ -9,6 +9,7 @@
  */
 import {
 	BrowserState,
+	drawsOwnButtons,
 	type LittleArc as LittleArcPage,
 	LittleArcId,
 	type LittleArcNavigation,
@@ -94,9 +95,11 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null) =>
 			.children(said !== null && Said(h, said)),
 	)
 
-const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null, mac: boolean) =>
-	h.div.class("little-arc-toolbar", !mac && "windows-caption").children(
-		mac && h.div.class("traffic-lights"),
+const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null) => {
+	const mac = isMac(browser)
+	const drawn = drawsOwnButtons(browser.windowButtons)
+	return h.div.class("little-arc-toolbar", drawn && "windows-caption").children(
+		!drawn && h.div.class("traffic-lights"),
 		h.button
 			.class("icon-button")
 			.attrs({ title: "Back", "aria-label": "Back" })
@@ -140,6 +143,7 @@ const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast |
 					.children(shortcutKeys("⌘O", mac).map((key) => h.kbd.children(key))),
 			),
 	)
+}
 
 export const LittleArc = LittleArcDef.make({
 	init: () => ({ browser: null, said: null }),
@@ -183,9 +187,7 @@ export const LittleArc = LittleArcDef.make({
 			.class("little-arc")
 			.children(
 				h.div.class("backdrop"),
-				browser !== null &&
-					page !== undefined &&
-					Toolbar(h, browser, page, model.said, isMac(browser)),
+				browser !== null && page !== undefined && Toolbar(h, browser, page, model.said),
 			)
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

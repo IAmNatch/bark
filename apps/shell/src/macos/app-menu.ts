@@ -3,7 +3,7 @@
  * (`ACTIONS`) and sent to the native process whole, again whenever what they show changes. An action this
  * host cannot run is left out; one it cannot run now shows dimmed.
  *
- * Their shortcuts are shown, and are the keyboard's (`shortcut` in `Window.swift`), which runs each once: the
+ * Their shortcuts are shown, and are the keyboard's (`shortcut` in `AppHost.swift`), which runs each once: the
  * menu bar never acts on a key itself. Picking an item runs its action as its shortcut would.
  */
 import {
@@ -144,7 +144,7 @@ export const appMenuOf = (state: BrowserState): ReadonlyArray<NativeMenu> => {
 				role("hideOthers", "Hide Others", "⌥⌘H"),
 				role("unhide", "Show All"),
 				separator,
-				// Not straight to `terminate:` unasked: ⌘Q asks first, as Arc does (`Leaving` in `Window.swift`).
+				// Not straight to `terminate:` unasked: ⌘Q asks first, as Arc does (`Leaving` in `AppHost.swift`).
 				role("quit", "Quit Bark", "⌘Q"),
 			],
 		},

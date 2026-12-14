@@ -1,4 +1,3 @@
-import BarkDesktop
 import BarkHost
 import AppKit
 import QuartzCore

@@ -97,3 +97,19 @@ it("lays a Little Arc's toolbar out as the web's and frames the page under it", 
 		doc.dispose()
 	}
 })
+
+it.each([
+	{ platform: "darwin", windowButtons: "Windows", space: false },
+	{ platform: "linux", windowButtons: "System", space: true },
+] as const)(
+	"reserves system button space independently of $platform",
+	async ({ platform, windowButtons, space }) => {
+		const { doc } = documentFixture("view=little&id=first", { ...littleState, platform, windowButtons })
+		try {
+			await waitFor(() => expect(doc.find("little-arc-open")).toBeDefined())
+			expect(doc.find("traffic-lights") !== undefined).toBe(space)
+		} finally {
+			doc.dispose()
+		}
+	},
+)

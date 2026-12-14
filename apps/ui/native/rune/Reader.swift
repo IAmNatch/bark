@@ -181,7 +181,7 @@ private enum Heard {
     var node: Object = ["type": NSStringFromClass(type(of: part as AnyObject))]
     if part as AnyObject === focused { node["focused"] = true }
     // A page's parts are its web process's, which this process cannot walk.
-    if let page = part as? NSView, pageHost.isPage(page) {
+    if let page = part as? NSView, isPageView(page) {
       node["page"] = true
       node["frame"] = rect(page.accessibilityFrame())
       return node
@@ -210,7 +210,7 @@ private enum Heard {
   static func part(_ key: String, in window: NSWindow, of owner: Int?) -> NSAccessibilityProtocol? {
     func find(_ parts: [Any], _ depth: Int) -> NSAccessibilityProtocol? {
       for part in parts {
-        if let view = part as? NSView, pageHost.isPage(view) { continue }
+        if let view = part as? NSView, isPageView(view) { continue }
         guard let part = part as? NSAccessibilityProtocol else { continue }
         if part.accessibilityIdentifier() == key { return part }
         if depth < 64, let found = find(part.accessibilityChildren() ?? [], depth + 1) {

@@ -83,6 +83,7 @@ export class PortableViews extends Context.Service<PortableViews, PortableViewsD
 			/** The UI's views are drawn by the chrome, keep nothing as they close, and are driven by nobody. */
 			const uiHost: ViewHost = {
 				send: chrome.send,
+				uiDevTools: chrome.uiDevTools,
 				request: () =>
 					Effect.fail(new RequestFailed({ cause: "UI surfaces cannot run page requests" })),
 			}

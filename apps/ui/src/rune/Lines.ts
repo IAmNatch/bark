@@ -33,7 +33,7 @@ export const RuneLine = Schema.TaggedUnion({
 	Ax: { serial: Count, answer: Schema.String },
 	/** The system's appearance, as the window attaches and at each change. */
 	Appearance: { scheme: Schema.Literals(["Light", "Dark"]) },
-	/** ⌘Q or the menu's Quit, which the browser may ask about (`Leaving` in `Window.swift`). */
+	/** ⌘Q or the menu's Quit, which the browser may ask about (`Leaving` in `AppHost.swift`). */
 	QuitAsked: {},
 	/** Every other quit: the Dock's, the system's. */
 	Quit: {},

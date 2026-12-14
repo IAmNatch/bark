@@ -10,6 +10,19 @@ public protocol PageHost {
   func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool
 }
 
+public protocol FileDragView: NSView {
+  func pressTaken(at point: NSPoint)
+}
+
+/// UI owned by the renderer. The desktop arranges its surfaces alongside opaque page views.
+public protocol RendererHost {
+  var container: NSView { get }
+  func surface(_ id: Int) -> (any FileDragView)?
+  func stackChanged(_ window: NSWindow?)
+  func layoutChanged()
+  func receive(_ op: String, _ id: Int, _ command: Object, _ window: NSWindow)
+}
+
 // Only the parent owns stdin. Web pages never receive this transport.
 public typealias Object = [String: Any]
 public func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {

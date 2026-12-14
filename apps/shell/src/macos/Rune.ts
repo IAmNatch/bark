@@ -72,29 +72,11 @@ const binary =
 	appBundle === undefined
 		? join(import.meta.dirname, "release/bark-rune")
 		: join(appBundle, "Contents", "MacOS", "bark-rune")
-const address = process.argv[2]
-const start = address && webAddress(address)
-if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
 /**
  * Whether the native process runs from an app bundle, which the system can make the default browser and
  * which may name the camera and the location. Run from the workspace it is a bare executable.
  */
 const bundled = existsSync(binary) && realpathSync(binary).includes(".app/Contents/")
-/**
- * Links from other apps (`Links` in `Desktop.swift`), the one that launched Bark first, and those Bark's
- * own menus open in a Little Arc: each waits for the browser, through a restart too.
- */
-const incoming = linkInbox()
-// The links that launched the app, which its launcher heard before the native process was up
-// (`native/launcher.swift`), one `open-url` or `open-file` line each.
-for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
-	const link = linkFromOtherApp(line)
-	if (link !== undefined) incoming.deliver(link)
-}
-delete process.env.BARK_LAUNCH_LINKS
-// And those it heard once the shell had started, down the shell's standard input.
-if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
-delete process.env.BARK_LAUNCH_LINKS_STDIN
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
 /**
@@ -107,7 +89,13 @@ const DEFAULT_BROWSER_ANSWER = "2 minutes"
  * One run of the browser on a native process of its own, until the browser quits or the process goes.
  * `restarted` when the last one crashed: the browser comes back as it was saved.
  */
-const launch = (engine: NativeEngine, restarted: boolean, defaultBrowser: Ref.Ref<boolean>) =>
+const launch = (
+	engine: NativeEngine,
+	restarted: boolean,
+	defaultBrowser: Ref.Ref<boolean>,
+	incoming: ReturnType<typeof linkInbox>,
+	start: URL | undefined,
+) =>
 	Effect.gen(function* () {
 		const reports = yield* CrashReports
 		const supervisor = yield* RuneSupervisor
@@ -165,7 +153,7 @@ const launch = (engine: NativeEngine, restarted: boolean, defaultBrowser: Ref.Re
 					appearance.report(scheme)
 					attached = true
 				},
-				// The native process asks before it quits (`Leaving` in `Window.swift`). Before there is a browser
+				// The native process asks before it quits (`Leaving` in `AppHost.swift`). Before there is a browser
 				// there is nothing to save.
 				QuitAsked: () => (running?.askToQuit ?? quitNow)(),
 				Quit: () => (running?.leave ?? quitNow)(),
@@ -389,7 +377,7 @@ const launch = (engine: NativeEngine, restarted: boolean, defaultBrowser: Ref.Re
 					// A smoke run asks no one anything: it keeps the stand-ins.
 					...(!smoke && {
 						...nativeDesktop(write, ask, askAtOnce),
-						// With someone to ask, the browser decides each quit (`Leaving` in `Window.swift`).
+						// With someone to ask, the browser decides each quit (`Leaving` in `AppHost.swift`).
 						quits: { asked: () => !unasked, answered: answerQuit },
 					}),
 					// The menus AppKit would pop up are drawn by Rune, as a tab's is.
@@ -1114,12 +1102,32 @@ function askAtOnce(alert: string) {
 }
 
 export const runRune = async (engine: NativeEngine) => {
+	const address = process.argv[2]
+	const start = address && webAddress(address)
+	if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
+	/**
+	 * Links from other apps (`Links` in `Desktop.swift`), the one that launched Bark first, and those Bark's
+	 * own menus open in a Little Arc: each waits for the browser, through a restart too.
+	 */
+	const incoming = linkInbox()
+	// The links that launched the app, which its launcher heard before the native process was up
+	// (`native/launcher.swift`), one `open-url` or `open-file` line each.
+	for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
+		const link = linkFromOtherApp(line)
+		if (link !== undefined) incoming.deliver(link)
+	}
+	delete process.env.BARK_LAUNCH_LINKS
+	// And those it heard once the shell had started, down the shell's standard input.
+	if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
+	delete process.env.BARK_LAUNCH_LINKS_STDIN
 	const ran = await Effect.runPromiseExit(
 		Effect.gen(function* () {
 			const supervisor = yield* RuneSupervisor
 			/** What the native process last said of whether Bark is the default browser, through a restart too. */
 			const defaultBrowser = yield* Ref.make(false)
-			return yield* supervisor.run((restarted) => launch(engine, restarted, defaultBrowser))
+			return yield* supervisor.run((restarted) =>
+				launch(engine, restarted, defaultBrowser, incoming, start || undefined),
+			)
 		}).pipe(
 			Effect.scoped,
 			Effect.provide(

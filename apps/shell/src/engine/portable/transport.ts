@@ -372,6 +372,8 @@ export interface PageTransportDefinition {
  * view's `Ready`). On Rune it is Rune's (`macos/Rune.ts`), whichever engine draws the pages.
  */
 export interface ChromeTransportDefinition {
+	/** Can this renderer inspect its own UI documents? Independent of page developer tools. */
+	readonly uiDevTools?: boolean
 	readonly send: (command: ChromeCommand) => void
 	readonly listen: (listener: (event: Event) => void) => () => void
 	/** The app goes: the host is told, and its windows close with it. */
@@ -379,7 +381,8 @@ export interface ChromeTransportDefinition {
 }
 
 /** A host that carries both on one line, as the memory host and a host under test do. */
-export interface Transport extends Omit<PageTransportDefinition, "send"> {
+export interface Transport
+	extends Omit<PageTransportDefinition, "send">, Pick<ChromeTransportDefinition, "uiDevTools"> {
 	readonly send: (command: Command) => void
 }
 

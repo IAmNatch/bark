@@ -4,7 +4,7 @@ import BarkHost
 // Bark sends the full menu whenever it changes. A selection returns as app-action to
 // macos/Rune.ts, where Bark routes the action to the focused window.
 //
-// A shortcut is shown beside its action, but the keyboard's are `shortcut`'s in `Window.swift`, which
+// A shortcut is shown beside its action, but the keyboard's are `shortcut`'s in `AppHost.swift`, which
 // takes each key first: the menu bar never runs an action from a key, so none runs twice, and a key
 // that monitor leaves (in a Little Arc, say) stays the page's. AppKit's own items (Copy, Hide, Quit,
 // Minimize) keep their keys.
@@ -141,7 +141,7 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
   }
 
   /// Whether Bark's item can be chosen: as the shell said, and never by a key, which is the keyboard
-  /// monitor's to run or to leave to the page (`shortcut` in `Window.swift`).
+  /// monitor's to run or to leave to the page (`shortcut` in `AppHost.swift`).
   public func validateMenuItem(_ item: NSMenuItem) -> Bool {
     guard let choice = item.representedObject as? Choice else { return true }
     if NSApp.currentEvent?.type == .keyDown { return false }

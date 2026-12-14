@@ -5104,6 +5104,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (kept !== undefined) void changeLayout({ searchEngine: kept })
 				},
 				SetAppIcon: ({ icon }) => {
+					if (unsupported.includes("AppIcon")) return
 					if (changeLayout({ appIcon: icon })) showAppIcon()
 				},
 				ClearBrowsingData: ({ data }) => clearBrowsingData(profile, data),
@@ -6041,6 +6042,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * brings back: an agent's are not.
 		 */
 		const runUserAction = (id: ActionId, from: ActionSource, reopenable: boolean): void => {
+			if (!actionSupported(id, { unsupported })) return
 			if (!profile.private) telemetry.record(actionUsage(id, from))
 			const panel = [...modWindows.values()].find((each) => each.window === windowHost.focusedWindow())
 			if (panel) {

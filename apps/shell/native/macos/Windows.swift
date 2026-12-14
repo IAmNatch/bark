@@ -88,11 +88,6 @@ public func windowCommand(_ op: String, _ id: Int, _ cmd: Object) -> Bool {
     // Match a title-bar double-click without synchronously animating a
     // simulated press of the green button before the delegate sees it.
     window?.zoom(nil)
-  case "clipboard":
-    if let text = cmd["value"] as? String {
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(text, forType: .string)
-    }
   default: return false
   }
   return true

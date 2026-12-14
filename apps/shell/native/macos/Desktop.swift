@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 // Apply the theme to the sidebar blur, alerts and choosers. Keep the system appearance on
 // the window itself so pages can still observe changes to it.
-public var themeAppearance: NSAppearance?
+var themeAppearance: NSAppearance?
 
 // The system services Bark's desktop contract asks of AppKit (`macos/Desktop.ts`): alerts, the file
 // picker, the share sheet, the Finder, pictures on the clipboard and from the web, a file dragged
@@ -306,10 +306,6 @@ private final class FileDragSource: NSObject, NSDraggingSource {
 private let fileDragSource = FileDragSource()
 /// The side of the file's icon under the pointer, in points.
 private let dragIconSide: CGFloat = 48
-
-public protocol FileDragView: NSView {
-  func pressTaken(at point: NSPoint)
-}
 
 private func dragFile(_ path: String, from view: any FileDragView) {
   guard FileManager.default.fileExists(atPath: path), NSEvent.pressedMouseButtons & 1 == 1,
@@ -756,6 +752,11 @@ public func desktopService(
     if let value {
       DistributedNotificationCenter.default().post(
         name: Notification.Name("com.apple.DownloadFileFinished"), object: value)
+    }
+  case "clipboard":
+    if let text = cmd["value"] as? String {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
     }
   case "clipboardPng":
     guard let value, let png = Data(base64Encoded: value) else {

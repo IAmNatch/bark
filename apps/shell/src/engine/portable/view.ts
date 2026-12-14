@@ -82,6 +82,7 @@ const stepped = (
  * which asks nothing of a page and keeps none.
  */
 export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive"> & {
+	readonly uiDevTools?: boolean
 	readonly send: (command: ViewCommand) => void
 }
 
@@ -325,7 +326,7 @@ export const makeView = (
 		// the inspector's to know: it closes itself.
 		isDevToolsOpen: () => false,
 		openDevTools: () => {
-			if (profile !== null) send({ op: "devtools", id })
+			if (profile !== null || transport.uiDevTools) send({ op: "devtools", id })
 		},
 		inspectElement: () => {
 			if (profile !== null) send({ op: "devtools", id })
