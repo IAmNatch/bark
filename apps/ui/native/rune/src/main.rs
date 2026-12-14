@@ -1526,6 +1526,10 @@ fn main() {
         println!("{}", unsafe { bark_ask_now(message.as_ptr()) });
         return;
     }
+    // Rune ends the process without unwinding (`fast_exit`): Chromium closes its pages and shuts down
+    // last, when it was started.
+    #[cfg(feature = "chromium")]
+    rune::fast_exit(chromium::shutdown);
     if std::env::args()
         .nth(1)
         .is_some_and(|s| !s.starts_with("--"))

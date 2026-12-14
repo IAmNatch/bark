@@ -3,8 +3,10 @@
 //!
 //! A Chromium page is a windowed CEF browser: an `NSView` of Chromium's own inside the container
 //! `Chromium.swift` makes, so AppKit stacks, clips and focuses it as it does a `WKWebView`. The shell
-//! speaks to it with the commands and events every page has (`transport.ts`); a command reaches here
-//! when it names `engine: "chromium"`, or a page made so. What a page is asked that only its renderer
+//! speaks to it with the commands and events every page has (`transport.ts`). Every command meant for
+//! Chromium names `engine: "chromium"`, and only those reach here; every line said from here names it
+//! too, so the shell never takes an event, an answer or a download of Chromium's for WebKit's. A page's
+//! id is the shell's, and a download's is Chromium's own. What a page is asked that only its renderer
 //! knows (a script's value, a picture of it) goes through the DevTools protocol, which the browser
 //! process speaks without code of ours in the renderer.
 //!
@@ -16,11 +18,13 @@ use cef::*;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{CStr, CString, c_char, c_void},
     io::Write,
     path::PathBuf,
     rc::Rc,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 
 /// Where the framework is: `Frameworks` beside the folder of the executable, as in an app bundle.
@@ -80,6 +84,10 @@ unsafe extern "C" {
     fn bark_chromium_app();
     /// Hands Swift the function it sends Chromium's commands to.
     fn bark_chromium_install(command: extern "C" fn(*const c_char, *mut c_void));
+    /// Gives back the container Swift lent a page (`passRetained`), once Chromium is done with it.
+    fn bark_chromium_release(id: i64, view: *mut c_void);
+    /// Takes Chromium's view out of a page's container, which ends its browser.
+    fn bark_chromium_teardown(view: *mut c_void);
     static _dispatch_main_q: c_void;
     fn dispatch_async_f(
         queue: *const c_void,
@@ -93,6 +101,10 @@ unsafe extern "C" {
         work: extern "C" fn(*mut c_void),
     );
     fn dispatch_time(when: u64, delta: i64) -> u64;
+    fn pthread_main_np() -> i32;
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    fn _exit(code: i32) -> !;
     /// Whether the app says what it uses a permission for (`Chromium.swift`).
     fn bark_chromium_described(permission: *const c_char) -> bool;
     /// The name of the app that opens a link, copied with `strdup`, or null.
@@ -111,41 +123,126 @@ pub fn install() {
     }
 }
 
-/// Runs `work` on the main thread, after `delay_ms` (0: as soon as the queue gets to it).
-fn later(delay_ms: i64, work: Box<dyn FnOnce()>) {
-    extern "C" fn run(context: *mut c_void) {
-        // SAFETY: `context` is the box `later` leaked, run once.
-        let work = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce()>>()) };
-        work();
-    }
-    let context = Box::into_raw(Box::new(work)).cast::<c_void>();
-    // SAFETY: the main queue lives as long as the process; `run` frees the context.
+/// Whether Chromium was shut down (`shutdown`): nothing of it is called after.
+static SHUT: AtomicBool = AtomicBool::new(false);
+
+/// Puts `work` on the main queue after `delay_ms` (0 or less: as soon as the queue gets to it).
+fn dispatch(delay_ms: i64, context: *mut c_void, work: extern "C" fn(*mut c_void)) {
+    // SAFETY: the main queue lives as long as the process; `work` owns the context.
     unsafe {
         let queue = &raw const _dispatch_main_q;
         if delay_ms <= 0 {
-            dispatch_async_f(queue, context, run);
+            dispatch_async_f(queue, context, work);
         } else {
-            dispatch_after_f(dispatch_time(0, delay_ms * 1_000_000), queue, context, run);
+            dispatch_after_f(
+                dispatch_time(0, delay_ms.saturating_mul(1_000_000)),
+                queue,
+                context,
+                work,
+            );
         }
     }
 }
 
+extern "C" fn run_boxed(context: *mut c_void) {
+    // SAFETY: `context` is the box `later` or `on_main` leaked, run once.
+    let work = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce()>>()) };
+    work();
+}
+
+fn on_main_thread() -> bool {
+    // SAFETY: a plain query of the calling thread.
+    unsafe { pthread_main_np() != 0 }
+}
+
+/// Runs `work` on the main thread after `delay_ms`, asked from the main thread: what it holds never
+/// crosses to another.
+fn later(delay_ms: i64, work: Box<dyn FnOnce()>) {
+    debug_assert!(
+        on_main_thread(),
+        "`later` is the main thread's; use `on_main`"
+    );
+    dispatch(delay_ms, Box::into_raw(Box::new(work)).cast(), run_boxed);
+}
+
+/// Runs `work` on the main thread, asked from any thread (CEF's network thread asks this way).
+fn on_main(work: Box<dyn FnOnce() + Send>) {
+    let work: Box<dyn FnOnce()> = work;
+    dispatch(0, Box::into_raw(Box::new(work)).cast(), run_boxed);
+}
+
+/// A CEF object taken from the thread CEF called on to the main thread.
+struct Crossing<T>(T);
+
+// SAFETY: only CEF's reference-counted objects cross in it (a browser, a callback), whose counts are
+// atomic and whose methods CEF lets any thread of the browser process call.
+unsafe impl<T> Send for Crossing<T> {}
+
+impl<T> Crossing<T> {
+    /// What crossed. A closure that calls this holds the whole `Crossing`, which is `Send`, rather than
+    /// the field alone, which is not.
+    fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+/// The latest of the pumps CEF asked for: each ask replaces the one before, as `cefclient`'s timer does.
+static PUMP_TICKET: AtomicU64 = AtomicU64::new(0);
+
+/// Does CEF's work after `delay_ms`, in place of any pump asked for before, from any thread.
+fn schedule_pump(delay_ms: i64) {
+    extern "C" fn due(context: *mut c_void) {
+        if context as u64 == PUMP_TICKET.load(Ordering::Acquire) {
+            pump();
+        }
+    }
+    let delay = delay_ms.clamp(0, PUMP_MS);
+    let ticket = PUMP_TICKET.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    dispatch(delay, ticket as usize as *mut c_void, due);
+}
+
+thread_local! {
+    static PUMPING: Cell<bool> = const { Cell::new(false) };
+    /// CEF asked for its work while it was being done: it is done again right after.
+    static AGAIN: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The work CEF asked for, done on the main thread, and never inside itself.
 fn pump() {
-    thread_local!(static PUMPING: Cell<bool> = const { Cell::new(false) });
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
     if PUMPING.with(|pumping| pumping.replace(true)) {
+        AGAIN.with(|again| again.set(true));
         return;
     }
     do_message_loop_work();
     PUMPING.with(|pumping| pumping.set(false));
+    if AGAIN.with(|again| again.replace(false)) {
+        schedule_pump(0);
+    }
 }
 
-/// The longest CEF waits for its work while a page is open, as `cefclient`'s pump does.
+/// The longest CEF waits for its work while it has any, as `cefclient`'s pump does.
 const PUMP_MS: i64 = 1000 / 30;
 
-/// Keeps the pump going while there are pages, at `PUMP_MS`, beside the work CEF schedules.
+/// Whether Chromium has anything under way that its work moves along: a page, one being made or closed,
+/// a download, or a request of the shell's.
+fn busy() -> bool {
+    PENDING.with(Cell::get) > 0
+        || with(|state| {
+            !state.pages.is_empty()
+                || !state.making.is_empty()
+                || !state.closing.is_empty()
+                || !state.downloads.is_empty()
+                || !state.held.is_empty()
+        })
+        .unwrap_or(false)
+}
+
+/// Keeps the pump going while Chromium is busy, at `PUMP_MS`, beside the work CEF schedules.
 fn heartbeat() {
-    if !STATE.with(|state| state.borrow().as_ref().is_some_and(|s| !s.pages.is_empty())) {
+    if SHUT.load(Ordering::Acquire) || !busy() {
         BEATING.with(|beating| beating.set(false));
         return;
     }
@@ -154,10 +251,18 @@ fn heartbeat() {
 }
 thread_local!(static BEATING: Cell<bool> = const { Cell::new(false) });
 
+/// Starts the heartbeat, when it is not going.
+fn beat() {
+    if !BEATING.with(|beating| beating.replace(true)) {
+        later(0, Box::new(heartbeat));
+    }
+}
+
 fn emit(tag: &str, id: i64, mut fields: Value) {
     if let Value::Object(map) = &mut fields {
         map.insert("_tag".into(), tag.into());
         map.insert("id".into(), id.into());
+        map.insert("engine".into(), "chromium".into());
     }
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{fields}");
@@ -171,11 +276,96 @@ fn reply(serial: i64, result: Result<Value, String>) {
     }
 }
 
-/// How a page got where it is among its Back and Forward (`step` in `transport.ts`).
-#[derive(Default, Clone, Copy)]
+thread_local!(static PENDING: Cell<usize> = const { Cell::new(0) });
+
+/// A request of the shell's, answered exactly once: one let go unanswered answers that it failed.
+struct Pending {
+    serial: i64,
+    answered: Cell<bool>,
+}
+
+impl Pending {
+    fn new(serial: i64) -> Self {
+        PENDING.with(|pending| pending.set(pending.get() + 1));
+        beat();
+        Pending {
+            serial,
+            answered: Cell::new(false),
+        }
+    }
+
+    fn answer(&self, result: Result<Value, String>) {
+        if !self.answered.replace(true) {
+            PENDING.with(|pending| pending.set(pending.get().saturating_sub(1)));
+            reply(self.serial, result);
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.answer(Err("Chromium let the request go".into()));
+    }
+}
+
+/// Work to do once, as soon as the queue gets to it, when CEF says it is done or lets go of what was to
+/// say so.
+struct Then(RefCell<Option<Box<dyn FnOnce()>>>);
+
+impl Then {
+    fn new(work: impl FnOnce() + 'static) -> Self {
+        Then(RefCell::new(Some(Box::new(work))))
+    }
+
+    fn run(&self) {
+        if let Some(work) = self.0.borrow_mut().take() {
+            later(0, work);
+        }
+    }
+}
+
+impl Drop for Then {
+    fn drop(&mut self) {
+        self.run();
+    }
+}
+
+/// The container Swift made for a page, which Rust holds until Chromium is done with it.
+#[derive(Clone, Copy)]
+struct Container(*mut c_void);
+
+/// Gives Swift back the container of the page `id`.
+fn release(id: i64, container: Container) {
+    // SAFETY: on the main thread; each container Swift lent is given back once, here.
+    unsafe { bark_chromium_release(id, container.0) }
+}
+
+/// Ends a browser by taking its view away, as its close asks (`do_close`).
+fn teardown(container: Container) {
+    // SAFETY: on the main thread, with a container Rust still holds.
+    unsafe { bark_chromium_teardown(container.0) }
+}
+
+/// Closes the browser `key`, which is closing: Chromium is told, and its view goes unless the close
+/// already took it (CEF may close the browser, and Swift get its container back, before `close_browser`
+/// returns).
+fn close(browser: &Browser, key: i32, container: Option<Container>) {
+    if let Some(host) = browser.host() {
+        host.close_browser(1);
+    }
+    let open = with(|state| state.closing.contains_key(&key)).unwrap_or(false);
+    if let Some(container) = container.filter(|_| open) {
+        teardown(container);
+    }
+}
+
+/// How a page got where it is among its Back and Forward (`step` in `transport.ts`): where it is, and the
+/// address of each entry, which tells a step along them from a new one.
+#[derive(Default, Clone, Debug, PartialEq)]
 struct Trail {
     index: i32,
     total: i32,
+    urls: Vec<String>,
 }
 
 /// What to do with the DevTools protocol's answer to a message a page sent.
@@ -183,14 +373,22 @@ type Answer = Box<dyn FnOnce(i64, Result<Value, String>)>;
 
 struct Page {
     browser: Browser,
+    container: Container,
     /// Its Back and Forward as last told.
     trail: Trail,
     loading: bool,
-    /// Its load failed: the end of it is said as that, not as a finish.
-    failed: bool,
+    /// The address whose load failed: the end of it is said as that, not as a finish. A later document
+    /// at another address clears it, so a load another cut short does not keep the next from finishing.
+    failed: Option<String>,
     /// How many documents it has committed, to tell an address change of a new document from one in it.
     commits: u64,
     url: String,
+    /// Where its main frame is going, from when it starts until it commits.
+    navigating: Option<String>,
+    /// Whether the shell sent it anywhere yet: until then it shows nothing, and says nothing.
+    navigated: bool,
+    /// Whether it asked to close (`window.close()`), which is said to the shell once.
+    close_asked: bool,
     /// Its search: the text, the shell's number for the request, and the match it is on, which Chromium
     /// may say before its last word on the search.
     find: (String, i64, i32),
@@ -201,8 +399,24 @@ struct Page {
     profile: String,
     /// When the person last answered its question about another app: until `EXTERNAL_QUIET_MS` after,
     /// it asks none, as a page that asks again as soon as it hears no would ask forever.
-    external_answered: Option<std::time::Instant>,
+    external_answered: Option<Instant>,
     _observer: Option<Registration>,
+}
+
+/// A page the shell asked for that Chromium has not made yet: waiting for Chromium's context, or made
+/// and not yet given (`on_after_created`).
+struct Making {
+    container: Container,
+    profile: String,
+    cmd: Value,
+    /// Given to Chromium to make.
+    submitted: bool,
+    /// The shell let it go meanwhile: it closes as it is made.
+    dropped: bool,
+    /// Where the shell sent it before Chromium made it: it is made there, or goes there once made.
+    url: Option<String>,
+    /// It was made at the address the shell sent it to.
+    sent: bool,
 }
 
 /// A question a page waits on, until the shell answers it with its serial (`transport.ts`).
@@ -210,19 +424,135 @@ enum Question {
     SignIn(AuthCallback),
     Trust(Callback),
     Media(MediaAccessCallback, u32),
-    Prompt(PermissionPromptCallback),
+    /// A prompt, with CEF's id for it, which it names when the prompt is gone without an answer.
+    Prompt(PermissionPromptCallback, u64),
     External(String),
 }
 
-/// A download, by Chromium's id for it, from when it starts until it ends.
+/// What a download does next, done once the state is let go, since CEF may call back into it.
+#[derive(Debug, PartialEq)]
+enum Step<B, I> {
+    /// It is written to the path the shell chose.
+    Place(B, String),
+    /// What waits to hear where it goes is let go unanswered, which is how CEF cancels it before then.
+    Let(B),
+    Cancel(I),
+    Pause(I),
+    Resume(I),
+}
+
+/// One download's own state, from the first word of it Chromium says (`on_before_download` and
+/// `on_download_updated` come in either order) to its end. `B` waits to hear where it goes, and `I`
+/// pauses, resumes and cancels it.
+struct Flow<B, I> {
+    before: Option<B>,
+    item: Option<I>,
+    cancelled: bool,
+    /// A pause or resume the shell asked for before Chromium gave what does it.
+    paused: Option<bool>,
+}
+
+impl<B, I> Default for Flow<B, I> {
+    fn default() -> Self {
+        Flow {
+            before: None,
+            item: None,
+            cancelled: false,
+            paused: None,
+        }
+    }
+}
+
+impl<B, I: Clone> Flow<B, I> {
+    /// Chromium waits to hear where the download goes.
+    fn before(&mut self, callback: B) -> Vec<Step<B, I>> {
+        if self.cancelled {
+            return vec![Step::Let(callback)];
+        }
+        self.before = Some(callback);
+        vec![]
+    }
+
+    /// Chromium gave what pauses, resumes and cancels it: what the shell asked of it before is done now.
+    fn item(&mut self, callback: I) -> Vec<Step<B, I>> {
+        let first = self.item.replace(callback.clone()).is_none();
+        if !first {
+            return vec![];
+        }
+        if self.cancelled {
+            return vec![Step::Cancel(callback)];
+        }
+        match self.paused.take() {
+            Some(true) => vec![Step::Pause(callback)],
+            Some(false) => vec![Step::Resume(callback)],
+            None => vec![],
+        }
+    }
+
+    /// The shell chose where it goes.
+    fn to(&mut self, path: String) -> Vec<Step<B, I>> {
+        if self.cancelled {
+            return vec![];
+        }
+        self.before
+            .take()
+            .map(|before| Step::Place(before, path))
+            .into_iter()
+            .collect()
+    }
+
+    /// The shell does not want it.
+    fn cancel(&mut self) -> Vec<Step<B, I>> {
+        if std::mem::replace(&mut self.cancelled, true) {
+            return vec![];
+        }
+        let mut steps = Vec::new();
+        if let Some(before) = self.before.take() {
+            steps.push(Step::Let(before));
+        }
+        if let Some(item) = &self.item {
+            steps.push(Step::Cancel(item.clone()));
+        }
+        steps
+    }
+
+    /// The shell paused it, or resumed it.
+    fn pause(&mut self, pause: bool) -> Vec<Step<B, I>> {
+        if self.cancelled {
+            return vec![];
+        }
+        match &self.item {
+            Some(item) if pause => vec![Step::Pause(item.clone())],
+            Some(item) => vec![Step::Resume(item.clone())],
+            None => {
+                self.paused = Some(pause);
+                vec![]
+            }
+        }
+    }
+}
+
+type DownloadStep = Step<BeforeDownloadCallback, DownloadItemCallback>;
+
+/// A download, by Chromium's id for it, from the first word of it until it ends.
 #[derive(Default)]
 struct Download {
-    /// Waits to hear where the download goes (`downloadTo`): nothing arrives before.
-    before: Option<BeforeDownloadCallback>,
-    /// What pauses, resumes and cancels it, as Chromium last gave it.
-    item: Option<DownloadItemCallback>,
-    /// The shell let it go before Chromium gave what cancels it.
-    cancelled: bool,
+    flow: Flow<BeforeDownloadCallback, DownloadItemCallback>,
+    /// The shell was told of it (`Download`), and is told how it ends.
+    announced: bool,
+    profile: String,
+}
+
+fn run_steps(steps: Vec<DownloadStep>) {
+    for step in steps {
+        match step {
+            Step::Place(before, path) => before.cont(Some(&CefString::from(path.as_str())), 0),
+            Step::Let(before) => drop(before),
+            Step::Cancel(item) => item.cancel(),
+            Step::Pause(item) => item.pause(),
+            Step::Resume(item) => item.resume(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -230,6 +560,13 @@ struct State {
     pages: HashMap<i64, Page>,
     /// Each browser's page, by CEF's identifier for it.
     ids: HashMap<i32, i64>,
+    /// The pages asked for and not made yet.
+    making: HashMap<i64, Making>,
+    /// The order pages waiting for Chromium's context were asked for in.
+    queue: Vec<i64>,
+    /// Browsers on their way out, by CEF's identifier, with the page each was and its container, which
+    /// is given back once the browser is gone (`on_before_close`).
+    closing: HashMap<i32, (i64, Option<Container>)>,
     /// Each profile's request context: its cookies, cache and storage.
     contexts: HashMap<String, RequestContext>,
     /// Where persistent profiles keep their data, under the folder CEF was started with.
@@ -237,20 +574,18 @@ struct State {
     next_message: i32,
     /// Whether Chromium's context is up: a browser made before is not made (`on_context_initialized`).
     ready: bool,
-    /// The pages asked for before then, made as it is.
-    waiting: Vec<(Value, usize)>,
-    /// Pages the shell let go of before Chromium had made them: closed as they are made.
-    dropped: std::collections::HashSet<i64>,
-    /// Each page's profile, from when the shell asks for it.
-    profiles: HashMap<i64, String>,
+    /// What the shell asked of a session before then, done as it is.
+    held: Vec<Value>,
     /// The questions pages wait on, by serial, with the page that asked.
     questions: HashMap<i64, (i64, Question)>,
     last_question: i64,
     downloads: HashMap<u32, Download>,
+    /// Downloads that ended: what Chromium says of one after is not heard.
+    ended: HashSet<u32>,
     /// Downloads the shell started (`download`), by the browser and address they started in: those are
     /// no page's.
     starting: Vec<(i32, String)>,
-    /// The ids of downloads that never began, below every id Chromium gives one.
+    /// The id the next download that never began is given, from `REFUSED_DOWNLOADS`.
     refused: i64,
 }
 
@@ -260,9 +595,19 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     STATE.with(|state| state.borrow_mut().as_mut().map(f))
 }
 
+/// The shell's page that `browser` is, while it is the shell's.
 fn page_of(browser: Option<&mut Browser>) -> Option<i64> {
     let id = browser?.identifier();
     with(|state| state.ids.get(&id).copied()).flatten()
+}
+
+/// The page, once the shell sent it somewhere: what Chromium does before (its empty first document) is
+/// not the shell's to hear.
+fn shown_page(browser: Option<&mut Browser>) -> Option<i64> {
+    let id = page_of(browser)?;
+    with(|state| state.pages.get(&id).is_some_and(|page| page.navigated))
+        .unwrap_or(false)
+        .then_some(id)
 }
 
 /// Starts CEF on first use, with its data in `root` (the profile folder's `Chromium`).
@@ -270,7 +615,7 @@ fn start(root: &str) -> bool {
     if STATE.with(|state| state.borrow().is_some()) {
         return true;
     }
-    if !load() {
+    if SHUT.load(Ordering::Acquire) || !load() {
         return false;
     }
     // SAFETY: on the main thread, before CEF reads `NSApp`.
@@ -297,6 +642,7 @@ fn start(root: &str) -> bool {
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
             root,
+            refused: REFUSED_DOWNLOADS,
             ..Default::default()
         })
     });
@@ -316,6 +662,109 @@ fn start(root: &str) -> bool {
     true
 }
 
+/// Closes every page and shuts Chromium down, as the process ends, when it was started: CEF asks that
+/// each browser be gone first, which it is given a moment for.
+pub fn shutdown() {
+    if SHUT.load(Ordering::Acquire) || STATE.with(|state| state.borrow().is_none()) {
+        return;
+    }
+    let ids: Vec<i64> = with(|state| {
+        state
+            .pages
+            .keys()
+            .chain(state.making.keys())
+            .copied()
+            .collect()
+    })
+    .unwrap_or_default();
+    for id in ids {
+        dispose(id);
+    }
+    let open = || {
+        with(|state| {
+            !state.closing.is_empty() || state.making.values().any(|making| making.submitted)
+        })
+        .unwrap_or(false)
+    };
+    // No run loop turns while the app quits: what CEF's work lets go of goes in a pool of its own.
+    let work = || {
+        // SAFETY: a pool pushed and popped around work on this, the main thread.
+        unsafe {
+            let pool = objc_autoreleasePoolPush();
+            do_message_loop_work();
+            objc_autoreleasePoolPop(pool);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while open() && Instant::now() < deadline {
+        work();
+    }
+    let closed = !open();
+    // Each profile's cookies are written out, which is what must survive the quit.
+    let flushing = Rc::new(Cell::new(0usize));
+    let managers: Vec<CookieManager> = with(|state| {
+        state
+            .contexts
+            .values()
+            .filter_map(|context| context.cookie_manager(None))
+            .collect()
+    })
+    .unwrap_or_default();
+    for manager in managers {
+        let mut flushed = BarkFlushed::new(flushing.clone());
+        if manager.flush_store(Some(&mut flushed)) == 1 {
+            flushing.set(flushing.get() + 1);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while flushing.get() > 0 && Instant::now() < deadline {
+        work();
+    }
+    // What CEF objects the state holds are let go before CEF goes, and the work that lets them go done.
+    let state = STATE.with(|state| state.borrow_mut().take());
+    drop(state);
+    let deadline = Instant::now() + Duration::from_millis(SETTLE_MS);
+    while Instant::now() < deadline {
+        work();
+    }
+    SHUT.store(true, Ordering::Release);
+    // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway.
+    if !closed {
+        return;
+    }
+    // CEF's shutdown can wait on its own threads for good: the quit ends the process after a moment,
+    // as it would have without it (`fast_exit`).
+    static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(SHUTDOWN_MS));
+        if !SHUT_DOWN.load(Ordering::Acquire) {
+            // SAFETY: ends the process at once, as Rune's own fast exit does.
+            unsafe { _exit(0) }
+        }
+    });
+    cef::shutdown();
+    SHUT_DOWN.store(true, Ordering::Release);
+}
+
+/// How long CEF's shutdown is given before the process ends without it.
+const SHUTDOWN_MS: u64 = 1000;
+
+wrap_completion_callback! {
+    struct BarkFlushed {
+        flushing: Rc<Cell<usize>>,
+    }
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            self.flushing.set(self.flushing.get().saturating_sub(1));
+        }
+    }
+}
+
+/// How long CEF's work goes on after the last page closed, for what the pages held to be let go.
+const SETTLE_MS: u64 = 150;
+
 /// The profile's request context: on disk under its `store` for a persistent profile, in memory otherwise.
 fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<RequestContext> {
     if let Some(found) = state.contexts.get(profile) {
@@ -334,16 +783,19 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
     Some(made)
 }
 
-/// Gives a Chromium command to its page, from Swift. `view` is the container a new page goes into.
+/// Gives a Chromium command to its page, from Swift. `view` is the container a new page goes into, which
+/// Swift lends for as long as Chromium needs it (`release`).
 extern "C" fn command(json: *const c_char, view: *mut c_void) {
     // SAFETY: Swift passes a C string that lives through this synchronous call.
-    let Ok(text) = unsafe { CStr::from_ptr(json) }.to_str() else {
-        return;
-    };
-    let Ok(cmd) = serde_json::from_str::<Value>(text) else {
-        return;
-    };
-    apply(&cmd, view);
+    let text = unsafe { CStr::from_ptr(json) }.to_str().ok();
+    let cmd = text.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    match cmd {
+        Some(cmd) => apply(&cmd, view),
+        // A container lent with a command that cannot be read is given back at once.
+        None if !view.is_null() => release(0, Container(view)),
+        None => {}
+    }
+    beat();
 }
 
 fn string(cmd: &Value, key: &str) -> Option<String> {
@@ -369,18 +821,22 @@ fn apply(cmd: &Value, view: *mut c_void) {
         }
         "credentials" | "trust" | "external" | "permission" => {
             if let Some(serial) = serial {
-                answer(op, cmd, serial)
+                answer(op, cmd, id, serial)
             }
         }
         "retire" => {
             if let Some(profile) = string(cmd, "profile") {
-                with(|state| state.contexts.remove(&profile));
+                retire(&profile)
             }
         }
-        "dispose" if with(|state| !state.pages.contains_key(&id)) == Some(true) => {
+        "dispose" => dispose(id),
+        "navigate" if with(|state| state.making.contains_key(&id)) == Some(true) => {
+            // Sent somewhere before Chromium made it: it is made there, or goes there once made.
+            let url = string(cmd, "url");
             with(|state| {
-                state.waiting.retain(|(cmd, _)| cmd["id"] != id);
-                state.dropped.insert(id);
+                if let Some(making) = state.making.get_mut(&id) {
+                    making.url = url
+                }
             });
         }
         _ => {
@@ -397,43 +853,78 @@ fn apply(cmd: &Value, view: *mut c_void) {
     }
 }
 
-fn create(cmd: &Value, id: i64, view: *mut c_void) {
-    let (Some(profile), Some(root)) = (string(cmd, "profile"), string(cmd, "root")) else {
-        return emit(
-            "Failed",
-            id,
-            json!({ "message": "A Chromium page needs a profile" }),
-        );
-    };
-    if view.is_null() || !start(&root) {
-        return emit(
-            "Failed",
-            id,
-            json!({ "message": "Chromium is unavailable" }),
-        );
+/// The page `id` failed to be made: the shell hears so, and Swift gets its container back.
+fn failed(id: i64, container: Option<Container>, message: &str) {
+    emit("Failed", id, json!({ "message": message }));
+    if let Some(container) = container {
+        release(id, container);
     }
-    let waits = with(|state| {
-        state.profiles.insert(id, profile.clone());
-        if !state.ready {
-            state.waiting.push((cmd.clone(), view as usize));
-        }
-        !state.ready
+}
+
+fn create(cmd: &Value, id: i64, view: *mut c_void) {
+    let container = (!view.is_null()).then_some(Container(view));
+    let (Some(profile), Some(root)) = (string(cmd, "profile"), string(cmd, "root")) else {
+        return failed(id, container, "A Chromium page needs a profile");
+    };
+    let Some(container) = container.filter(|_| start(&root)) else {
+        return failed(id, container, "Chromium is unavailable");
+    };
+    let known = with(|state| state.pages.contains_key(&id) || state.making.contains_key(&id));
+    if known == Some(true) {
+        return failed(id, Some(container), "The page is already made");
+    }
+    let ready = with(|state| {
+        state.making.insert(
+            id,
+            Making {
+                container,
+                profile,
+                cmd: cmd.clone(),
+                submitted: false,
+                dropped: false,
+                url: None,
+                sent: false,
+            },
+        );
+        state.queue.push(id);
+        state.ready
     })
     .unwrap_or(false);
-    if waits {
-        return;
+    if ready {
+        submit(id);
     }
-    let store = string(cmd, "store");
-    let Some(mut context) = with(|state| context(state, &profile, store.as_deref())).flatten()
-    else {
-        return emit(
-            "Failed",
+}
+
+/// Gives Chromium the page `id` to make, once its context is up.
+fn submit(id: i64) {
+    let found = with(|state| {
+        state.queue.retain(|queued| *queued != id);
+        let making = state.making.get_mut(&id)?;
+        if making.submitted {
+            return None;
+        }
+        making.submitted = true;
+        let store = string(&making.cmd, "store");
+        let (container, profile, url) =
+            (making.container, making.profile.clone(), making.url.take());
+        making.sent = url.is_some();
+        Some((container, url, context(state, &profile, store.as_deref())))
+    })
+    .flatten();
+    let Some((container, url, context)) = found else {
+        return;
+    };
+    let undo = || with(|state| state.making.remove(&id));
+    let Some(mut context) = context else {
+        undo();
+        return failed(
             id,
-            json!({ "message": "Chromium has no session for the profile" }),
+            Some(container),
+            "Chromium has no session for the profile",
         );
     };
     let info = WindowInfo::default().set_as_child(
-        view.cast(),
+        container.0.cast(),
         &Rect {
             x: 0,
             y: 0,
@@ -441,63 +932,147 @@ fn create(cmd: &Value, id: i64, view: *mut c_void) {
             height: 1,
         },
     );
-    let mut client = BarkClient::new(id);
+    let mut client = BarkClient::make(id);
     let settings = BrowserSettings::default();
-    // Made on Chromium's turn: the page is the shell's once it is (`on_after_created`).
+    // With no address, Chromium makes the page with nothing in it, and no entry in its Back and
+    // Forward. Made on Chromium's turn: the page is the shell's once it is (`on_after_created`).
+    let url = url.map(|url| CefString::from(url.as_str()));
     if browser_host_create_browser(
         Some(&info),
         Some(&mut client),
-        Some(&CefString::from("about:blank")),
+        url.as_ref(),
         Some(&settings),
         None,
         Some(&mut context),
     ) != 1
     {
-        emit(
-            "Failed",
-            id,
-            json!({ "message": "Chromium could not make the page" }),
-        );
+        undo();
+        failed(id, Some(container), "Chromium could not make the page");
     }
 }
 
-/// The page Chromium made for the shell's `id`, which commands reach from now on.
+/// What became of a page Chromium made.
+enum Made {
+    /// The shell's from now on, with where it was sent while Chromium made it.
+    Live(Option<String>),
+    Close(Option<Container>),
+}
+
+/// The page Chromium made for the shell's `id`, which commands reach from now on, unless the shell let it
+/// go meanwhile.
 fn made(id: i64, browser: Browser) {
-    if with(|state| state.dropped.remove(&id)) == Some(true) {
-        if let Some(host) = browser.host() {
-            host.close_browser(1);
-        }
-        return;
-    }
+    let key = browser.identifier();
     let observer = browser.host().and_then(|host| {
         let mut observer = BarkDevTools::new();
         host.add_dev_tools_message_observer(Some(&mut observer))
     });
-    with(|state| {
-        state.ids.insert(browser.identifier(), id);
-        let profile = state.profiles.get(&id).cloned().unwrap_or_default();
-        state.pages.insert(
-            id,
-            Page {
-                browser,
-                trail: Trail::default(),
-                loading: false,
-                failed: false,
-                commits: 0,
-                url: String::new(),
-                find: (String::new(), 0, 0),
-                worlds: HashMap::new(),
-                answers: HashMap::new(),
-                profile,
-                external_answered: None,
-                _observer: observer,
-            },
-        );
+    let outcome = with(|state| match state.making.remove(&id) {
+        Some(making) if !making.dropped => {
+            state.ids.insert(key, id);
+            // Made at an address, or with one still to go to: either way the shell sent it there.
+            let sent = making.sent || making.url.is_some();
+            state.pages.insert(
+                id,
+                Page {
+                    browser: browser.clone(),
+                    container: making.container,
+                    trail: Trail::default(),
+                    loading: false,
+                    failed: None,
+                    commits: 0,
+                    url: String::new(),
+                    navigating: None,
+                    navigated: sent,
+                    close_asked: false,
+                    find: (String::new(), 0, 0),
+                    worlds: HashMap::new(),
+                    answers: HashMap::new(),
+                    profile: making.profile,
+                    external_answered: None,
+                    _observer: observer,
+                },
+            );
+            Made::Live(making.url)
+        }
+        making => {
+            let container = making.map(|making| making.container);
+            state.closing.insert(key, (id, container));
+            Made::Close(container)
+        }
     });
-    if !BEATING.with(|beating| beating.replace(true)) {
-        later(0, Box::new(heartbeat));
+    match outcome {
+        Some(Made::Live(url)) => {
+            emit("Ready", id, json!({}));
+            if let (Some(url), Some(frame)) = (url, browser.main_frame()) {
+                frame.load_url(Some(&CefString::from(url.as_str())));
+            }
+        }
+        // Closed once CEF is done making it: it goes on with the browser after `on_after_created`.
+        Some(Made::Close(container)) => later(0, Box::new(move || close(&browser, key, container))),
+        None => {}
     }
-    emit("Ready", id, json!({}));
+}
+
+/// The shell let the page `id` go: one not made yet is never made, and one made closes. Whatever it
+/// waited on is answered, now, as refused.
+fn dispose(id: i64) {
+    enum Gone {
+        Queued(Container),
+        Live(Box<Page>),
+    }
+    let gone = with(|state| {
+        if let Some(making) = state.making.get_mut(&id) {
+            if making.submitted {
+                making.dropped = true;
+                return None;
+            }
+            state.queue.retain(|queued| *queued != id);
+            return state
+                .making
+                .remove(&id)
+                .map(|making| Gone::Queued(making.container));
+        }
+        let page = state.pages.remove(&id)?;
+        let key = page.browser.identifier();
+        state.ids.remove(&key);
+        state.starting.retain(|(at, _)| *at != key);
+        state.closing.insert(key, (id, Some(page.container)));
+        Some(Gone::Live(Box::new(page)))
+    })
+    .flatten();
+    match gone {
+        Some(Gone::Queued(container)) => release(id, container),
+        Some(Gone::Live(mut page)) => {
+            forget_questions(id);
+            for (_, then) in page.answers.drain() {
+                then(id, Err("The page closed".into()));
+            }
+            // Its view goes, which ends the browser whether or not Chromium asks (`do_close`).
+            close(
+                &page.browser,
+                page.browser.identifier(),
+                Some(page.container),
+            );
+        }
+        None => {}
+    }
+}
+
+/// The profile is gone: its session, and every download of its that is not done.
+fn retire(profile: &str) {
+    let keys: Vec<u32> = with(|state| {
+        state.contexts.remove(profile);
+        state
+            .downloads
+            .iter()
+            .filter(|(_, download)| download.profile == profile)
+            .map(|(key, _)| *key)
+            .collect()
+    })
+    .unwrap_or_default();
+    for key in keys {
+        cancel_download(key);
+    }
 }
 
 /// Chromium's zoom level for a factor: each level is 20% larger than the one before.
@@ -512,18 +1087,21 @@ fn level(factor: f64) -> f64 {
 fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &Browser) {
     let host = browser.host();
     match op {
-        "dispose" => {
-            if let Some(host) = host {
-                host.close_browser(1);
-            }
-        }
         "navigate" => {
             let url = string(cmd, "url").unwrap_or_default();
             let offset = cmd.get("offset").and_then(Value::as_i64).unwrap_or(0);
-            // A step along its own Back and Forward, where the entry is the one the shell means.
-            if offset == -1 && browser.can_go_back() == 1 {
+            with(|state| state.pages.get_mut(&id).map(|page| page.navigated = true));
+            // A step along its own Back and Forward, when the entry there is the one the shell means;
+            // otherwise the address is loaded.
+            let now = trail(browser);
+            let along = (offset == -1 || offset == 1)
+                && usize::try_from(i64::from(now.index) + offset)
+                    .ok()
+                    .and_then(|at| now.urls.get(at))
+                    == Some(&url);
+            if along && offset == -1 {
                 browser.go_back()
-            } else if offset == 1 && browser.can_go_forward() == 1 {
+            } else if along {
                 browser.go_forward()
             } else if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(url.as_str())))
@@ -614,21 +1192,25 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
     }
 }
 
-/// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`.
+/// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`, exactly
+/// once: an error when the page is gone, or goes before it answers.
 fn devtools(id: i64, method: &str, params: Value, then: Answer) {
-    let sent = with(|state| {
+    let target = with(|state| {
+        let host = state.pages.get(&id)?.browser.host()?;
         state.next_message += 1;
-        let message = state.next_message;
-        let page = state.pages.get_mut(&id)?;
-        page.answers.insert(message, then);
-        let text = json!({ "id": message, "method": method, "params": params }).to_string();
-        let host = page.browser.host()?;
-        Some((message, host, text))
+        Some((state.next_message, host))
     })
     .flatten();
-    let Some((message, host, text)) = sent else {
-        return;
+    let Some((message, host)) = target else {
+        return then(id, Err("The page is gone".into()));
     };
+    with(|state| {
+        state
+            .pages
+            .get_mut(&id)
+            .map(|page| page.answers.insert(message, then))
+    });
+    let text = json!({ "id": message, "method": method, "params": params }).to_string();
     if host.send_dev_tools_message(Some(text.as_bytes())) != 1 {
         let then = with(|state| {
             state
@@ -666,7 +1248,8 @@ fn script(id: i64, serial: i64, cmd: &Value) {
     let code = string(cmd, "code").unwrap_or_default();
     let gesture = cmd.get("gesture").and_then(Value::as_bool) == Some(true);
     let world = cmd.get("world").and_then(Value::as_i64);
-    let run = move |id: i64, context: Option<i64>| {
+    let pending = Rc::new(Pending::new(serial));
+    let run = move |id: i64, context: Option<i64>, pending: Rc<Pending>| {
         let mut params = json!({
             "expression": code,
             "returnByValue": true,
@@ -680,11 +1263,11 @@ fn script(id: i64, serial: i64, cmd: &Value) {
             id,
             "Runtime.evaluate",
             params,
-            Box::new(move |_, result| reply(serial, evaluated(result))),
+            Box::new(move |_, result| pending.answer(evaluated(result))),
         );
     };
     let Some(world) = world else {
-        return run(id, None);
+        return run(id, None, pending);
     };
     if let Some(context) = with(|state| {
         state
@@ -694,7 +1277,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
     })
     .flatten()
     {
-        return run(id, Some(context));
+        return run(id, Some(context), pending);
     }
     devtools(
         id,
@@ -705,7 +1288,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
                 .ok()
                 .and_then(|tree| tree.pointer("/frameTree/frame/id").cloned())
             else {
-                return reply(serial, Err("The page has no frame".into()));
+                return pending.answer(Err("The page has no frame".into()));
             };
             devtools(
                 id,
@@ -716,7 +1299,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
                         .ok()
                         .and_then(|made| made.get("executionContextId").and_then(Value::as_i64))
                     else {
-                        return reply(serial, Err("Chromium made no isolated world".into()));
+                        return pending.answer(Err("Chromium made no isolated world".into()));
                     };
                     with(|state| {
                         state
@@ -724,7 +1307,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
                             .get_mut(&id)
                             .map(|page| page.worlds.insert(world, context))
                     });
-                    run(id, Some(context));
+                    run(id, Some(context), pending);
                 }),
             );
         }),
@@ -733,21 +1316,19 @@ fn script(id: i64, serial: i64, cmd: &Value) {
 
 /// A picture of the page as base64: a PNG, or a JPEG no wider than `max_width` pixels when one is given.
 fn capture(id: i64, serial: i64, max_width: Option<f64>) {
-    let shot = move |id: i64, params: Value| {
+    let pending = Rc::new(Pending::new(serial));
+    let shot = move |id: i64, params: Value, pending: Rc<Pending>| {
         devtools(
             id,
             "Page.captureScreenshot",
             params,
             Box::new(move |_, result| {
-                reply(
-                    serial,
-                    result.map(|shot| shot.get("data").cloned().unwrap_or(Value::Null)),
-                )
+                pending.answer(result.map(|shot| shot.get("data").cloned().unwrap_or(Value::Null)))
             }),
         )
     };
     let Some(max_width) = max_width.filter(|width| *width > 0.) else {
-        return shot(id, json!({ "format": "png" }));
+        return shot(id, json!({ "format": "png" }), pending);
     };
     devtools(
         id,
@@ -762,7 +1343,7 @@ fn capture(id: i64, serial: i64, max_width: Option<f64>) {
             let number = |key: &str| viewport.get(key).and_then(Value::as_f64).unwrap_or(0.);
             let (width, height) = (number("clientWidth"), number("clientHeight"));
             if width <= 0. || height <= 0. {
-                return shot(id, json!({ "format": "jpeg" }));
+                return shot(id, json!({ "format": "jpeg" }), pending);
             }
             // A small page is never enlarged for a snapshot.
             let scale = (max_width / width).min(1.);
@@ -776,18 +1357,38 @@ fn capture(id: i64, serial: i64, max_width: Option<f64>) {
                         "width": width, "height": height, "scale": scale,
                     },
                 }),
+                pending,
             )
         }),
     );
 }
 
-/// A profile's cookies, set or cleared, as `transport.ts` asks a session.
+/// Waits for Chromium's context with `cmd`, when Chromium is starting: `true` when it waits.
+fn hold(cmd: &Value) -> bool {
+    let held = with(|state| {
+        if !state.ready {
+            state.held.push(cmd.clone());
+        }
+        !state.ready
+    })
+    .unwrap_or(false);
+    if held {
+        beat();
+    }
+    held
+}
+
+/// A profile's cookies, set or cleared, as `transport.ts` asks a session. Each is answered once Chromium
+/// has done all of it, and never in part.
 fn session(op: &str, cmd: &Value, serial: i64) {
     let (Some(profile), Some(root)) = (string(cmd, "profile"), string(cmd, "root")) else {
         return reply(serial, Err("A session request needs a profile".into()));
     };
     if !start(&root) {
         return reply(serial, Err("Chromium is unavailable".into()));
+    }
+    if hold(cmd) {
+        return;
     }
     let store = string(cmd, "store");
     let Some(manager) = with(|state| context(state, &profile, store.as_deref()))
@@ -802,15 +1403,15 @@ fn session(op: &str, cmd: &Value, serial: i64) {
     match op {
         "cookies" => {
             let visit = Rc::new(Visit {
+                pending: Pending::new(serial),
                 found: RefCell::new(Vec::new()),
-                answered: Cell::new(false),
-                serial,
             });
             let mut visitor = BarkCookies::new(visit.clone());
             if manager.visit_all_cookies(Some(&mut visitor)) != 1 {
-                return reply(serial, Err("Chromium could not read the cookies".into()));
+                visit
+                    .pending
+                    .answer(Err("Chromium could not read the cookies".into()));
             }
-            later(NO_COOKIES_MS, Box::new(move || visit.answer()));
         }
         "setCookies" => {
             let list = cmd
@@ -818,62 +1419,119 @@ fn session(op: &str, cmd: &Value, serial: i64) {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let mut all = true;
+            let batch = Rc::new(Batch {
+                pending: Pending::new(serial),
+                left: Cell::new(list.len()),
+                all: Cell::new(true),
+            });
+            if list.is_empty() {
+                batch.pending.answer(Ok(Value::Null));
+            }
             for details in &list {
                 let Some((url, cookie)) = cookie_of(details) else {
-                    all = false;
+                    batch.one(false);
                     continue;
                 };
-                all &=
-                    manager.set_cookie(Some(&CefString::from(url.as_str())), Some(&cookie), None)
-                        == 1;
+                let mut done = BarkCookieSet::new(batch.clone());
+                if manager.set_cookie(
+                    Some(&CefString::from(url.as_str())),
+                    Some(&cookie),
+                    Some(&mut done),
+                ) != 1
+                {
+                    batch.one(false);
+                }
             }
-            reply(
-                serial,
-                if all {
-                    Ok(Value::Null)
-                } else {
-                    Err("A cookie was not set".into())
-                },
-            );
         }
-        _ => {
-            let origin = string(cmd, "origin");
-            let cache = cmd.get("cache").and_then(Value::as_bool) == Some(true);
-            // Every cookie of the profile's, or of the origin's.
-            if !cache {
-                let url = origin.clone().unwrap_or_default();
-                manager.delete_cookies(Some(&CefString::from(url.as_str())), None, None);
+        _ => clear(cmd, serial, profile, &manager),
+    }
+}
+
+/// A profile's data cleared: its cookies (all, or those an origin is sent), then its cache or an origin's
+/// storage, which the DevTools protocol clears through a page of the profile's.
+fn clear(cmd: &Value, serial: i64, profile: String, manager: &CookieManager) {
+    let origin = string(cmd, "origin");
+    let cache = cmd.get("cache").and_then(Value::as_bool) == Some(true);
+    let clearing = Rc::new(Clearing {
+        pending: Pending::new(serial),
+        cookies: Cell::new(true),
+    });
+    let rest = {
+        let (clearing, origin) = (clearing.clone(), origin.clone());
+        move || clear_storage(clearing, &profile, origin.filter(|_| !cache))
+    };
+    if cache {
+        return rest();
+    }
+    match origin {
+        Some(origin) => {
+            let Some(host) = host_of(&origin) else {
+                return clearing
+                    .pending
+                    .answer(Err("The origin has no host".into()));
+            };
+            // Every cookie that is sent to the origin's host is deleted as it is visited; the rest
+            // follows once Chromium lets go of the visitor.
+            let sweep = Rc::new(Sweep {
+                host,
+                _then: Then::new(rest),
+            });
+            let mut visitor = BarkSweep::new(sweep);
+            if manager.visit_all_cookies(Some(&mut visitor)) != 1 {
+                clearing.cookies.set(false);
             }
-            // The cache and a site's storage are cleared by the DevTools protocol, which a page of the
-            // profile speaks for the whole profile. With none open, Chromium holds none of it in memory,
-            // and what is on disk stays until one is.
-            let page = with(|state| {
-                state
-                    .pages
-                    .iter()
-                    .find(|(_, page)| page.profile == profile)
-                    .map(|(id, _)| *id)
-            })
-            .flatten();
-            let Some(page) = page else {
-                return reply(serial, Ok(Value::Null));
-            };
-            let (method, params) = match origin.filter(|_| !cache) {
-                Some(origin) => (
-                    "Storage.clearDataForOrigin",
-                    json!({ "origin": origin, "storageTypes": "all" }),
-                ),
-                None => ("Network.clearBrowserCache", json!({})),
-            };
-            devtools(
-                page,
-                method,
-                params,
-                Box::new(move |_, result| reply(serial, result.map(|_| Value::Null))),
-            );
+        }
+        None => {
+            let mut deleted = BarkCookiesDeleted::new(Rc::new(Then::new(rest)));
+            if manager.delete_cookies(None, None, Some(&mut deleted)) != 1 {
+                clearing.cookies.set(false);
+            }
         }
     }
+}
+
+/// The second half of `clear`: the cache, or the origin's storage.
+fn clear_storage(clearing: Rc<Clearing>, profile: &str, origin: Option<String>) {
+    let cookies = clearing.cookies.get();
+    // The DevTools protocol of any page of the profile speaks for the whole profile. With none open,
+    // Chromium holds none of it in memory, and what is on disk stays until one is.
+    let page = with(|state| {
+        let mut pages: Vec<(&i64, &Page)> = state
+            .pages
+            .iter()
+            .filter(|(_, page)| page.profile == profile)
+            .collect();
+        pages.sort_by_key(|(_, page)| !page.navigated);
+        pages.first().map(|(id, _)| **id)
+    })
+    .flatten();
+    let Some(page) = page else {
+        return clearing.pending.answer(Err(if cookies {
+            "No Chromium page of the profile is open: its cache and site data were not cleared"
+        } else {
+            "Chromium could not clear the cookies, and no page of the profile is open"
+        }
+        .into()));
+    };
+    let (method, params) = match origin {
+        Some(origin) => (
+            "Storage.clearDataForOrigin",
+            json!({ "origin": origin, "storageTypes": "all" }),
+        ),
+        None => ("Network.clearBrowserCache", json!({})),
+    };
+    devtools(
+        page,
+        method,
+        params,
+        Box::new(move |_, result| {
+            clearing.pending.answer(match result {
+                Ok(_) if cookies => Ok(Value::Null),
+                Ok(_) => Err("Chromium could not clear the cookies".into()),
+                Err(error) => Err(error),
+            })
+        }),
+    );
 }
 
 /// Asks the shell `tag` for the page `id`, which waits on `question` until it answers.
@@ -891,9 +1549,20 @@ fn ask(tag: &str, id: i64, question: Question, mut fields: Value) {
     emit(tag, id, fields);
 }
 
-/// The shell's answer to a question a page asked.
-fn answer(op: &str, cmd: &Value, serial: i64) {
-    let Some((id, question)) = with(|state| state.questions.remove(&serial)).flatten() else {
+/// The shell's answer to a question the page `id` asked. An answer for another page, or for a question
+/// that is gone (the page closed, or Chromium took the prompt away), settles nothing.
+fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
+    let Some(question) = with(|state| {
+        let (page, _) = state.questions.get(&serial)?;
+        if *page != id {
+            return None;
+        }
+        state
+            .questions
+            .remove(&serial)
+            .map(|(_, question)| question)
+    })
+    .flatten() else {
         return;
     };
     let allowed = cmd.get("value").and_then(Value::as_bool) == Some(true);
@@ -922,7 +1591,7 @@ fn answer(op: &str, cmd: &Value, serial: i64) {
                 callback.cancel()
             }
         }
-        ("permission", Question::Prompt(callback)) => callback.cont(if allowed {
+        ("permission", Question::Prompt(callback, _)) => callback.cont(if allowed {
             PermissionRequestResult::ACCEPT
         } else {
             PermissionRequestResult::DENY
@@ -932,7 +1601,7 @@ fn answer(op: &str, cmd: &Value, serial: i64) {
                 state
                     .pages
                     .get_mut(&id)
-                    .map(|page| page.external_answered = Some(std::time::Instant::now()))
+                    .map(|page| page.external_answered = Some(Instant::now()))
             });
             if allowed && let Ok(url) = CString::new(url) {
                 // SAFETY: a C string that lives through the call, on the main thread.
@@ -967,7 +1636,7 @@ fn forget_questions(id: i64) {
             Question::SignIn(callback) => callback.cancel(),
             Question::Trust(callback) => callback.cancel(),
             Question::Media(callback, _) => callback.cancel(),
-            Question::Prompt(callback) => callback.cont(PermissionRequestResult::DENY),
+            Question::Prompt(callback, _) => callback.cont(PermissionRequestResult::DENY),
             Question::External(_) => {}
         }
     }
@@ -983,22 +1652,72 @@ fn described(permission: &str) -> bool {
     unsafe { bark_chromium_described(name.as_ptr()) }
 }
 
-/// The origin of `url` as the site controls name a site, `scheme://host[:port]`, or none for an address
-/// that has no host.
-fn origin_of(url: &str) -> Option<String> {
+/// The scheme, host and port of `url`, lowercased, with the port of a scheme that has its own filled in.
+fn parts(url: &str) -> Option<(String, String, Option<u16>)> {
     let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
     let authority = rest.split(['/', '?', '#']).next()?;
     let authority = authority.rsplit('@').next()?;
     if authority.is_empty() {
         return None;
     }
-    let default = match scheme {
-        "https" | "wss" => ":443",
-        "http" | "ws" => ":80",
-        _ => "",
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']')?;
+            (format!("[{host}]"), after.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host.to_owned(), Some(port)),
+            None => (authority.to_owned(), None),
+        },
     };
-    let authority = authority.strip_suffix(default).unwrap_or(authority);
-    Some(format!("{}://{}", scheme.to_lowercase(), authority.to_lowercase()))
+    let port = match port.filter(|port| !port.is_empty()) {
+        Some(port) => Some(port.parse::<u16>().ok()?),
+        None => default_port(&scheme),
+    };
+    Some((scheme, host.to_ascii_lowercase(), port))
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "https" | "wss" => Some(443),
+        "http" | "ws" => Some(80),
+        _ => None,
+    }
+}
+
+/// The origin of `url` as the site controls name a site, `scheme://host[:port]`, or none for an address
+/// that has no host.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, host, port) = parts(url)?;
+    Some(
+        match port.filter(|port| Some(*port) != default_port(&scheme)) {
+            Some(port) => format!("{scheme}://{host}:{port}"),
+            None => format!("{scheme}://{host}"),
+        },
+    )
+}
+
+/// The host of `url`, lowercased.
+fn host_of(url: &str) -> Option<String> {
+    parts(url).map(|(_, host, _)| host)
+}
+
+/// Whether two addresses are of one site, `host:port`, as WebKit's pages tell a page's own site from one
+/// it loads something of (`siteKey` in `PageEngine.swift`).
+fn same_site(a: &str, b: &str) -> bool {
+    let site = |url: &str| parts(url).map(|(_, host, port)| (host, port));
+    site(a).is_some_and(|a| Some(a) == site(b))
+}
+
+/// Whether a cookie of `domain` is sent to `host`: a host's own cookie to that host alone, and a
+/// domain's (a dot first) to it and every host under it.
+fn sent_to(domain: &str, host: &str) -> bool {
+    let (domain, host) = (domain.to_ascii_lowercase(), host.to_ascii_lowercase());
+    match domain.strip_prefix('.') {
+        Some(shared) => host == shared || host.ends_with(&format!(".{shared}")),
+        None => host == domain,
+    }
 }
 
 /// Whether `origin` is the page's own, rather than that of a frame in it.
@@ -1109,7 +1828,8 @@ fn external(id: i64, url: String, source: String, main_frame: bool, gesture: boo
             .get(&id)
             .and_then(|page| page.external_answered)
             .is_some_and(|at| at.elapsed().as_millis() < EXTERNAL_QUIET_MS);
-        asking || answered
+        let gone = !state.pages.contains_key(&id);
+        asking || answered || gone
     })
     .unwrap_or(true);
     if quiet || !(main_frame || gesture) {
@@ -1132,21 +1852,29 @@ fn start_download(cmd: &Value) {
     let (Some(profile), Some(url)) = (string(cmd, "profile"), string(cmd, "url")) else {
         return;
     };
+    let started = string(cmd, "root").is_some_and(|root| start(&root))
+        || STATE.with(|state| state.borrow().is_some());
+    if started && hold(cmd) {
+        return;
+    }
     let browser = with(|state| {
-        state
+        let mut pages: Vec<&Page> = state
             .pages
             .values()
-            .find(|page| page.profile == profile)
-            .map(|page| page.browser.clone())
+            .filter(|page| page.profile == profile)
+            .collect();
+        pages.sort_by_key(|page| !page.navigated);
+        pages.first().map(|page| page.browser.clone())
     })
     .flatten();
-    let Some(host) = browser.as_ref().and_then(Browser::host) else {
-        let Some(id) = with(|state| {
-            state.refused -= 1;
-            state.refused
-        }) else {
-            return;
-        };
+    let Some((browser, host)) =
+        browser.and_then(|browser| browser.host().map(|host| (browser, host)))
+    else {
+        let id = with(|state| {
+            state.refused += 1;
+            state.refused - 1
+        })
+        .unwrap_or(REFUSED_DOWNLOADS);
         let name = url
             .rsplit('/')
             .next()
@@ -1154,71 +1882,68 @@ fn start_download(cmd: &Value) {
             .unwrap_or("download");
         emit(
             "Download",
-            REFUSED_DOWNLOADS + id,
+            id,
             json!({ "profile": profile, "name": name, "url": url }),
         );
         return emit(
             "DownloadDone",
-            REFUSED_DOWNLOADS + id,
+            id,
             json!({ "state": "Interrupted", "message": "No Chromium page of the profile is open." }),
         );
     };
-    if let Some(browser) = &browser {
-        let key = browser.identifier();
-        with(|state| state.starting.push((key, url.clone())));
-    }
+    let key = browser.identifier();
+    with(|state| state.starting.push((key, url.clone())));
     host.start_download(Some(&CefString::from(url.as_str())));
 }
 
-/// Where the ids of downloads that never began start, below every one Chromium gives (`download_id`).
-const REFUSED_DOWNLOADS: i64 = -(1 << 33);
+/// Where the ids of downloads that never began start: past every id Chromium gives one, which counts up
+/// from 1 for the process.
+const REFUSED_DOWNLOADS: i64 = 1 << 31;
 
-/// The shell's id for Chromium's download: negative, as the shell's Chromium pages are.
-fn download_id(id: u32) -> i64 {
-    -i64::from(id) - 1
+/// Cancels the download `key`, as the shell asked or its profile went. One Chromium has said nothing of
+/// since it waited to hear where it goes may say nothing more: it is ended here.
+fn cancel_download(key: u32) {
+    let found = with(|state| {
+        let download = state.downloads.get_mut(&key)?;
+        let steps = download.flow.cancel();
+        let unheard = download.flow.item.is_none();
+        let announced = download.announced;
+        if unheard {
+            state.downloads.remove(&key);
+            state.ended.insert(key);
+        }
+        Some((steps, unheard && announced))
+    })
+    .flatten();
+    let Some((steps, ended)) = found else { return };
+    run_steps(steps);
+    if ended {
+        emit(
+            "DownloadDone",
+            i64::from(key),
+            json!({ "state": "Cancelled" }),
+        );
+    }
 }
 
 fn download_command(op: &str, cmd: &Value, download: i64) {
-    let Ok(key) = u32::try_from(-download - 1) else {
+    let Ok(key) = u32::try_from(download) else {
         return;
     };
-    let (before, item) = with(|state| {
-        let Some(found) = state.downloads.get_mut(&key) else {
-            return (None, None);
-        };
-        match op {
-            "downloadTo" => (found.before.take(), None),
-            "downloadCancel" => {
-                found.cancelled = found.item.is_none();
-                (None, found.item.clone())
-            }
-            _ => (None, found.item.clone()),
-        }
-    })
-    .unwrap_or((None, None));
-    match op {
-        "downloadTo" => {
-            let path = string(cmd, "path").unwrap_or_default();
-            if let Some(before) = before {
-                before.cont(Some(&CefString::from(path.as_str())), 0)
-            }
-        }
-        "downloadPause" => {
-            if let Some(item) = item {
-                item.pause()
-            }
-        }
-        "downloadResume" => {
-            if let Some(item) = item {
-                item.resume()
-            }
-        }
-        _ => {
-            if let Some(item) = item {
-                item.cancel()
-            }
-        }
+    if op == "downloadCancel" {
+        return cancel_download(key);
     }
+    let steps = with(|state| {
+        let found = state.downloads.get_mut(&key)?;
+        Some(match op {
+            "downloadTo" => found.flow.to(string(cmd, "path").unwrap_or_default()),
+            "downloadPause" => found.flow.pause(true),
+            _ => found.flow.pause(false),
+        })
+    })
+    .flatten()
+    .unwrap_or_default();
+    run_steps(steps);
 }
 
 /// Chromium's names for a cookie's `SameSite`, as `CookieDetails` (`packages/engine`) gives them.
@@ -1319,24 +2044,18 @@ fn text(value: &CefString) -> String {
     value.to_string()
 }
 
-/// The cookies a visit found, answered once: as the last is visited, or empty when there were none.
+/// The cookies a visit found, answered once: as the last is visited, or when Chromium lets go of the
+/// visitor, which it does without visiting a store that has none.
 struct Visit {
+    pending: Pending,
     found: RefCell<Vec<Value>>,
-    answered: Cell<bool>,
-    serial: i64,
 }
 
-impl Visit {
-    fn answer(&self) {
-        if !self.answered.replace(true) {
-            reply(self.serial, Ok(Value::Array(self.found.take())));
-        }
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.pending.answer(Ok(Value::Array(self.found.take())));
     }
 }
-
-/// How long a visit waits to hear of a first cookie before it is taken to have none: CEF never calls
-/// the visitor of a store that has none.
-const NO_COOKIES_MS: i64 = 500;
 
 wrap_cookie_visitor! {
     struct BarkCookies {
@@ -1355,9 +2074,95 @@ wrap_cookie_visitor! {
                 self.visit.found.borrow_mut().push(details_of(cookie));
             }
             if count + 1 >= total {
-                self.visit.answer();
+                self.visit
+                    .pending
+                    .answer(Ok(Value::Array(self.visit.found.take())));
             }
             1
+        }
+    }
+}
+
+/// Cookies set together, answered once Chromium has set the last: an error if any was not.
+struct Batch {
+    pending: Pending,
+    left: Cell<usize>,
+    all: Cell<bool>,
+}
+
+impl Batch {
+    fn one(&self, set: bool) {
+        if !set {
+            self.all.set(false);
+        }
+        let left = self.left.get().saturating_sub(1);
+        self.left.set(left);
+        if left == 0 {
+            self.pending.answer(if self.all.get() {
+                Ok(Value::Null)
+            } else {
+                Err("A cookie was not set".into())
+            });
+        }
+    }
+}
+
+wrap_set_cookie_callback! {
+    struct BarkCookieSet {
+        batch: Rc<Batch>,
+    }
+
+    impl SetCookieCallback {
+        fn on_complete(&self, success: ::std::os::raw::c_int) {
+            self.batch.one(success == 1);
+        }
+    }
+}
+
+/// A `clear` under way: whether its cookies went, and its answer.
+struct Clearing {
+    pending: Pending,
+    cookies: Cell<bool>,
+}
+
+/// The cookies sent to `host`, deleted as they are visited; `then` once Chromium lets go of the visitor.
+struct Sweep {
+    host: String,
+    /// Done as the sweep is let go, by its `Drop`.
+    _then: Then,
+}
+
+wrap_cookie_visitor! {
+    struct BarkSweep {
+        sweep: Rc<Sweep>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            _count: ::std::os::raw::c_int,
+            _total: ::std::os::raw::c_int,
+            delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let (Some(cookie), Some(delete)) = (cookie, delete_cookie)
+                && sent_to(&text(&cookie.domain), &self.sweep.host)
+            {
+                *delete = 1;
+            }
+            1
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    struct BarkCookiesDeleted {
+        then: Rc<Then>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            self.then.run();
         }
     }
 }
@@ -1406,100 +2211,140 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            let waiting = with(|state| {
+            let (queue, held) = with(|state| {
                 state.ready = true;
-                std::mem::take(&mut state.waiting)
+                (std::mem::take(&mut state.queue), std::mem::take(&mut state.held))
             })
             .unwrap_or_default();
-            for (cmd, view) in waiting {
-                let id = cmd.get("id").and_then(Value::as_i64).unwrap_or_default();
-                create(&cmd, id, view as *mut c_void);
+            for id in queue {
+                submit(id);
+            }
+            for cmd in held {
+                apply(&cmd, std::ptr::null_mut());
             }
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
-            later(delay_ms, Box::new(pump));
+            // Asked from any of CEF's threads.
+            schedule_pump(delay_ms);
         }
     }
 }
 
+/// A page's handlers, made once for its client and given each time CEF asks for one.
+#[derive(Clone)]
+struct Handlers {
+    display: DisplayHandler,
+    life_span: LifeSpanHandler,
+    load: LoadHandler,
+    focus: FocusHandler,
+    find: FindHandler,
+    requests: RequestHandler,
+    downloads: DownloadHandler,
+    permissions: PermissionHandler,
+}
+
 wrap_client! {
     struct BarkClient {
-        id: i64,
+        handlers: Handlers,
     }
 
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(BarkDisplay::new())
+            Some(self.handlers.display.clone())
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(BarkLifeSpan::new(self.id))
+            Some(self.handlers.life_span.clone())
         }
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(BarkLoad::new())
+            Some(self.handlers.load.clone())
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
-            Some(BarkFocus::new())
+            Some(self.handlers.focus.clone())
         }
         fn find_handler(&self) -> Option<FindHandler> {
-            Some(BarkFind::new())
+            Some(self.handlers.find.clone())
         }
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(BarkRequests::new())
+            Some(self.handlers.requests.clone())
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(BarkDownloads::new())
+            Some(self.handlers.downloads.clone())
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(BarkPermissions::new())
+            Some(self.handlers.permissions.clone())
         }
+    }
+}
+
+impl BarkClient {
+    /// The client of the page `id`.
+    fn make(id: i64) -> Client {
+        BarkClient::new(Handlers {
+            display: BarkDisplay::new(),
+            life_span: BarkLifeSpan::new(id),
+            load: BarkLoad::new(),
+            focus: BarkFocus::new(),
+            find: BarkFind::new(),
+            requests: BarkRequests::new(),
+            downloads: BarkDownloads::new(),
+            permissions: BarkPermissions::new(),
+        })
     }
 }
 
 /// Where the page is among its Back and Forward now.
 fn trail(browser: &Browser) -> Trail {
-    let found = Rc::new(Cell::new(Trail::default()));
+    let found = Rc::new(RefCell::new(Trail::default()));
     if let Some(host) = browser.host() {
         let mut visitor = BarkTrail::new(found.clone());
         host.navigation_entries(Some(&mut visitor), 0);
     }
-    found.get()
+    found.take()
 }
 
 wrap_navigation_entry_visitor! {
     struct BarkTrail {
-        found: Rc<Cell<Trail>>,
+        found: Rc<RefCell<Trail>>,
     }
 
     impl NavigationEntryVisitor {
         fn visit(
             &self,
-            _entry: Option<&mut NavigationEntry>,
+            entry: Option<&mut NavigationEntry>,
             current: ::std::os::raw::c_int,
             index: ::std::os::raw::c_int,
             total: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let mut found = self.found.get();
+            let mut found = self.found.borrow_mut();
             found.total = total;
             if current == 1 {
                 found.index = index;
             }
-            self.found.set(found);
+            let url = entry.map(|entry| CefString::from(&entry.url()).to_string()).unwrap_or_default();
+            found.urls.push(url);
             1
         }
     }
 }
 
 /// How the page came from `before` to `now` (`step` in `transport.ts`); `moved` when Chromium says it
-/// went Back or Forward.
-fn step(before: Trail, now: Trail, moved: bool) -> Value {
+/// went Back or Forward. A step to the next entry is a move along them when that entry was there before,
+/// at the same address, and nothing ahead of it went: a new entry drops what was ahead.
+fn step(before: &Trail, now: &Trail, moved: bool) -> Value {
+    let kept = |at: i32| {
+        let at = usize::try_from(at).ok();
+        at.and_then(|at| before.urls.get(at)) == at.and_then(|at| now.urls.get(at))
+    };
     if before.total == 0 {
         json!({ "entry": "Push" })
     } else if moved {
         json!({ "entry": "Move", "by": now.index - before.index })
     } else if now.index == before.index && now.total <= before.total {
         json!({ "entry": "Replace" })
-    } else if now.index == before.index + 1 {
+    } else if now.index == before.index + 1
+        && !(now.total == before.total && now.total > now.index && kept(now.index))
+    {
         json!({ "entry": "Push" })
     } else {
         json!({ "entry": "Move", "by": now.index - before.index })
@@ -1511,8 +2356,8 @@ fn stepped(id: i64, browser: &Browser, moved: bool) -> Value {
     let now = trail(browser);
     with(|state| {
         let page = state.pages.get_mut(&id)?;
-        let before = std::mem::replace(&mut page.trail, now);
-        Some(step(before, now, moved))
+        let before = std::mem::replace(&mut page.trail, now.clone());
+        Some(step(&before, &now, moved))
     })
     .flatten()
     .unwrap_or_else(|| json!({}))
@@ -1529,13 +2374,15 @@ wrap_load_handler! {
             _can_go_back: ::std::os::raw::c_int,
             _can_go_forward: ::std::os::raw::c_int,
         ) {
-            let Some(id) = page_of(browser) else { return };
+            let Some(id) = shown_page(browser) else { return };
             let loading = is_loading == 1;
             let (was, failed) = with(|state| {
                 state.pages.get_mut(&id).map(|page| {
                     let was = std::mem::replace(&mut page.loading, loading);
-                    let failed = loading.then(|| page.failed = false).is_none() && page.failed;
-                    (was, failed)
+                    if loading && !was {
+                        page.failed = None;
+                    }
+                    (was, page.failed.is_some())
                 })
             })
             .flatten()
@@ -1555,7 +2402,7 @@ wrap_load_handler! {
         ) {
             let Some(frame) = frame.filter(|frame| frame.is_main() == 1) else { return };
             let Some(browser) = browser.cloned() else { return };
-            let Some(id) = page_of(Some(&mut browser.clone())) else { return };
+            let Some(id) = shown_page(Some(&mut browser.clone())) else { return };
             let url = CefString::from(&frame.url()).to_string();
             let kind = sys::cef_transition_type_t::from(transition_type) as u32;
             let moved = kind & sys::cef_transition_type_t::TT_FORWARD_BACK_FLAG as u32 != 0;
@@ -1564,6 +2411,13 @@ wrap_load_handler! {
                 state.pages.get_mut(&id).map(|page| {
                     page.commits += 1;
                     page.url = url.clone();
+                    page.navigating = None;
+                    // A document at another address than the load that failed: that failure was of a
+                    // load this one cut short, and this one ends as it ends. The page Chromium shows
+                    // for a failure is at the address that failed.
+                    if page.failed.as_deref() != Some(url.as_str()) {
+                        page.failed = None;
+                    }
                     // A new document has none of the last one's worlds.
                     page.worlds.clear();
                 })
@@ -1579,13 +2433,14 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             error_code: Errorcode,
             error_text: Option<&CefString>,
-            _failed_url: Option<&CefString>,
+            failed_url: Option<&CefString>,
         ) {
             if frame.is_none_or(|frame| frame.is_main() != 1) {
                 return;
             }
-            let Some(id) = page_of(browser) else { return };
-            with(|state| state.pages.get_mut(&id).map(|page| page.failed = true));
+            let Some(id) = shown_page(browser) else { return };
+            let url = failed_url.map(text).unwrap_or_default();
+            with(|state| state.pages.get_mut(&id).map(|page| page.failed = Some(url)));
             let code = sys::cef_errorcode_t::from(error_code) as i32;
             let message = error_text.map(text).unwrap_or_default();
             emit("Failed", id, json!({ "message": message, "code": code }));
@@ -1607,7 +2462,7 @@ wrap_display_handler! {
                 return;
             }
             let Some(browser) = browser.cloned() else { return };
-            let Some(id) = page_of(Some(&mut browser.clone())) else { return };
+            let Some(id) = shown_page(Some(&mut browser.clone())) else { return };
             let url = url.map(text).unwrap_or_default();
             let commits = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
             // A new document says its address as it commits (`on_load_start`), in the same turn: an
@@ -1632,7 +2487,7 @@ wrap_display_handler! {
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let Some(id) = page_of(browser) else { return };
+            let Some(id) = shown_page(browser) else { return };
             emit("Title", id, json!({ "title": title.map(text).unwrap_or_default() }));
         }
 
@@ -1642,12 +2497,15 @@ wrap_display_handler! {
             icon_urls: Option<&mut CefStringList>,
         ) {
             let Some(browser) = browser.cloned() else { return };
-            let Some(id) = page_of(Some(&mut browser.clone())) else { return };
+            let Some(id) = shown_page(Some(&mut browser.clone())) else { return };
             let Some(url) = icon_urls.and_then(|urls| urls.clone().into_iter().next()) else {
                 return;
             };
+            let commits = with(|state| state.pages.get(&id).map(|page| page.commits))
+                .flatten()
+                .unwrap_or_default();
             if let Some(host) = browser.host() {
-                let mut icon = BarkIcon::new(id);
+                let mut icon = BarkIcon::new(id, commits);
                 host.download_image(Some(&CefString::from(url.as_str())), 1, 64, 0, Some(&mut icon));
             }
         }
@@ -1657,6 +2515,8 @@ wrap_display_handler! {
 wrap_download_image_callback! {
     struct BarkIcon {
         id: i64,
+        // The document it is the icon of: one that arrives once the page has another is dropped.
+        commits: u64,
     }
 
     impl DownloadImageCallback {
@@ -1667,6 +2527,10 @@ wrap_download_image_callback! {
             image: Option<&mut Image>,
         ) {
             use base64::Engine as _;
+            let current = with(|state| state.pages.get(&self.id).map(|page| page.commits)).flatten();
+            if current != Some(self.commits) {
+                return;
+            }
             let png = image.and_then(|image| image.as_png(2., 1, None, None)).map(|binary| {
                 let mut bytes = vec![0; binary.size()];
                 binary.data(Some(&mut bytes), 0);
@@ -1684,6 +2548,15 @@ wrap_download_image_callback! {
             emit("Favicon", self.id, json!({ "icon": icon }));
         }
     }
+}
+
+/// What a browser's close is, when Chromium asks (`do_close`).
+enum Closing {
+    /// The shell closed it, or let it go before it was made: its view goes.
+    Ours(Option<Container>),
+    /// The page asked to close itself (`window.close()`), which the shell hears and decides.
+    Asked(i64),
+    Nothing,
 }
 
 wrap_life_span_handler! {
@@ -1715,7 +2588,7 @@ wrap_life_span_handler! {
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             // The page stays where it is, and the shell opens the link in a tab (`Open` in `view.ts`).
-            if let Some(id) = page_of(browser) {
+            if let Some(id) = shown_page(browser) {
                 use sys::cef_window_open_disposition_t as D;
                 let disposition = match sys::cef_window_open_disposition_t::from(target_disposition) {
                     D::CEF_WOD_NEW_BACKGROUND_TAB => "BackgroundTab",
@@ -1727,23 +2600,56 @@ wrap_life_span_handler! {
             1
         }
 
-        fn do_close(&self, _browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
-            // The shell closes its pages, and never their window.
+        fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
+            // The shell closes its pages, and never their window: Chromium's view leaves its container,
+            // which is the close of a browser in a view of the app's own.
+            let Some(browser) = browser else { return 1 };
+            let key = browser.identifier();
+            let closing = with(|state| {
+                if let Some((_, container)) = state.closing.get(&key) {
+                    return Closing::Ours(*container);
+                }
+                let Some(page) = state.ids.get(&key).and_then(|id| state.pages.get_mut(id)) else {
+                    return Closing::Nothing;
+                };
+                if std::mem::replace(&mut page.close_asked, true) {
+                    return Closing::Nothing;
+                }
+                state.ids.get(&key).map_or(Closing::Nothing, |id| Closing::Asked(*id))
+            })
+            .unwrap_or(Closing::Nothing);
+            match closing {
+                Closing::Ours(Some(container)) => teardown(container),
+                // As a WebKit page's `window.close()` is: the shell closes it, or keeps it.
+                Closing::Asked(id) => emit("Close", id, json!({})),
+                _ => {}
+            }
             1
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             let key = browser.identifier();
-            let id = with(|state| {
+            let gone = with(|state| {
+                state.starting.retain(|(at, _)| *at != key);
+                if let Some((id, container)) = state.closing.remove(&key) {
+                    return Some((id, container, None));
+                }
+                // Gone without the shell letting it go.
                 let id = state.ids.remove(&key)?;
-                state.pages.remove(&id);
-                state.profiles.remove(&id);
-                Some(id)
+                let page = state.pages.remove(&id)?;
+                Some((id, Some(page.container), Some(page)))
             })
             .flatten();
-            if let Some(id) = id {
+            let Some((id, container, page)) = gone else { return };
+            if let Some(mut page) = page {
                 forget_questions(id);
+                for (_, then) in page.answers.drain() {
+                    then(id, Err("The page closed".into()));
+                }
+            }
+            if let Some(container) = container {
+                release(id, container);
             }
         }
     }
@@ -1803,6 +2709,12 @@ wrap_find_handler! {
     }
 }
 
+/// Whether a request for `url` is of the page's own site, where it is or where it is going, rather than
+/// of something it loads (`mainFrame` of `Certificate`).
+fn main_frame_site(url: &str, shown: &str, navigating: Option<&str>) -> bool {
+    same_site(url, shown) || navigating.is_some_and(|navigating| same_site(url, navigating))
+}
+
 wrap_request_handler! {
     struct BarkRequests;
 
@@ -1830,12 +2742,19 @@ wrap_request_handler! {
             let Some(request) = request else { return 0 };
             let url = CefString::from(&request.url()).to_string();
             let scheme = url.split(':').next().unwrap_or_default().to_lowercase();
+            let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
+            let id = page_of(browser);
             if WEB_SCHEMES.contains(&scheme.as_str()) {
+                // Where its main frame goes, which a certificate or a sign-in of that site is the page's.
+                if main_frame && let Some(id) = id {
+                    with(|state| {
+                        state.pages.get_mut(&id).map(|page| page.navigating = Some(url.clone()))
+                    });
+                }
                 return 0;
             }
             // A link another app opens never loads here, whether or not the person lets it open.
-            let Some(id) = page_of(browser) else { return 1 };
-            let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
+            let Some(id) = id else { return 1 };
             let source = frame
                 .filter(|frame| frame.is_main() != 1)
                 .map(|frame| CefString::from(&frame.url()).to_string())
@@ -1866,9 +2785,10 @@ wrap_request_handler! {
                 host
             };
             let realm = realm.map(text).unwrap_or_default();
-            let (mut browser, callback) = (browser.clone(), callback.clone());
+            let asked = Crossing((browser.clone(), callback.clone()));
             // Chromium asks on its network thread; the pages are the main thread's.
-            later(0, Box::new(move || {
+            on_main(Box::new(move || {
+                let (mut browser, callback) = asked.into_inner();
                 let Some(id) = page_of(Some(&mut browser)) else { return callback.cancel() };
                 ask(
                     "SignIn",
@@ -1888,18 +2808,30 @@ wrap_request_handler! {
             ssl_info: Option<&mut Sslinfo>,
             callback: Option<&mut Callback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let Some(callback) = callback else { return 0 };
+            let Some(id) = page_of(browser) else {
+                callback.cancel();
+                return 1;
+            };
             let code = sys::cef_errorcode_t::from(cert_error) as i32;
-            // Chromium asks only of what a frame goes to.
+            let url = request_url.map(text).unwrap_or_default();
+            // Chromium asks only of what a frame goes to: the page's own site, or a frame's in it,
+            // which the shell refuses as it does WebKit's.
+            let main_frame = with(|state| {
+                state.pages.get(&id).is_some_and(|page| {
+                    main_frame_site(&url, &page.url, page.navigating.as_deref())
+                })
+            })
+            .unwrap_or(false);
             ask(
                 "Certificate",
                 id,
                 Question::Trust(callback.clone()),
                 json!({
-                    "url": request_url.map(text).unwrap_or_default(),
+                    "url": url,
                     "error": certificate_error(code),
                     "fingerprint": ssl_info.map(|info| fingerprint(info)).unwrap_or_default(),
-                    "mainFrame": true,
+                    "mainFrame": main_frame,
                 }),
             );
             1
@@ -1919,7 +2851,12 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let Some(callback) = callback else { return 0 };
+            // Not a page of the shell's: refused here, rather than in Chrome's own prompt.
+            let Some(id) = page_of(browser) else {
+                callback.cancel();
+                return 1;
+            };
             use sys::cef_media_access_permission_types_t as M;
             let audio = M::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
             let video = M::CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE as u32;
@@ -1950,12 +2887,16 @@ wrap_permission_handler! {
         fn on_show_permission_prompt(
             &self,
             browser: Option<&mut Browser>,
-            _prompt_id: u64,
+            prompt_id: u64,
             requesting_origin: Option<&CefString>,
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let Some(callback) = callback else { return 0 };
+            let Some(id) = page_of(browser) else {
+                callback.cont(PermissionRequestResult::DENY);
+                return 1;
+            };
             use sys::cef_permission_request_types_t as P;
             let camera = P::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32;
             let microphone = P::CEF_PERMISSION_TYPE_MIC_STREAM as u32;
@@ -1976,7 +2917,7 @@ wrap_permission_handler! {
             ask(
                 "Permission",
                 id,
-                Question::Prompt(callback.clone()),
+                Question::Prompt(callback.clone(), prompt_id),
                 json!({
                     "permissions": permissions,
                     "mainFrame": own_origin(id, &source),
@@ -1984,6 +2925,24 @@ wrap_permission_handler! {
                 }),
             );
             1
+        }
+
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            // The prompt went without the shell's answer (the page left, or closed): the question goes
+            // with it, and an answer that comes after settles nothing.
+            let gone = with(|state| {
+                let serial = state.questions.iter().find_map(|(serial, (_, question))| {
+                    matches!(question, Question::Prompt(_, id) if *id == prompt_id).then_some(*serial)
+                })?;
+                state.questions.remove(&serial)
+            })
+            .flatten();
+            drop(gone);
         }
     }
 }
@@ -2008,25 +2967,42 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(browser), Some(item), Some(callback)) = (browser, download_item, callback)
-            else {
-                return 0;
-            };
-            let key = browser.identifier();
+            // Never `0`, which has Chrome save the download where it would, unasked: one that cannot
+            // be placed is cancelled, by letting `callback` go unanswered.
+            let (Some(item), Some(callback)) = (download_item, callback) else { return 1 };
+            let key = item.id();
+            let browser = browser.map(|browser| browser.identifier());
             let url = CefString::from(&item.url()).to_string();
-            let Some((page, profile, shell)) = with(|state| {
-                let page = *state.ids.get(&key)?;
-                let profile = state.pages.get(&page)?.profile.clone();
-                let started = state.starting.iter().position(|(at, from)| *at == key && *from == url);
+            let original = CefString::from(&item.original_url()).to_string();
+            let placed = with(|state| {
+                let page = browser.and_then(|browser| state.ids.get(&browser).copied());
+                let profile = page.and_then(|page| state.pages.get(&page)).map(|page| page.profile.clone());
+                let (Some(page), Some(profile), false) = (page, profile, state.ended.contains(&key))
+                else {
+                    // No page of the shell's: it ends here, unheard of.
+                    let item = state.downloads.remove(&key).and_then(|download| download.flow.item);
+                    state.ended.insert(key);
+                    return Err(item);
+                };
+                let started = state.starting.iter().position(|(at, from)| {
+                    Some(*at) == browser && (*from == original || *from == url)
+                });
                 let shell = started.map(|at| state.starting.remove(at)).is_some();
-                state.downloads.insert(
-                    item.id(),
-                    Download { before: Some(callback.clone()), ..Default::default() },
-                );
-                Some((page, profile, shell))
+                let download = state.downloads.entry(key).or_default();
+                download.announced = true;
+                download.profile = profile.clone();
+                let steps = download.flow.before(callback.clone());
+                Ok((page, profile, shell, steps))
             })
-            .flatten() else {
-                return 0;
+            .unwrap_or(Err(None));
+            let (page, profile, shell, steps) = match placed {
+                Ok(placed) => placed,
+                Err(item) => {
+                    if let Some(item) = item {
+                        item.cancel();
+                    }
+                    return 1;
+                }
             };
             let mut fields = json!({
                 "profile": profile,
@@ -2039,7 +3015,9 @@ wrap_download_handler! {
             if item.total_bytes() > 0 {
                 fields["total"] = item.total_bytes().into();
             }
-            emit("Download", download_id(item.id()), fields);
+            emit("Download", i64::from(key), fields);
+            run_steps(steps);
+            beat();
             1
         }
 
@@ -2051,7 +3029,6 @@ wrap_download_handler! {
         ) {
             let Some(item) = download_item else { return };
             let key = item.id();
-            let id = download_id(key);
             let ended = if item.is_complete() == 1 {
                 Some("Completed")
             } else if item.is_canceled() == 1 {
@@ -2061,32 +3038,57 @@ wrap_download_handler! {
             } else {
                 None
             };
-            let Some(cancel) = with(|state| {
-                let found = state.downloads.get_mut(&key)?;
-                if let Some(callback) = &callback {
-                    found.item = Some((*callback).clone());
+            let found = with(|state| {
+                if state.ended.contains(&key) {
+                    return None;
                 }
-                let cancel = std::mem::take(&mut found.cancelled);
+                // The first word of it may come before `on_before_download`.
+                let download = state.downloads.entry(key).or_default();
+                let steps = callback
+                    .map(|callback| download.flow.item(callback.clone()))
+                    .unwrap_or_default();
+                let (announced, cancelled) = (download.announced, download.flow.cancelled);
                 if ended.is_some() {
                     state.downloads.remove(&key);
+                    state.ended.insert(key);
                 }
-                Some(cancel)
+                Some((steps, announced, cancelled))
             })
-            .flatten() else {
+            .flatten();
+            let Some((steps, announced, cancelled)) = found else { return };
+            run_steps(steps);
+            beat();
+            if !announced {
                 return;
-            };
+            }
+            let id = i64::from(key);
             if let Some(state) = ended {
                 return emit("DownloadDone", id, json!({ "state": state }));
             }
-            if cancel && let Some(callback) = callback {
-                return callback.cancel();
+            if !cancelled {
+                emit(
+                    "DownloadProgress",
+                    id,
+                    json!({ "received": item.received_bytes(), "total": item.total_bytes().max(0) }),
+                );
             }
-            emit(
-                "DownloadProgress",
-                id,
-                json!({ "received": item.received_bytes(), "total": item.total_bytes().max(0) }),
-            );
         }
+    }
+}
+
+/// What a page waited to hear from the DevTools protocol, answered as failed: the agent went, and with it
+/// every answer it had not given.
+fn devtools_gone(id: i64, why: &str) {
+    let answers: Vec<Answer> = with(|state| {
+        state
+            .pages
+            .get_mut(&id)
+            .map(|page| page.answers.drain().map(|(_, then)| then).collect())
+    })
+    .flatten()
+    .unwrap_or_default();
+    for then in answers {
+        then(id, Err(why.into()));
     }
 }
 
@@ -2122,12 +3124,20 @@ wrap_dev_tools_message_observer! {
             // Answered outside CEF's call, so what follows may send the page another message.
             later(0, Box::new(move || then(id, answer)));
         }
+
+        fn on_dev_tools_agent_detached(&self, browser: Option<&mut Browser>) {
+            let Some(id) = page_of(browser) else { return };
+            later(0, Box::new(move || devtools_gone(id, "The page's DevTools agent went")));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Trail, certificate_error, download_id, level, origin_of, step};
+    use super::{
+        Flow, Step, Trail, certificate_error, host_of, level, main_frame_site, origin_of,
+        same_site, sent_to, step,
+    };
     use serde_json::json;
 
     #[test]
@@ -2151,35 +3161,171 @@ mod tests {
     }
 
     #[test]
+    fn an_origin_knows_its_scheme_in_any_case() {
+        assert_eq!(
+            origin_of("HTTPS://Example.com:443/").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            origin_of("HTTP://example.com:8080").as_deref(),
+            Some("http://example.com:8080")
+        );
+        assert_eq!(
+            origin_of("https://[::1]:443/").as_deref(),
+            Some("https://[::1]")
+        );
+        assert_eq!(origin_of("https://example.com:x/"), None);
+    }
+
+    #[test]
+    fn a_certificate_is_the_pages_own_where_it_is_or_goes() {
+        // Where the page is.
+        assert!(main_frame_site(
+            "https://a.test/x",
+            "https://a.test:443/",
+            None
+        ));
+        // Where it goes, before it gets there.
+        assert!(main_frame_site(
+            "https://b.test:8443/",
+            "https://a.test/",
+            Some("https://b.test:8443/start")
+        ));
+        // A frame of another site, or another port.
+        assert!(!main_frame_site(
+            "https://frame.test/",
+            "https://a.test/",
+            Some("https://a.test/next")
+        ));
+        assert!(!main_frame_site(
+            "https://a.test:8443/",
+            "https://a.test/",
+            None
+        ));
+        assert!(!main_frame_site("https://a.test/", "", None));
+        assert!(same_site("http://A.test/", "http://a.test:80/x"));
+    }
+
+    #[test]
+    fn a_cookie_is_cleared_with_the_hosts_it_is_sent_to() {
+        let host = host_of("https://www.Example.com:8443").unwrap();
+        assert_eq!(host, "www.example.com");
+        assert!(sent_to("www.example.com", &host));
+        assert!(sent_to(".example.com", &host));
+        assert!(sent_to(".www.example.com", &host));
+        assert!(sent_to(".EXAMPLE.com", &host));
+        assert!(!sent_to("example.com", &host));
+        assert!(!sent_to(".ample.com", &host));
+        assert!(!sent_to(".other.com", &host));
+        assert!(!sent_to("api.www.example.com", &host));
+    }
+
+    #[test]
     fn a_certificate_error_has_chromiums_name() {
         assert_eq!(certificate_error(-202), "net::ERR_CERT_AUTHORITY_INVALID");
         assert_eq!(certificate_error(-999), "net::ERR_CERT_INVALID");
     }
 
-    #[test]
-    fn a_download_has_a_negative_id() {
-        assert_eq!(download_id(0), -1);
-        assert_eq!(download_id(41), -42);
+    fn at(index: i32, urls: &[&str]) -> Trail {
+        Trail {
+            index,
+            total: urls.len() as i32,
+            urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+        }
     }
 
     #[test]
     fn a_step_says_how_the_page_moved_along_its_history() {
-        let at = |index, total| Trail { index, total };
-        assert_eq!(step(at(0, 0), at(0, 1), false), json!({ "entry": "Push" }));
-        assert_eq!(step(at(0, 1), at(1, 2), false), json!({ "entry": "Push" }));
-        // A new page after going Back drops what was ahead.
-        assert_eq!(step(at(0, 3), at(1, 2), false), json!({ "entry": "Push" }));
         assert_eq!(
-            step(at(1, 2), at(1, 2), false),
+            step(&Trail::default(), &at(0, &["a"]), false),
+            json!({ "entry": "Push" })
+        );
+        assert_eq!(
+            step(&at(0, &["a"]), &at(1, &["a", "b"]), false),
+            json!({ "entry": "Push" })
+        );
+        // A new page after going Back drops what was ahead.
+        assert_eq!(
+            step(&at(0, &["a", "b", "c"]), &at(1, &["a", "d"]), false),
+            json!({ "entry": "Push" })
+        );
+        assert_eq!(
+            step(&at(1, &["a", "b"]), &at(1, &["a", "c"]), false),
             json!({ "entry": "Replace" })
         );
         assert_eq!(
-            step(at(2, 3), at(0, 3), true),
+            step(&at(2, &["a", "b", "c"]), &at(0, &["a", "b", "c"]), true),
             json!({ "entry": "Move", "by": -2 })
         );
         assert_eq!(
-            step(at(0, 3), at(1, 3), true),
+            step(&at(0, &["a", "b", "c"]), &at(1, &["a", "b", "c"]), true),
             json!({ "entry": "Move", "by": 1 })
         );
+    }
+
+    #[test]
+    fn forward_onto_an_entry_in_the_document_is_a_move() {
+        // Back from `#b` to `#a` and Forward again: in the document, so Chromium says no Back or
+        // Forward of it, but the entry was there.
+        assert_eq!(
+            step(&at(0, &["/#a", "/#b"]), &at(1, &["/#a", "/#b"]), false),
+            json!({ "entry": "Move", "by": 1 })
+        );
+        // A new entry in its place, at another address, is a new one.
+        assert_eq!(
+            step(&at(0, &["/#a", "/#b"]), &at(1, &["/#a", "/#c"]), false),
+            json!({ "entry": "Push" })
+        );
+    }
+
+    #[test]
+    fn a_download_cancelled_before_it_has_a_place_lets_its_callback_go() {
+        let mut flow = Flow::<&str, &str>::default();
+        assert_eq!(flow.before("before"), vec![]);
+        assert_eq!(flow.cancel(), vec![Step::Let("before")]);
+        // Nothing more is done of a cancelled download, and it is cancelled once.
+        assert_eq!(flow.to("/tmp/a".into()), vec![]);
+        assert_eq!(flow.cancel(), vec![]);
+        assert_eq!(flow.item("item"), vec![Step::Cancel("item")]);
+        assert_eq!(flow.pause(true), vec![]);
+    }
+
+    #[test]
+    fn a_download_heard_of_first_by_its_progress_is_placed_when_asked() {
+        let mut flow = Flow::<&str, &str>::default();
+        assert_eq!(flow.item("item"), vec![]);
+        assert_eq!(flow.item("item"), vec![]);
+        assert_eq!(flow.before("before"), vec![]);
+        assert_eq!(
+            flow.to("/tmp/a".into()),
+            vec![Step::Place("before", "/tmp/a".into())]
+        );
+        assert_eq!(flow.to("/tmp/b".into()), vec![]);
+        assert_eq!(flow.cancel(), vec![Step::Cancel("item")]);
+    }
+
+    #[test]
+    fn a_pause_asked_before_chromium_can_pause_is_kept_for_it() {
+        let mut flow = Flow::<&str, &str>::default();
+        assert_eq!(flow.before("before"), vec![]);
+        assert_eq!(
+            flow.to("/tmp/a".into()),
+            vec![Step::Place("before", "/tmp/a".into())]
+        );
+        assert_eq!(flow.pause(true), vec![]);
+        assert_eq!(flow.item("item"), vec![Step::Pause("item")]);
+        assert_eq!(flow.pause(false), vec![Step::Resume("item")]);
+    }
+
+    #[test]
+    fn a_download_cancelled_with_its_item_is_cancelled_through_it() {
+        let mut flow = Flow::<&str, &str>::default();
+        assert_eq!(flow.item("item"), vec![]);
+        assert_eq!(flow.before("before"), vec![]);
+        assert_eq!(
+            flow.cancel(),
+            vec![Step::Let("before"), Step::Cancel("item")]
+        );
+        assert_eq!(flow.before("late"), vec![Step::Let("late")]);
     }
 }
