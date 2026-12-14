@@ -217,11 +217,17 @@ Run these from the repository root after installing dependencies. The default su
 build, window or network. A file filter selects a group and `-t` matches test names.
 
 ```sh
+bun run test:play
+bun run test:play Preferences -t "custom search"
 bun run test:rune
-bun run test:rune Flows
+bun run test:rune rune/Flows
 bun run test:rune Flows -t "switches profiles"
 bun run test:rune Styles -t "start page"
 ```
+
+Start with [Effect UI Play](../CONTRIBUTING.md#testing-browser-interactions) for interactions.
+`test:rune` includes the Play suite and all other tests under `apps/ui/src`. Use the Rune
+fixtures when you need the renderer's input handling, patches or native screenshots.
 
 For a single layout or overlay, seed [documentFixture](../apps/ui/src/rune/fixture.ts) with the
 state you want. For a user flow, add a `*.test.ts` file under `apps/ui/src/rune`. Each
