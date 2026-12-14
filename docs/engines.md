@@ -293,9 +293,14 @@ Natively, CEF runs in Rune's run loop with an external message pump.
   so an agent that replaces it keeps its own answers. An isolated world is kept only for the document it
   was made in.
 - Titles, Find, zoom, muting, printing, Developer Tools, crashes and links opened in a new tab reach the
-  shell. A popup, and a plain link pressed with ⌘ (a tab behind), ⇧⌘ (a tab in front), ⇧ (a window) or the
-  middle button (`OnOpenURLFromTab`), opens where it was asked, and the page stays where it is.
-  `view-source:` pages are Chromium's own.
+  shell. A plain link pressed with ⌘ (a tab behind), ⇧⌘ (a tab in front), ⇧ (a window) or the middle
+  button (`OnOpenURLFromTab`), and a window the page opens with no size, opens where it was asked, and the
+  page stays where it is. A window it opens with a size or `popup` (a sign-in) is made by CEF in a window
+  of its own beside the browser's, keeping its opener
+  ([`popups.rs`](../apps/shell/native/chromium/src/popups.rs)). An element shown full screen fills the
+  window (`FullScreen`), and the tab's sound is its media elements'
+  ([`sound-page.ts`](../apps/shell/src/engine/chromium/sound-page.ts)). `view-source:` pages are
+  Chromium's own.
 - A page's `alert`, `confirm`, `prompt` and the question before it leaves are sheets over its window, one
   at a time and only while the page shows (`PageDialogs`, in `BarkHost`'s
   [`Dialogs.swift`](../apps/shell/native/macos/Dialogs.swift), which WebKit's pages use too). A smoke run
@@ -436,8 +441,9 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
   the sites whose rule says so, and WebKit's runs WebKit alone. Offscreen the two run at once; on screen they take turns, since a press goes to the
   window in front. Each line says which engine it is of (`[chromium]`, `[webkit]`).
-  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener, Find selecting its match and a
-  page's sound are checked in WebKit alone (see [Chromium in Rune](rune-chromium.md)); clearing a search
+  `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener and a page's media sound are
+  checked in both; Find selecting its match and Web Audio heard in WebKit alone, and an element's full
+  screen filling the window in Chromium alone, when Chromium grants it to the window (see [Chromium in Rune](rune-chromium.md)); clearing a search
   is checked in Chromium by a search for the same words starting again where the first did. A page's
   dialogs are checked offscreen too, since a hidden window takes a sheet. A press on a page
   (`testClick`) names the engine of the page pressed. On screen, a run that is stopped or times out ends

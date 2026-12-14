@@ -23,7 +23,7 @@ snapshots, crashes, links opened in a new tab or window (a popup, and a plain li
 or the middle button), `view-source:` pages, a page's `alert`, `confirm`, `prompt` and the question
 before it leaves, and cookies for carrying sign-ins between engines.
 
-## Stage 2: what a page asks of the browser (mostly done)
+## Stage 2: what a page asks of the browser (done)
 
 Each of these is a `transport.ts` event that WebKit's pages already send, which CEF now sends too:
 
@@ -37,17 +37,27 @@ Each of these is a `transport.ts` event that WebKit's pages already send, which 
 | Clearing a site's data and the cache | DevTools `Storage.clearDataForOrigin` and `Network.clearBrowserCache`      |
 | Clearing a profile's data            | Each origin it knows, as a site's; its folder, before Chromium opens it    |
 | A page's dialogs                     | `CefJSDialogHandler`, as sheets, as WebKit's pages show theirs             |
+| `window.open` windows (sign-ins)     | `OnBeforePopup`: CEF makes the popup in a window's container of Swift's    |
+| Full screen                          | `OnFullscreenModeChange`, to `FullScreen`: the page fills the window       |
+| The tab's sound indicator            | The page's media elements, told through the media binding, to `Audio`      |
 
-Still to come:
+A window a page opens with a size or `popup` (a sign-in, a payment sheet) is made by CEF itself
+([`popups.rs`](../apps/shell/native/chromium/src/popups.rs)), in a window beside the browser's that
+[`Popups.swift`](../apps/shell/native/chromium/Popups.swift) makes, as WebKit's pages open theirs: it keeps
+`window.opener`, is no tab, closes with its page, and asks what it asks of the browser (signing in, a
+certificate, the camera, a link for another app, a download) as its page; its dialogs are sheets over
+its own window. Any other window a page opens is a tab, as before, and a link the shell lets be a window
+(`popup`) opens the same way, with no opener. An element shown full screen is the page's `FullScreen`,
+which the browser answers as Electron's did: the window goes full screen with the page filling it, and
+comes back as it was. CEF tells only an `AudioHandler` that a page plays, and one takes the sound from the
+speakers, so each frame says instead whether a media element of its own plays with its sound on
+([`sound-page.ts`](../apps/shell/src/engine/chromium/sound-page.ts), counted per page in `sound.rs`). Web
+Audio is not heard this way: a Chromium page that plays only through an `AudioContext` shows no sound, and
+a muted page still counts as heard, as Chromium leaves the page playing. The smoke run checks a popup's
+opener and a page's media sound in both engines, Web Audio in WebKit alone, and an element's full screen
+filling the window in Chromium, when Chromium grants it: it grants full screen only to a window in front,
+which a hidden window, or another engine's run beside it, often is not.
 
-| Missing                                | How                                                                                       |
-| -------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `window.open` windows (sign-in popups) | Let CEF make the popup in a container of the shell's, so it keeps its opener (`popup`)    |
-| Full screen                            | `OnFullscreenModeChange`, filling the window with the page's container                    |
-| The tab's sound indicator              | Polling `HTMLMediaElement`s, since CEF's `AudioHandler` takes the sound from the speakers |
-
-Today a page's popup opens as a tab, without its opener, which is why the smoke run checks an opener in
-WebKit alone, and a tab has no sound indicator, which is why it checks a page's sound in WebKit alone.
 Clearing a profile's data clears each origin the profile knows (`Known` in `bark-chromium`): every origin
 its pages and their frames went to, kept beside its data so the list outlives the process. Data a site
 stored partitioned under another site, as a third-party frame does, is keyed by both, and is cleared
