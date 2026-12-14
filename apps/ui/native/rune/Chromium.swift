@@ -28,9 +28,6 @@ public func chromiumInstall(_ command: ChromiumCommand) {
 /// Whether `NSApplication.sendEvent` is under way, which Chromium asks the app (`CrAppProtocol`).
 private var handlingSendEvent = false
 
-/// Gives Rune's `NSApp` what Chromium asks of the app it runs in: `CefAppProtocol`, whose methods say
-/// whether an event is being sent, and a `sendEvent:` that says so. The class is winit's, so its methods
-/// are added as it runs rather than by subclassing it.
 /// Whether the app says what it uses `permission` for, as a WebKit page's asking does (`described`).
 @_cdecl("bark_chromium_described")
 public func chromiumDescribed(_ permission: UnsafePointer<CChar>) -> Bool {
@@ -52,9 +49,16 @@ public func chromiumOpen(_ url: UnsafePointer<CChar>) {
   if let url = URL(string: String(cString: url)) { NSWorkspace.shared.open(url) }
 }
 
+/// Whether `NSApp`'s class was given Chromium's methods: adding them twice would wrap `sendEvent:` twice.
+private var chromiumAppReady = false
+
+/// Gives Rune's `NSApp` what Chromium asks of the app it runs in: `CefAppProtocol`, whose methods say
+/// whether an event is being sent, and a `sendEvent:` that says so. The class is winit's, so its methods
+/// are added as it runs rather than by subclassing it.
 @_cdecl("bark_chromium_app")
 public func chromiumApp() {
-  guard let app = NSApp, let type: AnyClass = object_getClass(app) else { return }
+  guard !chromiumAppReady, let app = NSApp, let type: AnyClass = object_getClass(app) else { return }
+  chromiumAppReady = true
   let isHandling: @convention(block) (AnyObject) -> ObjCBool = { _ in ObjCBool(handlingSendEvent) }
   let setHandling: @convention(block) (AnyObject, ObjCBool) -> Void = { _, value in
     handlingSendEvent = value.boolValue
@@ -91,51 +95,78 @@ public func chromiumApp() {
   }
 }
 
-/// Handles the command when it is a Chromium page's, or names Chromium: `true` when it did.
+/// Gives back the container `create` handed Rust (`passRetained`), once Chromium's browser is gone from it
+/// or was never made: until then CEF may still hold the view. A page whose browser went without the shell
+/// letting it go leaves the window too.
+@_cdecl("bark_chromium_release")
+public func chromiumRelease(_ id: Int, _ pointer: UnsafeMutableRawPointer) {
+  let view = Unmanaged<ChromiumView>.fromOpaque(pointer).takeRetainedValue()
+  if chromiumViews[id] === view {
+    chromiumViews.removeValue(forKey: id)
+    view.removeFromSuperview()
+  }
+}
+
+/// Takes Chromium's view out of the container, as the close of a browser whose view is a child of the app's
+/// own asks (`do_close`): the view goes, and the browser with it (`on_before_close`).
+@_cdecl("bark_chromium_teardown")
+public func chromiumTeardown(_ pointer: UnsafeMutableRawPointer) {
+  let view = Unmanaged<ChromiumView>.fromOpaque(pointer).takeUnretainedValue()
+  // In a pool of its own, so the view goes now even where no run loop turns to drain one, as when the
+  // app quits (`shutdown` in `chromium.rs`).
+  autoreleasepool { view.subviews.forEach { $0.removeFromSuperview() } }
+}
+
+/// What Swift itself says of a Chromium page or request, tagged as everything Chromium says is.
+private func chromiumEmit(_ tag: String, _ id: Int, _ fields: Object) {
+  var tagged = fields
+  tagged["engine"] = "chromium"
+  emit(tag, id, tagged)
+}
+
+/// Handles every command that names `engine: "chromium"`, and only those: `true` when it did. AppKit's
+/// part of a page (where its container is, whether it shows, its corners) is done here, and everything
+/// else is Chromium's. A command for a page that is gone is dropped; Rust answers a request's `serial`.
 func chromiumPage(_ op: String, _ id: Int, _ cmd: Object, _ json: UnsafePointer<CChar>) -> Bool {
-  let named = cmd["engine"] as? String == "chromium"
-  if op == "create" && named {
-    guard let send = chromiumCommand else {
-      emit("Failed", id, ["message": "This build of Bark has no Chromium"])
-      return true
+  guard cmd["engine"] as? String == "chromium" else { return false }
+  guard let send = chromiumCommand else {
+    if op == "create" {
+      chromiumEmit("Failed", id, ["message": "This build of Bark has no Chromium"])
+    } else if let serial = cmd["serial"] as? Int {
+      chromiumEmit("Result", serial, ["value": NSNull(), "error": "This build of Bark has no Chromium"])
     }
+    return true
+  }
+  if op == "create" {
     let view = ChromiumView()
     view.wantsLayer = true
     chromiumViews[id] = view
-    send(json, Unmanaged.passUnretained(view).toOpaque())
+    // Rust holds the container until Chromium is done with it (`bark_chromium_release`).
+    send(json, Unmanaged.passRetained(view).toOpaque())
     return true
   }
-  // A session's request of Chromium's: its cookies and its data.
-  if named {
-    if let send = chromiumCommand {
-      send(json, nil)
-    } else if let serial = cmd["serial"] as? Int {
-      reply(serial, nil, invalid)
-    }
-    return true
-  }
-  // A download of Chromium's, which has a negative id as its pages do.
-  if op.hasPrefix("download"), let download = cmd["download"] as? Int, download < 0 {
-    chromiumCommand?(json, nil)
-    return true
-  }
-  guard let view = chromiumViews[id] else { return false }
+  let view = chromiumViews[id]
   switch op {
-  case "bounds": view.frame = cmd.rect
-  case "visible": view.isHidden = cmd["value"] as? Bool != true
+  case "bounds":
+    guard let view else { return true }
+    view.frame = cmd.rect
+    followWindow(view)
+  case "visible": view?.isHidden = cmd["value"] as? Bool != true
   case "radius":
-    view.layer?.cornerRadius = cmd.number("value")
-    view.layer?.masksToBounds = true
+    view?.layer?.cornerRadius = cmd.number("value")
+    view?.layer?.masksToBounds = true
   case "focus":
+    guard let view else { return true }
     view.window?.makeFirstResponder(view.subviews.first ?? view)
-    chromiumCommand?(json, nil)
+    send(json, nil)
   case "dispose":
-    chromiumCommand?(json, nil)
-    view.removeFromSuperview()
+    // The container leaves the window now, and is let go once Chromium's browser is gone from it.
+    view?.removeFromSuperview()
     chromiumViews.removeValue(forKey: id)
+    send(json, nil)
   // Chromium draws its own page's background.
   case "background": break
-  default: chromiumCommand?(json, nil)
+  default: send(json, nil)
   }
   return true
 }

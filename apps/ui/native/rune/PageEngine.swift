@@ -528,13 +528,24 @@ func answerChallenge(
   }
 }
 
+/// The question `serial` asks, taken from `asked` only when the page it is the answer for asked it: an
+/// answer meant for a page of another engine, or for one that closed, never settles another's question.
+private func taken<Value>(_ asked: inout [Int: Value], _ serial: Int, _ page: Int?, _ of: (Value) -> Int)
+  -> Value?
+{
+  guard let found = asked[serial], of(found) == page else { return nil }
+  asked[serial] = nil
+  return found
+}
+
 /// The shell's answers. Whether it handled `op`.
 func answerPage(_ op: String, _ cmd: Object) -> Bool {
   let serial = cmd["serial"] as? Int ?? 0
+  let page = cmd["id"] as? Int
   let allowed = cmd["value"] as? Bool ?? false
   switch op {
   case "credentials":
-    guard let asked = signIns.removeValue(forKey: serial) else { return true }
+    guard let asked = taken(&signIns, serial, page, { $0.page }) else { return true }
     if let name = cmd["username"] as? String, let password = cmd["password"] as? String {
       // Kept for the session, as a browser does, and never in the keychain.
       asked.answer(.useCredential, URLCredential(user: name, password: password, persistence: .forSession))
@@ -543,7 +554,7 @@ func answerPage(_ op: String, _ cmd: Object) -> Bool {
       asked.answer(.performDefaultHandling, nil)
     }
   case "trust":
-    guard let asked = trusts.removeValue(forKey: serial) else { return true }
+    guard let asked = taken(&trusts, serial, page, { $0.page }) else { return true }
     if allowed {
       SecTrustSetExceptions(asked.trust, SecTrustCopyExceptions(asked.trust))
       asked.answer(.useCredential, URLCredential(trust: asked.trust))
@@ -552,11 +563,11 @@ func answerPage(_ op: String, _ cmd: Object) -> Bool {
       asked.answer(.performDefaultHandling, nil)
     }
   case "external":
-    guard let asked = externals.removeValue(forKey: serial) else { return true }
+    guard let asked = taken(&externals, serial, page, { $0.page }) else { return true }
     externalAnswered[asked.page] = CACurrentMediaTime()
     if allowed { NSWorkspace.shared.open(asked.url) }
   case "permission":
-    permissionAsks.removeValue(forKey: serial)?.decide(allowed)
+    taken(&permissionAsks, serial, page, { $0.page })?.decide(allowed)
   default: return false
   }
   return true

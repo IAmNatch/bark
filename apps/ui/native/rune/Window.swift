@@ -352,7 +352,11 @@ public func command(_ json: UnsafePointer<CChar>) {
     surfaces[id] = SurfaceView(id)
     return
   }
-  if chromiumPage(op, id, cmd, json) { return }
+  // Every command for Chromium names it (`engine`), whatever its id; nothing else reaches Chromium.
+  if chromiumPage(op, id, cmd, json) {
+    if op == "bounds" { toast.place() }
+    return
+  }
   if let surface = surfaces[id] {
     surface.receive(op, cmd)
     if op == "bounds" {
