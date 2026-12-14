@@ -48,7 +48,9 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["adapter", ["portable", "engine"]],
 	["desktop", ["portable", "engine", "sync-host"]],
 	["host", ["sync-host", "browser", "desktop", "portable", "engine", "ui", "rune", "trial"]],
-	["trial", ["browser", "portable", "engine"]],
+	// Trials run the browser against the engines a build really has, as the host does: they wire Chromium's
+	// adapter beside the memory host's WebKit, and the smoke launcher asks the macOS build which it has.
+	["trial", ["browser", "portable", "engine", "adapter/chromium", "desktop"]],
 	["integration-test", ["browser", "portable", "trial", "ui", "rune"]],
 ])
 const errors: string[] = []
