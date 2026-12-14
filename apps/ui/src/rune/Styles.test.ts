@@ -474,6 +474,19 @@ it("draws the top bar on the page's colour, with one card round the bar and the 
 	expect(compute(part("split-pane")).attrs.shadow).toBeUndefined()
 })
 
+it("washes the start page's field and hovers in ink when no page colour is known", () => {
+	const [theme] = PRESET_THEMES
+	if (!theme) throw new Error("no preset theme")
+	// The bar and the start page are the white surface: a white wash on it would not show.
+	const light = themePaint({ backdrop: backdropOf(theme, "Light"), page: null })
+	expect(light).toMatchObject({ surface: "#ffffff", "bar-hover": "#0000000d", "bar-pressed": "#00000017" })
+	expect(light["ink-hover"]).toBe("#ffffff61")
+	// On the dark surface the white washes show, as they do on the sidebar.
+	const dark = themePaint({ backdrop: backdropOf(theme, "Dark"), page: null })
+	expect(dark["bar-hover"]).toBe(dark["ink-hover"])
+	expect(dark["bar-pressed"]).toBe(dark["ink-pressed"])
+})
+
 it("gives the bar the scheme, accent and warning ink of the page it sits on", () => {
 	const [theme] = PRESET_THEMES
 	if (!theme) throw new Error("no preset theme")
