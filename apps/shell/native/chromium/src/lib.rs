@@ -18,7 +18,7 @@ use cef::*;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ffi::{CStr, CString, c_char, c_void},
     io::Write,
     path::PathBuf,
@@ -88,6 +88,20 @@ unsafe extern "C" {
     fn bark_chromium_release(id: i64, view: *mut c_void);
     /// Takes Chromium's view out of a page's container, which ends its browser.
     fn bark_chromium_teardown(view: *mut c_void);
+    /// A container for a sweeper (`with_target`), in no window, lent as a page's is (`passRetained`).
+    fn bark_chromium_container() -> *mut c_void;
+    /// Shows a page's dialog as a sheet over its window, and gives `done` the answer once (`dialog`).
+    fn bark_chromium_dialog(
+        id: i64,
+        kind: *const c_char,
+        origin: *const c_char,
+        message: *const c_char,
+        fill: *const c_char,
+        context: *mut c_void,
+        done: extern "C" fn(*mut c_void, bool, *const c_char),
+    );
+    /// Takes away the page's dialogs, answered as dismissed.
+    fn bark_chromium_dismiss(id: i64);
     static _dispatch_main_q: c_void;
     fn dispatch_async_f(
         queue: *const c_void,
@@ -179,18 +193,19 @@ fn on_main(work: Box<dyn FnOnce() + Send>) {
     dispatch(0, Box::into_raw(Box::new(work)).cast(), run_boxed);
 }
 
-/// A CEF object taken from the thread CEF called on to the main thread.
-struct Crossing<T>(T);
+/// The browser and callback of a server's sign-in, taken from Chromium's network thread, where it asks
+/// (`auth_credentials`), to the main thread, where its page is.
+struct SignInCrossing(Browser, AuthCallback);
 
-// SAFETY: only CEF's reference-counted objects cross in it (a browser, a callback), whose counts are
-// atomic and whose methods CEF lets any thread of the browser process call.
-unsafe impl<T> Send for Crossing<T> {}
+// SAFETY: a `Browser` and an `AuthCallback` are CEF's reference-counted objects, whose counts are atomic
+// and whose methods CEF lets any thread of the browser process call; nothing else crosses in this.
+unsafe impl Send for SignInCrossing {}
 
-impl<T> Crossing<T> {
-    /// What crossed. A closure that calls this holds the whole `Crossing`, which is `Send`, rather than
-    /// the field alone, which is not.
-    fn into_inner(self) -> T {
-        self.0
+impl SignInCrossing {
+    /// What crossed. A closure that calls this holds the whole `SignInCrossing`, which is `Send`, rather
+    /// than its fields alone, which are not.
+    fn into_inner(self) -> (Browser, AuthCallback) {
+        (self.0, self.1)
     }
 }
 
@@ -244,6 +259,7 @@ fn busy() -> bool {
                 || !state.closing.is_empty()
                 || !state.downloads.is_empty()
                 || !state.held.is_empty()
+                || !state.sweepers.is_empty()
         })
         .unwrap_or(false)
 }
@@ -401,9 +417,10 @@ struct Page {
     /// Its Back and Forward as last told.
     trail: Trail,
     loading: bool,
-    /// The address whose load failed: the end of it is said as that, not as a finish. A later document
-    /// at another address clears it, so a load another cut short does not keep the next from finishing.
-    failed: Option<String>,
+    /// The load that failed: the end of it is said as that, not as a finish. A later document at another
+    /// address clears it, so a load another cut short does not keep the next from finishing, and so does
+    /// any document after a load that was only stopped (`aborted`), which shows no page of its failure.
+    failed: Option<Failure>,
     /// How many documents it has committed, to tell an address change of a new document from one in it.
     commits: u64,
     url: String,
@@ -417,7 +434,6 @@ struct Page {
     find: Search,
     /// The isolated worlds made in its document, by the shell's number for each.
     worlds: HashMap<i64, i64>,
-    answers: HashMap<i32, Answer>,
     /// The profile it is in, whose downloads and data are its.
     profile: String,
     /// When the person last answered its question about another app: until `EXTERNAL_QUIET_MS` after,
@@ -441,6 +457,17 @@ struct Making {
     /// It was made at the address the shell sent it to.
     sent: bool,
 }
+
+/// A main frame's load that failed, at `url`.
+struct Failure {
+    url: String,
+    /// Stopped (`ERR_ABORTED`) rather than failed: Chromium shows nothing for it, so the next document,
+    /// even at the same address (a reload), is not its error page.
+    aborted: bool,
+}
+
+/// Chromium's error for a load that was stopped, or replaced by another.
+const ERR_ABORTED: i32 = -3;
 
 /// A question a page waits on, until the shell answers it with its serial (`transport.ts`).
 enum Question {
@@ -470,6 +497,8 @@ enum Step<B, I> {
 struct Flow<B, I> {
     before: Option<B>,
     item: Option<I>,
+    /// Chromium was told where it goes, and writes it there until it is cancelled through `item`.
+    placed: bool,
     cancelled: bool,
     /// A pause or resume the shell asked for before Chromium gave what does it.
     paused: Option<bool>,
@@ -480,6 +509,7 @@ impl<B, I> Default for Flow<B, I> {
         Flow {
             before: None,
             item: None,
+            placed: false,
             cancelled: false,
             paused: None,
         }
@@ -517,11 +547,11 @@ impl<B, I: Clone> Flow<B, I> {
         if self.cancelled {
             return vec![];
         }
-        self.before
-            .take()
-            .map(|before| Step::Place(before, path))
-            .into_iter()
-            .collect()
+        let Some(before) = self.before.take() else {
+            return vec![];
+        };
+        self.placed = true;
+        vec![Step::Place(before, path)]
     }
 
     /// The shell does not want it.
@@ -595,6 +625,9 @@ struct State {
     /// Where persistent profiles keep their data, under the folder CEF was started with.
     root: PathBuf,
     next_message: i32,
+    /// What each DevTools message sent waits to do with its answer, by the message's id, with the browser
+    /// it went to (CEF's identifier) and the shell's page that browser is (0 for a sweeper's).
+    answers: HashMap<i32, (i32, i64, Answer)>,
     /// Whether Chromium's context is up: a browser made before is not made (`on_context_initialized`).
     ready: bool,
     /// What the shell asked of a session before then, done as it is.
@@ -610,6 +643,14 @@ struct State {
     starting: Vec<(i32, String)>,
     /// The id the next download that never began is given, from `REFUSED_DOWNLOADS`.
     refused: i64,
+    /// Each profile's known origins (`Known`), from when its request context is made.
+    known: HashMap<String, Known>,
+    /// The sweepers made, by their id (`SWEEPERS`), until they close.
+    sweepers: HashMap<i64, Sweeper>,
+    next_sweeper: i64,
+    /// The dialogs pages wait on, by the token Swift answers with, with the page that showed each.
+    dialogs: HashMap<u64, (i64, JsdialogCallback)>,
+    next_dialog: u64,
 }
 
 thread_local!(static STATE: RefCell<Option<State>> = const { RefCell::new(None) });
@@ -702,6 +743,11 @@ pub fn shutdown() {
     .unwrap_or_default();
     for id in ids {
         dispose(id);
+    }
+    let sweepers: Vec<i64> =
+        with(|state| state.sweepers.keys().copied().collect()).unwrap_or_default();
+    for id in sweepers {
+        retire_sweeper(id);
     }
     let open = || {
         with(|state| {
@@ -803,6 +849,11 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
     };
     let made = request_context_create_context(Some(&settings), None)?;
     state.contexts.insert(profile.into(), made.clone());
+    let file = store.map(|store| state.root.join(store).join(ORIGINS_FILE));
+    state
+        .known
+        .entry(profile.into())
+        .or_insert_with(|| Known::load(file));
     Some(made)
 }
 
@@ -1010,7 +1061,6 @@ fn made(id: i64, browser: Browser) {
                     close_asked: false,
                     find: Search::default(),
                     worlds: HashMap::new(),
-                    answers: HashMap::new(),
                     profile: making.profile,
                     external_answered: None,
                     _observer: observer,
@@ -1084,10 +1134,11 @@ fn dispose(id: i64) {
     .flatten();
     match gone {
         Some(Gone::Queued(container)) => release(id, container),
-        Some(Gone::Live(mut page)) => {
+        Some(Gone::Live(page)) => {
             forget_questions(id);
-            for (_, then) in page.answers.drain() {
-                then(id, Err("The page closed".into()));
+            forget_dialogs(id);
+            for (asked, then) in take_answers(page.browser.identifier()) {
+                then(asked, Err("The page closed".into()));
             }
             // Its view goes, which ends the browser whether or not Chromium asks (`do_close`).
             close(
@@ -1104,6 +1155,7 @@ fn dispose(id: i64) {
 fn retire(profile: &str) {
     let keys: Vec<u32> = with(|state| {
         state.contexts.remove(profile);
+        state.known.remove(profile);
         state
             .downloads
             .iter()
@@ -1334,33 +1386,52 @@ fn media_call(id: i64, call: &str, argument: Value) {
 /// once: an error when the page is gone, or goes before it answers.
 fn devtools(id: i64, method: &str, params: Value, then: Answer) {
     let target = with(|state| {
-        let host = state.pages.get(&id)?.browser.host()?;
-        state.next_message += 1;
-        Some((state.next_message, host))
+        let browser = &state.pages.get(&id)?.browser;
+        Some((browser.identifier(), browser.host()?))
     })
     .flatten();
-    let Some((message, host)) = target else {
+    let Some((key, host)) = target else {
         return then(id, Err("The page is gone".into()));
     };
-    with(|state| {
-        state
-            .pages
-            .get_mut(&id)
-            .map(|page| page.answers.insert(message, then))
-    });
+    send_devtools(key, id, &host, method, params, then);
+}
+
+/// Sends the browser `key` (the shell's page `id`, or 0 for none) a DevTools protocol message through
+/// `host`, and gives what it answers to `then`, exactly once.
+fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Value, then: Answer) {
+    let Some(message) = with(|state| {
+        state.next_message += 1;
+        state.next_message
+    }) else {
+        return then(id, Err("Chromium is gone".into()));
+    };
+    with(|state| state.answers.insert(message, (key, id, then)));
     let text = json!({ "id": message, "method": method, "params": params }).to_string();
     if host.send_dev_tools_message(Some(text.as_bytes())) != 1 {
-        let then = with(|state| {
-            state
-                .pages
-                .get_mut(&id)
-                .and_then(|page| page.answers.remove(&message))
-        })
-        .flatten();
-        if let Some(then) = then {
+        let then = with(|state| state.answers.remove(&message)).flatten();
+        if let Some((_, id, then)) = then {
             then(id, Err("The page did not take the message".into()));
         }
     }
+}
+
+/// Takes, now, every answer the browser `key`'s DevTools agent still owed: what is sent to it after this
+/// is another agent's, whose answers are its own.
+fn take_answers(key: i32) -> Vec<(i64, Answer)> {
+    with(|state| {
+        let messages: Vec<i32> = state
+            .answers
+            .iter()
+            .filter(|(_, (at, _, _))| *at == key)
+            .map(|(message, _)| *message)
+            .collect();
+        messages
+            .into_iter()
+            .filter_map(|message| state.answers.remove(&message))
+            .map(|(_, id, then)| (id, then))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// What `Runtime.evaluate` gave: the value, or the exception the script threw.
@@ -1417,6 +1488,8 @@ fn script(id: i64, serial: i64, cmd: &Value) {
     {
         return run(id, Some(context), pending);
     }
+    // The world is of this document: one made as another commits is used once and not kept.
+    let commits = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
     devtools(
         id,
         "Page.getFrameTree",
@@ -1443,6 +1516,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
                         state
                             .pages
                             .get_mut(&id)
+                            .filter(|page| Some(page.commits) == commits)
                             .map(|page| page.worlds.insert(world, context))
                     });
                     run(id, Some(context), pending);
@@ -1529,6 +1603,14 @@ fn session(op: &str, cmd: &Value, serial: i64) {
         return;
     }
     let store = string(cmd, "store");
+    let everything = op == "clear"
+        && string(cmd, "origin").is_none()
+        && cmd.get("cache").and_then(Value::as_bool) != Some(true);
+    if everything && with(|state| !state.contexts.contains_key(&profile)) == Some(true) {
+        // Chromium has not opened the profile's data in this process: it is all removed from disk, what
+        // no page could reach (a site's storage, its service workers) with the rest.
+        return reply(serial, wipe(&profile, store.as_deref()));
+    }
     let Some(manager) = with(|state| context(state, &profile, store.as_deref()))
         .flatten()
         .and_then(|context| context.cookie_manager(None))
@@ -1596,7 +1678,7 @@ fn clear(cmd: &Value, serial: i64, profile: String, manager: &CookieManager) {
     });
     let rest = {
         let (clearing, origin) = (clearing.clone(), origin.clone());
-        move || clear_storage(clearing, &profile, origin.filter(|_| !cache))
+        move || clear_storage(clearing, profile, origin, cache)
     };
     if cache {
         return rest();
@@ -1608,16 +1690,21 @@ fn clear(cmd: &Value, serial: i64, profile: String, manager: &CookieManager) {
                     .pending
                     .answer(Err("The origin has no host".into()));
             };
-            // Every cookie that is sent to the origin's host is deleted as it is visited; the rest
-            // follows once Chromium lets go of the visitor.
+            // Every cookie that is sent to the origin's host is found, and once Chromium lets go of the
+            // visitor each is deleted on its own, which Chromium confirms; the rest follows once it has
+            // confirmed them all.
             let sweep = Rc::new(Sweep {
                 host,
-                _then: Then::new(rest),
+                found: RefCell::new(Vec::new()),
+                manager: manager.clone(),
+                clearing: clearing.clone(),
+                then: RefCell::new(Some(Box::new(rest))),
             });
-            let mut visitor = BarkSweep::new(sweep);
+            let mut visitor = BarkSweep::new(sweep.clone());
             if manager.visit_all_cookies(Some(&mut visitor)) != 1 {
                 clearing.cookies.set(false);
             }
+            drop(sweep);
         }
         None => {
             let mut deleted = BarkCookiesDeleted::new(Rc::new(Then::new(rest)));
@@ -1628,11 +1715,112 @@ fn clear(cmd: &Value, serial: i64, profile: String, manager: &CookieManager) {
     }
 }
 
-/// The second half of `clear`: the cache, or the origin's storage.
-fn clear_storage(clearing: Rc<Clearing>, profile: &str, origin: Option<String>) {
-    let cookies = clearing.cookies.get();
-    // The DevTools protocol of any page of the profile speaks for the whole profile. With none open,
-    // Chromium holds none of it in memory, and what is on disk stays until one is.
+/// The second half of `clear`, through the DevTools protocol of a browser of the profile, which speaks for
+/// the whole profile: its cache, an origin's storage, or the storage of every origin the profile knows
+/// (`Known`). With no page of the profile open a sweeper does it (`with_target`).
+fn clear_storage(clearing: Rc<Clearing>, profile: String, origin: Option<String>, cache: bool) {
+    let everything = !cache && origin.is_none();
+    let calls: Vec<(&'static str, Value)> = if cache {
+        vec![("Network.clearBrowserCache", json!({}))]
+    } else {
+        let origins = match origin {
+            Some(origin) => vec![origin],
+            None => with(|state| known_origins(state, &profile)).unwrap_or_default(),
+        };
+        origins
+            .into_iter()
+            .map(|origin| {
+                (
+                    "Storage.clearDataForOrigin",
+                    json!({ "origin": origin, "storageTypes": "all" }),
+                )
+            })
+            .collect()
+    };
+    let swept = profile.clone();
+    with_target(
+        &profile,
+        Box::new(move |target| {
+            let target = match target {
+                Ok(target) => target,
+                Err(error) => return clearing.pending.answer(Err(error)),
+            };
+            let sweeper = target.sweeper;
+            devtools_all(
+                target,
+                calls,
+                Box::new(move |result| {
+                    if let Some(sweeper) = sweeper {
+                        retire_sweeper(sweeper);
+                    }
+                    if everything && result.is_ok() {
+                        with(|state| forget_origins(state, &swept));
+                    }
+                    clearing.pending.answer(match result {
+                        Ok(()) if clearing.cookies.get() => Ok(Value::Null),
+                        Ok(()) => Err("Chromium could not clear the cookies".into()),
+                        Err(error) => Err(error),
+                    })
+                }),
+            )
+        }),
+    );
+}
+
+/// Removes a profile's data from disk, which Chromium has not opened in this process: its store's folder,
+/// for a persistent profile. A private one keeps nothing until Chromium opens it.
+fn wipe(profile: &str, store: Option<&str>) -> Result<Value, String> {
+    let Some(store) = store else {
+        return Ok(Value::Null);
+    };
+    let Some(folder) = with(|state| state.root.join(store)) else {
+        return Err("Chromium is unavailable".into());
+    };
+    with(|state| state.known.remove(profile));
+    match std::fs::remove_dir_all(&folder) {
+        Ok(()) => Ok(Value::Null),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(error) => Err(format!(
+            "Chromium's data for the profile was not removed: {error}"
+        )),
+    }
+}
+
+/// A browser whose DevTools protocol speaks for a profile: one of its pages, or a sweeper made for the
+/// purpose, which goes once it is done (`retire_sweeper`).
+struct Target {
+    key: i32,
+    id: i64,
+    host: BrowserHost,
+    sweeper: Option<i64>,
+}
+
+/// What waits for a browser of a profile's to speak the DevTools protocol through (`with_target`).
+type Targeted = Box<dyn FnOnce(Result<Target, String>)>;
+
+/// What waits for every one of several DevTools messages to be answered (`devtools_all`).
+type AllDone = Box<dyn FnOnce(Result<(), String>)>;
+
+/// Where the ids of sweepers start: far below any page's, which count down from -1.
+const SWEEPERS: i64 = i64::MIN / 2;
+
+fn is_sweeper(id: i64) -> bool {
+    id <= SWEEPERS
+}
+
+/// A browser of a profile that has no page open, made at no address in a container that is in no window,
+/// for the DevTools protocol to clear the profile's data through.
+struct Sweeper {
+    container: Container,
+    browser: Option<Browser>,
+    /// What waits for it to be made.
+    then: Option<Targeted>,
+    _observer: Option<Registration>,
+}
+
+/// Gives `then` a browser of the profile's to speak the DevTools protocol through: a page of it, the one
+/// the shell sent somewhere first, or a sweeper made for it when it has none open.
+fn with_target(profile: &str, then: Targeted) {
     let page = with(|state| {
         let mut pages: Vec<(&i64, &Page)> = state
             .pages
@@ -1640,36 +1828,235 @@ fn clear_storage(clearing: Rc<Clearing>, profile: &str, origin: Option<String>) 
             .filter(|(_, page)| page.profile == profile)
             .collect();
         pages.sort_by_key(|(_, page)| !page.navigated);
-        pages.first().map(|(id, _)| **id)
+        let (id, page) = pages.first()?;
+        Some(Target {
+            key: page.browser.identifier(),
+            id: **id,
+            host: page.browser.host()?,
+            sweeper: None,
+        })
     })
     .flatten();
-    let Some(page) = page else {
-        return clearing.pending.answer(Err(if cookies {
-            "No Chromium page of the profile is open: its cache and site data were not cleared"
-        } else {
-            "Chromium could not clear the cookies, and no page of the profile is open"
+    if let Some(target) = page {
+        return then(Ok(target));
+    }
+    let context = with(|state| state.contexts.get(profile).cloned()).flatten();
+    let Some(mut context) = context else {
+        return then(Err("Chromium has no session for the profile".into()));
+    };
+    // SAFETY: on the main thread; Swift lends the container until it is given back (`release`).
+    let view = unsafe { bark_chromium_container() };
+    if view.is_null() {
+        return then(Err(
+            "Chromium has nowhere to clear the profile's data".into()
+        ));
+    }
+    let container = Container(view);
+    let Some(id) = with(|state| {
+        state.next_sweeper += 1;
+        let id = SWEEPERS - state.next_sweeper;
+        state.sweepers.insert(
+            id,
+            Sweeper {
+                container,
+                browser: None,
+                then: Some(then),
+                _observer: None,
+            },
+        );
+        id
+    }) else {
+        return release(0, container);
+    };
+    let info = WindowInfo::default().set_as_child(
+        container.0.cast(),
+        &Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+    );
+    let mut client = BarkClient::make(id);
+    if browser_host_create_browser(
+        Some(&info),
+        Some(&mut client),
+        None,
+        Some(&BrowserSettings::default()),
+        None,
+        Some(&mut context),
+    ) != 1
+    {
+        let then = with(|state| state.sweepers.remove(&id)).flatten();
+        release(id, container);
+        if let Some(then) = then.and_then(|sweeper| sweeper.then) {
+            then(Err(
+                "Chromium could not make a sweeper for the profile".into()
+            ));
         }
-        .into()));
-    };
-    let (method, params) = match origin {
-        Some(origin) => (
-            "Storage.clearDataForOrigin",
-            json!({ "origin": origin, "storageTypes": "all" }),
-        ),
-        None => ("Network.clearBrowserCache", json!({})),
-    };
-    devtools(
-        page,
-        method,
-        params,
-        Box::new(move |_, result| {
-            clearing.pending.answer(match result {
-                Ok(_) if cookies => Ok(Value::Null),
-                Ok(_) => Err("Chromium could not clear the cookies".into()),
-                Err(error) => Err(error),
-            })
+    }
+}
+
+/// The sweeper `id` was made: what waits for it is given it.
+fn sweeper_made(id: i64, browser: Browser) {
+    let observer = browser.host().and_then(|host| {
+        let mut observer = BarkDevTools::new();
+        host.add_dev_tools_message_observer(Some(&mut observer))
+    });
+    let then = with(|state| {
+        let sweeper = state.sweepers.get_mut(&id)?;
+        sweeper.browser = Some(browser.clone());
+        sweeper._observer = observer;
+        sweeper.then.take()
+    })
+    .flatten();
+    let Some(then) = then else { return };
+    let target = browser.host().map(|host| Target {
+        key: browser.identifier(),
+        id: 0,
+        host,
+        sweeper: Some(id),
+    });
+    later(
+        0,
+        Box::new(move || match target {
+            Some(target) => then(Ok(target)),
+            None => {
+                retire_sweeper(id);
+                then(Err("The sweeper has no host".into()))
+            }
         }),
     );
+}
+
+/// The sweeper `id` is done: its browser closes, and its container goes back to Swift once it has.
+fn retire_sweeper(id: i64) {
+    let gone = with(|state| {
+        let sweeper = state.sweepers.remove(&id)?;
+        let browser = sweeper.browser?;
+        let key = browser.identifier();
+        state.closing.insert(key, (id, Some(sweeper.container)));
+        Some((browser, key, sweeper.container))
+    })
+    .flatten();
+    if let Some((browser, key, container)) = gone {
+        close(&browser, key, Some(container));
+    }
+}
+
+/// Sends `target` each of `calls` at once, and `done` once all have answered: the first error, if any.
+fn devtools_all(target: Target, calls: Vec<(&'static str, Value)>, done: AllDone) {
+    struct All {
+        failed: RefCell<Option<String>>,
+        done: RefCell<Option<AllDone>>,
+    }
+    impl Drop for All {
+        fn drop(&mut self) {
+            if let Some(done) = self.done.take() {
+                done(self.failed.take().map_or(Ok(()), Err));
+            }
+        }
+    }
+    let all = Rc::new(All {
+        failed: RefCell::new(None),
+        done: RefCell::new(Some(done)),
+    });
+    for (method, params) in calls {
+        let all = all.clone();
+        send_devtools(
+            target.key,
+            target.id,
+            &target.host,
+            method,
+            params,
+            Box::new(move |_, result| {
+                if let Err(error) = result {
+                    all.failed.borrow_mut().get_or_insert(error);
+                }
+            }),
+        );
+    }
+}
+
+/// The origins a profile's pages and their frames went to, which hold what it keeps of each site, and
+/// which clearing the whole profile clears one by one: Chromium's protocol clears storage by origin, and
+/// has no list of them. A persistent profile's are kept beside its data (`ORIGINS_FILE`), so they outlive
+/// the process; a private profile's last as long as it.
+#[derive(Default)]
+struct Known {
+    origins: BTreeSet<String>,
+    file: Option<PathBuf>,
+}
+
+/// Where a persistent profile's known origins are kept, in its store's folder.
+const ORIGINS_FILE: &str = "Bark Origins.json";
+
+impl Known {
+    fn load(file: Option<PathBuf>) -> Self {
+        let origins = file
+            .as_ref()
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            .unwrap_or_default();
+        Known {
+            origins: origins.into_iter().collect(),
+            file,
+        }
+    }
+
+    fn save(&self) {
+        if let Some(file) = &self.file {
+            let origins: Vec<&String> = self.origins.iter().collect();
+            let _ = std::fs::write(file, json!(origins).to_string());
+        }
+    }
+}
+
+/// The page `id` or a frame in it goes to `url`: its origin is the profile's from now on.
+fn remember(id: i64, url: &str) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    let Some(origin) = origin_of(url) else { return };
+    with(|state| {
+        let profile = &state.pages.get(&id)?.profile;
+        let known = state.known.get_mut(profile)?;
+        if known.origins.insert(origin) {
+            known.save();
+        }
+        Some(())
+    });
+}
+
+/// Every origin the profile knows, with those its open pages show.
+fn known_origins(state: &State, profile: &str) -> Vec<String> {
+    let mut origins: BTreeSet<String> = state
+        .known
+        .get(profile)
+        .map(|known| known.origins.clone())
+        .unwrap_or_default();
+    origins.extend(
+        state
+            .pages
+            .values()
+            .filter(|page| page.profile == profile)
+            .filter_map(|page| origin_of(&page.url)),
+    );
+    origins.into_iter().collect()
+}
+
+/// The profile's data is cleared: it knows only the origins its open pages show, which may store again.
+fn forget_origins(state: &mut State, profile: &str) {
+    let showing: BTreeSet<String> = state
+        .pages
+        .values()
+        .filter(|page| page.profile == profile)
+        .filter_map(|page| origin_of(&page.url))
+        .collect();
+    if let Some(known) = state.known.get_mut(profile) {
+        known.origins = showing;
+        known.save();
+    }
 }
 
 /// Asks the shell `tag` for the page `id`, which waits on `question` until it answers.
@@ -2038,13 +2425,15 @@ fn start_download(cmd: &Value) {
 /// from 1 for the process.
 const REFUSED_DOWNLOADS: i64 = 1 << 31;
 
-/// Cancels the download `key`, as the shell asked or its profile went. One Chromium has said nothing of
-/// since it waited to hear where it goes may say nothing more: it is ended here.
+/// Cancels the download `key`, as the shell asked or its profile went. One that was never placed, and that
+/// Chromium has said nothing of since it waited to hear where it goes, is cancelled by letting that wait
+/// go, after which Chromium may say nothing more: it is ended here. One that was placed is writing: it
+/// stays, flagged, until Chromium gives what cancels it (`on_download_updated`), which then does.
 fn cancel_download(key: u32) {
     let found = with(|state| {
         let download = state.downloads.get_mut(&key)?;
         let steps = download.flow.cancel();
-        let unheard = download.flow.item.is_none();
+        let unheard = !download.flow.placed && download.flow.item.is_none();
         let announced = download.announced;
         if unheard {
             state.downloads.remove(&key);
@@ -2178,6 +2567,15 @@ fn details_of(cookie: &Cookie) -> Value {
     details
 }
 
+/// The address a cookie is sent to, by which Chromium deletes it with others of its name sent there.
+fn sent_address(cookie: &Cookie) -> String {
+    let domain = text(&cookie.domain);
+    let scheme = if cookie.secure == 1 { "https" } else { "http" };
+    let path = text(&cookie.path);
+    let path = if path.is_empty() { "/".into() } else { path };
+    format!("{scheme}://{}{path}", domain.trim_start_matches('.'))
+}
+
 fn text(value: &CefString) -> String {
     value.to_string()
 }
@@ -2263,11 +2661,77 @@ struct Clearing {
     cookies: Cell<bool>,
 }
 
-/// The cookies sent to `host`, deleted as they are visited; `then` once Chromium lets go of the visitor.
+/// The cookies sent to `host`, found as they are visited (each as the address it is sent to and its
+/// name). Once Chromium lets go of the visitor each is deleted, and `then` runs once Chromium has said
+/// each deletion is done: a visitor's own deletion is never confirmed, and a page could still read a
+/// cookie Chromium had not yet deleted.
 struct Sweep {
     host: String,
-    /// Done as the sweep is let go, by its `Drop`.
-    _then: Then,
+    found: RefCell<Vec<(String, String)>>,
+    manager: CookieManager,
+    clearing: Rc<Clearing>,
+    then: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Drop for Sweep {
+    fn drop(&mut self) {
+        let Some(then) = self.then.take() else { return };
+        let (found, manager, clearing) = (
+            self.found.take(),
+            self.manager.clone(),
+            self.clearing.clone(),
+        );
+        // Outside CEF's call, which lets go of the visitor.
+        later(
+            0,
+            Box::new(move || {
+                let deleting = Rc::new(Deleting {
+                    clearing,
+                    all: Cell::new(true),
+                    then: RefCell::new(Some(then)),
+                });
+                for (url, name) in found {
+                    let mut done = BarkCookieDeleted::new(deleting.clone());
+                    let url = CefString::from(url.as_str());
+                    let name = CefString::from(name.as_str());
+                    if manager.delete_cookies(Some(&url), Some(&name), Some(&mut done)) != 1 {
+                        deleting.all.set(false);
+                    }
+                }
+            }),
+        );
+    }
+}
+
+/// Cookies being deleted one by one: once Chromium has let go of the last deletion's callback, each
+/// having said it is done, `then` runs, with the clearing told whether every one was.
+struct Deleting {
+    clearing: Rc<Clearing>,
+    all: Cell<bool>,
+    then: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        if !self.all.get() {
+            self.clearing.cookies.set(false);
+        }
+        if let Some(then) = self.then.take() {
+            later(0, then);
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    struct BarkCookieDeleted {
+        deleting: Rc<Deleting>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            // Done, whether or not it found the cookie: one deleted with another of its name is gone.
+        }
+    }
 }
 
 wrap_cookie_visitor! {
@@ -2281,12 +2745,12 @@ wrap_cookie_visitor! {
             cookie: Option<&Cookie>,
             _count: ::std::os::raw::c_int,
             _total: ::std::os::raw::c_int,
-            delete_cookie: Option<&mut ::std::os::raw::c_int>,
+            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            if let (Some(cookie), Some(delete)) = (cookie, delete_cookie)
+            if let Some(cookie) = cookie
                 && sent_to(&text(&cookie.domain), &self.sweep.host)
             {
-                *delete = 1;
+                self.sweep.found.borrow_mut().push((sent_address(cookie), text(&cookie.name)));
             }
             1
         }
@@ -2329,6 +2793,15 @@ wrap_app! {
                 "disable-chrome-login-prompt",
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
+            }
+            // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
+            // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
+            // by every run in the workspace, would ask for the login password each time. Only an app
+            // bundle, which is signed and stays the same app, uses the keychain.
+            let bundled = std::env::current_exe()
+                .is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/"));
+            if !bundled {
+                line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
             line.append_switch_with_value(
                 Some(&CefString::from("disable-features")),
@@ -2380,6 +2853,7 @@ struct Handlers {
     requests: RequestHandler,
     downloads: DownloadHandler,
     permissions: PermissionHandler,
+    dialogs: JsdialogHandler,
 }
 
 wrap_client! {
@@ -2412,6 +2886,9 @@ wrap_client! {
         fn permission_handler(&self) -> Option<PermissionHandler> {
             Some(self.handlers.permissions.clone())
         }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(self.handlers.dialogs.clone())
+        }
     }
 }
 
@@ -2427,6 +2904,7 @@ impl BarkClient {
             requests: BarkRequests::new(),
             downloads: BarkDownloads::new(),
             permissions: BarkPermissions::new(),
+            dialogs: BarkDialogs::new(),
         })
     }
 }
@@ -2520,6 +2998,10 @@ wrap_load_handler! {
                     if loading && !was {
                         page.failed = None;
                     }
+                    // Where it was going is where it went, or nowhere.
+                    if !loading {
+                        page.navigating = None;
+                    }
                     (was, page.failed.is_some())
                 })
             })
@@ -2553,8 +3035,12 @@ wrap_load_handler! {
                     page.navigating = None;
                     // A document at another address than the load that failed: that failure was of a
                     // load this one cut short, and this one ends as it ends. The page Chromium shows
-                    // for a failure is at the address that failed.
-                    if page.failed.as_deref() != Some(url.as_str()) {
+                    // for a failure is at the address that failed, and a stopped load shows none.
+                    if page
+                        .failed
+                        .as_ref()
+                        .is_some_and(|failed| failed.aborted || failed.url != url)
+                    {
                         page.failed = None;
                     }
                     // A new document has none of the last one's worlds.
@@ -2579,8 +3065,16 @@ wrap_load_handler! {
             }
             let Some(id) = shown_page(browser) else { return };
             let url = failed_url.map(text).unwrap_or_default();
-            with(|state| state.pages.get_mut(&id).map(|page| page.failed = Some(url)));
             let code = sys::cef_errorcode_t::from(error_code) as i32;
+            with(|state| {
+                state.pages.get_mut(&id).map(|page| {
+                    page.navigating = None;
+                    page.failed = Some(Failure {
+                        url,
+                        aborted: code == ERR_ABORTED,
+                    });
+                })
+            });
             let message = error_text.map(text).unwrap_or_default();
             emit("Failed", id, json!({ "message": message, "code": code }));
         }
@@ -2707,8 +3201,10 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            if let Some(browser) = browser {
-                made(self.id, browser.clone());
+            match browser {
+                Some(browser) if is_sweeper(self.id) => sweeper_made(self.id, browser.clone()),
+                Some(browser) => made(self.id, browser.clone()),
+                None => {}
             }
         }
 
@@ -2728,13 +3224,10 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            // The page stays where it is, and the shell opens the link in a tab (`Open` in `view.ts`).
+            // The page stays where it is, and the shell opens the link in a tab, or a window
+            // (`Open` in `view.ts`). A popup is a tab in front.
             if let Some(id) = shown_page(browser) {
-                use sys::cef_window_open_disposition_t as D;
-                let disposition = match sys::cef_window_open_disposition_t::from(target_disposition) {
-                    D::CEF_WOD_NEW_BACKGROUND_TAB => "BackgroundTab",
-                    _ => "ForegroundTab",
-                };
+                let disposition = elsewhere(target_disposition).unwrap_or("ForegroundTab");
                 let url = target_url.map(text).unwrap_or_default();
                 emit("Open", id, json!({ "url": url, "disposition": disposition }));
             }
@@ -2774,23 +3267,144 @@ wrap_life_span_handler! {
             let gone = with(|state| {
                 state.starting.retain(|(at, _)| *at != key);
                 if let Some((id, container)) = state.closing.remove(&key) {
-                    return Some((id, container, None));
+                    return Some((id, container, false));
                 }
                 // Gone without the shell letting it go.
                 let id = state.ids.remove(&key)?;
                 let page = state.pages.remove(&id)?;
-                Some((id, Some(page.container), Some(page)))
+                Some((id, Some(page.container), true))
             })
             .flatten();
-            let Some((id, container, page)) = gone else { return };
-            if let Some(mut page) = page {
+            for (asked, then) in take_answers(key) {
+                then(asked, Err("The page closed".into()));
+            }
+            let Some((id, container, unasked)) = gone else { return };
+            if unasked {
                 forget_questions(id);
-                for (_, then) in page.answers.drain() {
-                    then(id, Err("The page closed".into()));
-                }
+                forget_dialogs(id);
             }
             if let Some(container) = container {
                 release(id, container);
+            }
+        }
+    }
+}
+
+/// Shows the page `id`'s dialog (`kind`: `alert`, `confirm`, `prompt`, or `leave` before it unloads) as a
+/// WebKit page's is (`PageDialogs`), and answers Chromium once the sheet is answered. Chromium may take
+/// the dialog away first (`forget_dialogs`): an answer after that settles nothing.
+fn dialog(
+    id: i64,
+    kind: &str,
+    origin: &str,
+    message: &str,
+    fill: &str,
+    callback: JsdialogCallback,
+) {
+    let Some(token) = with(|state| {
+        state.next_dialog += 1;
+        state.dialogs.insert(state.next_dialog, (id, callback));
+        state.next_dialog
+    }) else {
+        return;
+    };
+    let c = |text: &str| CString::new(text.replace('\0', "")).unwrap_or_default();
+    let (kind, origin, message, fill) = (c(kind), c(origin), c(message), c(fill));
+    // SAFETY: on the main thread, with C strings that live through the call; Swift calls `answered` once
+    // with the token, as a plain number.
+    unsafe {
+        bark_chromium_dialog(
+            id,
+            kind.as_ptr(),
+            origin.as_ptr(),
+            message.as_ptr(),
+            fill.as_ptr(),
+            token as usize as *mut c_void,
+            answered,
+        )
+    };
+    extern "C" fn answered(context: *mut c_void, accepted: bool, typed: *const c_char) {
+        // SAFETY: Swift passes a NUL-terminated string that lives for this call.
+        let typed = unsafe { CStr::from_ptr(typed) }
+            .to_string_lossy()
+            .into_owned();
+        let token = context as usize as u64;
+        let waiting = with(|state| state.dialogs.remove(&token)).flatten();
+        if let Some((_, callback)) = waiting {
+            callback.cont(accepted.into(), Some(&CefString::from(typed.as_str())));
+        }
+    }
+}
+
+/// The page `id`'s dialogs are over (it closed, or Chromium dropped them): each callback goes unanswered,
+/// which Chromium takes as dismissed, and Swift takes the sheets away.
+fn forget_dialogs(id: i64) {
+    let had = with(|state| {
+        let before = state.dialogs.len();
+        state.dialogs.retain(|_, (page, _)| *page != id);
+        before != state.dialogs.len()
+    })
+    .unwrap_or(false);
+    if had {
+        // SAFETY: on the main thread.
+        unsafe { bark_chromium_dismiss(id) }
+    }
+}
+
+wrap_jsdialog_handler! {
+    struct BarkDialogs;
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            browser: Option<&mut Browser>,
+            origin_url: Option<&CefString>,
+            dialog_type: JsdialogType,
+            message_text: Option<&CefString>,
+            default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            suppress_message: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (page_of(browser), callback) else {
+                // Not a page of the shell's: nobody is asked, and the page hears it dismissed.
+                if let Some(suppress) = suppress_message {
+                    *suppress = 1;
+                }
+                return 0;
+            };
+            use sys::cef_jsdialog_type_t as J;
+            let kind = match sys::cef_jsdialog_type_t::from(dialog_type) {
+                J::JSDIALOGTYPE_CONFIRM => "confirm",
+                J::JSDIALOGTYPE_PROMPT => "prompt",
+                _ => "alert",
+            };
+            dialog(
+                id,
+                kind,
+                &origin_url.map(text).unwrap_or_default(),
+                &message_text.map(text).unwrap_or_default(),
+                &default_prompt_text.map(text).unwrap_or_default(),
+                callback.clone(),
+            );
+            1
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: ::std::os::raw::c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            // Browsers no longer show a page's own words here.
+            dialog(id, "leave", "", "", "", callback.clone());
+            1
+        }
+
+        fn on_reset_dialog_state(&self, browser: Option<&mut Browser>) {
+            if let Some(id) = page_of(browser) {
+                forget_dialogs(id);
             }
         }
     }
@@ -2846,16 +3460,23 @@ wrap_find_handler! {
             .flatten();
             let Some((request, matches, active, again)) = told else { return };
             if let Some((text, forward)) = again {
-                // The active match is told as the step lands.
-                let host = with(|state| state.pages.get(&id)?.browser.host()).flatten();
-                if let Some(host) = host {
-                    later(
-                        0,
-                        Box::new(move || {
+                // The active match is told as the step lands, unless the shell asked another search,
+                // or none, meanwhile.
+                later(
+                    0,
+                    Box::new(move || {
+                        let host = with(|state| {
+                            let page = state.pages.get(&id)?;
+                            (page.find.request == request && page.find.text == text)
+                                .then(|| page.browser.host())
+                                .flatten()
+                        })
+                        .flatten();
+                        if let Some(host) = host {
                             host.find(Some(&CefString::from(text.as_str())), forward.into(), 0, 1)
-                        }),
-                    );
-                }
+                        }
+                    }),
+                );
                 return;
             }
             emit(
@@ -2878,10 +3499,41 @@ fn main_frame_site(url: &str, shown: &str, navigating: Option<&str>) -> bool {
     same_site(url, shown) || navigating.is_some_and(|navigating| same_site(url, navigating))
 }
 
+/// Where a link opens that is not to open in its page (`Open` in `transport.ts`): a tab behind (⌘-click, a
+/// middle click), a tab in front (⇧⌘-click) or a window (⇧-click). None for anything else.
+fn elsewhere(disposition: WindowOpenDisposition) -> Option<&'static str> {
+    use sys::cef_window_open_disposition_t as D;
+    match sys::cef_window_open_disposition_t::from(disposition) {
+        D::CEF_WOD_NEW_BACKGROUND_TAB => Some("BackgroundTab"),
+        D::CEF_WOD_NEW_FOREGROUND_TAB => Some("ForegroundTab"),
+        D::CEF_WOD_NEW_WINDOW => Some("NewWindow"),
+        _ => None,
+    }
+}
+
 wrap_request_handler! {
     struct BarkRequests;
 
     impl RequestHandler {
+        fn on_open_urlfrom_tab(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            // A plain link pressed with ⌘, ⇧⌘ or the middle button: the page stays where it is, and the
+            // shell opens the link where it was asked to, as it does a popup.
+            let (Some(id), Some(disposition)) = (shown_page(browser), elsewhere(target_disposition))
+            else {
+                return 0;
+            };
+            let url = target_url.map(text).unwrap_or_default();
+            emit("Open", id, json!({ "url": url, "disposition": disposition }));
+            1
+        }
+
         fn on_render_process_terminated(
             &self,
             browser: Option<&mut Browser>,
@@ -2908,6 +3560,10 @@ wrap_request_handler! {
             let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
             let id = page_of(browser);
             if WEB_SCHEMES.contains(&scheme.as_str()) {
+                // What it or a frame in it stores is the profile's to clear.
+                if let Some(id) = id {
+                    remember(id, &url);
+                }
                 // Where its main frame goes, which a certificate or a sign-in of that site is the page's.
                 if main_frame && let Some(id) = id {
                     with(|state| {
@@ -2948,7 +3604,7 @@ wrap_request_handler! {
                 host
             };
             let realm = realm.map(text).unwrap_or_default();
-            let asked = Crossing((browser.clone(), callback.clone()));
+            let asked = SignInCrossing(browser.clone(), callback.clone());
             // Chromium asks on its network thread; the pages are the main thread's.
             on_main(Box::new(move || {
                 let (mut browser, callback) = asked.into_inner();
@@ -3192,6 +3848,7 @@ wrap_download_handler! {
         ) {
             let Some(item) = download_item else { return };
             let key = item.id();
+            let callback = callback.map(|callback| callback.clone());
             let ended = if item.is_complete() == 1 {
                 Some("Completed")
             } else if item.is_canceled() == 1 {
@@ -3203,22 +3860,27 @@ wrap_download_handler! {
             };
             let found = with(|state| {
                 if state.ended.contains(&key) {
-                    return None;
+                    // Over for the shell and still going in Chromium: it is cancelled now.
+                    return Err(callback.clone().filter(|_| ended.is_none()));
                 }
                 // The first word of it may come before `on_before_download`.
                 let download = state.downloads.entry(key).or_default();
                 let steps = callback
-                    .map(|callback| download.flow.item(callback.clone()))
+                    .clone()
+                    .map(|callback| download.flow.item(callback))
                     .unwrap_or_default();
                 let (announced, cancelled) = (download.announced, download.flow.cancelled);
                 if ended.is_some() {
                     state.downloads.remove(&key);
                     state.ended.insert(key);
                 }
-                Some((steps, announced, cancelled))
-            })
-            .flatten();
-            let Some((steps, announced, cancelled)) = found else { return };
+                Ok((steps, announced, cancelled))
+            });
+            let (steps, announced, cancelled) = match found {
+                Some(Ok(found)) => found,
+                Some(Err(Some(going))) => return going.cancel(),
+                _ => return,
+            };
             run_steps(steps);
             beat();
             if !announced {
@@ -3239,22 +3901,6 @@ wrap_download_handler! {
     }
 }
 
-/// What a page waited to hear from the DevTools protocol, answered as failed: the agent went, and with it
-/// every answer it had not given.
-fn devtools_gone(id: i64, why: &str) {
-    let answers: Vec<Answer> = with(|state| {
-        state
-            .pages
-            .get_mut(&id)
-            .map(|page| page.answers.drain().map(|(_, then)| then).collect())
-    })
-    .flatten()
-    .unwrap_or_default();
-    for then in answers {
-        then(id, Err(why.into()));
-    }
-}
-
 wrap_dev_tools_message_observer! {
     struct BarkDevTools;
 
@@ -3266,12 +3912,14 @@ wrap_dev_tools_message_observer! {
             success: ::std::os::raw::c_int,
             result: Option<&[u8]>,
         ) {
-            let Some(id) = page_of(browser) else { return };
-            let then = with(|state| {
-                state.pages.get_mut(&id).and_then(|page| page.answers.remove(&message_id))
+            let Some(key) = browser.map(|browser| browser.identifier()) else { return };
+            // An answer counts only from the browser its message went to.
+            let then = with(|state| match state.answers.get(&message_id) {
+                Some((at, _, _)) if *at == key => state.answers.remove(&message_id),
+                _ => None,
             })
             .flatten();
-            let Some(then) = then else { return };
+            let Some((_, id, then)) = then else { return };
             let value = result
                 .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
                 .unwrap_or(Value::Null);
@@ -3310,8 +3958,17 @@ wrap_dev_tools_message_observer! {
         }
 
         fn on_dev_tools_agent_detached(&self, browser: Option<&mut Browser>) {
-            let Some(id) = page_of(browser) else { return };
-            later(0, Box::new(move || devtools_gone(id, "The page's DevTools agent went")));
+            let Some(key) = browser.map(|browser| browser.identifier()) else { return };
+            // Taken now, so an agent that replaces this one keeps the answers it is owed; failed after.
+            let owed = take_answers(key);
+            if owed.is_empty() {
+                return;
+            }
+            later(0, Box::new(move || {
+                for (id, then) in owed {
+                    then(id, Err("The page's DevTools agent went".into()));
+                }
+            }));
         }
     }
 }
@@ -3499,6 +4156,21 @@ mod tests {
         assert_eq!(flow.pause(true), vec![]);
         assert_eq!(flow.item("item"), vec![Step::Pause("item")]);
         assert_eq!(flow.pause(false), vec![Step::Resume("item")]);
+    }
+
+    #[test]
+    fn a_download_cancelled_once_placed_is_cancelled_when_chromium_gives_its_item() {
+        let mut flow = Flow::<&str, &str>::default();
+        assert_eq!(flow.before("before"), vec![]);
+        assert_eq!(
+            flow.to("/tmp/a".into()),
+            vec![Step::Place("before", "/tmp/a".into())]
+        );
+        assert!(flow.placed);
+        // Nothing cancels it yet: it is kept, flagged, for the first word Chromium says of it.
+        assert_eq!(flow.cancel(), vec![]);
+        assert!(flow.cancelled && flow.item.is_none());
+        assert_eq!(flow.item("item"), vec![Step::Cancel("item")]);
     }
 
     #[test]

@@ -240,6 +240,16 @@ public func command(_ json: UnsafePointer<CChar>) {
     let op = cmd["op"] as? String, let id = cmd["id"] as? Int,
     let window = content.window
   else { return }
+  // A command that names an engine is that engine's pages', whatever its op or its id: nothing of the
+  // desktop's or the renderer's is decided for it first.
+  if cmd["engine"] != nil {
+    pageHost.receive(cmd)
+    if op == "bounds", let page = pageHost.view(id) {
+      followWindow(page)
+      renderer.layoutChanged()
+    }
+    return
+  }
   let start = profileCommands ? CACurrentMediaTime() : 0
   defer {
     let ms = profileCommands ? (CACurrentMediaTime() - start) * 1000 : 0

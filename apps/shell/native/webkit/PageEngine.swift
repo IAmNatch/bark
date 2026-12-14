@@ -26,13 +26,6 @@ final class PageState {
   var files: URL?
 }
 
-private let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
-
-/// A site as a certificate or a sign-in names it: the port only when it is not the scheme's own.
-private func site(_ host: String, _ port: Int, secure: Bool = true) -> String {
-  port == 0 || port == (secure ? 443 : 80) ? host : "\(host):\(port)"
-}
-
 // MARK: - Identity
 
 /// What follows WebKit's own name in a page's user agent, as Safari has it. A WKWebView says only
@@ -580,89 +573,17 @@ private func sourcePage(_ address: String, _ text: String) -> String {
 
 // MARK: - Dialogs
 
-/// A page's `alert`, `confirm` and `prompt`: sheets over the page's window, one at a time for a
-/// page and the windows it opened, and only while the page is on screen. Each is answered exactly
-/// once, however it ends, since WebKit keeps the page's script waiting on it.
-final class PageDialogs {
-  private struct Dialog {
-    let view: WKWebView
-    let alert: NSAlert
-    /// Whether the first button was pressed, as the page hears it.
-    let done: (Bool) -> Void
-  }
-  private var waiting = [Dialog]()
-  private var showing: Dialog?
-  /// How many dialogs the page asked for one after another, and when the last of them ended. A
-  /// page past `burst` of them, each asked within `pause` of the last, is answered at once without
-  /// a sheet until it pauses, as browsers stop a page "creating additional dialogs": a page that
-  /// asks again whenever it is answered would otherwise hold the window.
-  private var streak = 0
-  private var lastEnded: CFTimeInterval = -.infinity
-  private let burst = 3
-  private let pause: CFTimeInterval = 3
-
-  /// "example.com says", as browsers title what a page says, so it does not read as Bark's own.
-  private static func title(_ frame: WKFrameInfo) -> String {
-    let origin = frame.securityOrigin
-    if origin.host.isEmpty { return "This page says" }
-    let who = site(origin.host, origin.port, secure: origin.protocol != "http")
-    return frame.isMainFrame ? "\(who) says" : "An embedded page at \(who) says"
-  }
-
+extension PageDialogs {
+  /// A dialog of `frame` in the WebKit page `view`, titled as browsers title what a page says.
   func ask(
     _ view: WKWebView, _ frame: WKFrameInfo, _ message: String, buttons: [String],
     field: NSTextField? = nil, _ done: @escaping (Bool) -> Void
   ) {
-    let now = CACurrentMediaTime()
-    let pressing = showing != nil || !waiting.isEmpty || now - lastEnded < pause
-    streak = pressing ? streak + 1 : 1
-    if streak > burst {
-      // Dismissed as a person would: an alert is done, a question is "Cancel", a prompt is `null`.
-      lastEnded = now
-      return done(false)
-    }
-    let alert = NSAlert()
-    alert.messageText = PageDialogs.title(frame)
-    // A page can say as much as it likes. The sheet's buttons have to stay on screen.
-    alert.informativeText = message.count > 1200 ? String(message.prefix(1200)) + "…" : message
-    for button in buttons { alert.addButton(withTitle: button) }
-    if let field {
-      alert.accessoryView = field
-      alert.window.initialFirstResponder = field
-    }
-    waiting.append(Dialog(view: view, alert: alert, done: done))
-    advance()
-  }
-
-  /// Shows the next one whose page is on screen. A page out of sight waits until it is shown.
-  func advance() {
-    guard showing == nil,
-      let index = waiting.firstIndex(where: {
-        $0.view.window != nil && !$0.view.isHiddenOrHasHiddenAncestor
-      }), let window = waiting[index].view.window
-    else { return }
-    let dialog = waiting.remove(at: index)
-    showing = dialog
-    dialog.alert.beginSheetModal(for: window) { [weak self] response in
-      self?.showing = nil
-      self?.lastEnded = CACurrentMediaTime()
-      dialog.done(response == .alertFirstButtonReturn)
-      self?.advance()
-    }
-    // A smoke run has nobody to press the button.
-    if smokeRun {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak window] in
-        window?.endSheet(dialog.alert.window, returnCode: .alertFirstButtonReturn)
-      }
-    }
-  }
-
-  /// The page is gone, or its process is: nothing is left to hear an answer but WebKit.
-  func dismiss() {
-    let unseen = waiting
-    waiting = []
-    for dialog in unseen { dialog.done(false) }
-    if let showing { showing.alert.window.sheetParent?.endSheet(showing.alert.window, returnCode: .cancel) }
+    let origin = frame.securityOrigin
+    let title = PageDialogs.title(
+      host: origin.host, port: origin.port, secure: origin.protocol != "http",
+      mainFrame: frame.isMainFrame)
+    ask(view, title: title, message, buttons: buttons, field: field, done)
   }
 }
 

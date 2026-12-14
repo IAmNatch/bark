@@ -27,15 +27,16 @@ const chromiumHooks: EngineHooks = { widevine: "Unsupported" }
 const mediaScript = `(() => { const send = window.__barkMedia; (${installMedia.toString()})()((channel, payload) => send(JSON.stringify({ channel, payload }))) })()`
 
 /**
- * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, and
- * Picture in Picture. It keeps nothing of a page that closes, and agent control does not drive it.
+ * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
+ * in Picture, and `view-source:` pages, which Chromium shows itself. It keeps nothing of a page that
+ * closes, and agent control does not drive it.
  */
 export const chromium: NativeEngine = {
 	name: "Chromium",
 	isolatedWorlds: true,
 	keepsPages: false,
 	hooks: chromiumHooks,
-	features: ["DevTools", "SitePermissions", "PictureInPicture"],
+	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource"],
 	// Every page runs the media player's script (`bark-chromium` installs it as it makes the page).
 	connect: () => ({ create: () => ({ mediaScript }) }),
 }

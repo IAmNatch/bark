@@ -11,6 +11,8 @@ public typealias ChromiumCommand = @convention(c) (UnsafePointer<CChar>, UnsafeM
 private var chromiumCommand: ChromiumCommand?
 /// The Chromium pages, by the shell's id for each.
 private var chromiumViews = [Int: ChromiumView]()
+/// Each Chromium page's dialogs (`PageDialogs`), from the first it shows until the page goes.
+private var chromiumDialogs = [Int: PageDialogs]()
 
 final class ChromiumView: NSView {
   override var isFlipped: Bool { true }
@@ -112,6 +114,62 @@ public func chromiumRelease(_ id: Int, _ pointer: UnsafeMutableRawPointer) {
   }
 }
 
+/// A container in no window, for a browser Chromium makes to clear a profile's data when no page of it is
+/// open (`with_target`), lent as a page's is (`passRetained`) and given back with `bark_chromium_release`.
+@_cdecl("bark_chromium_container")
+public func chromiumContainer() -> UnsafeMutableRawPointer {
+  let view = ChromiumView()
+  view.wantsLayer = true
+  return Unmanaged.passRetained(view).toOpaque()
+}
+
+/// The answer to a page's dialog, for Rust (`dialog` in `src/lib.rs`): whether its first button was
+/// pressed, and what was typed.
+public typealias ChromiumDialogDone = @convention(c) (UnsafeMutableRawPointer?, Bool, UnsafePointer<CChar>) -> Void
+
+/// Shows a Chromium page's `alert`, `confirm`, `prompt` or the question before it leaves (`kind`), as a
+/// sheet over its window as WebKit's are, and gives `done` the answer once, however it ends.
+@_cdecl("bark_chromium_dialog")
+public func chromiumDialog(
+  _ id: Int, _ kind: UnsafePointer<CChar>, _ origin: UnsafePointer<CChar>,
+  _ message: UnsafePointer<CChar>, _ fill: UnsafePointer<CChar>,
+  _ context: UnsafeMutableRawPointer?, _ done: ChromiumDialogDone
+) {
+  let kind = String(cString: kind)
+  let answer = { (accepted: Bool, text: String) in text.withCString { done(context, accepted, $0) } }
+  guard let view = chromiumViews[id] else { return answer(false, "") }
+  let dialogs = chromiumDialogs[id] ?? PageDialogs()
+  chromiumDialogs[id] = dialogs
+  let address = URLComponents(string: String(cString: origin))
+  let secure = address?.scheme != "http"
+  let title = PageDialogs.title(
+    host: address?.host ?? "", port: address?.port ?? 0, secure: secure, mainFrame: true)
+  let message = String(cString: message)
+  switch kind {
+  case "prompt":
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+    field.stringValue = String(cString: fill)
+    dialogs.ask(view, title: title, message, buttons: ["OK", "Cancel"], field: field) { accepted in
+      answer(accepted, accepted ? field.stringValue : "")
+    }
+  case "confirm":
+    dialogs.ask(view, title: title, message, buttons: ["OK", "Cancel"]) { answer($0, "") }
+  case "leave":
+    dialogs.ask(
+      view, title: "Leave this page?", "Changes you made may not be saved.",
+      buttons: ["Leave", "Stay"]
+    ) { answer($0, "") }
+  default:
+    dialogs.ask(view, title: title, message, buttons: ["OK"]) { _ in answer(true, "") }
+  }
+}
+
+/// A Chromium page's dialogs are over: it went, or Chromium dropped them (`on_reset_dialog_state`).
+@_cdecl("bark_chromium_dismiss")
+public func chromiumDismiss(_ id: Int) {
+  chromiumDialogs.removeValue(forKey: id)?.dismiss()
+}
+
 /// Takes Chromium's view out of the container, as the close of a browser whose view is a child of the app's
 /// own asks (`do_close`): the view goes, and the browser with it (`on_before_close`).
 @_cdecl("bark_chromium_teardown")
@@ -159,7 +217,12 @@ private func chromiumPage(_ cmd: Object) {
   switch op {
   // The desktop follows the window with the container (`followWindow`) once it has its frame.
   case "bounds": view?.frame = cmd.rect
-  case "visible": view?.isHidden = cmd["value"] as? Bool != true
+  case "visible":
+    view?.isHidden = cmd["value"] as? Bool != true
+    // What the page waited to ask is shown once it is.
+    chromiumDialogs[id]?.advance()
+  case "testClick":
+    if let view { testClick(view, cmd) }
   case "radius":
     view?.layer?.cornerRadius = cmd.number("value")
     view?.layer?.masksToBounds = true
@@ -169,12 +232,33 @@ private func chromiumPage(_ cmd: Object) {
     forward(nil)
   case "dispose":
     // The container leaves the window now, and is let go once Chromium's browser is gone from it.
+    chromiumDismiss(id)
     view?.removeFromSuperview()
     chromiumViews.removeValue(forKey: id)
     forward(nil)
   // Chromium draws its own page's background.
   case "background": break
   default: forward(nil)
+  }
+}
+
+/// A smoke run's press on the page, delivered by AppKit as a person's is, as on a WebKit page: what a
+/// script dispatches carries no modifier keys, so only this shows where a ⌘-click opens its link, and
+/// only a real press lets a page start playing. The point is from the page's top left.
+private func testClick(_ view: ChromiumView, _ cmd: Object) {
+  guard smokeRun, let window = view.window else { return }
+  let location = view.convert(NSPoint(x: cmd.number("x"), y: cmd.number("y")), to: nil)
+  var keys: NSEvent.ModifierFlags = []
+  if cmd["command"] as? Bool == true { keys.insert(.command) }
+  if cmd["shift"] as? Bool == true { keys.insert(.shift) }
+  for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+    if let event = NSEvent.mouseEvent(
+      with: type, location: location, modifierFlags: keys,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+    {
+      window.sendEvent(event)
+    }
   }
 }
 
