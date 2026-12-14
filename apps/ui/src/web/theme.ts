@@ -2,6 +2,7 @@ import { type Hsl, type ThemeColor, type Backdrop } from "@bark/protocol"
 import { themeTokens, grainOpacity, averageColor, blendedColors, ringOf } from "../theme.ts"
 import { luminanceOf } from "../contrast.ts"
 import { isLight } from "../top-bar.ts"
+import { themedSitePaint } from "../site-paint.ts"
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const css = ({ h, s, l }: Hsl, alpha = 1) =>
 	`hsl(${h.toFixed(1)} ${(s * 100).toFixed(1)}% ${(l * 100).toFixed(1)}%${alpha < 1 ? ` / ${alpha.toFixed(3)}` : ""})`
@@ -48,6 +49,37 @@ export const themeStyle = (backdrop: Backdrop): Record<string, string> => {
 		"--accent": css(accent),
 		"--focus": "var(--accent)",
 		"--palette": css(palette),
+		...siteStyle(light, averageColor(colors)),
+	}
+}
+
+/** `--site-*`, the popovers' and menus' surface, in the theme's colour rather than Bark's. */
+const siteStyle = (light: boolean, backdrop: ThemeColor): Record<string, string> => {
+	const site = themedSitePaint(light, backdrop)
+	return {
+		"--site-surface-top": site.sheet,
+		"--site-surface-bottom": site["sheet-end"],
+		"--site-edge": site.edge,
+		"--site-rim": site.rim,
+		"--site-arrow-line": site.rule,
+		"--site-shadow": [
+			`0 1px 2px ${site["drop-near"]}`,
+			`0 8px 22px ${site["drop-mid"]}`,
+			`0 28px 64px ${site["drop-far"]}`,
+		].join(", "),
+		"--site-button": site.raised,
+		"--site-button-hover": site["raised-hover"],
+		"--site-button-edge": site["raised-edge"],
+		"--site-button-sheen": site["raised-sheen"],
+		"--site-button-shadow": site["raised-shadow"],
+		"--site-tile": site.tile,
+		"--site-tile-hover": site["tile-hover"],
+		"--site-well": site.well,
+		"--site-well-hover": site["well-hover"],
+		"--site-on": site.on,
+		"--site-on-glyph": site["on-glyph"],
+		"--site-tip": site.tip,
+		"--site-tip-text": site["tip-text"],
 	}
 }
 

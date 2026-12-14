@@ -4,7 +4,6 @@ import {
 	type Backdrop,
 	type BrowserState,
 	hexOfHsl,
-	hslOfHex,
 	SIDEBAR_WIDTH,
 	CONTENT_INSET,
 	TOP_BAR_HEIGHT,
@@ -14,6 +13,7 @@ import { shownTheme, themeTokens, blendedColors, grainOpacity, averageColor } fr
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
 import { mixOklab, mixSrgb } from "./mix.ts"
+import { sitePaint, themedSitePaint } from "../site-paint.ts"
 import { dressTab, styleTab, tabGlyph, tabPaint, tabRecipes } from "./Tabs.ts"
 import { dressFoot, footContext, footRecipes, styleFoot } from "./Foot.ts"
 import { dressPage, pageRecipes, stylePage } from "./Page.ts"
@@ -376,67 +376,6 @@ export const backdropPaint = (backdrop: Backdrop, colors = blendedColors(backdro
 	return attrs
 }
 
-// The web sets these once for every theme (`styles.css`, `:root`); the window turns them to its theme.
-const SHELL_LIGHT = {
-	scrim: "#2c1a1124",
-	sheet: "#fff9f3f7",
-	"sheet-end": "#fbeee3f7",
-	tile: "#5c2c1412",
-	"tile-hover": "#5c2c141f",
-	well: "#5c2c141c",
-	"well-hover": "#5c2c142b",
-	raised: "#fffdfb",
-	"raised-hover": "#ffffff",
-	on: "#4a2a1b",
-	"on-glyph": "#fff6ee",
-	blocked: "#b3261e",
-	rule: "#421e0c33",
-	tip: "#3a2116",
-	"tip-text": "#fff6ee",
-} satisfies Record<ShellRole | "sheet-end", string>
-const SHELL_DARK = {
-	scrim: "#00000057",
-	sheet: "#42261cf7",
-	"sheet-end": "#2f1a13f7",
-	tile: "#ffece014",
-	"tile-hover": "#ffece021",
-	well: "#ffece01f",
-	"well-hover": "#ffece030",
-	raised: "#180b0794",
-	"raised-hover": "#28150e9e",
-	on: "#fbeadc",
-	"on-glyph": "#4a2a1b",
-	blocked: "#ff9c8f",
-	rule: "#ffe2d03d",
-	tip: "#fbeadc",
-	"tip-text": "#3a2116",
-} satisfies Record<ShellRole | "sheet-end", string>
-/** The site surface's colours for a light or a dark window, for a part that does not wear the theme. */
-export const sitePaint = (light: boolean) => (light ? SHELL_LIGHT : SHELL_DARK)
-
-// Bark's own backdrop, whose hue and saturation the tables above were drawn in: `#efdccc` and `#2d1e1a`.
-const BARK_TINT = { light: { h: 27, s: 0.52 }, dark: { h: 13, s: 0.27 } } as const
-/**
- * The site surface in the theme's colour: each of Bark's colours turned round the wheel by as far as the
- * theme's backdrop lies from Bark's, and as much more grey as the backdrop is, keeping its lightness and
- * alpha so every contrast stays. Bark's own theme gets the tables back; the refusal red keeps its hue.
- */
-const themedSitePaint = (light: boolean, backdrop: string) => {
-	const own = light ? BARK_TINT.light : BARK_TINT.dark
-	const theme = hslOfHex(backdrop)
-	const turn = theme.h - own.h
-	const grey = Math.min(1, theme.s / own.s)
-	const table = light ? SHELL_LIGHT : SHELL_DARK
-	const turned = (color: string) => {
-		const hsl = hslOfHex(color.slice(0, 7))
-		return hexOfHsl({ h: (hsl.h + turn + 360) % 360, s: hsl.s * grey, l: hsl.l }) + color.slice(7)
-	}
-	const paint: Record<string, string> = {}
-	for (const [role, color] of Object.entries(table))
-		paint[role] = role === "blocked" ? color : turned(color)
-	return paint
-}
-
 // One table on the root. Dragging a theme handle must never rewrite all the rows.
 export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironment>) => {
 	const tokens = themeTokens(backdrop)
@@ -467,7 +406,7 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 		["ink", tokens.light],
 		["bar", barLight],
 	] as const) {
-		const warning = (light ? SHELL_LIGHT : SHELL_DARK).blocked
+		const warning = sitePaint(light).blocked
 		attrs[on + "-warning"] = warning
 		attrs[on + "-warning-wash"] = mixSrgb(warning, 0.1, light ? "#ffffff" : "#000000")
 	}
@@ -480,7 +419,10 @@ export const themePaint = ({ backdrop, page }: ReturnType<typeof paintEnvironmen
 	// covers another does not show through it.
 	attrs.solid = averageColor(tokens.colors)
 	attrs["card-solid"] = mixSrgb("#ffffff", tokens.light ? 0.84 : 0.11, attrs.solid)
-	Object.assign(attrs, themedSitePaint(tokens.light, attrs.solid))
+	// The site surface (`--site-*`) in the theme's colour.
+	const site = themedSitePaint(tokens.light, attrs.solid)
+	for (const [role, color] of Object.entries(site))
+		if (shellRoles.has(role) || role === "sheet-end") attrs[role] = color
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
 	// and a row of it under the pointer and pressed (`.new-menu-row:active`).

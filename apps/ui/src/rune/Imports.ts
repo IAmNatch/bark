@@ -1,6 +1,6 @@
 import { type BrowserState, hexOfHsl } from "@bark/protocol"
 import type { Node } from "./Host.ts"
-import { sitePaint } from "./Styles.ts"
+import { sitePaint } from "../site-paint.ts"
 
 /**
  * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: every
