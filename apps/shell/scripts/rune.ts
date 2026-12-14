@@ -1,9 +1,24 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
 import { mkdirSync, statSync } from "node:fs"
 import { renderDockIcons } from "./dock-icons.ts"
+import shell from "../package.json" with { type: "json" }
 
 if (process.platform !== "darwin") throw new Error("Rune requires macOS and Swift")
 mkdirSync("dist/rune", { recursive: true })
+/**
+ * The oldest macOS Bark runs on, which the app's `LSMinimumSystemVersion` says too (`scripts/pack-rune.sh`).
+ * Rust and the Swift build in `native/rune/build.rs` read it from the environment.
+ */
+const MINIMUM_MACOS = "13.0"
+process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
+/**
+ * The Mac the native process is built for: this one's, or `BARK_MAC_ARCH` (`arm64` or `x64`) when packing
+ * for the other, whose `bark-rune` is then in `dist/rune/<triple>/release`. The helpers are built for both.
+ */
+const crossArch = process.env.BARK_MAC_ARCH !== undefined && process.env.BARK_MAC_ARCH !== process.arch
+if (crossArch && process.env.BARK_MAC_ARCH !== "arm64" && process.env.BARK_MAC_ARCH !== "x64")
+	throw new Error("BARK_MAC_ARCH is arm64 or x64")
+const rustTarget = process.env.BARK_MAC_ARCH === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"
 const time = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 const run = (cmd: string[]) => {
 	const result = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit", stdin: "inherit" })
@@ -24,8 +39,18 @@ for (const n of [1, 2, 3]) {
 	const file = "intro-specks-" + n + ".png"
 	await Bun.write("dist/rune/" + file, Bun.file("../ui/src/grain/" + file))
 }
-const helper = "../ui/native/rune/Widget.swift"
-if (time(helper) > time("dist/rune/widget")) run(["swiftc", "-O", helper, "-o", "dist/rune/widget"])
+/** Builds a Swift helper for both Macs, as one universal binary, once its source changes. */
+const swiftHelper = (source: string, out: string, flags: ReadonlyArray<string> = []) => {
+	if (time(source) <= time(out)) return
+	const slices = ["arm64", "x86_64"].map((arch) => {
+		const slice = `${out}-${arch}`
+		run(["swiftc", ...flags, "-target", `${arch}-apple-macos${MINIMUM_MACOS}`, source, "-o", slice])
+		return slice
+	})
+	run(["lipo", "-create", ...slices, "-output", out])
+	for (const slice of slices) Bun.spawnSync(["rm", "-f", slice])
+}
+swiftHelper("../ui/native/rune/Widget.swift", "dist/rune/widget", ["-O"])
 // JavaScriptCore evaluates a self-contained script with no Node built-ins.
 const runtime = await Bun.build({
 	plugins: [nativeOnly],
@@ -42,8 +67,7 @@ if (!runtime.success) throw new AggregateError(runtime.logs)
 // The Dock's pictures of the app icons, beside the bundle that shows them (`dockIconsIn` in `browser.ts`).
 if (!renderDockIcons("dist/rune"))
 	console.warn("Could not render the app icons (they need Xcode 26): the Dock keeps Rune's own")
-if (time("native/haptics.swift") > time("dist/rune/haptics"))
-	run(["swiftc", "native/haptics.swift", "-o", "dist/rune/haptics"])
+swiftHelper("native/haptics.swift", "dist/rune/haptics")
 run([
 	"cargo",
 	"build",
@@ -53,6 +77,7 @@ run([
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
 	"dist/rune",
+	...(crossArch ? ["--target", rustTarget] : []),
 ])
 
 const smoke = process.argv.includes("--smoke")
@@ -66,7 +91,13 @@ const app = await Bun.build({
 	minify: { syntax: true },
 	// The icons a mod's widget names are drawn from Tabler's artwork, which the bundle carries.
 	banner: `/*! Tabler Icons\n${tablerLicense}*/`,
-	define: { "process.env.BARK_EXTENSIONS": '""', "process.env.BARK_TRIAL_SMOKE": smoke ? '"1"' : '"0"' },
+	define: {
+		"process.env.BARK_EXTENSIONS": '""',
+		"process.env.BARK_TRIAL_SMOKE": smoke ? '"1"' : '"0"',
+		// The version an installed Bark says it is (`Desktop.version`); a run from the workspace says "dev".
+		"process.env.BARK_VERSION": JSON.stringify(shell.version),
+		"process.env.BARK_BETA": JSON.stringify(String(shell.beta)),
+	},
 })
 if (!app.success) throw new AggregateError(app.logs)
 if (smoke) {

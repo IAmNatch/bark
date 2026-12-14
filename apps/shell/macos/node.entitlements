@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The Node Bark.app carries (Contents/MacOS/bark-node), which runs the shell: under the hardened runtime
+	V8 needs to JIT. It loads no native addons, so library validation stays on. (`scripts/pack-rune.sh`)
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>
