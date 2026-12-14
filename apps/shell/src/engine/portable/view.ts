@@ -14,7 +14,14 @@ import {
 	type View,
 	ViewFailed,
 } from "@bark/engine"
-import { type AgentFields, events, type Command, Event, RequestFailed, type Transport } from "./transport.ts"
+import {
+	type AgentFields,
+	events,
+	Event,
+	type PageTransportDefinition,
+	RequestFailed,
+	type ViewCommand,
+} from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
@@ -61,8 +68,16 @@ const stepped = (
 	)
 }
 
+/**
+ * Who draws a view: the engine, for a page (`PageTransport`), or the chrome, for the browser's own UI,
+ * which asks nothing of a page and keeps none.
+ */
+export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive"> & {
+	readonly send: (command: ViewCommand) => void
+}
+
 export const makeView = (
-	transport: Transport,
+	transport: ViewHost,
 	id: number,
 	profile: string | null,
 	deliver: (channel: string, message: PageMessage) => void,
@@ -72,7 +87,8 @@ export const makeView = (
 ) => {
 	const bus = events<PageEvent>()
 	const ready = Deferred.makeUnsafe<void, ViewFailed>()
-	const queued: Command[] = []
+	/** What waits for the host to have the view: what is said of it, in order. */
+	const queued: Array<() => void> = []
 	let created = false
 	let creationFailed = false
 	const disposed = Deferred.makeUnsafe<never, ViewFailed>()
@@ -94,11 +110,13 @@ export const makeView = (
 	let asked = false
 	let findId = 0
 	let loaded = Deferred.makeUnsafe<void>()
-	const send = (command: Command) => {
+	/** Does `say` once the host has the view, or now if it has; nothing once it is gone. */
+	const later = (say: () => void) => {
 		if (closed || creationFailed) return
-		if (created) transport.send(command)
-		else queued.push(command)
+		if (created) say()
+		else queued.push(say)
 	}
+	const send = (command: ViewCommand) => later(() => transport.send(command))
 	/**
 	 * Makes the page as large as its site is kept: it came to another site, or the site was resized. A page
 	 * that is no site's is as large as this view last made one.
@@ -167,7 +185,7 @@ export const makeView = (
 		return told.as
 	}
 	// Even a query issued in the same tick as create must wait for the native handle.
-	const request = (payload: Parameters<Transport["request"]>[0]) =>
+	const request = (payload: Parameters<ViewHost["request"]>[0]) =>
 		Deferred.await(ready).pipe(
 			Effect.andThen(() =>
 				closed
@@ -317,7 +335,7 @@ export const makeView = (
 			Ready: () => {
 				if (created) return
 				created = true
-				for (const command of queued.splice(0)) transport.send(command)
+				for (const say of queued.splice(0)) say()
 				Deferred.doneUnsafe(ready, Effect.void)
 			},
 			Start: () => {
@@ -486,7 +504,8 @@ export const makeView = (
 		view,
 		receive,
 		resize,
-		loadUi: (query: Readonly<Record<string, string>> = {}) => send({ op: "ui", id, query }),
+		/** Does `say` once the host has the view (the UI's query, on the chrome's line). */
+		later,
 		agent,
 	}
 }

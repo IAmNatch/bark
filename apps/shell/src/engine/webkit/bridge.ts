@@ -4,7 +4,8 @@ import { Deferred, Effect, Option, Schema } from "effect"
 import type { ProcessExit } from "../process.ts"
 import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
-import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
+import { Event, type PageTransportDefinition, RequestFailed } from "../portable/transport.ts"
+import { WEBKIT_FEATURES } from "./engine.ts"
 import { webKitDevTools } from "./devtools.ts"
 import { certificateError, netError } from "./errors.ts"
 
@@ -148,9 +149,12 @@ export const webKitTransport = (
 				}
 			}).pipe(Effect.ensuring(Effect.sync(() => pending.delete(serial))))
 		})
-	const transport: Transport = {
+	const transport: PageTransportDefinition = {
 		name: "WebKit",
 		isolatedWorlds: true,
+		// The native host keeps a closed page's scroll and form (`keepPage` in `PageEngine.swift`).
+		keepsPages: true,
+		features: WEBKIT_FEATURES,
 		listen: (listener) => {
 			listeners.add(listener)
 			return () => {

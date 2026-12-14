@@ -1,10 +1,47 @@
-import { Data, Schema, Stream, Effect, Queue, type Cause } from "effect"
+import { Context, Data, Effect, Layer, Queue, Schema, Stream, type Cause } from "effect"
 import type { HostFeature, Rect } from "@bark/protocol"
 import type { CookieDetails, DevTools } from "@bark/engine"
 
-/** A view handle is allocated synchronously. Its native peer acknowledges creation later. */
-export type Command =
+/**
+ * What the platform says of a view, whoever draws it: a page of the engine's (`PageTransport`), or the
+ * browser's own UI (`ChromeTransport`), which takes what any view does. A view handle is allocated
+ * synchronously. Its native peer acknowledges creation later (`Ready`).
+ */
+export type ViewCommand =
 	| { op: "create"; id: number; profile: string | null; store: string | null }
+	| { op: "bounds"; id: number; rect: Rect }
+	| { op: "visible" | "mute"; id: number; value: boolean }
+	| { op: "radius" | "zoom"; id: number; value: number }
+	| { op: "background"; id: number; value: string }
+	| { op: "message"; id: number; channel: string; payload: unknown }
+	/**
+	 * `offset` is how far along Back and Forward the address is from where the page is. `state` is what a
+	 * page's `history()` gave for the entry on a host that keeps closed pages (`PageTransport.keepsPages`):
+	 * the page comes back as that one was left, with its scroll and its form.
+	 */
+	| { op: "navigate"; id: number; url: string; offset?: number; state?: string }
+	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
+	| { op: "reload"; id: number; fromOrigin?: boolean }
+	| { op: "dispose" | "focus" | "print" | "devtools"; id: number }
+	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
+	| { op: "dragFile"; id: number; value: string }
+	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
+	/** Ends a search. The match it was on stays selected, as the page's selection, unless `clear`. */
+	| { op: "stopFind"; id: number; clear: boolean }
+	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
+	| { op: "agent"; id: number; action: "watch"; value: false }
+	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
+	| { op: "popup"; id: number; url: string }
+
+/** What the platform says to the engine of its pages, their sessions and their downloads. */
+type PageCommand = ViewCommand | { op: "retire"; id: number; profile: string } | PageAnswer | DownloadCommand
+
+/**
+ * What the platform says to the host that draws the browser itself: its windows, the UI's own views, what
+ * the UI's scheme serves, the clipboard and the Dock.
+ */
+type ChromeCommand =
+	| ViewCommand
 	| {
 			op: "window"
 			id: number
@@ -16,46 +53,19 @@ export type Command =
 			/** The desktop shows, blurred, through the window's clear backdrop (Settings ▸ Window opacity). */
 			translucent?: boolean
 	  }
+	/** The views of window `id`, back to front. */
 	| { op: "stack"; id: number; pages: number[] }
-	| { op: "bounds" | "frame"; id: number; rect: Rect }
-	| { op: "visible" | "buttons" | "fullscreen" | "mute" | "translucent"; id: number; value: boolean }
-	| { op: "radius" | "zoom"; id: number; value: number }
-	| { op: "background" | "clipboard"; id: number; value: string }
+	| { op: "frame"; id: number; rect: Rect }
+	| { op: "buttons" | "fullscreen" | "translucent"; id: number; value: boolean }
+	| { op: "show" | "showInactive" | "close" | "minimize" | "maximize" | "focusWindow"; id: number }
+	| { op: "clipboard"; id: number; value: string }
 	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }
-	/**
-	 * `offset` is how far along Back and Forward the address is from where the page is. `state` is what a
-	 * page's `history()` gave for the entry on a host that keeps closed pages (`Transport.keepsPages`): the
-	 * page comes back as that one was left, with its scroll and its form.
-	 */
-	| { op: "navigate"; id: number; url: string; offset?: number; state?: string }
-	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
-	| { op: "reload"; id: number; fromOrigin?: boolean }
-	| { op: "message"; id: number; channel: string; payload: unknown }
-	| {
-			op:
-				| "dispose"
-				| "focus"
-				| "show"
-				| "showInactive"
-				| "close"
-				| "minimize"
-				| "maximize"
-				| "print"
-				| "focusWindow"
-				| "devtools"
-			id: number
-	  }
-	| { op: "retire"; id: number; profile: string }
 	| { op: "resource"; id: number; mime: string; data: string }
-	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
-	| { op: "dragFile"; id: number; value: string }
 	/** The bar under the app's icon: none, one that only says something is arriving (`null`), or a share. */
 	| { op: "dockProgress"; id: number; shown: boolean; value: number | null }
-	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
-	| PageCommand
-	| DownloadCommand
-	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
-	| { op: "agent"; id: number; action: "watch"; value: false }
+
+/** Everything said down a host's line, on a host that carries pages and chrome on one. */
+export type Command = PageCommand | ChromeCommand
 
 /**
  * What the shell says of a download. A download is no page's or window's, so `id` is 0 and `download`
@@ -69,10 +79,8 @@ type DownloadCommand =
 	/** A pause keeps what arrived for `downloadResume`; one that cannot be resumed ends, `Interrupted`. */
 	| { op: "downloadPause" | "downloadResume" | "downloadCancel"; id: 0; download: number }
 
-/** What the shell tells a page's host beside where the page is, and what it answers a page that asked. */
-type PageCommand =
-	/** Ends a search. The match it was on stays selected, as the page's selection, unless `clear`. */
-	| { op: "stopFind"; id: number; clear: boolean }
+/** What the shell answers a page that asked. */
+type PageAnswer =
 	/** The answer to `SignIn`: the name and password to sign in with, or neither to sign in as nobody. */
 	| { op: "credentials"; id: number; serial: number; username?: string; password?: string }
 	/**
@@ -80,8 +88,6 @@ type PageCommand =
 	 * and to `Permission` (whether the page may have what it asked for).
 	 */
 	| { op: "trust" | "external" | "permission"; id: number; serial: number; value: boolean }
-	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
-	| { op: "popup"; id: number; url: string }
 
 type Request =
 	/**
@@ -283,7 +289,11 @@ export type Event = typeof Event.Type
 
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
 
-export interface Transport {
+/**
+ * The engine's side of a host: its pages, their sessions, downloads and what agent control asks of them.
+ * Another engine (Chromium, say) is another of these (`docs/engines.md`).
+ */
+export interface PageTransportDefinition {
 	readonly name: string
 	readonly isolatedWorlds: boolean
 	/**
@@ -297,7 +307,7 @@ export interface Transport {
 	 * Picture in Picture.
 	 */
 	readonly features?: ReadonlyArray<HostFeature>
-	readonly send: (command: Command) => void
+	readonly send: (command: PageCommand) => void
 	// BOUNDARY: a script's return value is decoded by the caller.
 	readonly request: (request: Request) => Effect.Effect<unknown, RequestFailed>
 	readonly listen: (listener: (event: Event) => void) => () => void
@@ -313,6 +323,39 @@ export interface Transport {
 		release: () => void,
 	) => PageDriver
 }
+
+/**
+ * The host's side that draws the browser itself: its windows and the UI's views, the UI's scheme, the
+ * clipboard and the Dock, and the events of each (a window's `Size`, `Key`, `Close`; `Resigned`; a UI
+ * view's `Ready`). On Rune it is Rune's (`rune/Chrome.ts`), whichever engine draws the pages.
+ */
+export interface ChromeTransportDefinition {
+	readonly send: (command: ChromeCommand) => void
+	readonly listen: (listener: (event: Event) => void) => () => void
+	/** The app goes: the host is told, and its windows close with it. */
+	readonly quit: () => void
+}
+
+/** A host that carries both on one line, as the memory host and a host under test do. */
+export interface Transport extends Omit<PageTransportDefinition, "send"> {
+	readonly send: (command: Command) => void
+}
+
+export class PageTransport extends Context.Service<PageTransport, PageTransportDefinition>()(
+	"bark/engine/portable/PageTransport",
+) {}
+
+export class ChromeTransport extends Context.Service<ChromeTransport, ChromeTransportDefinition>()(
+	"bark/engine/portable/ChromeTransport",
+) {}
+
+/** Both services from a host that carries pages and chrome on one line. */
+export const oneLine = (transport: Transport) =>
+	Layer.succeedContext(
+		Context.make(PageTransport, PageTransport.of(transport)).pipe(
+			Context.add(ChromeTransport, ChromeTransport.of(transport)),
+		),
+	)
 
 /** What drives one page for agent control. */
 export interface PageDriver {

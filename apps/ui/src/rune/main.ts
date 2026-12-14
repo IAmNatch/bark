@@ -43,9 +43,15 @@ import { serveControl } from "../../../shell/src/control/Control.ts"
 import { emptyImports } from "../../../shell/src/engine/portable/empty-imports.ts"
 import { developmentBrowser } from "../../../shell/src/runtime.ts"
 import { MacUpdater } from "../../../shell/src/mac-updater.ts"
-import { portableLimits, portablePlatform } from "../../../shell/src/engine/portable/platform.ts"
+import { portableLayers, portableLimits } from "../../../shell/src/engine/portable/platform.ts"
+import { PortableHost } from "../../../shell/src/engine/portable/views.ts"
+import { WEBKIT_FEATURES, webKitEngine } from "../../../shell/src/engine/webkit/engine.ts"
 import { linkFromOtherApp, linkInbox } from "../../../shell/src/links.ts"
-import type { Transport } from "../../../shell/src/engine/portable/transport.ts"
+import {
+	ChromeTransport,
+	type ChromeTransportDefinition,
+	PageTransport,
+} from "../../../shell/src/engine/portable/transport.ts"
 import { openMenuLink } from "../../../shell/src/engine/portable/links.ts"
 import { webKit } from "../../../shell/src/engine/webkit/bridge.ts"
 import { acceptPages, smoke } from "../../../shell/src/engine/trial/window.ts"
@@ -95,18 +101,8 @@ const profileDirectory = (() => {
  * pages (`engine/webkit/devtools.ts`, `Agent.swift`) through the control socket (`control/Control.ts`).
  */
 const HOST_LIMITS: ReadonlyArray<HostFeature> = []
-/**
- * What the native host's pages do of what a portable host otherwise lacks (`PageEngine.swift`): WebKit's
- * inspector, `view-source:` pages, the site's camera, microphone and location asked of the browser, and
- * WebKit's Picture in Picture. The desktop changes the Dock's icon (`Desktop.swift`).
- */
-const RUNE_FEATURES: ReadonlyArray<HostFeature> = [
-	"DevTools",
-	"ViewSource",
-	"SitePermissions",
-	"PictureInPicture",
-]
-const unsupported = [...portableLimits(RUNE_FEATURES, true), ...HOST_LIMITS]
+/** What Bark lacks here: what WebKit's pages and Rune's desktop, which changes the Dock's icon, do not do. */
+const unsupported = [...portableLimits(WEBKIT_FEATURES, true), ...HOST_LIMITS]
 const address = process.argv[2]
 const start = address && trialUrl(address)
 if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
@@ -287,7 +283,7 @@ const launch = (restarted: boolean) =>
 		let stopped = false
 		const quitNow = () => {
 			answerQuit(true)
-			transport.quit()
+			chrome.quit()
 		}
 		/** The shell's own tree, for sending again (`resync`). */
 		let shell: { readonly resync: () => void } | undefined
@@ -386,11 +382,14 @@ const launch = (restarted: boolean) =>
 				receivedIcon = true
 			write("patch " + JSON.stringify(patch))
 		})
-		const transport: Transport = {
-			...web,
-			// The native host keeps a closed page's scroll and form (`keepPage` in `PageEngine.swift`).
-			keepsPages: true,
-			features: RUNE_FEATURES,
+		/**
+		 * Rune's chrome (`ChromeTransport`): the window, the shell drawn in it, the documents over it and what
+		 * else AppKit draws of the browser. It shares the native process's line with WebKit's pages, but no
+		 * page's command comes here, and none of these goes to WebKit.
+		 */
+		const chrome: ChromeTransportDefinition = {
+			listen: web.listen,
+			// The app goes: the native process is asked to, and its exit is no crash.
 			quit() {
 				stopped = true
 				web.quit()
@@ -417,7 +416,7 @@ const launch = (restarted: boolean) =>
 						return write(JSON.stringify({ ...cmd, shortcuts }))
 					} else if (smoke) secondaryWindow = cmd.id
 				}
-				if (cmd.op === "create" && cmd.profile === null) {
+				if (cmd.op === "create") {
 					const id = cmd.id
 					if (main === undefined) main = id
 					else {
@@ -474,7 +473,7 @@ const launch = (restarted: boolean) =>
 						}),
 					)
 				}
-				web.send(cmd)
+				write(JSON.stringify(cmd))
 			},
 		}
 		const runtime = developmentBrowser(
@@ -484,7 +483,7 @@ const launch = (restarted: boolean) =>
 			MacUpdater,
 		).pipe(
 			Layer.provideMerge(
-				portablePlatform(transport, profileDirectory, 1, !smoke, {
+				portableLayers(webKitEngine, {
 					...(packaged && { packaged }),
 					// A smoke run asks no one anything: it keeps the stand-ins.
 					...(!smoke && {
@@ -556,7 +555,19 @@ const launch = (restarted: boolean) =>
 					},
 					appearance: appearance.current,
 					appearanceChanges: appearance.changes,
-				}),
+				}).pipe(
+					Layer.provide(
+						Layer.mergeAll(
+							Layer.succeed(PageTransport, PageTransport.of(web)),
+							Layer.succeed(ChromeTransport, ChromeTransport.of(chrome)),
+							Layer.succeed(PortableHost, {
+								root: profileDirectory,
+								persistent: !smoke,
+								idStep: 1,
+							}),
+						),
+					),
+				),
 			),
 		)
 		/** Done once the browser's quit has gone ahead, saving what it was held for (`Desktop.quitGone`). */
@@ -1095,7 +1106,7 @@ const launch = (restarted: boolean) =>
 					return yield* Effect.die("Missing secondary window")
 				const another = documents.get(toolbarId)
 				yield* wait(() => another?.find("little-arc-open") !== undefined)
-				web.send({ op: "maximize", id: secondaryWindow })
+				chrome.send({ op: "maximize", id: secondaryWindow })
 				yield* wait(() => browser.state().littleArcs.length === 0 && browser.activeTabId() !== source)
 				console.log("Little Arc zoom promoted its page")
 				const active = browser.activeTabId()
@@ -1147,7 +1158,7 @@ const launch = (restarted: boolean) =>
 				for (const doc of documents.values()) doc.dispose()
 			}),
 		)
-		yield* Effect.addFinalizer(() => Effect.sync(transport.quit))
+		yield* Effect.addFinalizer(() => Effect.sync(chrome.quit))
 		return yield* mainLoop.pipe(
 			Effect.map((): Outcome => ({ _tag: "Quit" })),
 			Effect.raceFirst(
