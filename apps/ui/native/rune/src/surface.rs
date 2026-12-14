@@ -89,6 +89,27 @@ fn cursor_code(cursor: Cursor) -> f64 {
     }
 }
 
+// Seconds before a frame that found no drawable tries again, while anything waits on one.
+const MISSED_RETRY: f64 = 0.05;
+
+// When a frame that found no drawable asks for the next, as `drive` answers "frame". The window
+// is covered (the smoke run asks for frames all the same) or the swap chain is being made again,
+// and the frame still ran: input and timers advanced. Try again soon while something waits on a
+// frame. At rest, sleep until a timer, or until AppKit asks again: the window showing again, or
+// anything new, invalidates the view.
+fn missed(rt: &rune::Runtime<Tree>, frame: rune::embed::EmbedFrame) -> f64 {
+    let waiting = frame.animating
+        || rt.has_pending_input()
+        || rt.live_pending()
+        || rt.state.probe.is_some()
+        || rt.state.intro.as_ref().is_some_and(|s| s.ticking);
+    match (waiting, frame.wake_after_secs) {
+        (true, _) => MISSED_RETRY,
+        (false, Some(wake)) => wake.max(MISSED_RETRY),
+        (false, None) => -1.,
+    }
+}
+
 // A notch of a mouse wheel in points, as Rune's own window scrolls one on macOS.
 const LINE_POINTS: f32 = 40.;
 
@@ -292,7 +313,7 @@ pub unsafe extern "C" fn drive(
                 }
             }
             if !frame.drew {
-                return 0.05;
+                return missed(rt, frame);
             }
             if let Some(scene) = &mut rt.state.intro
                 && scene.phase == "Covering"
@@ -545,6 +566,34 @@ mod tests {
         assert_eq!(cursor_code(rt.cursor()), 0.);
         assert_eq!(cursor_code(Cursor::Crosshair), 9.);
         assert_eq!(cursor_code(Cursor::Pointer), 1.);
+    }
+
+    #[test]
+    fn a_frame_with_no_drawable_retries_only_while_something_waits() {
+        use rune::{Env, Runtime, embed::EmbedFrame};
+        let mut rt = Runtime::new(Tree::default(), view, (320., 240.), Env::new(false, 2.));
+        for _ in 0..4 {
+            rt.frame(1. / 60.);
+        }
+        let missed_at_rest = EmbedFrame::default();
+        assert_eq!(missed(&rt, missed_at_rest), -1., "an idle surface sleeps");
+        let timer = EmbedFrame {
+            wake_after_secs: Some(2.),
+            ..EmbedFrame::default()
+        };
+        assert_eq!(missed(&rt, timer), 2.);
+        let soon = EmbedFrame {
+            wake_after_secs: Some(0.),
+            ..EmbedFrame::default()
+        };
+        assert_eq!(missed(&rt, soon), MISSED_RETRY);
+        let moving = EmbedFrame {
+            animating: true,
+            ..EmbedFrame::default()
+        };
+        assert_eq!(missed(&rt, moving), MISSED_RETRY);
+        rt.state.probe = Some(("1".into(), false));
+        assert_eq!(missed(&rt, EmbedFrame::default()), MISSED_RETRY);
     }
 
     #[test]
