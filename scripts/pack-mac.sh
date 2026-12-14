@@ -92,7 +92,8 @@ step "Building $VERSION for $ARCH"
 lipo apps/shell/dist/bark-security-key -verify_arch ${ARCH/x64/x86_64}
 # Beta builds open DRM sites in WebKit (apps/shell/src/engine/electron/hybrid.ts): a build without the addon
 # would quietly open them in Chromium, so packing stops instead.
-lipo apps/shell/dist/embedded-webkit.node -verify_arch arm64 x86_64 ||
+# One arch per check: Xcode 26's lipo takes a second arch after -verify_arch for a second input file.
+{ lipo apps/shell/dist/embedded-webkit.node -verify_arch arm64 && lipo apps/shell/dist/embedded-webkit.node -verify_arch x86_64 } ||
 	{ echo "the shell's build did not make the universal WebKit addon (it needs Swift and Node's headers)" >&2; exit 1; }
 
 # --- Stage the app: the shell's bundles, its two runtime libraries, and the UI as a resource -------
