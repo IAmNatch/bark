@@ -30,7 +30,7 @@ import { manifestIcon, manifestName } from "@bark/engine/extension-manifest"
 import { events, type ExtensionsRequest, type RequestFailed } from "../portable/transport.ts"
 import { readCrx, readZip } from "./crx.ts"
 import { type PopupTabs, popupScript } from "./popup-script.ts"
-import { ASK, TAB_IDS_ID, TAB_IDS_VERSION, tabIdsFiles } from "./tab-ids.ts"
+import { ask, newToken, TAB_IDS_ID, TAB_IDS_VERSION, tabIdsFiles } from "./tab-ids.ts"
 
 /** What a profile's extensions need of the Chromium engine they run in. */
 export interface ChromiumExtensionsHost {
@@ -53,7 +53,8 @@ export interface ChromiumExtensionsHost {
 	readonly locale: string
 	/**
 	 * Native messaging (`runtime.connectNative`): the folder Chrome looks in for the hosts' manifests, and
-	 * the other browsers' folders whose manifests it takes, as their apps installed them there.
+	 * the other browsers' folders whose manifests it takes, as their apps installed them there, for the
+	 * extensions the person installed that they name.
 	 */
 	readonly nativeHosts: { readonly folder: string; readonly from: ReadonlyArray<string> }
 	/** Runs what is started and not waited for (removing one), for as long as the profile's session. */
@@ -77,7 +78,11 @@ const Installed = Schema.Struct({
 })
 type Installed = typeof Installed.Type
 const decodeList = Schema.decodeUnknownEffect(Schema.Array(Installed))
-const decodeTab = Schema.decodeUnknownOption(Schema.Int)
+const PermissionsManifest = Schema.Struct({ permissions: Schema.optionalKey(Schema.Array(Schema.Unknown)) })
+const decodePermissions = Schema.decodeUnknownOption(PermissionsManifest)
+/** A native messaging host's manifest: the extensions it lets start it (`chrome-extension://<id>/`). */
+const NativeHost = Schema.Struct({ allowed_origins: Schema.Array(Schema.String) })
+const decodeNativeHost = Schema.decodeUnknownOption(Schema.fromJsonString(NativeHost))
 const Measured = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
 const decodeMeasured = Schema.decodeUnknownOption(Measured)
 const PopupManifest = Schema.Struct({
@@ -86,6 +91,10 @@ const PopupManifest = Schema.Struct({
 	page_action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
 })
 const decodePopupManifest = Schema.decodeUnknownOption(PopupManifest)
+
+/** Whether an extension declares `activeTab`, which Chrome grants it on its button's click. */
+export const declaresActiveTab = (manifest: unknown) =>
+	Option.getOrUndefined(decodePermissions(manifest))?.permissions?.includes("activeTab") === true
 
 /** The page a toolbar button opens, as its manifest names it; none for one that only hears the click. */
 export const popupOf = (manifest: unknown): string | undefined => {
@@ -151,8 +160,8 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 	const tabs = new Set<Page>()
 	let selected: Page | undefined
 	let open: { readonly extension: string; readonly view: View } | undefined
-	/** Whether Chrome has Bark's own extension, which it is not listed with (`tab-ids.ts`). */
-	let tabIdsLoaded = false
+	/** The folder Chrome has Bark's own extension from, which it is not listed with (`tab-ids.ts`). */
+	let tabIdsPath: string | undefined
 	const failed = (id: string) => (cause: unknown) => new ExtensionInstallFailed({ id, cause })
 	const files = Layer.merge(NodeServices.layer, FetchHttpClient.layer)
 
@@ -161,7 +170,8 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 		decodeList(answer).pipe(
 			Effect.map((list) => {
 				const before = JSON.stringify(installed)
-				tabIdsLoaded = list.some((each) => each.id === TAB_IDS_ID)
+				const own = list.find((each) => each.id === TAB_IDS_ID)?.path
+				tabIdsPath = own === undefined || own === null ? undefined : fullPath(own)
 				// Chrome's own extensions (its PDF viewer, say) and Bark's are no extensions of the person's.
 				installed = list.flatMap((each) =>
 					each.path === null || each.id === TAB_IDS_ID
@@ -197,32 +207,54 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 			).pipe(Effect.map((each) => each.flat()))
 		})
 
-	/** Writes Bark's own extension into the profile's folder and has Chrome load it, if it has not. */
+	/**
+	 * Writes Bark's own extension into the profile's folder and has Chrome load it, if it has not this
+	 * version: an older one Chrome still has is replaced (the same key, so the same id) and its files go.
+	 */
 	const startTabIds = Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem
 		const folder = join(host.folder, TAB_IDS_ID, TAB_IDS_VERSION)
 		yield* fs.makeDirectory(folder, { recursive: true })
 		for (const [name, text] of Object.entries(tabIdsFiles))
 			yield* fs.writeFileString(join(folder, name), text)
-		if (!tabIdsLoaded) yield* load(folder)
+		if (tabIdsPath !== folder) yield* load(folder)
+		yield* discard(TAB_IDS_ID, folder)
 	}).pipe(Effect.ignore({ log: "Warn", message: "Bark's extension of tab ids did not load" }))
 
 	/**
-	 * Gives Chrome the native messaging hosts the person's apps installed for other browsers: a host's
-	 * manifest names its program and the extensions allowed to start it, the same in every browser. Each is
-	 * taken again as Bark starts, so it follows the app's updates; one only Bark has is left alone.
+	 * Gives Chrome the native messaging hosts the person's apps installed for other browsers, for the
+	 * extensions the person installed here: a host's manifest names its program and the extensions allowed
+	 * to start it, the same in every browser, and only one naming an installed extension is taken. Each is
+	 * taken again as Bark starts and as an extension is installed, so it follows the app's updates; a copy
+	 * no installed extension is named in any more goes, and one only Bark has is left alone.
 	 */
 	const startNativeHosts = Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem
 		const { folder, from } = host.nativeHosts
+		const origins = new Set(installed.map((each) => `chrome-extension://${each.id}/`))
 		yield* fs.makeDirectory(folder, { recursive: true })
+		const taken = new Set<string>()
 		for (const source of from) {
 			if (!(yield* fs.exists(source))) continue
-			for (const name of yield* fs.readDirectory(source))
-				if (name.endsWith(".json"))
-					yield* fs.copyFile(join(source, name), join(folder, name)).pipe(Effect.ignore)
+			for (const name of yield* fs.readDirectory(source)) {
+				if (!name.endsWith(".json") || taken.has(name)) continue
+				const text = yield* fs.readFileString(join(source, name)).pipe(Effect.orElseSucceed(() => ""))
+				const allowed = Option.getOrUndefined(decodeNativeHost(text))?.allowed_origins ?? []
+				const copy = join(folder, name)
+				if (allowed.some((origin) => origins.has(origin))) {
+					taken.add(name)
+					yield* fs.writeFileString(copy, text).pipe(Effect.ignore)
+				} else {
+					// A copy of this very manifest, which an extension it named was installed for, goes.
+					const held = yield* fs.readFileString(copy).pipe(Effect.orElseSucceed(() => undefined))
+					if (held === text) yield* fs.remove(copy).pipe(Effect.ignore)
+				}
+			}
 		}
-	}).pipe(Effect.ignore({ log: "Warn", message: "The native messaging hosts were not copied" }))
+	}).pipe(
+		Effect.provide(files),
+		Effect.ignore({ log: "Warn", message: "The native messaging hosts were not copied" }),
+	)
 
 	/** Downloads `id` from the store and unpacks it, with its key, into a folder of its own. */
 	const unpack = (id: string) =>
@@ -286,7 +318,6 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 				return false
 			}
 			yield* startTabIds
-			yield* startNativeHosts
 			const now = yield* load(folder).pipe(
 				Effect.mapError(failed(id)),
 				Effect.tapError(() => discard(id)),
@@ -294,15 +325,15 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 			if (!now.some((each) => each.id === id))
 				return yield* failed(id)(`Chrome loaded ${name} under another id`)
 			yield* discard(id, folder)
+			yield* startNativeHosts
 			return true
 		}).pipe(Effect.provide(files), Effect.withSpan("ChromiumExtensions.install", { attributes: { id } }))
 
-	/** The id extensions know a page by, as Bark's own extension finds it there; none if it has not. */
-	const tabIdOf = (page: Page) =>
-		page.run(ASK).pipe(
-			Effect.map((answer) => Option.getOrUndefined(decodeTab(answer))),
-			Effect.orElseSucceed(() => undefined),
-		)
+	/** Hands a page a fresh token (`tab-ids.ts`) and gives it back; a page that cannot run it still has one. */
+	const tokenOf = (page: Page) => {
+		const token = newToken()
+		return page.run(ask(token)).pipe(Effect.ignore, Effect.as(token))
+	}
 
 	const closePopup = () => {
 		const shown = open
@@ -317,7 +348,8 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 			const extension = installed.find((each) => each.id === action.id)
 			if (extension === undefined || extension.path === null)
 				return yield* new ScriptFailed({ cause: `No extension ${action.id}` })
-			const popup = popupOf(manifestIn(extension.path))
+			const manifest = manifestIn(extension.path)
+			const popup = popupOf(manifest)
 			// Chrome sends `action.onClicked` from its toolbar, which Bark's pages are outside of.
 			if (popup === undefined)
 				return yield* new ScriptFailed({
@@ -326,12 +358,13 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 			if (open?.extension === extension.id) return closePopup()
 			closePopup()
 			const pages = [...tabs].filter((page) => !page.isDestroyed())
-			const ids = yield* Effect.forEach(pages, tabIdOf, { concurrency: "unbounded" })
-			const active = selected === undefined ? undefined : ids[pages.indexOf(selected)]
+			const tokens = yield* Effect.forEach(pages, tokenOf, { concurrency: "unbounded" })
 			const known: PopupTabs = {
-				active,
-				all: ids.flatMap((id) => (id === undefined ? [] : [id])),
-				...(selected !== undefined && { url: selected.url(), title: selected.title() }),
+				resolver: TAB_IDS_ID,
+				active: selected === undefined ? undefined : tokens[pages.indexOf(selected)],
+				all: tokens,
+				...(selected !== undefined &&
+					declaresActiveTab(manifest) && { url: selected.url(), title: selected.title() }),
 			}
 			const view = host.createView(popupScript(known))
 			// Laid out as wide as it may be and as short, then measured as it asks: its height is its content's.
@@ -411,6 +444,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 				.pipe(
 					Effect.andThen(list),
 					Effect.andThen(discard(id)),
+					Effect.andThen(startNativeHosts),
 					Effect.provide(files),
 					Effect.ignore({ log: "Warn", message: "Removing an extension failed" }),
 				)
@@ -445,11 +479,11 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 		if (own.length === 0 && borrowed.length === 0 && host.preinstall.length === 0) return
 		const known = yield* list
 		yield* startTabIds
-		yield* startNativeHosts
 		const loaded = new Set(known.flatMap((each) => (each.path === null ? [] : [each.path])))
 		for (const folder of [...own, ...borrowed])
 			if (!loaded.has(folder))
 				yield* load(folder).pipe(Effect.ignore({ log: "Warn", message: `Loading ${folder} failed` }))
+		yield* startNativeHosts
 		for (const id of host.preinstall)
 			yield* install(id).pipe(Effect.ignore({ log: "Warn", message: `Installing ${id} failed` }))
 	}).pipe(

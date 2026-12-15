@@ -5,7 +5,7 @@
  * manifest and the extension keeps the id the store gave it, which its native messaging hosts and the
  * sites that talk to it know it by.
  */
-import { createHash } from "node:crypto"
+import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto"
 import { inflateRawSync } from "node:zlib"
 
 export class CrxInvalid extends Error {
@@ -77,39 +77,74 @@ export interface Crx {
 }
 
 /**
- * The package's id, key and zip. A CRX3 header (`CrxFileHeader`) may hold several keys; the extension's
- * is the RSA key its id (`signed_header_data.crx_id`) is made from. A CRX2 has one key.
+ * The SHA-256 of the Chrome Web Store's own key (its DER SubjectPublicKeyInfo, ECDSA), which signs every
+ * package the store serves: Chrome's `kPublisherKeyHash` (`components/crx_file/crx_verifier.cc`).
  */
-export const readCrx = (bytes: Uint8Array): Crx => {
-	if (bytes.length < 16 || new TextDecoder().decode(bytes.subarray(0, 4)) !== "Cr24")
+const STORE_KEY_HASH = "61f7f2a6bfcf74cd0bc1fe2497cc9b04254c658f79f2145392867ea8366367cf"
+
+/** What every proof signs before the archive: Chrome's `kSignatureContext`. */
+const SIGNATURE_CONTEXT = new TextEncoder().encode("CRX3 SignedData\0")
+
+/** A key and its signature, from a header's `sha256_with_rsa` (2) or `sha256_with_ecdsa` (3) proofs. */
+interface Proof {
+	readonly kind: "rsa" | "ec"
+	readonly key: Uint8Array
+	readonly signature: Uint8Array
+}
+
+const proofsOf = (header: ReadonlyArray<Field>): ReadonlyArray<Proof> =>
+	header.flatMap((field) => {
+		const kind = field.number === 2 ? "rsa" : field.number === 3 ? "ec" : undefined
+		if (kind === undefined || field.bytes === undefined) return []
+		const parts = fields(field.bytes)
+		const key = parts.find((part) => part.number === 1)?.bytes
+		const signature = parts.find((part) => part.number === 2)?.bytes
+		if (key === undefined || signature === undefined)
+			throw new CrxInvalid("A proof lacks its key or signature")
+		return [{ kind, key, signature }]
+	})
+
+/**
+ * The package's id, key and zip, once its signatures hold, as Chrome checks a package from the store
+ * (`crx_file::Verify` with `kCrx3WithPublisherProof`): every proof in the header signs the signed header
+ * and the archive, one RSA key makes the id the header names (the developer's, which the unpacked
+ * manifest carries as `key`), and one proof is the store's own. CRX2, which Chrome no longer installs, is
+ * refused. `storeKeyHash` is the store's key's, as tests give their own (Chrome's `kPublisherTestKeyHash`).
+ */
+export const readCrx = (bytes: Uint8Array, storeKeyHash = STORE_KEY_HASH): Crx => {
+	if (bytes.length < 12 || new TextDecoder().decode(bytes.subarray(0, 4)) !== "Cr24")
 		throw new CrxInvalid("Not a Chrome extension package")
 	const version = uint32(bytes, 4)
-	if (version === 2) {
-		const keyLength = uint32(bytes, 8)
-		const signatureLength = uint32(bytes, 12)
-		const publicKey = bytes.subarray(16, 16 + keyLength)
-		return {
-			id: extensionIdOf(publicKey),
-			publicKey,
-			zip: bytes.subarray(16 + keyLength + signatureLength),
-		}
-	}
-	if (version !== 3) throw new CrxInvalid(`A package of version ${version}`)
+	if (version !== 3) throw new CrxInvalid(`A package of version ${version}, not 3`)
 	const headerLength = uint32(bytes, 8)
 	if (12 + headerLength > bytes.length) throw new CrxInvalid("The header runs past the package")
 	const header = fields(bytes.subarray(12, 12 + headerLength))
 	const signed = header.find((field) => field.number === 10000)?.bytes
 	const crxId = signed && fields(signed).find((field) => field.number === 1)?.bytes
-	if (crxId === undefined) throw new CrxInvalid("The package names no id")
+	if (signed === undefined || crxId === undefined) throw new CrxInvalid("The package names no id")
 	const id = lettersOf(crxId)
-	const keys = header
-		.filter((field) => field.number === 2)
-		.flatMap((proof) => (proof.bytes ? fields(proof.bytes) : []))
-		.filter((field) => field.number === 1)
-		.flatMap((field) => (field.bytes ? [field.bytes] : []))
-	const publicKey = keys.find((key) => extensionIdOf(key) === id)
+	const zip = bytes.subarray(12 + headerLength)
+	const proofs = proofsOf(header)
+	const size = new Uint8Array(4)
+	new DataView(size.buffer).setUint32(0, signed.length, true)
+	const message = Buffer.concat([SIGNATURE_CONTEXT, size, signed, zip])
+	for (const proof of proofs) {
+		let key: KeyObject
+		try {
+			key = createPublicKey({ key: Buffer.from(proof.key), format: "der", type: "spki" })
+		} catch {
+			throw new CrxInvalid("A proof's key is not a public key")
+		}
+		if (key.asymmetricKeyType !== proof.kind)
+			throw new CrxInvalid(`A ${proof.kind} proof with another kind of key`)
+		if (!verify("sha256", message, key, proof.signature))
+			throw new CrxInvalid("A signature of the package fails")
+	}
+	const publicKey = proofs.find((proof) => proof.kind === "rsa" && extensionIdOf(proof.key) === id)?.key
 	if (publicKey === undefined) throw new CrxInvalid("No key of the package makes its id")
-	return { id, publicKey, zip: bytes.subarray(12 + headerLength) }
+	if (!proofs.some((proof) => createHash("sha256").update(proof.key).digest("hex") === storeKeyHash))
+		throw new CrxInvalid("The Chrome Web Store did not sign the package")
+	return { id, publicKey, zip }
 }
 
 export interface ZipEntry {

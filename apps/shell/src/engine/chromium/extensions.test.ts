@@ -4,8 +4,8 @@ import { join } from "node:path"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ExtensionsRequest } from "../portable/transport.ts"
-import { chromiumExtensions, popupOf } from "./extensions.ts"
-import { TAB_IDS_ID } from "./tab-ids.ts"
+import { chromiumExtensions, declaresActiveTab, popupOf } from "./extensions.ts"
+import { TAB_IDS_ID, TAB_IDS_VERSION } from "./tab-ids.ts"
 
 const folders: Array<string> = []
 const folder = () => {
@@ -97,27 +97,54 @@ describe("chromiumExtensions", () => {
 		await Effect.runPromise(ready)
 		expect(chrome.asked.map((each) => each.action)).toEqual(["list", "load", "load"])
 		// Bark's own extension, which finds its tabs' ids, is written beside the person's.
-		const tabIds = join(root, "Extensions", TAB_IDS_ID, "1_0")
+		const tabIds = join(root, "Extensions", TAB_IDS_ID, TAB_IDS_VERSION)
 		expect(readdirSync(tabIds).toSorted()).toEqual(["content.js", "manifest.json", "worker.js"])
 		expect(chrome.asked).toContainEqual({ action: "load", path })
 		expect(extensions.list().map((each) => each.id)).toEqual([ublock])
 		expect(extensions.has(TAB_IDS_ID)).toBe(false)
 	})
 
-	it("takes the native messaging hosts other browsers have, and keeps its own", async () => {
+	it("takes the native messaging hosts other browsers have for its extensions alone, and keeps its own", async () => {
 		const root = folder()
 		const chrome = fakeChrome()
 		const other = join(root, "Chrome", "NativeMessagingHosts")
 		mkdirSync(other, { recursive: true })
-		writeFileSync(join(other, "com.example.app.json"), '{"name":"com.example.app"}')
+		const forUblock = JSON.stringify({
+			name: "com.example.app",
+			allowed_origins: [`chrome-extension://${ublock}/`],
+		})
+		const forAnother = JSON.stringify({
+			name: "com.example.other",
+			allowed_origins: ["chrome-extension://abc/"],
+		})
+		writeFileSync(join(other, "com.example.app.json"), forUblock)
+		writeFileSync(join(other, "com.example.other.json"), forAnother)
 		writeFileSync(join(other, "notes.txt"), "not a host")
 		const own = join(root, "Chromium", "NativeMessagingHosts")
 		mkdirSync(own, { recursive: true })
 		writeFileSync(join(own, "com.bark.own.json"), "{}")
+		// A copy taken when an extension it names was installed, which has since gone.
+		writeFileSync(join(own, "com.example.other.json"), forAnother)
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
 		const { ready } = chromiumExtensions(hostOf(root, chrome, [other, join(root, "Missing")]))
 		await Effect.runPromise(ready)
 		expect(readdirSync(own).toSorted()).toEqual(["com.bark.own.json", "com.example.app.json"])
+	})
+
+	it("replaces an older Bark extension of tab ids Chrome still has, and its files", async () => {
+		const root = folder()
+		const chrome = fakeChrome()
+		const old = join(root, "Extensions", TAB_IDS_ID, "1_0")
+		mkdirSync(old, { recursive: true })
+		chrome.loaded.set(old, { id: TAB_IDS_ID, enabled: true })
+		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
+		const { ready } = chromiumExtensions(hostOf(root, chrome))
+		await Effect.runPromise(ready)
+		expect(chrome.asked).toContainEqual({
+			action: "load",
+			path: join(root, "Extensions", TAB_IDS_ID, TAB_IDS_VERSION),
+		})
+		expect(readdirSync(join(root, "Extensions", TAB_IDS_ID))).toEqual([TAB_IDS_VERSION])
 	})
 
 	it("removes an extension from Chrome and its files from the folder", async () => {
@@ -130,6 +157,15 @@ describe("chromiumExtensions", () => {
 		await Effect.runPromise(Effect.sleep("50 millis"))
 		expect(extensions.has(ublock)).toBe(false)
 		expect(readdirSync(join(root, "Extensions"))).toEqual([TAB_IDS_ID])
+	})
+})
+
+describe("declaresActiveTab", () => {
+	it("is whether the manifest asks for activeTab, which Chrome grants on the button's click", () => {
+		expect(declaresActiveTab({ permissions: ["storage", "activeTab"] })).toBe(true)
+		expect(declaresActiveTab({ permissions: ["tabs"] })).toBe(false)
+		expect(declaresActiveTab({ optional_permissions: ["activeTab"] })).toBe(false)
+		expect(declaresActiveTab(undefined)).toBe(false)
 	})
 })
 

@@ -42,7 +42,9 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
 `apps/shell/src/engine/chromium/extensions.ts` is the `Extensions` contract on top of it:
 
 - **Installing from the Chrome Web Store.** The shell downloads the package from the store's update
-  service, reads the CRX (`crx.ts`), shows the person what it asks for (`approveInstall`), unpacks it
+  service, reads the CRX (`crx.ts`) and checks its signatures as Chrome does for the store (every
+  proof holds, the developer's RSA key makes the id, and the store's own ECDSA key signed it; CRX2 is
+  refused), shows the person what it asks for (`approveInstall`), unpacks it
   into `<profile>/Extensions/<id>/<version>_0` with the store's public key in the manifest's `key`, and
   loads that folder. The key keeps the store's id, which native messaging hosts and the sites that
   talk to an extension know it by. The store's signatures (`_metadata/`) are left out, as Chrome
@@ -57,19 +59,24 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   within Chrome's 25–800 by 25–600. It closes on a press in a page, another tab, another profile, a
   second click of its button or `window.close()`. Before its own scripts run, the popup is given
   `tabs.query`, `windows.getCurrent` and `windows.getLastFocused` answered from Bark's tabs
-  (`popup-script.ts`), with the tab it was opened over active and its address and title shown, as
-  Chrome's `activeTab` grant would show them.
+  (`popup-script.ts`), with the tab it was opened over active. An extension that declares `activeTab`
+  is also told that tab's address and title, as Chrome's grant would show them; one that does not is
+  told only what `tabs.get` gives it, as in Chrome.
 - **Tab ids.** CEF does not say which id Chrome's extensions know a Bark tab by. Bark's own small
-  extension (`tab-ids.ts`), written into each profile with extensions and left out of the list, has a
-  content script that learns its tab's id from its service worker and gives it to the page's main
-  world when Bark asks. A page can answer that itself, and so misname its own tab to a popup.
+  extension (`tab-ids.ts`) is written into each profile with extensions and left out of the list. As a
+  popup opens, Bark gives each tab's page a fresh random token; the extension's content script hands it
+  to its service worker, and Chrome tells the worker which tab sent it. The popup asks the worker which
+  tab each token came from. The id never comes from the page itself: a page can keep its token back and
+  have no id, but cannot take another site's tab's, whose token it never sees.
 - **Tabs an extension opens.** `tabs.create`, `windows.create`, `runtime.openOptionsPage` and a welcome
   page on install open in the keeper's hidden window. The keeper sends each address to the shell, which
   opens it as a tab of Bark's, and closes Chrome's.
 - **Native messaging.** Chrome looks for host manifests in `NativeMessagingHosts` in its user data
-  folder, which is Bark's `Chromium` folder. As extensions start, the shell copies the manifests from
-  Chrome's, Chromium's, Arc's, Brave's and Edge's folders there, so a host an app installed for them
-  starts for the same extension in Bark.
+  folder, which is Bark's `Chromium` folder. As extensions start, and as one is installed or removed,
+  the shell copies there the manifests in Chrome's, Chromium's, Arc's, Brave's and Edge's folders that
+  name an extension the person installed in Bark (`allowed_origins`), so a host an app installed for
+  them starts for the same extension in Bark. One naming none is not copied, and a copy whose extension
+  has gone is removed.
 
 ## Checked
 
@@ -90,7 +97,7 @@ In a dev run of the Rune app (CEF 158.0.7):
 - **A button without a popup.** `action.onClicked` is sent by Chrome's toolbar, and there is no API to
   send it; such a button says so when clicked. So do the extension's own toolbar menu and its keyboard
   shortcuts (`commands`).
-- **`activeTab`.** Bark's button grants nothing. A popup is told the active tab's address and title, but
+- **`activeTab`.** Bark's button grants nothing. A popup that declares it is told the active tab's address and title, but
   an extension that scripts the page or reads its contents through `activeTab` alone is refused, unless
   it has host permission for the site.
 - **What Chrome draws.** Badges, `action.setIcon`, `action.setPopup` (the manifest's popup is shown),

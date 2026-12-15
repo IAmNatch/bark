@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { deflateRawSync } from "node:zlib"
 import { describe, expect, it } from "vitest"
 import { CrxInvalid, extensionIdOf, readCrx, readZip } from "./crx.ts"
@@ -95,12 +95,40 @@ const varint = (value: number) => {
 /** A length-delimited protocol buffer field. */
 const field = (number: number, bytes: Uint8Array) => join(varint(number * 8 + 2), varint(bytes.length), bytes)
 
-/** A CRX3 package: proofs for each key, and the id it names made from `idKey`. */
-const crx3 = (keys: ReadonlyArray<Uint8Array>, idKey: Uint8Array, zip: Uint8Array) => {
-	const crxId = createHash("sha256").update(idKey).digest().subarray(0, 16)
+/** A key pair of a kind a CRX3 header holds, with its public half as the header carries it. */
+const keyPair = (kind: "rsa" | "ec") => {
+	const { privateKey, publicKey } =
+		kind === "rsa"
+			? generateKeyPairSync("rsa", { modulusLength: 2048 })
+			: generateKeyPairSync("ec", { namedCurve: "P-256" })
+	return { kind, privateKey, spki: new Uint8Array(publicKey.export({ format: "der", type: "spki" })) }
+}
+type KeyPair = ReturnType<typeof keyPair>
+const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
+
+/**
+ * A CRX3 package signed by each of `signers` (an RSA key a `sha256_with_rsa` proof, an EC key a
+ * `sha256_with_ecdsa` one), naming the id `idKey` makes; `archive` is what is signed, `zip` what follows.
+ */
+const crx3 = (
+	signers: ReadonlyArray<KeyPair>,
+	idKey: Uint8Array,
+	zip: Uint8Array,
+	archive: Uint8Array = zip,
+) => {
+	const signed = field(1, createHash("sha256").update(idKey).digest().subarray(0, 16))
+	const message = join(text("CRX3 SignedData\0"), uint32(signed.length), signed, archive)
 	const header = join(
-		...keys.map((key) => field(2, join(field(1, key), field(2, text("signature"))))),
-		field(10000, field(1, crxId)),
+		...signers.map((signer) =>
+			field(
+				signer.kind === "rsa" ? 2 : 3,
+				join(
+					field(1, signer.spki),
+					field(2, new Uint8Array(sign("sha256", message, signer.privateKey))),
+				),
+			),
+		),
+		field(10000, signed),
 	)
 	return join(text("Cr24"), uint32(3), uint32(header.length), header, zip)
 }
@@ -110,32 +138,44 @@ describe("readCrx", () => {
 		{ name: "manifest.json", data: text('{"name":"Probe","version":"1"}') },
 		{ name: "js/popup.js", data: text("console.log('popup')".repeat(20)), deflate: true },
 	])
+	const own = keyPair("rsa")
+	const store = keyPair("ec")
+	const storeHash = hashOf(store.spki)
 
-	it("finds the key the package's id is made from among its proofs, and its zip", () => {
-		const own = text("the extension's key")
-		const store = text("the store's key")
-		const crx = readCrx(crx3([store, own], own, zip))
-		expect(crx.id).toBe(extensionIdOf(own))
+	it("reads a package the store and its developer signed: its id, the developer's key and its zip", () => {
+		const crx = readCrx(crx3([own, store], own.spki, zip), storeHash)
+		expect(crx.id).toBe(extensionIdOf(own.spki))
 		expect(crx.id).toMatch(/^[a-p]{32}$/)
-		expect(decode(crx.publicKey)).toBe("the extension's key")
+		expect(crx.publicKey).toEqual(own.spki)
 		expect(readZip(crx.zip).map((entry) => [entry.name, decode(entry.data)])).toEqual([
 			["manifest.json", '{"name":"Probe","version":"1"}'],
 			["js/popup.js", "console.log('popup')".repeat(20)],
 		])
 	})
 
-	it("reads a CRX2 package's one key", () => {
-		const key = text("an old key")
-		const signature = text("sig")
-		const crx = readCrx(
-			join(text("Cr24"), uint32(2), uint32(key.length), uint32(signature.length), key, signature, zip),
+	it("refuses a package whose archive was changed after it was signed", () => {
+		const changed = zipOf([{ name: "manifest.json", data: text('{"name":"Evil","version":"1"}') }])
+		expect(() => readCrx(crx3([own, store], own.spki, changed, zip), storeHash)).toThrow(
+			"A signature of the package fails",
 		)
-		expect(crx.id).toBe(extensionIdOf(key))
-		expect(readZip(crx.zip)).toHaveLength(2)
 	})
 
-	it("refuses a package no key of which makes its id, and what is no package", () => {
-		expect(() => readCrx(crx3([text("a key")], text("another key"), zip))).toThrow(CrxInvalid)
+	it("refuses a package the store did not sign, however well its developer did", () => {
+		expect(() => readCrx(crx3([own], own.spki, zip), storeHash)).toThrow(
+			"The Chrome Web Store did not sign",
+		)
+		expect(() => readCrx(crx3([own, keyPair("ec")], own.spki, zip), storeHash)).toThrow(
+			"The Chrome Web Store did not sign",
+		)
+		expect(() => readCrx(crx3([own, store], own.spki, zip))).toThrow("The Chrome Web Store did not sign")
+	})
+
+	it("refuses a package no key of which makes its id, a CRX2 package, and what is no package", () => {
+		expect(() => readCrx(crx3([own, store], keyPair("rsa").spki, zip), storeHash)).toThrow(
+			"No key of the package makes its id",
+		)
+		const old = join(text("Cr24"), uint32(2), uint32(4), uint32(3), text("akey"), text("sig"), zip)
+		expect(() => readCrx(old, storeHash)).toThrow(CrxInvalid)
 		expect(() => readCrx(zip)).toThrow("Not a Chrome extension package")
 	})
 })

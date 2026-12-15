@@ -6,17 +6,23 @@
  * popup before its own scripts and answers `tabs.query`, `windows.getCurrent` and `windows.getLastFocused`
  * from Bark's tabs: the one the popup was opened over is the active tab of the current window.
  *
- * Chrome grants an extension the tab its button was clicked on (`activeTab`), and a popup then reads that
- * tab's address and title. Bark's button is not Chrome's and grants nothing, so the popup is told the
- * active tab's address and title here, as the grant would have shown it; what else the grant allows
- * (scripting the tab without host permissions) it is still refused.
+ * The tabs come as tokens (`tab-ids.ts`), which Bark's own extension, asked here, turns into the ids
+ * Chrome knows them by: Bark never takes a tab's id from its page.
+ *
+ * Chrome grants an extension that declares `activeTab` the tab its button was clicked on, and its popup
+ * then reads that tab's address and title. Bark's button is not Chrome's and grants nothing, so such a
+ * popup is told the active tab's address and title here, as the grant would have shown it; one that does
+ * not declare it is told neither, as in Chrome. What else the grant allows (scripting the tab without host
+ * permissions) it is still refused.
  */
 
-/** Bark's tabs of the profile, by the id extensions know each by, and the one the popup is over. */
+/** Bark's tabs of the profile, as tokens Bark's own extension knows them by, and the one the popup is over. */
 export interface PopupTabs {
-	readonly active: number | undefined
-	readonly all: ReadonlyArray<number>
-	/** The active tab's address and title, as `activeTab` shows them. */
+	/** Bark's own extension (`TAB_IDS_ID`), which turns tokens into tab ids. */
+	readonly resolver: string
+	readonly active: string | undefined
+	readonly all: ReadonlyArray<string>
+	/** The active tab's address and title, as `activeTab` shows them, for an extension that declares it. */
 	readonly url?: string
 	readonly title?: string
 }
@@ -43,9 +49,22 @@ interface WindowOptions {
 /** A Chrome API answers by its callback if given one, and otherwise by its promise. */
 type Callback<A> = ((value: A) => void) | undefined
 type Answer<A> = Promise<A> | undefined
+/** What Bark's own extension is asked: which tab each token came from (`tab-ids.ts`). */
+interface ResolveRequest {
+	readonly bark: "resolve"
+	readonly tokens: ReadonlyArray<string>
+}
 /** The part of the popup's `chrome` this reads and replaces. */
 interface ChromeApi {
-	readonly runtime?: { readonly lastError?: unknown }
+	readonly runtime?: {
+		readonly lastError?: unknown
+		readonly sendMessage: (
+			extension: string,
+			message: ResolveRequest,
+			// BOUNDARY: another extension's answer, which `ids` checks token by token.
+			callback: (answer: unknown) => void,
+		) => void
+	}
 	readonly tabs?: {
 		readonly get: (id: number, callback: (tab: Tab | undefined) => void) => void
 		query?: (info: QueryInfo, callback?: Callback<ReadonlyArray<Tab>>) => Answer<ReadonlyArray<Tab>>
@@ -73,6 +92,23 @@ function install(tabs: PopupTabs) {
 				resolve(tab)
 			}),
 		)
+	// The tab each token came from, as Bark's own extension heard it; asked once, when first needed.
+	let resolved: Promise<Record<string, number>> | undefined
+	const ids = () => {
+		resolved ??= new Promise((resolve) => {
+			const runtime = chrome?.runtime
+			if (runtime === undefined) return resolve({})
+			runtime.sendMessage(tabs.resolver, { bark: "resolve", tokens: tabs.all }, (answer) => {
+				void runtime.lastError
+				const known: Record<string, number> = {}
+				if (typeof answer === "object" && answer !== null)
+					for (const [token, id] of Object.entries(answer))
+						if (typeof id === "number" && tabs.all.includes(token)) known[token] = id
+				resolve(known)
+			})
+		})
+		return resolved
+	}
 	const pattern = (glob: string) =>
 		new RegExp(
 			"^" +
@@ -84,12 +120,25 @@ function install(tabs: PopupTabs) {
 		)
 	const query = async (info: QueryInfo = {}) => {
 		const onlyActive = info.active === true || info.highlighted === true
-		const ids = onlyActive ? (tabs.active === undefined ? [] : [tabs.active]) : tabs.all
-		const found = (await Promise.all(ids.map(get))).filter((tab): tab is Tab => tab !== undefined)
+		const known = await ids()
+		const active = tabs.active === undefined ? undefined : known[tabs.active]
+		const wanted = onlyActive
+			? active === undefined
+				? []
+				: [active]
+			: [
+					...new Set(
+						tabs.all.flatMap((token) => {
+							const id = known[token]
+							return id === undefined ? [] : [id]
+						}),
+					),
+				]
+		const found = (await Promise.all(wanted.map(get))).filter((tab): tab is Tab => tab !== undefined)
 		const urls = info.url === undefined ? undefined : [info.url].flat().map(pattern)
 		return found
 			.map((tab) =>
-				tab.id === tabs.active
+				tab.id === active
 					? { url: tabs.url, title: tabs.title, ...tab, active: true, highlighted: true }
 					: { ...tab, active: false, highlighted: false },
 			)
