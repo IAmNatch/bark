@@ -29,7 +29,26 @@ describe("electronHolding", () => {
 		const root = folder()
 		symlinkSync(`${hostname()}-4242`, join(root, "SingletonLock"))
 		const command = appAt(root, true)
-		expect(electronHolding(root, (pid) => (pid === 4242 ? command : undefined))).toBe(4242)
+		expect(
+			electronHolding(
+				root,
+				(pid) => (pid === 4242 ? command : undefined),
+				() => "dev.bark.browser",
+			),
+		).toBe(4242)
+	})
+
+	it("lets a lock go whose process number another Electron app has since taken", () => {
+		const root = folder()
+		symlinkSync(`${hostname()}-4242`, join(root, "SingletonLock"))
+		const command = appAt(root, true)
+		expect(
+			electronHolding(
+				root,
+				() => command,
+				() => "com.example.chat",
+			),
+		).toBeUndefined()
 	})
 
 	it("lets a lock go that no running Electron Bark holds", () => {

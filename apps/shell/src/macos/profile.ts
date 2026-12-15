@@ -14,14 +14,22 @@ const profileFolderName = (packaged: boolean) => (packaged ? "Bark" : "Bark Rune
 
 /**
  * The Electron Bark's process when one is running on `root` now: Chromium's `SingletonLock` names its
- * host and process (`<host>-<pid>`), and the process must still be an Electron Bark, since a lock left by
- * one that quit may name a process number something else has since taken.
+ * host and process (`<host>-<pid>`), and the process must still be an Electron Bark (an Electron app that is
+ * `dev.bark.browser`), since a lock left by one that quit may name a process number something else has
+ * since taken.
  */
 export const electronHolding = (
 	root: string,
 	commandOf: (pid: number) => string | undefined = (pid) => {
 		const ps = spawnSync("/bin/ps", ["-o", "comm=", "-p", String(pid)], { encoding: "utf8" })
 		return ps.status === 0 ? ps.stdout.trim() : undefined
+	},
+	identifierOf: (app: string) => string | undefined = (app) => {
+		const plist = join(app, "Contents", "Info.plist")
+		const read = spawnSync("/usr/bin/plutil", ["-extract", "CFBundleIdentifier", "raw", plist], {
+			encoding: "utf8",
+		})
+		return read.status === 0 ? read.stdout.trim() : undefined
 	},
 ): number | undefined => {
 	let target: string
@@ -35,7 +43,9 @@ export const electronHolding = (
 	if (at < 0 || target.slice(0, at) !== hostname() || !Number.isInteger(pid) || pid <= 0) return undefined
 	const command = commandOf(pid)
 	const app = command && /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(command)?.[1]
-	return app && existsSync(join(app, "Contents", "Frameworks", "Electron Framework.framework"))
+	return app &&
+		existsSync(join(app, "Contents", "Frameworks", "Electron Framework.framework")) &&
+		identifierOf(app) === "dev.bark.browser"
 		? pid
 		: undefined
 }
