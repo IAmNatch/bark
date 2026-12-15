@@ -213,6 +213,10 @@ struct Tree {
     values: RefCell<Vec<String>>,
     removal: Option<(&'static str, usize)>,
     focused: std::cell::Cell<Option<Id>>,
+    // A surface's keys pressed after the document moved focus (`focus`, `select`, `blur`) and
+    // before a frame applied the move: they go where focus went, as a DOM's `focus()` is at once.
+    refocusing: bool,
+    held: Vec<(String, u32)>,
     anchors: HashMap<Id, Rect>,
     dragging: bool,
     suppress_click: Option<Id>,
