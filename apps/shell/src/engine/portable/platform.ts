@@ -8,9 +8,10 @@
  */
 import { Context, Effect, FiberSet, Layer, Stream } from "effect"
 import { constVoid } from "effect/Function"
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import {
 	type CertificateHandlers,
+	type CookieDetails,
 	Engine,
 	type EngineCapabilities,
 	type EngineDefinition,
@@ -42,6 +43,7 @@ import { makeDownloads } from "./downloads.ts"
 import { makeQuestions } from "./questions.ts"
 import { makeSiteZooms, siteZoomFile, type SiteZooms } from "./zoom.ts"
 import { cookiesForUrl, decodeCookies } from "../cookies.ts"
+import { CookieKey, CookieStore } from "../cookie-store.ts"
 import { sessionFetch } from "./fetch.ts"
 import { HostViews, PortableHost, PortableViews } from "./views.ts"
 import { hybrid } from "../hybrid.ts"
@@ -221,6 +223,8 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 						Certificate: questions.certificate,
 						External: questions.external,
 						Permission: questions.permission,
+						Navigating: questions.navigating,
+						CookiesChanged: ({ profile }) => sessions.get(profile)?.cookiesChanged?.(),
 						MenuItem: pageMenus.chosen,
 						// A page's own renderer, which crash recovery reloads.
 						Crash: ({ id, reason }) => {
@@ -289,12 +293,19 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 									Effect.asVoid,
 									Effect.mapError((cause) => new SessionFailed({ cause })),
 								)
+							const cookies = transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
+								Effect.flatMap(decodeCookies),
+								Effect.mapError((cause) => new SessionFailed({ cause })),
+							)
 							const cookiesFor = (url: string) =>
-								transport.request({ op: "cookies", profile, store, id: 0 }).pipe(
-									Effect.flatMap(decodeCookies),
-									Effect.map((cookies) => cookiesForUrl(cookies, url)),
-									Effect.mapError((cause) => new SessionFailed({ cause })),
-								)
+								Effect.map(cookies, (all) => cookiesForUrl(all, url))
+							const setCookies = (list: ReadonlyArray<CookieDetails>) =>
+								transport
+									.request({ op: "setCookies", profile, store, id: 0, cookies: list })
+									.pipe(
+										Effect.asVoid,
+										Effect.mapError((cause) => new SessionFailed({ cause })),
+									)
 							const extensions = hooks.extensions?.({
 								options,
 								handlers: handlers.extensions,
@@ -317,19 +328,9 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
 								clearCache: clear(true),
-								setCookie: (cookie) =>
-									transport
-										.request({
-											op: "setCookies",
-											profile,
-											store,
-											id: 0,
-											cookies: [cookie],
-										})
-										.pipe(
-											Effect.asVoid,
-											Effect.mapError((cause) => new SessionFailed({ cause })),
-										),
+								setCookie: (cookie) => setCookies([cookie]),
+								setCookies,
+								cookies,
 								cookiesFor,
 								download: (url) =>
 									transport.send({ op: "download", id: 0, profile, store, url }),
@@ -397,9 +398,19 @@ export const engines = (list: ReadonlyArray<PlatformEngine>) => {
  * over its own page line (`engines`), and its windows, UI and desktop over its chrome (`ChromeTransport`),
  * with where it keeps things (`PortableHost`).
  */
-const portableLayers = (list: ReadonlyArray<PlatformEngine>, desktop?: HostDesktop) =>
+const portableLayers = (
+	list: ReadonlyArray<PlatformEngine>,
+	desktop: HostDesktop | undefined,
+	cookieKey: Layer.Layer<CookieKey>,
+) =>
 	Layer.mergeAll(engines(list), portableWindows, portableUi, portableDesktop(desktop)).pipe(
-		Layer.provide(Layer.merge(HostViews.layer, SiteZoomStore.layer)),
+		Layer.provide(
+			Layer.mergeAll(
+				HostViews.layer,
+				SiteZoomStore.layer,
+				CookieStore.layer.pipe(Layer.provide(cookieKey)),
+			),
+		),
 	)
 
 /**
@@ -412,8 +423,17 @@ export const nativeLayers = (options: {
 	readonly host: PortableHost["Service"]
 	readonly engines: ReadonlyArray<PlatformEngine>
 	readonly desktop?: HostDesktop
+	/**
+	 * The key profiles' cookie stores on disk are encrypted with (`cookie-store.ts`): the login keychain's
+	 * in the app. Without one, a key made for the run, which a host that keeps nothing on disk needs.
+	 */
+	readonly cookieKey?: Layer.Layer<CookieKey>
 }) =>
-	portableLayers(options.engines, options.desktop).pipe(
+	portableLayers(
+		options.engines,
+		options.desktop,
+		options.cookieKey ?? CookieKey.fixed(randomBytes(32)),
+	).pipe(
 		Layer.provide(
 			Layer.merge(
 				Layer.succeed(ChromeTransport, ChromeTransport.of(options.chrome)),

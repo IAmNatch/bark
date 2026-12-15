@@ -1924,6 +1924,21 @@ fn session(op: &str, cmd: &Value, serial: i64) {
                     batch.one(false);
                     continue;
                 };
+                // One already expired is the shell's sign-out (`removal` in `cookie-store.ts`): the cookies
+                // of its name sent to its address are deleted, as Chromium does not delete one when set one
+                // already expired.
+                if expired(details) {
+                    let mut done = BarkCookieRemoved::new(batch.clone());
+                    if manager.delete_cookies(
+                        Some(&CefString::from(url.as_str())),
+                        Some(&cookie.name),
+                        Some(&mut done),
+                    ) != 1
+                    {
+                        batch.one(false);
+                    }
+                    continue;
+                }
                 let mut done = BarkCookieSet::new(batch.clone());
                 if manager.set_cookie(
                     Some(&CefString::from(url.as_str())),
@@ -2785,6 +2800,17 @@ fn cookie_of(details: &Value) -> Option<(String, Cookie)> {
     Some((url.to_owned(), cookie))
 }
 
+/// Whether the cookie `details` describe has expired: one with no expiry, a session cookie, has not.
+fn expired(details: &Value) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |since| since.as_secs_f64());
+    details
+        .get("expirationDate")
+        .and_then(Value::as_f64)
+        .is_some_and(|seconds| seconds <= now)
+}
+
 /// A cookie as `CookieDetails` names it, with the address it is sent to.
 fn details_of(cookie: &Cookie) -> Value {
     let domain = text(&cookie.domain);
@@ -2900,6 +2926,19 @@ wrap_set_cookie_callback! {
     impl SetCookieCallback {
         fn on_complete(&self, success: ::std::os::raw::c_int) {
             self.batch.one(success == 1);
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    struct BarkCookieRemoved {
+        batch: Rc<Batch>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            // Done, whether or not it found the cookie: either way it is not there.
+            self.batch.one(true);
         }
     }
 }

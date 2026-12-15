@@ -40,10 +40,11 @@ import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
 import { RunePlatform } from "./Platform.ts"
+import { keychainCookieKey } from "../engine/cookie-key.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
-import { checkElectronSignIns, checkPages, checkWidevine } from "../engine/trial/pages.ts"
+import { checkCookieSync, checkElectronSignIns, checkPages, checkWidevine } from "../engine/trial/pages.ts"
 
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
@@ -338,6 +339,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					chrome,
 					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
 					engines: [browserPages, ...otherPages],
+					// The login keychain's, on macOS; a smoke run keeps nothing on disk and never asks it.
+					...(!smoke && process.platform === "darwin" && { cookieKey: keychainCookieKey }),
 					desktop: {
 						drawsMenus: true,
 						...(process.env.BARK_PROFILE_DIR === undefined && {
@@ -576,6 +579,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
 				)
 				yield* checkElectronSignIns(page)
+				// With both engines in the window, the cookies they share through the profile's store.
+				if (browser.state().engineTrial?.sameWindow === true) yield* checkCookieSync(page)
 				if (pagesName === "Chromium") {
 					const tabs = browser.state().tabs.length
 					yield* checkWidevine(page.url())

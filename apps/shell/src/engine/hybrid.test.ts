@@ -467,7 +467,7 @@ describe("Chromium and WebKit in one browser", () => {
 			{ engines: ["Chromium", "WebKit"] },
 		))
 
-	it("carries a site's cookies into WebKit without undoing its sign-in, and back on a switch", () =>
+	it("carries each engine's sign-in and sign-out to the other through the profile's cookie store", () =>
 		withBrowser(
 			(browser, memory, _engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
@@ -480,20 +480,82 @@ describe("Chromium and WebKit in one browser", () => {
 						secure: true,
 						httpOnly: true,
 						sameSite: "lax",
+						expirationDate: Date.now() / 1000 + 86_400,
 					})
 					const valueIn = (engine: ReturnType<typeof memoryEngine>, name = "login") =>
 						engine.jars.get("default")?.find((cookie) => cookie.name === name)?.value
+					// A sign-in made in Chromium, and a cookie WebKit has of its own.
 					chromium.jars.set("default", [login("chromium"), login("chromium", "locale")])
-					memory.jars.set("default", [login("webkit")])
+					memory.jars.set("default", [login("webkit", "theme")])
 					const id = browser.openTab("https://www.netflix.com/browse", true, "Today")
 					while (browser.contentsOf(id)?.url() !== "https://www.netflix.com/browse")
 						yield* Effect.sleep(1)
 					expect(browser.state().engineTrial?.current).toBe("WebKit")
-					expect(valueIn(memory)).toBe("webkit")
+					// The page loaded signed in, and WebKit's own cookie reached Chromium.
+					expect(valueIn(memory)).toBe("chromium")
 					expect(valueIn(memory, "locale")).toBe("chromium")
+					yield* until(() => valueIn(chromium, "theme") === "webkit")
+					// A sign-in made in WebKit goes with the tab to Chromium.
+					memory.jars.set("default", [
+						...(memory.jars.get("default") ?? []).filter((each) => each.name !== "login"),
+						login("webkit again"),
+					])
 					browser.runUserAction("OpenInOtherEngine", "Ui")
 					while (browser.state().engineTrial?.current !== "Chromium") yield* Effect.sleep(1)
-					while (valueIn(chromium) !== "webkit") yield* Effect.sleep(1)
+					yield* until(() => valueIn(chromium) === "webkit again")
+					// Signing out in Chromium signs WebKit out too, and nothing signs it back in.
+					chromium.jars.set(
+						"default",
+						(chromium.jars.get("default") ?? []).filter((each) => each.name !== "login"),
+					)
+					const trial = yield* EngineTrial
+					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					yield* trial.syncCookies(browser.session(), "https://www.netflix.com/", "Chromium")
+					expect(valueIn(memory)).toBeUndefined()
+					yield* trial.syncCookies(browser.session(), "https://www.netflix.com/", "WebKit")
+					expect(valueIn(memory)).toBeUndefined()
+					expect(valueIn(chromium)).toBeUndefined()
+				}),
+			{ engines: ["Chromium", "WebKit"] },
+		))
+
+	it("lets a WebKit navigation go on only once the site's cookies from the store are in WebKit", () =>
+		withBrowser(
+			(browser, memory, _engine, _root, _desktop, chromium) =>
+				Effect.gen(function* () {
+					const id = browser.openTab("https://www.netflix.com/browse", true, "Today")
+					while (browser.contentsOf(id)?.url() !== "https://www.netflix.com/browse")
+						yield* Effect.sleep(1)
+					const page = browser.contentsOf(id)!
+					// Signed in to another site in Chromium a moment ago; the WebKit page is sent there.
+					chromium.jars.set("default", [
+						{
+							url: "https://accounts.example/",
+							name: "SID",
+							value: "signed-in",
+							domain: ".accounts.example",
+							path: "/",
+							secure: true,
+							httpOnly: true,
+							sameSite: "no_restriction",
+							expirationDate: Date.now() / 1000 + 86_400,
+						},
+					])
+					memory.emit({
+						_tag: "Navigating",
+						id: page.id,
+						serial: 7,
+						url: "https://accounts.example/in",
+					})
+					const answered = () =>
+						memory.commands.some((each) => each.op === "navigating" && each.serial === 7)
+					yield* until(answered)
+					expect(memory.commands.filter((each) => each.op === "navigating")).toEqual([
+						{ op: "navigating", id: page.id, serial: 7 },
+					])
+					expect(memory.jars.get("default")?.find((each) => each.name === "SID")?.value).toBe(
+						"signed-in",
+					)
 				}),
 			{ engines: ["Chromium", "WebKit"] },
 		))
@@ -557,12 +619,12 @@ describe("Chromium and WebKit in one browser", () => {
 					const trial = yield* EngineTrial
 					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
 					const session = browser.session()
-					// Each carry asks both engines for their cookies and sets them in the other, at once:
+					// Each sync asks both engines for their cookies at once, and sets what each lacks in it:
 					// requests of both engines are under way on the line together, each with its own serial.
 					yield* Effect.all(
 						[
-							trial.carryCookies(session, "https://a.example/", "WebKit", "Fill"),
-							trial.carryCookies(session, "https://a.example/", "Chromium", "Fill"),
+							trial.syncCookies(session, "https://a.example/", "WebKit"),
+							trial.syncCookies(session, "https://b.example/", "Chromium"),
 						],
 						{ concurrency: "unbounded" },
 					)

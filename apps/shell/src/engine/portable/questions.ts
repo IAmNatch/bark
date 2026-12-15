@@ -95,5 +95,16 @@ export const makeQuestions = (
 		)
 	}
 
-	return { signIn, certificate, external, permission }
+	/**
+	 * The page is about to go to `url`: it goes on once the session has done what it does first
+	 * (`SessionHandlers.beforeNavigation`), at once in a session that does nothing, and whatever came of it.
+	 */
+	const navigating = ({ id, serial, url }: Asked<"Navigating">) => {
+		const answer = () => transport.send({ op: "navigating", id, serial })
+		const before = askerOf(id)?.handlers.beforeNavigation
+		if (before === undefined) return answer()
+		ask("Getting ready for a navigation", before(url), answer, undefined)
+	}
+
+	return { signIn, certificate, external, permission, navigating }
 }

@@ -38,6 +38,8 @@ const NOT_A_VIEWS: ReadonlySet<Event["_tag"]> = new Set([
 	"Certificate",
 	"External",
 	"Permission",
+	"Navigating",
+	"CookiesChanged",
 	"Resigned",
 	"Resource",
 ])

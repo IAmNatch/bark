@@ -2,7 +2,7 @@ import { Effect, Schedule } from "effect"
 import { Engine, type Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
-import { CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
@@ -46,6 +46,140 @@ export const checkElectronSignIns = Effect.fn("Trial.checkElectronSignIns")(func
 		),
 	)
 	console.log("The Electron Bark's sign-in was decrypted and set, and the page was sent it")
+})
+
+/**
+ * The cookies both engines share through the profile's cookie store (`cookie-sync.ts`), with both in the
+ * window: `page` is the check site's tab, in Chromium, on 127.0.0.1. Its other host, `localhost`, is set to
+ * open in WebKit. Each check reads what the check site's server was sent (`CHECK_COOKIES.show`), so a
+ * cookie counts only if it went out with the request.
+ *
+ * - A sign-in a Chromium page's script makes (which Chromium says nothing of) is in a WebKit tab's request
+ *   after the tab goes to the site from another, through a server's redirect: WebKit's navigation waited
+ *   for the store.
+ * - A sign-in a server makes in WebKit reaches Chromium's page.
+ * - A sign-out in WebKit signs Chromium out, and one in Chromium signs WebKit out, and nothing signs
+ *   either back in.
+ */
+export const checkCookieSync = Effect.fn("Trial.checkCookieSync")(function* (page: Page) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const site = new URL(page.url())
+	const chromiumSite = `http://127.0.0.1:${site.port}`
+	const webKitSite = `http://localhost:${site.port}`
+	const until = <A>(what: string, read: Effect.Effect<A, unknown>, ready: (value: A) => boolean) =>
+		read.pipe(
+			Effect.repeat({ schedule: Schedule.spaced(100), until: ready }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	/** What the server was sent for the page at `url`, once it is there and loaded. */
+	const sentIn = (on: Page, url: string) =>
+		until(
+			`the page ${url}`,
+			on
+				.run(`document.getElementById("cookies")?.textContent ?? null`)
+				.pipe(Effect.map((cookies) => ({ cookies, there: on.url() === url && !on.isLoading() }))),
+			({ cookies, there }) => there && typeof cookies === "string",
+		).pipe(Effect.map(({ cookies }) => cookies))
+	/** Sends the page to `url`: what the server was sent for it. */
+	const visit = (on: Page, url: string) =>
+		Effect.suspend(() => {
+			on.load(url)
+			return sentIn(on, url)
+		})
+	const has = (cookies: unknown, cookie: string) =>
+		typeof cookies === "string" && cookies.split("; ").includes(cookie)
+
+	// A tab on the WebKit host, moved to WebKit by its site's rule, as a person toggles it.
+	const tab = browser.openTab(`${webKitSite}${CHECK_COOKIES.show}`, true, "Today")
+	yield* until(
+		"the cookie tab",
+		Effect.sync(() => browser.contentsOf(tab)?.url()),
+		(url) => url === `${webKitSite}${CHECK_COOKIES.show}`,
+	)
+	browser.runUserAction("ToggleSiteEngine", "Ui")
+	yield* until(
+		"the cookie tab to open in WebKit",
+		Effect.sync(() => browser.state().engineTrial),
+		(trial) => trial?.current === "WebKit" && trial.siteEngine === "WebKit",
+	)
+	const webKit = browser.contentsOf(tab)
+	if (webKit === undefined) return yield* Effect.die("The WebKit tab has no page")
+	yield* sentIn(webKit, `${webKitSite}${CHECK_COOKIES.show}`)
+
+	// Signed in by the Chromium page's script, and at once the WebKit tab goes there through a redirect.
+	yield* page.run(`document.cookie="bark_chromium=signed_in; path=/; max-age=86400"; true`)
+	const onward = `${chromiumSite}${CHECK_COOKIES.show}`
+	webKit.load(`${webKitSite}${CHECK_COOKIES.redirect}?to=${encodeURIComponent(onward)}`)
+	const carried = yield* sentIn(webKit, onward)
+	if (!has(carried, "bark_chromium=signed_in"))
+		return yield* Effect.die("WebKit went to the site without Chromium's sign-in: " + String(carried))
+	if (browser.state().engineTrial?.current !== "WebKit")
+		return yield* Effect.die("The cookie tab left WebKit")
+	console.log("A Chromium sign-in went with a WebKit tab's request, across hosts and a redirect")
+
+	// Signed in by the server, in WebKit: Chromium's page has it.
+	yield* visit(webKit, `${chromiumSite}${CHECK_COOKIES.set}?name=bark_webkit&value=signed_in`)
+	yield* until("WebKit's sign-in in Chromium", page.run("document.cookie"), (cookies) =>
+		has(cookies, "bark_webkit=signed_in"),
+	)
+	console.log("A WebKit sign-in reached Chromium")
+
+	// Signed out in WebKit: Chromium is too, and WebKit is not signed back in.
+	yield* visit(webKit, `${chromiumSite}${CHECK_COOKIES.clear}?name=bark_chromium`)
+	yield* until(
+		"WebKit's sign-out in Chromium",
+		page.run("document.cookie"),
+		(cookies) => typeof cookies === "string" && !cookies.includes("bark_chromium="),
+	)
+	const afterOut = yield* visit(webKit, `${chromiumSite}${CHECK_COOKIES.show}?again=1`)
+	if (typeof afterOut !== "string" || afterOut.includes("bark_chromium="))
+		return yield* Effect.die("WebKit was signed back in: " + String(afterOut))
+
+	// Signed out in Chromium, by the server: WebKit's next request is without it.
+	const chromiumTab = browser.openTab(
+		`${chromiumSite}${CHECK_COOKIES.clear}?name=bark_webkit`,
+		true,
+		"Today",
+	)
+	const chromium = browser.contentsOf(chromiumTab)
+	if (chromium === undefined) return yield* Effect.die("The Chromium tab has no page")
+	yield* sentIn(chromium, `${chromiumSite}${CHECK_COOKIES.clear}?name=bark_webkit`)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: chromiumTab }))
+	browser.run(ShellCommand.cases.SelectTab.make({ id: tab }))
+	yield* until(
+		"Chromium's sign-out in WebKit",
+		Effect.suspend(() => visit(webKit, `${chromiumSite}${CHECK_COOKIES.show}?at=${Date.now()}`)),
+		(cookies) => typeof cookies === "string" && !cookies.includes("bark_webkit="),
+	)
+	// The window as it was: the WebKit host's rule back to Chromium, from its own page, which takes its tab
+	// back there, the tab closed, and the check site in front, with nothing over it.
+	yield* visit(webKit, `${webKitSite}${CHECK_COOKIES.show}`)
+	yield* until(
+		"the cookie tab in front",
+		Effect.sync(() => browser.activeTabId()),
+		(id) => id === tab,
+	)
+	browser.runUserAction("ToggleSiteEngine", "Ui")
+	yield* until(
+		"the cookie tab back in Chromium",
+		Effect.sync(() => browser.state().engineTrial),
+		(trial) => trial?.current === "Chromium" && trial.siteEngine === "Chromium",
+	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
+	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
+	yield* until(
+		"the check site in front",
+		Effect.sync(() => {
+			const state = browser.state()
+			// A Chromium page closes once it has had its say (`beforeunload`): its tab goes a moment later.
+			const gone = !state.tabs.some((each) => each.id === tab || each.id === chromiumTab)
+			return gone && browser.activeTabId() === home && state.overlay === null && state.toast === null
+		}),
+		Boolean,
+	)
+	console.log("A sign-out in either engine signed the other out, and nothing signed it back in")
 })
 
 /** How long the first launch may take to fetch Widevine's CDM, a few megabytes, from Google. */
@@ -273,7 +407,15 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	if (!walker) return yield* Effect.die("The tab to go back in has no page")
 	const walked = (url: string, back: boolean, forward: boolean) => () => {
 		const at = browser.state().tabs.find((each) => each.id === walking)
-		return at?.url === url && at.canGoBack === back && at.canGoForward === forward && !walker.isLoading()
+		// The page's own address too: a new tab loads once its site's cookies are synced, a moment after the
+		// tab says where it goes.
+		return (
+			at?.url === url &&
+			walker.url() === url &&
+			at.canGoBack === back &&
+			at.canGoForward === forward &&
+			!walker.isLoading()
+		)
 	}
 	yield* until("the page to go back to", walked(from, false, false))
 	browser.run(ShellCommand.cases.NavigateTab.make({ id: walking, input: onward }))

@@ -89,9 +89,10 @@ final class PagePopups: NSObject, WKUIDelegate, WKNavigationDelegate, NSWindowDe
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
     // A window the page opened asks as its page does: of a link for another app, and of one
-    // pressed for a tab.
-    decisionHandler(
-      pagePolicy(id, view, action) ?? (action.shouldPerformDownload ? .download : .allow))
+    // pressed for a tab; and it waits, as its page does, for the site's cookies.
+    let policy = pagePolicy(id, view, action) ?? (action.shouldPerformDownload ? .download : .allow)
+    guard policy == .allow else { return decisionHandler(policy) }
+    beforeNavigating(id, action) { decisionHandler($0 ? .allow : .cancel) }
   }
 
   func webView(

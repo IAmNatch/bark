@@ -134,7 +134,12 @@ export const memoryEngine = () => {
 			if (request.op === "setCookies") {
 				const replaced = new Set(request.cookies.map(cookieKey))
 				const jar = (jars.get(request.profile) ?? []).filter((each) => !replaced.has(cookieKey(each)))
-				jars.set(request.profile, [...jar, ...request.cookies])
+				// One already expired deletes the cookie of its key, as both engines do.
+				const now = Date.now() / 1000
+				const kept = request.cookies.filter(
+					(each) => each.expirationDate === undefined || each.expirationDate > now,
+				)
+				jars.set(request.profile, [...jar, ...kept])
 			}
 			return Effect.succeed(null)
 		},
