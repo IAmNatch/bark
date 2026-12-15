@@ -333,7 +333,7 @@ fn ask_directly(
         pending.answer(Err("Chromium has no session for the profile".into()));
         return Ok(());
     };
-    let pending = match crate::tabs::ask_extensions(&context, cmd, pending) {
+    let pending = match crate::tabs::ask_extensions(profile, &context, cmd, pending) {
         Ok(()) => return Ok(()),
         Err(pending) => pending,
     };
@@ -357,6 +357,7 @@ fn ask_directly(
 /// The profile's keeper goes, with the profile's session (`retire`).
 pub(crate) fn retire(profile: &str) {
     fail(profile, "The profile closed");
+    crate::tabs::forget_asked(Some(profile));
 }
 
 /// Every keeper goes, as Chromium shuts down.
@@ -365,6 +366,7 @@ pub(crate) fn shutdown() {
     for profile in profiles {
         retire(&profile);
     }
+    crate::tabs::forget_asked(None);
 }
 
 thread_local! {
@@ -376,7 +378,11 @@ thread_local! {
 
 /// Whether `url` is somewhere a stray tab was sent, and not the empty page it starts on.
 pub(crate) fn sent_somewhere(url: &str) -> bool {
-    !url.is_empty() && url != "about:blank" && !url.starts_with("chrome://newtab")
+    !url.is_empty()
+        && url != "about:blank"
+        && !url.starts_with("chrome://newtab")
+        // Developer Tools, which has a client of its own, but no stray is sent there.
+        && !url.starts_with("devtools://")
 }
 
 /// Sends the stray tab's address to the shell, and closes it. Chrome's own pages (`chrome://`) stay here:

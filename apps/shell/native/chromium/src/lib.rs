@@ -1222,7 +1222,14 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
         }
         "devtools" => {
             if let Some(host) = host {
-                host.show_dev_tools(Some(&WindowInfo::default()), None, None, None)
+                // A client of its own: given none, CEF gives Developer Tools the default one (`default_client`),
+                // which would send it to the shell as a stray tab and close it.
+                host.show_dev_tools(
+                    Some(&WindowInfo::default()),
+                    Some(&mut DevToolsClient::new()),
+                    None,
+                    None,
+                )
             }
         }
         "print" => {
@@ -3083,9 +3090,10 @@ wrap_browser_process_handler! {
             widevine();
         }
 
-        // In Bark's build of CEF, the tabs Chrome opens itself in a window of Bark's (`tabs.rs`).
+        // In Bark's build of CEF, the tabs Chrome opens itself in a window of Bark's (`tabs.rs`). Stock
+        // CEF makes none, and gives this to what is made with no client of its own.
         fn default_client(&self) -> Option<Client> {
-            Some(tabs::stray_client())
+            tabs::available().then(tabs::stray_client)
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
@@ -3195,6 +3203,13 @@ struct Handlers {
     permissions: PermissionHandler,
     #[cfg(target_os = "macos")]
     dialogs: JsdialogHandler,
+}
+
+// Developer Tools' client: Chromium's defaults, in a window of its own.
+wrap_client! {
+    struct DevToolsClient;
+
+    impl Client {}
 }
 
 wrap_client! {

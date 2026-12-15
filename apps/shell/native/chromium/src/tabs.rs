@@ -242,12 +242,12 @@ wrap_life_span_handler! {
 }
 
 thread_local! {
-    /// The extensions requests Chrome has not answered yet, by their serial.
-    static ASKED: RefCell<HashMap<i64, crate::Pending>> = RefCell::new(HashMap::new());
+    /// The extensions requests Chrome has not answered yet, by their serial, with their profile.
+    static ASKED: RefCell<HashMap<i64, (String, crate::Pending)>> = RefCell::new(HashMap::new());
 }
 
 extern "C" fn answered(serial: i64, listed: *const c_char, error: *const c_char) {
-    let Some(pending) = ASKED.with(|asked| asked.borrow_mut().remove(&serial)) else {
+    let Some((_, pending)) = ASKED.with(|asked| asked.borrow_mut().remove(&serial)) else {
         return;
     };
     // SAFETY: the patch passes C strings, or null, that live through this call.
@@ -274,6 +274,7 @@ pub(crate) fn can_ask_extensions() -> bool {
 /// keeper's `chrome://extensions`: `request` is the shell's (`list`, `load`, `remove`, `enable`). Gives
 /// `pending` back when the framework cannot: stock CEF, a patch before this, or a profile not ready.
 pub(crate) fn ask_extensions(
+    profile: &str,
     context: &RequestContext,
     request: &Value,
     pending: crate::Pending,
@@ -285,7 +286,7 @@ pub(crate) fn ask_extensions(
         return Err(pending);
     };
     let serial = pending.serial;
-    ASKED.with(|asked| asked.borrow_mut().insert(serial, pending));
+    ASKED.with(|asked| asked.borrow_mut().insert(serial, (profile.to_owned(), pending)));
     // The function takes a reference to the context, as CEF's own do.
     // SAFETY: the context is alive while `context` is, and the reference added is the patch's to release.
     unsafe { context.add_ref() };
@@ -300,5 +301,25 @@ pub(crate) fn ask_extensions(
     }
     ASKED
         .with(|asked| asked.borrow_mut().remove(&serial))
-        .map_or(Ok(()), Err)
+        .map_or(Ok(()), |(_, pending)| Err(pending))
+}
+
+/// Fails what Chrome has not answered for the profile, or for every profile: Chrome drops its answer when
+/// the profile goes before an extension is done loading.
+pub(crate) fn forget_asked(profile: Option<&str>) {
+    let gone: Vec<crate::Pending> = ASKED.with(|asked| {
+        let mut asked = asked.borrow_mut();
+        let serials: Vec<i64> = asked
+            .iter()
+            .filter(|(_, (of, _))| profile.is_none_or(|profile| of == profile))
+            .map(|(serial, _)| *serial)
+            .collect();
+        serials
+            .iter()
+            .filter_map(|serial| asked.remove(serial).map(|(_, pending)| pending))
+            .collect()
+    });
+    for pending in gone {
+        pending.answer(Err("The profile closed".into()));
+    }
 }
