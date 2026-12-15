@@ -10,10 +10,12 @@ and security policy.
 ```sh
 BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0          # stable
 BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0 --beta   # beta, a prerelease
+BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0 --beta --ref some-branch   # a beta of a branch
 ```
 
 `scripts/release.sh` checks the version is newer than every published release, stable and beta alike (one
-sequence for both channels), then starts the Release workflow (`.github/workflows/release.yaml`) on `main`.
+sequence for both channels), then starts the Release workflow (`.github/workflows/release.yaml`) on `main`, or for a beta on the branch
+`--ref` names (pushed to origin), whose own workflow then runs; a stable release is always `main`'s.
 The workflow bumps `apps/shell/package.json` and tags the version (a stable release also pushes the bump to
 `main`, which the website reads), packs, signs and notarizes the app for both arches on macOS runners, and
 publishes the release with every file only once both builds are there:
@@ -49,7 +51,28 @@ Application identity (or `BARK_SIGN_IDENTITY`) and notarizes nothing. Without it
 sign-in otherwise. It needs Xcode 26 or later (the icon is an Icon Composer document), Rust (with
 `x86_64-apple-darwin` for `--arch x64`), Bun and Google Chrome (which renders the installer's background).
 The shell's build downloads the Chromium Embedded Framework for the arch packed (`cef_macos_aarch64` or
-`cef_macos_x86_64` in `apps/shell/dist/rune/cef`), and the app carries that one.
+`cef_macos_x86_64` in `apps/shell/dist/rune/cef`) and builds against it, but the app carries
+[Bark's build of it](#barks-build-of-cef) when there is one for the arch.
+
+## Bark's build of CEF
+
+Stock CEF has no H.264 or AAC, and none of Bark's patches (`chromium/patches`), which make Bark's pages
+Chrome's own tabs, so extensions work in full ([Extensions](extensions.md)). `scripts/build-cef.sh <arch>`
+builds CEF with both, at the commit the `cef` crate ships ([Chromium embedder](chromium-embedder.md)), and
+
+```sh
+scripts/package-cef.sh arm64 --upload   # and x64
+```
+
+packs its framework, flat as stock CEF's is, as `bark-cef-<cef>-<arch>.tar.xz`, records its SHA-256 in
+`chromium/cef-build.json` and puts it on the release of this repo that the manifest's `tag` names. Commit the
+manifest. `scripts/pack-rune.sh` (so the Release workflow, and a dry run) packs that framework in place of
+the stock one (`scripts/fetch-cef.sh`, which checks its SHA-256, that its version is the stock one's and
+that it has the patches); for an arch the manifest has no build for, it packs the stock one and warns.
+`BARK_CEF=stock` packs the stock one anyway. A build of other patches goes under a new tag: a tag's files
+are never replaced, so an old release can be packed again as it was. When the `cef` crate moves, build,
+package and upload the new version before releasing: `scripts/fetch-cef.sh` refuses a build of another
+version than the crate downloaded.
 
 Try a packed app with a profile of its own, so it neither takes nor changes the one in Application Support,
 and quit any installed Bark first (both are `dev.bark.browser` to macOS):

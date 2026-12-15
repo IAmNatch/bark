@@ -1,11 +1,12 @@
 #!/bin/zsh
-# Usage: scripts/release.sh <version> [--beta]                   e.g. scripts/release.sh 0.2.0
+# Usage: scripts/release.sh <version> [--beta [--ref <branch>]]  e.g. scripts/release.sh 0.2.0
 #        scripts/release.sh <version> --dry-run [--arch x64]
 #
 # Releases Bark by starting the Release workflow (.github/workflows/release.yaml) for <version>, which
 # tags the version, packs the Mac app for Apple Silicon and Intel (scripts/pack-rune.sh) and publishes
 # both together on the public releases repo. --beta publishes a GitHub prerelease and leaves main and the
-# stable download links alone. The notes are for Bark's users, not a list of commits: put what changed, as
+# stable download links alone, and --ref builds it from a branch other than main (pushed to origin), whose
+# own Release workflow runs. The notes are for Bark's users, not a list of commits: put what changed, as
 # Markdown, in BARK_RELEASE_NOTES_FILE. Needs `gh` signed in with access to run this repo's workflows.
 #
 # --dry-run packs the app here instead, at <version>, and publishes nothing: scripts/pack-rune.sh signs it
@@ -14,7 +15,8 @@
 # 26 or later, Rust and Google Chrome (for the installer's background).
 set -euo pipefail
 
-VERSION=${1:?usage: scripts/release.sh <version> [--beta | --dry-run [--arch arm64|x64]]}
+USAGE="usage: scripts/release.sh <version> [--beta [--ref <branch>] | --dry-run [--arch arm64|x64]]"
+VERSION=${1:?$USAGE}
 [[ $VERSION =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { echo "version must look like 1.2.3" >&2; exit 1; }
 shift
 TAG=v$VERSION
@@ -38,18 +40,25 @@ if [[ ${1:-} == --dry-run ]]; then
 	exit 0
 fi
 BETA=false
+REF=main
 if [[ ${1:-} == --beta ]]; then
 	BETA=true
 	shift
+	if [[ ${1:-} == --ref ]]; then
+		REF=${2:?$USAGE}
+		shift 2
+	fi
 fi
-(( $# == 0 )) || { echo "usage: scripts/release.sh <version> [--beta | --dry-run [--arch arm64|x64]]" >&2; exit 1; }
+(( $# == 0 )) || { echo $USAGE >&2; exit 1; }
 
 # --- Preflight: what the workflow would refuse, said before it starts --------------------------------
 gh auth status >/dev/null 2>&1 || { echo "gh is not signed in" >&2; exit 1; }
 gh release view $TAG -R $RELEASES_REPO >/dev/null 2>&1 && { echo "$RELEASES_REPO already has $TAG" >&2; exit 1; }
 bun apps/shell/scripts/update-feed.ts check "$VERSION" "$RELEASES_REPO"
+git ls-remote --exit-code --heads origin $REF >/dev/null || { echo "origin has no branch $REF" >&2; exit 1; }
 
 # --- Start the Release workflow -------------------------------------------------------------------
-step "Starting the Release workflow for $TAG, from origin/main"
-gh workflow run release.yaml --ref main -f version=$VERSION -f beta=$BETA -f notes="$([[ -n $NOTES_FILE ]] && cat $NOTES_FILE)"
+step "Starting the Release workflow for $TAG, from origin/$REF"
+gh workflow run release.yaml --ref $REF -f version=$VERSION -f beta=$BETA -f ref=$REF \
+	-f notes="$([[ -n $NOTES_FILE ]] && cat $NOTES_FILE)"
 step "Started. Follow it with: gh run watch \$(gh run list --workflow release.yaml -L 1 --json databaseId -q '.[0].databaseId')"

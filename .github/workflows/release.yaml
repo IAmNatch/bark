@@ -5,7 +5,9 @@ name: Release
 # repo, with each arch's update feed (RELEASES.json and RELEASES-x64.json), a copy of each installer under a
 # name without the version (Bark-mac-arm64.dmg…, which releases/latest/download/ always serves) and
 # SHA256SUMS of every file. It publishes nothing unless both builds and feeds are there. Beta builds are
-# prereleases on both repositories. `scripts/release.sh <version> [--beta]` starts it. Deploy
+# prereleases on both repositories, and may be built from a branch other than main (`ref`), which a stable
+# release may not. `scripts/release.sh <version> [--beta [--ref <branch>]]` starts it, from that branch, so
+# the workflow that runs is the branch's own. Deploy
 # barkbrowser.com after a stable release, from a Mac signed in to Wrangler (`bun run deploy` in apps/web):
 # its downloads link to the release.
 #
@@ -34,6 +36,10 @@ on:
             notes:
                 description: What changed, as Markdown for Bark's users (not a list of commits)
                 required: false
+            ref:
+                description: The branch to release from (only a beta may be from another than main)
+                required: false
+                default: main
 
 concurrency: release
 
@@ -46,6 +52,7 @@ env:
     BETA: ${{ inputs.beta }}
     TITLE: Bark ${{ inputs.version }}${{ inputs.beta && ' Beta' || '' }}
     RELEASES_REPO: Makisuo/bark-releases
+    REF: ${{ inputs.ref || 'main' }}
 
 jobs:
     prepare:
@@ -57,7 +64,7 @@ jobs:
         steps:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
-                  ref: main
+                  ref: ${{ inputs.ref || 'main' }}
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json
@@ -69,6 +76,8 @@ jobs:
                   GH_TOKEN: ${{ secrets.BARK_RELEASES_TOKEN }}
               run: |
                   [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.2.3"; exit 1; }
+                  # A stable release bumps main, so it is main's code.
+                  [[ $BETA == true || $REF == main ]] || { echo "a stable release is from main, not $REF"; exit 1; }
                   ! gh release view "$TAG" -R "$RELEASES_REPO" >/dev/null 2>&1 || { echo "$RELEASES_REPO already has $TAG"; exit 1; }
                   # Both channels advance one sequence, including retries of failed builds.
                   bun apps/shell/scripts/update-feed.ts check "$VERSION" "$RELEASES_REPO"

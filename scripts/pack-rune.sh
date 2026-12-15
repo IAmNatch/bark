@@ -15,7 +15,8 @@
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
 #   Contents/Frameworks/libBarkNative.dylib, its Swift half, and Chromium's pages (docs/rune-chromium.md):
 #   Contents/Frameworks/Chromium Embedded Framework.framework
-#                                    CEF, as the `cef` crate downloaded it for --arch (scripts/rune.ts);
+#                                    CEF: Bark's build of it (scripts/fetch-cef.sh), or the stock one the
+#                                    `cef` crate downloaded for --arch (scripts/rune.ts);
 #   Contents/Frameworks/bark-rune Helper.app, bark-rune Helper (GPU).app, (Renderer), (Plugin), (Alerts)
 #                                    Chromium's other processes, as CEF lays an app out on macOS, named for
 #                                    the executable that starts them (CEF's rule; a path given instead would
@@ -127,6 +128,9 @@ CHROMIUM_HELPER=$DIST/$TRIPLE/release/bark-chromium-helper
 CEF_FRAMEWORK="$DIST/Frameworks/Chromium Embedded Framework.framework"
 [[ -d $CEF_FRAMEWORK ]] || { echo "the shell's build left no Chromium Embedded Framework (is BARK_CHROMIUM=0 set?)" >&2; exit 1; }
 CEF_FRAMEWORK=${CEF_FRAMEWORK:A}
+# Bark's build of it, with the codecs and Bark's patches, in its place (chromium/cef-build.json), or this
+# one, with a warning, when there is none for --arch. bark-rune finds what the patches add at run time.
+CEF_FRAMEWORK=$(scripts/fetch-cef.sh $ARCH $CEF_FRAMEWORK)
 # The USB security key helper's PIN prompt (apps/shell/src/engine/webauthn/host.ts).
 cargo build --locked --release --quiet --manifest-path apps/shell/native/security-key/Cargo.toml \
 	--target $TRIPLE --target-dir apps/shell/dist/keys
