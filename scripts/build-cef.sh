@@ -1,0 +1,48 @@
+#!/bin/zsh
+# Builds the Chromium Embedded Framework from source with the codecs stock CEF leaves out (H.264, AAC),
+# at exactly the CEF commit the `cef` crate ships, so the result is a drop-in for the framework it downloads.
+#
+#   scripts/build-cef.sh [arm64|x64]          (default: this Mac's arch)
+#
+# BARK_CEF_ROOT (default ~/Developer/bark-chromium) holds depot_tools and the checkout: about 120 GB for one
+# arch, more for both. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
+# Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) whenever the `cef` crate moves.
+#
+# Codecs: proprietary_codecs + ffmpeg_branding=Chrome add H.264 and AAC. is_component_ffmpeg keeps FFmpeg a
+# separate library (libffmpeg.dylib), as LGPL asks. The patents behind H.264 and AAC are a licensing
+# question of their own (docs/chromium-embedder.md).
+set -euo pipefail
+
+ARCH=${1:-$(uname -m | sed 's/x86_64/x64/')}
+CEF_BRANCH=8127
+CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
+ROOT=${BARK_CEF_ROOT:-$HOME/Developer/bark-chromium}
+
+case $ARCH in
+	arm64) ARCH_FLAG=--arm64-build ;;
+	x64) ARCH_FLAG=--x64-build ;;
+	*) echo "usage: $0 [arm64|x64]" >&2; exit 2 ;;
+esac
+
+mkdir -p $ROOT/cef
+[[ -d $ROOT/depot_tools ]] || git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git $ROOT/depot_tools
+curl -fsSL -o $ROOT/automate-git.py \
+	https://raw.githubusercontent.com/chromiumembedded/cef/$CEF_COMMIT/tools/automate/automate-git.py
+
+export PATH=$ROOT/depot_tools:$PATH
+export CEF_USE_GN=1
+export GN_DEFINES="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true"
+export CEF_ARCHIVE_FORMAT=tar.bz2
+
+python3 $ROOT/automate-git.py \
+	--download-dir=$ROOT/cef \
+	--depot-tools-dir=$ROOT/depot_tools \
+	--branch=$CEF_BRANCH \
+	--checkout=$CEF_COMMIT \
+	$ARCH_FLAG \
+	--minimal-distrib-only \
+	--no-debug-build \
+	--with-pgo-profiles \
+	--no-chromium-history \
+	--no-distrib-docs \
+	--build-log-file

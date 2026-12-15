@@ -11,7 +11,8 @@ Stock CEF is used, not a Chromium fork such as Helium or ungoogled-chromium. Nei
 build, so using one means building CEF from Chromium's source with its patches: about 100 GB and hours a
 build, again for every security release. Helium's own patches are GPL-3.0, which does not fit Bark's MIT
 licence. ungoogled-chromium's are BSD and could be applied in a custom CEF build later, once a network log
-shows which of Chromium's calls the switches in `bark-chromium` leave.
+shows which of Chromium's calls the switches in `bark-chromium` leave. What comes after stock CEF (a
+build with codecs, then possibly an embedder of Bark's own) is in [A Chromium embedder](chromium-embedder.md).
 
 ## Stage 1: pages (done)
 
