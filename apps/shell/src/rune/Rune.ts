@@ -41,8 +41,9 @@ import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
 import { RunePlatform } from "./Platform.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
+import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
-import { checkPages } from "../engine/trial/pages.ts"
+import { checkElectronSignIns, checkPages, checkWidevine } from "../engine/trial/pages.ts"
 
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
@@ -542,6 +543,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
 				yield* checkDownloads(page)
+				yield* checkAgent(page)
 				/**
 				 * A press goes to the engine of the page pressed, with its tag, as everything sent to its pages
 				 * does. The page pressed is the tab in front, whose engine the trial names when there are two;
@@ -570,6 +572,12 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 									}),
 								),
 				)
+				yield* checkElectronSignIns(page)
+				if (pagesName === "Chromium") {
+					const tabs = browser.state().tabs.length
+					yield* checkWidevine(page.url())
+					yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
+				}
 				const second = browser.openTab("about:blank", true, "Today")
 				yield* wait(() => browser.activeTabId() === second && rows === 2)
 				const click = (id: number) => {
@@ -871,29 +879,37 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				)
 					return yield* Effect.die("Popup lost its page")
 				console.log("Little Arc moved its live", pagesName, "page into Rune")
-				// A page's feature-sized window keeps its opener in WebKit (`Popups.swift`). Chromium's pages
-				// open every window the page asks for as a tab, with no opener, until Chromium has windows of
-				// its own beside the shell's.
-				if (pagesName === "WebKit") {
-					const untilPage = (code: string) =>
-						opener.run(code).pipe(
-							Effect.repeat({
-								schedule: Schedule.spaced(40),
-								until: (value) => value === true,
-							}),
-							Effect.timeout("5 seconds"),
-						)
-					const created = yield* opener.run(
-						`(()=>{window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
+				// A page's feature-sized window (a sign-in) is a window of its own beside the browser's, not a
+				// tab, and keeps its opener, which it tells as a sign-in does (WebKit's `Popups.swift`,
+				// Chromium's `popups.rs`).
+				const untilPage = (code: string) =>
+					opener.run(code).pipe(
+						Effect.repeat({
+							schedule: Schedule.spaced(40),
+							until: (value) => value === true,
+						}),
+						Effect.timeout("5 seconds"),
+						Effect.tapError(() =>
+							Effect.sync(() => console.error("Timed out waiting for", code)),
+						),
 					)
-					if (!created) return yield* Effect.die("Missing feature-sized popup")
-					yield* untilPage(
-						`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(pagesName)}`,
-					)
-					yield* opener.run("window.popupCheck.close()")
-					yield* untilPage("window.popupCheck.closed")
-					console.log("Popup kept its opener and closed from script")
-				} else console.log(pagesName, "opens a page's popup as a tab: its opener was not checked")
+				const tabsBefore = browser.state().tabs.length
+				const created = yield* opener.run(
+					`(()=>{window.popupHeard=null;window.addEventListener("message",(e)=>{window.popupHeard=e.data});window.popupCheck=window.open(location.href,"check","popup,width=460,height=400");return !!window.popupCheck})()`,
+					// Pressed as a person presses it: Chromium blocks a window a script opens on its own.
+					true,
+				)
+				if (!created) return yield* Effect.die("Missing feature-sized popup")
+				yield* untilPage(
+					`window.popupCheck.opener===window && window.popupCheck.document.querySelector('h1')?.textContent===${JSON.stringify(pagesName)}`,
+				)
+				yield* opener.run(`window.popupCheck.eval('opener.postMessage("signed-in","*")');true`)
+				yield* untilPage(`window.popupHeard==="signed-in"`)
+				if (browser.state().tabs.length !== tabsBefore)
+					return yield* Effect.die("A feature-sized popup opened as a tab")
+				yield* opener.run("window.popupCheck.close()")
+				yield* untilPage("window.popupCheck.closed")
+				console.log("Popup was a window that kept its opener, told it, and closed from script")
 				browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
 				const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
 				yield* opener.run(

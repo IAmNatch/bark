@@ -20,6 +20,7 @@ import {
 	ScriptFailed,
 	type Session,
 	type SessionHandlers,
+	type SessionOptions,
 	SessionFailed,
 	type View,
 } from "@bark/engine"
@@ -28,6 +29,7 @@ import {
 	type ChromeTransportDefinition,
 	Event,
 	events,
+	type ExtensionsRequest,
 	PAGE_FEATURES,
 	PageTransport,
 	type PageTransportDefinition,
@@ -70,9 +72,18 @@ const noExtensions: Extensions = {
  * (`docs/engines.md`). Each is optional: an engine that leaves one out does without it.
  */
 export interface EngineHooks {
-	/** A profile's extensions, for an engine that runs them; none otherwise. */
-	readonly extensions?: (profile: string) => Extensions
-	/** Whether the engine plays Widevine's protected media; `Unsupported` otherwise. */
+	/**
+	 * A profile's extensions, for an engine that runs them, and what starts them as its session gets ready
+	 * (`Session.ready`); none otherwise.
+	 */
+	readonly extensions?: (context: ExtensionsContext) => {
+		readonly extensions: Extensions
+		readonly ready: Effect.Effect<void>
+	}
+	/**
+	 * Whether the engine plays Widevine's protected media; `Unsupported` otherwise. Read each time it is
+	 * asked, so an engine whose module arrives while it runs says so with a getter.
+	 */
 	readonly widevine?: EngineCapabilities["widevine"]
 	/** What the engine says it is made of, for About Bark (`EngineDefinition.runtimeVersions`). */
 	readonly runtimeVersions?: Readonly<Record<string, string>>
@@ -87,6 +98,21 @@ export interface EngineHooks {
 	 * default, the renderer of each page whose host says it crashed (`Crash`).
 	 */
 	readonly processesGone?: EngineDefinition["processesGone"]
+}
+
+/** What an engine's extensions have of the profile's session they run in (`EngineHooks.extensions`). */
+interface ExtensionsContext {
+	readonly options: SessionOptions
+	readonly handlers: SessionHandlers["extensions"]
+	/** The browser's folder. */
+	readonly root: string
+	/** Asks the engine's native side of the profile's extensions. */
+	// BOUNDARY: the native side's answer, which the engine's extensions decode.
+	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
+	/** A page of the profile's, in no window, which the session closes with it. */
+	readonly createView: () => View
+	/** Runs what is not waited for, for as long as the session. */
+	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
 }
 
 /**
@@ -215,23 +241,27 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 					extensions: hooks.extensions !== undefined,
 					isolatedWorlds: transport.isolatedWorlds,
 					pictureInPicture: features.includes("PictureInPicture"),
-					widevine: hooks.widevine ?? "Unsupported",
+					// An engine's Widevine may become ready while it runs (`EngineHooks.widevine`).
+					get widevine() {
+						return hooks.widevine ?? "Unsupported"
+					},
 					unsupported: [
 						...PAGE_FEATURES.filter((feature) => !features.includes(feature)),
 						...(transport.drive ? [] : (["AgentControl"] as const)),
 					],
 				},
 				processesGone: hooks.processesGone ?? renderersGone.stream,
-				// Agent control's offscreen pages and scripts, on a host whose pages it can drive.
-				...(transport.drive !== undefined && {
-					automation: portableAutomation(
-						transport,
-						create,
-						(page, fields) =>
-							views.entry(page.id)?.agent(fields) ??
-							Effect.fail(new RequestFailed({ cause: "The page closed" })),
-					),
-				}),
+				// Agent control's offscreen pages and scripts, on a host that makes them for it.
+				...(transport.drive !== undefined &&
+					transport.automates === true && {
+						automation: portableAutomation(
+							transport,
+							create,
+							(page, fields) =>
+								views.entry(page.id)?.agent(fields) ??
+								Effect.fail(new RequestFailed({ cause: "The page closed" })),
+						),
+					}),
 				handleCertificates: (handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {
@@ -243,8 +273,9 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 							}),
 					),
 				createPageView: (session) => create(session.profile),
-				createSession: ({ profile, storage }, handlers) =>
-					Effect.acquireRelease(
+				createSession: (options, handlers) => {
+					const { profile, storage } = options
+					return Effect.acquireRelease(
 						Effect.sync(() => {
 							owners.set(profile, new Set<View>())
 							const store =
@@ -264,10 +295,25 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 									Effect.map((cookies) => cookiesForUrl(cookies, url)),
 									Effect.mapError((cause) => new SessionFailed({ cause })),
 								)
+							const extensions = hooks.extensions?.({
+								options,
+								handlers: handlers.extensions,
+								root,
+								request: (request) =>
+									transport.request({
+										op: "extensions",
+										id: 0,
+										profile,
+										store,
+										...request,
+									}),
+								createView: () => create(profile),
+								runFork,
+							})
 							const session: Session = {
 								profile,
-								extensions: hooks.extensions?.(profile) ?? noExtensions,
-								ready: Effect.void,
+								extensions: extensions?.extensions ?? noExtensions,
+								ready: extensions?.ready ?? Effect.void,
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
 								clearCache: clear(true),
@@ -305,7 +351,8 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 								pageMenus.forget(profile)
 								transport.send({ op: "retire", id: 0, profile })
 							}),
-					),
+					)
+				},
 			})
 		}),
 	)

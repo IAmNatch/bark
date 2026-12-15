@@ -10,7 +10,7 @@ const Releases = Schema.Array(
 /**
  * Stable checks and local test feeds bypass discovery. GitHub's latest link skips prereleases,
  * so opted-in copies look up the newest published build on each check. Only a numeric version tag
- * can change the path. The origin, repository and architecture always come from Bark.
+ * can change the path. The origin, repository and feed's name always come from Bark.
  */
 export const resolveUpdateFeed = (feed: string, beta: boolean) => {
 	const stable = { url: feed, beta: false }

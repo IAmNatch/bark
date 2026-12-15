@@ -24,7 +24,6 @@ These links always reach the latest release. Every release, with its notes and o
 | Platform                     | Download                                                                                                                                                                                                                                   |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | macOS, Apple Silicon (M1 on) | [Bark-mac-arm64.dmg](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-mac-arm64.dmg)                                                                                                                                 |
-| macOS, Intel                 | [Bark-mac-x64.dmg](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-mac-x64.dmg)                                                                                                                                     |
 | Windows, x64                 | [Bark-windows-x64.exe](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-windows-x64.exe) (installer)                                                                                                                 |
 | Linux, x64                   | [Bark-linux-x64.AppImage](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-x64.AppImage) or [Bark-linux-x64.deb](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-x64.deb)         |
 | Linux, ARM64                 | [Bark-linux-arm64.AppImage](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-arm64.AppImage) or [Bark-linux-arm64.deb](https://github.com/Makisuo/bark-releases/releases/latest/download/Bark-linux-arm64.deb) |
@@ -55,7 +54,7 @@ file.
 
 ## System requirements
 
-- **macOS** 13 (Ventura) or later, on Apple Silicon or Intel.
+- **macOS** 13 (Ventura) or later, on Apple Silicon. There is no Intel Mac app.
 - **Windows** 10 or 11, 64-bit (x64).
 - **Linux:** a 64-bit (x64 or ARM64) distribution from the last few years, such as Ubuntu 22.04, Debian 12
   or Fedora 39, or newer, with a graphical desktop (X11 or Wayland).

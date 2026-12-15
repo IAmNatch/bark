@@ -2,8 +2,10 @@
 
 The Electron build had both. Its extensions came from `electron-chrome-extensions` on Chromium, and agent
 control spoke the DevTools protocol to Chromium pages. Rune's pages are WKWebViews, so neither carries over.
-This is the plan to bring both back on WebKit. Agent control is back (below); extensions are not yet:
-`platform.ts` answers "Extensions unavailable".
+This is the plan to bring both back on WebKit. Agent control is back (below), in WebKit's tabs and, since
+Chromium came back as an engine ([Chromium in Rune](rune-chromium.md)), in Chromium's through the real
+protocol. Chrome extensions are back on Chromium pages ([Extensions](extensions.md)); on WebKit pages they
+are not yet, and the plan for them below stands.
 
 ## Agent control
 
@@ -50,6 +52,18 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
    and `run`. Every click and key reached the page with `isTrusted` true. Four devices take about 600 ms
    (each about 450 ms, side by side) against Chromium's 400; the other timings are in
    [Agents](agents.md#on-the-rune-app).
+5. **Done: Chromium tabs, through the real protocol.** A Chromium page's `DevTools`
+   (`engine/chromium/devtools.ts`) sends each command as an `agent` request, `protocol`, which
+   `bark-chromium` gives the page's own DevTools agent (`send_dev_tools_message`), in the session it names;
+   `watch` brings the page's events back on the line (`Protocol`, with their sessions) and holds its
+   dialogs for the agent. CEF parses only answers from the page's own session, so `bark-chromium` reads a
+   frame's answers whole (`on_dev_tools_message`). Agent control's own pages (devices, styled shots,
+   `run_code`) stay WebKit's (`hybrid.ts`). The smoke run drives the check page in each engine through its
+   `DevTools` (`engine/trial/agent.ts`): a script in an isolated world, a trusted press, a dialog answered,
+   a picture, letting go. Verified with the CLI against a Chromium tab: `snapshot -i` into a cross-origin
+   out-of-process iframe, `click` there and on the page (`isTrusted` true), `fill`, `type`, `press`,
+   `confirm` and `prompt` answered with `dialog`, screenshots (viewport, `--full`, `--ref`, a background
+   tab), `screenshots -d mobile,laptop` and `shot`.
 
 ### What it found
 

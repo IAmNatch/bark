@@ -26,6 +26,17 @@ final class ChromiumView: NSView {
   }
 }
 
+/// Keeps a container made elsewhere in the module (a popup's, `Popups.swift`) under `id`, as a page's is:
+/// its dialogs are sheets over its window.
+func chromiumAdopt(_ id: Int, _ view: ChromiumView) {
+  chromiumViews[id] = view
+}
+
+/// Lets go of the container kept under `id`, when it is still `view`.
+func chromiumForget(_ id: Int, _ view: ChromiumView) {
+  if chromiumViews[id] === view { chromiumViews.removeValue(forKey: id) }
+}
+
 /// Rust gives the function a Chromium command goes to, once the window is up and the build has Chromium.
 @_cdecl("bark_chromium_install")
 public func chromiumInstall(_ command: ChromiumCommand) {

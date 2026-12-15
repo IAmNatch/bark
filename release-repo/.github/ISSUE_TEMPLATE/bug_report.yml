@@ -38,7 +38,6 @@ body:
           label: Platform
           options:
               - macOS, Apple Silicon
-              - macOS, Intel
               - Windows
               - Linux, x64 (.deb)
               - Linux, x64 (AppImage)

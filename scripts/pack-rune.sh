@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Usage: scripts/pack-rune.sh [--arch arm64|x64] [--dry-run]
+# Usage: scripts/pack-rune.sh [--dry-run]
 #
-# Packs Bark for the Mac at the version in apps/shell/package.json, for Apple Silicon (arm64, the default)
-# or Intel (x64), into release/: the notarized installer (Bark-<version>-<arch>.dmg), the zip of the
-# notarized app that in-app updates download (Bark-<version>-<arch>.zip) and the feed that offers it
-# (RELEASES.json for arm64, RELEASES-x64.json for x64; apps/shell/src/updates.ts). The Release workflow
+# Packs Bark for the Mac at the version in apps/shell/package.json, for Apple Silicon (Bark has no Intel
+# app), into release/: the notarized installer (Bark-<version>-arm64.dmg), the zip of the notarized app
+# that in-app updates download (Bark-<version>-arm64.zip) and the feed that offers it (RELEASES.json;
+# apps/shell/src/updates.ts). It runs on an Apple Silicon Mac. The Release workflow
 # (.github/workflows/release.yaml) runs it on a macOS runner; on a Mac, `scripts/release.sh <version>
 # --dry-run` packs without releasing.
 #
@@ -15,7 +15,8 @@
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
 #   Contents/Frameworks/libBarkNative.dylib, its Swift half, and Chromium's pages (docs/rune-chromium.md):
 #   Contents/Frameworks/Chromium Embedded Framework.framework
-#                                    CEF, as the `cef` crate downloaded it for --arch (scripts/rune.ts);
+#                                    CEF: Bark's build of it (scripts/fetch-cef.sh), or the stock one the
+#                                    `cef` crate downloaded (scripts/rune.ts);
 #   Contents/Frameworks/bark-rune Helper.app, bark-rune Helper (GPU).app, (Renderer), (Plugin), (Alerts)
 #                                    Chromium's other processes, as CEF lays an app out on macOS, named for
 #                                    the executable that starts them (CEF's rule; a path given instead would
@@ -30,33 +31,36 @@
 #   Contents/Resources/dock-icons/   the app icons' pictures for the Dock; Resources/bark, the command line
 #                                    tool; Bark.icns and Assets.car, the app's icon.
 #
-# Signs with BARK_SIGN_IDENTITY, or the Developer ID Application identity in the keychain, every binary
-# inside out with the hardened runtime and a timestamp. Notarizes with Apple's notarytool when
+# With EVS_ACCOUNT_NAME and EVS_PASSWD (a castlabs EVS account, docs/releasing.md) it first VMP-signs
+# Chromium for Widevine, with castlabs' Python client (python3). Signs with BARK_SIGN_IDENTITY, or the
+# Developer ID Application identity in the keychain, every binary inside out with the hardened runtime and
+# a timestamp. Notarizes with Apple's notarytool when
 # ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID name an App Store Connect API key (as in CI), and with `asc`
 # otherwise. The feed links to BARK_RELEASES_REPO (Makisuo/bark-releases by default) and carries
-# BARK_RELEASE_NOTES_FILE's Markdown. Needs Xcode 26 (for the icon), Rust (with the target for --arch),
+# BARK_RELEASE_NOTES_FILE's Markdown. Needs Xcode 26 (for the icon), Rust,
 # Bun, and Google Chrome (for the installer's background).
 # --dry-run signs everything and notarizes nothing.
 set -euo pipefail
 
 DRY_RUN=
-ARCH=arm64
 while (( $# )); do
 	case $1 in
 		--dry-run) DRY_RUN=--dry-run ;;
-		--arch) ARCH=${2:-}; shift ;;
-		--arch=*) ARCH=${1#--arch=} ;;
-		*) echo "usage: scripts/pack-rune.sh [--arch arm64|x64] [--dry-run]" >&2; exit 1 ;;
+		*) echo "usage: scripts/pack-rune.sh [--dry-run]" >&2; exit 1 ;;
 	esac
 	shift
 done
-[[ $ARCH == arm64 || $ARCH == x64 ]] || { echo "cannot pack for ${ARCH:-nothing}: use arm64 or x64" >&2; exit 1; }
+[[ $(uname -m) == arm64 ]] || { echo "Bark packs on an Apple Silicon Mac" >&2; exit 1; }
+# Apple Silicon, in file names and Node's and Bun's downloads.
+ARCH=arm64
 RELEASES_REPO=${BARK_RELEASES_REPO:-Makisuo/bark-releases}
 NOTES_FILE=${BARK_RELEASE_NOTES_FILE:-}
 # The Node the app carries: Node 24, as the workspace runs (README). Bump it for Node's security releases.
 NODE_VERSION=24.24.0
 # The oldest macOS Bark runs on; apps/shell/scripts/rune.ts builds for it.
 MINIMUM_MACOS=13.0
+# castlabs' EVS client, which VMP-signs Chromium when EVS_ACCOUNT_NAME and EVS_PASSWD are set.
+EVS_VERSION=1.3.4
 ROOT=${0:A:h:h}
 cd $ROOT
 
@@ -66,9 +70,8 @@ VERSION=$(bun -e "console.log((await Bun.file('apps/shell/package.json').json())
 IDENTITY=${BARK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}
 [[ -n $IDENTITY ]] || { echo "no Developer ID Application identity in the keychain" >&2; exit 1; }
 [[ -z $NOTES_FILE || -f $NOTES_FILE ]] || { echo "no notes file at $NOTES_FILE" >&2; exit 1; }
-TRIPLE=$([[ $ARCH == x64 ]] && echo x86_64-apple-darwin || echo aarch64-apple-darwin)
-MACHO_ARCH=$([[ $ARCH == x64 ]] && echo x86_64 || echo arm64)
-HOST_ARCH=$(uname -m | sed 's/x86_64/x64/')
+TRIPLE=aarch64-apple-darwin
+MACHO_ARCH=arm64
 
 # Notarizes a zip or disk image and waits, failing unless Apple accepts it.
 notarize() {
@@ -109,20 +112,22 @@ mkdir -p $ROOT/release
 
 # --- Build ---------------------------------------------------------------------------------------
 step "Building $VERSION for $ARCH"
-(cd apps/shell && BARK_MAC_ARCH=$ARCH bun run build >/dev/null)
+(cd apps/shell && bun run build >/dev/null)
 DIST=apps/shell/dist/rune
 RUNE=$DIST/release/bark-rune
-[[ $ARCH == $HOST_ARCH ]] || RUNE=$DIST/$TRIPLE/release/bark-rune
 lipo $RUNE -verify_arch $MACHO_ARCH || { echo "$RUNE is not built for $ARCH" >&2; exit 1; }
 for helper in widget haptics; do lipo $DIST/$helper -verify_arch $MACHO_ARCH; done
 # Chromium's helper processes, for bark-rune Helper.app and its variants.
 cargo build --locked --release --quiet --manifest-path apps/shell/native/chromium/helper/Cargo.toml \
 	--target $TRIPLE --target-dir $DIST
 CHROMIUM_HELPER=$DIST/$TRIPLE/release/bark-chromium-helper
-# The framework the shell's build linked bark-rune against, for --arch: Frameworks/ in dist/rune points at it.
+# The framework the shell's build linked bark-rune against: Frameworks/ in dist/rune points at it.
 CEF_FRAMEWORK="$DIST/Frameworks/Chromium Embedded Framework.framework"
 [[ -d $CEF_FRAMEWORK ]] || { echo "the shell's build left no Chromium Embedded Framework (is BARK_CHROMIUM=0 set?)" >&2; exit 1; }
 CEF_FRAMEWORK=${CEF_FRAMEWORK:A}
+# Bark's build of it, with the codecs and Bark's patches, in its place (chromium/cef-build.json), or this
+# one, with a warning, when there is none. bark-rune finds what the patches add at run time.
+CEF_FRAMEWORK=$(scripts/fetch-cef.sh $CEF_FRAMEWORK)
 # The USB security key helper's PIN prompt (apps/shell/src/engine/webauthn/host.ts).
 cargo build --locked --release --quiet --manifest-path apps/shell/native/security-key/Cargo.toml \
 	--target $TRIPLE --target-dir apps/shell/dist/keys
@@ -269,6 +274,40 @@ plist "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
 print -n 'APPL????' > $C/PkgInfo
 plutil -lint -s $C/Info.plist
 
+# --- VMP, with castlabs EVS ------------------------------------------------------------------------
+# Widevine gives its best streams only to a browser whose CDM host castlabs' EVS signed for VMP (docs/
+# releasing.md). On macOS that comes before Apple's signing, which then seals the signatures with the rest.
+# Chromium checks the process the CDM runs in, `bark-rune Helper`, and the framework, each against a
+# signature CEF looks for beside it: the helper's in the app's Resources, the framework's in its own.
+# `vmp sign-pkg` knows Electron's layout, not CEF's, so each is signed on its own (`vmp sign`), which needs
+# an EVS account with castlabs' VMP for custom Chromium (3PL). Without EVS_ACCOUNT_NAME and EVS_PASSWD the
+# app is left unsigned for VMP, and Widevine plays at its lowest level, where the site allows it at all; so
+# it is when EVS refuses to sign (an account not yet granted VMP for custom Chromium), with a warning.
+no_vmp() {
+	[[ ${GITHUB_ACTIONS:-} == true ]] && echo "::warning title=No VMP::$1" || step $1
+}
+if [[ -n ${EVS_ACCOUNT_NAME:-} && -n ${EVS_PASSWD:-} ]]; then
+	step "VMP-signing Chromium with castlabs EVS"
+	python3 -m venv $WORK/evs
+	$WORK/evs/bin/python -m pip install --quiet --disable-pip-version-check castlabs-evs==$EVS_VERSION
+	# The client reads the account from EVS_ACCOUNT_NAME and EVS_PASSWD, and asks nothing (EVS_NO_ASK).
+	evs() { EVS_NO_ASK=1 $WORK/evs/bin/python -m "$@" }
+	evs castlabs_evs.account reauth >/dev/null
+	VMP_HOST="$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"
+	VMP_SIGNATURES=("$C/Resources/bark-rune Helper.sig" "$CEF/Resources/Chromium Embedded Framework.sig")
+	if evs castlabs_evs.vmp sign $VMP_HOST $VMP_SIGNATURES[1] &&
+		evs castlabs_evs.vmp sign "$CEF/Chromium Embedded Framework" $VMP_SIGNATURES[2] &&
+		[[ -s $VMP_SIGNATURES[1] && -s $VMP_SIGNATURES[2] ]]; then
+		:
+	else
+		# Half a VMP signature is none: Chromium checks both.
+		rm -f $VMP_SIGNATURES
+		no_vmp "castlabs EVS did not VMP-sign Chromium: Widevine plays at its lowest level"
+	fi
+else
+	no_vmp "Not VMP-signing (EVS_ACCOUNT_NAME and EVS_PASSWD are not set): Widevine plays at its lowest level"
+fi
+
 # --- Sign, inside out ----------------------------------------------------------------------------
 # Touch ID passkeys would need a keychain group, and with it the provisioning profile
 # (apps/shell/macos/Bark.provisionprofile) embedded; the Rune app keeps no passkeys, so it needs neither.
@@ -283,6 +322,8 @@ for helper in $HELPERS; do
 	case $helper in
 		*'(Renderer)') sign apps/shell/macos/helper-renderer.entitlements "$C/Frameworks/$helper.app" ;;
 		*'(GPU)') sign apps/shell/macos/helper-gpu.entitlements "$C/Frameworks/$helper.app" ;;
+		# The utility processes, among them Widevine's CDM, Google's library (helper.entitlements).
+		'bark-rune Helper') sign apps/shell/macos/helper.entitlements "$C/Frameworks/$helper.app" ;;
 		*) sign "" "$C/Frameworks/$helper.app" ;;
 	esac
 done
@@ -302,27 +343,29 @@ done
 for link in ${(f)"$(find $APP -type l)"}; do
 	[[ ${link:A} == $APP/* ]] || { echo "${link#$APP/} points outside the app" >&2; exit 1; }
 done
-# Each helper may JIT where its processes need to, and no more.
+# Each helper may JIT where its processes need to, and load another team's library (Widevine's CDM) only
+# in the one that runs it, and no more.
 for helper in $HELPERS; do
-	granted=$(codesign -d --entitlements - --xml "$C/Frameworks/$helper.app" 2>/dev/null | grep -c allow-jit || true)
+	granted=$(codesign -d --entitlements - --xml "$C/Frameworks/$helper.app" 2>/dev/null)
+	jit=$(print -r -- $granted | grep -c allow-jit || true)
+	foreign=$(print -r -- $granted | grep -c disable-library-validation || true)
 	case $helper in
-		*'(Renderer)'|*'(GPU)') (( granted == 1 )) ;;
-		*) (( granted == 0 )) ;;
+		*'(Renderer)'|*'(GPU)') (( jit == 1 && foreign == 0 )) ;;
+		'bark-rune Helper') (( jit == 0 && foreign == 1 )) ;;
+		*) (( jit == 0 && foreign == 0 )) ;;
 	esac || { echo "$helper is not signed with its entitlements" >&2; exit 1; }
 done
 # What runs here: the carried Node, signed as it ships, and the command line tool.
-if [[ $ARCH == $HOST_ARCH ]]; then
-	[[ $($C/MacOS/bark-node -e 'console.log(process.versions.node)') == $NODE_VERSION ]] ||
-		{ echo "the carried Node does not run" >&2; exit 1; }
-	[[ $($C/Resources/bark --version) == "bark v$VERSION" ]] || { echo "the bundled bark does not run" >&2; exit 1; }
-fi
+[[ $($C/MacOS/bark-node -e 'console.log(process.versions.node)') == $NODE_VERSION ]] ||
+	{ echo "the carried Node does not run" >&2; exit 1; }
+[[ $($C/Resources/bark --version) == "bark v$VERSION" ]] || { echo "the bundled bark does not run" >&2; exit 1; }
 
 # --- Updates: the notarized app, zipped, and its feed ----------------------------------------------
 # An update downloads the zip of the app (apps/shell/src/macos/Updater.ts), not the DMG, and the zip holds a
 # notarized app with its ticket stapled: notarize a zip of the app, staple the app, zip it again. The
 # installer below is then made from the stapled app. A dry run zips the signed app unnotarized.
 UPDATE_ZIP=$ROOT/release/Bark-$VERSION-$ARCH.zip
-UPDATE_FEED=$ROOT/release/$([[ $ARCH == arm64 ]] && echo RELEASES.json || echo RELEASES-$ARCH.json)
+UPDATE_FEED=$ROOT/release/RELEASES.json
 if [[ $DRY_RUN != --dry-run ]]; then
 	step "Notarizing the app for updates (this takes a few minutes)"
 	ditto -c -k --sequesterRsrc --keepParent $APP $WORK/Bark-notarize.zip
@@ -334,7 +377,7 @@ fi
 step "Zipping the app and writing the update feed"
 rm -f $UPDATE_ZIP
 ditto -c -k --sequesterRsrc --keepParent $APP $UPDATE_ZIP
-bun apps/shell/scripts/update-feed.ts write $VERSION $RELEASES_REPO $UPDATE_FEED "$NOTES_FILE" $ARCH
+bun apps/shell/scripts/update-feed.ts write $VERSION $RELEASES_REPO $UPDATE_FEED "$NOTES_FILE"
 # The app as packed, beside what ships, to try: `open release/Bark-<version>-<arch>.app`.
 rm -rf $ROOT/release/Bark-$VERSION-$ARCH.app
 ditto $APP $ROOT/release/Bark-$VERSION-$ARCH.app

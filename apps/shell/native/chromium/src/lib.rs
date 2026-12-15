@@ -24,6 +24,11 @@ pub mod desktop;
 #[cfg(not(target_os = "macos"))]
 use desktop::*;
 
+mod extensions;
+mod popups;
+mod sound;
+mod tabs;
+
 use cef::*;
 use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
@@ -198,8 +203,8 @@ fn reply(serial: i64, result: Result<Value, String>) {
 thread_local!(static PENDING: Cell<usize> = const { Cell::new(0) });
 
 /// A request of the shell's, answered exactly once: one let go unanswered answers that it failed.
-struct Pending {
-    serial: i64,
+pub(crate) struct Pending {
+    pub(crate) serial: i64,
     answered: Cell<bool>,
 }
 
@@ -213,7 +218,7 @@ impl Pending {
         }
     }
 
-    fn answer(&self, result: Result<Value, String>) {
+    pub(crate) fn answer(&self, result: Result<Value, String>) {
         if !self.answered.replace(true) {
             PENDING.with(|pending| pending.set(pending.get().saturating_sub(1)));
             reply(self.serial, result);
@@ -612,6 +617,13 @@ fn start(root: &str) -> bool {
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         persist_session_cookies: 1,
         log_severity: LogSeverity::WARNING,
+        // Chromium's log goes to Bark's own (its last lines when it crashes), or, for working on Bark, to
+        // the file `BARK_CHROMIUM_LOG` names.
+        log_file: CefString::from(
+            std::env::var("BARK_CHROMIUM_LOG")
+                .unwrap_or_default()
+                .as_str(),
+        ),
         ..platform
     };
     // Before CEF starts, which may say its context is up while it does (`on_context_initialized`).
@@ -656,16 +668,19 @@ pub fn shutdown() {
     for id in ids {
         dispose(id);
     }
+    extensions::shutdown();
     let sweepers: Vec<i64> =
         with(|state| state.sweepers.keys().copied().collect()).unwrap_or_default();
     for id in sweepers {
         retire_sweeper(id);
     }
+    popups::close_of(None);
     let open = || {
         with(|state| {
             !state.closing.is_empty() || state.making.values().any(|making| making.submitted)
         })
         .unwrap_or(false)
+            || popups::any()
     };
     // No run loop turns while the app quits: what CEF's work lets go of goes in a pool of its own.
     let work = || {
@@ -705,16 +720,22 @@ pub fn shutdown() {
         work();
     }
     SHUT.store(true, Ordering::Release);
-    // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway.
+    // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway,
+    // without what CEF writes as it shuts down (Local Storage, history), so it is said.
     if !closed {
+        eprintln!(
+            "Chromium's pages did not close as Bark quit: it ends without shutting Chromium down"
+        );
         return;
     }
-    // CEF's shutdown can wait on its own threads for good: the quit ends the process after a moment,
-    // as it would have without it (`fast_exit`).
+    // CEF's shutdown writes each profile's Local Storage, history and extension data out. It takes tens of
+    // milliseconds (38 with 22 tabs and two extensions); were it ever to hang on its own threads, the
+    // quit ends the process after `SHUTDOWN_MS`, as it would have without it (`fast_exit`), and says so.
     static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(SHUTDOWN_MS));
         if !SHUT_DOWN.load(Ordering::Acquire) {
+            eprintln!("Chromium's shutdown took over {SHUTDOWN_MS} ms: Bark ends without it");
             // SAFETY: ends the process at once, as Rune's own fast exit does.
             unsafe extern "C" {
                 fn _exit(code: i32) -> !;
@@ -726,8 +747,9 @@ pub fn shutdown() {
     SHUT_DOWN.store(true, Ordering::Release);
 }
 
-/// How long CEF's shutdown is given before the process ends without it.
-const SHUTDOWN_MS: u64 = 1000;
+/// How long CEF's shutdown is given before the process ends without it: far beyond what it takes, so a
+/// slow disk or a large profile is never cut off while it writes, and a hang still ends.
+const SHUTDOWN_MS: u64 = 5000;
 
 wrap_completion_callback! {
     struct BarkFlushed {
@@ -782,6 +804,15 @@ fn apply(cmd: &Value, view: *mut c_void) {
             session(op, cmd, serial)
         }
         "download" => start_download(cmd),
+        "extensions" => {
+            if let Some(serial) = serial {
+                match string(cmd, "action").as_deref() {
+                    Some("run") => run_action(cmd, serial),
+                    Some("state") => action_state(cmd, serial),
+                    _ => extensions::request(cmd, serial),
+                }
+            }
+        }
         "downloadTo" | "downloadPause" | "downloadResume" | "downloadCancel" => {
             let Some(download) = cmd.get("download").and_then(Value::as_i64) else {
                 return;
@@ -820,6 +851,58 @@ fn apply(cmd: &Value, view: *mut c_void) {
             page_command(op, cmd, id, serial, &browser);
         }
     }
+}
+
+/// The browser of the shell's page `page` in `cmd`, and the extension it names.
+fn action_target(cmd: &Value) -> Option<(i32, String)> {
+    let page = cmd.get("page").and_then(Value::as_i64)?;
+    let extension = string(cmd, "extension")?;
+    let browser =
+        with(|state| state.pages.get(&page).map(|page| page.browser.identifier())).flatten()?;
+    Some((browser, extension))
+}
+
+/// A click on an extension's toolbar button over a page, run by Chrome (`tabs.rs`): answered with
+/// `{ popup }` when its popup is to show, `{ sidePanel: true }` for its side panel and `{}` when the
+/// extension was told, or with null when Chrome cannot run it (stock CEF, or no such page).
+fn run_action(cmd: &Value, serial: i64) {
+    let clicked =
+        action_target(cmd).and_then(|(browser, extension)| tabs::run_action(browser, &extension));
+    reply(
+        serial,
+        Ok(match clicked {
+            None => Value::Null,
+            Some(tabs::Clicked::Done) => json!({}),
+            Some(tabs::Clicked::Popup(url)) => json!({ "popup": url }),
+            Some(tabs::Clicked::SidePanel) => json!({ "sidePanel": true }),
+        }),
+    )
+}
+
+/// What an extension's toolbar button shows over a page (`tabs.rs`), or null.
+fn action_state(cmd: &Value, serial: i64) {
+    let state =
+        action_target(cmd).and_then(|(browser, extension)| tabs::action_state(browser, &extension));
+    reply(serial, Ok(state.unwrap_or(Value::Null)))
+}
+
+/// An extension's toolbar button changed, over one page or (`page` 0) every page.
+extern "C" fn action_changed(extension: *const c_char, browser: i32) {
+    if extension.is_null() {
+        return;
+    }
+    // SAFETY: the patch gives a C string that lives through the call.
+    let extension = unsafe { CStr::from_ptr(extension) }
+        .to_string_lossy()
+        .into_owned();
+    let page = with(|state| state.ids.get(&browser).copied())
+        .flatten()
+        .unwrap_or(0);
+    emit(
+        "ActionChanged",
+        0,
+        json!({ "extension": extension, "page": page }),
+    );
 }
 
 /// The page `id` failed to be made: the shell hears so, and Swift gets its container back.
@@ -874,13 +957,19 @@ fn submit(id: i64) {
         }
         making.submitted = true;
         let store = string(&making.cmd, "store");
+        let popup = string(&making.cmd, "popup").as_deref() == Some("1");
         let (container, profile, url) =
             (making.container, making.profile.clone(), making.url.take());
         making.sent = url.is_some();
-        Some((container, url, context(state, &profile, store.as_deref())))
+        Some((
+            container,
+            url,
+            popup,
+            context(state, &profile, store.as_deref()),
+        ))
     })
     .flatten();
-    let Some((container, url, context)) = found else {
+    let Some((container, url, popup, context)) = found else {
         return;
     };
     let undo = || with(|state| state.making.remove(&id));
@@ -893,6 +982,17 @@ fn submit(id: i64) {
         );
     };
     let info = container.child();
+    // With Bark's patch, a page is a tab of Chrome's in a Chrome window that is the container's window
+    // (`tabs.rs`); in stock CEF, Chrome style with a parent view is refused and the page is Alloy style.
+    // An extension's popup is no tab, and stays Alloy style.
+    let info = if tabs::available() && !popup {
+        WindowInfo {
+            runtime_style: RuntimeStyle::from(sys::cef_runtime_style_t::CEF_RUNTIME_STYLE_CHROME),
+            ..info
+        }
+    } else {
+        info
+    };
     let mut client = BarkClient::make(id);
     let settings = BrowserSettings::default();
     // With no address, Chromium makes the page with nothing in it, and no entry in its Back and
@@ -966,6 +1066,7 @@ fn made(id: i64, browser: Browser) {
             #[cfg(not(target_os = "macos"))]
             desktop::created(id, &browser);
             emit("Ready", id, json!({}));
+            tabs::watch_actions(key, action_changed);
             let load = move |browser: &Browser| {
                 if let (Some(url), Some(frame)) = (url, browser.main_frame()) {
                     frame.load_url(Some(&CefString::from(url.as_str())));
@@ -1027,6 +1128,9 @@ fn dispose(id: i64) {
             forget_questions(id);
             #[cfg(target_os = "macos")]
             forget_dialogs(id);
+            sound::forget(id);
+            // The windows it opened close with it, as a WebKit page's do.
+            popups::close_of(Some(id));
             for (asked, then) in take_answers(page.browser.identifier()) {
                 then(asked, Err("The page closed".into()));
             }
@@ -1043,6 +1147,7 @@ fn dispose(id: i64) {
 
 /// The profile is gone: its session, and every download of its that is not done.
 fn retire(profile: &str) {
+    extensions::retire(profile);
     let keys: Vec<u32> = with(|state| {
         state.contexts.remove(profile);
         state.known.remove(profile);
@@ -1117,7 +1222,14 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
         }
         "devtools" => {
             if let Some(host) = host {
-                host.show_dev_tools(Some(&WindowInfo::default()), None, None, None)
+                // A client of its own: given none, CEF gives Developer Tools the default one (`default_client`),
+                // which would send it to the shell as a stray tab and close it.
+                host.show_dev_tools(
+                    Some(&WindowInfo::default()),
+                    Some(&mut DevToolsClient::new()),
+                    None,
+                    None,
+                )
             }
         }
         "print" => {
@@ -1173,6 +1285,12 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 capture(id, serial, cmd.get("maxWidth").and_then(Value::as_f64))
             }
         }
+        // A link the page's owner let be a window (`popups.rs`).
+        "popup" => {
+            if let Some(url) = string(cmd, "url") {
+                popups::open(id, browser, &url)
+            }
+        }
         // The sidebar's media player's buttons, and its progress bar (`media-page.ts`).
         "mediaAction" => {
             let action = string(cmd, "value").unwrap_or_default();
@@ -1186,6 +1304,8 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
                 media_call(id, "mediaSeek", json!(seconds))
             }
         }
+        // Agent control's requests (`engine/chromium/devtools.ts`).
+        "agent" => agent(id, serial, cmd),
         _ => {
             if let Some(serial) = serial {
                 reply(serial, Err(format!("Chromium pages do not do {op} yet")))
@@ -1257,6 +1377,8 @@ fn media_said(id: i64, said: &str) {
             id,
             json!({ "channel": "bark:back-to-tab", "payload": null }),
         ),
+        // Whether a frame is heard (`sound.rs`).
+        Some("sound") => sound::said(id, said.get("payload")),
         _ => {}
     }
 }
@@ -1279,6 +1401,12 @@ fn media_call(id: i64, call: &str, argument: Value) {
 /// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`, exactly
 /// once: an error when the page is gone, or goes before it answers.
 fn devtools(id: i64, method: &str, params: Value, then: Answer) {
+    devtools_in(id, None, method, params, then)
+}
+
+/// `devtools` in a session of the page's: a frame's or a popup's that Chromium attached the page's agent
+/// to (`Target.attachedToTarget`), or none for the page's own.
+fn devtools_in(id: i64, session: Option<&str>, method: &str, params: Value, then: Answer) {
     let target = with(|state| {
         let browser = &state.pages.get(&id)?.browser;
         Some((browser.identifier(), browser.host()?))
@@ -1287,12 +1415,24 @@ fn devtools(id: i64, method: &str, params: Value, then: Answer) {
     let Some((key, host)) = target else {
         return then(id, Err("The page is gone".into()));
     };
-    send_devtools(key, id, &host, method, params, then);
+    send_devtools_in(key, id, &host, session, method, params, then);
 }
 
 /// Sends the browser `key` (the shell's page `id`, or 0 for none) a DevTools protocol message through
 /// `host`, and gives what it answers to `then`, exactly once.
 fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Value, then: Answer) {
+    send_devtools_in(key, id, host, None, method, params, then)
+}
+
+fn send_devtools_in(
+    key: i32,
+    id: i64,
+    host: &BrowserHost,
+    session: Option<&str>,
+    method: &str,
+    params: Value,
+    then: Answer,
+) {
     let Some(message) = with(|state| {
         state.next_message += 1;
         state.next_message
@@ -1300,7 +1440,11 @@ fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Va
         return then(id, Err("Chromium is gone".into()));
     };
     with(|state| state.answers.insert(message, (key, id, then)));
-    let text = json!({ "id": message, "method": method, "params": params }).to_string();
+    let mut text = json!({ "id": message, "method": method, "params": params });
+    if let Some(session) = session {
+        text["sessionId"] = session.into();
+    }
+    let text = text.to_string();
     if host.send_dev_tools_message(Some(text.as_bytes())) != 1 {
         let then = with(|state| state.answers.remove(&message)).flatten();
         if let Some((_, id, then)) = then {
@@ -1468,6 +1612,240 @@ fn capture(id: i64, serial: i64, max_width: Option<f64>) {
         }),
     );
 }
+
+/// A page's dialog that waits for the agent driving it, unshown (`agent_dialog`).
+struct AgentDialog {
+    kind: String,
+    origin: String,
+    message: String,
+    fill: String,
+    callback: JsdialogCallback,
+}
+
+thread_local! {
+    /// The pages an agent drives (`watch`), each with the dialogs that wait for it.
+    static DRIVEN: RefCell<HashMap<i64, Vec<AgentDialog>>> = RefCell::new(HashMap::new());
+}
+
+fn driven(id: i64) -> bool {
+    DRIVEN.with(|driven| driven.borrow().contains_key(&id))
+}
+
+/// Agent control's requests of a page (`engine/chromium/devtools.ts`), which speak the page's own DevTools
+/// protocol: `protocol` sends a command, in a session of the page's or its own, and answers what Chromium
+/// answered; `watch` starts or stops the page's events coming back on the line (`Protocol`), and its
+/// dialogs waiting for the agent.
+fn agent(id: i64, serial: Option<i64>, cmd: &Value) {
+    match cmd
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    {
+        "watch" => {
+            watch(id, cmd.get("value").and_then(Value::as_bool) == Some(true));
+            if let Some(serial) = serial {
+                reply(serial, Ok(Value::Null))
+            }
+        }
+        "protocol" => {
+            let Some(serial) = serial else { return };
+            let pending = Pending::new(serial);
+            let Some(method) = string(cmd, "method") else {
+                return pending.answer(Err("A protocol command names its method".into()));
+            };
+            let params = string(cmd, "params")
+                .and_then(|params| serde_json::from_str::<Value>(&params).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            // The page's dialog is answered where it waits (`agent_dialog`), in whichever frame's session.
+            let waiting = (method == "Page.handleJavaScriptDialog")
+                .then(|| answer_agent_dialog(id))
+                .flatten();
+            if let Some(waiting) = waiting {
+                let accept = params.get("accept").and_then(Value::as_bool) == Some(true);
+                let text = params
+                    .get("promptText")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                waiting
+                    .callback
+                    .cont(accept.into(), Some(&CefString::from(text)));
+                return pending.answer(Ok(json!({})));
+            }
+            let session = string(cmd, "session");
+            devtools_in(
+                id,
+                session.as_deref(),
+                &method,
+                params,
+                Box::new(move |_, result| pending.answer(result)),
+            );
+        }
+        action => {
+            if let Some(serial) = serial {
+                reply(
+                    serial,
+                    Err(format!("Chromium pages do not do {action} for agents")),
+                )
+            }
+        }
+    }
+}
+
+/// An agent starts or stops driving the page. Letting go undoes what agent control turned on in the
+/// page's session, which the shell's own requests share (its frames' sessions, focus emulation), and shows
+/// the dialogs that waited for it.
+fn watch(id: i64, on: bool) {
+    if on {
+        DRIVEN.with(|driven| {
+            driven.borrow_mut().entry(id).or_default();
+        });
+        return;
+    }
+    let Some(waiting) = DRIVEN.with(|driven| driven.borrow_mut().remove(&id)) else {
+        return;
+    };
+    let ignore = || -> Answer { Box::new(|_, _| {}) };
+    devtools(
+        id,
+        "Target.setAutoAttach",
+        json!({ "autoAttach": false, "waitForDebuggerOnStart": false }),
+        ignore(),
+    );
+    devtools(
+        id,
+        "Emulation.setFocusEmulationEnabled",
+        json!({ "enabled": false }),
+        ignore(),
+    );
+    for each in waiting {
+        dialog(
+            id,
+            &each.kind,
+            &each.origin,
+            &each.message,
+            &each.fill,
+            each.callback,
+        );
+    }
+}
+
+/// Keeps the dialog of a page an agent drives from showing: Chromium tells the agent of it
+/// (`Page.javascriptDialogOpening`), which answers it (`Page.handleJavaScriptDialog`), and it shows as any
+/// other once the agent lets go first. `false` when no agent drives the page.
+fn agent_dialog(
+    id: i64,
+    kind: &str,
+    origin: &str,
+    message: &str,
+    fill: &str,
+    callback: &JsdialogCallback,
+) -> bool {
+    DRIVEN.with(|driven| {
+        let mut driven = driven.borrow_mut();
+        let Some(waiting) = driven.get_mut(&id) else {
+            return false;
+        };
+        waiting.push(AgentDialog {
+            kind: kind.to_owned(),
+            origin: origin.to_owned(),
+            message: message.to_owned(),
+            fill: fill.to_owned(),
+            callback: callback.clone(),
+        });
+        true
+    })
+}
+
+/// The dialog that has waited longest for the agent driving page `id`, taken to be answered. The agent
+/// answers it here rather than through Chromium's own `Page.handleJavaScriptDialog`, which would answer
+/// the page apart from the callback CEF holds, and leave that to answer it twice.
+fn answer_agent_dialog(id: i64) -> Option<AgentDialog> {
+    DRIVEN.with(|driven| {
+        let mut driven = driven.borrow_mut();
+        let waiting = driven.get_mut(&id)?;
+        (!waiting.is_empty()).then(|| waiting.remove(0))
+    })
+}
+
+/// The dialogs that waited for the agent driving page `id` are over: Chromium took them away with the
+/// page's.
+fn forget_agent_dialogs(id: i64) {
+    DRIVEN.with(|driven| {
+        if let Some(waiting) = driven.borrow_mut().get_mut(&id) {
+            waiting.clear()
+        }
+    });
+}
+
+/// What a driven page's DevTools agent said that the observer's parsed calls leave out (`protocol_message`).
+#[derive(Debug, PartialEq)]
+enum Said {
+    /// An event, as the shell hears it (`Protocol` in `transport.ts`): its method, its parameters and the
+    /// session it is from.
+    Event(Value),
+    /// The answer to a message sent in a session of the page's (a frame's, a popup's), which CEF passes
+    /// on only whole.
+    Answer(i32, Result<Value, String>),
+}
+
+/// What a message from a driven page's DevTools agent is to the shell: an event, the answer to a message
+/// sent in a session, or nothing (an answer in the page's own session, which CEF gives parsed, and what
+/// agent control never reads and a page says often: its console, the media player's binding).
+fn protocol_message(message: &[u8]) -> Option<Said> {
+    let message = serde_json::from_slice::<Value>(message).ok()?;
+    let session = message.get("sessionId").and_then(Value::as_str);
+    if let Some(id) = message.get("id").and_then(Value::as_i64) {
+        session?;
+        let answer = match message.get("error") {
+            Some(error) => Err(failure(error)),
+            None => Ok(message.get("result").cloned().unwrap_or_else(|| json!({}))),
+        };
+        return Some(Said::Answer(i32::try_from(id).ok()?, answer));
+    }
+    let method = message.get("method").and_then(Value::as_str)?;
+    if QUIET_EVENTS.contains(&method) {
+        return None;
+    }
+    let mut event = json!({
+        "method": method,
+        "params": message.get("params").cloned().unwrap_or_else(|| json!({})),
+    });
+    if let Some(session) = session {
+        event["sessionId"] = session.into();
+    }
+    Some(Said::Event(event))
+}
+
+/// What the DevTools protocol said of a message that failed.
+fn failure(error: &Value) -> String {
+    error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("DevTools method failed")
+        .to_owned()
+}
+
+/// Gives the answer to DevTools message `message` to what waits for it, when it came from the browser
+/// `key` the message went to.
+fn settle(key: i32, message: i32, answer: Result<Value, String>) {
+    // An answer counts only from the browser its message went to.
+    let then = with(|state| match state.answers.get(&message) {
+        Some((at, _, _)) if *at == key => state.answers.remove(&message),
+        _ => None,
+    })
+    .flatten();
+    let Some((_, id, then)) = then else { return };
+    // Answered outside CEF's call, so what follows may send the page another message.
+    later(0, Box::new(move || then(id, answer)));
+}
+
+/// The events of a driven page that never reach the shell.
+const QUIET_EVENTS: [&str; 3] = [
+    "Runtime.consoleAPICalled",
+    "Runtime.bindingCalled",
+    "Runtime.exceptionThrown",
+];
 
 /// Waits for Chromium's context with `cmd`, when Chromium is starting: `true` when it waits.
 fn hold(cmd: &Value) -> bool {
@@ -2191,7 +2569,9 @@ fn fingerprint(info: &Sslinfo) -> String {
 }
 
 /// The schemes a page goes to itself; any other is a link another app opens.
-const WEB_SCHEMES: [&str; 14] = [
+const WEB_SCHEMES: [&str; 15] = [
+    // An extension's own pages: its popup, its options, a page it opens in a tab.
+    "chrome-extension",
     "http",
     "https",
     "about",
@@ -2648,10 +3028,10 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             let Some(line) = command_line else { return };
-            // Chromium's calls to Google that a browser of Bark's does not make.
+            // Chromium's calls to Google that a browser of Bark's does not make. The component updater
+            // stays on for Widevine alone (`widevine`).
             for switch in [
                 "disable-background-networking",
-                "disable-component-update",
                 "disable-domain-reliability",
                 "disable-sync",
                 "no-default-browser-check",
@@ -2663,6 +3043,10 @@ wrap_app! {
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
             }
+            line.append_switch_with_value(
+                Some(&CefString::from("component-updater")),
+                Some(&CefString::from(WIDEVINE_ONLY)),
+            );
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
             // by every run in the workspace, would ask for the login password each time. Only Bark.app,
@@ -2703,11 +3087,105 @@ wrap_browser_process_handler! {
             for cmd in held {
                 apply(&cmd, std::ptr::null_mut());
             }
+            widevine();
+        }
+
+        // In Bark's build of CEF, the tabs Chrome opens itself in a window of Bark's (`tabs.rs`). Stock
+        // CEF makes none, and gives this to what is made with no client of its own.
+        fn default_client(&self) -> Option<Client> {
+            tabs::available().then(tabs::stray_client)
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             // Asked from any of CEF's threads.
             schedule_pump(delay_ms);
+        }
+    }
+}
+
+/// Widevine's CDM, by its id among Chromium's components: Google's module that plays protected media.
+const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
+
+/// How the component updater runs (`--component-updater`): its periodic check, which would fetch every
+/// component Chromium registers, waits a year, so no session reaches it, and it sends Google no pings.
+/// Only `widevine` asks it for anything, and only for Widevine. A CDM installed before registers as
+/// Chromium starts, without asking.
+const WIDEVINE_ONLY: &str = "initial-delay=31536000,disable-pings";
+
+/// Whether Widevine's CDM is installed, which is when Chromium plays protected media with it.
+fn widevine_installed(updater: &ComponentUpdater) -> bool {
+    updater
+        .component_by_id(Some(&CefString::from(WIDEVINE)))
+        .is_some_and(|component| {
+            let version = CefString::from(&component.version()).to_string();
+            !version.is_empty() && version != "0.0.0.0"
+        })
+}
+
+/// Tells the shell where Widevine is (`engine/chromium/engine.ts`): `Ready`, `Pending` while its CDM is
+/// fetched, or `Unsupported` when it could not be.
+fn widevine_state(state: &str) {
+    emit("Widevine", 0, json!({ "state": state }));
+}
+
+/// Asks the component updater for Widevine's CDM, the one component it fetches, once Chromium's context is
+/// up: the first time to install it, and after that to update it. A page loaded before it is installed
+/// finds no key system until it loads again.
+fn widevine() {
+    widevine_state("Pending");
+    widevine_registered(0);
+}
+
+/// How often, and how many times, `widevine_registered` looks for Widevine among the components.
+const WIDEVINE_LOOK_MS: i64 = 250;
+const WIDEVINE_LOOKS: u32 = 120;
+
+/// Asks for Widevine's CDM once Chromium has registered its components, which it does a moment after its
+/// context is up: asked before, the updater does not know it.
+fn widevine_registered(looked: u32) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(updater) = component_updater_get() else {
+        return widevine_state("Unsupported");
+    };
+    if updater
+        .component_by_id(Some(&CefString::from(WIDEVINE)))
+        .is_none()
+    {
+        if looked >= WIDEVINE_LOOKS {
+            eprintln!("Chromium registered no Widevine component");
+            return widevine_state("Unsupported");
+        }
+        return later(
+            WIDEVINE_LOOK_MS,
+            Box::new(move || widevine_registered(looked + 1)),
+        );
+    }
+    // Installed on an earlier launch, it registered as Chromium started, and plays now.
+    if widevine_installed(&updater) {
+        widevine_state("Ready");
+    }
+    let mut done = BarkWidevine::new();
+    updater.update(
+        Some(&CefString::from(WIDEVINE)),
+        ComponentUpdatePriority::from(
+            sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_FOREGROUND,
+        ),
+        Some(&mut done),
+    );
+}
+
+wrap_component_update_callback! {
+    struct BarkWidevine;
+
+    impl ComponentUpdateCallback {
+        fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            let installed = component_updater_get().is_some_and(|updater| widevine_installed(&updater));
+            if !installed {
+                eprintln!("Widevine's CDM was not installed ({:?})", error.as_ref());
+            }
+            widevine_state(if installed { "Ready" } else { "Unsupported" });
         }
     }
 }
@@ -2725,6 +3203,13 @@ struct Handlers {
     permissions: PermissionHandler,
     #[cfg(target_os = "macos")]
     dialogs: JsdialogHandler,
+}
+
+// Developer Tools' client: Chromium's defaults, in a window of its own.
+wrap_client! {
+    struct DevToolsClient;
+
+    impl Client {}
 }
 
 wrap_client! {
@@ -2927,6 +3412,7 @@ wrap_load_handler! {
             event["url"] = url.into();
             emit("Commit", id, event);
             emit("Favicon", id, json!({ "icon": "" }));
+            sound::reset(id);
         }
 
         fn on_load_error(
@@ -3004,6 +3490,13 @@ wrap_display_handler! {
             let Some(id) = shown_page(browser) else { return };
             emit("Title", id, json!({ "title": title.map(text).unwrap_or_default() }));
         }
+
+        // An element shown full screen (a video's button, `requestFullscreen`): the shell fills the window
+        // with the page, and puts it back once the page leaves full screen (`FullScreen` in `view.ts`).
+        fn on_fullscreen_mode_change(&self, browser: Option<&mut Browser>, fullscreen: ::std::os::raw::c_int) {
+            let Some(id) = shown_page(browser) else { return };
+            emit("FullScreen", id, json!({ "value": fullscreen == 1 }));
+        }
     }
 }
 
@@ -3034,26 +3527,40 @@ wrap_life_span_handler! {
             &self,
             browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _popup_id: ::std::os::raw::c_int,
+            popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             _user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            // The page stays where it is, and the shell opens the link in a tab, or a window
-            // (`Open` in `view.ts`). A popup is a tab in front.
-            if let Some(id) = shown_page(browser) {
-                let disposition = elsewhere(target_disposition).unwrap_or("ForegroundTab");
-                let url = target_url.map(text).unwrap_or_default();
-                emit("Open", id, json!({ "url": url, "disposition": disposition }));
+            // A window the page asks a size of is made here, keeping its opener (`popups.rs`); for any
+            // other the page stays where it is, and the shell opens the link in a tab, or a window
+            // (`Open` in `view.ts`).
+            let Some(browser) = browser else { return 1 };
+            let source = browser.identifier();
+            let Some(id) = shown_page(Some(browser)) else { return 1 };
+            popups::before_popup(
+                id,
+                source,
+                popup_id,
+                target_url,
+                target_disposition,
+                popup_features,
+                window_info,
+                client,
+            )
+        }
+
+        fn on_before_popup_aborted(&self, browser: Option<&mut Browser>, popup_id: ::std::os::raw::c_int) {
+            if let Some(browser) = browser {
+                popups::aborted(browser.identifier(), popup_id);
             }
-            1
         }
 
         fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
@@ -3107,6 +3614,8 @@ wrap_life_span_handler! {
                 forget_questions(id);
                 #[cfg(target_os = "macos")]
                 forget_dialogs(id);
+                sound::forget(id);
+                popups::close_of(Some(id));
             }
             if let Some(container) = container {
                 release(id, container);
@@ -3196,7 +3705,7 @@ wrap_jsdialog_handler! {
             callback: Option<&mut JsdialogCallback>,
             suppress_message: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else {
+            let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else {
                 // Not a page of the shell's: nobody is asked, and the page hears it dismissed.
                 if let Some(suppress) = suppress_message {
                     *suppress = 1;
@@ -3209,14 +3718,14 @@ wrap_jsdialog_handler! {
                 J::JSDIALOGTYPE_PROMPT => "prompt",
                 _ => "alert",
             };
-            dialog(
-                id,
-                kind,
-                &origin_url.map(text).unwrap_or_default(),
-                &message_text.map(text).unwrap_or_default(),
-                &default_prompt_text.map(text).unwrap_or_default(),
-                callback.clone(),
+            let (origin, message, fill) = (
+                origin_url.map(text).unwrap_or_default(),
+                message_text.map(text).unwrap_or_default(),
+                default_prompt_text.map(text).unwrap_or_default(),
             );
+            if !agent_dialog(id, kind, &origin, &message, &fill, callback) {
+                dialog(id, kind, &origin, &message, &fill, callback.clone());
+            }
             1
         }
 
@@ -3227,16 +3736,19 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (page_of(browser), callback) else { return 0 };
+            let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else { return 0 };
             // Browsers no longer show a page's own words here.
-            dialog(id, "leave", "", "", "", callback.clone());
+            if !agent_dialog(id, "leave", "", "", "", callback) {
+                dialog(id, "leave", "", "", "", callback.clone());
+            }
             1
         }
 
         fn on_reset_dialog_state(&self, browser: Option<&mut Browser>) {
-            if let Some(id) = page_of(browser) {
+            if let Some(id) = popups::dialog_owner(browser) {
                 #[cfg(target_os = "macos")]
                 forget_dialogs(id);
+                forget_agent_dialogs(id);
             }
         }
     }
@@ -3392,14 +3904,16 @@ wrap_request_handler! {
             let url = CefString::from(&request.url()).to_string();
             let scheme = url.split(':').next().unwrap_or_default().to_lowercase();
             let main_frame = frame.as_ref().is_none_or(|frame| frame.is_main() == 1);
-            let id = page_of(browser);
+            // A window the page opened asks as the page does (`popups.rs`).
+            let popup = browser.as_ref().is_some_and(|browser| popups::is_popup(browser.identifier()));
+            let id = popups::asker_of(browser);
             if WEB_SCHEMES.contains(&scheme.as_str()) {
                 // What it or a frame in it stores is the profile's to clear.
                 if let Some(id) = id {
                     remember(id, &url);
                 }
                 // Where its main frame goes, which a certificate or a sign-in of that site is the page's.
-                if main_frame && let Some(id) = id {
+                if main_frame && !popup && let Some(id) = id {
                     with(|state| {
                         state.pages.get_mut(&id).map(|page| page.navigating = Some(url.clone()))
                     });
@@ -3442,7 +3956,7 @@ wrap_request_handler! {
             // Chromium asks on its network thread; the pages are the main thread's.
             on_main(Box::new(move || {
                 let (mut browser, callback) = asked.into_inner();
-                let Some(id) = page_of(Some(&mut browser)) else { return callback.cancel() };
+                let Some(id) = popups::asker_of(Some(&mut browser)) else { return callback.cancel() };
                 ask(
                     "SignIn",
                     id,
@@ -3462,7 +3976,7 @@ wrap_request_handler! {
             callback: Option<&mut Callback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cancel();
                 return 1;
             };
@@ -3506,7 +4020,7 @@ wrap_permission_handler! {
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
             // Not a page of the shell's: refused here, rather than in Chrome's own prompt.
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cancel();
                 return 1;
             };
@@ -3546,7 +4060,7 @@ wrap_permission_handler! {
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
-            let Some(id) = page_of(browser) else {
+            let Some(id) = popups::asker_of(browser) else {
                 callback.cont(PermissionRequestResult::DENY);
                 return 1;
             };
@@ -3628,7 +4142,7 @@ wrap_download_handler! {
             let url = CefString::from(&item.url()).to_string();
             let original = CefString::from(&item.original_url()).to_string();
             let placed = with(|state| {
-                let page = browser.and_then(|browser| state.ids.get(&browser).copied());
+                let page = browser.and_then(|browser| state.ids.get(&browser).copied().or_else(|| popups::opener_of(browser)));
                 let profile = page.and_then(|page| state.pages.get(&page)).map(|page| page.profile.clone());
                 let (Some(page), Some(profile), false) = (page, profile, state.ended.contains(&key))
                 else {
@@ -3739,6 +4253,25 @@ wrap_dev_tools_message_observer! {
     struct BarkDevTools;
 
     impl DevToolsMessageObserver {
+        // A driven page's events go to the shell as they are, with their session, which the parsed
+        // event below leaves out; then on as before, as does every other message.
+        fn on_dev_tools_message(
+            &self,
+            browser: Option<&mut Browser>,
+            message: Option<&[u8]>,
+        ) -> ::std::os::raw::c_int {
+            let Some(key) = browser.as_ref().map(|browser| browser.identifier()) else { return 0 };
+            let Some(id) = page_of(browser).filter(|id| driven(*id)) else { return 0 };
+            match message.and_then(protocol_message) {
+                // In order with the answers, which are given outside CEF's call too.
+                Some(Said::Event(event)) => later(0, Box::new(move || emit("Protocol", id, event))),
+                // CEF hears no answer from a session but the page's own.
+                Some(Said::Answer(message, answer)) => settle(key, message, answer),
+                None => {}
+            }
+            0
+        }
+
         fn on_dev_tools_method_result(
             &self,
             browser: Option<&mut Browser>,
@@ -3747,27 +4280,15 @@ wrap_dev_tools_message_observer! {
             result: Option<&[u8]>,
         ) {
             let Some(key) = browser.map(|browser| browser.identifier()) else { return };
-            // An answer counts only from the browser its message went to.
-            let then = with(|state| match state.answers.get(&message_id) {
-                Some((at, _, _)) if *at == key => state.answers.remove(&message_id),
-                _ => None,
-            })
-            .flatten();
-            let Some((_, id, then)) = then else { return };
             let value = result
                 .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
                 .unwrap_or(Value::Null);
             let answer = if success == 1 {
                 Ok(value)
             } else {
-                Err(value
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("DevTools method failed")
-                    .to_owned())
+                Err(failure(&value))
             };
-            // Answered outside CEF's call, so what follows may send the page another message.
-            later(0, Box::new(move || then(id, answer)));
+            settle(key, message_id, answer);
         }
 
         fn on_dev_tools_event(
@@ -4017,5 +4538,63 @@ mod tests {
             vec![Step::Let("before"), Step::Cancel("item")]
         );
         assert_eq!(flow.before("late"), vec![Step::Let("late")]);
+    }
+}
+
+#[cfg(test)]
+mod agent_tests {
+    use super::{Said, protocol_message};
+    use serde_json::{Value, json};
+
+    fn said(message: Value) -> Option<Said> {
+        protocol_message(message.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_driven_pages_event_keeps_its_session() {
+        let attached = json!({
+            "method": "Target.attachedToTarget",
+            "params": { "sessionId": "S", "targetInfo": { "targetId": "F", "type": "iframe" } },
+        });
+        assert_eq!(
+            said(attached.clone()),
+            Some(Said::Event(json!({
+                "method": "Target.attachedToTarget",
+                "params": attached["params"],
+            })))
+        );
+        let opening = json!({
+            "method": "Page.javascriptDialogOpening",
+            "params": { "type": "alert" },
+            "sessionId": "S",
+        });
+        assert_eq!(said(opening.clone()), Some(Said::Event(opening)));
+        assert_eq!(
+            said(json!({ "method": "Page.javascriptDialogClosed" })),
+            Some(Said::Event(
+                json!({ "method": "Page.javascriptDialogClosed", "params": {} })
+            ))
+        );
+    }
+
+    #[test]
+    fn an_answer_in_a_session_is_taken_whole() {
+        assert_eq!(
+            said(json!({ "id": 3, "sessionId": "S", "result": { "executionContextId": 4 } })),
+            Some(Said::Answer(3, Ok(json!({ "executionContextId": 4 }))))
+        );
+        let failed = json!({ "id": 4, "sessionId": "S", "error": { "message": "No frame" } });
+        assert_eq!(said(failed), Some(Said::Answer(4, Err("No frame".into()))));
+        // The page's own answers are CEF's to parse.
+        assert_eq!(said(json!({ "id": 3, "result": {} })), None);
+    }
+
+    #[test]
+    fn chatter_is_no_event() {
+        assert_eq!(
+            said(json!({ "method": "Runtime.consoleAPICalled", "params": {} })),
+            None
+        );
+        assert_eq!(protocol_message(b"not json"), None);
     }
 }

@@ -159,6 +159,7 @@ import { importPlan, spaceHomes } from "./arc.ts"
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
+import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
 import { ARCHIVE_CHECK_MS, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
 import { buildMenu } from "./bark-menus.ts"
@@ -182,7 +183,7 @@ import {
 	urlOf,
 } from "./browser-model.ts"
 import { makeDownloads } from "./downloads.ts"
-import { installWarnings } from "./extension-manifest.ts"
+import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
 import { Feedback } from "./feedback.ts"
@@ -490,6 +491,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const storage = yield* Storage
 		const arc = yield* Arc
 		const chromium = yield* Chromium
+		const electronSignIns = yield* ElectronSignIns
 		const archiveStore = yield* ArchiveStore
 		const haptics = yield* Haptics
 		const incomingLinks = yield* IncomingLinks
@@ -660,6 +662,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The URL the UI shows an icon with; a web one is fetched in `session`, the profile's it belongs to. */
 		const iconUrl = (src: string | null, session: Session) =>
 			src === null ? null : icons.url(src, { key: session.profile, value: session })
+		/** Each extension's button picture as a `data:` URL, by its id and version, or null for none. */
+		const extensionPictures = new Map<string, string | null>()
+		/** The URL the UI shows an extension's button with, from the PNG its manifest names. */
+		const extensionIcon = (extensions: Session["extensions"], id: string, version: string) => {
+			const key = `${id}@${version}`
+			let picture = extensionPictures.get(key)
+			if (picture === undefined) {
+				const png = extensions.icon(id, 32)
+				picture =
+					png === undefined ? null : `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+				extensionPictures.set(key, picture)
+			}
+			return picture === null ? undefined : icons.url(picture)
+		}
 		/** What each tab last looked like, which it shows while it wakes (`snapshots.ts`). */
 		const snapshots = makeSnapshots()
 		uiHost.serveUi(SNAPSHOT_SCHEME, (request) => {
@@ -749,6 +765,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		>()
 		const activateExtension = (action: ExtensionAction) =>
 			profile.session.extensions.activate(ui.page, action)
+		/**
+		 * The extension popup the browser shows over its window (`ExtensionPopup.shown`), until it closes
+		 * itself, its button is clicked again, or the person presses a page or goes to another tab.
+		 */
+		let extensionPopup: { readonly popup: ExtensionPopup; readonly view: View } | undefined
 		/** The profile on screen. Set once the profiles are made below, before anything reads it. */
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
@@ -1072,9 +1093,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
-			extensions: profile.session.extensions
-				.list()
-				.map(({ id, name, version }) => ({ id, name, version, pinned: profile.pinned.has(id) })),
+			extensions: profile.session.extensions.list().map(({ id, name, version }) => {
+				const badge = profile.session.extensions.badge?.(id)
+				const icon = extensionIcon(profile.session.extensions, id, version)
+				return {
+					id,
+					name,
+					version,
+					pinned: profile.pinned.has(id),
+					...(badge !== undefined && { badge }),
+					...(icon !== undefined && { icon }),
+				}
+			}),
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
 			// Left out by a host that can do everything, so its state is as it always was.
@@ -1704,6 +1734,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
 				sidePanel: sidePanels.get(profile)?.view,
 				peek: peek?.view,
+				popup: extensionPopup?.view,
 				overlayShown:
 					overlay !== null || overlayExiting || (overlayFits === "Toast" && !desktop.nativeToasts),
 				overlayFits,
@@ -1727,6 +1758,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 		)
 		const { layout, showTabs } = views
+
+		/** The popup on screen loses the focus: it closes, unless an agent holds it (`ExtensionPopup.hold`). */
+		const dismissExtensionPopup = () => extensionPopup?.popup.shown?.dismiss()
+
+		/**
+		 * Puts the popup over the window, hanging from its button: below it, and opening to the left of its
+		 * right edge (`bottom left`) or to the right of its left edge (`bottom right`), within the window.
+		 */
+		const showExtensionPopup = (popup: ExtensionPopup) => {
+			const shown = popup.shown
+			if (shown === undefined || tearingDown()) return
+			const before = extensionPopup
+			extensionPopup = undefined
+			if (before !== undefined && before.popup !== popup) before.popup.close()
+			const { view, anchor, alignment, size } = shown
+			const content = window.contentSize()
+			const x = Match.value(alignment).pipe(
+				Match.when("bottom left", () => anchor.x + anchor.width - size.width),
+				Match.when("bottom right", () => anchor.x),
+				Match.exhaustive,
+			)
+			const y = anchor.y + anchor.height + 4
+			view.setBorderRadius(10)
+			view.setBounds({
+				x: Math.max(CONTENT_INSET, Math.min(x, content.width - size.width - CONTENT_INSET)),
+				y,
+				width: size.width,
+				height: Math.max(1, Math.min(size.height, content.height - y - CONTENT_INSET)),
+			})
+			extensionPopup = { popup, view }
+			watch(view.page, (event) =>
+				Effect.sync(() => {
+					// It closed itself (`window.close()`), or its button closed it.
+					if (Predicate.isTagged(event, "Destroyed") && extensionPopup?.view === view) {
+						extensionPopup = undefined
+						layout()
+					}
+				}),
+			)
+			layout()
+			view.page.focus()
+		}
 
 		const stopAnimation = () => {
 			cancelSidebar?.()
@@ -1807,6 +1880,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === undefined) return
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
 			if (finding?.tab !== id) closeIfShowing("Find")
+			if (profile.activeTabId !== id) dismissExtensionPopup()
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
@@ -2048,6 +2122,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === profile) return
 			// Peek floats over a tab of the profile on screen, and goes with it.
 			closeIfShowing("Peek")
+			dismissExtensionPopup()
 			showProfile(next)
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
@@ -3969,7 +4044,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// come this way too, and must not move the user's focus.
 					MouseDown: () =>
 						Effect.sync(() => {
-							if (!isDriven(open.id)) focusPane(open.id)
+							if (isDriven(open.id)) return
+							dismissExtensionPopup()
+							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
 					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open, view)),
@@ -5104,7 +5181,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					closeIfShowing("SiteControls")
 					void runFork(
 						activateExtension(action).pipe(
-							Effect.catch((error) => Effect.logWarning("Extension activation failed", error)),
+							Effect.catch((error) =>
+								Effect.logWarning("Extension activation failed", error).pipe(
+									// Why it did nothing, which the engine says (a button only Chrome's toolbar can click).
+									Effect.andThen(
+										notify(
+											"The extension did not open",
+											typeof error.cause === "string"
+												? error.cause
+												: "Its button did nothing.",
+										),
+									),
+								),
+							),
 						),
 					)
 				},
@@ -5536,9 +5625,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				adding: null,
 			}
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
-			if (!isPrivate && engine.capabilities.extensions)
+			if (engine.capabilities.extensions)
 				yield* Stream.runForEach(profileSession.extensions.popups, (popup) =>
 					Effect.sync(() => {
+						showExtensionPopup(popup)
+						if (isPrivate) return
 						for (const listener of popupListeners) listener(profileSession, popup, scope)
 					}),
 				).pipe(Effect.forkIn(scope))
@@ -6060,6 +6151,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		// The Electron Bark's sign-ins, once, in the background (`electron-sign-ins.ts`): a Chromium page of a
+		// profile that took some, opened before they arrived, loads again with them.
+		yield* electronSignIns
+			.migrate(
+				userData,
+				profiles
+					.filter((each) => !each.private)
+					.map((each) => ({ id: each.id, setCookie: each.session.setCookie })),
+			)
+			.pipe(
+				Effect.tap((signedIn) =>
+					Effect.sync(() => {
+						for (const open of tabs.values())
+							if (
+								signedIn.includes(open.profile.id) &&
+								usesChromium(open) &&
+								open.contents !== null &&
+								/^https?:/.test(open.contents.url())
+							)
+								open.contents.reload()
+					}),
+				),
+				Effect.forkScoped,
+			)
 		const whenSettingsOpen = (run: () => void) =>
 			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
 		const sync = yield* makeSync({

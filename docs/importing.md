@@ -13,10 +13,9 @@ over what is ticked, in this order:
 - Cookies first, so the tabs open signed in, on a Mac. Arc encrypts them as Chrome does on macOS; the key
   comes from the "Arc Safe Storage" Keychain item, which macOS asks before giving out. Partitioned cookies
   are skipped. On Windows Arc's sign-ins are not offered: their key is not Bark's to read.
-- Extensions Arc installed from the Chrome Web Store, installed again from there, on a host that runs
-  Chrome extensions. The Rune app does not yet (`Extensions` in `HostFeature`,
-  [the plan](rune-extensions-and-agents.md)), so its import lists none and leaves Arc's extensions where
-  they are.
+- Extensions Arc installed from the Chrome Web Store, installed again from there into Bark's Chromium
+  ([Extensions](extensions.md)). They run on Chromium pages, not on WebKit ones. A host without Chromium
+  (`Extensions` in `HostFeature`) lists none and leaves Arc's extensions where they are.
 - Arc's Favorites as Favorites in the profile on screen, and each chosen space's pinned tabs as Pinned in a
   profile of its own (`spaceHomes` in `apps/shell/src/arc.ts`): a space matching an existing profile's name
   joins it, the first unmatched space goes into the profile on screen, and each remaining space creates a

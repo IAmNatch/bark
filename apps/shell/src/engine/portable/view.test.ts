@@ -240,3 +240,29 @@ describe("A portable view's icon", () => {
 			])
 		}).pipe(Effect.runPromise))
 })
+
+describe("A portable view's full screen", () => {
+	it("is its element's, said once each way, and ends with its renderer", () =>
+		Effect.gen(function* () {
+			const { page, hear } = opened()
+			const heard = yield* Effect.forkChild(Stream.runCollect(page.events))
+			yield* Effect.yieldNow
+			hear(
+				{ _tag: "FullScreen", id: 1, value: true },
+				{ _tag: "FullScreen", id: 1, value: true },
+				{ _tag: "FullScreen", id: 1, value: false },
+				{ _tag: "FullScreen", id: 1, value: true },
+				{ _tag: "Crash", id: 1 },
+			)
+			page.close()
+			const screens = (yield* Fiber.join(heard)).filter(
+				(each) => each._tag === "EnteredFullScreen" || each._tag === "LeftFullScreen",
+			)
+			expect(screens).toEqual([
+				PageEvent.EnteredFullScreen(),
+				PageEvent.LeftFullScreen(),
+				PageEvent.EnteredFullScreen(),
+				PageEvent.LeftFullScreen(),
+			])
+		}).pipe(Effect.runPromise))
+})

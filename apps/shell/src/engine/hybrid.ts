@@ -53,21 +53,24 @@ const hybridEngine = Layer.effectContext(
 		const engine = Engine.of({
 			version: `${chromium.version} and ${webKit.version}`,
 			runtimeVersions: { ...webKit.runtimeVersions, ...chromium.runtimeVersions },
-			// Agent control drives the browser's own pages, which are Chromium's.
-			...(chromium.automation !== undefined && { automation: chromium.automation }),
+			// Agent control drives a tab of either engine through its page's own DevTools; the pages it makes
+			// for itself (a device's picture, a shot, a script) are Chromium's where it makes them, else WebKit's.
+			...((chromium.automation ?? webKit.automation) !== undefined && {
+				automation: chromium.automation ?? webKit.automation,
+			}),
 			capabilities: {
-				extensions: chromium.capabilities.extensions && webKit.capabilities.extensions,
+				// Chrome's extensions run on Chromium's pages, and a WebKit page goes without them.
+				extensions: chromium.capabilities.extensions,
 				isolatedWorlds: chromium.capabilities.isolatedWorlds && webKit.capabilities.isolatedWorlds,
 				pictureInPicture:
 					chromium.capabilities.pictureInPicture || webKit.capabilities.pictureInPicture,
-				widevine: chromium.capabilities.widevine,
-				unsupported: [
-					...neither(
-						chromium.capabilities.unsupported ?? [],
-						webKit.capabilities.unsupported ?? [],
-					),
-					...(chromium.automation === undefined ? (["AgentControl"] as const) : []),
-				],
+				get widevine() {
+					return chromium.capabilities.widevine
+				},
+				unsupported: neither(
+					chromium.capabilities.unsupported ?? [],
+					webKit.capabilities.unsupported ?? [],
+				),
 			},
 			processesGone: Stream.merge(chromium.processesGone, webKit.processesGone),
 			handleCertificates: (handlers) =>

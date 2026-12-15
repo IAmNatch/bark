@@ -1,11 +1,13 @@
 name: Release
 
 # Releases Bark: tags the version (also bumps main for stable), packs the signed, notarized Rune app for
-# Apple Silicon and Intel (scripts/pack-rune.sh) and publishes both as one release on the public releases
-# repo, with each arch's update feed (RELEASES.json and RELEASES-x64.json), a copy of each installer under a
-# name without the version (Bark-mac-arm64.dmg…, which releases/latest/download/ always serves) and
-# SHA256SUMS of every file. It publishes nothing unless both builds and feeds are there. Beta builds are
-# prereleases on both repositories. `scripts/release.sh <version> [--beta]` starts it. Deploy
+# Apple Silicon (scripts/pack-rune.sh; Bark has no Intel app) and publishes it as a release on the public
+# releases repo, with its update feed (RELEASES.json), a copy of the installer under a name without the
+# version (Bark-mac-arm64.dmg, which releases/latest/download/ always serves) and SHA256SUMS of every
+# file. It publishes nothing unless the build and its feed are there. Beta builds are
+# prereleases on both repositories, and may be built from a branch other than main (`ref`), which a stable
+# release may not. `scripts/release.sh <version> [--beta [--ref <branch>]]` starts it, from that branch, so
+# the workflow that runs is the branch's own. Deploy
 # barkbrowser.com after a stable release, from a Mac signed in to Wrangler (`bun run deploy` in apps/web):
 # its downloads link to the release.
 #
@@ -18,6 +20,9 @@ name: Release
 #     key, exported from Keychain Access as .p12 and base64-encoded, and the export's password.
 #   ASC_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID: an App Store Connect API key (the .p8's text), for notarizing.
 #   BARK_RELEASES_TOKEN: a token that can write releases on Makisuo/bark-releases.
+#   EVS_ACCOUNT_NAME, EVS_PASSWD (optional): a castlabs EVS account with VMP for custom Chromium, which
+#     VMP-signs Chromium in the app so Widevine plays at its full level (docs/releasing.md). Without them
+#     the app is released unsigned for VMP, with a warning on the run.
 on:
     workflow_dispatch:
         inputs:
@@ -31,6 +36,10 @@ on:
             notes:
                 description: What changed, as Markdown for Bark's users (not a list of commits)
                 required: false
+            ref:
+                description: The branch to release from (only a beta may be from another than main)
+                required: false
+                default: main
 
 concurrency: release
 
@@ -43,6 +52,7 @@ env:
     BETA: ${{ inputs.beta }}
     TITLE: Bark ${{ inputs.version }}${{ inputs.beta && ' Beta' || '' }}
     RELEASES_REPO: Makisuo/bark-releases
+    REF: ${{ inputs.ref || 'main' }}
 
 jobs:
     prepare:
@@ -54,7 +64,7 @@ jobs:
         steps:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
-                  ref: main
+                  ref: ${{ inputs.ref || 'main' }}
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json
@@ -66,6 +76,8 @@ jobs:
                   GH_TOKEN: ${{ secrets.BARK_RELEASES_TOKEN }}
               run: |
                   [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.2.3"; exit 1; }
+                  # A stable release bumps main, so it is main's code.
+                  [[ $BETA == true || $REF == main ]] || { echo "a stable release is from main, not $REF"; exit 1; }
                   ! gh release view "$TAG" -R "$RELEASES_REPO" >/dev/null 2>&1 || { echo "$RELEASES_REPO already has $TAG"; exit 1; }
                   # Both channels advance one sequence, including retries of failed builds.
                   bun apps/shell/scripts/update-feed.ts check "$VERSION" "$RELEASES_REPO"
@@ -93,15 +105,11 @@ jobs:
                   fi
 
     mac:
-        name: macOS ${{ matrix.arch }}
+        name: macOS
         needs: prepare
-        # Both on Apple Silicon: the Intel app is cross-built (Rust's x86_64 target, Node's and Bun's x64
-        # builds, and the Swift helpers built for both).
+        # Apple Silicon.
         runs-on: macos-26
         timeout-minutes: 90
-        strategy:
-            matrix:
-                arch: [arm64, x64]
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -125,7 +133,7 @@ jobs:
               run: |
                   rustup toolchain install stable --profile minimal
                   rustup default stable
-                  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+                  rustup target add aarch64-apple-darwin
             - name: Load the signing certificate and notary key
               env:
                   MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
@@ -146,16 +154,19 @@ jobs:
                   echo "ASC_KEY_PATH=$RUNNER_TEMP/notary.p8" >> $GITHUB_ENV
             - name: Pack, sign and notarize
               env:
+                  # castlabs' EVS VMP-signs Chromium before Apple's signing, when the account is set.
+                  EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+                  EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
                   ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
                   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
                   BARK_RELEASES_REPO: ${{ env.RELEASES_REPO }}
                   NOTES: ${{ inputs.notes }}
               run: |
                   printf '%s' "$NOTES" > $RUNNER_TEMP/notes.md
-                  BARK_RELEASE_NOTES_FILE=$RUNNER_TEMP/notes.md scripts/pack-rune.sh --arch ${{ matrix.arch }}
+                  BARK_RELEASE_NOTES_FILE=$RUNNER_TEMP/notes.md scripts/pack-rune.sh
             - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
               with:
-                  name: bark-mac-${{ matrix.arch }}
+                  name: bark-mac
                   path: |
                       release/Bark-*.dmg
                       release/Bark-*.zip
@@ -182,20 +193,19 @@ jobs:
                   pattern: bark-*
                   path: release
                   merge-multiple: true
-            - name: Check both builds are there
+            - name: Check the build is there
               working-directory: release
               run: |
-                  for file in RELEASES.json RELEASES-x64.json Bark-$VERSION-arm64.{dmg,zip} Bark-$VERSION-x64.{dmg,zip}; do
+                  for file in RELEASES.json Bark-$VERSION-arm64.{dmg,zip}; do
                     [[ -f $file ]] || { echo "::error::$file is missing"; missing=1; }
                   done
                   [[ -z ${missing:-} ]]
-            # releases/latest/download/<name> serves the latest release's file of that name, so the installers
-            # under names without the version are links that always reach the newest (the landing page's).
-            - name: Name the installers for the latest release, and sum every file
+            # releases/latest/download/<name> serves the latest release's file of that name, so the installer
+            # under a name without the version is a link that always reaches the newest (the landing page's).
+            - name: Name the installer for the latest release, and sum every file
               working-directory: release
               run: |
                   cp Bark-$VERSION-arm64.dmg Bark-mac-arm64.dmg
-                  cp Bark-$VERSION-x64.dmg Bark-mac-x64.dmg
                   sha256sum -- * > $RUNNER_TEMP/SHA256SUMS
                   mv $RUNNER_TEMP/SHA256SUMS SHA256SUMS
                   cat SHA256SUMS
@@ -205,7 +215,7 @@ jobs:
                   NOTES: ${{ inputs.notes }}
               run: |
                   ls -la release
-                  BODY="Bark $VERSION for Mac (Apple Silicon and Intel, macOS 13+, signed and notarized). Open the DMG and drag Bark to Applications; it updates itself after that. SHA256SUMS lists every file's SHA-256."
+                  BODY="Bark $VERSION for Mac (Apple Silicon, macOS 13+, signed and notarized). Open the DMG and drag Bark to Applications; it updates itself after that. SHA256SUMS lists every file's SHA-256."
                   [[ -z $NOTES ]] || BODY+=$'\n\n'"$NOTES"
                   if [[ $BETA == true ]]; then
                     BODY="**Beta release.** Enable Beta updates in Settings → About to keep receiving prereleases."$'\n\n'"$BODY"

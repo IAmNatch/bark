@@ -1,8 +1,8 @@
 # Releasing
 
-Bark ships as one Mac app, `Bark.app`, for Apple Silicon and Intel, signed with the Developer ID of team
+Bark ships as one Mac app, `Bark.app`, for Apple Silicon (there is no Intel app), signed with the Developer ID of team
 `S6GNBR7Z39`, notarized, and published on [bark-releases](https://github.com/Makisuo/bark-releases/releases)
-with the update feeds Bark reads ([Updates](updates.md)). `release-repo/` holds that repo's README, license
+with the update feed Bark reads ([Updates](updates.md)). `release-repo/` holds that repo's README, license
 and security policy.
 
 ## Cutting a release
@@ -10,44 +10,68 @@ and security policy.
 ```sh
 BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0          # stable
 BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0 --beta   # beta, a prerelease
+BARK_RELEASE_NOTES_FILE=notes.md scripts/release.sh 0.2.0 --beta --ref some-branch   # a beta of a branch
 ```
 
 `scripts/release.sh` checks the version is newer than every published release, stable and beta alike (one
-sequence for both channels), then starts the Release workflow (`.github/workflows/release.yaml`) on `main`.
+sequence for both channels), then starts the Release workflow (`.github/workflows/release.yaml`) on `main`, or for a beta on the branch
+`--ref` names (pushed to origin), whose own workflow then runs; a stable release is always `main`'s.
 The workflow bumps `apps/shell/package.json` and tags the version (a stable release also pushes the bump to
-`main`, which the website reads), packs, signs and notarizes the app for both arches on macOS runners, and
-publishes the release with every file only once both builds are there:
+`main`, which the website reads), packs, signs and notarizes the app on a macOS runner, and
+publishes the release with every file only once they are all there:
 
-| File                                     | What it is                                                      |
-| ---------------------------------------- | --------------------------------------------------------------- |
-| `Bark-<version>-arm64.dmg`, `…-x64.dmg`  | the notarized installer                                         |
-| `Bark-mac-arm64.dmg`, `Bark-mac-x64.dmg` | the same, under names `releases/latest/download/` always serves |
-| `Bark-<version>-arm64.zip`, `…-x64.zip`  | the notarized app, stapled, which updates download              |
-| `RELEASES.json`, `RELEASES-x64.json`     | the update feed for each arch                                   |
-| `SHA256SUMS`                             | every file's SHA-256                                            |
+| File                       | What it is                                                       |
+| -------------------------- | ---------------------------------------------------------------- |
+| `Bark-<version>-arm64.dmg` | the notarized installer                                          |
+| `Bark-mac-arm64.dmg`       | the same, under a name `releases/latest/download/` always serves |
+| `Bark-<version>-arm64.zip` | the notarized app, stapled, which updates download               |
+| `RELEASES.json`            | the update feed                                                  |
+| `SHA256SUMS`               | every file's SHA-256                                             |
 
 Deploy barkbrowser.com after a stable release (`bun run deploy` in `apps/web`): its downloads link there.
 
 The workflow needs these repository secrets: `MAC_CERTIFICATE_P12` and `MAC_CERTIFICATE_PASSWORD` (the
 Developer ID Application certificate with its key, exported as .p12 and base64-encoded), `ASC_KEY_P8`,
 `ASC_KEY_ID` and `ASC_ISSUER_ID` (an App Store Connect API key, for notarizing) and `BARK_RELEASES_TOKEN`
-(a token that can write releases on bark-releases).
+(a token that can write releases on bark-releases). `EVS_ACCOUNT_NAME` and `EVS_PASSWD`, a castlabs EVS
+account, are optional: with them the app is VMP-signed for Widevine ([VMP](#vmp-for-widevine)), and without
+them the run says it was not.
 
 ## Packing on a Mac
 
 ```sh
-scripts/release.sh 0.2.0 --dry-run [--arch x64]   # at a given version, signed, not notarized
-scripts/pack-rune.sh [--arch arm64|x64] [--dry-run] # at apps/shell/package.json's version
+scripts/release.sh 0.2.0 --dry-run   # at a given version, signed, not notarized
+scripts/pack-rune.sh [--dry-run]     # at apps/shell/package.json's version
 ```
 
 Both leave in `release/` the installer, the update zip, the feed, and the app itself
-(`Bark-<version>-<arch>.app`) to try. `--dry-run` signs everything with the keychain's Developer ID
+(`Bark-<version>-arm64.app`) to try. `--dry-run` signs everything with the keychain's Developer ID
 Application identity (or `BARK_SIGN_IDENTITY`) and notarizes nothing. Without it the script notarizes with
 `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER_ID` when they name an API key, and with the `asc` tool's saved
-sign-in otherwise. It needs Xcode 26 or later (the icon is an Icon Composer document), Rust (with
-`x86_64-apple-darwin` for `--arch x64`), Bun and Google Chrome (which renders the installer's background).
-The shell's build downloads the Chromium Embedded Framework for the arch packed (`cef_macos_aarch64` or
-`cef_macos_x86_64` in `apps/shell/dist/rune/cef`), and the app carries that one.
+sign-in otherwise. It needs an Apple Silicon Mac, Xcode 26 or later (the icon is an Icon Composer
+document), Rust, Bun and Google Chrome (which renders the installer's background). The shell's build
+downloads the Chromium Embedded Framework (`cef_macos_aarch64` in `apps/shell/dist/rune/cef`) and builds
+against it, but the app carries [Bark's build of it](#barks-build-of-cef) when there is one.
+
+## Bark's build of CEF
+
+Stock CEF has no H.264 or AAC, and none of Bark's patches (`chromium/patches`), which make Bark's pages
+Chrome's own tabs, so extensions work in full ([Extensions](extensions.md)). `scripts/build-cef.sh`
+builds CEF with both, at the commit the `cef` crate ships ([Chromium embedder](chromium-embedder.md)), and
+
+```sh
+scripts/package-cef.sh --upload
+```
+
+packs its framework, flat as stock CEF's is, as `bark-cef-<cef>-arm64.tar.xz`, records its SHA-256 in
+`chromium/cef-build.json` and puts it on the release of this repo that the manifest's `tag` names. Commit the
+manifest. `scripts/pack-rune.sh` (so the Release workflow, and a dry run) packs that framework in place of
+the stock one (`scripts/fetch-cef.sh`, which checks its SHA-256, that its version is the stock one's and
+that it has the patches); when the manifest has no build, it packs the stock one and warns.
+`BARK_CEF=stock` packs the stock one anyway. A build of other patches goes under a new tag: a tag's files
+are never replaced, so an old release can be packed again as it was. When the `cef` crate moves, build,
+package and upload the new version before releasing: `scripts/fetch-cef.sh` refuses a build of another
+version than the crate downloaded.
 
 Try a packed app with a profile of its own, so it neither takes nor changes the one in Application Support,
 and quit any installed Bark first (both are `dev.bark.browser` to macOS):
@@ -90,14 +114,16 @@ updates itself.
 
 Everything is signed inside out with the hardened runtime and a timestamp. `bark-rune` and the app carry
 `apps/shell/macos/Bark.entitlements`: the camera, the microphone and the location, which pages ask for.
-`bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`), and `bark`
-Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
+`bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`). `bark`
+carries Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
 need nothing of the app. Chromium's run in the helpers, each signed on its own: `bark-rune Helper
 (Renderer)` with `allow-jit`, for V8 (`apps/shell/macos/helper-renderer.entitlements`), `bark-rune Helper
-(GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), and the rest, which run the network,
-storage and audio services and the GPU process when SwiftShader is off, with nothing. None needs
-`allow-unsigned-executable-memory` or `disable-library-validation`: the helpers load only the framework,
-signed with the app. The framework and its `Libraries/` are signed too, before the helpers.
+(GPU)` with `allow-jit`, for SwiftShader (`helper-gpu.entitlements`), the plain `bark-rune Helper`, which
+runs the utility processes (the network, storage and audio services, and Widevine's CDM), with
+`disable-library-validation` alone (`helper.entitlements`), since the CDM is Google's library, signed by
+Google's team, and the rest, the GPU process when SwiftShader is off among them, with nothing. None needs
+`allow-unsigned-executable-memory`, and the others load only the framework, signed with the app. The
+framework and its `Libraries/` are signed too, before the helpers.
 
 Chromium finds the helpers by the name of the executable that starts it (CEF's rule), which is why they are
 `bark-rune Helper`: Chromium takes a renderer's helper, and the GPU process's when SwiftShader may run,
@@ -111,3 +137,31 @@ identifier); an item something else made, such as an older workspace build, asks
 executable of a workspace run uses a stand-in key instead. The Rune app keeps no passkeys of its own (WebKit's are Safari's, and USB security keys
 go through `bark-security-key`), so it needs no keychain group, and with it no provisioning profile;
 `apps/shell/macos/Bark.provisionprofile` is what one would embed if that changes.
+
+## VMP for Widevine
+
+Chromium's pages play Widevine's protected media with Google's CDM, which Chromium's component updater
+fetches on first launch ([Chromium in Rune](rune-chromium.md#stage-4-widevine)). Widevine's license servers
+give their better streams only to a browser whose CDM host is signed for Verified Media Path (VMP), which
+castlabs' EVS does. Without it Widevine still plays at its lowest level (L3, software, unverified), and a
+site decides what that gets: many give it a lower resolution, and some (Netflix among them) refuse it. When
+EVS refuses to sign (an account not yet granted VMP for custom Chromium), the app is released unsigned for
+VMP in the same way, with a warning on the run.
+
+`scripts/pack-rune.sh` VMP-signs when `EVS_ACCOUNT_NAME` and `EVS_PASSWD` are set, with castlabs' client
+(`castlabs-evs`, installed into a throwaway Python environment), after staging the app and **before** Apple's
+signing: on macOS the VMP signatures are files that Apple's signature then seals with the rest (on Windows
+it would be the other way round). It signs the two files Chromium checks in the process the CDM runs in:
+`bark-rune Helper` (the signature goes in `Contents/Resources/bark-rune Helper.sig`) and the framework
+(`Chromium Embedded Framework.framework/Resources/Chromium Embedded Framework.sig`). castlabs'
+`vmp sign-pkg` knows only the layout of castlabs' Electron, so each file is signed on its own (`vmp sign`).
+
+To set it up:
+
+1. Make an EVS account: `python3 -m pip install castlabs-evs`, then `python3 -m castlabs_evs.account signup`.
+2. Ask castlabs (3pl@castlabs.com) for VMP of a custom Chromium (their "3PL" certification): EVS's free
+   signing covers castlabs' own Electron builds only, and signs Bark's CEF only once that is granted, after
+   castlabs' audit. Refresh the account's sign-in after (`python3 -m castlabs_evs.account reauth`).
+3. Set `EVS_ACCOUNT_NAME` and `EVS_PASSWD` as repository secrets, or in the environment of a local pack.
+
+castlabs' sign-in lasts about a month; each pack signs in again with the account, so nothing expires.

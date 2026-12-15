@@ -106,6 +106,8 @@ export const makeView = (
 	let loading = false
 	let muted = false
 	let audible = false
+	/** An element of the page is full screen, as its host last said (`FullScreen`). */
+	let fullScreen = false
 	let zoom = 1
 	/** The size of the pages this view shows that are no site's (`zoom.ts`), each made so here alone. */
 	let own = 1
@@ -453,6 +455,10 @@ export const makeView = (
 					audible = false
 					bus.emit(PageEvent.AudioChanged({ audible }))
 				}
+				if (fullScreen) {
+					fullScreen = false
+					bus.emit(PageEvent.LeftFullScreen())
+				}
 				bus.emit(PageEvent.RendererGone({ crashed: true }))
 				settled()
 			},
@@ -498,7 +504,16 @@ export const makeView = (
 			Close: close,
 			Key: () => {},
 			Size: () => {},
-			FullScreen: () => {},
+			/**
+			 * An element of the page went full screen, or came back, on a host whose engine leaves the page's
+			 * place to the shell (Chromium's): the browser fills the window with the page, and puts it back.
+			 * WebKit shows its element in a window of its own, and says nothing.
+			 */
+			FullScreen: (event) => {
+				if (profile === null || fullScreen === event.value) return
+				fullScreen = event.value
+				bus.emit(fullScreen ? PageEvent.EnteredFullScreen() : PageEvent.LeftFullScreen())
+			},
 			Maximized: () => {},
 			Resource: () => {},
 			Result: () => {},
@@ -524,6 +539,8 @@ export const makeView = (
 			// A dialog that waits for an agent is the driver's to tell of (`devtools.ts`).
 			Dialog: (event) => driver?.receive(event),
 			DialogClosed: (event) => driver?.receive(event),
+			// A page that speaks the protocol itself tells its driver its events (`chromium/devtools.ts`).
+			Protocol: (event) => driver?.receive(event),
 			// An agent's script's page, which `automation.ts` hears.
 			Call: () => {},
 			Console: () => {},

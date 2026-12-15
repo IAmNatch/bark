@@ -20,7 +20,7 @@ import {
 	arcExtensions,
 	cookieDetails,
 	cookieKey,
-	CookieRow,
+	cookieRowsIn,
 	decryptCookie,
 	expiresAt,
 	siteOf,
@@ -64,15 +64,6 @@ class ArcKeychainRefused extends Data.TaggedError("ArcKeychainRefused")<{}> {}
 
 /** Something the import could not bring over, said as the sheet shows it. */
 class ArcImportProblem extends Data.TaggedError("ArcImportProblem")<{ readonly message: string }> {}
-
-const decodeRow = Schema.decodeUnknownOption(CookieRow)
-const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ value: Schema.String }))
-
-const COOKIES_QUERY = `
-	SELECT host_key, name, value, encrypted_value, path, expires_utc / 1000000 AS expires,
-		is_secure, is_httponly, has_expires, samesite
-	FROM cookies
-	WHERE top_frame_site_key = ''`
 
 const cookiesProblem = (error: { readonly message: string }) =>
 	new ArcImportProblem({ message: `Couldn't read Arc's cookies (${error.message}).` })
@@ -126,16 +117,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 				Effect.try(() => new DatabaseSync(copy, { readOnly: true })),
 				(opened) => Effect.sync(() => opened.close()),
 			)
-			return yield* Effect.try(() => {
-				const version = decodeVersion(
-					database.prepare("SELECT value FROM meta WHERE key = 'version'").get(),
-				)
-				const rows = database
-					.prepare(COOKIES_QUERY)
-					.all()
-					.flatMap((row) => Option.toArray(decodeRow(row)))
-				return { rows, version: Option.isSome(version) ? Number(version.value.value) : 0 }
-			})
+			return yield* Effect.try(() => cookieRowsIn(database))
 		}).pipe(Effect.scoped, Effect.mapError(cookiesProblem), Effect.withSpan("Arc.readCookieRows"))
 
 		/**

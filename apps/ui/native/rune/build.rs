@@ -79,4 +79,7 @@ fn main() {
     assert!(status.success());
     println!("cargo:rustc-link-search=native={dir}");
     println!("cargo:rustc-link-lib=dylib=BarkNative");
+    // On x86_64 the binary itself links Swift's overlays (`@rpath/libswiftCoreMedia.dylib`), which live in
+    // the OS's `/usr/lib/swift`: without the path dyld cannot find them and the Intel app aborts at start.
+    println!("cargo:rustc-link-arg-bins=-Wl,-rpath,/usr/lib/swift");
 }

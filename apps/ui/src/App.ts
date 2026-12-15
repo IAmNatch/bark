@@ -63,6 +63,7 @@ import {
 	FolderNameInput,
 	type H,
 	NewMenuButton,
+	pinnedExtensionButton,
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
@@ -698,6 +699,28 @@ const AppNoDeps = AppDef.make({
 			),
 		CompletedMeasureSiteControls: ($, { anchor }) =>
 			anchor === null ? $.model : $.run(send(ShellCommand.cases.OpenSiteControls.make({ anchor }))),
+		// An extension's popup hangs from its button, so the shell is told where the button is.
+		ClickedPinnedExtension: ($, { id }) =>
+			$.run(
+				HtmlCommand.measure(pinnedExtensionButton(id), (rect) =>
+					AppMessage.CompletedMeasurePinnedExtension({ id, anchor: anchorOf(rect) }),
+				),
+			),
+		CompletedMeasurePinnedExtension: ($, { id, anchor }) =>
+			anchor === null || $.model.browser === null
+				? $.model
+				: $.run(
+						send(
+							ShellCommand.cases.ActivateExtension.make({
+								id,
+								profile: $.model.browser.activeProfileId,
+								menu: false,
+								anchor,
+								alignment:
+									$.model.browser.addressBar === "Sidebar" ? "bottom right" : "bottom left",
+							}),
+						),
+					),
 		// With no tab on screen there is no address to edit: the palette opens a new one.
 		ClickedAddress: ($) =>
 			$.run(

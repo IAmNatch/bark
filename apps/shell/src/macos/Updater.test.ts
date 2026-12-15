@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -37,6 +37,32 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(ms).toBeGreaterThan(900)
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
 		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("leaves the app as it is when Bark was opened again from it", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const app = join(root, "Applications", "Bark.app")
+		// A process of the reopened Bark: its arguments name an executable in the old app (a shell that stays,
+		// with more than one command to run).
+		const reopened = spawn("/bin/sh", ["-c", "sleep 5; true", join(app, "Contents", "MacOS", "Bark")], {
+			stdio: "ignore",
+		})
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(app, { recursive: true })
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(app, "version"), "old")
+			writeFileSync(join(update, "version"), "new")
+			// The Bark that quit is gone already.
+			const gone = spawnSync("/bin/sh", ["-c", "true & echo $!"], { encoding: "utf8" })
+			const { status } = install(Number(gone.stdout.trim()), update, app)
+			expect(status).toBe(1)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
+			expect(readFileSync(join(update, "version"), "utf8")).toBe("new")
+		} finally {
+			reopened.kill()
 			rmSync(root, { recursive: true, force: true })
 		}
 	})

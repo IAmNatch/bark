@@ -26,6 +26,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 	hooks: webKitEngine,
 	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
+	automates: true,
 	connect(send) {
 		const device = securityKeyDevice()
 		const readers = new Map<number, ReturnType<typeof securityKeys>>()

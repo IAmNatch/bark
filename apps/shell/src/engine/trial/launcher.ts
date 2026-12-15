@@ -17,6 +17,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
 import { serveCheck } from "./check.ts"
+import { writeElectronFixture } from "./electron-fixture.ts"
 
 /** An engine's run, by its tag. */
 type Engine = string
@@ -55,6 +56,8 @@ const run = async (engine: Engine) => {
 	// Stopped while the check site started: no process is made that nothing would stop.
 	if (stopping) return false
 	const profile = mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`))
+	// What the Electron Bark left, whose sign-in the run brings over (`checkElectronSignIns`).
+	writeElectronFixture(profile)
 	console.log(`[${engine}] Starting Bark Rune`)
 	const child = fork(join(import.meta.dirname, "smoke-main.js"), [], {
 		silent: true,

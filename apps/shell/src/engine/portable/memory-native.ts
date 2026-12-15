@@ -13,7 +13,10 @@ import type { Command, Event, Transport } from "./transport.ts"
 
 type MemoryEngine = ReturnType<typeof memoryEngine>
 
-/** What crosses the line as a request, answered under its serial; everything else is a command. */
+/**
+ * What crosses the line as a request, answered under the serial it carries; everything else is a command,
+ * as is any of these sent without a serial.
+ */
 const REQUESTS = new Set(["script", "clear", "cookies", "setCookies", "capture", "captureTop", "agent"])
 
 /** What an engine says that is about no page of its, though it may carry a number: its downloads and questions. */
@@ -52,7 +55,8 @@ export const memoryNative = (
 		if (tag !== undefined && pages === undefined) throw new Error("No engine is tagged " + String(tag))
 		const target = pages ?? host
 		const named = pages === undefined ? {} : { engine: tag }
-		if (!REQUESTS.has(String(command.op))) {
+		// Letting go of a driven page is an agent's command, with no answer (`watch` in `transport.ts`).
+		if (!REQUESTS.has(String(command.op)) || command.serial === undefined) {
 			if (pages !== undefined && command.op === "create" && typeof command.id === "number")
 				pagesOf.get(pages)?.add(command.id)
 			// SAFETY: a command the shell wrote, less the tag and folder the native side reads first.

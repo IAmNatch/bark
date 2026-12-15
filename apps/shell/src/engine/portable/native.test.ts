@@ -70,6 +70,20 @@ it("keeps privileged UI traffic off the native pipe, even for an existing UI id"
 	expect(ui).toEqual([...events, shortcut])
 })
 
+it("hears full screen on a page's line as its element's, and on the host's as a window's", () => {
+	const host = onLine(minimal, constVoid)
+	const heard: Event[] = []
+	host.transport.listen((event) => heard.push(event))
+	const windows: Event[] = []
+	host.chromeEvents.listen((event) => windows.push(event))
+	const page = { _tag: "FullScreen", id: 7, value: true } as const
+	const window = { _tag: "FullScreen", id: 1, value: true } as const
+	host.says(page)
+	host.receive(JSON.stringify(window))
+	expect(heard).toEqual([page])
+	expect(windows).toEqual([window])
+})
+
 it("routes interleaved desktop and script replies without exposing them to the page adapter", () =>
 	Effect.runPromise(
 		Effect.gen(function* () {

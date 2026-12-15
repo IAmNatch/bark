@@ -16,7 +16,15 @@ import { Icon } from "../Icon.ts"
 import { Spark } from "../Spark.ts"
 import { activeTab, displayAddress } from "../tabs.ts"
 import { addressPath } from "../top-bar.ts"
-import { AllMenusButton, appMenuButton, AppMessage, AppModel, type H, SiteControlsButton } from "./def.ts"
+import {
+	AllMenusButton,
+	appMenuButton,
+	AppMessage,
+	AppModel,
+	type H,
+	pinnedExtensionButton,
+	SiteControlsButton,
+} from "./def.ts"
 import { ModStrip } from "./Widget.ts"
 
 const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, message: AppMessage) =>
@@ -205,9 +213,21 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 				.map((e) =>
 					h.button
 						.key(e.id)
+						.ref(pinnedExtensionButton(e.id))
 						.class("extension-action")
-						.attrs({ "aria-label": e.name, title: e.name })
-						.children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
+						.attrs({
+							"aria-label": e.badge === undefined ? e.name : `${e.name}, ${e.badge.text}`,
+							title: e.name,
+						})
+						.on("click", AppMessage.ClickedPinnedExtension({ id: e.id }))
+						.children(
+							h.img.attrs({ alt: "", ...(e.icon !== undefined && { src: e.icon }) }),
+							e.badge !== undefined &&
+								h.span
+									.class("extension-badge")
+									.attr("data-color", e.badge.color)
+									.children(e.badge.text),
+						),
 				),
 		),
 ]

@@ -137,7 +137,24 @@ type Request =
 	| { op: "capture"; id: number; maxWidth?: number }
 	/** The page's top `height` points across its width, as BGRA pixels at the screen's scale, in base64. */
 	| { op: "captureTop"; id: number; height: number }
+	| ({ op: "extensions"; id: 0; profile: string; store: string | null } & ExtensionsRequest)
 	| AgentRequest
+
+/**
+ * What is asked of a profile's Chrome extensions, on an engine that runs them (`extensions.rs` in
+ * `bark-chromium`): the list, loading the unpacked extension in a folder (answered with the list),
+ * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
+ * over a page and what the button shows there.
+ */
+export type ExtensionsRequest =
+	| { readonly action: "list" }
+	| { readonly action: "load"; readonly path: string }
+	| { readonly action: "remove"; readonly extension: string }
+	| { readonly action: "enable"; readonly extension: string; readonly enabled: boolean }
+	/** A click on `extension`'s toolbar button over page `page`, run by Chrome (Bark's build of CEF only). */
+	| { readonly action: "run"; readonly extension: string; readonly page: number }
+	/** What `extension`'s toolbar button shows over page `page` (Bark's build of CEF only). */
+	| { readonly action: "state"; readonly extension: string; readonly page: number }
 
 /**
  * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of
@@ -315,6 +332,17 @@ export const Event = Schema.TaggedUnion({
 		prompt: Schema.optional(Schema.String),
 	},
 	DialogClosed: { id },
+	/**
+	 * A DevTools protocol event of a page an agent drives (`watch`), on a host whose pages speak the
+	 * protocol themselves (Chromium's): `sessionId` is the session of the frame or popup it is from, and
+	 * none for the page's own. Its parameters are the protocol's, which whoever reads them decodes.
+	 */
+	Protocol: {
+		id,
+		method: Schema.String,
+		params: Schema.Unknown,
+		sessionId: Schema.optional(Schema.String),
+	},
 	/** An agent's script (`run_code`) makes a request, `payload` as JSON, answered with `serial`. */
 	Call: { id, serial: Schema.Int, tag: Schema.String, payload: Schema.String },
 	/** An agent's script logged something. */
@@ -362,8 +390,9 @@ export interface PageTransportDefinition {
 	readonly listen: (listener: (event: Event) => void) => () => void
 	readonly quit: () => void
 	/**
-	 * How agent control drives the host's pages (`engine/webkit/devtools.ts`): a page's `DevTools` over
-	 * `ask`, which sends the page's host an agent request. None on a host whose pages cannot be driven.
+	 * How agent control drives the host's pages: a page's `DevTools` over `ask`, which sends the page's
+	 * host an agent request. WebKit's emulate the protocol (`engine/webkit/devtools.ts`), and Chromium's
+	 * pass it through (`engine/chromium/devtools.ts`). None on a host whose pages cannot be driven.
 	 */
 	readonly drive?: (
 		id: number,
@@ -371,6 +400,12 @@ export interface PageTransportDefinition {
 		/** Says, without waiting, that the page's dialogs show again. */
 		release: () => void,
 	) => PageDriver
+	/**
+	 * Whether the host also makes agent control's own pages (`Engine.automation`): a page out of sight at
+	 * a device's size, and the page an agent's script runs in (`offscreen`, `scriptHost` and `answer` in
+	 * `Agent.swift`). A host whose pages can be driven without them drives tabs alone.
+	 */
+	readonly automates?: boolean
 }
 
 /**

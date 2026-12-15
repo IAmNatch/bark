@@ -2,7 +2,7 @@
  * What an extension's `manifest.json` says it can do, in the words Chrome's "Add extension?" prompt uses:
  * the sites it can read and change (its host permissions and where its content scripts run) and its API
  * permissions. A permission Chrome does not warn about says nothing; one this does not know is named as
- * it is. Without Electron, so it is tested on its own.
+ * it is. The browser asks the person with it, and an engine names and draws an extension with it.
  */
 import { Option, Predicate, Schema } from "effect"
 

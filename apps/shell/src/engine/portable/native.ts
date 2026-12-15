@@ -18,7 +18,10 @@ import {
 } from "./transport.ts"
 
 type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" | "Certificate" }>
-type PageCapabilities = Pick<PageTransportDefinition, "isolatedWorlds" | "features" | "keepsPages" | "drive">
+type PageCapabilities = Pick<
+	PageTransportDefinition,
+	"isolatedWorlds" | "features" | "keepsPages" | "drive" | "automates"
+>
 
 /**
  * An engine's adapter: what the engine is (`name`, which its tag on the line is made of), what its pages
@@ -190,7 +193,8 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 					Result: (event) => answer(tag, event),
 					Key: constVoid,
 					Size: constVoid,
-					FullScreen: constVoid,
+					// What it says is full screen is a page's element, never a window.
+					FullScreen: events.dispatch,
 					Maximized: constVoid,
 					Minimized: constVoid,
 					Resigned: constVoid,
