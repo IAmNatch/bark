@@ -1,9 +1,7 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readlinkSync } from "node:fs"
+import { existsSync, readlinkSync } from "node:fs"
 import { homedir, hostname } from "node:os"
-import { join, resolve } from "node:path"
-import { DatabaseSync } from "node:sqlite"
-import { Context, Data, Effect, Layer } from "effect"
+import { join } from "node:path"
 
 /**
  * The profile's folder in Application Support when `BARK_PROFILE_DIR` names none. The installed app keeps
@@ -42,50 +40,14 @@ export const electronHolding = (
 		: undefined
 }
 
-function openProfile(smoke: boolean, packaged: boolean) {
-	const supplied = process.env.BARK_PROFILE_DIR
-	if (smoke && (!process.send || !supplied)) throw new Error("Smoke runs need a throwaway launcher profile")
-	const root = supplied
-		? resolve(supplied)
-		: join(homedir(), "Library", "Application Support", profileFolderName(packaged))
-	mkdirSync(root, { recursive: true, mode: 0o700 })
+export const macProfile = (packaged: boolean) =>
+	join(homedir(), "Library", "Application Support", profileFolderName(packaged))
+export const checkProfile = (root: string) => {
 	// The Electron Bark writes the same files and knows nothing of the lock below: both at once would
 	// overwrite each other's sidebar.
 	const electron = electronHolding(root)
 	if (electron !== undefined)
 		throw new Error(
 			`The previous Bark (process ${electron}) is using ${root}. Quit it, then open Bark again.`,
-		)
-	// The kernel releases this lock even after a crash. Never delete or
-	// overwrite another instance's files to take ownership of its profile.
-	const lock = new DatabaseSync(join(root, "rune-lock.sqlite"))
-	try {
-		lock.exec("BEGIN EXCLUSIVE")
-	} catch (cause) {
-		lock.close()
-		throw new Error("Cannot lock the Rune profile at " + root, { cause })
-	}
-	process.once("exit", () => lock.close())
-	return root
-}
-
-/** The profile could not be opened: another Bark has it, or its folder cannot be written. */
-export class ProfileFailed extends Data.TaggedError("ProfileFailed")<{ readonly message: string }> {}
-
-/**
- * The profile this Bark has to itself for as long as it runs (`openProfile`): its folder, locked, which
- * every run of the browser on a native process keeps, through a restart too.
- */
-export class ProfileLock extends Context.Service<ProfileLock, { readonly directory: string }>()(
-	"bark/rune/ProfileLock",
-) {
-	static readonly layer = (smoke: boolean, packaged: boolean) =>
-		Layer.effect(
-			ProfileLock,
-			Effect.try({
-				try: () => ProfileLock.of({ directory: openProfile(smoke, packaged) }),
-				catch: (error) =>
-					new ProfileFailed({ message: error instanceof Error ? error.message : String(error) }),
-			}),
 		)
 }

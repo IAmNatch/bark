@@ -39,9 +39,21 @@ fn main() {
     }
     source.push_str("_=>None}}");
     std::fs::write(format!("{dir}/app_icons.rs"), source).unwrap();
+    match env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+        "macos" => (),
+        "linux" => {
+            // cef-dll-sys installs libcef.so beside the executable.
+            println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+            return;
+        }
+        "windows" => return,
+        other => panic!("Unsupported Rune desktop: {other}"),
+    }
     let host = "../../../shell/native/macos";
     println!("cargo:rerun-if-changed={host}");
-    for file in ["Window", "Intro", "Toast", "Surface", "Frames", "Reader", "Pointer"] {
+    for file in [
+        "Window", "Intro", "Toast", "Surface", "Frames", "Reader", "Pointer",
+    ] {
         println!("cargo:rerun-if-changed={file}.swift");
     }
     println!("cargo:rerun-if-changed=body.svg");

@@ -4,7 +4,50 @@ The shipping combination is macOS and Rune, with Chromium and WebKit as its page
 ([Pages in Chromium](#pages-in-chromium)). `BARK_ENGINE=webkit`, or a build without Chromium, runs WebKit
 alone. The in-memory host runs the same
 [browser](../apps/shell/src/browser.ts) in tests. It can exercise other desktop configurations.
-There is no production Windows or Linux host in this tree.
+Windows and Linux have development builds with Chromium.
+
+## Development on Windows and Linux
+
+Install Bun, Node 24 and a current stable Rust toolchain. On Windows use the MSVC toolchain
+with Visual Studio C++ Build Tools, CMake and the Windows SDK. On Linux use an X11 or XWayland
+session with a Vulkan driver, a C/C++ toolchain, pkg-config, GLib and Chromium's runtime
+dependencies including GTK, NSS, ALSA and libxkbcommon-x11. On Debian and Ubuntu, install
+`libxkbcommon-dev` for linking and `libxkbcommon-x11-0` at runtime. The launcher selects X11 for Rune
+so it can embed Chromium child windows. A native Wayland session needs XWayland.
+Use a non-root session with user namespaces available to Chromium. Desktop requests use
+Python 3 with PyGObject, GTK 3, libsecret, xdg-utils and notify-send on Linux. Sync needs
+an unlocked Secret Service keyring. Windows uses Windows PowerShell, WinForms and DPAPI.
+
+From the repository root, run `bun install --frozen-lockfile` and `bun run dev`. The first
+build downloads CEF. Use `bun run build` then `bun run start` to run a saved build.
+`bun run dev --smoke` uses a temporary profile, starts a widget, loads a loopback page, checks
+its title, favicon and viewport, moves it between windows and checks image decoding. It needs a graphical session, which can be Xvfb on Linux.
+
+Workspace profiles live under `%APPDATA%\Bark Rune` or `$XDG_CONFIG_HOME/Bark Rune`
+(default `~/.config/Bark Rune`). `BARK_PROFILE_DIR` overrides either location.
+
+After building on the target OS, run `node apps/shell/scripts/pack-desktop.ts` with
+the Node 24 distribution to bundle. Set `NODE_LICENSE` if its LICENSE is outside the
+distribution directory. Linux needs dpkg-deb. Windows needs Inno Setup 6 on PATH or
+`ISCC` set to the compiler path. Packages land in `apps/shell/dist`. Installed builds
+use the profile name `Bark` and register as candidates for HTTP and HTTPS. A second
+launch with a web URL delivers it to the running profile.
+
+These are unsigned development packages. There is no Windows or Linux release feed or
+automatic installer update yet. Both platforms use Chromium only and opaque overlays.
+Sharing uses an application chooser on Linux and email on Windows. The desktop helpers
+and keyrings depend on the user's session. Smoke tests do not cover those interactive
+flows, the system default association or installer upgrades.
+
+## Platform boundary
+
+The [shared host](../apps/shell/src/rune/Rune.ts) consumes a
+[RunePlatform](../apps/shell/src/rune/Platform.ts) Effect service. The entry points supply
+its layer. The profile lock spans native process restarts. Each run gets a fresh native bridge
+and engine transports. The [desktop entry point](../apps/shell/src/desktop/main.ts) selects
+Chromium. Native child window placement, stacking and focus live in
+[bark-desktop](../apps/shell/native/desktop/src/lib.rs). Both Rune and Chromium use that
+library without importing each other's window implementations.
 
 ## Ownership
 
@@ -24,9 +67,9 @@ There is no production Windows or Linux host in this tree.
   manages its credential helper; the [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) adds
   the folder Chromium keeps its data in (`root`).
 - The platform declares its engines, in one place and in order: the first is the browser's engine. The
-  [macOS entry point](../apps/shell/src/macos/main.ts) passes `runRune({ engines: [chromium, webKit] })`,
+  [macOS entry point](../apps/shell/src/macos/main.ts) provides `[chromium, webKit]`,
   or `[webKit]` with `BARK_ENGINE=webkit` or without the framework in `Frameworks` beside the native
-  binary's folder ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)). [`Rune.ts`](../apps/shell/src/macos/Rune.ts)
+  binary's folder ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)). [`Rune.ts`](../apps/shell/src/rune/Rune.ts)
   imports no adapter.
 - The [native line](../apps/shell/src/engine/portable/native.ts) (`nativeLine`) has one table of serials and
   a channel per engine (`pages(engine, root)`), each a `PageTransport` whose commands and requests carry the
@@ -113,7 +156,10 @@ a registered browser app to appear in that picker. The development executable ca
 
 ### Native mods and motion
 
-Each mounted mod runs its bundle in a separate [JavaScriptCore helper](../apps/ui/native/rune/Widget.swift).
+Each mounted mod runs its bundle in a separate process using
+[JavaScriptCore](../apps/ui/native/rune/Widget.swift) on macOS and
+[QuickJS](../apps/shell/native/widget/src/main.rs) on Windows and Linux.
+Both load the [same globals](../apps/ui/native/rune/widget-prelude.js) and Effect UI adapter.
 Its [Effect UI adapter](../packages/mod-ui/src/rune.ts) sends control trees to the
 [widget host](../apps/ui/src/rune/Widgets.ts). The host checks IDs, nesting, size and message rate.
 It assigns native IDs and binds state writes to the mounting profile and installation. Rune clips each
@@ -441,8 +487,8 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 - `bun run dev --smoke` checks each engine the build has on a profile and check site of its own
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts), from `macos/engines.ts`): each run
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
-  the sites whose rule says so, and WebKit's runs WebKit alone. Offscreen the two run at once; on screen they take turns, since a press goes to the
-  window in front. Each line says which engine it is of (`[chromium]`, `[webkit]`).
+  the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so the visible window has focus
+  and offscreen replays have the GPU to themselves. Each line says which engine it is of (`[chromium]`, `[webkit]`).
   `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener and a page's media sound are
   checked in both; Find selecting its match and Web Audio heard in WebKit alone, and an element's full
   screen filling the window in Chromium alone, when Chromium grants it to the window (see [Chromium in Rune](rune-chromium.md)); clearing a search
@@ -519,7 +565,7 @@ Start with [the contracts](../packages/engine/src/Engine.ts) and
 - [`Desktop`](../packages/engine/src/Desktop.ts) supplies platform services such as paths and dialogs.
 
 Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`, as
-[the macOS host](../apps/shell/src/macos/Rune.ts) does. Supply updates and incoming links at launch.
+[the shared Rune host](../apps/shell/src/rune/Rune.ts) does. Supply updates and incoming links at launch.
 
 A host declares which engines it has, in one place and in order: the first is the browser's engine, and
 the only other list is Chromium then WebKit, the pair `EngineTrial` is made for. Its entry point passes

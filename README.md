@@ -47,7 +47,8 @@ for more. Report bugs and ask for features on
 
 ## Quick start
 
-Bark builds and runs only on macOS. Install [Bun](https://bun.sh) 1.2.14 or later, Node 24, a current
+For [Windows and Linux development builds](docs/engines.md#development-on-windows-and-linux), see the Rune host guide.
+On macOS, install [Bun](https://bun.sh) 1.2.14 or later, Node 24, a current
 Rust toolchain and the Xcode command line tools. From the repository root, run
 
 ```sh

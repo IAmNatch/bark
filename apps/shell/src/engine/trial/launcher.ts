@@ -1,14 +1,14 @@
 /**
  * Development only: runs Bark Rune's smoke test against the local check site, once for each engine the
- * build has (`builtEngines`), each on a throwaway profile and a check site of its own.
+ * build has (passed by the build script), each on a throwaway profile and a check site of its own.
  *
  * Each run makes its engine the browser's (`BARK_ENGINE`), with the platform's engines after it: Chromium's
  * opens the check site in Chromium, with WebKit for the sites whose rule says so, and WebKit's runs WebKit
  * alone. Where the native process was built without Chromium only WebKit's runs.
  * `BARK_SMOKE_ENGINES=webkit` or `=chromium` picks one.
  *
- * Offscreen (`BARK_RUNE_INPUT=offscreen`) the runs are hidden windows that share nothing, and run at
- * once. On screen they take turns: a press is delivered to the window in front, and only one can be.
+ * Run one engine at a time. Visible windows need focus, and hidden windows still share
+ * the GPU when replaying each input in a separate Rune process.
  */
 import { fork } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -16,15 +16,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
-import { engineTag } from "@bark/engine"
-import { builtEngines } from "../../macos/engines.ts"
 import { serveCheck } from "./check.ts"
 import { writeElectronFixture } from "./electron-fixture.ts"
 
 /** An engine's run, by its tag. */
 type Engine = string
 
-const built: ReadonlyArray<Engine> = builtEngines.map(engineTag)
+const built: ReadonlyArray<Engine> = process.argv.slice(2)
 const asked = process.env.BARK_SMOKE_ENGINES?.split(",").map((each) => each.trim())
 const missing = asked?.filter((engine) => !built.includes(engine)) ?? []
 if (missing.length > 0)
@@ -46,7 +44,7 @@ const stop = () => {
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop)
 
-/** Each line a run writes, marked with its engine, so that runs at once can be told apart. */
+/** Each line a run writes, marked with its engine. */
 const mark = (from: Readable | null, engine: Engine, to: NodeJS.WriteStream) => {
 	if (!from) return
 	createInterface({ input: from }).on("line", (line) => to.write(`[${engine}] ${line}\n`))
@@ -94,19 +92,17 @@ const run = async (engine: Engine) => {
 	return false
 }
 
-const limit = 90_000 * (offscreen ? 1 : engines.length)
+const limit = 90_000 * engines.length
 setTimeout(() => {
 	console.error("Engine trial timed out")
 	stop()
 }, limit).unref()
 
 const passed: Array<boolean> = []
-if (offscreen) passed.push(...(await Promise.all(engines.map(run))))
-else
-	for (const engine of engines) {
-		// A run stopped or timed out ends the trial: the next engine's run is not started.
-		if (stopping) break
-		passed.push(await run(engine))
-	}
+for (const engine of engines) {
+	// A run stopped or timed out ends the trial: the next engine's run is not started.
+	if (stopping) break
+	passed.push(await run(engine))
+}
 if (stopping || passed.length < engines.length || passed.includes(false)) process.exitCode = 1
 else console.log("Smoke passed in", engines.join(" and "))

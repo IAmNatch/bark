@@ -12,7 +12,7 @@ const native = (answer: (request: Readonly<Record<string, unknown>>) => Effect.E
 	const lines: Array<unknown> = []
 	const requests: Array<Readonly<Record<string, unknown>>> = []
 	const desktop = nativeDesktop(
-		(line) => lines.push(JSON.parse(line)),
+		(command) => lines.push(command),
 		(request) => {
 			requests.push(request)
 			return answer(request)

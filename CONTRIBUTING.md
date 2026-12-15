@@ -66,7 +66,7 @@ that interaction on changes. Press `r` to rerun manually or `q` to quit. The com
   exercise both Rune surfaces with the browser and memory engine. See [Checking Rune](docs/engines.md#checking-rune)
   for focused runs, visual captures and example flows.
 - For AppKit event routing and native page behavior, extend the Rune smoke run
-  ([`macos/Rune.ts`](apps/shell/src/macos/Rune.ts) and [`engine/trial`](apps/shell/src/engine/trial)). Run
+  ([`rune/Rune.ts`](apps/shell/src/rune/Rune.ts) and [`engine/trial`](apps/shell/src/engine/trial)). Run
   `bun run test:rune:native` on macOS. It uses a disposable profile.
 
 ## License

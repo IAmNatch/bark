@@ -34,6 +34,9 @@ export const offscreenInput = (binary: string) => {
 					"--fixture",
 					"--script",
 					script,
+					// The tap starts at 100 ms and releases at 180 ms. Capture after
+					// release instead of rendering Rune's extra second of idle frames.
+					...(tap ? ["--at", "0.25"] : []),
 					"--size",
 					width + "x" + height,
 					"--scale",
@@ -47,7 +50,12 @@ export const offscreenInput = (binary: string) => {
 					timeout: 5000,
 				},
 			)
-			if (run.status !== 0) throw new Error(run.stderr)
+			if (run.status !== 0) {
+				const reason = run.error?.message ?? run.signal ?? "exit " + run.status
+				throw new Error(`Rune fixture for node ${id} failed (${reason})\n${run.stderr}`, {
+					cause: run.error,
+				})
+			}
 			const rect = scene(readFileSync(join(dir, "scene.json"), "utf8")).elements.find(
 				(el) => el.key === String(id),
 			)?.rect

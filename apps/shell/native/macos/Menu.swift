@@ -2,7 +2,7 @@ import AppKit
 import BarkHost
 
 // Bark sends the full menu whenever it changes. A selection returns as app-action to
-// macos/Rune.ts, where Bark routes the action to the focused window.
+// rune/Rune.ts, where Bark routes the action to the focused window.
 //
 // A shortcut is shown beside its action, but the keyboard's are `shortcut`'s in `AppHost.swift`, which
 // takes each key first: the menu bar never runs an action from a key, so none runs twice, and a key

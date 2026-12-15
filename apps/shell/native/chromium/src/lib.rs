@@ -1,8 +1,8 @@
 //! Chromium pages beside WebKit's, through the Chromium Embedded Framework (CEF), in a build with the
 //! `chromium` feature.
 //!
-//! A Chromium page is a windowed CEF browser: an `NSView` of Chromium's own inside the container
-//! `Pages.swift` makes, so AppKit stacks, clips and focuses it as it does a `WKWebView`. The shell
+//! A Chromium page is a windowed CEF browser in a container owned by the native host.
+//! AppKit, Win32 and X11 handle window placement and focus. The shell
 //! speaks to it with the commands and events every page has (`transport.ts`). Every command meant for
 //! Chromium names `engine: "chromium"`, and only those reach here; every line said from here names it
 //! too, so the shell never takes an event, an answer or a download of Chromium's for WebKit's. A page's
@@ -10,23 +10,33 @@
 //! knows (a script's value, a picture of it) goes through the DevTools protocol, which the browser
 //! process speaks without code of ours in the renderer.
 //!
-//! The framework is loaded from `Frameworks/` beside the executable's folder, as in an app bundle. In
-//! Bark.app Chromium's helper processes run from `bark-rune Helper.app` and its variants beside it, sandboxed
-//! (`helper/`); a bare executable, as a workspace run builds, runs them as itself (`child`), unsandboxed. CEF shares the main thread's run
-//! loop: it asks for its work to be done (`on_schedule_message_pump_work`) and the main queue does it.
+//! Installed macOS builds use sandboxed helper apps beside the framework. Workspace builds
+//! run helpers from the same executable (`child`). CEF shares Rune's main event thread.
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::install;
+#[cfg(target_os = "macos")]
+use macos::*;
+#[cfg(not(target_os = "macos"))]
+pub mod desktop;
+#[cfg(not(target_os = "macos"))]
+use desktop::*;
+
+mod extensions;
 mod popups;
 mod sound;
 mod tabs;
 
 use cef::*;
 use serde_json::{Value, json};
-
-mod extensions;
+#[cfg(target_os = "macos")]
+use std::ffi::{CStr, CString, c_char};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::c_void,
     io::Write,
     path::PathBuf,
     rc::Rc,
@@ -34,52 +44,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Where the framework is: `Frameworks` beside the folder of the executable, as in an app bundle.
-fn framework() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let path = exe
-        .parent()?
-        .join("../Frameworks/Chromium Embedded Framework.framework");
-    path.exists().then(|| path.canonicalize().ok()).flatten()
-}
-
-/// The helper Chromium runs its other processes with in an app bundle: `bark-rune Helper.app` beside
-/// the framework (`scripts/pack-rune.sh`). CEF names it after this executable, and Chromium takes a
-/// renderer's and the GPU process's variant, `bark-rune Helper (Renderer).app` and `(GPU)`, from that
-/// name. `None` for a bare executable, as a workspace run builds, which is its own helper (`child`).
-fn helper() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let name = format!("{} Helper", exe.file_name()?.to_string_lossy());
-    let path = framework()?
-        .parent()?
-        .join(format!("{name}.app/Contents/MacOS/{name}"));
-    path.exists().then_some(path)
-}
-
-/// Loads the framework, once. `false` when this build has none beside it.
-fn load() -> bool {
-    thread_local!(static LOADED: Cell<Option<bool>> = const { Cell::new(None) });
-    LOADED.with(|loaded| {
-        if let Some(done) = loaded.get() {
-            return done;
-        }
-        let done = framework().is_some_and(|path| {
-            let Ok(path) = CString::new(
-                path.join("Chromium Embedded Framework")
-                    .to_string_lossy()
-                    .as_bytes(),
-            ) else {
-                return false;
-            };
-            // SAFETY: the path is a C string that lives through the call.
-            load_library(Some(unsafe { &*path.as_ptr() })) == 1
-        });
-        if done {
-            let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-        }
-        loaded.set(Some(done));
-        done
-    })
+#[cfg(not(target_os = "windows"))]
+fn sandbox_info() -> *mut c_void {
+    std::ptr::null_mut()
 }
 
 /// Runs Chromium's helper process this is, when it is one (`--type=…`), and gives its exit code.
@@ -95,106 +62,17 @@ pub fn child() -> Option<i32> {
     Some(execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
-        std::ptr::null_mut(),
+        sandbox_info().cast(),
     ))
-}
-
-unsafe extern "C" {
-    /// Gives the app the methods Chromium asks of `NSApp` (`CrAppControlProtocol`), in `Pages.swift`.
-    fn bark_chromium_app();
-    /// Hands Swift the function it sends Chromium's commands to.
-    fn bark_chromium_install(command: extern "C" fn(*const c_char, *mut c_void));
-    /// Gives back the container Swift lent a page (`passRetained`), once Chromium is done with it.
-    fn bark_chromium_release(id: i64, view: *mut c_void);
-    /// Takes Chromium's view out of a page's container, which ends its browser.
-    fn bark_chromium_teardown(view: *mut c_void);
-    /// A container for a sweeper (`with_target`), in no window, lent as a page's is (`passRetained`).
-    fn bark_chromium_container() -> *mut c_void;
-    /// Shows a page's dialog as a sheet over its window, and gives `done` the answer once (`dialog`).
-    fn bark_chromium_dialog(
-        id: i64,
-        kind: *const c_char,
-        origin: *const c_char,
-        message: *const c_char,
-        fill: *const c_char,
-        context: *mut c_void,
-        done: extern "C" fn(*mut c_void, bool, *const c_char),
-    );
-    /// Takes away the page's dialogs, answered as dismissed.
-    fn bark_chromium_dismiss(id: i64);
-    static _dispatch_main_q: c_void;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: extern "C" fn(*mut c_void),
-    );
-    fn dispatch_after_f(
-        when: u64,
-        queue: *const c_void,
-        context: *mut c_void,
-        work: extern "C" fn(*mut c_void),
-    );
-    fn dispatch_time(when: u64, delta: i64) -> u64;
-    fn pthread_main_np() -> i32;
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
-    fn _exit(code: i32) -> !;
-    /// Whether the app says what it uses a permission for (`Pages.swift`).
-    fn bark_chromium_described(permission: *const c_char) -> bool;
-    /// The name of the app that opens a link, copied with `strdup`, or null.
-    fn bark_chromium_app_for(url: *const c_char) -> *mut c_char;
-    /// Opens a link in the app the system opens it in.
-    fn bark_chromium_open(url: *const c_char);
-    /// WebKit's script for where a page's icon may be, copied with `strdup`.
-    fn bark_chromium_icon_script() -> *mut c_char;
-    /// Fetches the first of the addresses (a JSON array) that is a picture, and gives `done` it, or "".
-    fn bark_chromium_icon(
-        candidates: *const c_char,
-        context: *mut c_void,
-        done: extern "C" fn(*mut c_void, *const c_char),
-    );
-    fn CC_SHA256(data: *const c_void, len: u32, digest: *mut u8) -> *mut u8;
-    fn free(pointer: *mut c_void);
-}
-
-/// Offers Chromium pages to Swift when this build has the framework beside it.
-pub fn install() {
-    if framework().is_some() {
-        // SAFETY: called on the main thread once the window is up; Swift keeps the function.
-        unsafe { bark_chromium_install(command) };
-    }
 }
 
 /// Whether Chromium was shut down (`shutdown`): nothing of it is called after.
 static SHUT: AtomicBool = AtomicBool::new(false);
 
-/// Puts `work` on the main queue after `delay_ms` (0 or less: as soon as the queue gets to it).
-fn dispatch(delay_ms: i64, context: *mut c_void, work: extern "C" fn(*mut c_void)) {
-    // SAFETY: the main queue lives as long as the process; `work` owns the context.
-    unsafe {
-        let queue = &raw const _dispatch_main_q;
-        if delay_ms <= 0 {
-            dispatch_async_f(queue, context, work);
-        } else {
-            dispatch_after_f(
-                dispatch_time(0, delay_ms.saturating_mul(1_000_000)),
-                queue,
-                context,
-                work,
-            );
-        }
-    }
-}
-
 extern "C" fn run_boxed(context: *mut c_void) {
     // SAFETY: `context` is the box `later` or `on_main` leaked, run once.
     let work = unsafe { Box::from_raw(context.cast::<Box<dyn FnOnce()>>()) };
     work();
-}
-
-fn on_main_thread() -> bool {
-    // SAFETY: a plain query of the calling thread.
-    unsafe { pthread_main_np() != 0 }
 }
 
 /// Runs `work` on the main thread after `delay_ms`, asked from the main thread: what it holds never
@@ -260,6 +138,8 @@ fn pump() {
         return;
     }
     do_message_loop_work();
+    #[cfg(target_os = "linux")]
+    desktop::drain_events();
     PUMPING.with(|pumping| pumping.set(false));
     if AGAIN.with(|again| again.replace(false)) {
         schedule_pump(0);
@@ -374,20 +254,43 @@ impl Drop for Then {
     }
 }
 
-/// The container Swift made for a page, which Rust holds until Chromium is done with it.
+/// The container the native host made for a page, which Rust holds until Chromium is done with it.
 #[derive(Clone, Copy)]
 struct Container(*mut c_void);
+impl Container {
+    fn child(self) -> WindowInfo {
+        // Use the embedded browser style for native child windows. The Chrome
+        // runtime expects a tab strip and a Chrome-owned top-level window.
+        let info = WindowInfo {
+            #[cfg(not(target_os = "macos"))]
+            runtime_style: RuntimeStyle::ALLOY,
+            ..Default::default()
+        };
+        info.set_as_child(
+            self.handle(),
+            &Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+        )
+    }
 
-/// Gives Swift back the container of the page `id`.
-fn release(id: i64, container: Container) {
-    // SAFETY: on the main thread; each container Swift lent is given back once, here.
-    unsafe { bark_chromium_release(id, container.0) }
-}
-
-/// Ends a browser by taking its view away, as its close asks (`do_close`).
-fn teardown(container: Container) {
-    // SAFETY: on the main thread, with a container Rust still holds.
-    unsafe { bark_chromium_teardown(container.0) }
+    fn handle(self) -> sys::cef_window_handle_t {
+        #[cfg(target_os = "macos")]
+        {
+            self.0.cast()
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.0 as u64
+        }
+        #[cfg(target_os = "windows")]
+        {
+            sys::HWND(self.0.cast())
+        }
+    }
 }
 
 /// Closes the browser `key`, which is closing: Chromium is told, and its view goes unless the close
@@ -669,7 +572,9 @@ struct State {
     sweepers: HashMap<i64, Sweeper>,
     next_sweeper: i64,
     /// The dialogs pages wait on, by the token Swift answers with, with the page that showed each.
+    #[cfg(target_os = "macos")]
     dialogs: HashMap<u64, (i64, JsdialogCallback)>,
+    #[cfg(target_os = "macos")]
     next_dialog: u64,
 }
 
@@ -702,34 +607,13 @@ fn start(root: &str) -> bool {
     if SHUT.load(Ordering::Acquire) || !load() {
         return false;
     }
-    // SAFETY: on the main thread, before CEF reads `NSApp`.
-    unsafe { bark_chromium_app() };
-    let Some(framework) = framework() else {
+    let Some(platform) = platform_settings() else {
         return false;
     };
-    // In Bark.app the helpers run sandboxed, each entering the sandbox before it loads the framework,
-    // and CEF finds them by this executable's name (`helper`): a path given to it would run every
-    // process from that one helper, not the variant each kind needs (a renderer's may JIT). A bare
-    // executable runs its helpers as itself, which cannot enter the sandbox.
-    let bundled = helper().is_some();
-    let subprocess = if bundled {
-        PathBuf::new()
-    } else {
-        std::env::current_exe().unwrap_or_default()
-    };
-    // The app the helpers belong to: `Frameworks` is in its `Contents`.
-    let bundle = bundled
-        .then(|| framework.parent()?.parent()?.parent().map(PathBuf::from))
-        .flatten()
-        .unwrap_or_default();
     let root = PathBuf::from(root);
     let settings = Settings {
-        no_sandbox: i32::from(!bundled),
         external_message_pump: 1,
         command_line_args_disabled: 1,
-        browser_subprocess_path: CefString::from(subprocess.to_string_lossy().as_ref()),
-        main_bundle_path: CefString::from(bundle.to_string_lossy().as_ref()),
-        framework_dir_path: CefString::from(framework.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         persist_session_cookies: 1,
         log_severity: LogSeverity::WARNING,
@@ -740,9 +624,7 @@ fn start(root: &str) -> bool {
                 .unwrap_or_default()
                 .as_str(),
         ),
-        keychain_service_name: CefString::from("Bark Chromium Safe Storage"),
-        keychain_account_name: CefString::from("Bark"),
-        ..Default::default()
+        ..platform
     };
     // Before CEF starts, which may say its context is up while it does (`on_context_initialized`).
     STATE.with(|state| {
@@ -758,7 +640,7 @@ fn start(root: &str) -> bool {
         Some(args.as_main_args()),
         Some(&settings),
         Some(&mut app),
-        std::ptr::null_mut(),
+        sandbox_info().cast(),
     ) != 1
     {
         eprintln!("Chromium did not start");
@@ -802,12 +684,7 @@ pub fn shutdown() {
     };
     // No run loop turns while the app quits: what CEF's work lets go of goes in a pool of its own.
     let work = || {
-        // SAFETY: a pool pushed and popped around work on this, the main thread.
-        unsafe {
-            let pool = objc_autoreleasePoolPush();
-            do_message_loop_work();
-            objc_autoreleasePoolPop(pool);
-        }
+        shutdown_work();
         std::thread::sleep(Duration::from_millis(5));
     };
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -860,6 +737,9 @@ pub fn shutdown() {
         if !SHUT_DOWN.load(Ordering::Acquire) {
             eprintln!("Chromium's shutdown took over {SHUTDOWN_MS} ms: Bark ends without it");
             // SAFETY: ends the process at once, as Rune's own fast exit does.
+            unsafe extern "C" {
+                fn _exit(code: i32) -> !;
+            }
             unsafe { _exit(0) }
         }
     });
@@ -907,21 +787,6 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
         .entry(profile.into())
         .or_insert_with(|| Known::load(file));
     Some(made)
-}
-
-/// Gives a Chromium command to its page, from Swift. `view` is the container a new page goes into, which
-/// Swift lends for as long as Chromium needs it (`release`).
-extern "C" fn command(json: *const c_char, view: *mut c_void) {
-    // SAFETY: Swift passes a C string that lives through this synchronous call.
-    let text = unsafe { CStr::from_ptr(json) }.to_str().ok();
-    let cmd = text.and_then(|text| serde_json::from_str::<Value>(text).ok());
-    match cmd {
-        Some(cmd) => apply(&cmd, view),
-        // A container lent with a command that cannot be read is given back at once.
-        None if !view.is_null() => release(0, Container(view)),
-        None => {}
-    }
-    beat();
 }
 
 fn string(cmd: &Value, key: &str) -> Option<String> {
@@ -1116,15 +981,7 @@ fn submit(id: i64) {
             "Chromium has no session for the profile",
         );
     };
-    let info = WindowInfo::default().set_as_child(
-        container.0.cast(),
-        &Rect {
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
-        },
-    );
+    let info = container.child();
     // With Bark's patch, a page is a tab of Chrome's in a Chrome window that is the container's window
     // (`tabs.rs`); in stock CEF, Chrome style with a parent view is refused and the page is Alloy style.
     // An extension's popup is no tab, and stays Alloy style.
@@ -1206,6 +1063,8 @@ fn made(id: i64, browser: Browser) {
     });
     match outcome {
         Some(Made::Live(url, media)) => {
+            #[cfg(not(target_os = "macos"))]
+            desktop::created(id, &browser);
             emit("Ready", id, json!({}));
             tabs::watch_actions(key, action_changed);
             let load = move |browser: &Browser| {
@@ -1267,6 +1126,7 @@ fn dispose(id: i64) {
         Some(Gone::Queued(container)) => release(id, container),
         Some(Gone::Live(page)) => {
             forget_questions(id);
+            #[cfg(target_os = "macos")]
             forget_dialogs(id);
             sound::forget(id);
             // The windows it opened close with it, as a WebKit page's do.
@@ -2250,7 +2110,10 @@ fn with_target(profile: &str, then: Targeted) {
         return then(Err("Chromium has no session for the profile".into()));
     };
     // SAFETY: on the main thread; Swift lends the container until it is given back (`release`).
+    #[cfg(target_os = "macos")]
     let view = unsafe { bark_chromium_container() };
+    #[cfg(not(target_os = "macos"))]
+    let view = desktop::container();
     if view.is_null() {
         return then(Err(
             "Chromium has nowhere to clear the profile's data".into()
@@ -2273,15 +2136,7 @@ fn with_target(profile: &str, then: Targeted) {
     }) else {
         return release(0, container);
     };
-    let info = WindowInfo::default().set_as_child(
-        container.0.cast(),
-        &Rect {
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
-        },
-    );
+    let info = container.child();
     let mut client = BarkClient::make(id);
     if browser_host_create_browser(
         Some(&info),
@@ -2525,15 +2380,23 @@ fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
             PermissionRequestResult::DENY
         }),
         ("external", Question::External(url)) => {
+            #[cfg(not(target_os = "macos"))]
+            if allowed && app_for(&url).is_some() {
+                bark_desktop::open_link(&url)
+            }
             with(|state| {
                 state
                     .pages
                     .get_mut(&id)
                     .map(|page| page.external_answered = Some(Instant::now()))
             });
+            #[cfg(target_os = "macos")]
             if allowed && let Ok(url) = CString::new(url) {
                 // SAFETY: a C string that lives through the call, on the main thread.
-                unsafe { bark_chromium_open(url.as_ptr()) }
+                #[cfg(target_os = "macos")]
+                unsafe {
+                    bark_chromium_open(url.as_ptr())
+                }
             }
         }
         // An answer of another kind than the question: it stays asked.
@@ -2568,16 +2431,6 @@ fn forget_questions(id: i64) {
             Question::External(_) => {}
         }
     }
-}
-
-/// Whether the app says what it uses `permission` for (its `Info.plist`), without which macOS ends it
-/// when a page asks: a bare executable says nothing, so nobody is asked.
-fn described(permission: &str) -> bool {
-    let Ok(name) = CString::new(permission) else {
-        return false;
-    };
-    // SAFETY: a C string that lives through the call, on the main thread.
-    unsafe { bark_chromium_described(name.as_ptr()) }
 }
 
 /// The scheme, host and port of `url`, lowercased, with the port of a scheme that has its own filled in.
@@ -2701,15 +2554,7 @@ fn fingerprint(info: &Sslinfo) -> String {
     };
     let mut bytes = vec![0; der.size()];
     der.data(Some(&mut bytes), 0);
-    let mut digest = [0u8; 32];
-    // SAFETY: the digest has the 32 bytes SHA-256 writes; the bytes live through the call.
-    unsafe {
-        CC_SHA256(
-            bytes.as_ptr().cast(),
-            bytes.len() as u32,
-            digest.as_mut_ptr(),
-        )
-    };
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
     format!(
         "sha256/{}",
         base64::engine::general_purpose::STANDARD.encode(digest)
@@ -2735,22 +2580,6 @@ const WEB_SCHEMES: [&str; 15] = [
     "devtools",
     "view-source",
 ];
-
-/// The name of the app that opens `url`, when one does.
-fn app_for(url: &str) -> Option<String> {
-    let url = CString::new(url).ok()?;
-    // SAFETY: a C string that lives through the call; Swift gives a copy of its own, or null.
-    let name = unsafe { bark_chromium_app_for(url.as_ptr()) };
-    if name.is_null() {
-        return None;
-    }
-    // SAFETY: a C string Swift made with `strdup`, freed once read.
-    let text = unsafe { CStr::from_ptr(name) }
-        .to_string_lossy()
-        .into_owned();
-    unsafe { free(name.cast()) };
-    Some(text)
-}
 
 /// The page went to a link another app opens: it stays where it is, and the shell asks the person,
 /// one question at a time, and none for a while after one is answered. A frame asks only when a
@@ -3215,6 +3044,7 @@ wrap_app! {
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
             // by every run in the workspace, would ask for the login password each time. Only Bark.app,
             // which is signed and stays the same app, uses the keychain.
+            #[cfg(target_os = "macos")]
             if helper().is_none() {
                 line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
@@ -3363,6 +3193,7 @@ struct Handlers {
     requests: RequestHandler,
     downloads: DownloadHandler,
     permissions: PermissionHandler,
+    #[cfg(target_os = "macos")]
     dialogs: JsdialogHandler,
 }
 
@@ -3372,6 +3203,9 @@ wrap_client! {
     }
 
     impl Client {
+        #[cfg(not(target_os="macos"))]
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {Some(desktop::keyboard())}
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(self.handlers.display.clone())
         }
@@ -3396,6 +3230,7 @@ wrap_client! {
         fn permission_handler(&self) -> Option<PermissionHandler> {
             Some(self.handlers.permissions.clone())
         }
+        #[cfg(target_os = "macos")]
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(self.handlers.dialogs.clone())
         }
@@ -3414,6 +3249,7 @@ impl BarkClient {
             requests: BarkRequests::new(),
             downloads: BarkDownloads::new(),
             permissions: BarkPermissions::new(),
+            #[cfg(target_os = "macos")]
             dialogs: BarkDialogs::new(),
         })
     }
@@ -3521,6 +3357,7 @@ wrap_load_handler! {
                 emit("Start", id, json!({}));
             } else if !loading && was && !failed {
                 emit("Finish", id, json!({}));
+                #[cfg(target_os = "macos")]
                 resolve_icon(id);
             }
         }
@@ -3596,6 +3433,10 @@ wrap_display_handler! {
     struct BarkDisplay;
 
     impl DisplayHandler {
+        #[cfg(not(target_os="macos"))]
+        fn on_favicon_urlchange(&self,browser:Option<&mut Browser>,icon_urls:Option<&mut CefStringList>){
+            desktop::favicon(browser,icon_urls);
+        }
         fn on_address_change(
             &self,
             browser: Option<&mut Browser>,
@@ -3642,72 +3483,6 @@ wrap_display_handler! {
             emit("FullScreen", id, json!({ "value": fullscreen == 1 }));
         }
     }
-}
-
-/// Finds a loaded page's icon as WebKit's pages find theirs: the page says where its icons may be
-/// (WebKit's `iconCandidates`, run in the page), and Swift fetches the first that is a picture, with no
-/// cookies and apart from every profile (`fetchIcon`), and draws it as the sidebar does, SVG too. An icon
-/// that arrives once the page has another document is dropped.
-fn resolve_icon(id: i64) {
-    let page = with(|state| {
-        state
-            .pages
-            .get(&id)
-            .map(|page| (page.commits, page.url.clone()))
-    });
-    let Some((commits, url)) = page.flatten() else {
-        return;
-    };
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return;
-    }
-    let script = ICON_SCRIPT.with(|script| script.clone());
-    let params =
-        json!({ "expression": format!("(() => {{\n{script}\n}})()"), "returnByValue": true });
-    devtools(
-        id,
-        "Runtime.evaluate",
-        params,
-        Box::new(move |id, result| {
-            let Ok(Value::Array(candidates)) = evaluated(result) else {
-                return;
-            };
-            let Ok(text) = CString::new(Value::Array(candidates).to_string()) else {
-                return;
-            };
-            let context = Box::into_raw(Box::new((id, commits))).cast::<c_void>();
-            // SAFETY: Swift calls `found` once, on the main thread, with the context given here.
-            unsafe { bark_chromium_icon(text.as_ptr(), context, found) };
-        }),
-    );
-    extern "C" fn found(context: *mut c_void, picture: *const c_char) {
-        // SAFETY: the context is the box `resolve_icon` made, given back exactly once.
-        let (id, commits) = *unsafe { Box::from_raw(context.cast::<(i64, u64)>()) };
-        // SAFETY: Swift passes a NUL-terminated string that lives for this call.
-        let picture = unsafe { CStr::from_ptr(picture) }
-            .to_string_lossy()
-            .into_owned();
-        let current = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
-        if current == Some(commits) {
-            emit("Favicon", id, json!({ "icon": picture }));
-        }
-    }
-}
-
-thread_local! {
-    /// WebKit's script for where a page's icon may be, from Swift once.
-    static ICON_SCRIPT: String = {
-        // SAFETY: Swift returns a `strdup` copy, freed here once it is read.
-        unsafe {
-            let copy = bark_chromium_icon_script();
-            if copy.is_null() {
-                return String::new();
-            }
-            let script = CStr::from_ptr(copy).to_string_lossy().into_owned();
-            free(copy.cast());
-            script
-        }
-    };
 }
 
 /// What a browser's close is, when Chromium asks (`do_close`).
@@ -3791,6 +3566,8 @@ wrap_life_span_handler! {
                 state.ids.get(&key).map_or(Closing::Nothing, |id| Closing::Asked(*id))
             })
             .unwrap_or(Closing::Nothing);
+            #[cfg(not(target_os="macos"))]
+            if matches!(closing, Closing::Ours(_)) { return 0; }
             match closing {
                 Closing::Ours(Some(container)) => teardown(container),
                 // As a WebKit page's `window.close()` is: the shell closes it, or keeps it.
@@ -3820,6 +3597,7 @@ wrap_life_span_handler! {
             let Some((id, container, unasked)) = gone else { return };
             if unasked {
                 forget_questions(id);
+                #[cfg(target_os = "macos")]
                 forget_dialogs(id);
                 sound::forget(id);
                 popups::close_of(Some(id));
@@ -3834,6 +3612,7 @@ wrap_life_span_handler! {
 /// Shows the page `id`'s dialog (`kind`: `alert`, `confirm`, `prompt`, or `leave` before it unloads) as a
 /// WebKit page's is (`PageDialogs`), and answers Chromium once the sheet is answered. Chromium may take
 /// the dialog away first (`forget_dialogs`): an answer after that settles nothing.
+#[cfg(target_os = "macos")]
 fn dialog(
     id: i64,
     kind: &str,
@@ -3879,6 +3658,7 @@ fn dialog(
 
 /// The page `id`'s dialogs are over (it closed, or Chromium dropped them): each callback goes unanswered,
 /// which Chromium takes as dismissed, and Swift takes the sheets away.
+#[cfg(target_os = "macos")]
 fn forget_dialogs(id: i64) {
     let had = with(|state| {
         let before = state.dialogs.len();
@@ -3888,10 +3668,14 @@ fn forget_dialogs(id: i64) {
     .unwrap_or(false);
     if had {
         // SAFETY: on the main thread.
-        unsafe { bark_chromium_dismiss(id) }
+        #[cfg(target_os = "macos")]
+        unsafe {
+            bark_chromium_dismiss(id)
+        }
     }
 }
 
+#[cfg(target_os = "macos")]
 wrap_jsdialog_handler! {
     struct BarkDialogs;
 
@@ -3947,6 +3731,7 @@ wrap_jsdialog_handler! {
 
         fn on_reset_dialog_state(&self, browser: Option<&mut Browser>) {
             if let Some(id) = popups::dialog_owner(browser) {
+                #[cfg(target_os = "macos")]
                 forget_dialogs(id);
                 forget_agent_dialogs(id);
             }
@@ -3960,6 +3745,8 @@ wrap_focus_handler! {
     impl FocusHandler {
         fn on_got_focus(&self, browser: Option<&mut Browser>) {
             if let Some(id) = page_of(browser) {
+                #[cfg(not(target_os="macos"))]
+                bark_desktop::page_active(id);
                 emit("Focus", id, json!({}));
             }
         }

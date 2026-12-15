@@ -1,6 +1,6 @@
 import { ProfileFailed, ProfileLock } from "./profile.ts"
 import { webAddress } from "../web-address.ts"
-import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { runeDocument } from "@bark/ui/rune/Document"
 import { Done, Heard, nameOf, reading, type Reading } from "@bark/ui/rune/Reader"
 import { pictureResources } from "@bark/ui/rune/Pictures"
@@ -11,16 +11,13 @@ import type { Input } from "@bark/ui/rune/Host"
 import { splitDrag } from "@bark/ui/rune/SplitDrag"
 import { join } from "node:path"
 import { homedir } from "node:os"
-import { nativeDesktop, nativeSync, webPicture } from "./Desktop.ts"
-import { installAppMenu } from "./app-menu.ts"
 import { SystemAppearance } from "./Appearance.ts"
 import { paintEnvironment, themePaint } from "@bark/ui/rune/Styles"
 import { shownTheme } from "@bark/ui/theme"
 import { Desktop } from "@bark/engine/desktop"
 import type { Page } from "@bark/engine"
 import { Channel } from "@bark/protocol/channels"
-import { Cause, Effect, Exit, FiberSet, Layer, Option, Ref, Schedule, Schema } from "effect"
-import { spawnSync } from "node:child_process"
+import { Cause, Effect, Exit, FiberSet, Layer, Option, Schedule, Schema } from "effect"
 import {
 	budget,
 	CrashReports,
@@ -37,57 +34,27 @@ import { Browser } from "../browser.ts"
 import { serveControl } from "../control/Control.ts"
 import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
-import { MacUpdater } from "./Updater.ts"
 import { SyncHost } from "../sync/host.ts"
 import { nativeLayers } from "../engine/portable/platform.ts"
-import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
 import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
-import { appBundle, nativeBinary } from "./bundle.ts"
-import type { NativeEngine } from "../engine/portable/native.ts"
-import { revealLabel } from "../download-files.ts"
+import { RunePlatform } from "./Platform.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
 import { checkElectronSignIns, checkPages, checkWidevine } from "../engine/trial/pages.ts"
 
-/**
- * The installed app this runs from (`bundle.ts`): its version, baked in by `scripts/rune.ts`, and its
- * resources. Run from the workspace it is `undefined`, and Bark says it is "dev".
- */
-const packaged =
-	appBundle === undefined
-		? undefined
-		: {
-				version: process.env.BARK_VERSION ?? "dev",
-				resourcesPath: join(appBundle, "Contents", "Resources"),
-			}
-/**
- * Whether the native process runs from an app bundle, which the system can make the default browser and
- * which may name the camera and the location. Run from the workspace it is a bare executable.
- */
-const bundled = existsSync(nativeBinary) && realpathSync(nativeBinary).includes(".app/Contents/")
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
 const RESYNCS = 3
-/**
- * How long the person may take over macOS's question whether Bark is to be the default browser: past it
- * the native side is taken to be stuck, and Bark is not the default.
- */
-const DEFAULT_BROWSER_ANSWER = "2 minutes"
-
 /**
  * One run of the browser on a native process of its own, until the browser quits or the process goes.
  * `restarted` when the last one crashed: the browser comes back as it was saved.
  */
-const launch = (
-	engines: RuneEngines,
-	restarted: boolean,
-	defaultBrowser: Ref.Ref<boolean>,
-	incoming: ReturnType<typeof linkInbox>,
-	start: URL | undefined,
-) =>
+const launch = (restarted: boolean, start: URL | undefined) =>
 	Effect.gen(function* () {
+		const platform = yield* RunePlatform
+		const { engines, binary, incoming } = platform
 		const reports = yield* CrashReports
 		const supervisor = yield* RuneSupervisor
 		const profile = yield* ProfileLock
@@ -112,7 +79,7 @@ const launch = (
 		const axAnswers = new Map<number, string>()
 		let receivedIcon = false
 		const replay =
-			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(nativeBinary) : undefined
+			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(binary) : undefined
 		let input: ((event: typeof Input.Type) => boolean) | undefined
 		/** Takes what the native process said that is the shell's; the rest is the page engine's. */
 		const heard = (said: RuneLine) =>
@@ -168,12 +135,6 @@ const launch = (
 		/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
 		const answerQuit = (going: boolean) =>
 			write(JSON.stringify({ op: "terminate", id: windowId, value: going }))
-		/** Whether the native process answered yes; no when it could not say (`Desktop.swift`). */
-		const askedYes = (request: Readonly<Record<string, unknown>>) =>
-			ask(request).pipe(
-				Effect.map((answer) => answer === true),
-				Effect.orElseSucceed(() => false),
-			)
 		/** The native process was asked to go: its exit is no crash. */
 		let stopped = false
 		const quitNow = () => {
@@ -213,7 +174,7 @@ const launch = (
 				presentToast(state)
 			},
 		)
-		/** The theme's scheme, which the AppKit parts Bark draws (the sidebar's blur, alerts, choosers) take. */
+		/** The theme's scheme, which native controls (the sidebar's blur, alerts, choosers) take. */
 		let lastScheme: string | undefined
 		const presentScheme = (state: BrowserState) => {
 			const scheme = shownTheme(state).backdrop.scheme
@@ -266,12 +227,14 @@ const launch = (
 			(id, url) => dispatch({ _tag: "Resource", id, url }),
 			(id, url, side) =>
 				runFork(
-					Effect.map(webPicture(ask, url, side), (png) =>
-						pictures.receive(
-							id,
-							"image/png",
-							Option.getOrElse(png, () => ""),
-						),
+					Effect.map(
+						platform.picture?.(ask, url, side) ?? Effect.succeed(Option.none<string>()),
+						(png) =>
+							pictures.receive(
+								id,
+								"image/png",
+								Option.getOrElse(png, () => ""),
+							),
 					),
 				),
 		)
@@ -319,7 +282,7 @@ const launch = (
 								id,
 								write,
 								(channel, payload) => dispatch({ _tag: "Message", id, channel, payload }),
-								replay ? nativeBinary : undefined,
+								replay ? binary : undefined,
 								import.meta.dirname,
 								pictures.stream((patch) =>
 									write("surface " + id + " " + JSON.stringify(patch)),
@@ -351,7 +314,7 @@ const launch = (
 						write(JSON.stringify({ op: "focusShell", id: windowId }))
 					return
 				}
-				// The main Rune layer is the window background. AppKit composites the remaining
+				// The main Rune layer is the window background. The host composites the remaining
 				// native panels and website views in their requested order above it.
 				if (cmd.op === "stack" && main !== undefined) {
 					const pages = cmd.pages.slice(cmd.pages.indexOf(main) + 1)
@@ -364,84 +327,51 @@ const launch = (
 			"about:blank",
 			smoke ? emptyImports : undefined,
 			incoming,
-			MacUpdater,
+			platform.updater,
 		).pipe(
-			// Bark Sync's folder and its key in the Keychain (`Desktop.swift`). A smoke run asks no one.
-			Layer.provide(smoke ? Layer.empty : Layer.succeed(SyncHost, nativeSync(ask))),
+			// Only hosts with a secure key store provide sync.
+			Layer.provide(
+				smoke || !platform.sync ? Layer.empty : Layer.succeed(SyncHost, platform.sync(ask)),
+			),
 			Layer.provideMerge(
 				nativeLayers({
 					chrome,
 					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
 					engines: [browserPages, ...otherPages],
 					desktop: {
-						...(packaged && { packaged }),
-						// A smoke run asks no one anything: it keeps the stand-ins.
-						...(!smoke && {
-							...nativeDesktop(write, ask, askAtOnce),
-							// With someone to ask, the browser decides each quit (`Leaving` in `AppHost.swift`).
-							quits: { asked: () => !unasked, answered: answerQuit },
-						}),
-						// The menus AppKit would pop up are drawn by Rune, as a tab's is.
 						drawsMenus: true,
-						platform: "darwin",
-						drawsWindowButtons: !packaged && process.env.BARK_DRAWN_BUTTONS === "1",
-						reportsAppResignation: true,
-						revealLabel: revealLabel("darwin"),
-						// A profile of its own choosing (a smoke run's, a test's) keeps its downloads to itself.
 						...(process.env.BARK_PROFILE_DIR === undefined && {
 							downloads: join(homedir(), "Downloads"),
 						}),
-						nativeToasts: true,
-						// A bundle asks the system, which asks the person; a bare executable cannot be a browser, and
-						// opens the settings where one is chosen.
-						defaultBrowserRoute: bundled ? "Direct" : "Settings",
-						// The native process reads nothing until its window is up, and the browser asks as it starts:
-						// until then the last answer stands, and the browser asks again as its window takes the focus.
-						isDefaultBrowser: Effect.suspend(() =>
-							attached
-								? askedYes({ op: "isDefaultBrowser", id: 0 }).pipe(
-										Effect.timeoutOrElse({
-											duration: "3 seconds",
-											orElse: () => Effect.succeed(false),
-										}),
-										Effect.tap((yes) => Ref.set(defaultBrowser, yes)),
-									)
-								: Ref.get(defaultBrowser),
-						),
-						// macOS asks the person, who takes their time; one that never answers is no default browser.
-						makeDefaultBrowser: askedYes({ op: "makeDefaultBrowser", id: 0 }).pipe(
-							Effect.timeoutOption(DEFAULT_BROWSER_ANSWER),
-							Effect.asVoid,
-						),
-						setDockIcon: (path) => {
-							if (!existsSync(path)) return false
-							write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
-							return true
-						},
+						...platform.desktop(native, () => attached, smoke),
+						...(!smoke &&
+							platform.holdsQuit && { quits: { asked: () => !unasked, answered: answerQuit } }),
 						prefersReducedMotion: () => reduceMotion,
-						animateSidebar(duration, move) {
-							const generation = ++slideId
-							const clock = (ms: number) =>
-								write(
-									JSON.stringify({
-										op: "sidebarClock",
-										id: windowId,
-										generation,
-										duration: ms,
-									}),
-								)
-							sidebarTick = (progress) => {
-								const left = move(progress)
-								if (progress < 1) write("sidebar " + left)
-							}
-							sidebarTick(0)
-							clock(duration)
-							return () => {
-								sidebarTick = undefined
-								clock(0)
-								write("sidebar end")
-							}
-						},
+						...(platform.sidebarClock && {
+							animateSidebar(duration, move) {
+								const generation = ++slideId
+								const clock = (ms: number) =>
+									write(
+										JSON.stringify({
+											op: "sidebarClock",
+											id: windowId,
+											generation,
+											duration: ms,
+										}),
+									)
+								sidebarTick = (progress) => {
+									const left = move(progress)
+									if (progress < 1) write("sidebar " + left)
+								}
+								sidebarTick(0)
+								clock(duration)
+								return () => {
+									sidebarTick = undefined
+									clock(0)
+									write("sidebar end")
+								}
+							},
+						}),
 						appearance: appearance.current,
 						appearanceChanges: appearance.changes,
 					},
@@ -454,7 +384,7 @@ const launch = (
 			// The socket agents and the `bark` command connect to, while agent control is on.
 			yield* serveControl
 			// The menu bar's menus, which follow the browser (`app-menu.ts`).
-			yield* installAppMenu(browser, write)
+			if (platform.menu) yield* platform.menu(browser, write)
 			// From here what nothing else caught is logged in the browser, which reports it as it does its own
 			// errors, when the user shares usage (`telemetry.ts`).
 			yield* reports.throughBrowser
@@ -1105,9 +1035,7 @@ const launch = (
 	}).pipe(
 		Effect.scoped,
 		// The run's own native process and its window's appearance; a restart has new ones.
-		Effect.provide(
-			Layer.mergeAll(NativeBridge.layer(nativeBinary, incoming.deliver), SystemAppearance.layer),
-		),
+		Effect.provide(Layer.mergeAll(NativeBridge.layer, SystemAppearance.layer)),
 	)
 
 /** What the native side's lines do once the browser is up (`mainLoop`). */
@@ -1127,83 +1055,57 @@ interface Running {
 	readonly routeSplitDrag: ReturnType<typeof splitDrag>
 }
 
-/** The native process's alert for `askNow`, which blocks until it is answered: what it printed. */
-function askAtOnce(alert: string) {
-	const asked = spawnSync(nativeBinary, ["--ask", alert], { encoding: "utf8" })
-	return asked.status === 0 ? asked.stdout : undefined
-}
-
-/**
- * The engines a platform has, in its order: the first is the browser's engine, and a second is the other
- * engine of `EngineTrial` (`engines` in `portable/platform.ts`).
- */
-type RuneEngines = readonly [NativeEngine, ...Array<NativeEngine>]
-
 /**
  * Bark on Rune, with the pages of each engine the platform has on the native process's line. The platform
- * says which (`macos/main.ts`); nothing here knows one engine from another.
+ * entry point provides the engine list through RunePlatform.
  */
-export const runRune = async ({ engines }: { readonly engines: RuneEngines }) => {
-	const address = process.argv[2]
-	const start = address && webAddress(address)
-	if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
-	/**
-	 * Links from other apps (`Links` in `Desktop.swift`), the one that launched Bark first, and those Bark's
-	 * own menus open in a Little Arc: each waits for the browser, through a restart too.
-	 */
-	const incoming = linkInbox()
-	// The links that launched the app, which its launcher heard before the native process was up
-	// (`native/launcher.swift`), one `open-url` or `open-file` line each.
-	for (const line of (process.env.BARK_LAUNCH_LINKS ?? "").split("\n")) {
-		const link = linkFromOtherApp(line)
-		if (link !== undefined) incoming.deliver(link)
-	}
-	delete process.env.BARK_LAUNCH_LINKS
-	// And those it heard once the shell had started, down the shell's standard input.
-	if (process.env.BARK_LAUNCH_LINKS_STDIN === "1") followLaunchLinks(process.stdin, incoming.deliver)
-	delete process.env.BARK_LAUNCH_LINKS_STDIN
-	const ran = await Effect.runPromiseExit(
+export const runRune = (layer: Layer.Layer<RunePlatform>) =>
+	Effect.runPromise(
 		Effect.gen(function* () {
-			const supervisor = yield* RuneSupervisor
-			/** What the native process last said of whether Bark is the default browser, through a restart too. */
-			const defaultBrowser = yield* Ref.make(false)
-			return yield* supervisor.run((restarted) =>
-				launch(engines, restarted, defaultBrowser, incoming, start || undefined),
-			)
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(
-				Layer.mergeAll(RuneSupervisor.layer, ProfileLock.layer(smoke, packaged !== undefined)).pipe(
-					Layer.provideMerge(CrashReports.layer(smoke)),
+			const platform = yield* RunePlatform
+			const { packaged } = platform
+			const address = process.argv[2]
+			const start = address && webAddress(address)
+			if (address && !start) throw new Error("Expected an HTTP or HTTPS address")
+			const ran = yield* Effect.exit(
+				Effect.gen(function* () {
+					const supervisor = yield* RuneSupervisor
+					return yield* supervisor.run((restarted) => launch(restarted, start || undefined))
+				}).pipe(
+					Effect.scoped,
+					Effect.provide(
+						Layer.mergeAll(RuneSupervisor.layer, ProfileLock.layer(smoke)).pipe(
+							Layer.provideMerge(CrashReports.layer(smoke)),
+						),
+					),
 				),
-			),
-		),
-	)
-	if (Exit.isFailure(ran)) {
-		// The browser could not start, or failed: said on the console, and by an alert in the installed app,
-		// which has no terminal. What failed once it was up was reported in it too (`mainLoop`).
-		Effect.runSync(Effect.logError("Bark failed", ran.cause))
-		const profileFailed = Cause.findErrorOption(ran.cause).pipe(
-			Option.filter((error) => error instanceof ProfileFailed),
-		)
-		// A profile another Bark has is said even in a smoke run of the installed app, as it always was.
-		if (packaged !== undefined && (!smoke || Option.isSome(profileFailed)))
-			askAtOnce(
-				JSON.stringify({
-					kind: "Warning",
-					message: Option.isSome(profileFailed)
-						? "Bark could not open your profile"
-						: "Bark quit unexpectedly",
-					detail: Option.isSome(profileFailed)
-						? profileFailed.value.message
-						: (Cause.pretty(ran.cause).split("\n")[0] ?? ""),
-					buttons: ["Quit"],
-					defaultButton: 0,
-					cancelButton: null,
-					checkbox: null,
-				}),
 			)
-		process.exitCode = 1
-	} else if (ran.value !== undefined) process.exitCode = 1
-	if (process.connected) process.disconnect?.()
-}
+			if (Exit.isFailure(ran)) {
+				// The browser could not start, or failed: said on the console, and by an alert in the installed app,
+				// which has no terminal. What failed once it was up was reported in it too (`mainLoop`).
+				yield* Effect.logError("Bark failed", ran.cause)
+				const profileFailed = Cause.findErrorOption(ran.cause).pipe(
+					Option.filter((error) => error instanceof ProfileFailed),
+				)
+				// A profile another Bark has is said even in a smoke run of the installed app, as it always was.
+				if (packaged !== undefined && (!smoke || Option.isSome(profileFailed)))
+					platform.alert?.(
+						JSON.stringify({
+							kind: "Warning",
+							message: Option.isSome(profileFailed)
+								? "Bark could not open your profile"
+								: "Bark quit unexpectedly",
+							detail: Option.isSome(profileFailed)
+								? profileFailed.value.message
+								: (Cause.pretty(ran.cause).split("\n")[0] ?? ""),
+							buttons: ["Quit"],
+							defaultButton: 0,
+							cancelButton: null,
+							checkbox: null,
+						}),
+					)
+				process.exitCode = 1
+			} else if (ran.value !== undefined) process.exitCode = 1
+			if (process.connected) process.disconnect?.()
+		}).pipe(Effect.provide(layer)),
+	)

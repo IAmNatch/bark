@@ -12,9 +12,17 @@
 		"packages/mod-ui": {
 			"entry": ["examples/*/widget.ts", "src/*.typetest.ts", "src/rune.ts"]
 		},
+		"apps/ui": {
+			// Prepended to the widget bundle by the Rune build.
+			"entry": ["native/rune/widget-prelude.js"]
+		},
 		"apps/shell": {
+			// Native packaging tools supplied by Rust and Debian.
+			"ignoreBinaries": ["rustc", "dpkg", "dpkg-deb"],
 			"entry": [
 				"src/macos/main.ts",
+				"src/desktop/main.ts",
+				"src/desktop/smoke.ts",
 				"src/engine/trial/launcher.ts",
 				// Built on its own into `dist/rune/shot-stage.js`, which a styled shot's page runs.
 				"src/control/shot/stage/main.ts"

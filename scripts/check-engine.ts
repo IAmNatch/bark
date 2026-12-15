@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from "node:path"
 import { parseSync, Visitor } from "oxc-parser"
 
 // Check every source file, including type-only dependencies that disappear from the bundle.
-// The macOS entry point wires the renderer, engine and desktop together.
+// Each platform entry point wires the renderer, engine and desktop together.
 const roots = [
 	"apps/ui/src",
 	"apps/shell/src",
@@ -15,19 +15,18 @@ const roots = [
 ]
 const layer = (file: string) => {
 	if (file.startsWith("packages/mod-ui/examples/") && file.endsWith(".bark.json")) return "mod-ui"
-	if (file === "apps/shell/src/macos/main.ts") return "entry"
+	if (file === "apps/shell/src/macos/main.ts" || file === "apps/shell/src/desktop/main.ts") return "entry"
 	if (file === "apps/ui/src/rune/flow.ts" || file === "apps/ui/src/test-browser-play.ts")
 		return "integration-test"
-	if (
-		file === "apps/shell/src/macos/Rune.ts" ||
-		file === "apps/shell/src/macos/NativeBridge.ts" ||
-		file === "apps/shell/src/macos/Updater.ts"
-	)
-		return "host"
+	if (file.startsWith("apps/shell/src/rune/")) return "host"
+	if (file === "apps/shell/src/macos/Updater.ts") return "updater"
+	if (file === "apps/shell/src/desktop/smoke.ts") return "desktop-smoke"
+	if (file.startsWith("apps/shell/src/desktop/")) return "desktop/native"
 	if (file === "apps/shell/src/sync/host.ts") return "sync-host"
 	if (file.startsWith("apps/shell/src/macos/")) return "desktop"
 	if (/^apps\/shell\/src\/(windows|linux)\//.test(file)) return "desktop/" + file.split("/")[3]
-	if (file.startsWith("apps/shell/src/engine/trial/") || file.endsWith("/test-browser.ts")) return "trial"
+	if (file === "apps/shell/src/engine/portable/test-browser.ts") return "test-host"
+	if (file.startsWith("apps/shell/src/engine/trial/")) return "trial"
 	if (file.startsWith("apps/shell/src/engine/")) {
 		const adapter = file.split("/")[4]
 		return !adapter || adapter.endsWith(".ts") || adapter === "portable" || adapter === "webauthn"
@@ -47,11 +46,14 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["portable", ["engine"]],
 	["adapter", ["portable", "engine"]],
 	["desktop", ["portable", "engine", "sync-host"]],
-	["host", ["sync-host", "browser", "desktop", "portable", "engine", "ui", "rune", "trial"]],
+	["updater", ["browser", "engine"]],
+	["host", ["sync-host", "browser", "portable", "engine", "ui", "rune", "trial"]],
+	["desktop-smoke", ["desktop/native", "portable", "adapter/chromium"]],
+	["test-host", ["browser", "portable", "engine", "trial", "adapter/chromium"]],
 	// Trials run the browser against the engines a build really has, as the host does: they wire Chromium's
 	// adapter beside the memory host's WebKit, and the smoke launcher asks the macOS build which it has.
 	["trial", ["browser", "portable", "engine", "adapter/chromium", "desktop"]],
-	["integration-test", ["browser", "portable", "trial", "ui", "rune"]],
+	["integration-test", ["test-host", "browser", "portable", "trial", "ui", "rune"]],
 ])
 const errors: string[] = []
 const shared = new Set(["ui", "browser-state", "protocol", "engine", "mod-ui"])
@@ -59,7 +61,7 @@ const scan = new Bun.Transpiler({ loader: "ts" })
 for (const root of roots) {
 	for await (const name of new Bun.Glob("**/*.ts").scan(root)) {
 		if (name.endsWith(".test.ts")) continue
-		const file = root + "/" + name
+		const file = root + "/" + name.replaceAll("\\", "/")
 		const from = layer(file)
 		if (!from || from === "entry") continue
 		const source = await Bun.file(file).text()
@@ -94,7 +96,10 @@ for (const root of roots) {
 				continue
 			}
 			if (!specifier.startsWith(".") && !specifier.startsWith("@bark/")) continue
-			const target = relative(process.cwd(), Bun.resolveSync(specifier, resolve(dirname(file))))
+			const target = relative(
+				process.cwd(),
+				Bun.resolveSync(specifier, resolve(dirname(file))),
+			).replaceAll("\\", "/")
 			const to = layer(target)
 			if (
 				to === from ||
@@ -112,9 +117,9 @@ const swiftImport =
 	/^\s*(?:(?:@\w+|public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/gm
 for (const root of ["apps/ui/native/rune", "apps/shell/native"]) {
 	for await (const name of new Bun.Glob("**/*.swift").scan(root)) {
-		const file = root + "/" + name
+		const file = root + "/" + name.replaceAll("\\", "/")
 		if (file === "apps/shell/native/macos/Compose.swift") continue
-		const desktop = name.startsWith("macos/")
+		const desktop = file.startsWith("apps/shell/native/macos/")
 		const renderer = root === "apps/ui/native/rune"
 		const source = await Bun.file(file).text()
 		for (const [, module] of source.matchAll(swiftImport)) {

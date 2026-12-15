@@ -18,37 +18,6 @@ let schedule: @convention(block) (Double, Double) -> Void = { id, ms in
 js.exceptionHandler = { _, _ in exit(1) }
 js.setObject(post, forKeyedSubscript: "__post" as NSString)
 js.setObject(schedule, forKeyedSubscript: "__schedule" as NSString)
-js.evaluateScript(
-  """
-    class TextEncoder {
-      encode(text=""){return Uint8Array.from(unescape(encodeURIComponent(text.toWellFormed())),c=>c.charCodeAt(0))}
-    }
-    class TextDecoder {
-      decode(bytes=new Uint8Array()){return decodeURIComponent(escape(Array.from(new Uint8Array(bytes),n=>String.fromCharCode(n)).join("")))}
-    }
-    let nextTimer=0;
-    const timers=new Map();
-    function setTimeout(fn,ms=0,...args){
-      const id=++nextTimer;
-      timers.set(id,()=>{timers.delete(id);fn(...args)});
-      __schedule(id,ms);
-      return id
-    }
-    function clearTimeout(id){timers.delete(id)}
-    function setInterval(fn,ms=0,...args){
-      const id=++nextTimer;
-      timers.set(id,()=>{fn(...args);if(timers.has(id))__schedule(id,ms)});
-
-      __schedule(id,ms);
-      return id
-    }
-    const clearInterval=clearTimeout;
-    function __tick(id){timers.get(id)?.()}
-    function queueMicrotask(fn){Promise.resolve().then(fn)}
-    const performance={now:()=>Date.now()};
-    const navigator={platform:'MacIntel'};
-    const console={log(){},warn(){},info(){},debug(){},error(){}};
-  """)
 js.evaluateScript(try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8))
 guard let receive = js.objectForKeyedSubscript("__receive"), !receive.isUndefined else { exit(1) }
 // End a wedged realm even if it has already posted its initial tree.

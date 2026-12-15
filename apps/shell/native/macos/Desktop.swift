@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 // the window itself so pages can still observe changes to it.
 var themeAppearance: NSAppearance?
 
-// The system services Bark's desktop contract asks of AppKit (`macos/Desktop.ts`): alerts, the file
+// The system services Bark's desktop contract asks of AppKit (`rune/Desktop.ts`): alerts, the file
 // picker, the share sheet, the Finder, pictures on the clipboard and from the web, a file dragged
 // out of the window and the Dock's progress bar. A request carries a `serial` and is answered once
 // with `reply`. Everything is asked over the main window.
@@ -70,7 +70,7 @@ private func ask(_ cmd: Object, _ serial: Int, _ window: NSWindow) {
   }
 }
 
-/// An alert its asker waits on, unable to take an answer later (`askNow` in `macos/Desktop.ts`): a
+/// An alert its asker waits on, unable to take an answer later (`askNow` in `rune/Desktop.ts`): a
 /// process of its own shows it in front of the other apps and gives back the button pressed.
 @_cdecl("bark_ask_now")
 public func askNow(_ json: UnsafePointer<CChar>) -> Int32 {

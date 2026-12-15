@@ -411,7 +411,7 @@ export interface PageTransportDefinition {
 /**
  * The host's side that draws the browser itself: its windows and the UI's views, the UI's scheme, the
  * clipboard and the Dock, and the events of each (a window's `Size`, `Key`, `Close`; `Resigned`; a UI
- * view's `Ready`). On Rune it is Rune's (`macos/Rune.ts`), whichever engine draws the pages.
+ * view's `Ready`). On Rune it is Rune's (`rune/Rune.ts`), whichever engine draws the pages.
  */
 export interface ChromeTransportDefinition {
 	/** Can this renderer inspect its own UI documents? Independent of page developer tools. */
