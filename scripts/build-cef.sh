@@ -2,7 +2,9 @@
 # Builds the Chromium Embedded Framework from source with the codecs stock CEF leaves out (H.264, AAC),
 # at exactly the CEF commit the `cef` crate ships, so the result is a drop-in for the framework it downloads.
 #
-#   scripts/build-cef.sh [arm64|x64]          (default: this Mac's arch)
+#   scripts/build-cef.sh [arm64|x64] [automate-git flags…]   (default: this Mac's arch)
+#
+# Flags after the arch go to CEF's automate-git.py: --force-update after a sync that was cut short, say.
 #
 # BARK_CEF_ROOT (default ~/Developer/bark-chromium) holds depot_tools and the checkout: about 120 GB for one
 # arch, more for both. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
@@ -14,6 +16,7 @@
 set -euo pipefail
 
 ARCH=${1:-$(uname -m | sed 's/x86_64/x64/')}
+(( $# )) && shift
 CEF_BRANCH=8127
 CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
 ROOT=${BARK_CEF_ROOT:-$HOME/Developer/bark-chromium}
@@ -45,4 +48,5 @@ python3 $ROOT/automate-git.py \
 	--with-pgo-profiles \
 	--no-chromium-history \
 	--no-distrib-docs \
-	--build-log-file
+	--build-log-file \
+	"$@"
