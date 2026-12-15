@@ -15,14 +15,8 @@ mkdirSync("dist/rune", { recursive: true })
  */
 const MINIMUM_MACOS = "13.0"
 if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
-/**
- * The Mac the native process is built for: this one's, or `BARK_MAC_ARCH` (`arm64` or `x64`) when packing
- * for the other, whose `bark-rune` is then in `dist/rune/<triple>/release`. The helpers are built for both.
- */
-const crossArch = mac && process.env.BARK_MAC_ARCH !== undefined && process.env.BARK_MAC_ARCH !== process.arch
-if (crossArch && process.env.BARK_MAC_ARCH !== "arm64" && process.env.BARK_MAC_ARCH !== "x64")
-	throw new Error("BARK_MAC_ARCH is arm64 or x64")
-const rustTarget = process.env.BARK_MAC_ARCH === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"
+// Bark for Mac is for Apple Silicon only, and is built on it.
+if (mac && process.arch !== "arm64") throw new Error("Bark for Mac builds on Apple Silicon only")
 const time = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 const run = (cmd: string[]) => {
 	const result = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit", stdin: "inherit" })
@@ -47,16 +41,10 @@ for (const n of [1, 2, 3]) {
 	const file = "intro-specks-" + n + ".png"
 	await Bun.write("dist/rune/" + file, Bun.file("../ui/src/grain/" + file))
 }
-/** Builds a Swift helper for both Macs, as one universal binary, once its source changes. */
+/** Builds a Swift helper, once its source changes. */
 const swiftHelper = (source: string, out: string, flags: ReadonlyArray<string> = []) => {
 	if (time(source) <= time(out)) return
-	const slices = ["arm64", "x86_64"].map((arch) => {
-		const slice = `${out}-${arch}`
-		run(["swiftc", ...flags, "-target", `${arch}-apple-macos${MINIMUM_MACOS}`, source, "-o", slice])
-		return slice
-	})
-	run(["lipo", "-create", ...slices, "-output", out])
-	for (const slice of slices) Bun.spawnSync(["rm", "-f", slice])
+	run(["swiftc", ...flags, "-target", `arm64-apple-macos${MINIMUM_MACOS}`, source, "-o", out])
 }
 if (mac) swiftHelper("../ui/native/rune/Widget.swift", "dist/rune/widget", ["-O"])
 else {
@@ -114,8 +102,6 @@ const desktopSmoke = !mac && process.argv.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
 const framework = "Chromium Embedded Framework.framework"
-/** The folder the `cef` crate unpacks the framework for the Mac being built for into. */
-const cefArch = rustTarget.startsWith("x86_64") ? "x86_64" : "aarch64"
 run([
 	"cargo",
 	"build",
@@ -125,7 +111,6 @@ run([
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
 	"dist/rune",
-	...(crossArch ? ["--target", rustTarget] : []),
 	...(process.platform === "win32" ? ["--example", "bark_windows", "--features", "windows-bootstrap"] : []),
 	...(chromium ? [] : ["--no-default-features"]),
 ])
@@ -137,7 +122,7 @@ if (process.platform === "win32") {
 if (mac) rmSync(frameworks, { recursive: true, force: true })
 if (mac && chromium) {
 	const [found] = [
-		...new Bun.Glob(`*/cef_macos_${cefArch}/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
+		...new Bun.Glob(`*/cef_macos_aarch64/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
 	]
 	if (found === undefined) throw new Error("Cargo left no Chromium Embedded Framework in dist/rune/cef")
 	mkdirSync(frameworks, { recursive: true })

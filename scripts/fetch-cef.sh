@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Usage: scripts/fetch-cef.sh <arm64|x64> <stock framework>
+# Usage: scripts/fetch-cef.sh <stock framework>
 #
-# Prints the Chromium Embedded Framework to pack for the arch: Bark's build of it (scripts/build-cef.sh,
+# Prints the Chromium Embedded Framework to pack, for Apple Silicon: Bark's build of it (scripts/build-cef.sh,
 # with the codecs and Bark's patches, which make Bark's pages Chrome's own tabs so extensions work in
-# full), or, when chromium/cef-build.json has none for the arch, the stock framework the `cef` crate
+# full), or, when chromium/cef-build.json has none, the stock framework the `cef` crate
 # downloaded, with a warning. BARK_CEF=stock packs the stock one anyway.
 #
 # Bark's builds are assets of a release on this repo (the manifest's tag, made by scripts/package-cef.sh),
@@ -11,8 +11,8 @@
 # bark-rune is built against the crate's headers. They are kept in apps/shell/dist/cef-builds, by SHA-256.
 set -euo pipefail
 
-ARCH=${1:?usage: scripts/fetch-cef.sh <arm64|x64> <stock framework>}
-STOCK=${2:?usage: scripts/fetch-cef.sh <arm64|x64> <stock framework>}
+STOCK=${1:?usage: scripts/fetch-cef.sh <stock framework>}
+ARCH=arm64
 ROOT=${0:A:h:h}
 MANIFEST=$ROOT/chromium/cef-build.json
 REPO=${BARK_SOURCE_REPO:-Makisuo/bark}

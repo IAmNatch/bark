@@ -114,7 +114,7 @@ export const MacUpdater = Layer.effect(
 
 		/** The running app: `Bark.app`, two folders above its resources. */
 		const app = dirname(dirname(desktop.resourcesPath))
-		const feed = desktop.isPackaged ? feedUrlOf(process.env, process.arch) : undefined
+		const feed = desktop.isPackaged ? feedUrlOf(process.env) : undefined
 		const writable = yield* fs.access(dirname(app), { writable: true }).pipe(
 			Effect.as(true),
 			Effect.orElseSucceed(() => false),

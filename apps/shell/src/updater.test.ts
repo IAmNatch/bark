@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { describe, expect, it } from "vitest"
 import { resolveUpdateFeed } from "./updater.ts"
-import { DEFAULT_FEED_URL, feedUrlOf, versionLabel } from "./updates.ts"
+import { DEFAULT_FEED_URL, versionLabel } from "./updates.ts"
 
 const release = (tag_name: string, prerelease: boolean, draft = false) => ({ tag_name, prerelease, draft })
 
@@ -45,8 +45,6 @@ describe("beta updates", () => {
 		]
 		const folder = "https://github.com/Makisuo/bark-releases/releases/download/v0.1.10/"
 		expect(await lookup(releases)).toEqual({ url: folder + "RELEASES.json", beta: true })
-		const intel = await lookup(releases, feedUrlOf({}, "x64"))
-		expect(intel.url).toBe(folder + "RELEASES-x64.json")
 	})
 
 	it("keeps beta users on stable when it is newer or there is no beta", async () => {

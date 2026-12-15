@@ -1,10 +1,10 @@
 name: Release
 
 # Releases Bark: tags the version (also bumps main for stable), packs the signed, notarized Rune app for
-# Apple Silicon and Intel (scripts/pack-rune.sh) and publishes both as one release on the public releases
-# repo, with each arch's update feed (RELEASES.json and RELEASES-x64.json), a copy of each installer under a
-# name without the version (Bark-mac-arm64.dmg…, which releases/latest/download/ always serves) and
-# SHA256SUMS of every file. It publishes nothing unless both builds and feeds are there. Beta builds are
+# Apple Silicon (scripts/pack-rune.sh; Bark has no Intel app) and publishes it as a release on the public
+# releases repo, with its update feed (RELEASES.json), a copy of the installer under a name without the
+# version (Bark-mac-arm64.dmg, which releases/latest/download/ always serves) and SHA256SUMS of every
+# file. It publishes nothing unless the build and its feed are there. Beta builds are
 # prereleases on both repositories, and may be built from a branch other than main (`ref`), which a stable
 # release may not. `scripts/release.sh <version> [--beta [--ref <branch>]]` starts it, from that branch, so
 # the workflow that runs is the branch's own. Deploy
@@ -105,15 +105,11 @@ jobs:
                   fi
 
     mac:
-        name: macOS ${{ matrix.arch }}
+        name: macOS
         needs: prepare
-        # Both on Apple Silicon: the Intel app is cross-built (Rust's x86_64 target, Node's and Bun's x64
-        # builds, and the Swift helpers built for both).
+        # Apple Silicon.
         runs-on: macos-26
         timeout-minutes: 90
-        strategy:
-            matrix:
-                arch: [arm64, x64]
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
@@ -137,7 +133,7 @@ jobs:
               run: |
                   rustup toolchain install stable --profile minimal
                   rustup default stable
-                  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+                  rustup target add aarch64-apple-darwin
             - name: Load the signing certificate and notary key
               env:
                   MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
@@ -167,10 +163,10 @@ jobs:
                   NOTES: ${{ inputs.notes }}
               run: |
                   printf '%s' "$NOTES" > $RUNNER_TEMP/notes.md
-                  BARK_RELEASE_NOTES_FILE=$RUNNER_TEMP/notes.md scripts/pack-rune.sh --arch ${{ matrix.arch }}
+                  BARK_RELEASE_NOTES_FILE=$RUNNER_TEMP/notes.md scripts/pack-rune.sh
             - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
               with:
-                  name: bark-mac-${{ matrix.arch }}
+                  name: bark-mac
                   path: |
                       release/Bark-*.dmg
                       release/Bark-*.zip
@@ -197,20 +193,19 @@ jobs:
                   pattern: bark-*
                   path: release
                   merge-multiple: true
-            - name: Check both builds are there
+            - name: Check the build is there
               working-directory: release
               run: |
-                  for file in RELEASES.json RELEASES-x64.json Bark-$VERSION-arm64.{dmg,zip} Bark-$VERSION-x64.{dmg,zip}; do
+                  for file in RELEASES.json Bark-$VERSION-arm64.{dmg,zip}; do
                     [[ -f $file ]] || { echo "::error::$file is missing"; missing=1; }
                   done
                   [[ -z ${missing:-} ]]
-            # releases/latest/download/<name> serves the latest release's file of that name, so the installers
-            # under names without the version are links that always reach the newest (the landing page's).
-            - name: Name the installers for the latest release, and sum every file
+            # releases/latest/download/<name> serves the latest release's file of that name, so the installer
+            # under a name without the version is a link that always reaches the newest (the landing page's).
+            - name: Name the installer for the latest release, and sum every file
               working-directory: release
               run: |
                   cp Bark-$VERSION-arm64.dmg Bark-mac-arm64.dmg
-                  cp Bark-$VERSION-x64.dmg Bark-mac-x64.dmg
                   sha256sum -- * > $RUNNER_TEMP/SHA256SUMS
                   mv $RUNNER_TEMP/SHA256SUMS SHA256SUMS
                   cat SHA256SUMS
@@ -220,7 +215,7 @@ jobs:
                   NOTES: ${{ inputs.notes }}
               run: |
                   ls -la release
-                  BODY="Bark $VERSION for Mac (Apple Silicon and Intel, macOS 13+, signed and notarized). Open the DMG and drag Bark to Applications; it updates itself after that. SHA256SUMS lists every file's SHA-256."
+                  BODY="Bark $VERSION for Mac (Apple Silicon, macOS 13+, signed and notarized). Open the DMG and drag Bark to Applications; it updates itself after that. SHA256SUMS lists every file's SHA-256."
                   [[ -z $NOTES ]] || BODY+=$'\n\n'"$NOTES"
                   if [[ $BETA == true ]]; then
                     BODY="**Beta release.** Enable Beta updates in Settings → About to keep receiving prereleases."$'\n\n'"$BODY"

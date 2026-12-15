@@ -55,20 +55,15 @@ const assetUrl = (names: AssetNames, rest: string, stable?: string): string =>
 		Match.exhaustive,
 	)
 
-/** The files for the platform; on a Mac, the disk image for its chip first, and the other one under it. */
-export const downloadsFor = (platform: Platform, names: AssetNames, chip: MacChip = "Unknown"): Downloads => {
+/** The files for the platform. On a Mac, the disk image: Bark is for Apple silicon only. */
+export const downloadsFor = (platform: Platform, names: AssetNames): Downloads => {
 	const file = (rest: string, stable?: string) => assetUrl(names, rest, stable)
-	const appleSilicon = {
-		label: "Disk image for Apple silicon",
-		href: file("arm64.dmg", "Bark-mac-arm64.dmg"),
-	}
-	const intel = { label: "Disk image for Intel", href: file("x64.dmg", "Bark-mac-x64.dmg") }
 	return Match.value(platform).pipe(
 		Match.when("Mac", () => ({
-			primary: chip === "Intel" ? intel : appleSilicon,
-			others: [chip === "Intel" ? appleSilicon : intel],
+			primary: { label: "Disk image for Apple silicon", href: file("arm64.dmg", "Bark-mac-arm64.dmg") },
+			others: [],
 			install: "Open the disk image, drag Bark to Applications. It keeps itself up to date after that.",
-			requirements: "Apple silicon or Intel · macOS 13 or later",
+			requirements: "Apple silicon · macOS 13 or later",
 		})),
 		Match.when("Windows", () => ({
 			primary: { label: "Installer", href: file("win-x64.exe", "Bark-windows-x64.exe") },
@@ -107,46 +102,5 @@ export const detectPlatform = (userAgent: string, hint: string | undefined): Pla
 	return null
 }
 
-/**
- * Which chip a Mac has, as far as the browser lets on. Every Mac's user agent says "Intel", so it is
- * `Unknown` unless something else says.
- */
-export const MacChip = Schema.Literals(["AppleSilicon", "Intel", "Unknown"])
-export type MacChip = typeof MacChip.Type
-
-/** What a browser may say about the chip under it. */
-export interface ChipClues {
-	/** Chromium's `userAgentData.getHighEntropyValues(["architecture"])`: `arm` or `x86`. */
-	readonly architecture: string | undefined
-	/** The graphics card WebGL names: an Apple silicon Mac's is the chip itself (`Apple M2`). */
-	readonly renderer: string | undefined
-}
-
-/**
- * The Mac's chip from what its browser says. Chromium names the architecture; elsewhere the graphics card
- * WebGL names tells, unless the browser hides it (Safari says `Apple GPU` on every Mac), which leaves it
- * `Unknown`.
- */
-export const macChipOf = ({ architecture, renderer }: ChipClues): MacChip => {
-	if (architecture === "arm") return "AppleSilicon"
-	if (architecture === "x86") return "Intel"
-	if (renderer === undefined) return "Unknown"
-	if (/\bApple M\d/i.test(renderer)) return "AppleSilicon"
-	if (/Intel|AMD|Radeon|NVIDIA|GeForce/i.test(renderer)) return "Intel"
-	return "Unknown"
-}
-
-/** What the download button says for the platform: on a Mac, which chip its disk image is for. */
-export const offerLabelFor = (platform: Platform, chip: MacChip): string =>
-	Match.value(platform).pipe(
-		Match.when("Mac", () =>
-			Match.value(chip).pipe(
-				Match.when("AppleSilicon", () => "Download for Mac"),
-				Match.when("Intel", () => "Download for Intel Mac"),
-				Match.when("Unknown", () => "Download for Apple silicon"),
-				Match.exhaustive,
-			),
-		),
-		Match.whenOr("Windows", "Linux", (each) => `Download for ${each}`),
-		Match.exhaustive,
-	)
+/** What the download button says for the platform. */
+export const offerLabelFor = (platform: Platform): string => `Download for ${platform}`

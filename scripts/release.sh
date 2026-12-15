@@ -1,21 +1,21 @@
 #!/bin/zsh
 # Usage: scripts/release.sh <version> [--beta [--ref <branch>]]  e.g. scripts/release.sh 0.2.0
-#        scripts/release.sh <version> --dry-run [--arch x64]
+#        scripts/release.sh <version> --dry-run
 #
 # Releases Bark by starting the Release workflow (.github/workflows/release.yaml) for <version>, which
-# tags the version, packs the Mac app for Apple Silicon and Intel (scripts/pack-rune.sh) and publishes
-# both together on the public releases repo. --beta publishes a GitHub prerelease and leaves main and the
+# tags the version, packs the Mac app for Apple Silicon (scripts/pack-rune.sh; Bark has no Intel app) and
+# publishes it on the public releases repo. --beta publishes a GitHub prerelease and leaves main and the
 # stable download links alone, and --ref builds it from a branch other than main (pushed to origin), whose
 # own Release workflow runs. The notes are for Bark's users, not a list of commits: put what changed, as
 # Markdown, in BARK_RELEASE_NOTES_FILE. Needs `gh` signed in with access to run this repo's workflows.
 #
 # --dry-run packs the app here instead, at <version>, and publishes nothing: scripts/pack-rune.sh signs it
 # with the keychain's Developer ID Application identity and leaves the DMG, the zip of the signed app (not
-# notarized), the update feed and the app itself in release/. --arch x64 packs the Intel app. Needs Xcode
-# 26 or later, Rust and Google Chrome (for the installer's background).
+# notarized), the update feed and the app itself in release/. Needs an Apple Silicon Mac, Xcode 26 or
+# later, Rust and Google Chrome (for the installer's background).
 set -euo pipefail
 
-USAGE="usage: scripts/release.sh <version> [--beta [--ref <branch>] | --dry-run [--arch arm64|x64]]"
+USAGE="usage: scripts/release.sh <version> [--beta [--ref <branch>] | --dry-run]"
 VERSION=${1:?$USAGE}
 [[ $VERSION =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { echo "version must look like 1.2.3" >&2; exit 1; }
 shift
@@ -36,7 +36,8 @@ if [[ ${1:-} == --dry-run ]]; then
 	cp apps/shell/package.json "$BACKUP"
 	trap 'mv -f "$BACKUP" apps/shell/package.json' EXIT
 	sed -i '' "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" apps/shell/package.json
-	scripts/pack-rune.sh --dry-run "$@"
+	(( $# == 0 )) || { echo $USAGE >&2; exit 1; }
+	scripts/pack-rune.sh --dry-run
 	exit 0
 fi
 BETA=false

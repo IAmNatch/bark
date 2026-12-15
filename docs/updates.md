@@ -21,8 +21,9 @@ still tries stable and a manual check reports the error. Stable users and local 
 ## Update feeds
 
 There is no update server: each release on [bark-releases](https://github.com/Makisuo/bark-releases)
-carries a feed and the app, zipped, for each arch, and Bark reads the latest stable release's feed for its
-own (`releases/latest/download/RELEASES.json` on Apple Silicon, `RELEASES-x64.json` on Intel). The feed is
+carries a feed and the app, zipped, and Bark reads the latest stable release's feed
+(`releases/latest/download/RELEASES.json`). Bark is for Apple Silicon only; releases before the Rune app
+also carried `RELEASES-x64.json` for Intel Macs, which no newer release has. The feed is
 in Squirrel.Mac's JSON format: `currentRelease` names the newest version, and the release of that version
 names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update-feed.ts`).
 

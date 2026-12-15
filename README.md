@@ -37,7 +37,7 @@ and WebKit's for sites that play their video through FairPlay.
 
 ## Download
 
-Download Bark for Mac (Apple Silicon or Intel, macOS 13 or later) from
+Download Bark for Mac (Apple Silicon, macOS 13 or later) from
 [bark-releases](https://github.com/Makisuo/bark-releases/releases), open the disk image and drag Bark to
 Applications. It updates itself from then on ([Updates](docs/updates.md)). Coming from the Electron Bark,
 your sidebar, profiles, themes and sign-ins carry over (macOS asks once to let Bark read the old

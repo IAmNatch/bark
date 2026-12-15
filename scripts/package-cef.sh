@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Usage: scripts/package-cef.sh <arm64|x64> [--upload]
+# Usage: scripts/package-cef.sh [--upload]
 #
-# Packages the Chromium Embedded Framework scripts/build-cef.sh built for the arch as
-# release/cef/bark-cef-<cef>-<arch>.tar.xz and records its SHA-256 in chromium/cef-build.json, which
+# Packages the Chromium Embedded Framework scripts/build-cef.sh built, for Apple Silicon, as
+# release/cef/bark-cef-<cef>-arm64.tar.xz and records its SHA-256 in chromium/cef-build.json, which
 # scripts/fetch-cef.sh (so scripts/pack-rune.sh, and the Release workflow) packs in place of stock CEF.
 # --upload puts it on the release the manifest's tag names on this repo, made as a prerelease if it is not
 # there. A build of other patches goes under a new tag (cef-<cef>-bark.<n>, in the manifest): a tag's
@@ -12,9 +12,9 @@
 # downloads.
 set -euo pipefail
 
-ARCH=${1:?usage: scripts/package-cef.sh <arm64|x64> [--upload]}
-[[ $ARCH == (arm64|x64) ]] || { echo "usage: scripts/package-cef.sh <arm64|x64> [--upload]" >&2; exit 2; }
-UPLOAD=${2:-}
+UPLOAD=${1:-}
+[[ -z $UPLOAD || $UPLOAD == --upload ]] || { echo "usage: scripts/package-cef.sh [--upload]" >&2; exit 2; }
+ARCH=arm64
 ROOT=${0:A:h:h}
 MANIFEST=$ROOT/chromium/cef-build.json
 REPO=${BARK_SOURCE_REPO:-Makisuo/bark}
@@ -28,7 +28,7 @@ VERSION=$(plutil -extract CFBundleShortVersionString raw "$BUILT/Resources/Info.
 [[ $(nm -gU "$BUILT/Chromium Embedded Framework") == *_bark_cef_tab_id* ]] ||
 	{ echo "$BUILT lacks Bark's patches (no bark_cef_tab_id)" >&2; exit 1; }
 MACHO=$(lipo -archs "$BUILT/Chromium Embedded Framework")
-[[ $MACHO == ${ARCH/x64/x86_64} ]] || { echo "$BUILT is built for $MACHO" >&2; exit 1; }
+[[ $MACHO == arm64 ]] || { echo "$BUILT is built for $MACHO" >&2; exit 1; }
 
 WORK=$(mktemp -d)
 trap 'rm -rf $WORK' EXIT

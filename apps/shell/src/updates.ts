@@ -3,8 +3,8 @@
  * reports, versions, where Bark looks, what a feed offers, and the feed `scripts/pack-rune.sh` writes.
  *
  * The feed is a static file uploaded with each release to the public releases repo and read from its
- * latest stable release or a specific beta tag, so no server of our own is needed: `RELEASES.json` (Apple
- * Silicon) or `RELEASES-x64.json` (Intel), in Squirrel.Mac's JSON format, which the Electron Bark read too
+ * latest stable release or a specific beta tag, so no server of our own is needed: `RELEASES.json` (Bark is for
+ * Apple Silicon only), in Squirrel.Mac's JSON format, which the Electron Bark read too
  * (so it updates into the Rune app). `currentRelease` names the newest version, and the entry of
  * `releases` with that version names the zip of the signed, notarized app in `updateTo.url`. Bark
  * downloads it when it is newer than the running version, checks its code signature against the running
@@ -18,15 +18,8 @@ export const RELEASES_REPO = "Makisuo/bark-releases"
 /** The latest release's assets: GitHub redirects `latest/download` to the newest release's. */
 const LATEST = `https://github.com/${RELEASES_REPO}/releases/latest/download`
 
-/**
- * The Mac's feed among a release's assets, one per arch, since the feed names one zip and the Apple
- * Silicon and Intel apps are two zips. Apple Silicon's keeps the name it always had,
- * which the Bark already installed reads.
- */
-const feedFileOf = (arch: string) => (arch === "x64" ? "RELEASES-x64.json" : "RELEASES.json")
-
-/** The latest release's feed, for Apple Silicon. */
-export const DEFAULT_FEED_URL = `${LATEST}/${feedFileOf("arm64")}`
+/** The latest release's feed, under the name the Barks already installed read. */
+export const DEFAULT_FEED_URL = `${LATEST}/RELEASES.json`
 
 /** What the updater reports, and the timer that clears a finished message. */
 export type UpdateEvent =
@@ -128,21 +121,17 @@ export const isLoopback = (url: string) =>
 
 /**
  * Where Bark looks for updates: `BARK_UPDATE_URL` when set (a local feed, to try an update), else the
- * latest release's feed for the arch Bark is built for (`process.arch`: an Intel Bark under Rosetta stays
- * an Intel Bark). `BARK_UPDATES=0` turns updates off, as `undefined`. Only a feed on this machine is taken
+ * latest release's feed. `BARK_UPDATES=0` turns updates off, as `undefined`. Only a feed on this machine is taken
  * from the environment: anything that can set it cannot point Bark at someone else's builds.
  */
-export const feedUrlOf = (
-	env: Readonly<Record<string, string | undefined>>,
-	arch: string,
-): string | undefined => {
+export const feedUrlOf = (env: Readonly<Record<string, string | undefined>>): string | undefined => {
 	if (env.BARK_UPDATES === "0") return undefined
 	const url = env.BARK_UPDATE_URL?.trim()
-	return url === undefined || !isLoopback(url) ? `${LATEST}/${feedFileOf(arch)}` : url
+	return url === undefined || !isLoopback(url) ? DEFAULT_FEED_URL : url
 }
 
 /** The release asset an update downloads: the signed, notarized app, zipped with `ditto`. */
-const zipNameOf = (version: string, arch: string) => `Bark-${version}-${arch}.zip`
+const zipNameOf = (version: string) => `Bark-${version}-arm64.zip`
 
 /**
  * The feed for a release, in Squirrel.Mac's JSON format: `currentRelease` and the one release it names.
@@ -169,9 +158,9 @@ export const releasesFeed = (version: string, zipUrl: string, publishedAt: Date,
 	}
 }
 
-/** Where a release's zip for `arch` is on GitHub. */
-export const zipUrlOf = (repo: string, version: string, arch: string) =>
-	`https://github.com/${repo}/releases/download/v${version}/${zipNameOf(version, arch)}`
+/** Where a release's zip is on GitHub. */
+export const zipUrlOf = (repo: string, version: string) =>
+	`https://github.com/${repo}/releases/download/v${version}/${zipNameOf(version)}`
 
 /** A feed as `releasesFeed` writes it, read back: only what an update needs of it. */
 export const UpdateFeed = Schema.Struct({
