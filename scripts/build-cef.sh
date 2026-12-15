@@ -10,9 +10,10 @@
 # arch, more for both. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
 # Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) whenever the `cef` crate moves.
 #
-# Codecs: proprietary_codecs + ffmpeg_branding=Chrome add H.264 and AAC. is_component_ffmpeg keeps FFmpeg a
-# separate library (libffmpeg.dylib), as LGPL asks. The patents behind H.264 and AAC are a licensing
-# question of their own (docs/chromium-embedder.md).
+# Codecs: proprietary_codecs + ffmpeg_branding=Chrome add H.264 and AAC. FFmpeg is linked into the
+# framework, as in Chrome: is_component_ffmpeg (a separate libffmpeg.dylib) breaks CEF's build, whose V8
+# snapshot generator then cannot find the library. What LGPL asks of that, and the patents behind H.264 and
+# AAC, are licensing questions (docs/chromium-embedder.md).
 set -euo pipefail
 
 ARCH=${1:-$(uname -m | sed 's/x86_64/x64/')}
@@ -34,7 +35,7 @@ curl -fsSL -o $ROOT/automate-git.py \
 
 export PATH=$ROOT/depot_tools:$PATH
 export CEF_USE_GN=1
-export GN_DEFINES="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome is_component_ffmpeg=true"
+export GN_DEFINES="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome"
 export CEF_ARCHIVE_FORMAT=tar.bz2
 
 python3 $ROOT/automate-git.py \

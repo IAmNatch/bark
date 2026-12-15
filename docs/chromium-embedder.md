@@ -87,8 +87,9 @@ or if the patches reach well beyond the UI layer. Then the fallback is the hones
 ## Building CEF with codecs
 
 `scripts/build-cef.sh [arm64|x64]` builds CEF at the commit the `cef` crate ships (`CEF_COMMIT`), with
-`proprietary_codecs`, `ffmpeg_branding=Chrome` and FFmpeg as its own library (`is_component_ffmpeg`, for
-LGPL). It leaves a minimal distribution in `binary_distrib`, laid out as the one the crate downloads, which
+`proprietary_codecs` and `ffmpeg_branding=Chrome`, with FFmpeg linked into the framework as in Chrome.
+FFmpeg as its own library (`is_component_ffmpeg`, as Electron ships it) breaks CEF's build: the V8 snapshot
+generator it builds and runs cannot find `libffmpeg.dylib`. It leaves a minimal distribution in `binary_distrib`, laid out as the one the crate downloads, which
 goes in `dist/rune/cef` in its place. Each arch takes its own build. Bump `CEF_COMMIT` whenever the crate
 moves.
 
@@ -97,7 +98,8 @@ Before it ships:
 - the framework's architecture, version and hash are checked, not taken from the first match in
   `dist/rune/cef`;
 - H.264 and AAC play in the smoke run;
-- counsel confirms the codec patents. Electron shipped the same codecs, so the exposure is unchanged.
+- counsel confirms the codec patents (Electron shipped the same codecs, so that exposure is unchanged) and
+  what LGPL asks of FFmpeg linked statically, where Electron shipped it as its own library.
 
 ## Order
 
