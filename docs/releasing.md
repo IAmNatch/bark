@@ -147,7 +147,9 @@ Chromium's pages play Widevine's protected media with Google's CDM, which Chromi
 fetches on first launch ([Chromium in Rune](rune-chromium.md#stage-4-widevine)). Widevine's license servers
 give their better streams only to a browser whose CDM host is signed for Verified Media Path (VMP), which
 castlabs' EVS does. Without it Widevine still plays at its lowest level (L3, software, unverified), and a
-site decides what that gets: many give it a lower resolution, and some (Netflix among them) refuse it.
+site decides what that gets: many give it a lower resolution, and some (Netflix among them) refuse it. When
+EVS refuses to sign (an account not yet granted VMP for custom Chromium), the app is released unsigned for
+VMP in the same way, with a warning on the run.
 
 `scripts/pack-rune.sh` VMP-signs when `EVS_ACCOUNT_NAME` and `EVS_PASSWD` are set, with castlabs' client
 (`castlabs-evs`, installed into a throwaway Python environment), after staging the app and **before** Apple's

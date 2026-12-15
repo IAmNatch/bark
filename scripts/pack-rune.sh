@@ -284,7 +284,11 @@ plutil -lint -s $C/Info.plist
 # signature CEF looks for beside it: the helper's in the app's Resources, the framework's in its own.
 # `vmp sign-pkg` knows Electron's layout, not CEF's, so each is signed on its own (`vmp sign`), which needs
 # an EVS account with castlabs' VMP for custom Chromium (3PL). Without EVS_ACCOUNT_NAME and EVS_PASSWD the
-# app is left unsigned for VMP, and Widevine plays at its lowest level, where the site allows it at all.
+# app is left unsigned for VMP, and Widevine plays at its lowest level, where the site allows it at all; so
+# it is when EVS refuses to sign (an account not yet granted VMP for custom Chromium), with a warning.
+no_vmp() {
+	[[ ${GITHUB_ACTIONS:-} == true ]] && echo "::warning title=No VMP::$1" || step $1
+}
 if [[ -n ${EVS_ACCOUNT_NAME:-} && -n ${EVS_PASSWD:-} ]]; then
 	step "VMP-signing Chromium with castlabs EVS"
 	python3 -m venv $WORK/evs
@@ -293,13 +297,18 @@ if [[ -n ${EVS_ACCOUNT_NAME:-} && -n ${EVS_PASSWD:-} ]]; then
 	evs() { EVS_NO_ASK=1 $WORK/evs/bin/python -m "$@" }
 	evs castlabs_evs.account reauth >/dev/null
 	VMP_HOST="$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"
-	evs castlabs_evs.vmp sign $VMP_HOST "$C/Resources/bark-rune Helper.sig"
-	evs castlabs_evs.vmp sign "$CEF/Chromium Embedded Framework" "$CEF/Resources/Chromium Embedded Framework.sig"
-	[[ -s "$C/Resources/bark-rune Helper.sig" && -s "$CEF/Resources/Chromium Embedded Framework.sig" ]] ||
-		{ echo "castlabs EVS left no VMP signature" >&2; exit 1; }
+	VMP_SIGNATURES=("$C/Resources/bark-rune Helper.sig" "$CEF/Resources/Chromium Embedded Framework.sig")
+	if evs castlabs_evs.vmp sign $VMP_HOST $VMP_SIGNATURES[1] &&
+		evs castlabs_evs.vmp sign "$CEF/Chromium Embedded Framework" $VMP_SIGNATURES[2] &&
+		[[ -s $VMP_SIGNATURES[1] && -s $VMP_SIGNATURES[2] ]]; then
+		:
+	else
+		# Half a VMP signature is none: Chromium checks both.
+		rm -f $VMP_SIGNATURES
+		no_vmp "castlabs EVS did not VMP-sign Chromium: Widevine plays at its lowest level"
+	fi
 else
-	message="Not VMP-signing (EVS_ACCOUNT_NAME and EVS_PASSWD are not set): Widevine plays at its lowest level"
-	[[ ${GITHUB_ACTIONS:-} == true ]] && echo "::warning title=No VMP::$message" || step $message
+	no_vmp "Not VMP-signing (EVS_ACCOUNT_NAME and EVS_PASSWD are not set): Widevine plays at its lowest level"
 fi
 
 # --- Sign, inside out ----------------------------------------------------------------------------
