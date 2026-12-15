@@ -3043,6 +3043,16 @@ wrap_app! {
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
             }
+            // A smoke run's hidden window is never on screen, so Chromium counts its pages as covered
+            // and holds back what they load and play, as it does for a window behind another. It is told
+            // not to, as Chrome's own tests tell it.
+            if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1")
+                && std::env::var("BARK_WINDOW").as_deref() == Ok("hidden")
+            {
+                line.append_switch(Some(&CefString::from(
+                    "disable-backgrounding-occluded-windows",
+                )));
+            }
             line.append_switch_with_value(
                 Some(&CefString::from("component-updater")),
                 Some(&CefString::from(WIDEVINE_ONLY)),

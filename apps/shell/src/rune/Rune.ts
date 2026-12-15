@@ -581,8 +581,24 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					yield* checkWidevine(page.url())
 					yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
 				}
+				/**
+				 * The tab in front is what the window draws, not whatever page is behind it: its page is in the
+				 * window, and so is something of the engine's inside it that draws (`testDrawn`). A Chromium tab
+				 * made in the background once kept its page hidden inside, and the window showed another.
+				 */
+				const drawn = (target: Page | undefined) =>
+					ask({ op: "testDrawn", id: windowId, page: target?.id }).pipe(
+						Effect.repeat({ schedule: Schedule.spaced(50), until: (shown) => shown === true }),
+						Effect.timeout("10 seconds"),
+						Effect.tapError(() =>
+							Effect.sync(() =>
+								console.error("The window does not draw", target?.url(), "in front"),
+							),
+						),
+					)
 				const second = browser.openTab("about:blank", true, "Today")
 				yield* wait(() => browser.activeTabId() === second && rows === 2)
+				yield* drawn(browser.contentsOf(second))
 				const click = (id: number) => {
 					if (!replay) return write("click " + id)
 					if (!input?.(replay.click(id, browser.window.contentSize())))
@@ -591,6 +607,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				console.log("Testing", replay ? "offscreen Rune input" : "AppKit input")
 				click(button)
 				yield* wait(() => browser.activeTabId() === id)
+				yield* drawn(page)
+				console.log(
+					"The window drew the tab in front, a tab made behind and the one switched back to",
+				)
 				const overlay = overlayId === undefined ? undefined : documents.get(overlayId)
 				const surface = overlayId
 				if (!overlay || surface === undefined || !newTab)

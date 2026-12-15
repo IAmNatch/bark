@@ -232,6 +232,19 @@ private func stack(_ id: Int, _ cmd: Object) {
   }
 }
 
+/// Whether `page` is drawn in its window, for a smoke run (`testDrawn`): it is in one and shown, and so
+/// is some view inside it, at the end of a line of shown views, that the engine draws in. An engine may
+/// hide its own view inside a page that shows: Chromium hid a tab's that was made in the background, and
+/// the window showed whatever page was behind it.
+private func drawn(_ page: NSView?) -> Bool {
+  guard let page, page.window != nil, !page.isHiddenOrHasHiddenAncestor else { return false }
+  func shows(_ view: NSView) -> Bool {
+    !view.isHidden && !view.bounds.isEmpty
+      && (view.subviews.isEmpty || view.subviews.contains(where: shows))
+  }
+  return shows(page)
+}
+
 @_cdecl("bark_command")
 public func command(_ json: UnsafePointer<CChar>) {
   guard
@@ -276,6 +289,10 @@ public func command(_ json: UnsafePointer<CChar>) {
       isARepeat: false, keyCode: code)
   {
     _ = shortcut(event, window: id)
+    return
+  }
+  if op == "testDrawn" && smokeRun {
+    reply(cmd["serial"] as? Int ?? 0, drawn(pageHost.view(cmd["page"] as? Int ?? 0)))
     return
   }
   if op == "appMenu" {

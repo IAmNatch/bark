@@ -1852,7 +1852,7 @@ index 959d90d3d..ab87a14f1 100644
    params.request_context = request_context();
    params.browser_view = GetBrowserView();
 diff --git a/libcef/browser/native/browser_platform_delegate_native_mac.mm b/libcef/browser/native/browser_platform_delegate_native_mac.mm
-index 7d7968972..988641909 100644
+index 7d7968972..1a527e04b 100644
 --- a/libcef/browser/native/browser_platform_delegate_native_mac.mm
 +++ b/libcef/browser/native/browser_platform_delegate_native_mac.mm
 @@ -16,6 +16,8 @@
@@ -1918,3 +1918,18 @@ index 7d7968972..988641909 100644
      // Release the references added in CreateHostWindow().
      browser->Release();
      [window_delegate_ browserDestroyed];
+@@ -325,6 +361,14 @@ void GetNSBoundsInDisplay(const gfx::Rect& dip_bounds,
+   [native_view setFrame:bounds];
+   [native_view setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+   [native_view setNeedsDisplay:YES];
++  if (browser_->IsChromeStyle()) {
++    // Bark: a tab is made in the background (bark::CreateTab), so its
++    // WebContents starts hidden and Chrome hides its view
++    // (WebContentsViewMac::CreateView). In Chrome's own window the view that
++    // hosts it shows it again; here the embedder's view, the parent, shows and
++    // hides the page, and the page's visibility follows from it.
++    [native_view setHidden:NO];
++  }
+ 
+   window_info_.view = CAST_NSVIEW_TO_CEF_WINDOW_HANDLE(browser_view);
+ 
