@@ -116,6 +116,10 @@ export const Extension = Schema.Struct({
 	version: Schema.String,
 	/** Whether its button also shows in the address bar; every extension is in the site controls. */
 	pinned: Schema.Boolean,
+	/** What its button shows over the tab on screen (`action.setBadgeText`), when it shows anything. */
+	badge: Schema.optionalKey(Schema.Struct({ text: Schema.String, color: Schema.String })),
+	/** Its button's picture, as a `data:` URL, when its manifest names a PNG of one. */
+	icon: Schema.optionalKey(Schema.String),
 })
 export type Extension = typeof Extension.Type
 

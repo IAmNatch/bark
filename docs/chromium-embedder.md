@@ -110,4 +110,8 @@ Before it ships:
 2. Ship CEF with codecs.
 3. Split release branches so Electron's stable line can still ship, then ship Rune as a beta with a tested
    way back.
-4. Run the spike, and decide.
+4. Run the spike, and decide. Begun as a patch to CEF rather than to Chrome (`chromium/patches`, built by
+   `scripts/build-cef.sh`): Bark's pages are tabs of a Chrome `Browser` per Bark window, whose window is
+   Bark's, and extensions see and act on them as on Chrome's (`docs/extensions.md`). Of the pass marks,
+   tab events, clicks without a popup, badges, `activeTab` and popups placed by Rune hold; store updates,
+   context menus and the side panel are still to do.

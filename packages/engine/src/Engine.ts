@@ -562,6 +562,13 @@ interface ExtensionInfo {
 	readonly version: string
 }
 
+/** The text on an extension's button, and its colour as CSS gives one. */
+export interface ExtensionBadge {
+	readonly text: string
+	/** Its background, `#rrggbbaa`; empty when the extension set none, which the button draws its own. */
+	readonly color: string
+}
+
 /** A session's extensions, and how its tabs are told to them. */
 export interface ExtensionAction {
 	readonly id: string
@@ -581,6 +588,11 @@ export interface Extensions {
 	readonly activate: (ui: Page, action: ExtensionAction) => Effect.Effect<void, ScriptFailed>
 
 	readonly list: () => ReadonlyArray<ExtensionInfo>
+	/**
+	 * What its button shows over the selected tab (`action.setBadgeText`), on an engine that can say; none
+	 * when it shows nothing. A change comes with `changes`.
+	 */
+	readonly badge?: (id: string) => ExtensionBadge | undefined
 	readonly has: (id: string) => boolean
 	/** Its icon as a PNG of at least `size` pixels square, for a menu; none when it has none. */
 	readonly icon: (id: string, size: number) => Uint8Array | undefined

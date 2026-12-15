@@ -78,6 +78,43 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   them starts for the same extension in Bark. One naming none is not copied, and a copy whose extension
   has gone is removed.
 
+## With Bark's build of CEF
+
+`scripts/build-cef.sh` builds CEF with Bark's patches (`chromium/patches`). With them a page Bark makes
+Chrome style with a parent view is no Alloy browser but a tab of a real Chrome window: each Bark window
+has a Chrome `Browser` of its own per profile, whose window is Bark's (`bark_browser_window.mm`), with
+none of Chrome's UI. Bark still owns the window, the tabs and their order; Chrome is told which tab
+shows and which window has the key. `tabs.rs` finds the patch's functions in the framework, and with
+stock CEF everything above runs as before.
+
+- **Tabs and windows.** Bark's tabs are in `tabs.query`, `windows.*` and the tab events, with the ids
+  the extensions see in `sender.tab.id`. A tab moved to another window moves to that window's `Browser`.
+- **Clicks.** A button's click is Chrome's (`ExtensionActionRunner::RunAction`): the extension is given
+  the tab (`activeTab`), and told of the click (`action.onClicked`) or its popup, as `action.setPopup`
+  last set it, opens in Bark's popup view. A button that asks for its side panel says Bark has none.
+- **Badges.** What a button shows over the selected tab (`action.setBadgeText` and its colour) is read
+  from Chrome as the tab changes and as the extension changes it, and drawn on its button.
+- **Listing, loading, removing, turning on or off.** Asked of the profile itself
+  (`bark_cef_extensions`), so there is no keeper window, whose `chrome://extensions` tab extensions
+  would see.
+- **Tabs an extension opens.** Chrome makes them in the Bark window's `Browser`; the shell is sent each
+  address (`StrayClient`) and opens it as a tab of Bark's, in front. The extension was told Chrome's tab,
+  which closes: an extension that keeps the id it made (`tabs.create`'s answer) loses track of it.
+- **Popups** are no tabs: an extension's popup page stays Alloy style, outside `tabs.query`.
+- **A page made before it is in a window** is a tab of the profile's Bark window last made key, or, with
+  none yet, of a `Browser` of no window, whose tabs the first window's `Browser` takes.
+
+Checked in a dev run of the Rune app on the patched framework (arm64): an `action.onClicked` extension
+heard its click with the tab, `scripting.executeScript` ran in it through `activeTab` alone, its
+`tabs.query` and `windows.getAll` saw one window with Bark's tabs and no keeper, its badge text and colour
+reached the button, and its `tabs.create` opened as a Bark tab. uBlock Origin Lite's popup opened through
+Chrome's click, showing `example.com` without `popup-script.ts`, and its badge showed its count. Still to
+check by hand: 1Password's popup (an agent is not let open a password manager) and moving a tab between
+two Bark windows.
+
+Still missing with the patch: `contextMenus` items, the side panel, keyboard `commands`, and the button's
+own menu.
+
 ## Checked
 
 In a dev run of the Rune app (CEF 158.0.7):

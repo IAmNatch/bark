@@ -44,6 +44,11 @@ const CHROME_VERSION = "158.0.8127.108"
  * (`createView` below). A page is made at once as its view is, so nothing else is made meanwhile.
  */
 let nextScript: string | undefined
+/**
+ * Whether the next page made is an extension's popup, which is no tab: with Bark's build of CEF every other
+ * page is a tab of Chrome's that extensions see (`tabs.rs`).
+ */
+let nextPopup = false
 
 /** What each profile does with a tab an extension opened (`ExtensionTab` in `extensions.rs`). */
 const openers = new Map<string, (url: string) => void>()
@@ -53,6 +58,19 @@ const ExtensionTab = Schema.TaggedStruct("ExtensionTab", {
 	url: Schema.String,
 })
 const decodeExtensionTab = Schema.decodeUnknownOption(Schema.fromJsonString(ExtensionTab))
+
+/**
+ * What each profile does when an extension's button changes over one of its pages, or (`page` 0) every
+ * page (`ActionChanged` in `lib.rs`, in Bark's build of CEF). A page is one profile's, so each profile
+ * hears every change and keeps those of its own pages.
+ */
+const actionWatchers = new Map<string, (extension: string, page: number) => void>()
+
+const ActionChanged = Schema.TaggedStruct("ActionChanged", {
+	extension: Schema.String,
+	page: Schema.Int,
+})
+const decodeActionChanged = Schema.decodeUnknownOption(Schema.fromJsonString(ActionChanged))
 
 /** The user data folders of the browsers whose native messaging hosts Bark's Chromium takes, on macOS. */
 const OTHER_BROWSERS = [
@@ -75,7 +93,11 @@ const chromiumHooks: EngineHooks = {
 		openers.set(options.profile, (url) => {
 			handlers.createTab(url, true)
 		})
+		const watchActions = (watch: (extension: string, page: number) => void) => {
+			actionWatchers.set(options.profile, watch)
+		}
 		return chromiumExtensions({
+			watchActions,
 			profile: options.profile,
 			folder: options.extensionsPath ?? join(root, "Extensions"),
 			borrowed: options.borrowedExtensionsPath,
@@ -83,10 +105,12 @@ const chromiumHooks: EngineHooks = {
 			request,
 			createView: (script) => {
 				nextScript = script
+				nextPopup = true
 				try {
 					return createView()
 				} finally {
 					nextScript = undefined
+					nextPopup = false
 				}
 			},
 			nativeHosts: {
@@ -135,12 +159,19 @@ export const chromium: NativeEngine<"Chromium"> = {
 	connect: () => ({
 		create: () => ({
 			mediaScript: nextScript === undefined ? mediaScript : `${nextScript}\n${mediaScript}`,
+			...(nextPopup && { popup: "1" }),
 		}),
 		// Where Widevine is, or a tab an extension opened, which opens as a tab of Bark's in its profile.
 		extra: (line) => {
 			const said = decodeWidevine(line)
 			if (Option.isSome(said)) {
 				widevine = said.value.state
+				return true
+			}
+			const changed = decodeActionChanged(line)
+			if (Option.isSome(changed)) {
+				for (const watch of actionWatchers.values())
+					watch(changed.value.extension, changed.value.page)
 				return true
 			}
 			return Option.match(decodeExtensionTab(line), {

@@ -17,6 +17,7 @@
 
 mod popups;
 mod sound;
+mod tabs;
 
 use cef::*;
 use serde_json::{Value, json};
@@ -322,8 +323,8 @@ fn reply(serial: i64, result: Result<Value, String>) {
 thread_local!(static PENDING: Cell<usize> = const { Cell::new(0) });
 
 /// A request of the shell's, answered exactly once: one let go unanswered answers that it failed.
-struct Pending {
-    serial: i64,
+pub(crate) struct Pending {
+    pub(crate) serial: i64,
     answered: Cell<bool>,
 }
 
@@ -337,7 +338,7 @@ impl Pending {
         }
     }
 
-    fn answer(&self, result: Result<Value, String>) {
+    pub(crate) fn answer(&self, result: Result<Value, String>) {
         if !self.answered.replace(true) {
             PENDING.with(|pending| pending.set(pending.get().saturating_sub(1)));
             reply(self.serial, result);
@@ -732,6 +733,13 @@ fn start(root: &str) -> bool {
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         persist_session_cookies: 1,
         log_severity: LogSeverity::WARNING,
+        // Chromium's log goes to Bark's own (its last lines when it crashes), or, for working on Bark, to
+        // the file `BARK_CHROMIUM_LOG` names.
+        log_file: CefString::from(
+            std::env::var("BARK_CHROMIUM_LOG")
+                .unwrap_or_default()
+                .as_str(),
+        ),
         keychain_service_name: CefString::from("Bark Chromium Safe Storage"),
         keychain_account_name: CefString::from("Bark"),
         ..Default::default()
@@ -933,7 +941,11 @@ fn apply(cmd: &Value, view: *mut c_void) {
         "download" => start_download(cmd),
         "extensions" => {
             if let Some(serial) = serial {
-                extensions::request(cmd, serial)
+                match string(cmd, "action").as_deref() {
+                    Some("run") => run_action(cmd, serial),
+                    Some("state") => action_state(cmd, serial),
+                    _ => extensions::request(cmd, serial),
+                }
             }
         }
         "downloadTo" | "downloadPause" | "downloadResume" | "downloadCancel" => {
@@ -974,6 +986,58 @@ fn apply(cmd: &Value, view: *mut c_void) {
             page_command(op, cmd, id, serial, &browser);
         }
     }
+}
+
+/// The browser of the shell's page `page` in `cmd`, and the extension it names.
+fn action_target(cmd: &Value) -> Option<(i32, String)> {
+    let page = cmd.get("page").and_then(Value::as_i64)?;
+    let extension = string(cmd, "extension")?;
+    let browser =
+        with(|state| state.pages.get(&page).map(|page| page.browser.identifier())).flatten()?;
+    Some((browser, extension))
+}
+
+/// A click on an extension's toolbar button over a page, run by Chrome (`tabs.rs`): answered with
+/// `{ popup }` when its popup is to show, `{ sidePanel: true }` for its side panel and `{}` when the
+/// extension was told, or with null when Chrome cannot run it (stock CEF, or no such page).
+fn run_action(cmd: &Value, serial: i64) {
+    let clicked =
+        action_target(cmd).and_then(|(browser, extension)| tabs::run_action(browser, &extension));
+    reply(
+        serial,
+        Ok(match clicked {
+            None => Value::Null,
+            Some(tabs::Clicked::Done) => json!({}),
+            Some(tabs::Clicked::Popup(url)) => json!({ "popup": url }),
+            Some(tabs::Clicked::SidePanel) => json!({ "sidePanel": true }),
+        }),
+    )
+}
+
+/// What an extension's toolbar button shows over a page (`tabs.rs`), or null.
+fn action_state(cmd: &Value, serial: i64) {
+    let state =
+        action_target(cmd).and_then(|(browser, extension)| tabs::action_state(browser, &extension));
+    reply(serial, Ok(state.unwrap_or(Value::Null)))
+}
+
+/// An extension's toolbar button changed, over one page or (`page` 0) every page.
+extern "C" fn action_changed(extension: *const c_char, browser: i32) {
+    if extension.is_null() {
+        return;
+    }
+    // SAFETY: the patch gives a C string that lives through the call.
+    let extension = unsafe { CStr::from_ptr(extension) }
+        .to_string_lossy()
+        .into_owned();
+    let page = with(|state| state.ids.get(&browser).copied())
+        .flatten()
+        .unwrap_or(0);
+    emit(
+        "ActionChanged",
+        0,
+        json!({ "extension": extension, "page": page }),
+    );
 }
 
 /// The page `id` failed to be made: the shell hears so, and Swift gets its container back.
@@ -1028,13 +1092,19 @@ fn submit(id: i64) {
         }
         making.submitted = true;
         let store = string(&making.cmd, "store");
+        let popup = string(&making.cmd, "popup").as_deref() == Some("1");
         let (container, profile, url) =
             (making.container, making.profile.clone(), making.url.take());
         making.sent = url.is_some();
-        Some((container, url, context(state, &profile, store.as_deref())))
+        Some((
+            container,
+            url,
+            popup,
+            context(state, &profile, store.as_deref()),
+        ))
     })
     .flatten();
-    let Some((container, url, context)) = found else {
+    let Some((container, url, popup, context)) = found else {
         return;
     };
     let undo = || with(|state| state.making.remove(&id));
@@ -1055,6 +1125,17 @@ fn submit(id: i64) {
             height: 1,
         },
     );
+    // With Bark's patch, a page is a tab of Chrome's in a Chrome window that is the container's window
+    // (`tabs.rs`); in stock CEF, Chrome style with a parent view is refused and the page is Alloy style.
+    // An extension's popup is no tab, and stays Alloy style.
+    let info = if tabs::available() && !popup {
+        WindowInfo {
+            runtime_style: RuntimeStyle::from(sys::cef_runtime_style_t::CEF_RUNTIME_STYLE_CHROME),
+            ..info
+        }
+    } else {
+        info
+    };
     let mut client = BarkClient::make(id);
     let settings = BrowserSettings::default();
     // With no address, Chromium makes the page with nothing in it, and no entry in its Back and
@@ -1126,6 +1207,7 @@ fn made(id: i64, browser: Browser) {
     match outcome {
         Some(Made::Live(url, media)) => {
             emit("Ready", id, json!({}));
+            tabs::watch_actions(key, action_changed);
             let load = move |browser: &Browser| {
                 if let (Some(url), Some(frame)) = (url, browser.main_frame()) {
                     frame.load_url(Some(&CefString::from(url.as_str())));
@@ -3169,6 +3251,11 @@ wrap_browser_process_handler! {
                 apply(&cmd, std::ptr::null_mut());
             }
             widevine();
+        }
+
+        // In Bark's build of CEF, the tabs Chrome opens itself in a window of Bark's (`tabs.rs`).
+        fn default_client(&self) -> Option<Client> {
+            Some(tabs::stray_client())
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {

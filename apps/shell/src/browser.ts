@@ -662,6 +662,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The URL the UI shows an icon with; a web one is fetched in `session`, the profile's it belongs to. */
 		const iconUrl = (src: string | null, session: Session) =>
 			src === null ? null : icons.url(src, { key: session.profile, value: session })
+		/** Each extension's button picture as a `data:` URL, by its id and version, or null for none. */
+		const extensionPictures = new Map<string, string | null>()
+		/** The URL the UI shows an extension's button with, from the PNG its manifest names. */
+		const extensionIcon = (extensions: Session["extensions"], id: string, version: string) => {
+			const key = `${id}@${version}`
+			let picture = extensionPictures.get(key)
+			if (picture === undefined) {
+				const png = extensions.icon(id, 32)
+				picture =
+					png === undefined ? null : `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+				extensionPictures.set(key, picture)
+			}
+			return picture === null ? undefined : icons.url(picture)
+		}
 		/** What each tab last looked like, which it shows while it wakes (`snapshots.ts`). */
 		const snapshots = makeSnapshots()
 		uiHost.serveUi(SNAPSHOT_SCHEME, (request) => {
@@ -1079,9 +1093,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
-			extensions: profile.session.extensions
-				.list()
-				.map(({ id, name, version }) => ({ id, name, version, pinned: profile.pinned.has(id) })),
+			extensions: profile.session.extensions.list().map(({ id, name, version }) => {
+				const badge = profile.session.extensions.badge?.(id)
+				const icon = extensionIcon(profile.session.extensions, id, version)
+				return {
+					id,
+					name,
+					version,
+					pinned: profile.pinned.has(id),
+					...(badge !== undefined && { badge }),
+					...(icon !== undefined && { icon }),
+				}
+			}),
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
 			// Left out by a host that can do everything, so its state is as it always was.

@@ -143,13 +143,18 @@ type Request =
 /**
  * What is asked of a profile's Chrome extensions, on an engine that runs them (`extensions.rs` in
  * `bark-chromium`): the list, loading the unpacked extension in a folder (answered with the list),
- * removing one, turning one on or off, and the id extensions know one of the profile's pages by.
+ * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
+ * over a page and what the button shows there.
  */
 export type ExtensionsRequest =
 	| { readonly action: "list" }
 	| { readonly action: "load"; readonly path: string }
 	| { readonly action: "remove"; readonly extension: string }
 	| { readonly action: "enable"; readonly extension: string; readonly enabled: boolean }
+	/** A click on `extension`'s toolbar button over page `page`, run by Chrome (Bark's build of CEF only). */
+	| { readonly action: "run"; readonly extension: string; readonly page: number }
+	/** What `extension`'s toolbar button shows over page `page` (Bark's build of CEF only). */
+	| { readonly action: "state"; readonly extension: string; readonly page: number }
 
 /**
  * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of

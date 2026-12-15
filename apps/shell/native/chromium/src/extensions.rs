@@ -256,6 +256,11 @@ pub(crate) fn request(cmd: &Value, serial: i64) {
     let action = string(cmd, "action").unwrap_or_default();
     let extension = string(cmd, "extension");
     let pending = Pending::new(serial);
+    // With Bark's patch the profile is asked directly, with no keeper's window for extensions to see.
+    let pending = match ask_directly(&profile, store.as_deref(), cmd, pending, 0) {
+        Ok(()) => return,
+        Err(pending) => pending,
+    };
     let (script, pick) = match (action.as_str(), extension) {
         ("list", _) => (LIST.to_owned(), None),
         ("load", _) => {
@@ -308,6 +313,47 @@ pub(crate) fn request(cmd: &Value, serial: i64) {
     );
 }
 
+/// How long, and how many times, a new profile is waited for before its keeper is asked instead.
+const DIRECT_WAIT_MS: i64 = 100;
+const DIRECT_TRIES: u32 = 100;
+
+/// Asks the profile itself (`tabs::ask_extensions`) once its context is ready, waiting for a new one.
+/// Gives `pending` back to ask the keeper with when the framework has no such API.
+fn ask_directly(
+    profile: &str,
+    store: Option<&str>,
+    cmd: &Value,
+    pending: Pending,
+    tries: u32,
+) -> Result<(), Pending> {
+    if !crate::tabs::can_ask_extensions() {
+        return Err(pending);
+    }
+    let Some(context) = with(|state| context(state, profile, store)).flatten() else {
+        pending.answer(Err("Chromium has no session for the profile".into()));
+        return Ok(());
+    };
+    let pending = match crate::tabs::ask_extensions(&context, cmd, pending) {
+        Ok(()) => return Ok(()),
+        Err(pending) => pending,
+    };
+    if tries >= DIRECT_TRIES {
+        pending.answer(Err("The profile's extensions did not start".into()));
+        return Ok(());
+    }
+    let (profile, store, cmd) = (profile.to_owned(), store.map(str::to_owned), cmd.clone());
+    later(
+        DIRECT_WAIT_MS,
+        Box::new(move || {
+            if let Err(pending) = ask_directly(&profile, store.as_deref(), &cmd, pending, tries + 1)
+            {
+                pending.answer(Err("Chromium cannot ask the profile's extensions".into()));
+            }
+        }),
+    );
+    Ok(())
+}
+
 /// The profile's keeper goes, with the profile's session (`retire`).
 pub(crate) fn retire(profile: &str) {
     fail(profile, "The profile closed");
@@ -329,13 +375,13 @@ thread_local! {
 }
 
 /// Whether `url` is somewhere a stray tab was sent, and not the empty page it starts on.
-fn sent_somewhere(url: &str) -> bool {
+pub(crate) fn sent_somewhere(url: &str) -> bool {
     !url.is_empty() && url != "about:blank" && !url.starts_with("chrome://newtab")
 }
 
 /// Sends the stray tab's address to the shell, and closes it. Chrome's own pages (`chrome://`) stay here:
 /// Bark's pages refuse them, and Chrome restores the keeper's last page as a tab of its window.
-fn send_stray(browser: &Browser, profile: &str, url: &str) {
+pub(crate) fn send_stray(browser: &Browser, profile: &str, url: &str) {
     if !url.starts_with("chrome://") {
         emit("ExtensionTab", 0, json!({ "profile": profile, "url": url }));
     }

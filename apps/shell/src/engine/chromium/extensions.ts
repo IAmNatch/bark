@@ -11,6 +11,7 @@
  */
 import {
 	type ExtensionAction,
+	type ExtensionBadge,
 	ExtensionInstallFailed,
 	type ExtensionInstallRequest,
 	type ExtensionPopup,
@@ -44,8 +45,8 @@ export interface ChromiumExtensionsHost {
 	/** Asks `bark-chromium`. */
 	// BOUNDARY: its answer, which is decoded here.
 	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
-	/** A page of the profile's, out of any window, that runs `script` before each document's own. */
-	readonly createView: (script: string) => View
+	/** A page of the profile's, out of any window, that runs `script`, if any, before each document's own. */
+	readonly createView: (script?: string) => View
 	/** Whether to install what the person is shown (`ExtensionHandlers.approveInstall`). */
 	readonly approveInstall: (request: ExtensionInstallRequest) => Effect.Effect<boolean>
 	/** The Chrome version the Web Store is told, which some extensions need at least. */
@@ -59,6 +60,11 @@ export interface ChromiumExtensionsHost {
 	readonly nativeHosts: { readonly folder: string; readonly from: ReadonlyArray<string> }
 	/** Runs what is started and not waited for (removing one), for as long as the profile's session. */
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
+	/**
+	 * Has `watch` told when an extension's button changes over a page, or (`page` 0) every page; only in
+	 * Bark's build of CEF, whose pages are Chrome's tabs (`tabs.rs`).
+	 */
+	readonly watchActions: (watch: (extension: string, page: number) => void) => void
 }
 
 /** A folder as Chrome lists it (`prettifiedPath`), with the home folder as `~`, made whole again. */
@@ -91,6 +97,35 @@ const PopupManifest = Schema.Struct({
 	page_action: Schema.optionalKey(Schema.Struct({ default_popup: Schema.optionalKey(Schema.String) })),
 })
 const decodePopupManifest = Schema.decodeUnknownOption(PopupManifest)
+/**
+ * What Chrome did with a click on a toolbar button over a tab of its own (`tabs.rs` in `bark-chromium`):
+ * its popup is to show, its side panel is to toggle, or neither as the extension was told. Null, which
+ * decodes to nothing, when Chrome cannot run it: stock CEF, whose pages are not its tabs.
+ */
+const Clicked = Schema.Struct({
+	popup: Schema.optionalKey(Schema.String),
+	sidePanel: Schema.optionalKey(Schema.Boolean),
+})
+const decodeClicked = Schema.decodeUnknownOption(Clicked)
+/** What a button shows over a tab, as Chrome says (`bark_cef_action_state`); null in stock CEF. */
+const ActionState = Schema.Struct({ badge: Schema.String, badgeColor: Schema.String })
+const decodeActionState = Schema.decodeUnknownOption(ActionState)
+
+/**
+ * `rgba(r,g,b,a)`, as `bark_cef_action_state` gives a colour, as `#rrggbbaa`; any other as it is. A clear
+ * one is an extension that set none, which Chrome draws in its own colour: that is the empty string.
+ */
+export const hexColor = (color: string) => {
+	const parts = /^rgba\((\d+),(\d+),(\d+),([\d.]+)\)$/.exec(color.replaceAll(" ", ""))
+	if (parts === null) return color
+	const byte = (value: number) =>
+		Math.max(0, Math.min(255, Math.round(value)))
+			.toString(16)
+			.padStart(2, "0")
+	const [, r, g, b, a] = parts
+	if (Number(a) === 0) return ""
+	return `#${byte(Number(r))}${byte(Number(g))}${byte(Number(b))}${byte(Number(a) * 255)}`
+}
 
 /** Whether an extension declares `activeTab`, which Chrome grants it on its button's click. */
 export const declaresActiveTab = (manifest: unknown) =>
@@ -160,6 +195,8 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 	const tabs = new Set<Page>()
 	let selected: Page | undefined
 	let open: { readonly extension: string; readonly view: View } | undefined
+	/** What each extension's button shows over the selected tab, when it shows anything. */
+	let badges: ReadonlyMap<string, ExtensionBadge> = new Map()
 	/** The folder Chrome has Bark's own extension from, which it is not listed with (`tab-ids.ts`). */
 	let tabIdsPath: string | undefined
 	const failed = (id: string) => (cause: unknown) => new ExtensionInstallFailed({ id, cause })
@@ -341,40 +378,23 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 		if (shown !== undefined && !shown.view.page.isDestroyed()) shown.view.page.close()
 	}
 
-	const activate = (_ui: Page, action: ExtensionAction) =>
+	/**
+	 * Shows `extension`'s popup at `url`, hanging from the button `action` was clicked at. `script`, when
+	 * given, runs before the popup's own (`popup-script.ts`).
+	 */
+	const showPopup = (extension: string, url: string, action: ExtensionAction, script?: string) =>
 		Effect.gen(function* () {
-			// The button's own menu is Chrome's toolbar's, which Bark's pages are outside of.
-			if (action.menu) return
-			const extension = installed.find((each) => each.id === action.id)
-			if (extension === undefined || extension.path === null)
-				return yield* new ScriptFailed({ cause: `No extension ${action.id}` })
-			const manifest = manifestIn(extension.path)
-			const popup = popupOf(manifest)
-			// Chrome sends `action.onClicked` from its toolbar, which Bark's pages are outside of.
-			if (popup === undefined)
-				return yield* new ScriptFailed({
-					cause: `${extension.name} has no popup, and its button's click (action.onClicked) cannot reach it from Bark`,
-				})
-			if (open?.extension === extension.id) return closePopup()
-			closePopup()
-			const pages = [...tabs].filter((page) => !page.isDestroyed())
-			const tokens = yield* Effect.forEach(pages, tokenOf, { concurrency: "unbounded" })
-			const known: PopupTabs = {
-				resolver: TAB_IDS_ID,
-				active: selected === undefined ? undefined : tokens[pages.indexOf(selected)],
-				all: tokens,
-				...(selected !== undefined &&
-					declaresActiveTab(manifest) && { url: selected.url(), title: selected.title() }),
-			}
-			const view = host.createView(popupScript(known))
+			const view = host.createView(script)
 			// Laid out as wide as it may be and as short, then measured as it asks: its height is its content's.
 			view.setBounds({ x: 0, y: 0, width: POPUP_MAX.width, height: POPUP_MIN })
-			open = { extension: extension.id, view }
-			const url = `chrome-extension://${extension.id}/${popup}`
+			open = { extension, view }
 			yield* view.page.loadAndWait(url)
 			// A new page's scripts go in as its first document loads, and may miss it: the popup then loads
 			// again, with them in.
-			const told = yield* view.page.run(TOLD).pipe(Effect.orElseSucceed(() => true))
+			const told =
+				script === undefined
+					? true
+					: yield* view.page.run(TOLD).pipe(Effect.orElseSucceed(() => true))
 			if (told === false) yield* view.page.loadAndWait(url)
 			const measured = Option.getOrUndefined(
 				decodeMeasured(yield* view.page.run(MEASURE).pipe(Effect.orElseSucceed(() => undefined))),
@@ -385,7 +405,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 				else if (!view.page.isDestroyed()) view.page.close()
 			}
 			popups.emit({
-				extension: extension.id,
+				extension,
 				page: view.page,
 				shown: {
 					view,
@@ -405,6 +425,96 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 				close,
 				isOpen: () => !view.page.isDestroyed(),
 			})
+		})
+
+	/** Asks Chrome to run the click over the selected tab, as its toolbar does; nothing when it cannot. */
+	const runInChrome = (extension: string) =>
+		selected === undefined
+			? Effect.succeed(Option.none<typeof Clicked.Type>())
+			: host
+					.request({ action: "run", extension, page: selected.id })
+					.pipe(Effect.map(decodeClicked), Effect.orElseSucceed(Option.none<typeof Clicked.Type>))
+
+	/** Asks Chrome what each extension's button shows over the selected tab, and says so if it changed. */
+	const readBadges = (only?: string) =>
+		Effect.gen(function* () {
+			const page = selected
+			if (page === undefined) return
+			const ids =
+				only === undefined ? installed.filter((each) => each.enabled).map((each) => each.id) : [only]
+			const next = new Map(only === undefined ? [] : badges)
+			for (const id of ids) {
+				const state = Option.getOrUndefined(
+					decodeActionState(
+						yield* host
+							.request({ action: "state", extension: id, page: page.id })
+							.pipe(Effect.orElseSucceed(() => null)),
+					),
+				)
+				next.delete(id)
+				if (state !== undefined && state.badge !== "")
+					next.set(id, { text: state.badge, color: hexColor(state.badgeColor) })
+			}
+			if (page !== selected) return
+			const same =
+				next.size === badges.size &&
+				[...next].every(([id, badge]) => {
+					const was = badges.get(id)
+					return was?.text === badge.text && was.color === badge.color
+				})
+			badges = next
+			if (!same) changes.emit()
+		})
+
+	host.watchActions((extension, page) => {
+		if (selected !== undefined && (page === 0 || page === selected.id))
+			host.runFork(readBadges(extension))
+	})
+
+	const activate = (_ui: Page, action: ExtensionAction) =>
+		Effect.gen(function* () {
+			// The button's own menu is Chrome's toolbar's, which Bark's pages are outside of.
+			if (action.menu) return
+			const extension = installed.find((each) => each.id === action.id)
+			if (extension === undefined || extension.path === null)
+				return yield* new ScriptFailed({ cause: `No extension ${action.id}` })
+			if (open?.extension === extension.id) return closePopup()
+			closePopup()
+			// With Bark's build of Chromium the tab is Chrome's own, and Chrome runs the click: the extension
+			// is given the tab (`activeTab`), and told of the click (`action.onClicked`) or its popup shows.
+			const clicked = yield* runInChrome(extension.id)
+			if (Option.isSome(clicked)) {
+				const { popup, sidePanel } = clicked.value
+				if (sidePanel === true)
+					return yield* new ScriptFailed({
+						cause: `${extension.name} opens a side panel, which Bark has not got`,
+					})
+				if (popup !== undefined) yield* showPopup(extension.id, popup, action)
+				return
+			}
+			// Stock CEF: the tab is no tab of Chrome's, and the popup is told Bark's tabs itself.
+			const manifest = manifestIn(extension.path)
+			const popup = popupOf(manifest)
+			// Chrome sends `action.onClicked` from its toolbar, which Bark's pages are outside of.
+			if (popup === undefined)
+				return yield* new ScriptFailed({
+					cause: `${extension.name} has no popup, and its button's click (action.onClicked) cannot reach it from Bark`,
+				})
+			const pages = [...tabs].filter((page) => !page.isDestroyed())
+			const tokens = yield* Effect.forEach(pages, tokenOf, { concurrency: "unbounded" })
+			const known: PopupTabs = {
+				resolver: TAB_IDS_ID,
+				active: selected === undefined ? undefined : tokens[pages.indexOf(selected)],
+				all: tokens,
+				...(selected !== undefined &&
+					declaresActiveTab(manifest) && { url: selected.url(), title: selected.title() }),
+			}
+			yield* showPopup(
+				extension.id,
+				`chrome-extension://${extension.id}/${popup}`,
+				action,
+				popupScript(known),
+			)
 		}).pipe(Effect.withSpan("ChromiumExtensions.activate", { attributes: { id: action.id } }))
 
 	const iconCache = new Map<string, Uint8Array | null>()
@@ -420,6 +530,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 		},
 		activate,
 		list: () => installed.filter((each) => each.enabled),
+		badge: (id) => badges.get(id),
 		has: (id) => installed.some((each) => each.id === id),
 		icon: (id, size) => {
 			const key = `${id}:${size}`
@@ -456,6 +567,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 		},
 		tabSelected: (page) => {
 			selected = page
+			host.runFork(readBadges())
 		},
 		tabRemoved: (page) => {
 			tabs.delete(page)

@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { Page } from "@bark/engine"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ExtensionsRequest } from "../portable/transport.ts"
-import { chromiumExtensions, declaresActiveTab, popupOf } from "./extensions.ts"
+import { chromiumExtensions, declaresActiveTab, hexColor, popupOf } from "./extensions.ts"
 import { TAB_IDS_ID, TAB_IDS_VERSION } from "./tab-ids.ts"
 
 const folders: Array<string> = []
@@ -29,8 +30,24 @@ const unpacked = (
 	return path
 }
 
-/** Chrome behind the keeper: what it has loaded, by folder, as `extensions.rs` lists it. */
-const fakeChrome = () => {
+/** Chrome's answers to a click and to what a button shows, as `tabs.rs` encodes them. */
+interface Clicked {
+	readonly popup?: string
+	readonly sidePanel?: boolean
+}
+interface Shown {
+	readonly badge: string
+	readonly badgeColor: string
+}
+
+/**
+ * Chrome behind the keeper: what it has loaded, by folder, as `extensions.rs` lists it, what its toolbar
+ * did with a click (`run`) and what each button shows (`state`), as `tabs.rs` answers.
+ */
+const fakeChrome = (
+	clicked: (extension: string) => Clicked | null = () => null,
+	shown: (extension: string, page: number) => Shown | null = () => null,
+) => {
 	const loaded = new Map<string, { id: string; enabled: boolean }>()
 	const asked: Array<ExtensionsRequest> = []
 	const listed = () =>
@@ -44,6 +61,8 @@ const fakeChrome = () => {
 	const request = (request: ExtensionsRequest) =>
 		Effect.sync(() => {
 			asked.push(request)
+			if (request.action === "run") return clicked(request.extension)
+			if (request.action === "state") return shown(request.extension, request.page)
 			if (request.action === "load")
 				loaded.set(request.path, {
 					// Bark's own extension has its key's id; the others are named by their folder here.
@@ -56,7 +75,8 @@ const fakeChrome = () => {
 				for (const [path, each] of loaded) if (each.id === request.extension) loaded.delete(path)
 			return listed()
 		})
-	return { request, asked, loaded }
+	const watchers: Array<(extension: string, page: number) => void> = []
+	return { request, asked, loaded, watchers }
 }
 
 const hostOf = (
@@ -77,9 +97,23 @@ const hostOf = (
 	locale: "en-US",
 	nativeHosts: { folder: join(root, "Chromium", "NativeMessagingHosts"), from: nativeFrom },
 	runFork: Effect.runFork,
+	watchActions: (watch: (extension: string, page: number) => void) => {
+		chrome.watchers.push(watch)
+	},
 })
 
 const ublock = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+
+/** A tab's page as the badges and clicks read it: by its id alone. */
+// SAFETY: the extensions read a selected tab's id, and nothing else of it, when Chrome runs its tabs.
+const tab = (id: number) => ({ id, isDestroyed: () => false }) as unknown as Page
+const button = {
+	id: ublock,
+	anchor: { x: 0, y: 0, width: 28, height: 28 },
+	alignment: "bottom right",
+	menu: false,
+} as const
+const settled = () => Effect.runPromise(Effect.sleep("20 millis"))
 
 describe("chromiumExtensions", () => {
 	it("asks nothing of Chrome for a profile without extensions", async () => {
@@ -157,6 +191,67 @@ describe("chromiumExtensions", () => {
 		await Effect.runPromise(Effect.sleep("50 millis"))
 		expect(extensions.has(ublock)).toBe(false)
 		expect(readdirSync(join(root, "Extensions"))).toEqual([TAB_IDS_ID])
+	})
+})
+
+describe("chromiumExtensions with Bark's build of Chromium", () => {
+	it("has Chrome run a button's click over the selected tab, and shows nothing it did not ask for", async () => {
+		const root = folder()
+		const chrome = fakeChrome(() => ({}))
+		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
+		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		await Effect.runPromise(ready)
+		extensions.tabSelected(tab(7))
+		await Effect.runPromise(extensions.activate(tab(7), button))
+		expect(chrome.asked).toContainEqual({ action: "run", extension: ublock, page: 7 })
+	})
+
+	it("fails a click whose extension asks for a side panel, which Bark has not got", async () => {
+		const root = folder()
+		const chrome = fakeChrome(() => ({ sidePanel: true }))
+		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
+		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		await Effect.runPromise(ready)
+		extensions.tabSelected(tab(7))
+		const failed = await Effect.runPromise(Effect.flip(extensions.activate(tab(7), button)))
+		expect(failed._tag).toBe("ScriptFailed")
+	})
+
+	it("reads each button's badge over the selected tab, and again when Chrome says it changed", async () => {
+		const root = folder()
+		let text = "3"
+		const chrome = fakeChrome(
+			() => null,
+			(_extension, page) => ({ badge: page === 7 ? text : "", badgeColor: "rgba(255,0,0,1.000)" }),
+		)
+		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
+		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		await Effect.runPromise(ready)
+		extensions.tabSelected(tab(7))
+		await settled()
+		expect(extensions.badge?.(ublock)).toEqual({ text: "3", color: "#ff0000ff" })
+		text = "12"
+		for (const watch of chrome.watchers) watch(ublock, 7)
+		await settled()
+		expect(extensions.badge?.(ublock)).toEqual({ text: "12", color: "#ff0000ff" })
+		// Another tab's change is not the selected tab's.
+		text = "99"
+		for (const watch of chrome.watchers) watch(ublock, 8)
+		await settled()
+		expect(extensions.badge?.(ublock)?.text).toBe("12")
+		extensions.tabSelected(tab(8))
+		await settled()
+		expect(extensions.badge?.(ublock)).toBeUndefined()
+	})
+})
+
+describe("hexColor", () => {
+	it("is Chrome's rgba() colour of a badge as the hex Rune paints", () => {
+		expect(hexColor("rgba(66,133,244,1.000)")).toBe("#4285f4ff")
+		expect(hexColor("rgba(0, 0, 0, 0.5)")).toBe("#00000080")
+		expect(hexColor("#123456")).toBe("#123456")
+		// None set: Bark's button draws its own.
+		expect(hexColor("rgba(0,0,0,0.000)")).toBe("")
 	})
 })
 

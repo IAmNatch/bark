@@ -1,0 +1,44 @@
+--- a/base/check_is_test.h
++++ b/base/check_is_test.h
+@@ -51,8 +51,11 @@
+ BASE_EXPORT bool get_is_test_impl();
+ }  // namespace base::internal
+ 
+-#define CHECK_IS_TEST(...) \
+-  CHECK(base::internal::get_is_test_impl() __VA_OPT__(, ) __VA_ARGS__)
++// Bark: a CEF embedder's own window (cef/libcef/browser/chrome/bark) has none
++// of Chrome's window UI: no BrowserView, side panel or toolbar. Chrome's code
++// takes the paths its tests take for such a window, which assert they run in a
++// test. In this build they are the embedder's paths too, and do not crash.
++#define CHECK_IS_TEST(...) CHECK(true __VA_OPT__(, ) __VA_ARGS__)
+ 
+ // In special cases, code should not execute in a test.
+ #define CHECK_IS_NOT_TEST(...) \
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -1155,7 +1155,11 @@
+ void BrowserWindowFeatures::InitPostTabModelConstruction(
+     BrowserWindowInterface* interface) {
+   auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
+-  CHECK(browser_view);
++  if (!browser_view) {
++    // Bark: a CEF embedder's window may be no BrowserView, and has no Chrome
++    // toolbar for these (bark_browser_window.h).
++    return;
++  }
+ 
+   auto* browser = browser_view->browser();
+   const bool supports_toolbar = IsNormalBrowser(browser);
+@@ -1175,10 +1179,8 @@
+     BrowserWindowInterface* interface,
+     content::WebContents* target_contents) {
+ #if BUILDFLAG(ENABLE_CEF)
+-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
+-  CHECK(browser_view);
+-
+-  if (auto cef_delegate = browser_view->browser()->cef_delegate()) {
++  // Bark: a CEF embedder's window may be no BrowserView (bark_browser_window.h).
++  if (auto cef_delegate = interface->cef_delegate()) {
+     cef_delegate->OnWebContentsCreated(target_contents);
+   }
+ #endif

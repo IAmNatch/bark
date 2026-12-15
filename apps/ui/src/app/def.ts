@@ -29,6 +29,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	CompletedWaitAfterCopy: {},
 	ClickedSiteControls: {},
 	CompletedMeasureSiteControls: { anchor: Schema.NullOr(Rect) },
+	ClickedPinnedExtension: { id: Schema.String },
+	CompletedMeasurePinnedExtension: { id: Schema.String, anchor: Schema.NullOr(Rect) },
 	ClickedTab: { id: TabId },
 	ExpiredSelecting: {},
 	ClickedCloseTab: { id: TabId },
@@ -118,6 +120,9 @@ export const NewMenuButton = Html.ref("App.newMenu", "button")
 export const appMenuButton = (menu: AppMenu) => Html.ref(`App.appMenu.${menu}`, "button")
 
 export const AllMenusButton = Html.ref("App.appMenu", "button")
+
+/** A pinned extension's button in the address bar, whose popup hangs from it. */
+export const pinnedExtensionButton = (id: string) => Html.ref(`App.extension.${id}`, "button")
 
 /** The Pinned folder's name being typed, which the sidebar edits in place of the name. */
 export const FolderNameInput = Html.ref("App.folderName", "input")
