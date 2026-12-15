@@ -3779,19 +3779,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (history === null) view.page.load(url)
 				else view.page.restore(history)
 			}
-			loadCarrying(view.page, carryCookies(open, url), load)
+			loadCarrying(view.page, syncCookies(open, url), load)
 			return view
 		}
 
 		/**
-		 * Loads the page once `carry` has brought the other engine's cookies over, or at once with none to
-		 * carry. Cookies that cannot be carried in time are logged, and the page loads without them.
+		 * Loads the page once `carry` has synced the site's cookies with the profile's store, or at once with
+		 * nothing to sync. Cookies that cannot be synced in time are logged, and the page loads without them.
 		 */
-		const loadCarrying = (
-			page: Page,
-			carry: Effect.Effect<void, SessionFailed> | undefined,
-			load: () => void,
-		) => {
+		const loadCarrying = (page: Page, carry: Effect.Effect<void> | undefined, load: () => void) => {
 			if (carry === undefined) return load()
 			runFork(
 				carry.pipe(
@@ -3810,17 +3806,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * With both engines in the window, what the tab's new page needs of the other engine's cookies before
-		 * it loads: a tab switching engine brings the site's sign-in with it, replacing the older one; a WebKit
-		 * tab opening fills in what WebKit lacks, so a sign-in made in Chromium carries over without undoing
-		 * one made in WebKit. Chromium keeps its own: the other way, only a switch carries them.
+		 * With both engines in the window, the site's cookies synced with the profile's store before the tab's
+		 * new page loads (`cookie-sync.ts`), so a sign-in made in either engine is there. A tab switching
+		 * engine brings the site's sign-in with it: the engine it leaves wins a cookie both changed since the
+		 * last sync; otherwise the engine it loads in does.
 		 */
-		const carryCookies = (open: OpenTab, url: string) => {
+		const syncCookies = (open: OpenTab, url: string) => {
 			const switching = switchingCookies.delete(open)
 			if (!hybrid || !webAddress(url)) return undefined
 			const to = engineOfTab(open)
-			if (!switching && to === "Chromium") return undefined
-			return hybrid.carryCookies(open.profile.session, url, to, switching ? "Replace" : "Fill")
+			const from = to === "WebKit" ? "Chromium" : "WebKit"
+			return hybrid.syncCookies(open.profile.session, url, switching ? from : to)
 		}
 
 		/** The woken tab's page has drawn: it covers its snapshot, with a background of its own. */
@@ -4132,8 +4128,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			peek = { owner, view, opener, watcher }
 			openOverlay(Overlay.cases.Peek.make({}), false)
 			contents.focus()
-			// A WebKit page takes the sign-ins WebKit lacks from Chromium, as a WebKit tab does when it opens.
-			const carry = webKit ? hybrid.carryCookies(owner.session, url, "WebKit", "Fill") : undefined
+			// Its site's cookies synced with the profile's store first, as a tab's are when it opens.
+			const carry =
+				hybrid && webAddress(url)
+					? hybrid.syncCookies(owner.session, url, webKit ? "WebKit" : "Chromium")
+					: undefined
 			loadCarrying(contents, carry, () => {
 				if (current() && !contents.isDestroyed()) contents.load(url)
 			})

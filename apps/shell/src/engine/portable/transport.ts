@@ -111,6 +111,8 @@ type PageAnswer =
 	 * and to `Permission` (whether the page may have what it asked for).
 	 */
 	| { op: "trust" | "external" | "permission"; id: number; serial: number; value: boolean }
+	/** The answer to `Navigating`: the page may go on, with what had to be done first done. */
+	| { op: "navigating"; id: number; serial: number }
 
 type Request =
 	/**
@@ -296,6 +298,13 @@ export const Event = Schema.TaggedUnion({
 		source: Schema.String,
 		mainFrame: Schema.Boolean,
 	},
+	/**
+	 * The page's main frame is about to go to `url`, a redirect's address too, and waits for `navigating`
+	 * with this `serial`, a short while at most, so the site's cookies from Bark's store are there first.
+	 */
+	Navigating: { id, serial: Schema.Int, url: Schema.String },
+	/** The cookies of `profile`'s store changed in the engine (WebKit's cookie store observer). `id` is 0. */
+	CookiesChanged: { id, profile: Schema.String },
 	/** The window went to the Dock, or came back from it. */
 	Minimized: { id, value: Schema.Boolean },
 	/** The app stopped being the active one: another app was, or it was hidden. `id` is 0. */

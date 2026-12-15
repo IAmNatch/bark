@@ -348,6 +348,8 @@ func answerPage(_ op: String, _ cmd: Object) -> Bool {
     if allowed { NSWorkspace.shared.open(asked.url) }
   case "permission":
     taken(&permissionAsks, serial, page, { $0.page })?.decide(allowed)
+  case "navigating":
+    taken(&navigatingAsks, serial, page, { $0.page })?.go(true)
   default: return false
   }
   return true
@@ -367,6 +369,10 @@ func forgetQuestions(of id: Int) {
     permissionAsks[serial] = nil
     asked.decide(false)
   }
+  for (serial, asked) in navigatingAsks where asked.page == id {
+    navigatingAsks[serial] = nil
+    asked.go(false)
+  }
   externals = externals.filter { $0.value.page != id }
   externalAnswered[id] = nil
   recentOpens[id] = nil
@@ -378,6 +384,30 @@ extension Tab {
     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
   ) {
     answerChallenge(id, webView, challenge, navigating: host.navigating, completionHandler)
+  }
+}
+
+// MARK: - Cookies before a page goes to a site
+
+/// A page's navigation waiting for the shell to give WebKit the site's cookies from Bark's store.
+private var navigatingAsks = [Int: (page: Int, go: (Bool) -> Void)]()
+/// How long a navigation waits for them at most: past it, the page goes on without.
+private let navigatingWait: TimeInterval = 3
+
+/// Lets a page's main frame go to a web address once the shell has synced the site's cookies with
+/// Bark's store (`Navigating`, answered by `navigating`), and at once otherwise. A redirect asks again
+/// for its own address. Subframes go on at once: WebKit blocks the cookies of another site's frame.
+/// `go` hears exactly once: whether the page may go, which it may unless it closed meanwhile.
+func beforeNavigating(_ id: Int, _ action: WKNavigationAction, _ go: @escaping (Bool) -> Void) {
+  guard action.targetFrame?.isMainFrame == true, let url = action.request.url,
+    ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+  else { return go(true) }
+  lastQuestion += 1
+  let serial = lastQuestion
+  navigatingAsks[serial] = (id, go)
+  engineLine.emit("Navigating", id, ["serial": serial, "url": url.absoluteString])
+  DispatchQueue.main.asyncAfter(deadline: .now() + navigatingWait) {
+    navigatingAsks.removeValue(forKey: serial)?.go(true)
   }
 }
 

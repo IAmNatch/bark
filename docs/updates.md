@@ -65,8 +65,41 @@ loads again, signed in. macOS asks once whether Bark may read the old item; the 
 the tool Bark asks with. It runs once (`electron-sign-ins.json` in the folder says how it went): when the
 item is not there, macOS's question is refused, or its key opens none of the cookies, it ends with nothing
 brought over and does not ask again. Cookies a site set inside another site's page (partitioned ones) are
-left out, as in the Arc import. A site opened in WebKit takes its cookies from Chromium as it switches
-engine, as any site's do (`EngineTrial.carryCookies`).
+left out, as in the Arc import. Imported cookies go into Bark's own cookie store too, which gives them to
+WebKit (below).
+
+**One cookie store for both engines.** Chromium and WebKit each keep a jar of their own, and Bark keeps the
+one both are copies of: `cookies.sqlite` in each profile's folder (the default profile's in the top of the
+folder, any other's in `profiles/<id>/`), each cookie encrypted with AES-256-GCM under a key in the login
+keychain's "Bark Cookie Store" item, which Bark makes the first time. It is Bark's own item rather than
+Chromium's "Bark Chromium Safe Storage": Chromium made that one, and macOS would ask whether Bark's shell
+may read it. A private profile's store is in memory and gone when it closes, as its jars are; without the
+keychain's key a store is in memory for the run, and the engines keep their cookies on disk meanwhile.
+
+The first launch of this version seeds the store from both jars: Chromium's (the Electron Bark's sign-ins
+among them) and what WebKit already had. On a cookie both have, Chromium's is kept. From then on, Bark reads
+both jars and syncs them with the store (`engine/cookie-sync.ts`):
+
+- Before a WebKit page goes to a site, Bark syncs the site's cookies, and WebKit waits for it (3 seconds at
+  most). That is every main-frame navigation: an address typed, a link, a server's or a page's redirect, a
+  new tab, a window a page opens, and Peek. A subframe goes on at once: WebKit blocks another site's
+  cookies in a frame anyway.
+- Before a tab of either engine opens a page, or changes engine, Bark syncs the site's cookies.
+- A second after a page of either engine finishes loading, or WebKit says its cookies changed (it does not
+  for every store, and Chromium never does), every minute, and as a profile closes, Bark syncs all of them.
+
+A sync takes each engine's changes into the store and then gives each jar the store's cookies, replacing
+the jar's other values (`engine/cookie-store.ts`). Engines do not say when a cookie changed, so Bark compares
+each jar with what it last saw of it, and a change counts from when Bark reads it: **the last writer wins**.
+When both engines changed the same cookie since the last sync, the engine a page is about to load in wins,
+and on a tab moving to the other engine, the engine it leaves. A cookie a site deletes or lets expire in
+either engine (a sign-out) is deleted in the store, which keeps a tombstone for 30 days, and from the other
+engine: it is not written back from the other engine's copy. A cookie an engine refuses (one it judges
+invalid) is not taken for a sign-out. WebKit forgets session cookies (those with no expiry) when it quits,
+which is no sign-out either: the store gives them back. Clearing a site's data, or all browsing data,
+clears the store's cookies for it first, so no sync brings them back. Cookies set in another site's page
+(partitioned ones) are not kept in the store where the engine says which they are: WebKit does, and CEF's
+cookie API does not.
 
 What sites kept in their own storage does not carry over: `Local Storage`, IndexedDB, service workers and
 caches stay in the Electron sessions' folders, and a site that keeps its sign-in there rather than in a

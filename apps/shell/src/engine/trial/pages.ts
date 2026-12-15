@@ -273,7 +273,15 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	if (!walker) return yield* Effect.die("The tab to go back in has no page")
 	const walked = (url: string, back: boolean, forward: boolean) => () => {
 		const at = browser.state().tabs.find((each) => each.id === walking)
-		return at?.url === url && at.canGoBack === back && at.canGoForward === forward && !walker.isLoading()
+		// The page's own address too: a new tab loads once its site's cookies are synced, a moment after the
+		// tab says where it goes.
+		return (
+			at?.url === url &&
+			walker.url() === url &&
+			at.canGoBack === back &&
+			at.canGoForward === forward &&
+			!walker.isLoading()
+		)
 	}
 	yield* until("the page to go back to", walked(from, false, false))
 	browser.run(ShellCommand.cases.NavigateTab.make({ id: walking, input: onward }))

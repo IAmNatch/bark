@@ -5,6 +5,16 @@ import UniformTypeIdentifiers
 import WebKit
 
 var stores = [String: WKWebsiteDataStore]()
+/// Tells the shell each time a profile's cookies change in WebKit (`CookiesChanged`), which syncs them
+/// with Bark's cookie store (`cookie-sync.ts`). WebKit holds its observers weakly: `cookieWatches` keeps them.
+final class CookieWatch: NSObject, WKHTTPCookieStoreObserver {
+  let profile: String
+  init(_ profile: String) { self.profile = profile }
+  func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+    engineLine.emit("CookiesChanged", 0, ["profile": profile])
+  }
+}
+var cookieWatches = [String: CookieWatch]()
 /// A profile's website data: kept on disk under `store`, a UUID, from macOS 14, and in memory otherwise.
 /// A profile without one is private or experimental and never shares Safari's or Electron's data.
 func dataStore(_ profile: String, _ id: String?) -> WKWebsiteDataStore {
@@ -14,6 +24,9 @@ func dataStore(_ profile: String, _ id: String?) -> WKWebsiteDataStore {
     made = WKWebsiteDataStore(forIdentifier: uuid)
   }
   stores[profile] = made
+  let watch = CookieWatch(profile)
+  made.httpCookieStore.add(watch)
+  cookieWatches[profile] = watch
   return made
 }
 /// A cookie as both engines give and take it (`CookieDetails`): one for its host alone has no `domain`.
@@ -32,6 +45,12 @@ func cookieDetails(_ cookie: HTTPCookie) -> [String: Any] {
   ]
   if shared { details["domain"] = cookie.domain }
   if let expires = cookie.expiresDate { details["expirationDate"] = expires.timeIntervalSince1970 }
+  // One kept for the site whose page set it (CFNetwork names its partition), which Bark's store leaves out.
+  if let partition = cookie.properties?[HTTPCookiePropertyKey("StoragePartition")] as? String,
+    !partition.isEmpty
+  {
+    details["partitioned"] = true
+  }
   return details
 }
 /// The cookie `details` describe. Without a domain it is the URL's host's alone.
@@ -378,7 +397,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // A link with the `download` attribute: its file is kept, whatever it is.
       decisionHandler(.download)
     } else {
-      decisionHandler(.allow)
+      beforeNavigating(id, action) { decisionHandler($0 ? .allow : .cancel) }
     }
   }
   /// Tells the shell where the page is now, if it moved within its document. Whether it had.
@@ -995,7 +1014,10 @@ private func apply(_ cmd: Object) {
     agentForget(id)
     pages.removeValue(forKey: id)?.dispose()
   case "retire":
-    if let profile, let store = stores.removeValue(forKey: profile) { transfers.retire(store) }
+    if let profile, let store = stores.removeValue(forKey: profile) {
+      if let watch = cookieWatches.removeValue(forKey: profile) { store.httpCookieStore.remove(watch) }
+      transfers.retire(store)
+    }
   case "bounds":
     if let tab, tab.holds(frame: cmd.rect) { return }
     view?.frame = cmd.rect
@@ -1009,7 +1031,7 @@ private func apply(_ cmd: Object) {
     if let tab, let url = (cmd["url"] as? String).flatMap({ URL(string: $0) }) {
       tab.popups.open(url, beside: tab.view)
     }
-  case "credentials", "trust", "external", "permission": _ = answerPage(op, cmd)
+  case "credentials", "trust", "external", "permission", "navigating": _ = answerPage(op, cmd)
   case "devtools": tab?.openInspector()
   case "pageMenu": if let profile { PageMenus.shared.set(profile, cmd) }
   case "agent": agentRequest(id, cmd, serial)
@@ -1156,9 +1178,29 @@ private func apply(_ cmd: Object) {
     }
     let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
     let group = DispatchGroup()
-    for cookie in cookies {
+    // One already expired is the store's sign-out (`removal` in `cookie-store.ts`): the cookie of its
+    // key is deleted, rather than left for WebKit to judge.
+    let now = Date()
+    let removed = cookies.filter { ($0.expiresDate ?? .distantFuture) <= now }
+    for cookie in cookies where (cookie.expiresDate ?? .distantFuture) > now {
       group.enter()
       jar.setCookie(cookie) { group.leave() }
+    }
+    if !removed.isEmpty {
+      group.enter()
+      jar.getAllCookies { all in
+        let gone = all.filter { have in
+          removed.contains {
+            $0.name == have.name && $0.domain.lowercased() == have.domain.lowercased()
+              && $0.path == have.path
+          }
+        }
+        for cookie in gone {
+          group.enter()
+          jar.delete(cookie) { group.leave() }
+        }
+        group.leave()
+      }
     }
     group.notify(queue: .main) { engineLine.reply(serial) }
   case "find":

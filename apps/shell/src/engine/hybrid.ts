@@ -5,11 +5,31 @@
  * two: Chromium is the browser's `Engine`, and WebKit the other engine of `EngineTrial`, so the browser
  * opens each site in the engine its rule says (`site-engines.ts`) and moves a tab between them. It knows
  * nothing of how either engine reaches its pages.
+ *
+ * Each profile's cookies are Bark's own (`cookie-store.ts`), and both engines' jars are kept copies of
+ * them (`cookie-sync.ts`): before a WebKit page goes to a site (each navigation and redirect, which WebKit
+ * waits on), before a tab of either engine opens or changes engine, a moment after either engine's cookies
+ * may have changed (WebKit says when, for some stores; a page of either engine finished loading), every
+ * minute, and as the profile closes.
  */
-import { Engine, type EngineDefinition, EngineTrial, type Session, type View } from "@bark/engine"
+import {
+	type CookieDetails,
+	Engine,
+	type EngineDefinition,
+	type EngineName,
+	EngineTrial,
+	type Session,
+	type SessionHandlers,
+	type View,
+} from "@bark/engine"
 import type { HostFeature } from "@bark/protocol"
 import { Context, Effect, Exit, FiberSet, Layer, Stream } from "effect"
-import { carryCookies } from "./cookies.ts"
+import { join } from "node:path"
+import { profileDir } from "../profiles.ts"
+import { webAddress } from "../web-address.ts"
+import { CookieStore } from "./cookie-store.ts"
+import { type CookieSync, type Jar, makeCookieSync } from "./cookie-sync.ts"
+import { PortableHost } from "./portable/views.ts"
 
 /** Chromium's pages, beside WebKit's (`hybridEngine`). */
 class ChromiumEngine extends Context.Service<ChromiumEngine, EngineDefinition>()("bark/ChromiumEngine") {}
@@ -25,6 +45,122 @@ const both = <E>(first: Effect.Effect<void, E>, second: Effect.Effect<void, E>) 
 		return yield* Exit.isFailure(ran) ? ran : then
 	})
 
+/** How many cookies go to an engine in one request. */
+const COOKIES_AT_ONCE = 500
+
+/**
+ * A session's cookies as a sync reads and writes them: many in each request, and one at a time after a
+ * request the engine refused part of, so the rest still go.
+ */
+const jarOf = (session: Session): Jar => ({
+	read: session.cookies,
+	write: (cookies) =>
+		Effect.forEach(
+			Array.from({ length: Math.ceil(cookies.length / COOKIES_AT_ONCE) }, (_, index) =>
+				cookies.slice(index * COOKIES_AT_ONCE, (index + 1) * COOKIES_AT_ONCE),
+			),
+			(some) =>
+				session
+					.setCookies(some)
+					.pipe(
+						Effect.catch(() =>
+							Effect.forEach(
+								some,
+								(cookie) =>
+									session
+										.setCookie(cookie)
+										.pipe(
+											Effect.catch((error) =>
+												Effect.logDebug(
+													"An engine refused a cookie",
+													cookie.name,
+													error,
+												),
+											),
+										),
+								{ concurrency: 8, discard: true },
+							),
+						),
+					),
+			{ discard: true },
+		),
+})
+
+/** How long after a change in either engine's cookies the store takes it, gathering what follows. */
+const SETTLE = "1 second"
+/** How often the store is synced with both engines anyway: Chromium says nothing of its changes. */
+const EVERY = "1 minute"
+/** How long a site synced with no change heard since needs no other sync, in milliseconds. */
+const RECENTLY = 2000
+/** How long the last sync may take as the profile closes. */
+const CLOSING = "3 seconds"
+
+/**
+ * When a profile's store and jars sync (`CookieSync`), in the session's scope: once as it opens (seeding the
+ * store on the first run), a moment after a change, every minute, and as it closes; and for one site before
+ * a WebKit page goes to it, unless nothing changed since it last did.
+ */
+const syncing = Effect.fnUntraced(function* (cookies: CookieSync) {
+	const run = yield* FiberSet.makeRuntime()
+	const logged = <E>(effect: Effect.Effect<void, E>) =>
+		effect.pipe(Effect.catchCause((cause) => Effect.logWarning("Could not sync cookies", cause)))
+	/**
+	 * Changes heard, and when each site last synced: a site synced a moment ago with no change heard since
+	 * (a redirect, a page's next load) needs no other sync before a page goes to it. Only a moment: Chromium
+	 * says nothing of a page's script changing its cookies.
+	 */
+	let changes = 0
+	const synced = new Map<string, { readonly changes: number; readonly at: number }>()
+	let settling = false
+	const changed = () => {
+		changes++
+		if (settling) return
+		settling = true
+		run(
+			Effect.sleep(SETTLE).pipe(
+				Effect.andThen(
+					Effect.sync(() => {
+						settling = false
+					}),
+				),
+				Effect.andThen(logged(cookies.sync())),
+			),
+		)
+	}
+	run(logged(cookies.sync()))
+	run(Effect.forever(Effect.sleep(EVERY).pipe(Effect.andThen(logged(cookies.sync())))))
+	yield* Effect.addFinalizer(() => logged(cookies.sync().pipe(Effect.timeout(CLOSING), Effect.asVoid)))
+	return {
+		cookies,
+		changed,
+		/**
+		 * Syncs the URL's site before a page loads it, `last` winning a cookie both engines changed. With
+		 * `again`, only when a change was heard since the site last synced: a WebKit page's every navigation
+		 * asks, a redirect's too.
+		 */
+		forSite: (url: string, last: EngineName, again: "Always" | "OnChange") => {
+			const host = webAddress(url)?.hostname
+			if (host === undefined) return Effect.void
+			const heard = changes
+			const previous = synced.get(host)
+			if (again === "OnChange" && previous?.changes === heard && Date.now() - previous.at < RECENTLY)
+				return Effect.void
+			const started = Date.now()
+			return logged(
+				cookies.sync({ url, last }).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							synced.set(host, { changes: heard, at: started })
+						}),
+					),
+				),
+			)
+		},
+	}
+})
+
+type Syncing = Effect.Success<ReturnType<typeof syncing>>
+
 /** What neither engine does: a feature either does is offered, and a tab in the other fails it as any page would. */
 const neither = (first: ReadonlyArray<HostFeature>, second: ReadonlyArray<HostFeature>) =>
 	first.filter((feature) => second.includes(feature))
@@ -38,8 +174,13 @@ const hybridEngine = Layer.effectContext(
 	Effect.gen(function* () {
 		const chromium = yield* ChromiumEngine
 		const webKit = yield* WebKitEngine
+		const cookieStore = yield* CookieStore
+		const host = yield* PortableHost
 		const runFork = yield* FiberSet.makeRuntime()
-		const sessions = new WeakMap<Session, { readonly chromium: Session; readonly webKit: Session }>()
+		const sessions = new WeakMap<
+			Session,
+			{ readonly chromium: Session; readonly webKit: Session; readonly syncing: Syncing }
+		>()
 		/** Chromium's views, of every session, while they are open. */
 		const chromiumViews = new WeakSet<View>()
 		/** Each paired session's open views in Chromium, for where a download goes, each until it is destroyed. */
@@ -79,14 +220,48 @@ const hybridEngine = Layer.effectContext(
 				}),
 			createSession: (options, handlers) =>
 				Effect.gen(function* () {
+					// A private profile's, and every one on a host that keeps nothing on disk, is in memory.
+					const kept = host.persistent && options.storage === "Persistent"
+					const store = yield* cookieStore.open(
+						kept ? join(profileDir(host.root, options.profile), "cookies.sqlite") : undefined,
+					)
+					// WebKit's pages wait on the store before each navigation, once there is a store to wait on.
+					let sync: Syncing | undefined
+					const webHandlers: SessionHandlers = {
+						...handlers,
+						beforeNavigation: (url) => sync?.forSite(url, "WebKit", "OnChange") ?? Effect.void,
+						cookiesChanged: () => sync?.changed(),
+					}
 					const own = yield* chromium.createSession(options, handlers)
-					const web = yield* webKit.createSession(options, handlers)
+					const web = yield* webKit.createSession(options, webHandlers)
+					const syncs = yield* syncing(
+						yield* makeCookieSync(store, { Chromium: jarOf(own), WebKit: jarOf(web) }),
+					)
+					sync = syncs
+					/** A cookie the browser sets (an import): the store's newest, and Chromium's at once. */
+					const setCookies = (cookies: ReadonlyArray<CookieDetails>) =>
+						syncs.cookies
+							.put(cookies)
+							.pipe(
+								Effect.andThen(own.setCookies(cookies)),
+								Effect.ensuring(Effect.sync(syncs.changed)),
+							)
+					/** Clearing a site's data, or all of it: the store's copy goes first, so no sync brings it back. */
+					const forgetting = (origin?: string) =>
+						syncs.cookies.forget(origin === undefined ? undefined : webAddress(origin)?.hostname)
 					const views = new Set<View>()
 					const session: Session = {
 						...own,
-						clearData: (origin) => both(own.clearData(origin), web.clearData(origin)),
+						setCookie: (cookie) => setCookies([cookie]),
+						setCookies,
+						clearData: (origin) =>
+							forgetting(origin).pipe(
+								Effect.andThen(both(own.clearData(origin), web.clearData(origin))),
+							),
 						clearCache: both(own.clearCache, web.clearCache),
-						clearSiteData: both(own.clearSiteData, web.clearSiteData),
+						clearSiteData: forgetting().pipe(
+							Effect.andThen(both(own.clearSiteData, web.clearSiteData)),
+						),
 						// A mod's page menu is in each engine's pages.
 						...((own.setPageMenu !== undefined || web.setPageMenu !== undefined) && {
 							setPageMenu: (menu) => {
@@ -98,21 +273,25 @@ const hybridEngine = Layer.effectContext(
 						download: (url) =>
 							([...views].some((view) => !view.page.isDestroyed()) ? own : web).download(url),
 					}
-					sessions.set(session, { chromium: own, webKit: web })
+					sessions.set(session, { chromium: own, webKit: web, syncing: syncs })
 					opened.set(session, views)
 					return session
 				}),
 			createPageView: (session) => {
-				const view = chromium.createPageView(pairOf(session).chromium)
+				const pair = pairOf(session)
+				const view = chromium.createPageView(pair.chromium)
 				chromiumViews.add(view)
 				const views = opened.get(session)
 				if (views !== undefined) {
 					views.add(view)
-					// A page's events end once it is destroyed, and the view leaves its session's with them.
+					// A page's events end once it is destroyed, and the view leaves its session's with them. One
+					// that finished loading may have changed Chromium's cookies, which Chromium does not say.
 					runFork(
-						Stream.runDrain(view.page.events).pipe(
-							Effect.ensuring(Effect.sync(() => views.delete(view))),
-						),
+						Stream.runForEach(view.page.events, (event) =>
+							Effect.sync(() => {
+								if (event._tag === "StoppedLoading") pair.syncing.changed()
+							}),
+						).pipe(Effect.ensuring(Effect.sync(() => views.delete(view)))),
 					)
 				}
 				return view
@@ -122,13 +301,21 @@ const hybridEngine = Layer.effectContext(
 			Context.add(EngineTrial, {
 				current: "Hybrid",
 				isChromium: (view) => chromiumViews.has(view),
-				createWebKit: (session) => webKit.createPageView(pairOf(session).webKit),
-				carryCookies: (session, url, to, mode) => {
+				createWebKit: (session) => {
 					const pair = pairOf(session)
-					return to === "WebKit"
-						? carryCookies(pair.chromium, pair.webKit, url, mode)
-						: carryCookies(pair.webKit, pair.chromium, url, mode)
+					const view = webKit.createPageView(pair.webKit)
+					// A page that finished loading may have changed WebKit's cookies: WebKit's own word of it
+					// (`cookiesChanged`) does not come for every store.
+					runFork(
+						Stream.runForEach(view.page.events, (event) =>
+							Effect.sync(() => {
+								if (event._tag === "StoppedLoading") pair.syncing.changed()
+							}),
+						),
+					)
+					return view
 				},
+				syncCookies: (session, url, last) => pairOf(session).syncing.forSite(url, last, "Always"),
 			}),
 		)
 	}),

@@ -53,6 +53,11 @@ export interface CookieDetails {
 	readonly httpOnly: boolean
 	readonly expirationDate?: number
 	readonly sameSite: "unspecified" | "no_restriction" | "lax" | "strict"
+	/**
+	 * Set inside another site's page and kept for that site alone (CHIPS), where the engine can say: WebKit
+	 * does, and CEF's cookie API does not.
+	 */
+	readonly partitioned?: boolean
 }
 
 interface Rectangle {
@@ -533,6 +538,14 @@ export interface SessionHandlers {
 	readonly download: (download: Download) => void
 	/** What the session's extensions ask of the browser. */
 	readonly extensions: ExtensionHandlers
+	/**
+	 * What is done before a page of the session goes to `url` in its main frame, a redirect's address too,
+	 * on an engine whose pages wait for it (WebKit's, for a short while at most): Bark's cookies for the
+	 * site, given to the engine (`cookie-sync.ts`).
+	 */
+	readonly beforeNavigation?: (url: string) => Effect.Effect<void>
+	/** The session's cookies changed in its engine, on an engine that says so (WebKit's). */
+	readonly cookiesChanged?: () => void
 }
 
 /** What extensions ask the browser for (`chrome.tabs`, `chrome.windows`). */
@@ -720,6 +733,13 @@ export interface Session {
 	readonly clearCache: Effect.Effect<void, SessionFailed>
 	readonly setCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
 	/**
+	 * Sets every one of `cookies` in one request, replacing those of the same key. It fails if the engine
+	 * refused any, having set the rest it could.
+	 */
+	readonly setCookies: (cookies: ReadonlyArray<CookieDetails>) => Effect.Effect<void, SessionFailed>
+	/** Every cookie the session has, for every site. */
+	readonly cookies: Effect.Effect<ReadonlyArray<CookieDetails>, SessionFailed>
+	/**
 	 * The cookies the session would send the URL's host on any path: its own, and its parent domains'. A
 	 * cookie for the host only has no `domain`; one for a domain and its subdomains has it, with its dot.
 	 */
@@ -871,15 +891,12 @@ export const EngineTrial = Context.Reference<
 			readonly isChromium: (view: View) => boolean
 			readonly createWebKit: (session: Session) => View
 			/**
-			 * Copies the cookies the URL's host would get from the other engine into `to`'s: every one,
-			 * replacing those `to` has (`Replace`), or only those it has none of (`Fill`).
+			 * Syncs both engines' cookies for the URL's host with the profile's cookie store, before a page of
+			 * either loads it: each engine's changes go to the store, and the store's cookies to each engine.
+			 * `last`'s change wins over the other's to a cookie both changed since the last sync: the engine a
+			 * tab is in, or the one it leaves for the other.
 			 */
-			readonly carryCookies: (
-				session: Session,
-				url: string,
-				to: EngineName,
-				mode: "Replace" | "Fill",
-			) => Effect.Effect<void, SessionFailed>
+			readonly syncCookies: (session: Session, url: string, last: EngineName) => Effect.Effect<void>
 	  }
 	| undefined
 >("bark/EngineTrial", { defaultValue: () => undefined })

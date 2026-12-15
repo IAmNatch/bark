@@ -526,6 +526,8 @@ export const makeView = (
 			Certificate: () => {},
 			External: () => {},
 			Permission: () => {},
+			Navigating: () => {},
+			CookiesChanged: () => {},
 			// A window's and the app's, which `platform.ts` hears.
 			Minimized: () => {},
 			Resigned: () => {},
