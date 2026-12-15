@@ -299,6 +299,13 @@ pub unsafe extern "C" fn drive(
             {
                 rt.state.event(last, "blur")
             }
+            // The frame applied the focus the document asked for: the keys pressed since go there.
+            if rt.state.refocusing {
+                if !rt.state.held.is_empty() {
+                    wake(id)
+                }
+                release(rt)
+            }
             // AppKit smoke input can arrive in the same pipe batch as the
             // mount. Hit test the presented target once it is visible: before the
             // rest, which a surface at rest draws no frame for.
@@ -340,9 +347,7 @@ pub unsafe extern "C" fn drive(
         }
         let rt = host.runtime_mut();
         match op {
-            "focus" | "select" | "scroll" | "blur" => {
-                rt.update(|tree, tx| tree.control(tx, op, data));
-            }
+            "focus" | "select" | "scroll" | "blur" => control(rt, op, data),
             "motion" => rt.set_system_reduced_motion(data == "reduce"),
             "rightDown" => rt.secondary_down(x, y),
             "rightUp" => rt.secondary_up(x, y),
@@ -408,65 +413,7 @@ pub unsafe extern "C" fn drive(
             "commit" => rt.ime(rune::Ime::Commit(data.to_owned())),
             "unmark" => rt.finish_composition(),
             "paste" => rt.paste(data),
-            "key" => {
-                let ev = key_event(data, x as u32);
-                rt.state.pointed_row = None;
-                if let Some(scene) = &rt.state.intro
-                    && (scene.building()
-                        || (scene.phase == "Onboarding" && data == "Enter" && !rt.has_focus()))
-                {
-                    rt.state.event_value(0, "keydown", data);
-                    return -1.;
-                }
-
-                let field = rt
-                    .state
-                    .edits
-                    .iter()
-                    .any(|(id, e)| e.focused && rt.find(&id.to_string()).is_some());
-                let menu = rt.state.nodes.values().any(|n| {
-                    !n.attrs.contains_key("hidden")
-                        && (n.class("new-menu-layer") || n.class("bark-menu-layer"))
-                });
-
-                let command = rt.state.nodes.values().any(|n| {
-                    matches!(
-                        n.attrs.get("widget").map(String::as_str),
-                        Some("command" | "window")
-                    )
-                });
-                let actions = command
-                    && rt.state.nodes.values().any(|n| {
-                        n.attrs.contains_key("actions") && !n.attrs.contains_key("hidden")
-                    });
-                if command && x as u32 & 9 != 0 && data.eq_ignore_ascii_case("k") {
-                    rt.state.event_value(0, "keydown", "ModActions");
-                    return -1.;
-                }
-                if (!field
-                    && (data == "Escape"
-                        || (command && !rt.has_focus() && data == "Enter")
-                        || (actions && matches!(data, "ArrowDown" | "ArrowUp" | "Enter"))
-                        || (command && data == "ModActions")))
-                    || (menu
-                        && matches!(
-                            data,
-                            "Escape"
-                                | "ArrowDown"
-                                | "ArrowUp"
-                                | "ArrowLeft"
-                                | "ArrowRight"
-                                | "Enter"
-                                | "Home"
-                                | "End"
-                                | " "
-                        ))
-                {
-                    rt.state.event_value(0, "keydown", data);
-                    return -1.;
-                }
-                rt.key(ev);
-            }
+            "key" => key(rt, data, x as u32),
             "step" | "click" => {
                 rt.state.probe = Some((data.to_owned(), op == "step"));
             }
@@ -481,9 +428,127 @@ pub unsafe extern "C" fn drive(
     answer
 }
 
+// What the document asks of the tree between frames: a scroll, or a move of the keyboard that
+// the keys pressed after it wait for.
+fn control(rt: &mut rune::Runtime<Tree>, op: &str, data: &str) {
+    rt.state.refocusing |= op != "scroll";
+    rt.update(|tree, tx| tree.control(tx, op, data));
+}
+
+// A key the surface's view hands on: to the document for the keys the shell answers itself (Escape
+// with no field, a palette's arrows, a menu's), else to Rune, which gives it to the focused part.
+// Until a frame applies a focus the document asked for, the key waits for it (`release`).
+fn key(rt: &mut rune::Runtime<Tree>, data: &str, flags: u32) {
+    if rt.state.refocusing {
+        rt.state.held.push((data.to_owned(), flags));
+        return;
+    }
+    let ev = key_event(data, flags);
+    rt.state.pointed_row = None;
+    if let Some(scene) = &rt.state.intro
+        && (scene.building() || (scene.phase == "Onboarding" && data == "Enter" && !rt.has_focus()))
+    {
+        rt.state.event_value(0, "keydown", data);
+        return;
+    }
+
+    let field = rt
+        .state
+        .edits
+        .iter()
+        .any(|(id, e)| e.focused && rt.find(&id.to_string()).is_some());
+    let menu = rt.state.nodes.values().any(|n| {
+        !n.attrs.contains_key("hidden") && (n.class("new-menu-layer") || n.class("bark-menu-layer"))
+    });
+
+    let command = rt.state.nodes.values().any(|n| {
+        matches!(
+            n.attrs.get("widget").map(String::as_str),
+            Some("command" | "window")
+        )
+    });
+    let actions = command
+        && rt
+            .state
+            .nodes
+            .values()
+            .any(|n| n.attrs.contains_key("actions") && !n.attrs.contains_key("hidden"));
+    if command && flags & 9 != 0 && data.eq_ignore_ascii_case("k") {
+        rt.state.event_value(0, "keydown", "ModActions");
+        return;
+    }
+    if (!field
+        && (data == "Escape"
+            || (command && !rt.has_focus() && data == "Enter")
+            || (actions && matches!(data, "ArrowDown" | "ArrowUp" | "Enter"))
+            || (command && data == "ModActions")))
+        || (menu
+            && matches!(
+                data,
+                "Escape"
+                    | "ArrowDown"
+                    | "ArrowUp"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "Enter"
+                    | "Home"
+                    | "End"
+                    | " "
+            ))
+    {
+        rt.state.event_value(0, "keydown", data);
+        return;
+    }
+    rt.key(ev);
+}
+
+// The keys held for a focus the frame just drawn applied, in the order they were pressed.
+fn release(rt: &mut rune::Runtime<Tree>) {
+    rt.state.refocusing = false;
+    for (data, flags) in std::mem::take(&mut rt.state.held) {
+        key(rt, &data, flags)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The palette mounts its field and asks for the keyboard in one go, and an Escape pressed
+    // before the next frame is the field's, which closes the palette, not the document's.
+    #[test]
+    fn a_key_after_a_focus_waits_for_the_frame_that_applies_it() {
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| {
+            serde_json::from_value::<super::super::Item>(value).unwrap()
+        };
+        let mut rt = Runtime::new(Tree::default(), view, (320., 240.), Env::new(false, 2.));
+        rt.update(|tree, _| {
+            tree.receive(super::super::Patch {
+                put: vec![node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[]}))],
+                drop: vec![],
+            })
+        });
+        rt.frame(1. / 60.);
+        rt.update(|tree, _| {
+            tree.receive(super::super::Patch {
+                put: vec![
+                    node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})),
+                    node(serde_json::json!({"id":1,"tag":"input","children":[],
+                        "attrs":{"value":"","width":"200","height":"24"}})),
+                ],
+                drop: vec![],
+            })
+        });
+        control(&mut rt, "focus", "1");
+        key(&mut rt, "Escape", 0);
+        assert!(rt.state.values.borrow().is_empty());
+        rt.frame(1. / 60.);
+        assert!(rt.state.edits[&1].focused);
+        release(&mut rt);
+        rt.frame(1. / 60.);
+        assert_eq!(*rt.state.values.borrow(), ["keydown 1 Escape"]);
+    }
 
     #[test]
     fn a_field_hands_its_copy_and_cut_to_the_host() {

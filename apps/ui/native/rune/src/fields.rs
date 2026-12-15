@@ -413,6 +413,8 @@ impl Tree {
                 let Some(key) = handled(node, edit, e) else {
                     return fixed && !reads(e);
                 };
+                #[cfg(test)]
+                s.values.borrow_mut().push(format!("keydown {id} {key}"));
                 println!(
                     "event {}",
                     json!({"surface":s.surface,"id":id,"kind":"keydown","value":key,
