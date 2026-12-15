@@ -835,16 +835,22 @@ pub fn shutdown() {
         work();
     }
     SHUT.store(true, Ordering::Release);
-    // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway.
+    // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway,
+    // without what CEF writes as it shuts down (Local Storage, history), so it is said.
     if !closed {
+        eprintln!(
+            "Chromium's pages did not close as Bark quit: it ends without shutting Chromium down"
+        );
         return;
     }
-    // CEF's shutdown can wait on its own threads for good: the quit ends the process after a moment,
-    // as it would have without it (`fast_exit`).
+    // CEF's shutdown writes each profile's Local Storage, history and extension data out. It takes tens of
+    // milliseconds (38 with 22 tabs and two extensions); were it ever to hang on its own threads, the
+    // quit ends the process after `SHUTDOWN_MS`, as it would have without it (`fast_exit`), and says so.
     static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(SHUTDOWN_MS));
         if !SHUT_DOWN.load(Ordering::Acquire) {
+            eprintln!("Chromium's shutdown took over {SHUTDOWN_MS} ms: Bark ends without it");
             // SAFETY: ends the process at once, as Rune's own fast exit does.
             unsafe { _exit(0) }
         }
@@ -853,8 +859,9 @@ pub fn shutdown() {
     SHUT_DOWN.store(true, Ordering::Release);
 }
 
-/// How long CEF's shutdown is given before the process ends without it.
-const SHUTDOWN_MS: u64 = 1000;
+/// How long CEF's shutdown is given before the process ends without it: far beyond what it takes, so a
+/// slow disk or a large profile is never cut off while it writes, and a hang still ends.
+const SHUTDOWN_MS: u64 = 5000;
 
 wrap_completion_callback! {
     struct BarkFlushed {
@@ -1409,7 +1416,11 @@ fn media_said(id: i64, said: &str) {
     match said.get("channel").and_then(Value::as_str) {
         Some("media") => {
             if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
-                emit("Message", id, json!({ "channel": "bark:media", "payload": report }))
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:media", "payload": report }),
+                )
             }
         }
         Some("backToTab") => emit(
@@ -2375,9 +2386,7 @@ fn forget_origins(state: &mut State, profile: &str) {
 fn ask(tag: &str, id: i64, question: Question, mut fields: Value) {
     let Some(serial) = with(|state| {
         state.last_question += 1;
-        state
-            .questions
-            .insert(state.last_question, (id, question));
+        state.questions.insert(state.last_question, (id, question));
         state.last_question
     }) else {
         return;
@@ -2612,7 +2621,13 @@ fn fingerprint(info: &Sslinfo) -> String {
     der.data(Some(&mut bytes), 0);
     let mut digest = [0u8; 32];
     // SAFETY: the digest has the 32 bytes SHA-256 writes; the bytes live through the call.
-    unsafe { CC_SHA256(bytes.as_ptr().cast(), bytes.len() as u32, digest.as_mut_ptr()) };
+    unsafe {
+        CC_SHA256(
+            bytes.as_ptr().cast(),
+            bytes.len() as u32,
+            digest.as_mut_ptr(),
+        )
+    };
     format!(
         "sha256/{}",
         base64::engine::general_purpose::STANDARD.encode(digest)
@@ -2648,7 +2663,9 @@ fn app_for(url: &str) -> Option<String> {
         return None;
     }
     // SAFETY: a C string Swift made with `strdup`, freed once read.
-    let text = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let text = unsafe { CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned();
     unsafe { free(name.cast()) };
     Some(text)
 }
@@ -3558,14 +3575,19 @@ fn resolve_icon(id: i64) {
         return;
     }
     let script = ICON_SCRIPT.with(|script| script.clone());
-    let params = json!({ "expression": format!("(() => {{\n{script}\n}})()"), "returnByValue": true });
+    let params =
+        json!({ "expression": format!("(() => {{\n{script}\n}})()"), "returnByValue": true });
     devtools(
         id,
         "Runtime.evaluate",
         params,
         Box::new(move |id, result| {
-            let Ok(Value::Array(candidates)) = evaluated(result) else { return };
-            let Ok(text) = CString::new(Value::Array(candidates).to_string()) else { return };
+            let Ok(Value::Array(candidates)) = evaluated(result) else {
+                return;
+            };
+            let Ok(text) = CString::new(Value::Array(candidates).to_string()) else {
+                return;
+            };
             let context = Box::into_raw(Box::new((id, commits))).cast::<c_void>();
             // SAFETY: Swift calls `found` once, on the main thread, with the context given here.
             unsafe { bark_chromium_icon(text.as_ptr(), context, found) };
@@ -3575,7 +3597,9 @@ fn resolve_icon(id: i64) {
         // SAFETY: the context is the box `resolve_icon` made, given back exactly once.
         let (id, commits) = *unsafe { Box::from_raw(context.cast::<(i64, u64)>()) };
         // SAFETY: Swift passes a NUL-terminated string that lives for this call.
-        let picture = unsafe { CStr::from_ptr(picture) }.to_string_lossy().into_owned();
+        let picture = unsafe { CStr::from_ptr(picture) }
+            .to_string_lossy()
+            .into_owned();
         let current = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
         if current == Some(commits) {
             emit("Favicon", id, json!({ "icon": picture }));

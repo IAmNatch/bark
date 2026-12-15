@@ -101,9 +101,10 @@ Before it ships:
 
 ## Order
 
-1. Fix the extension issues reviewers found (package signatures, tab ids a page can forge, the popup's tab
-   address and title, consent for other browsers' native hosts and for extensions in Private) and the
-   shutdown that force-exits before Chromium saves its data.
+1. Fix the extension issues reviewers found: package signatures, tab ids a page can forge, the popup's tab
+   address and title, and other browsers' native hosts (done); whether extensions follow the person into
+   Private, as in the Electron build, is still to decide. Chromium's shutdown, which reviewers thought
+   force-exited before it saved its data, takes 30–60 ms; its limit is now 5 s, not 1 (done).
 2. Ship CEF with codecs.
 3. Split release branches so Electron's stable line can still ship, then ship Rune as a beta with a tested
    way back.
