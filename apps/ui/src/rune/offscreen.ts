@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { Schema } from "effect"
 import { Input, type Patch } from "./Host.ts"
 
+type Size = { width: number; height: number }
 const scene = Schema.decodeUnknownSync(
 	Schema.fromJsonString(
 		Schema.Struct({
@@ -23,11 +24,17 @@ const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Input))
 // Keep only live nodes, so even long playtests don't have to replay the patch history.
 export const offscreenInput = (binary: string) => {
 	const nodes = new Map<number, Patch["put"][number]>()
-	const runFixture = (id: number, { width, height }: { width: number; height: number }, tap: boolean) => {
+	const runFixture = (id: number, { width, height }: Size, gesture?: "tap" | "wheel") => {
 		const dir = mkdtempSync(join(tmpdir(), "bark-hit-"))
 		try {
 			const script = join(dir, "input.json")
-			writeFileSync(script, JSON.stringify(tap ? [{ t: 0.1, type: "tap", key: String(id) }] : []))
+			const action = {
+				t: 0.1,
+				type: gesture,
+				key: String(id),
+				dy: gesture === "wheel" ? 30 : undefined,
+			}
+			writeFileSync(script, JSON.stringify(gesture ? [action] : []))
 			const run = spawnSync(
 				binary,
 				[
@@ -36,7 +43,7 @@ export const offscreenInput = (binary: string) => {
 					script,
 					// The tap starts at 100 ms and releases at 180 ms. Capture after
 					// release instead of rendering Rune's extra second of idle frames.
-					...(tap ? ["--at", "0.25"] : []),
+					...(gesture ? ["--at", "0.25"] : []),
 					"--size",
 					width + "x" + height,
 					"--scale",
@@ -83,25 +90,28 @@ export const offscreenInput = (binary: string) => {
 			rmSync(dir, { recursive: true, force: true })
 		}
 	}
+	const play = (id: number, size: Size, gesture: "tap" | "wheel") => {
+		const stdout = runFixture(id, size, gesture)
+		const events = stdout
+			.split("\n")
+			.filter((l) => l.startsWith("event "))
+			.map((l) => decode(l.slice(6)))
+		const hit = events.find(
+			(e) =>
+				e.kind === "input" || (gesture === "tap" && (e.kind === "click" || e.kind === "pointerdown")),
+		)
+		if (!hit || hit.id !== id) throw new Error("Rune missed " + id + ": " + stdout)
+		return hit
+	}
 	return {
 		update(patch: Patch) {
 			for (const id of patch.drop) nodes.delete(id)
 			for (const node of patch.put) nodes.set(node.id, node)
 		},
-		check: (id: number, size: { width: number; height: number }) => {
-			runFixture(id, size, false)
+		check: (id: number, size: Size) => {
+			runFixture(id, size)
 		},
-		click(id: number, size: { width: number; height: number }) {
-			const stdout = runFixture(id, size, true)
-			const events = stdout
-				.split("\n")
-				.filter((l) => l.startsWith("event "))
-				.map((l) => decode(l.slice(6)))
-			const hit = events.find(
-				(e) => e.kind === "click" || e.kind === "input" || e.kind === "pointerdown",
-			)
-			if (!hit || hit.id !== id) throw new Error("Rune missed " + id + ": " + stdout)
-			return hit
-		},
+		click: (id: number, size: Size) => play(id, size, "tap"),
+		step: (id: number, size: Size) => play(id, size, "wheel"),
 	}
 }
