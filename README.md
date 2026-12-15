@@ -109,6 +109,10 @@ Environment variables for development:
   try one; `BARK_UPDATES=0` turns updates off. Both only matter in the installed app.
 - `BARK_TELEMETRY=0` or `1`: force anonymous telemetry (including the daily count) off or on.
 - `BARK_EVENTS_URL`: send telemetry to this endpoint instead of `https://events.barkbrowser.com`.
+- `BARK_CEF_FRAMEWORK`: run (and smoke test) against this Chromium Embedded Framework, a local build of
+  Bark's patches, say (`out/Release_GN_arm64/Chromium Embedded Framework.framework` in the CEF checkout),
+  instead of the Bark build `chromium/cef-build.json` names, which the app ships and runs use by default.
+  `BARK_CEF=stock` runs the `cef` crate's stock framework.
 
 ## Checks
 

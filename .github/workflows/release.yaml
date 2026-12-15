@@ -134,6 +134,12 @@ jobs:
                   rustup toolchain install stable --profile minimal
                   rustup default stable
                   rustup target add aarch64-apple-darwin
+            # Nothing is packed that fails the smoke run, with the Chromium Embedded Framework the app
+            # ships (scripts/fetch-cef.sh): a beta from a branch has run no other workflow's checks.
+            - name: Smoke
+              env:
+                  BARK_RUNE_INPUT: offscreen
+              run: bun run dev --smoke
             - name: Load the signing certificate and notary key
               env:
                   MAC_CERTIFICATE_P12: ${{ secrets.MAC_CERTIFICATE_P12 }}

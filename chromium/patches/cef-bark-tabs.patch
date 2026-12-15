@@ -16,10 +16,27 @@ index 4d5ed330a..7379d2d6b 100644
        "libcef/browser/chrome/chrome_web_contents_view_delegate_cef_mac.mm",
        "libcef/browser/input_event_utils_mac.mm",
 diff --git a/libcef/browser/browser_host_create.cc b/libcef/browser/browser_host_create.cc
-index 1d1f4b424..5dce8e86f 100644
+index 1d1f4b424..8ab9bc4c5 100644
 --- a/libcef/browser/browser_host_create.cc
 +++ b/libcef/browser/browser_host_create.cc
-@@ -230,9 +230,11 @@ void CefBrowserCreateParams::MaybeSetWindowInfo(
+@@ -217,6 +217,16 @@ void CefBrowserCreateParams::InitWindowInfo(CefWindowInfo* window_info,
+     // Give the popup the same runtime style as the opener.
+     window_info->runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+   }
++#if BUILDFLAG(IS_MAC)
++  else {
++    // Bark: so too for a Chrome style opener, explicitly. A popup the client
++    // gives a parent view is then Chrome style as its opener is, a tab of the
++    // parent's window (bark/bark_tabs.h): left as the default, the parent view
++    // would make it Alloy style under a Chrome style opener, which Chrome's
++    // popup path cannot make (MaybeSetWindowInfo).
++    window_info->runtime_style = CEF_RUNTIME_STYLE_CHROME;
++  }
++#endif
+ }
+ 
+ void CefBrowserCreateParams::MaybeSetWindowInfo(
+@@ -230,9 +240,11 @@ void CefBrowserCreateParams::MaybeSetWindowInfo(
  
  #if BUILDFLAG(IS_MAC)
    if (allow_chrome_style &&
@@ -566,10 +583,10 @@ index 000000000..640bee6f8
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_AUTOFILL_BUBBLE_HANDLER_H_
 diff --git a/libcef/browser/chrome/bark/bark_browser_window.h b/libcef/browser/chrome/bark/bark_browser_window.h
 new file mode 100644
-index 000000000..edb1b9ab7
+index 000000000..e986d8448
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_browser_window.h
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,287 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -586,6 +603,7 @@ index 000000000..edb1b9ab7
 +#include "chrome/browser/ui/browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 +#include "chrome/browser/ui/location_bar/location_bar.h"
 +#include "chrome/browser/ui/unload_controller.h"
 +#include "components/apps/link_capturing/intent_picker_info.h"
@@ -803,6 +821,38 @@ index 000000000..edb1b9ab7
 +    void AnnounceAlert(const std::u16string& announcement) override {}
 +  };
 +
++  // What Chrome's full screen, pointer lock and keyboard lock are told of the
++  // window. Chrome calls on it for every mouse move over a page and for every
++  // page that asks for full screen, so it must be there. Bark shows a page full
++  // screen itself (the client's OnFullscreenModeChange) and has no bubble for
++  // it, so this leaves the window as it is and shows nothing.
++  class ExclusiveAccess : public ExclusiveAccessContext {
++   public:
++    explicit ExclusiveAccess(BarkBrowserWindow* window) : window_(window) {}
++    ExclusiveAccess(const ExclusiveAccess&) = delete;
++    ExclusiveAccess& operator=(const ExclusiveAccess&) = delete;
++    ~ExclusiveAccess() override = default;
++
++    // ExclusiveAccessContext:
++    Profile* GetProfile() override;
++    bool IsFullscreen() const override;
++    void EnterFullscreen(const url::Origin& origin,
++                         ExclusiveAccessBubbleType bubble_type,
++                         FullscreenTabParams fullscreen_tab_params) override {}
++    void ExitFullscreen() override {}
++    void UpdateExclusiveAccessBubble(
++        const ExclusiveAccessBubbleParams& params,
++        ExclusiveAccessBubbleHideCallback first_hide_callback) override;
++    bool IsExclusiveAccessBubbleDisplayed() const override;
++    void OnExclusiveAccessUserInput() override {}
++    content::WebContents* GetWebContentsForExclusiveAccess() override;
++    bool CanUserEnterFullscreen() const override;
++    bool CanUserExitFullscreen() const override;
++
++   private:
++    const raw_ptr<BarkBrowserWindow> window_;
++  };
++
 +  // BrowserCollectionObserver:
 +  void OnBrowserCreated(BrowserWindowInterface* browser) override;
 +
@@ -813,6 +863,7 @@ index 000000000..edb1b9ab7
 +  std::unique_ptr<Native> native_;
 +  EmptyLocationBar location_bar_;
 +  autofill::BarkAutofillBubbleHandler autofill_bubble_handler_;
++  ExclusiveAccess exclusive_access_{this};
 +  bool closing_ = false;
 +
 +  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
@@ -825,10 +876,10 @@ index 000000000..edb1b9ab7
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_BROWSER_WINDOW_H_
 diff --git a/libcef/browser/chrome/bark/bark_browser_window.mm b/libcef/browser/chrome/bark/bark_browser_window.mm
 new file mode 100644
-index 000000000..f259ed1a5
+index 000000000..fff5fd98f
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_browser_window.mm
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,543 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -847,6 +898,7 @@ index 000000000..f259ed1a5
 +#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 +#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 +#include "chrome/browser/ui/find_bar/find_bar.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "chrome/browser/ui/unload_controller.h"
 +#include "chrome/browser/ui/views/bubble_anchor_util_views.h"
 +#include "content/public/browser/keyboard_event_processing_result.h"
@@ -1212,7 +1264,7 @@ index 000000000..f259ed1a5
 +}
 +
 +ExclusiveAccessContext* BarkBrowserWindow::GetExclusiveAccessContext() {
-+  return nullptr;
++  return &exclusive_access_;
 +}
 +
 +std::string BarkBrowserWindow::GetWorkspace() const {
@@ -1331,24 +1383,69 @@ index 000000000..f259ed1a5
 +  return false;
 +}
 +
++Profile* BarkBrowserWindow::ExclusiveAccess::GetProfile() {
++  return window_->profile();
++}
++
++bool BarkBrowserWindow::ExclusiveAccess::IsFullscreen() const {
++  return window_->IsFullscreen();
++}
++
++void BarkBrowserWindow::ExclusiveAccess::UpdateExclusiveAccessBubble(
++    const ExclusiveAccessBubbleParams& params,
++    ExclusiveAccessBubbleHideCallback first_hide_callback) {
++  // There is no bubble: Chrome is told it was not shown, as it is by its own
++  // windows when they show none.
++  if (first_hide_callback) {
++    std::move(first_hide_callback)
++        .Run(ExclusiveAccessBubbleHideReason::kNotShown);
++  }
++}
++
++bool BarkBrowserWindow::ExclusiveAccess::IsExclusiveAccessBubbleDisplayed()
++    const {
++  return false;
++}
++
++content::WebContents*
++BarkBrowserWindow::ExclusiveAccess::GetWebContentsForExclusiveAccess() {
++  BrowserWindowInterface* browser = window_->browser();
++  return browser ? browser->GetTabStripModel()->GetActiveWebContents()
++                 : nullptr;
++}
++
++bool BarkBrowserWindow::ExclusiveAccess::CanUserEnterFullscreen() const {
++  return true;
++}
++
++bool BarkBrowserWindow::ExclusiveAccess::CanUserExitFullscreen() const {
++  return true;
++}
++
 +}  // namespace bark
 diff --git a/libcef/browser/chrome/bark/bark_tabs.h b/libcef/browser/chrome/bark/bark_tabs.h
 new file mode 100644
-index 000000000..bcda22517
+index 000000000..123355610
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_tabs.h
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,55 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
 +#ifndef CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_TABS_H_
 +#define CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_TABS_H_
 +
++#include <memory>
++
 +#include "cef/include/internal/cef_ptr.h"
 +
 +class CefBrowserHostBase;
 +class ChromeBrowserHostImpl;
 +struct CefBrowserCreateParams;
++
++namespace content {
++class WebContents;
++}
 +
 +// Bark's pages as Chrome's tabs.
 +//
@@ -1373,6 +1470,14 @@ index 000000000..bcda22517
 +// browser host with in place of its own, once.
 +const CefBrowserCreateParams* TakePendingParams();
 +
++// Adds the popup `host` was made for, `contents`, to the Browser of its parent
++// view's window as a tab shown in that view, as `CreateTab` adds a tab, when
++// Bark gave the popup a parent view (a popup window of its own, made in
++// `OnBeforePopup`). Whether it did, taking `contents`: if not, Chrome makes the
++// popup a Browser of its own.
++bool AddPopup(ChromeBrowserHostImpl* host,
++              std::unique_ptr<content::WebContents>& contents);
++
 +// The tab's view went into a window, or showed.
 +void TabViewChanged(CefBrowserHostBase* browser);
 +
@@ -1381,10 +1486,10 @@ index 000000000..bcda22517
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_TABS_H_
 diff --git a/libcef/browser/chrome/bark/bark_tabs.mm b/libcef/browser/chrome/bark/bark_tabs.mm
 new file mode 100644
-index 000000000..43b2bfcd2
+index 000000000..62b968060
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_tabs.mm
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,257 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -1415,6 +1520,7 @@ index 000000000..43b2bfcd2
 +#include "chrome/browser/ui/tabs/tab_model.h"
 +#include "chrome/browser/ui/tabs/tab_strip_model.h"
 +#include "content/public/browser/web_contents.h"
++#include "ui/base/page_transition_types.h"
 +
 +namespace bark {
 +
@@ -1593,6 +1699,43 @@ index 000000000..43b2bfcd2
 +  return host;
 +}
 +
++bool AddPopup(ChromeBrowserHostImpl* host,
++              std::unique_ptr<content::WebContents>& contents) {
++  CEF_REQUIRE_UIT();
++  // Chrome style, in no Views window: the platform delegate is the one Bark's
++  // tabs have, given the popup's window info (browser_platform_delegate_create).
++  if (!host->IsChromeStyle() || host->GetBrowserView()) {
++    return false;
++  }
++  auto* platform_delegate =
++      static_cast<CefBrowserPlatformDelegateChrome*>(host->platform_delegate());
++  auto* native_delegate = platform_delegate->native_delegate();
++  if (!native_delegate || !native_delegate->window_info().parent_view) {
++    return false;
++  }
++  NSView* parent = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(
++      native_delegate->window_info().parent_view);
++
++  // The popup's window is Bark's own, made for it: the popup is a tab of that
++  // window's Browser, as a page Bark makes there is (`CreateTab`).
++  Profile* profile =
++      Profile::FromBrowserContext(contents->GetBrowserContext());
++  Browser* browser =
++      BrowserFor(profile, gfx::NativeWindow(parent.window),
++                 host->request_context(), host->settings());
++  if (!browser) {
++    return false;
++  }
++  browser->tab_strip_model()->AddWebContents(
++      std::move(contents), TabStripModel::kNoTab,
++      ui::PageTransition::PAGE_TRANSITION_AUTO_TOPLEVEL,
++      AddTabTypes::ADD_ACTIVE);
++
++  // The page goes into the parent view as a tab's does.
++  native_delegate->CreateHostWindow();
++  return true;
++}
++
 +const CefBrowserCreateParams* TakePendingParams() {
 +  return std::exchange(g_pending, nullptr);
 +}
@@ -1663,7 +1806,7 @@ index d1a4f47e0..cce512c07 100644
                      request_context_impl);
  }
 diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
-index 959d90d3d..d0c3d9705 100644
+index 959d90d3d..ab87a14f1 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
 @@ -2,11 +2,13 @@
@@ -1694,6 +1837,20 @@ index 959d90d3d..d0c3d9705 100644
    auto browser = CreateBrowser(params, std::nullopt);
  
    GURL url = url_util::MakeGURL(params.url, /*fixup=*/true);
+@@ -120,6 +129,13 @@ void ChromeBrowserHostImpl::AddNewContents(
+   // We should already be associated with the WebContents.
+   DCHECK_EQ(GetWebContents(), contents.get());
+ 
++#if BUILDFLAG(IS_MAC)
++  // Bark: a popup in a window of Bark's is a tab of that window's Browser.
++  if (bark::AddPopup(this, contents)) {
++    return;
++  }
++#endif
++
+   CefBrowserCreateParams params;
+   params.request_context = request_context();
+   params.browser_view = GetBrowserView();
 diff --git a/libcef/browser/native/browser_platform_delegate_native_mac.mm b/libcef/browser/native/browser_platform_delegate_native_mac.mm
 index 7d7968972..988641909 100644
 --- a/libcef/browser/native/browser_platform_delegate_native_mac.mm

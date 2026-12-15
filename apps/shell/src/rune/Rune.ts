@@ -571,6 +571,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 										...pressedIn(target),
 									}),
 								),
+					// A move needs no window on screen.
+					(target, x, y) =>
+						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
 				)
 				yield* checkElectronSignIns(page)
 				if (pagesName === "Chromium") {

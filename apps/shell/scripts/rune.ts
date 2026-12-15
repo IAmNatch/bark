@@ -102,6 +102,24 @@ const desktopSmoke = !mac && process.argv.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
 const framework = "Chromium Embedded Framework.framework"
+/**
+ * The framework a workspace run loads: the one Bark.app ships, so a run and the smoke run check Bark's
+ * patches (`scripts/fetch-cef.sh`, which is the stock one Cargo downloaded only where there is no Bark
+ * build, or with `BARK_CEF=stock`). `BARK_CEF_FRAMEWORK` names another, a local build to try before it is
+ * published (`out/Bark_dev/Chromium Embedded Framework.framework` in the CEF checkout).
+ */
+const cefFramework = (stock: string) => {
+	const local = process.env.BARK_CEF_FRAMEWORK
+	if (local) {
+		if (!statSync(join(local, "Resources/Info.plist"), { throwIfNoEntry: false }))
+			throw new Error("BARK_CEF_FRAMEWORK is no Chromium Embedded Framework: " + local)
+		console.warn("Running with the Chromium Embedded Framework at", local)
+		return resolve(local)
+	}
+	const fetched = Bun.spawnSync(["../../scripts/fetch-cef.sh", stock], { stderr: "inherit" })
+	if (!fetched.success) process.exit(fetched.exitCode || 1)
+	return fetched.stdout.toString().trim()
+}
 run([
 	"cargo",
 	"build",
@@ -126,7 +144,7 @@ if (mac && chromium) {
 	]
 	if (found === undefined) throw new Error("Cargo left no Chromium Embedded Framework in dist/rune/cef")
 	mkdirSync(frameworks, { recursive: true })
-	symlinkSync(resolve("dist/rune/cef", dirname(dirname(found))), join(frameworks, framework))
+	symlinkSync(cefFramework(resolve("dist/rune/cef", dirname(dirname(found)))), join(frameworks, framework))
 }
 
 const app = await Bun.build({

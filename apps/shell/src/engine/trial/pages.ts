@@ -16,6 +16,12 @@ export type PageClick = (
 	keys?: { readonly command?: boolean; readonly shift?: boolean },
 ) => void
 
+/**
+ * The pointer moving over a Chromium page of the smoke window to a point from the page's top left, handed
+ * to the page's views as AppKit hands a person's (`testMove`). It needs no window on screen.
+ */
+export type PageMove = (page: Page, x: number, y: number) => void
+
 /** Where the checks put what they press: the page's top left corner, over everything else in it. */
 const TARGET = "position:fixed;left:0;top:0;width:160px;height:80px;z-index:2147483647;background:#000"
 
@@ -89,11 +95,30 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
  *
  * `click` is absent where the window is not on screen: nothing can be pressed there.
  */
-export const checkPages = Effect.fn("Trial.checkPages")(function* (page: Page, click: PageClick | undefined) {
+export const checkPages = Effect.fn("Trial.checkPages")(function* (
+	page: Page,
+	click: PageClick | undefined,
+	move: PageMove,
+) {
 	const browser = yield* Browser
 	const address = page.url()
 	// The check site names the engine it is shown in: the page must still be that page after each check.
 	const heading = yield* page.run("document.querySelector('h1').textContent")
+
+	// Chromium's views tell Chrome's browser of each move of the pointer over a page, which Bark's build
+	// of Chromium answers for its own windows (`bark_browser_window.mm`): it once crashed on the first.
+	if (heading === "Chromium") {
+		for (const [x, y] of [
+			[10, 10],
+			[80, 40],
+			[200, 120],
+		] as const)
+			move(page, x, y)
+		yield* Effect.sleep(200)
+		if ((yield* page.run("document.querySelector('h1').textContent")) !== heading)
+			return yield* Effect.die("The page did not survive the pointer moving over it")
+		console.log("The pointer moved over a Chromium page")
+	}
 	const tab = () => browser.state().tabs.find((each) => browser.contentsOf(each.id) === page)
 	const home = tab()?.id
 	const count = browser.state().tabs.length

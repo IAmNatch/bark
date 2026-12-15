@@ -231,6 +231,8 @@ private func chromiumPage(_ cmd: Object) {
     chromiumDialogs[id]?.advance()
   case "testClick":
     if let view { testClick(view, cmd) }
+  case "testMove":
+    if let view { testMove(view, cmd) }
   case "radius":
     view?.layer?.cornerRadius = cmd.number("value")
     view?.layer?.masksToBounds = true
@@ -253,21 +255,56 @@ private func chromiumPage(_ cmd: Object) {
 /// A smoke run's press on the page, delivered by AppKit as a person's is, as on a WebKit page: what a
 /// script dispatches carries no modifier keys, so only this shows where a ⌘-click opens its link, and
 /// only a real press lets a page start playing. The point is from the page's top left.
+///
+/// The pointer moves onto the point first, as a person's does. AppKit hands a move to the tracking areas
+/// under the pointer only while the app is active, which a smoke run started from a terminal may not be,
+/// so the move goes to those areas' owners as AppKit would hand it (`-[NSTrackingArea mouseMoved:]`):
+/// Chromium's views tell Chrome's browser of it (`ContentsMouseEvent`), which once crashed Bark.
 private func testClick(_ view: ChromiumView, _ cmd: Object) {
   guard smokeRun, let window = view.window else { return }
   let location = view.convert(NSPoint(x: cmd.number("x"), y: cmd.number("y")), to: nil)
   var keys: NSEvent.ModifierFlags = []
   if cmd["command"] as? Bool == true { keys.insert(.command) }
   if cmd["shift"] as? Bool == true { keys.insert(.shift) }
-  for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
-    if let event = NSEvent.mouseEvent(
+  let event = { (type: NSEvent.EventType) in
+    NSEvent.mouseEvent(
       with: type, location: location, modifierFlags: keys,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-    {
-      window.sendEvent(event)
-    }
   }
+  if let moved = event(.mouseMoved) { moveOnto(view, location, moved) }
+  for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+    if let press = event(type) { window.sendEvent(press) }
+  }
+}
+
+/// A smoke run's pointer moving over the page to a point from its top left, as `testClick` moves it: it
+/// needs no window on screen, so a hidden smoke run makes it too.
+private func testMove(_ view: ChromiumView, _ cmd: Object) {
+  guard smokeRun, let window = view.window else { return }
+  let location = view.convert(NSPoint(x: cmd.number("x"), y: cmd.number("y")), to: nil)
+  if let event = NSEvent.mouseEvent(
+    with: .mouseMoved, location: location, modifierFlags: [],
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+    context: nil, eventNumber: 1, clickCount: 0, pressure: 0)
+  {
+    moveOnto(view, location, event)
+  }
+}
+
+/// Hands `event`, a move to `location` in the window, to each tracking area under it in `view` and the
+/// views inside it that asks for moves.
+private func moveOnto(_ view: NSView, _ location: NSPoint, _ event: NSEvent) {
+  let point = view.convert(location, from: nil)
+  for area in view.trackingAreas
+  where area.options.contains(.mouseMoved)
+    && (area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect).contains(point)
+  {
+    // Sent as AppKit sends it: an owner may be a proxy that forwards it (Chromium's
+    // `CrTrackingAreaOwnerProxy`), not a responder.
+    _ = (area.owner as? NSObject)?.perform(#selector(NSResponder.mouseMoved(with:)), with: event)
+  }
+  for child in view.subviews where !child.isHidden { moveOnto(child, location, event) }
 }
 
 /// Chromium's pages, as the desktop stacks them: each page's container, which is what a reader stops at.
