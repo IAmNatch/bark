@@ -1695,23 +1695,30 @@ index 959d90d3d..d0c3d9705 100644
  
    GURL url = url_util::MakeGURL(params.url, /*fixup=*/true);
 diff --git a/libcef/browser/native/browser_platform_delegate_native_mac.mm b/libcef/browser/native/browser_platform_delegate_native_mac.mm
-index 7d7968972..3a78a0491 100644
+index 7d7968972..988641909 100644
 --- a/libcef/browser/native/browser_platform_delegate_native_mac.mm
 +++ b/libcef/browser/native/browser_platform_delegate_native_mac.mm
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
  #include "cef/include/internal/cef_types_mac.h"
  #include "cef/libcef/browser/alloy/alloy_browser_host_impl.h"
  #include "cef/libcef/browser/browser_event_util.h"
 +#include "cef/libcef/browser/chrome/bark/bark_tabs.h"
++#include "cef/libcef/browser/chrome/browser_platform_delegate_chrome.h"
  #include "cef/libcef/browser/context.h"
  #include "cef/libcef/browser/key_event_util.h"
  #include "cef/libcef/browser/native/javascript_dialog_runner_mac.h"
-@@ -50,12 +51,33 @@ @implementation CefBrowserHostView
+@@ -50,12 +52,39 @@ @implementation CefBrowserHostView
  
  - (void)dealloc {
    if (browser_) {
 +    if (browser_->IsChromeStyle()) {
-+      // Bark: a tab whose view went closes with it.
++      // Bark: a tab whose view went closes with it. The close completes later,
++      // once this view is gone, so the tab's delegate (bark::CreateTab) forgets
++      // the view first, and BrowserDestroyed does not reach it.
++      auto* delegate = static_cast<CefBrowserPlatformDelegateChrome*>(
++          browser_->platform_delegate());
++      const_cast<CefWindowInfo&>(delegate->native_delegate()->window_info())
++          .view = kNullWindowHandle;
 +      browser_->CloseBrowser(/*force_close=*/true);
 +      return;
 +    }
@@ -1740,7 +1747,7 @@ index 7d7968972..3a78a0491 100644
  @end
  
  // Receives notifications from the browser window. Will delete itself when done.
-@@ -245,6 +267,13 @@ void GetNSBoundsInDisplay(const gfx::Rect& dip_bounds,
+@@ -245,6 +274,13 @@ void GetNSBoundsInDisplay(const gfx::Rect& dip_bounds,
    CefBrowserPlatformDelegateNative::BrowserDestroyed(browser);
  
    if (host_window_created_) {
