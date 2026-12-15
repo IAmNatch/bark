@@ -150,7 +150,8 @@ export function runeDocument(
 		step(name: string) {
 			const key = host.find(name)
 			if (key === undefined) throw new Error("Missing " + name)
-			control("step", String(key))
+			if (!replay) return control("step", String(key))
+			if (!host.input(replay.step(key, size))) throw new Error("Unhandled " + name)
 		},
 		key: (name: string) => control("key", name),
 		message(channel: string, payload: unknown) {
