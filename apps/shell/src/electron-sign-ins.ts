@@ -30,6 +30,13 @@ const ELECTRON_KEYCHAIN = { service: "Bark Safe Storage", account: "Bark Key" } 
 
 /** What the migration did, in the profile's folder: once it is there, the migration is done. */
 export const MIGRATION_FILE = "electron-sign-ins.json"
+/** How many launches the keychain refused the item at, beside `MIGRATION_FILE` until it is written. */
+const REFUSALS_FILE = "electron-sign-ins-refusals"
+/**
+ * How many launches ask the keychain before a refusal is taken as the answer: its prompt names `security`,
+ * which one may deny by mistake, but a person who means it is not asked at every launch.
+ */
+const REFUSALS = 3
 
 /** The partition the Electron Bark kept a profile's pages in (its `profilePartition`, `persist:` dropped). */
 const electronPartition = (profile: ProfileId) =>
@@ -99,7 +106,7 @@ const Outcome = Schema.Literals([
 	"Nothing",
 	/** There is no "Bark Safe Storage" item to decrypt them with. */
 	"NoKeychainItem",
-	/** The item is there, and reading it was refused (or failed). */
+	/** The item is there, and reading it was refused (or failed), at `REFUSALS` launches. */
 	"KeychainRefused",
 	/** The item's key opens none of the cookies. */
 	"Undecryptable",
@@ -202,8 +209,24 @@ export const migrateSignIns = Effect.fn("ElectronSignIns.migrate")(function* (
 	)
 	if (found.size === 0) return yield* record("Nothing", 0)
 	const key = yield* keychain
-	if (key._tag !== "Read")
-		return yield* record(key._tag === "Missing" ? "NoKeychainItem" : "KeychainRefused", 0)
+	if (key._tag === "Missing") return yield* record("NoKeychainItem", 0)
+	if (key._tag === "Refused") {
+		const before = yield* fs
+			.readFileString(join(root, REFUSALS_FILE))
+			.pipe(Effect.orElseSucceed(() => "0"))
+		const refusals = (Number.isFinite(Number(before)) ? Number(before) : 0) + 1
+		if (refusals >= REFUSALS) return yield* record("KeychainRefused", 0)
+		yield* Effect.logInfo(
+			"The keychain refused the Electron Bark's sign-ins; the next launch asks again",
+			{
+				refusals,
+			},
+		)
+		return yield* fs.writeFileString(join(root, REFUSALS_FILE), String(refusals)).pipe(
+			Effect.catch((error) => Effect.logWarning("Could not count the keychain's refusal", error)),
+			Effect.as<ReadonlyArray<ProfileId>>([]),
+		)
+	}
 	const now = Date.now() / 1000
 	let encrypted = 0
 	let decrypted = 0

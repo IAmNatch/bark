@@ -78,7 +78,7 @@ type Sets = Map<ProfileId, Array<CookieDetails>>
 const migrate = (
 	make: (root: string) => void,
 	keychain: Effect.Effect<KeychainAnswer>,
-	options: { readonly again?: boolean; readonly failing?: boolean } = {},
+	options: { readonly again?: boolean; readonly runs?: number; readonly failing?: boolean } = {},
 ) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem
@@ -100,6 +100,7 @@ const migrate = (
 		const before = files.map((file) => readFileSync(file))
 		const first = yield* migrateSignIns(root, targets, counted)
 		const second = options.again === true ? yield* migrateSignIns(root, targets, counted) : undefined
+		for (let run = 1; run < (options.runs ?? 1); run += 1) yield* migrateSignIns(root, targets, counted)
 		const recorded = (yield* fs.exists(join(root, MIGRATION_FILE)))
 			? decodeRecord(yield* fs.readFileString(join(root, MIGRATION_FILE))).outcome
 			: null
@@ -203,7 +204,6 @@ describe("migrateSignIns", () => {
 
 	it.each([
 		["there is no Safe Storage item", { _tag: "Missing" } as const, "NoKeychainItem"],
-		["reading the item is refused", { _tag: "Refused" } as const, "KeychainRefused"],
 		[
 			"the item's password opens none of the cookies",
 			{ _tag: "Read", password: "another" } as const,
@@ -213,6 +213,15 @@ describe("migrateSignIns", () => {
 		const run = await migrate(electronFolder, Effect.succeed(answer), { again: true })
 		expect(run).toMatchObject({ first: [], second: [], asked: 1, recorded: outcome, unchanged: true })
 		expect(run.sets.size).toBe(0)
+	})
+
+	it("asks the keychain again next launch when it refuses, until it has refused three times", async () => {
+		const refused = Effect.succeed<KeychainAnswer>({ _tag: "Refused" })
+		const twice = await migrate(electronFolder, refused, { runs: 2 })
+		expect(twice).toMatchObject({ first: [], asked: 2, recorded: null, unchanged: true })
+		const thrice = await migrate(electronFolder, refused, { runs: 4 })
+		expect(thrice).toMatchObject({ first: [], asked: 3, recorded: "KeychainRefused", unchanged: true })
+		expect(thrice.sets.size).toBe(0)
 	})
 
 	it("tries again next launch when Chromium takes none of the cookies", async () => {
