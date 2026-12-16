@@ -81,7 +81,7 @@ const stepped = (
  * Who draws a view: the engine, for a page (`PageTransport`), or the chrome, for the browser's own UI,
  * which asks nothing of a page and keeps none.
  */
-export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive"> & {
+export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive" | "features"> & {
 	readonly uiDevTools?: boolean
 	readonly send: (command: ViewCommand) => void
 }
@@ -122,6 +122,8 @@ export const makeView = (
 	let target: number | undefined
 	/** The shell sent the page somewhere, and its host has not started a load for it yet. */
 	let asked = false
+	/** Which addresses its profile draws dark (`setAutoDarkMode`), for a host that can. */
+	let darkAt: ((address: string) => boolean) | undefined
 	let findId = 0
 	let loaded = Deferred.makeUnsafe<void>()
 	/** Does `say` once the host has the view, or now if it has; nothing once it is gone. */
@@ -131,6 +133,13 @@ export const makeView = (
 		else queued.push(say)
 	}
 	const send = (command: ViewCommand) => later(() => transport.send(command))
+	/**
+	 * Tells the host whether to draw the page dark at `address`. Said each time, not only on a change: a
+	 * renderer that crashed, or a call that failed while it was gone, would otherwise leave the page as it was.
+	 */
+	const darken = (address: string) => {
+		if (darkAt !== undefined && address !== "") send({ op: "autoDark", id, value: darkAt(address) })
+	}
 	/**
 	 * Makes the page as large as its site is kept: it came to another site, or the site was resized. A page
 	 * that is no site's is as large as this view last made one.
@@ -168,6 +177,8 @@ export const makeView = (
 		target = index
 		loading = true
 		asked = true
+		// Before the load starts, so a dark site's first frame is drawn dark.
+		darken(next)
 		send({
 			op: "navigate",
 			id,
@@ -261,6 +272,12 @@ export const makeView = (
 			muted = value
 			send({ op: "mute", id, value })
 		},
+		...(transport.features?.includes("AutoDarkMode") === true && {
+			setAutoDarkMode: (rule: (address: string) => boolean) => {
+				darkAt = rule
+				darken(url)
+			},
+		}),
 		zoom: () => zoom,
 		setZoom: (value) => {
 			zoom = value
@@ -388,6 +405,8 @@ export const makeView = (
 						: placed(history, target, url)
 				target = undefined
 				resize()
+				// Where the page went itself (a link, a redirect) is only known now.
+				darken(url)
 				bus.emit(PageEvent.Navigated({ url }))
 			},
 			InPage: (event) => {
