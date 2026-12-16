@@ -29,14 +29,45 @@ step() { print -P "%F{yellow}==>%f $1" }
 
 [[ -z $NOTES_FILE || -f $NOTES_FILE ]] || { echo "no notes file at $NOTES_FILE" >&2; exit 1; }
 
+# A release ships an engine with every Critical and High security fix Chrome stable has shipped: Chromium fixes
+# security bugs only in its newest builds (apps/shell/scripts/engine-security.ts, docs/releasing.md "Engine security"). Its report
+# names each fix the CEF lacks and the build to move to. The Release workflow checks the branch it releases;
+# this says so before it starts. With BARK_ALLOW_OLD_ENGINE=1 (the default until Bark's CEF is rebuilt on a
+# Chromium with those fixes; the engine bump sets it to 0) it prints its report and ships anyway, and so does the
+# workflow (allow_old_engine), whose release notes then say so. BARK_ALLOW_OLD_ENGINE=0 stops on a failure.
+BARK_ALLOW_OLD_ENGINE=${BARK_ALLOW_OLD_ENGINE:-1}
+#   engine_check <what> [<commit>]: the engine chromium/cef-build.json names at <commit>, or in the working tree
+#   (what a dry run packs). The patches are this checkout's either way; the workflow checks the branch's own.
+engine_check() {
+	step "Checking $1's engine for Chrome stable's security fixes"
+	local engine= checked=0
+	if [[ -n ${2:-} ]]; then
+		# A manifest that names no Chromium stops the release: an empty one would check this checkout's.
+		engine=$(git show "$2:chromium/cef-build.json" | bun -e 'const { chromium } = await Bun.stdin.json(); if (typeof chromium !== "string" || chromium === "") process.exit(1); console.log(chromium)') ||
+			{ echo "Release stopped: chromium/cef-build.json at $1 names no Chromium version" >&2; exit 1; }
+	fi
+	BARK_ENGINE_CHROMIUM=${engine:-${BARK_ENGINE_CHROMIUM:-}} bun apps/shell/scripts/engine-security.ts --check ||
+		checked=$?
+	(( checked == 0 )) && return 0
+	if [[ $BARK_ALLOW_OLD_ENGINE == 1 ]]; then
+		step "Releasing anyway (BARK_ALLOW_OLD_ENGINE=1): the release notes will say the engine check failed"
+		return 0
+	fi
+	case $checked in
+		1) echo "Release stopped: the engine lacks a Critical or High fix Chrome stable has shipped (BARK_ALLOW_OLD_ENGINE=1 to ship it anyway)" >&2; exit 1 ;;
+		*) echo "Release stopped: the engine could not be checked (see above; BARK_ALLOW_OLD_ENGINE=1 to ship it anyway)" >&2; exit 1 ;;
+	esac
+}
+
 # --- A dry run: pack the app here, at <version>, and put the version back ---------------------------
 if [[ ${1:-} == --dry-run ]]; then
 	shift
+	(( $# == 0 )) || { echo $USAGE >&2; exit 1; }
+	engine_check "the working tree"
 	BACKUP=$(mktemp)
 	cp apps/shell/package.json "$BACKUP"
 	trap 'mv -f "$BACKUP" apps/shell/package.json' EXIT
 	sed -i '' "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" apps/shell/package.json
-	(( $# == 0 )) || { echo $USAGE >&2; exit 1; }
 	scripts/pack-rune.sh --dry-run
 	exit 0
 fi
@@ -57,9 +88,14 @@ gh auth status >/dev/null 2>&1 || { echo "gh is not signed in" >&2; exit 1; }
 gh release view $TAG -R $RELEASES_REPO >/dev/null 2>&1 && { echo "$RELEASES_REPO already has $TAG" >&2; exit 1; }
 bun apps/shell/scripts/update-feed.ts check "$VERSION" "$RELEASES_REPO"
 git ls-remote --exit-code --heads origin $REF >/dev/null || { echo "origin has no branch $REF" >&2; exit 1; }
+git fetch -q origin $REF
+engine_check origin/$REF FETCH_HEAD
 
 # --- Start the Release workflow -------------------------------------------------------------------
 step "Starting the Release workflow for $TAG, from origin/$REF"
+ALLOW_OLD_ENGINE=false
+[[ $BARK_ALLOW_OLD_ENGINE != 1 ]] || ALLOW_OLD_ENGINE=true
 gh workflow run release.yaml --ref $REF -f version=$VERSION -f beta=$BETA -f ref=$REF \
+	-f allow_old_engine=$ALLOW_OLD_ENGINE \
 	-f notes="$([[ -n $NOTES_FILE ]] && cat $NOTES_FILE)"
 step "Started. Follow it with: gh run watch \$(gh run list --workflow release.yaml -L 1 --json databaseId -q '.[0].databaseId')"

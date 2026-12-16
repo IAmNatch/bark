@@ -768,6 +768,47 @@ wrap_completion_callback! {
 /// How long CEF's work goes on after the last page closed, for what the pages held to be let go.
 const SETTLE_MS: u64 = 150;
 
+/// Chromium's profile preferences Bark sets on every request context, which a switch or feature cannot.
+/// `translate.enabled`: Chromium 158 has no `Translate` feature to turn off, so Translate's offer and the
+/// language list it fetches from Google are turned off as Chrome's own setting does.
+const PROFILE_PREFS: &[(&str, bool)] = &[("translate.enabled", false)];
+
+/// Sets `PROFILE_PREFS` on a request context once it is up: set before, Chromium refuses them.
+fn set_profile_prefs(context: &RequestContext, which: &str) {
+    for &(name, on) in PROFILE_PREFS {
+        let key = CefString::from(name);
+        let Some(mut value) = value_create() else {
+            continue;
+        };
+        value.set_bool(i32::from(on));
+        // Made from "", not `default()`: a default `CefString` reaches CEF as a null pointer, and CEF refuses
+        // the call without setting anything.
+        let mut error = CefString::from("");
+        if context.set_preference(Some(&key), Some(&mut value), Some(&mut error)) == 0 {
+            eprintln!("Chromium did not take {name} for {which}: {error}");
+        }
+        // Read by the Chromium smoke run, which shows the preference as Chromium holds it.
+        if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+            let held = context
+                .preference(Some(&key))
+                .map(|value| value.bool() != 0);
+            eprintln!("bark-chromium: preference {name} {held:?} ({which})");
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct BarkPrefs;
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            if let Some(context) = request_context {
+                set_profile_prefs(context, "a profile");
+            }
+        }
+    }
+}
+
 /// The profile's request context: on disk under its `store` for a persistent profile, in memory otherwise.
 fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<RequestContext> {
     if let Some(found) = state.contexts.get(profile) {
@@ -781,7 +822,8 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
         persist_session_cookies: 1,
         ..Default::default()
     };
-    let made = request_context_create_context(Some(&settings), None)?;
+    let mut prefs = BarkPrefs::new();
+    let made = request_context_create_context(Some(&settings), Some(&mut prefs))?;
     state.contexts.insert(profile.into(), made.clone());
     let file = store.map(|store| state.root.join(store).join(ORIGINS_FILE));
     state
@@ -3153,24 +3195,14 @@ wrap_app! {
     impl App {
         fn on_before_command_line_processing(
             &self,
-            _process_type: Option<&CefString>,
+            process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
             let Some(line) = command_line else { return };
-            // Chromium's calls to Google that a browser of Bark's does not make. The component updater
-            // stays on for Widevine alone (`widevine`).
-            for switch in [
-                "disable-background-networking",
-                "disable-domain-reliability",
-                "disable-sync",
-                "no-default-browser-check",
-                "no-first-run",
-                "metrics-recording-only",
-                // Signing in to a server is asked of the shell (`auth_credentials`), not in Chrome's
-                // own prompt, which a page in a view of Bark's has nowhere to show.
-                "disable-chrome-login-prompt",
-            ] {
-                line.append_switch(Some(&CefString::from(switch)));
+            // Asked for the browser process with no type, and for each helper with its own.
+            let browser = process_type.is_none_or(|kind| kind.to_string().is_empty());
+            for switch in SWITCHES {
+                line.append_switch(Some(&CefString::from(*switch)));
             }
             // A smoke run's hidden window is never on screen, and a headless run's is clear, so Chromium
             // may count its pages as covered and hold back what they load and play, as it does for a
@@ -3185,7 +3217,7 @@ wrap_app! {
             }
             line.append_switch_with_value(
                 Some(&CefString::from("component-updater")),
-                Some(&CefString::from(WIDEVINE_ONLY)),
+                Some(&CefString::from(ON_REQUEST)),
             );
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
@@ -3195,14 +3227,17 @@ wrap_app! {
             if helper().is_none() {
                 line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
-            // `AperitifHelpers` would run Chromium's processes from helper apps of another set of
-            // names ("bark-rune Helper (Aperitif …)") than the ones CEF lays out and Bark.app has.
             line.append_switch_with_value(
                 Some(&CefString::from("disable-features")),
-                Some(&CefString::from(
-                    "Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater,AperitifHelpers",
-                )),
+                Some(&CefString::from(DISABLED_FEATURES.join(",").as_str())),
             );
+            // The Chromium smoke run lists the switches Chromium starts with, as chrome://version does.
+            if browser && std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+                eprintln!(
+                    "bark-chromium: command line {}",
+                    CefString::from(&line.command_line_string())
+                );
+            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -3227,6 +3262,10 @@ wrap_browser_process_handler! {
             for cmd in held {
                 apply(&cmd, std::ptr::null_mut());
             }
+            // The global context, which Chrome's own windows and a page with no profile of Bark's use.
+            if let Some(global) = request_context_get_global_context() {
+                set_profile_prefs(&global, "the global context");
+            }
             widevine();
         }
 
@@ -3246,20 +3285,202 @@ wrap_browser_process_handler! {
 /// Widevine's CDM, by its id among Chromium's components: Google's module that plays protected media.
 const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
 
+/// Chromium's switches in Bark (docs/rune-chromium.md, "Google's services and security updates"): the
+/// calls to Google a browser of Bark's does not make, and Chrome's own prompts it has no place for.
+///
+/// `disable-background-networking` is not among them: in Chromium 158 it is what stops Safe Browsing's list
+/// updates (`chrome_sb_protocol_config_provider.cc`). What else it held back in 158 stays off without it:
+///
+/// - Translate's language list: Translate is off by `PROFILE_PREFS` (`translate.enabled`).
+/// - Metrics uploads: `metrics-recording-only`.
+/// - Web Store extension updates: Bark installs extensions unpacked, and the updater skips every location
+///   but the Web Store's and policy's (`Manifest::IsAutoUpdateableLocation`; docs/extensions.md).
+/// - The intranet redirect probe: off by default since Chromium 97 (`IntranetRedirectorBehavior`), and it
+///   asks only the Mac's own DNS server.
+/// - The upgrade detector's checks: compiled only into Google Chrome (`enable_update_notifications`).
+/// - Variations (field trials): an unbranded build like CEF's has no server to fetch them from unless
+///   `--variations-server-url` names one.
+const SWITCHES: &[&str] = &[
+    // Domain Reliability: reports of failed requests to Google's own sites, sent to Google.
+    "disable-domain-reliability",
+    // Chrome Sync: Bark syncs its own way (docs/sync.md).
+    "disable-sync",
+    "no-default-browser-check",
+    "no-first-run",
+    // UMA: metrics recorded in memory, never uploaded.
+    "metrics-recording-only",
+    // Signing in to a server is asked of the shell (`auth_credentials`), not in Chrome's own prompt, which a
+    // page in a view of Bark's has nowhere to show.
+    "disable-chrome-login-prompt",
+];
+
+/// Chromium's features Bark turns off (`--disable-features`).
+const DISABLED_FEATURES: &[&str] = &[
+    // Optimization hints and the models they download from Google.
+    "OptimizationHints",
+    // Casting (Cast, DIAL), which looks for devices on the network.
+    "MediaRouter",
+    // Autofill's form-type queries to Google.
+    "AutofillServerCommunication",
+    // `AperitifHelpers` would run Chromium's processes from helper apps of another set of names ("bark-rune
+    // Helper (Aperitif …)") than the ones CEF lays out and Bark.app has, which link the framework at launch
+    // rather than load it (docs/rune-chromium.md, "Memory").
+    "AperitifHelpers",
+    // A hidden tab keeps its last frame in GPU memory for an instant switch back: about 21 MB for a
+    // 1440×900 window on a Retina display, up to 59 MB for a full-screen 5K one. Chromium keeps five, and
+    // ten when memory is plentiful; Bark keeps five (not yet measured in Bark: docs/rune-chromium.md,
+    // "Memory").
+    "ScalableFrameEviction",
+];
+
 /// How the component updater runs (`--component-updater`): its periodic check, which would fetch every
-/// component Chromium registers, waits a year, so no session reaches it, and it sends Google no pings.
-/// Only `widevine` asks it for anything, and only for Widevine. A CDM installed before registers as
-/// Chromium starts, without asking.
-const WIDEVINE_ONLY: &str = "initial-delay=31536000,disable-pings";
+/// component Chromium registers (19 in CEF 158: models, Privacy Sandbox lists and the like), waits a year,
+/// so no session reaches it, and it sends Google no pings. Bark asks it only for what it wants, by id:
+/// Widevine (`widevine`) and, once Widevine's request is done, the security components
+/// (`security_components`), one request at a time. One installed before registers as Chromium starts,
+/// without asking.
+const ON_REQUEST: &str = "initial-delay=31536000,disable-pings";
+
+/// The components that keep Chromium's certificate checks and Safe Browsing current, as Chrome keeps them,
+/// by id and what they are. Out of date, a revoked certificate still passes and a new phishing page's
+/// download warnings lag.
+const SECURITY_COMPONENTS: &[(&str, &str)] = &[
+    // Revoked certificates and keys (CRLSet), pushed by Google within hours of a revocation.
+    ("hfnkpimlhhgieaddgfemjhofmfblmnib", "CRLSet"),
+    // PKI metadata: Certificate Transparency's log list (Chromium refuses CT-required certificates once
+    // its built-in list is ten weeks old), key pins and the Chrome Root Store's updates.
+    ("efniojlnjndmcbiieegkicadnoecjjef", "PKI metadata"),
+    // Safe Browsing's file type policies: which downloads are dangerous, for its download warnings.
+    ("khaoiebndkojlmppeemjhbpbandiljpe", "File type policies"),
+];
+
+/// How often the security components are asked for again: Chrome's own check interval.
+const SECURITY_COMPONENTS_EVERY_MS: i64 = 5 * 3600 * 1000;
+
+/// How soon they are asked for again after a round in which one was not installed or failed to update.
+const SECURITY_COMPONENTS_RETRY_MS: i64 = 30 * 60 * 1000;
+
+/// Whether the security components have been started, which Widevine's request does once it is done.
+static SECURITY_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a request of this round of the security components failed.
+static SECURITY_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Starts the security components once, after Widevine's request: one request at a time to the updater.
+fn start_security_components() {
+    if !SECURITY_STARTED.swap(true, Ordering::AcqRel) {
+        later(0, Box::new(|| security_components(0)));
+    }
+}
+
+/// Asks the component updater for each security component once Chromium has registered them, then every
+/// `SECURITY_COMPONENTS_EVERY_MS`. A launch keeps what an earlier one installed and asks only to update it.
+fn security_components(looked: u32) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(updater) = component_updater_get() else {
+        return;
+    };
+    let registered = SECURITY_COMPONENTS.iter().all(|(id, _)| {
+        updater
+            .component_by_id(Some(&CefString::from(*id)))
+            .is_some()
+    });
+    if !registered && looked < WIDEVINE_LOOKS {
+        return later(
+            WIDEVINE_LOOK_MS,
+            Box::new(move || security_components(looked + 1)),
+        );
+    }
+    SECURITY_FAILED.store(false, Ordering::Release);
+    security_component(0);
+}
+
+/// Asks for the security component at `index`, and for the next once it is done: one at a time, as
+/// Chrome's own check does. Three asked at once came back with nothing for two of them.
+fn security_component(index: usize) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(&(id, name)) = SECURITY_COMPONENTS.get(index) else {
+        let every = if SECURITY_FAILED.load(Ordering::Acquire) {
+            SECURITY_COMPONENTS_RETRY_MS
+        } else {
+            SECURITY_COMPONENTS_EVERY_MS
+        };
+        return later(every, Box::new(|| security_components(WIDEVINE_LOOKS)));
+    };
+    let Some(updater) = component_updater_get() else {
+        return;
+    };
+    let Some(component) = updater.component_by_id(Some(&CefString::from(id))) else {
+        eprintln!("Chromium registered no {name} component ({id})");
+        SECURITY_FAILED.store(true, Ordering::Release);
+        return security_component(index + 1);
+    };
+    // Not yet installed, it is asked for as a person would (foreground), as Widevine is; an update after
+    // that in the background, as Chrome's periodic check asks.
+    let priority = if installed_version(&component).is_none() {
+        sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_FOREGROUND
+    } else {
+        sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_BACKGROUND
+    };
+    let mut done = BarkSecurityComponent::new(index);
+    updater.update(
+        Some(&CefString::from(id)),
+        ComponentUpdatePriority::from(priority),
+        Some(&mut done),
+    );
+}
+
+/// A component's version, when one is installed (`0.0.0.0` is none).
+fn installed_version(component: &Component) -> Option<String> {
+    let version = CefString::from(&component.version()).to_string();
+    (!version.is_empty() && version != "0.0.0.0").then_some(version)
+}
+
+wrap_component_update_callback! {
+    struct BarkSecurityComponent {
+        index: usize,
+    }
+
+    impl ComponentUpdateCallback {
+        fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            if SHUT.load(Ordering::Acquire) {
+                return;
+            }
+            let (id, name) = SECURITY_COMPONENTS[self.index];
+            let version = component_updater_get()
+                .and_then(|updater| updater.component_by_id(Some(&CefString::from(id))))
+                .and_then(|component| installed_version(&component));
+            let failed = !matches!(
+                error.as_ref(),
+                sys::cef_component_update_error_t::CEF_COMPONENT_UPDATE_ERROR_NONE
+            );
+            if version.is_none() || failed {
+                SECURITY_FAILED.store(true, Ordering::Release);
+            }
+            // Read by the Chromium smoke run, which lists each with its version.
+            if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+                eprintln!(
+                    "bark-chromium: security component {name} ({id}) {} ({:?})",
+                    version.as_deref().unwrap_or("not installed"),
+                    error.as_ref()
+                );
+            }
+            // Asked from the updater's own callback, the next request would start inside this one.
+            let next = self.index + 1;
+            later(0, Box::new(move || security_component(next)));
+        }
+    }
+}
 
 /// Whether Widevine's CDM is installed, which is when Chromium plays protected media with it.
 fn widevine_installed(updater: &ComponentUpdater) -> bool {
     updater
         .component_by_id(Some(&CefString::from(WIDEVINE)))
-        .is_some_and(|component| {
-            let version = CefString::from(&component.version()).to_string();
-            !version.is_empty() && version != "0.0.0.0"
-        })
+        .is_some_and(|component| installed_version(&component).is_some())
 }
 
 /// Tells the shell where Widevine is (`engine/chromium/engine.ts`): `Ready`, `Pending` while its CDM is
@@ -3280,6 +3501,11 @@ fn widevine() {
 const WIDEVINE_LOOK_MS: i64 = 250;
 const WIDEVINE_LOOKS: u32 = 120;
 
+/// How long the security components wait for Widevine's request before they start without it.
+const WIDEVINE_WAIT_MS: i64 = 2 * 60 * 1000;
+// A request that never completes holds the security components back less than a failed round would.
+const _: () = assert!(WIDEVINE_WAIT_MS > 0 && WIDEVINE_WAIT_MS < SECURITY_COMPONENTS_RETRY_MS);
+
 /// Asks for Widevine's CDM once Chromium has registered its components, which it does a moment after its
 /// context is up: asked before, the updater does not know it.
 fn widevine_registered(looked: u32) {
@@ -3287,6 +3513,7 @@ fn widevine_registered(looked: u32) {
         return;
     }
     let Some(updater) = component_updater_get() else {
+        start_security_components();
         return widevine_state("Unsupported");
     };
     if updater
@@ -3295,6 +3522,7 @@ fn widevine_registered(looked: u32) {
     {
         if looked >= WIDEVINE_LOOKS {
             eprintln!("Chromium registered no Widevine component");
+            start_security_components();
             return widevine_state("Unsupported");
         }
         return later(
@@ -3306,6 +3534,8 @@ fn widevine_registered(looked: u32) {
     if widevine_installed(&updater) {
         widevine_state("Ready");
     }
+    // A request that never completes still lets the security components start.
+    later(WIDEVINE_WAIT_MS, Box::new(start_security_components));
     let mut done = BarkWidevine::new();
     updater.update(
         Some(&CefString::from(WIDEVINE)),
@@ -3321,11 +3551,15 @@ wrap_component_update_callback! {
 
     impl ComponentUpdateCallback {
         fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            if SHUT.load(Ordering::Acquire) {
+                return;
+            }
             let installed = component_updater_get().is_some_and(|updater| widevine_installed(&updater));
             if !installed {
                 eprintln!("Widevine's CDM was not installed ({:?})", error.as_ref());
             }
             widevine_state(if installed { "Ready" } else { "Unsupported" });
+            start_security_components();
         }
     }
 }
@@ -4471,10 +4705,68 @@ wrap_dev_tools_message_observer! {
 #[cfg(test)]
 mod tests {
     use super::{
-        Flow, Step, Trail, certificate_error, host_of, level, main_frame_site, origin_of,
-        same_site, sent_to, step,
+        DISABLED_FEATURES, Flow, ON_REQUEST, PROFILE_PREFS, SECURITY_COMPONENTS, SWITCHES, Step,
+        Trail, certificate_error, host_of, level, main_frame_site, origin_of, same_site, sent_to,
+        step,
     };
     use serde_json::json;
+
+    #[test]
+    fn safe_browsing_lists_are_not_held_back() {
+        // In Chromium 158 `disable-background-networking` is what stops Safe Browsing's list updates.
+        assert!(!SWITCHES.contains(&"disable-background-networking"));
+        assert!(!DISABLED_FEATURES.iter().any(|f| f.contains("SafeBrowsing")));
+    }
+
+    #[test]
+    fn googles_other_services_stay_off() {
+        for switch in [
+            "disable-sync",
+            "disable-domain-reliability",
+            "metrics-recording-only",
+        ] {
+            assert!(SWITCHES.contains(&switch), "{switch}");
+        }
+        for feature in [
+            "OptimizationHints",
+            "MediaRouter",
+            "AutofillServerCommunication",
+        ] {
+            assert!(DISABLED_FEATURES.contains(&feature), "{feature}");
+        }
+        // Its periodic check would fetch every component Chromium registers.
+        assert!(
+            ON_REQUEST.contains("initial-delay=31536000") && ON_REQUEST.contains("disable-pings")
+        );
+        // Chromium 158 has no `Translate` feature, and ignores a feature it does not know: Translate is
+        // off by Chrome's own setting, which the smoke run reads back from Chromium.
+        assert!(PROFILE_PREFS.contains(&("translate.enabled", false)));
+    }
+
+    #[test]
+    fn hidden_tabs_keep_five_frames() {
+        assert!(DISABLED_FEATURES.contains(&"ScalableFrameEviction"));
+    }
+
+    #[test]
+    fn a_feature_chromium_158_has_no_more_is_not_named() {
+        // Gone from Chromium: its CT log list comes with PKI metadata, which Bark now keeps current.
+        assert!(!DISABLED_FEATURES.contains(&"CertificateTransparencyComponentUpdater"));
+        assert!(!DISABLED_FEATURES.contains(&"Translate"));
+    }
+
+    #[test]
+    fn the_security_components_are_asked_for_by_their_ids() {
+        let names: Vec<_> = SECURITY_COMPONENTS.iter().map(|(_, name)| *name).collect();
+        assert_eq!(names, ["CRLSet", "PKI metadata", "File type policies"]);
+        for (id, name) in SECURITY_COMPONENTS {
+            // An extension id: 32 letters a to p.
+            assert!(
+                id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn a_zoom_factor_is_chromiums_level() {
