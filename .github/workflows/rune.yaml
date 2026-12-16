@@ -79,6 +79,14 @@ jobs:
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke
+            # Random steps on the real host, offscreen, for a minute; the seed is logged, and
+            # `bun run dev --fuzz --seed N` takes the same steps again (docs/fuzzing.md). WebKit only until
+            # the Chromium crash and undrawn tab it finds are fixed: the nightly Fuzz workflow runs both.
+            - name: Fuzz the host
+              env:
+                  BARK_RUNE_INPUT: offscreen
+                  BARK_SMOKE_ENGINES: webkit
+              run: bun run dev --fuzz --minutes 1
 
     desktop:
         strategy:

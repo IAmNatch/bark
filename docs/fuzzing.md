@@ -1,0 +1,108 @@
+# Fuzzing
+
+Two fuzzers make random sequences of what a person, a page and the host do, and check after every step
+that nothing a shipped bug once broke is broken. Both are seeded: a seed takes the same steps again.
+
+## The model fuzzer
+
+`apps/ui/src/fuzz/` runs the real browser (`apps/shell/src/browser.ts`) with its App and Overlay mounted
+in Effect UI's test browser, over the memory engines: Chromium pages on one, WebKit pages, windows and the
+shell on the other, joined as the hybrid engine joins them. It runs at unit-test speed, about 300
+sequences of 30 steps in 9 seconds.
+
+A sequence is an array of `Action`s (`fuzz/actions.ts`), made by Effect's `Arbitrary` from the schema:
+
+- tabs opened in each zone, closed, selected, moved and dragged between zones, navigated, back and forward,
+  reopened, split, and crashed;
+- the window's shortcuts (`⌘1`, `⌃⇥`, `⌘W`, `⇧⌘T`, `⌘L`, `⌘F`…);
+- the palette, typing in it, Enter and Escape; the new-tab menu, the site controls, the tab menu, Settings,
+  Find, and Peek (a link from a Favorite or Pinned tab);
+- Escape and focus in the page, the window becoming key and resigning;
+- a new profile and switching between profiles, a site switched to the other engine;
+- cookies set and deleted in either engine's jar, and time passing (past the cookie sync's settle and its
+  periodic sync).
+
+After every step (`fuzz/model.ts`):
+
+- there is one active tab among the tabs, no tab twice, and the page in the window is the active tab's:
+  shown, with an area, and no other tab's page is in the window except its split's panes; the host's
+  stack is the window's views;
+- Escape closes what covers the page (a menu first, when one is over another overlay), and Escape in
+  Peek's page closes Peek, whichever engine the page is in;
+- an overlay that takes the keyboard has it, and when it closes the keyboard is back in the active page;
+- a menu is placed inside the window;
+- a WebKit page goes to a site with every cookie Chromium has for it, and a cookie WebKit sets reaches
+  Chromium's jar after the sync settles, in every profile;
+- the browser's state encodes, goes through JSON and decodes to the same state;
+- the sidebar marks the active tab current, once a profile;
+- nothing logged an error.
+
+A failure is shrunk to its fewest steps and printed with a line that replays it:
+
+```sh
+bun run fuzz                                   # the CI seeds (1, 2, 3) and one new seed, logged
+BARK_FUZZ_SEED=1234 bun run fuzz               # one seed
+BARK_FUZZ_SEED=1234 BARK_FUZZ_RUNS=300 BARK_FUZZ_STEPS=60 bun run fuzz
+BARK_FUZZ_REPLAY='[0,"1",1129,…]' bun run fuzz # the exact failure a report printed
+bun run fuzz:long                              # 1500 sequences of 60 steps, as at night
+```
+
+`apps/shell/src/extension-popup.property.test.ts` checks the extension popup's placement the same way:
+any content size, popup size, alignment and button, measured or not, puts the popup inside the window and
+below the button.
+
+## The host fuzzer
+
+`bun run dev --fuzz` builds and runs the real Rune host as the smoke run does, hidden and offscreen, and
+after the first launch takes random steps in each engine (`apps/shell/src/engine/trial/fuzz.ts`): tabs
+opened in front and behind, closed and selected by shortcut, the pointer moved over the page and the
+shell, a key typed into the page, a page scrolled and captured, the palette opened and closed with Escape,
+a site switched to the other engine, and a popup opened from the page.
+
+It checks that the host stays alive with no crash report from it or its helpers, that the window draws the
+tab in front (`testDrawn`), that a page scrolled while being captured is drawn scrolled, that a key
+reaches the focused page, that hover reaches Rune, and that nothing covers the page at rest. Every step is
+logged; a failure prints the seed, the last steps and the line that takes them again.
+
+```sh
+bun run dev --fuzz                       # a new seed, logged, a minute in each engine
+bun run dev --fuzz --seed 7 --minutes 5
+bun run dev --fuzz --seed 7 --steps 70   # the same steps, stopping after 70
+BARK_SMOKE_ENGINES=chromium bun run dev --fuzz --seed 7
+BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut bun run dev --fuzz --seed 7   # only some steps
+BARK_CEF_FRAMEWORK=/path/to/Chromium\ Embedded\ Framework.framework bun run dev --fuzz
+```
+
+It only uses the host's in-process test ops, never system events, and never shows a window. A key into a
+Chromium page in the hidden window is skipped: Chromium's page does not get it there, and whether it does
+in a shown window is not yet checked.
+
+## In CI
+
+- `bun run test:once` runs the model fuzzer: seeds 1, 2 and 3 and one new seed it logs, 60 sequences of
+  30 steps each, about 4 seconds.
+- The Rune workflow fuzzes the host for a minute after the smoke run, WebKit only until the Chromium
+  failures below are fixed: about two minutes with the launch.
+- The Fuzz workflow (nightly, or by hand with a seed and minutes) runs `bun run fuzz:long` and the host on
+  both engines for ten minutes each.
+
+## What it has found and missed
+
+Caught again from past bugs, each reverted or simulated:
+
+- the extension popup placed below the window (before c67c7f30): the property test, in its first case;
+- Escape in a WebKit page in Peek leaving Peek open (44f2c8ed): the model fuzzer at night, in sequence 1130
+  of seed 1, shrunk to three steps; the per-change seeds do not reach Peek;
+- WebKit going to a site without Chromium's cookies (no sync before navigation): the model fuzzer at
+  night, in sequence 1330 of seed 1, shrunk to five steps;
+- the CEF build that crashed on pointer moves (cef-158.0.7-bark.1): the host fuzzer, at its first move;
+- the CEF build that hid a tab's view made in the background (cef-158.0.7-bark.2): the host fuzzer, at
+  step 11 of seed 1 with only background tabs and switching.
+
+Found on the current build: with seed 1, the host fuzzer crashes Chromium (a trap inside the framework,
+after a popup) within twenty steps, and finds the tab in front not drawn after background tabs and
+switching (`BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut,NextTab,Wait`, step 25). The memory engines also
+dropped WebKit's cookie changes before the fuzzer found it (`memory-native.ts`).
+
+Not yet fuzzed: extension popups in the real host, drags, downloads, permission prompts and sign-ins,
+and anything that needs a shown window.
