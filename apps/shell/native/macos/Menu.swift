@@ -4,10 +4,10 @@ import BarkHost
 // Bark sends the full menu whenever it changes. A selection returns as app-action to
 // rune/Rune.ts, where Bark routes the action to the focused window.
 //
-// A shortcut is shown beside its action, but the keyboard's are `shortcut`'s in `AppHost.swift`, which
-// takes each key first: the menu bar never runs an action from a key, so none runs twice, and a key
-// that monitor leaves (in a Little Arc, say) stays the page's. AppKit's own items (Copy, Hide, Quit,
-// Minimize) keep their keys.
+// A shortcut is shown beside its action, but the keyboard's are `beforePage`'s in `AppHost.swift`, which
+// meets each key first, and `afterPage`'s, which meets a key a page had and left: the menu bar's items never
+// run an action from a key, so none runs twice. AppKit's own items (Copy, Hide, Quit, Minimize) keep their
+// keys.
 
 private enum Picked {
   case action(String)
@@ -38,6 +38,8 @@ func menuKey(_ glyphs: String?) -> (key: String, modifiers: NSEvent.ModifierFlag
     case "⌫": key = "\u{8}"
     case "←": key = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
     case "→": key = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+    case "↑": key = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+    case "↓": key = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
     default: key = String(glyph).lowercased()
     }
   }

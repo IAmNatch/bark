@@ -67,6 +67,7 @@ export type HostDesktop = Partial<
 		| "pickFile"
 		| "share"
 		| "writePng"
+		| "readText"
 		| "openPath"
 		| "reveal"
 		| "trash"
@@ -171,6 +172,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					...(chrome.uiDevTools ? [] : (["UiDevTools"] as const)),
 					...(host.setDockIcon ? [] : DESKTOP_LIMITS),
 					...(host.quits ? [] : (["QuitConfirmation"] as const)),
+					...(host.readText ? [] : (["ReadClipboard"] as const)),
 					...(host.unsupported ?? []),
 				],
 				popupAppMenu: () => {},
@@ -183,6 +185,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				pickFile: host.pickFile ?? (() => Effect.succeedNone),
 				share: host.share ?? (() => {}),
 				writeText: (value) => chrome.send({ op: "clipboard", value, id: 0 }),
+				readText: host.readText ?? Effect.succeedNone,
 				writePng:
 					host.writePng ??
 					(() => Effect.fail(new DesktopFailed({ cause: "Clipboard images unavailable" }))),
