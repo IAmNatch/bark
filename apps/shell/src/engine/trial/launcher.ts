@@ -152,10 +152,10 @@ const run = async (engine: Engine) => {
 	return false
 }
 
-// Each engine runs every check in about a minute here and up to three on a release runner, slower than the PR's.
 /** A fuzz run's minutes (`fuzz.ts`), on top of the first launch each engine's run makes. */
 const fuzzMinutes = Number(process.env.BARK_FUZZ_MINUTES ?? 0) || 0
 const fuzzing = process.env.BARK_FUZZ_SEED !== undefined
+// Each engine runs every check in about a minute here and up to three on a release runner, slower than the PR's.
 const limit = (150_000 + fuzzMinutes * 60_000) * engines.length
 setTimeout(() => {
 	console.error("Engine trial timed out")
