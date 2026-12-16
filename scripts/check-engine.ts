@@ -18,7 +18,12 @@ const layer = (file: string) => {
 	if (file === "apps/shell/src/macos/main.ts" || file === "apps/shell/src/desktop/main.ts") return "entry"
 	// Where the running executable's files are: every layer of the shell that reads them finds them here.
 	if (file === "apps/shell/src/app-directory.ts") return "app-directory"
-	if (file === "apps/ui/src/rune/flow.ts" || file === "apps/ui/src/test-browser-play.ts")
+	// The model fuzzer (`docs/fuzzing.md`) drives the browser over the memory engines, as the play tests do.
+	if (
+		file === "apps/ui/src/rune/flow.ts" ||
+		file === "apps/ui/src/test-browser-play.ts" ||
+		file.startsWith("apps/ui/src/fuzz/")
+	)
 		return "integration-test"
 	if (file.startsWith("apps/shell/src/rune/")) return "host"
 	if (file === "apps/shell/src/macos/Updater.ts") return "updater"

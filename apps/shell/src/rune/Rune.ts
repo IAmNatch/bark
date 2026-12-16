@@ -44,6 +44,8 @@ import { RunePlatform } from "./Platform.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
 import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
+import { fuzzHost } from "../engine/trial/fuzz.ts"
+import { fuzzOptions } from "../engine/trial/fuzz-options.ts"
 import {
 	checkCookieSync,
 	checkElectronSignIns,
@@ -560,8 +562,6 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					return yield* Effect.die("Missing engine page in the Rune shell")
 				yield* wait(() => receivedIcon)
 				console.log("Native profile favicon delivered to Rune")
-				yield* checkDownloads(page)
-				yield* checkAgent(page)
 				/**
 				 * A press goes to the engine of the page pressed, with its tag, as everything sent to its pages
 				 * does. The page pressed is the tab in front, whose engine the trial names when there are two;
@@ -573,6 +573,45 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					const named = shown ? browser.state().engineTrial?.current : undefined
 					return (otherPages.find((line) => line.name === named) ?? browserPages).stamp
 				}
+				// The fuzz mode (`--fuzz`): random steps on this host and engine, in place of the scripted checks.
+				const fuzzing = fuzzOptions(process.env)
+				if (fuzzing !== undefined) {
+					const surface = overlayId === undefined ? undefined : documents.get(overlayId)
+					const main = windowId
+					if (surface === undefined || main === undefined)
+						return yield* Effect.die("Missing the window or the overlay to fuzz")
+					return yield* fuzzHost(
+						page,
+						{
+							drawn: (target) => ask({ op: "testDrawn", id: main, page: target?.id }),
+							hover: (to) =>
+								Effect.gen(function* () {
+									const heard = hovered.length
+									write(JSON.stringify({ op: "testHover", id: main, ...to }))
+									yield* wait(() => hovered.length > heard)
+									return hovered[heard] === "heard"
+								}),
+							move: (target, x, y) =>
+								write(
+									JSON.stringify({
+										op: "testMove",
+										id: target.id,
+										x,
+										y,
+										...pressedIn(target),
+									}),
+								),
+							shortcut: (key, code, modifiers) =>
+								write(JSON.stringify({ op: "testShortcut", id: main, key, code, modifiers })),
+							key: (key, code) => write(JSON.stringify({ op: "testKey", id: main, key, code })),
+							overlayShows: (text) => surface.find(text) !== undefined,
+							size: () => browser.window.contentSize(),
+						},
+						fuzzing,
+					)
+				}
+				yield* checkDownloads(page)
+				yield* checkAgent(page)
 				// A press on a page needs the window on screen.
 				yield* checkPages(
 					page,

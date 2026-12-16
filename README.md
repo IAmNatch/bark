@@ -163,6 +163,7 @@ The browser's behaviour, one topic a file:
 - [Releasing](docs/releasing.md): cutting a release, packing on a Mac, and what is in Bark.app.
 - [The landing page](docs/site.md): `apps/web`, its screenshots, privacy page and deploy.
 - [The Rune host](docs/engines.md): how Bark is drawn, its Chromium and WebKit pages, and how to check them.
+- [Fuzzing](docs/fuzzing.md): random sequences against the browser and the real host, and replaying a seed.
 
 ## License
 

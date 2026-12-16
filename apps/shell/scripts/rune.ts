@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
+import { fuzzEnvironment } from "../src/engine/trial/fuzz-options.ts"
 import shell from "../package.json" with { type: "json" }
 
 const mac = process.platform === "darwin"
@@ -51,7 +52,13 @@ if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
 if (mac && process.arch !== "arm64") throw new Error("Bark for Mac builds on Apple Silicon only")
 const time = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 const run = (cmd: string[]) => {
-	const result = Bun.spawnSync(cmd, { stdout: "inherit", stderr: "inherit", stdin: "inherit" })
+	// The environment as it is now, the fuzz mode's options among it (`fuzzEnvironment`), not as Bun started.
+	const result = Bun.spawnSync(cmd, {
+		env: process.env,
+		stdout: "inherit",
+		stderr: "inherit",
+		stdin: "inherit",
+	})
 	if (!result.success) process.exit(result.exitCode || 1)
 }
 
@@ -129,7 +136,17 @@ if (mac) swiftHelper("native/haptics.swift", "dist/rune/haptics")
 // Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/`
 // beside the executable's folder, as in an app bundle, where the native process and the browser look for it.
 // `BARK_CHROMIUM=0` builds WebKit alone, and a smoke run then checks WebKit's pages only (`trial/launcher.ts`).
-const smoke = mac && process.argv.includes("--smoke")
+/**
+ * `--fuzz [--seed N] [--minutes M] [--steps K]` is a smoke run that takes random steps after the first
+ * launch, in place of the scripted checks (`src/engine/trial/fuzz.ts`), with its options in the
+ * environment the run inherits.
+ */
+const fuzz = fuzzEnvironment(process.argv)
+if (fuzz) {
+	Object.assign(process.env, fuzz)
+	console.log("Fuzzing with seed", fuzz.BARK_FUZZ_SEED, "for", fuzz.BARK_FUZZ_MINUTES, "minutes")
+}
+const smoke = mac && (process.argv.includes("--smoke") || fuzz !== undefined)
 const desktopSmoke = !mac && process.argv.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
