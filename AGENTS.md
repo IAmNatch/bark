@@ -12,6 +12,9 @@
 - For Rune paint and layout, seed `documentFixture` in `apps/ui/src/rune/fixture.ts`.
   Use `runeFlow` in `apps/ui/src/rune/flow.ts` for Rune input, patch assertions and named
   captures. See [Checking Rune](docs/engines.md#checking-rune).
-- Keep UI iteration headless. For native hit testing, use the offscreen gesture replay.
+- Keep UI iteration headless, and never show a window, take the Dock or take focus on the person's Mac:
+  `bun run dev --smoke`, `bun run dev --headless` and the tests here are headless (see
+  [Headless runs](README.md#headless-runs)); `--visible` is only for when you are asked to show a run.
+  For native hit testing, use the offscreen gesture replay.
   Reserve the full `bun run test:rune:native` for changes that need actual AppKit or WebKit
   integration, release verification or an explicit request. CI already exercises that path.

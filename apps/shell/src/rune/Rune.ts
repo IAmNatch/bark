@@ -42,6 +42,7 @@ import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
 import { RunePlatform } from "./Platform.ts"
 import { acceptPages, smoke } from "../engine/trial/window.ts"
+import { headless } from "../env.ts"
 import { checkAgent } from "../engine/trial/agent.ts"
 import { checkDownloads } from "../engine/trial/downloads.ts"
 import { fuzzHost } from "../engine/trial/fuzz.ts"
@@ -352,21 +353,27 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		).pipe(
 			// Only hosts with a secure key store provide sync.
 			Layer.provide(
-				smoke || !platform.sync ? Layer.empty : Layer.succeed(SyncHost, platform.sync(ask)),
+				smoke || headless || !platform.sync
+					? Layer.empty
+					: Layer.succeed(SyncHost, platform.sync(ask)),
 			),
 			Layer.provideMerge(
 				nativeLayers({
 					chrome,
 					host: { root: profile.directory, persistent: !smoke, idStep: 1 },
 					engines: [browserPages, ...otherPages],
-					// The platform's secret store's; a smoke run keeps nothing on disk and never asks it.
-					...(!smoke && platform.cookieKey && { cookieKey: platform.cookieKey(profile.directory) }),
+					// The platform's secret store's; a smoke run keeps nothing on disk and never asks it, and a
+					// headless one never asks it either, since its prompt would be the person's to answer.
+					...(!smoke &&
+						!headless &&
+						platform.cookieKey && { cookieKey: platform.cookieKey(profile.directory) }),
 					desktop: {
 						drawsMenus: true,
 						...(process.env.BARK_PROFILE_DIR === undefined && {
 							downloads: join(homedir(), "Downloads"),
 						}),
-						...platform.desktop(native, () => attached, smoke),
+						// Headless, as a smoke run, nobody is there to answer the host's own questions.
+						...platform.desktop(native, () => attached, smoke || headless),
 						...(!smoke &&
 							platform.holdsQuit && { quits: { asked: () => !unasked, answered: answerQuit } }),
 						prefersReducedMotion: () => reduceMotion,
@@ -620,10 +627,11 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				}
 				yield* checkDownloads(page)
 				yield* checkAgent(page)
-				// A press on a page needs the window on screen.
+				// A press on a page needs the window ordered in, which a headless one is, clear; a hidden one
+				// (`BARK_WINDOW=hidden`) is not, whichever way the run's own input goes.
 				yield* checkPages(
 					page,
-					replay
+					process.env.BARK_WINDOW === "hidden"
 						? undefined
 						: (target, x, y, keys) =>
 								write(

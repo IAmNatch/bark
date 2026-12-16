@@ -1,6 +1,7 @@
 import { DEFAULT_PROFILE_ID } from "@bark/protocol"
 import { Effect } from "effect"
 import { Browser } from "../../browser.ts"
+import { headless } from "../../env.ts"
 import { webAddress } from "../../web-address.ts"
 
 export const smoke = process.env.BARK_TRIAL_SMOKE === "1"
@@ -22,7 +23,7 @@ export const acceptPages = (initialUrl?: string) =>
 			if (initial && (!initial.url() || initial.url() === "about:blank")) initial.load(url.href)
 			else browser.openTab(url.href, true, "Today")
 			first = false
-			if (!smoke) browser.window.activate()
+			if (!smoke && !headless) browser.window.activate()
 		}
 		if (initialUrl) return receive(initialUrl)
 		yield* Effect.acquireRelease(

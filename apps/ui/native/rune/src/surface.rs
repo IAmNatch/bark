@@ -106,6 +106,7 @@ fn missed(rt: &rune::Runtime<Tree>, frame: rune::embed::EmbedFrame) -> f64 {
         || rt.has_pending_input()
         || rt.live_pending()
         || rt.state.probe.is_some()
+        || !rt.state.held.is_empty()
         || rt.state.intro.as_ref().is_some_and(|s| s.ticking);
     match (waiting, frame.wake_after_secs) {
         (true, _) => MISSED_RETRY,
@@ -284,6 +285,7 @@ pub unsafe extern "C" fn drive(
             let frame = host.frame();
             super::rate::surface(id, frame.drew);
             let rt = host.runtime_mut();
+            let stepped = step_covered(rt, frame.drew);
             super::reader::sync(id, rt);
             if let Some(text) = copied(rt) {
                 // SAFETY: Swift copies the string into the pasteboard before it returns.
@@ -300,7 +302,7 @@ pub unsafe extern "C" fn drive(
                 rt.state.event(last, "blur")
             }
             // The frame applied the focus the document asked for: the keys pressed since go there.
-            if rt.state.refocusing {
+            if rt.state.refocusing && stepped {
                 if !rt.state.held.is_empty() {
                     wake(id)
                 }
@@ -435,6 +437,22 @@ fn control(rt: &mut rune::Runtime<Tree>, op: &str, data: &str) {
     rt.update(|tree, tx| tree.control(tx, op, data));
 }
 
+// Steps a surface that got no drawable (its window covered, or the screen locked: wgpu hands none
+// out then) while keys wait for a move of the keyboard. Rune lays out and moves the keyboard without
+// drawing, so they go where it went: released on a frame that moved nothing, Escape in a palette
+// just opened went to the document instead of its field, and the palette stayed open. Says whether
+// the runtime stepped.
+fn step_covered(rt: &mut rune::Runtime<Tree>, drew: bool) -> bool {
+    if drew {
+        return true;
+    }
+    if rt.state.held.is_empty() {
+        return false;
+    }
+    rt.frame(MISSED_RETRY);
+    true
+}
+
 // A key the surface's view hands on: to the document for the keys the shell answers itself (Escape
 // with no field, a palette's arrows, a menu's), else to Rune, which gives it to the focused part.
 // Until a frame applies a focus the document asked for, the key waits for it (`release`).
@@ -544,6 +562,36 @@ mod tests {
         key(&mut rt, "Escape", 0);
         assert!(rt.state.values.borrow().is_empty());
         rt.frame(1. / 60.);
+        assert!(rt.state.edits[&1].focused);
+        release(&mut rt);
+        rt.frame(1. / 60.);
+        assert_eq!(*rt.state.values.borrow(), ["keydown 1 Escape"]);
+    }
+
+    // A surface with no drawable steps for the keys waiting on a move of the keyboard, and only
+    // for them: the field asked for has it, and Escape goes there.
+    #[test]
+    fn a_covered_surface_steps_for_the_keys_held() {
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| {
+            serde_json::from_value::<super::super::Item>(value).unwrap()
+        };
+        let mut rt = Runtime::new(Tree::default(), view, (320., 240.), Env::new(false, 2.));
+        rt.update(|tree, _| {
+            tree.receive(super::super::Patch {
+                put: vec![
+                    node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})),
+                    node(serde_json::json!({"id":1,"tag":"input","children":[],
+                        "attrs":{"value":"","width":"200","height":"24"}})),
+                ],
+                drop: vec![],
+            })
+        });
+        control(&mut rt, "focus", "1");
+        assert!(!step_covered(&mut rt, false), "nothing waits: no step");
+        assert!(!rt.state.edits[&1].focused);
+        key(&mut rt, "Escape", 0);
+        assert!(step_covered(&mut rt, false));
         assert!(rt.state.edits[&1].focused);
         release(&mut rt);
         rt.frame(1. / 60.);
