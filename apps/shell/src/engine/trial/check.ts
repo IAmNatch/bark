@@ -49,7 +49,7 @@ export const CHECK_COOKIES = {
  * answers the licence request with a working key, `play('bad')` with one the CDM refuses, as a streaming
  * service's licence server refuses a Chromium without Verified Media Path, `play('none')` never answers and
  * `play('close')` gives up as SoundCloud's player does; each says what happened. `engine()` says which engine
- * shows the page. After Cra's `clearkey.html`.
+ * shows the page.
  */
 export const CHECK_WIDEVINE = {
 	path: "/widevine",
@@ -73,7 +73,7 @@ function play(answer) {
 			session.addEventListener("message", () => {
 				if (answer === "close") return v.setMediaKeys(null).then(() => session.close()).then(() => done("closed"))
 				if (!(answer in licences)) return done("asked")
-				session.update(new TextEncoder().encode(licences[answer])).then(() => done("licensed"), () => done("refused"))
+				session.update(new TextEncoder().encode(licences[answer])).then(() => done("licensed"), (error) => done("refused " + error.name))
 			})
 			session.generateRequest("keyids", new TextEncoder().encode(JSON.stringify({ kids: [kid] })))
 				.catch((error) => done("no request " + error.name))

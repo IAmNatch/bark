@@ -1,12 +1,13 @@
 /**
  * Which engine a site's pages open in when Bark runs Chromium and WebKit in one window (`engine/hybrid.ts`).
  * Chromium is the default. Streaming services whose DRM plays at full quality only through FairPlay open in
- * WebKit, a site whose Widevine fails in Chromium moves there by itself (`widevineFailureMove`), and the
- * person can move any site either way; their choices are kept in `site-engines.json`. Pure, so it is tested
- * without either engine.
+ * WebKit, a page whose Widevine fails in Chromium is offered WebKit (`widevineOffer`), and the person can
+ * move any site either way; each profile keeps its choices in its own `site-engines.json`, and the Private
+ * profile keeps none. Pure, so it is tested without either engine.
  */
 import { EngineName } from "@bark/engine"
 import { Option, Schema } from "effect"
+import { COUNTRY_SECOND_LEVEL } from "./link-sites.ts"
 import { wholly } from "./recovery.ts"
 
 /**
@@ -34,7 +35,7 @@ const AMAZON_STORES: ReadonlyArray<string> = [
  * subdomains, or a host and a path, which also needs the address's path to be that path or under it.
  * Players only, not whole domains: other sites send their "Sign in with Spotify/Tidal/Deezer" through
  * `accounts.spotify.com`, `login.tidal.com` and `connect.deezer.com`, and a sign-in has to finish in the
- * engine it started in. The list is Cra's (`ProtectedMediaSites.defaultHosts`).
+ * engine it started in.
  */
 const DRM_SITES: ReadonlyArray<string> = [
 	"open.spotify.com",
@@ -81,6 +82,8 @@ const MIXED_SITES: ReadonlyArray<{ readonly host: string; readonly except: Reado
 const SiteEnginesJson = Schema.fromJsonString(
 	Schema.Struct({
 		sites: Schema.Record(Schema.String, EngineName),
+		/** The sites among `sites` kept by Always (`alwaysInWebKit`) rather than chosen by hand. */
+		asked: Schema.optionalKey(Schema.Array(Schema.String)),
 	}),
 )
 const decodeSiteEngines = Schema.decodeUnknownOption(SiteEnginesJson)
@@ -88,17 +91,28 @@ const decodeSiteEngines = Schema.decodeUnknownOption(SiteEnginesJson)
 /** The person's choices, by site (`siteOf`), over the defaults. */
 export type SiteEngineChoices = ReadonlyMap<string, EngineName>
 
+/** A profile's choices, and which of them Always made: those go first when there are too many. */
+export interface SiteEngines {
+	readonly choices: SiteEngineChoices
+	readonly asked: ReadonlySet<string>
+}
+
+export const noSiteEngines: SiteEngines = { choices: new Map(), asked: new Set() }
+
 export const savedSiteEngines = {
 	name: "site-engines.json",
 	/** BOUNDARY: the file as read from disk, or `undefined` when there is none. */
-	read: (text: string | undefined): SiteEngineChoices =>
+	read: (text: string | undefined): SiteEngines =>
 		Option.match(decodeSiteEngines(text), {
-			onNone: () => new Map(),
-			onSome: ({ sites }) => new Map(Object.entries(sites)),
+			onNone: () => noSiteEngines,
+			onSome: ({ sites, asked = [] }) => ({
+				choices: new Map(Object.entries(sites)),
+				asked: new Set(asked.filter((site) => Object.hasOwn(sites, site))),
+			}),
 		}),
 	readable: wholly(decodeSiteEngines),
-	write: (choices: SiteEngineChoices) =>
-		Schema.encodeSync(SiteEnginesJson)({ sites: Object.fromEntries(choices) }),
+	write: ({ choices, asked }: SiteEngines) =>
+		Schema.encodeSync(SiteEnginesJson)({ sites: Object.fromEntries(choices), asked: [...asked] }),
 }
 
 /** Both engines, Chromium the browser's: a platform that moves a site between them has both. */
@@ -184,42 +198,122 @@ export const engineOf = (
 
 /**
  * The choices with the address's site moved to the other engine. A listed site moved back to WebKit goes
- * back to its default; a site moved to Chromium is kept there, so its Widevine failing does not move it
- * (`widevineFailureMove`). So a site moves by itself at most once.
+ * back to its default; a site moved to Chromium is kept there, so its Widevine failing does not ask again
+ * (`widevineOffer`).
  */
-export const toggledEngine = (choices: SiteEngineChoices, url: string): SiteEngineChoices => {
+export const toggledEngine = (engines: SiteEngines, url: string): SiteEngines => {
 	const site = siteOf(url)
-	if (site === "") return choices
-	const next = new Map(choices)
-	const chosen: EngineName = engineOf(choices, url, bothEngines) === "WebKit" ? "Chromium" : "WebKit"
-	if (chosen === "WebKit" && defaultEngineOf(url) === "WebKit") next.delete(site)
-	else next.set(site, chosen)
-	return next
+	if (site === "") return engines
+	const choices = new Map(engines.choices)
+	const asked = new Set(engines.asked)
+	const chosen: EngineName =
+		engineOf(engines.choices, url, bothEngines) === "WebKit" ? "Chromium" : "WebKit"
+	// Chosen by hand now, whatever kept it before.
+	choices.delete(site)
+	asked.delete(site)
+	if (chosen === "WebKit" && defaultEngineOf(url) === "WebKit") return { choices, asked }
+	choices.set(site, chosen)
+	return capped({ choices, asked })
 }
 
 /**
- * What a Chromium page at the address does when its Widevine fails there:
- * - `Move`: its site moves to WebKit, as the person could move it, and the tab with it. A web page of a site
- *   the person has not kept in Chromium and Bark opens in Chromium, outside the Private profile, which keeps
- *   nothing, and not of a mixed site, whose films move one page at a time after asking.
- * - `Switch`: the site already opens in WebKit, and the page came to it in Chromium (a link or a redirect,
- *   or a tab open before the site moved): the tab alone goes to WebKit.
- * - `Stay`: nothing moves.
+ * What the shell may offer when a Chromium page at the address says its Widevine failed (`browser.ts`),
+ * which it only ever offers, never does unasked:
+ * - `Always`: the page in WebKit this time, or the site's pages in WebKit from now on in the profile.
+ * - `Once`: only the page this time: in the Private profile, which keeps nothing; for a mixed site, whose
+ *   other pages play in Chromium; and for a site that opens in WebKit already, whose page came to Chromium
+ *   by a link or a redirect, or was open before the site moved.
+ * - `None`: nothing, for an address that is no web page's, or a site the person keeps in Chromium.
  */
-export type WidevineFailureMove = "Move" | "Switch" | "Stay"
+export type WidevineOffer = "Always" | "Once" | "None"
 
-export const widevineFailureMove = (
+export const widevineOffer = (
 	choices: SiteEngineChoices,
 	url: string,
 	from: { readonly private: boolean },
-): WidevineFailureMove => {
-	if (from.private || siteOf(url) === "" || isMixedSite(url)) return "Stay"
-	if (choiceOf(choices, url) === "Chromium") return "Stay"
-	return engineOf(choices, url, bothEngines) === "WebKit" ? "Switch" : "Move"
+): WidevineOffer => {
+	if (siteOf(url) === "" || choiceOf(choices, url) === "Chromium") return "None"
+	if (from.private || isMixedSite(url) || engineOf(choices, url, bothEngines) === "WebKit") return "Once"
+	return "Always"
 }
 
-/** The choices with the address's site in WebKit, as its Widevine failing moves it. */
-export const movedToWebKit = (choices: SiteEngineChoices, url: string): SiteEngineChoices => {
-	const site = siteOf(url)
-	return site === "" ? choices : new Map(choices).set(site, "WebKit")
+/**
+ * Domains under which unrelated people's sites live (`alice.github.io`, `shop.myshopify.com`): Always for one
+ * of them holds for its host only.
+ */
+const SHARED_HOSTING: ReadonlySet<string> = new Set([
+	"github.io",
+	"gitlab.io",
+	"pages.dev",
+	"workers.dev",
+	"vercel.app",
+	"netlify.app",
+	"web.app",
+	"firebaseapp.com",
+	"herokuapp.com",
+	"blogspot.com",
+	"myshopify.com",
+	"amazonaws.com",
+	"cloudfront.net",
+	"azurewebsites.net",
+])
+
+/**
+ * The site an address's Widevine question is about, by host: its registrable domain (`films.co.uk` for
+ * `player.films.co.uk`), so one answer holds for all of a site's hosts, or its whole host where Bark cannot
+ * tell that domain is one site's. That is a host under shared hosting (`SHARED_HOSTING`), and one under a
+ * two-letter country domain whose second label is not one countries register under (`sch.uk`, `.de`):
+ * with no public suffix list, a narrower key only asks again, where a wider one would move other people's
+ * sites. Without `www.`, and empty for an address that is no web page's.
+ */
+export const askedSiteOf = (url: string) => {
+	const host = webPartsOf(url)?.host.replace(/^www\./, "")
+	if (host === undefined) return ""
+	// An address (`127.0.0.1`, `[::1]`) or a single name (`localhost`) is its own site.
+	if (/^[\d.]+$|:/.test(host)) return host
+	const labels = host.split(".")
+	if (labels.length <= 2) return host
+	const tld = labels.at(-1) ?? ""
+	const second = labels.at(-2) ?? ""
+	if (tld.length === 2 && !COUNTRY_SECOND_LEVEL.has(second)) return host
+	const registrable = labels.slice(tld.length === 2 ? -3 : -2).join(".")
+	return SHARED_HOSTING.has(registrable) ? host : registrable
+}
+
+/**
+ * What Always keeps a choice under, and the prompt names: the DRM rule the address falls under, else
+ * `askedSiteOf`. Empty for an address that is no web page's.
+ */
+export const alwaysSiteOf = (url: string) => drmRuleOf(url) ?? askedSiteOf(url)
+
+/** How many sites a profile keeps choices for. */
+export const SITE_CHOICES_LIMIT = 500
+
+/**
+ * The choices, cut to `SITE_CHOICES_LIMIT`: the oldest kept by Always go first, and choices made by hand
+ * only once there are no such left.
+ */
+const capped = ({ choices, asked }: SiteEngines): SiteEngines => {
+	const next = new Map(choices)
+	const left = new Set(asked)
+	for (const oldest of [...left, ...next.keys()]) {
+		if (next.size <= SITE_CHOICES_LIMIT) break
+		next.delete(oldest)
+		left.delete(oldest)
+	}
+	return { choices: next, asked: left }
+}
+
+/** The choices with the address's site in WebKit, as the person answered Always. */
+export const alwaysInWebKit = (engines: SiteEngines, url: string): SiteEngines => {
+	const site = alwaysSiteOf(url)
+	if (site === "") return engines
+	const choices = new Map(engines.choices)
+	const asked = new Set(engines.asked)
+	// The newest, so the last to go.
+	choices.delete(site)
+	asked.delete(site)
+	choices.set(site, "WebKit")
+	asked.add(site)
+	return capped({ choices, asked })
 }

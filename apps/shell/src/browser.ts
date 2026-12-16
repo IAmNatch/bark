@@ -15,14 +15,16 @@ import { appDirectory } from "./app-directory.ts"
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import { switchedHistory, webAddress } from "./web-address.ts"
 import {
+	alwaysInWebKit,
+	alwaysSiteOf,
+	askedSiteOf,
 	bothEngines,
 	engineOf,
-	movedToWebKit,
+	noSiteEngines,
 	savedSiteEngines,
-	type SiteEngineChoices,
-	siteOf as engineSiteOf,
+	type SiteEngines,
 	toggledEngine,
-	widevineFailureMove,
+	widevineOffer,
 } from "./site-engines.ts"
 import {
 	ACTIONS,
@@ -74,6 +76,9 @@ import {
 	Overlay,
 	type PaletteMode,
 	type PermissionPrompt,
+	type EnginePrompt,
+	type EnginePromptAnswer,
+	EnginePromptId,
 	PageProblem,
 	type PromptAnswer,
 	PRIVACY_URL,
@@ -387,8 +392,6 @@ const CLEAR_BACKGROUND = "#00000000"
 
 /** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
 const TOAST_MS = 2000
-/** How long a toast that explains a move the person did not ask for shows (`MovedToWebKit`). */
-const EXPLAINING_TOAST_MS = 6000
 const TOAST_EXIT_MS = 200
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
@@ -454,7 +457,9 @@ const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) =>
 const encodeHistory = Schema.encodeSync(HistorySchema)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
-const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "SplitDrop"])
+const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
+/** The prompts, which never take the keyboard, so they leave it wherever it is as they close. */
+const takesNoKeyboard = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt"])
 const modCommandFromUi = ShellCommand.isAnyOf(["SetModState", "OpenModCommand"])
 const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"FinishedOverlayExit",
@@ -550,11 +555,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const agentFile = join(userData, savedAgent.name)
 		/** The profiles and which is active; each profile's own files are in its directory (`profiles.ts`). */
 		const profilesFile = join(userData, "profiles.json")
-		const siteEnginesFile = join(userData, savedSiteEngines.name)
-		/** Where each site opens when both engines share the window (`site-engines.ts`). */
-		let siteEngines: SiteEngineChoices = hybrid
-			? savedSiteEngines.read(yield* storage.load(siteEnginesFile, savedSiteEngines.readable))
-			: new Map()
+		/**
+		 * Where each site opened when both engines shared the window, from before each profile kept its own
+		 * (`Profile.siteEngines`): the default profile starts from it until it saves its own.
+		 */
+		const sharedSiteEngines: SiteEngines = hybrid
+			? savedSiteEngines.read(
+					yield* storage.load(join(userData, savedSiteEngines.name), savedSiteEngines.readable),
+				)
+			: noSiteEngines
 
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const drawnButtons = desktop.drawsWindowButtons
@@ -1044,17 +1053,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const canHandoff = () =>
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
-		/** The engine the page's site opens in: by the site's rule in one window, by the toggle otherwise. */
+		/**
+		 * The engine the page's site opens in for the profile on screen: by the site's rule in one window, by
+		 * the toggle otherwise.
+		 */
 		const siteEngine = (page: URL): EngineName =>
 			hybrid
-				? engineOf(siteEngines, page.href, bothEngines)
+				? engineOf(profile.siteEngines.choices, page.href, bothEngines)
 				: chromiumSites.has(page.origin)
 					? "Chromium"
 					: "WebKit"
-		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
-		const engineForAddress = (input: string): EngineName => {
+		/**
+		 * The engine a tab of the profile on the address opens in, with both in the window: Chromium for all
+		 * but web pages.
+		 */
+		const engineForAddress = (owner: Profile, input: string): EngineName => {
 			const url = webAddress(input)
-			return url ? engineOf(siteEngines, url.href, bothEngines) : "Chromium"
+			return url ? engineOf(owner.siteEngines.choices, url.href, bothEngines) : "Chromium"
+		}
+		/** Keeps the profile's choices of engine in its own folder; the Private profile keeps none. */
+		const saveSiteEngines = (owner: Profile) => {
+			if (!owner.private)
+				write(join(owner.dir, savedSiteEngines.name), savedSiteEngines.write(owner.siteEngines))
 		}
 		const engineOfTab = (open: OpenTab): EngineName => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
@@ -1081,7 +1101,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				return handoff.open(url.href)
 			}
 			const open = shownTab()
-			if (hybrid && open) switchPage(open, url.href)
+			if (hybrid && open) {
+				// Put in Chromium by the person, the tab is not asked to leave it again while on the site.
+				if (usesChromium(open)) keptInChromium.delete(open)
+				else keptInChromium.set(open, askedSiteOf(url.href))
+				switchPage(open, url.href)
+			}
 		}
 		const routeToChromium = (input: string) => {
 			if (handoff?.current !== "WebKit" || !canHandoff()) return false
@@ -1098,39 +1123,131 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
 				return publish()
 			}
-			siteEngines = toggledEngine(siteEngines, page.href)
-			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+			profile.siteEngines = toggledEngine(profile.siteEngines, page.href)
+			saveSiteEngines(profile)
 			const open = shownTab()
 			if (open && engineOfTab(open) !== siteEngine(page)) switchPage(open, page.href)
 			else publish()
 		}
+		/** A question whether to open a tab's page in WebKit (`EnginePrompt`), for the site it was asked for. */
+		interface EngineAsk {
+			readonly id: EnginePromptId
+			readonly site: string
+			readonly always: boolean
+		}
+		/** Each tab's question, until it is answered or the tab leaves the site or Chromium. */
+		const engineAsks = new Map<TabId, EngineAsk>()
+		let lastEngineAsk = 0
+		/** The sites answered Not now, by profile, which are not asked about again until Bark restarts. */
+		const notNow = new Set<string>()
+		const notNowKey = (owner: Profile, site: string) => `${owner.id} ${site}`
 		/**
-		 * A Chromium tab's Widevine failed (`widevine-page.ts`): the tab's page opens again in WebKit at its
-		 * address, signed in, and its site plays there from now on unless the person keeps it in Chromium
-		 * (`widevineFailureMove`). The site is kept, and a toast says why where it can be seen, only once the
-		 * page has gone: a tab closing, or a page that keeps itself with "Leave this site?", moves nothing.
-		 * Site Controls takes the site back.
+		 * Tabs the person opened in Chromium themselves (Open in Chromium), by the site they were on: their
+		 * failures there ask nothing, and a site they go on to asks again.
 		 */
-		const widevineFailed = (open: OpenTab) => {
-			if (!hybrid || !usesChromium(open) || unloading.has(open.id)) return
+		const keptInChromium = new WeakMap<OpenTab, string>()
+		const keptOnSite = (open: OpenTab) => keptInChromium.get(open) === askedSiteOf(urlOf(open))
+		/**
+		 * Where a tab's media was as it left Chromium for WebKit, and the page it was on, for that page in
+		 * WebKit to go on from. It goes as the tab goes to another page, stays in Chromium, or closes.
+		 */
+		const resumeAt = new Map<TabId, { readonly url: string; readonly position: number }>()
+		/** Whether the tab is still on the site its question is about, in Chromium. */
+		const askStands = (open: OpenTab, ask: EngineAsk) =>
+			usesChromium(open) && alwaysSiteOf(urlOf(open)) === ask.site
+		/** Drops the questions whose tab has gone, or left the site or Chromium. */
+		const pruneEngineAsks = () => {
+			for (const [tab, ask] of engineAsks) {
+				const open = tabs.get(tab)
+				if (open === undefined || !askStands(open, ask)) engineAsks.delete(tab)
+			}
+		}
+		/**
+		 * The question of a tab on screen, for its prompt: the focused tab's, else another split pane's, so a
+		 * pane's failure is asked about while it shows; `null` when none has a question that still stands.
+		 */
+		const engineAskShown = (): EnginePrompt | null => {
+			const focused = shownTab()
+			const onScreen = [focused, ...shownIdsOf(profile).map((id) => tabs.get(id))]
+			const shown = onScreen.find((open) => {
+				const ask = open === undefined ? undefined : engineAsks.get(open.id)
+				return open !== undefined && ask !== undefined && askStands(open, ask)
+			})
+			const ask = shown === undefined ? undefined : engineAsks.get(shown.id)
+			if (shown === undefined || ask === undefined) return null
+			const owner = shown.profile
+			// The Private profile's WebKit pages run no extensions (`docs/extensions.md`).
+			const staying = owner.session.extensions
+				.list()
+				.filter(({ webKit }) => owner.private || webKit !== "Available")
+				.map(({ name }) => name)
+			return { id: ask.id, site: ask.site, always: ask.always, staying }
+		}
+		/**
+		 * A Chromium tab's page says its Widevine failed (`widevine-page.ts`). Any page can say so, so nothing
+		 * moves: the tab asks whether to open the page in WebKit, once it is on screen and nothing else is
+		 * over it (`syncPrompt`). A word from a frame of another site than the tab's (it navigated meanwhile),
+		 * from a tab the person put in Chromium, or about a site they keep there or answered Not now for,
+		 * asks nothing; and a tab asks once.
+		 */
+		const widevineFailed = (open: OpenTab, origin: string) => {
+			if (!hybrid || !usesChromium(open) || unloading.has(open.id) || keptOnSite(open)) return
 			const url = urlOf(open)
-			Match.value(widevineFailureMove(siteEngines, url, open.profile)).pipe(
-				Match.when("Stay", () => {}),
-				Match.when("Switch", () => switchPage(open, url)),
-				Match.when("Move", () =>
-					switchPage(open, url, () => {
-						// Another tab of the site may have moved it while this one was asked to unload, or the
-						// person chosen Chromium for it.
-						if (widevineFailureMove(siteEngines, url, open.profile) !== "Move") return
-						siteEngines = movedToWebKit(siteEngines, url)
-						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
-						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
-						// A toast publishes the new choice; with none, Site Controls of another of its tabs hears it.
-						if (!(isShown(open.id) && showToast("MovedToWebKit", engineSiteOf(url)))) publish()
+			const site = alwaysSiteOf(url)
+			// The frame that saw it is the tab's own site's, by the key Always and Not Now go by.
+			if (site === "" || askedSiteOf(origin) !== askedSiteOf(url)) return
+			if (engineAsks.has(open.id) || notNow.has(notNowKey(open.profile, site))) return
+			const offer = widevineOffer(open.profile.siteEngines.choices, url, open.profile)
+			if (offer === "None") return
+			lastEngineAsk += 1
+			engineAsks.set(open.id, {
+				id: EnginePromptId.make(String(lastEngineAsk)),
+				site,
+				always: offer === "Always",
+			})
+			syncPrompt()
+		}
+		/** Opens the tab's page in WebKit, signed in, going on from where its media was. */
+		const openInWebKit = (open: OpenTab) => {
+			const media = open.media
+			if (media !== null && media.duration !== null) {
+				const playedSince = media.playing
+					? (clock.currentTimeMillisUnsafe() - open.mediaAt) / 1000
+					: 0
+				const position = media.position + playedSince * media.rate
+				if (position > 0) resumeAt.set(open.id, { url: urlOf(open), position })
+			}
+			keptInChromium.delete(open)
+			switchPage(open, urlOf(open))
+		}
+		const enginePromptState = (): Pick<BrowserState, "enginePrompt"> => {
+			const enginePrompt = engineAskShown()
+			return enginePrompt === null ? {} : { enginePrompt }
+		}
+		/** The person's answer to a tab's question; one to a question gone, or that no longer stands, does nothing. */
+		const answerEnginePrompt = (id: EnginePromptId, answer: EnginePromptAnswer) => {
+			const asked = [...engineAsks].find(([, ask]) => ask.id === id)
+			if (asked === undefined) return
+			const [tab, ask] = asked
+			engineAsks.delete(tab)
+			const open = tabs.get(tab)
+			if (open !== undefined && askStands(open, ask))
+				Match.value(answer).pipe(
+					Match.when("NotNow", () => void notNow.add(notNowKey(open.profile, ask.site))),
+					// Pressed away from, as a click meant for the page may be: it closes, and asks again.
+					Match.when("Dismiss", () => {}),
+					Match.when("Once", () => openInWebKit(open)),
+					Match.when("Always", () => {
+						// Kept for the profile, and only where it was offered.
+						if (ask.always) {
+							open.profile.siteEngines = alwaysInWebKit(open.profile.siteEngines, urlOf(open))
+							saveSiteEngines(open.profile)
+						}
+						openInWebKit(open)
 					}),
-				),
-				Match.exhaustive,
-			)
+					Match.exhaustive,
+				)
+			syncPrompt()
 		}
 
 		let syncStatus: SyncStatus | undefined
@@ -1176,6 +1293,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
+			...enginePromptState(),
 			extensions: profile.session.extensions.list().map(({ id, name, version, webKit }) => {
 				const badge = profile.session.extensions.badge?.(id)
 				const icon = extensionIcon(profile.session.extensions, id, version)
@@ -2413,14 +2531,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Shows a toast, and says whether it shows: an overlay over the page takes its place. */
-		const showToast = (kind: ToastKind, site?: string) => {
+		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
+		const showToast = (kind: ToastKind) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return false
+			if (overlay !== null) return
 			lastToastId += 1
-			toast = { id: lastToastId, kind, ...(site !== undefined && { site }) }
-			placeToast(false, kind === "MovedToWebKit" ? EXPLAINING_TOAST_MS : TOAST_MS)
-			return true
+			toast = { id: lastToastId, kind }
+			placeToast(false)
 		}
 
 		/**
@@ -2431,13 +2548,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay !== null) return
 			if (toast?.kind !== "Zoomed") lastToastId += 1
 			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true, TOAST_MS)
+			placeToast(true)
 		}
 
-		const placeToast = (inCorner: boolean, showFor: number) => {
+		const placeToast = (inCorner: boolean) => {
 			const moved = toastInCorner !== inCorner
 			toastInCorner = inCorner
-			toastTimer.restart(showFor, Effect.sync(hideToast))
+			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
 			fitToast()
 			// Already fitted to a toast in the other place, the view moves to this one's.
 			if (moved && overlayFits === "Toast") layout()
@@ -2532,7 +2649,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Peek's page goes at once, while its frame fades in the overlay's view.
 			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
 			// The prompt never had the keyboard, so it leaves it wherever it is (the page, or the sidebar).
-			const hadKeyboard = menuTook || !Overlay.guards.PermissionPrompt(overlay)
+			const hadKeyboard = menuTook || !takesNoKeyboard(overlay)
 			overlay = null
 			overlayExiting = true
 			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
@@ -2558,19 +2675,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const syncPrompt = () => {
 			if (tearingDown()) return
+			pruneEngineAsks()
 			const shown = shownTab()
 			const signing = shown !== undefined && signIns.first(shown.id) !== undefined
 			const waiting = shown !== undefined && prompts.first(shown.id) !== undefined
+			// Whether to open the page in WebKit is asked after the site's own requests.
+			const askingEngine = !waiting && engineAskShown() !== null
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
 			// prompt, and takes the keyboard to be typed in.
-			if (signing && (overlay === null || Overlay.guards.PermissionPrompt(overlay)))
+			if (signing && (overlay === null || takesNoKeyboard(overlay)))
 				return openOverlay(Overlay.cases.SignIn.make({}))
 			// A permission prompt must not take the keyboard mid-typing.
 			const ask = () => openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
+			const askEngine = () => openOverlay(Overlay.cases.EnginePrompt.make({}), false)
 			Match.value(overlay).pipe(
-				Match.when(null, waiting ? ask : publish),
+				Match.when(null, waiting ? ask : askingEngine ? askEngine : publish),
 				Match.tag("SignIn", signing ? publish : closeOverlay),
 				Match.tag("PermissionPrompt", waiting ? publish : closeOverlay),
+				Match.tag("EnginePrompt", askingEngine ? publish : closeOverlay),
 				Match.orElse(publish),
 			)
 		}
@@ -3118,7 +3240,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.committed = null
 			open.visited = null
 			if (hybrid) {
-				if (engineForAddress(pin.url) === "WebKit") webKitTabs.add(open)
+				if (engineForAddress(open.profile, pin.url) === "WebKit") webKitTabs.add(open)
 				else webKitTabs.delete(open)
 			}
 			tabPersistence.changed(open.profile)
@@ -3218,6 +3340,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 			// Out of the map first: the extensions' `removeTab` below calls back into this.
 			tabs.delete(id)
+			engineAsks.delete(id)
+			resumeAt.delete(id)
 			if (groupOf(id))
 				groups = groups.flatMap((group) => {
 					if (!group.tabs.includes(id)) return [group]
@@ -4085,7 +4209,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				waking: null,
 				color: null,
 			}
-			if (hybrid && engineForAddress(open.url) === "WebKit") webKitTabs.add(open)
+			if (hybrid && engineForAddress(owner, open.url) === "WebKit") webKitTabs.add(open)
 			tabs.set(id, open)
 			owner.dispatch({ _tag: "Insert", id, zone, index })
 			return open
@@ -4299,6 +4423,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					unloading.delete(open.id)
 					resting.delete(open.id)
 					pendingSwitches.delete(open)
+					// The page stays in Chromium: its media goes on there.
+					resumeAt.delete(open.id)
 					return false
 				},
 			})
@@ -4357,6 +4483,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									),
 								)
 							remember(open, url, "", false)
+							// Media to go on with is for the page it was playing on.
+							if (resumeAt.get(open.id)?.url !== url) resumeAt.delete(open.id)
 							// A new document: the last one's requests and its Allow Once go with it.
 							prompts.forget(open.id)
 							syncPrompt()
@@ -4474,7 +4602,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const openPeek = (owner: Profile, url: string, opener: TabId) => {
 			dropPeek()
 			// With both engines in the window, the page opens in the engine its site does, as a tab would.
-			const webKit = hybrid !== undefined && engineForAddress(url) === "WebKit"
+			const webKit = hybrid !== undefined && engineForAddress(owner, url) === "WebKit"
 			const view = webKit ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
 			view.setBorderRadius(10)
 			const contents = view.page
@@ -5130,7 +5258,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || open.pin === null || placeOf(id)?.zone === "Today") return
 			const { pin } = open
 			if (!atPin(pin, urlOf(open))) {
-				if (hybrid && engineOfTab(open) !== engineForAddress(pin.url)) switchPage(open, pin.url)
+				if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, pin.url))
+					switchPage(open, pin.url)
 				else if (open.view === null) {
 					// It wakes there, with the page it was on behind it.
 					open.history = historyGoingTo(
@@ -5646,7 +5775,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (open === undefined || openedSettingsPage(input)) return
 					const url = resolve(input)
 					if (open.profile === profile && routeToChromium(url)) return
-					if (hybrid && engineOfTab(open) !== engineForAddress(url)) return switchPage(open, url)
+					if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, url))
+						return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -5684,6 +5814,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SubmitFeedback: submitFeedback,
 				SetSitePermission: ({ permission, setting }) => setSitePermission(permission, setting),
 				AnswerPermissionPrompt: ({ id, answer }) => answerPrompt(id, answer),
+				AnswerEnginePrompt: ({ id, answer }) => answerEnginePrompt(id, answer),
 				AnswerSignIn: ({ id, credentials }) => {
 					signIns.answer(id, credentials)
 					syncPrompt()
@@ -6158,6 +6289,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				}).pipe(Scope.provide(scope)),
 				boosts: saved.boosts,
+				siteEngines: saved.siteEngines,
 				adding: null,
 			}
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
@@ -6230,6 +6362,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				mods: savedMods.read(yield* storage.load(join(dir, savedMods.name), savedMods.readable)),
 				boosts: savedBoosts.read(
 					yield* storage.load(join(dir, savedBoosts.name), savedBoosts.readable),
+				),
+				siteEngines: Option.match(
+					Option.fromUndefinedOr(
+						yield* storage.load(join(dir, savedSiteEngines.name), savedSiteEngines.readable),
+					),
+					{
+						// The default profile starts from the choices all profiles shared before it kept its own.
+						onNone: () => (meta.id === DEFAULT_PROFILE_ID ? sharedSiteEngines : noSiteEngines),
+						onSome: (text) => savedSiteEngines.read(text),
+					},
 				),
 			})
 		})
@@ -6515,6 +6657,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Option.isNone(report)) return
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
+			// A page opened in WebKit as its protected media failed goes on from where it was in Chromium.
+			const resume = resumeAt.get(open.id)
+			if (
+				resume !== undefined &&
+				!usesChromium(open) &&
+				urlOf(open) === resume.url &&
+				report.value.duration !== null
+			) {
+				resumeAt.delete(open.id)
+				seekMedia(open.id, resume.position)
+			}
 			publish()
 		})
 		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
@@ -6523,7 +6676,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
 			if (open === undefined || open.contents !== page || tearingDown()) return
-			if (Option.isSome(decodeWidevineFailure(payload))) widevineFailed(open)
+			const failure = decodeWidevineFailure(payload)
+			if (Option.isSome(failure)) widevineFailed(open, failure.value.origin)
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
