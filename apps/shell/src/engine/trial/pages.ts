@@ -254,6 +254,12 @@ export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(func
 		)
 	const inChromium = yield* loaded("Chromium")
 	if (inChromium === undefined) return yield* Effect.die("The player's tab has no page")
+	// The tab was made at the player, whose first document has the media script once it is in.
+	yield* inChromium.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The player's page has no media script"))),
+	)
 	// Not waited on: the page reports the refusal, and may be gone, before the player hears it.
 	yield* inChromium.run(`play("bad"); "playing"`, true)
 	// Told as the page goes, before WebKit's page has loaded.

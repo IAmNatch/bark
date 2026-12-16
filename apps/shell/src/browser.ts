@@ -1087,6 +1087,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Match.when("Switch", () => switchPage(open, url)),
 				Match.when("Move", () =>
 					switchPage(open, url, () => {
+						// Another tab of the site may have moved it while this one was asked to unload, or the
+						// person chosen Chromium for it.
+						if (widevineFailureMove(siteEngines, url, open.profile) !== "Move") return
 						siteEngines = movedToWebKit(siteEngines, url)
 						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
 						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
@@ -2231,7 +2234,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
 		/** Shows a toast, and says whether it shows: an overlay over the page takes its place. */
 		const showToast = (kind: ToastKind, site?: string) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
@@ -4624,15 +4626,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
-		/** Swap only the page. Opaque frame state belongs to the old engine. */
-		/** Opens the tab's page again in the other engine at `url`; `swapped` runs once the old page has gone. */
+		/**
+		 * Opens the tab's page again in the other engine at `url`, swapping only the page: opaque frame state
+		 * belongs to the old engine. `swapped` runs once the new page is the tab's.
+		 */
 		const switchPage = (open: OpenTab, url: string, swapped?: () => void) => {
 			if (unloading.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
 			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
-				swapped?.()
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
 				if (!webKitTabs.delete(open)) webKitTabs.add(open)
@@ -4642,6 +4645,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				open.history = history
 				if (isShown(open.id)) select(open.id)
 				else wake(open)
+				swapped?.()
 			}
 			// Give Chromium pages their usual chance to cancel navigation with beforeunload.
 			if (usesChromium(open) && live(open)) {

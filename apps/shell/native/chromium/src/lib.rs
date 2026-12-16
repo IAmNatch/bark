@@ -1016,9 +1016,9 @@ fn submit(id: i64) {
 
 /// What became of a page Chromium made.
 enum Made {
-    /// The shell's from now on, with where it was sent while Chromium made it, and the media player's
-    /// script it runs in every document, when the shell gave it one.
-    Live(Option<String>, Option<String>),
+    /// The shell's from now on, with where it was sent while Chromium made it, the media player's script
+    /// it runs in every document, when the shell gave it one, and whether it is an extension's popup.
+    Live(Option<String>, Option<String>, bool),
     Close(Option<Container>),
 }
 
@@ -1056,7 +1056,8 @@ fn made(id: i64, browser: Browser) {
                     _observer: observer,
                 },
             );
-            Made::Live(making.url, string(&making.cmd, "mediaScript"))
+            let popup = string(&making.cmd, "popup").as_deref() == Some("1");
+            Made::Live(making.url, string(&making.cmd, "mediaScript"), popup)
         }
         making => {
             let container = making.map(|making| making.container);
@@ -1065,7 +1066,7 @@ fn made(id: i64, browser: Browser) {
         }
     });
     match outcome {
-        Some(Made::Live(url, media)) => {
+        Some(Made::Live(url, media, popup)) => {
             #[cfg(not(target_os = "macos"))]
             desktop::created(id, &browser);
             emit("Ready", id, json!({}));
@@ -1078,25 +1079,32 @@ fn made(id: i64, browser: Browser) {
             match media {
                 // Its first page runs the script too: it loads once the script is in. A page made at its
                 // address has its first document before then, as Chromium puts a page's agent in only with
-                // a document: that document loads again, so a tab opened at a site reports its media and
-                // says when its Widevine fails.
+                // a document: the script runs in that document too, so a tab opened at a site reports its
+                // media and says when its Widevine fails. The script runs once a document, so one that ran
+                // it already is left be. A popup's own script, before the media player's, is not run again.
                 Some(script) => install_media(
                     id,
-                    script,
+                    script.clone(),
                     Box::new(move |id| {
                         let found = with(|state| {
-                            state.pages.get(&id).map(|page| {
-                                let web = page.url.starts_with("http://")
-                                    || page.url.starts_with("https://");
-                                (page.browser.clone(), page.commits > 0 && web)
-                            })
+                            state
+                                .pages
+                                .get(&id)
+                                .map(|page| (page.browser.clone(), page.commits > 0))
                         })
                         .flatten();
-                        match found {
-                            Some((browser, true)) => browser.reload(),
-                            Some((browser, false)) => load(&browser),
-                            None => {}
+                        let Some((browser, committed)) = found else {
+                            return;
+                        };
+                        if committed && !popup {
+                            devtools(
+                                id,
+                                "Runtime.evaluate",
+                                json!({ "expression": script }),
+                                Box::new(|_, _| {}),
+                            );
                         }
+                        load(&browser)
                     }),
                 ),
                 None => load(&browser),

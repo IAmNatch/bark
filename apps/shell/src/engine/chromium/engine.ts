@@ -142,9 +142,10 @@ const watchedKeySystems = [
 /**
  * The sidebar's media player in the page (`media-page.ts`), whether the page is heard (`sound-page.ts`)
  * and whether its Widevine fails (`widevine-page.ts`), told through the binding Chromium gives the page's
- * world (`Runtime.addBinding`), with the binding taken before the page's own scripts run.
+ * world (`Runtime.addBinding`), with the binding taken before the page's own scripts run. It runs once a
+ * document: `bark-chromium` runs it again in a document that came before it was installed.
  */
-const mediaScript = `(() => { const send = window.__barkMedia; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)}, ${ANSWER_WITHIN_MS})(post); (${installMedia.toString()})()(post) })()`
+const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); if (window[ran]) return; window[ran] = true; const send = window.__barkMedia; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)}, ${ANSWER_WITHIN_MS})(post); (${installMedia.toString()})()(post) })()`
 
 /**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
