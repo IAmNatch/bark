@@ -202,6 +202,11 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
     forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
   ) { _ in emit("Resigned", 0) }
   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+    // A smoke run's marker (`testKeysHandled`), met once AppKit has handed on every key queued before it.
+    if smokeRun, event.keyCode == keysHandledCode {
+      if !keysHandledAsked.isEmpty { reply(keysHandledAsked.removeFirst(), true) }
+      return nil
+    }
     guard
       let id = event.window === content.window
         ? mainId : secondaryId(event.window)
@@ -209,6 +214,11 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
     return shortcut(event, window: id) ? nil : event
   }
 }
+
+/// The key a smoke run queues behind the keys it typed (`testKeysHandled`): no key of a keyboard. AppKit
+/// hands queued events on in order, so each one met answers the oldest question still waiting.
+private let keysHandledCode: UInt16 = 0xFFFF
+private var keysHandledAsked = [Int]()
 
 // Do not hand page or session commands to the renderer.
 private let rendererCommands: Set<String> = ["surface", "sidebarClock", "toast", "focusShell", "axRead", "axAct", "testHover"]
@@ -308,6 +318,21 @@ public func command(_ json: UnsafePointer<CChar>) {
       {
         NSApp.postEvent(event, atStart: false)
       }
+    }
+    return
+  }
+  // Answered once AppKit has handed on every key `testKey` queued before it, and Bark's shortcuts have
+  // said what they did: an event of Bark's own goes in the queue behind them, and the answer when it is
+  // met is behind what they said.
+  if op == "testKeysHandled" && smokeRun {
+    if let marker = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+      keyCode: keysHandledCode)
+    {
+      keysHandledAsked.append(cmd["serial"] as? Int ?? 0)
+      NSApp.postEvent(marker, atStart: false)
     }
     return
   }

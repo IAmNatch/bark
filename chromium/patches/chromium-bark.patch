@@ -42,3 +42,42 @@
      cef_delegate->OnWebContentsCreated(target_contents);
    }
  #endif
+--- a/chrome/browser/ui/sad_tab_controller.cc
++++ b/chrome/browser/ui/sad_tab_controller.cc
+@@ -29,7 +29,12 @@
+     return nullptr;
+   }
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  CHECK(browser_view, base::NotFatalUntil::M162);
++  // Bark: a tab in an embedder's window (CEF's, `BarkBrowserWindow`) has no
++  // BrowserView to put the sad tab in; the embedder shows the crash itself.
++  // The CHECK is not fatal before M162, so it went on to use the null view.
++  if (!browser_view) {
++    return nullptr;
++  }
+ 
+   for (auto* contents_view : browser_view->GetAllVisibleContentsWebViews()) {
+     if (contents_view->web_contents() == web_contents) {
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -1875,6 +1875,20 @@
+   request->SetAssociatedRFHType(
+       NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+ 
++  // Bark: the frame swapped in is current and active now, before its document
++  // commits, and its renderer may already run script (an embedder's DevTools
++  // `Runtime.evaluate`) that opens a window or adds a frame. Those copy the
++  // opener's RuntimeFeatureStateDocumentData and CHECK that it has one
++  // (SetOriginDependentStateOfNewFrame), which only a committed document
++  // otherwise has. It is given the default, as a main frame reused after a
++  // crash is (InitializeMainRenderFrameForImmediateUse), until its document
++  // commits and replaces it (DidCommitNewDocument).
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(
++          render_frame_host_.get())) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        render_frame_host_.get(), blink::RuntimeFeatureStateContext());
++  }
++
+   request->set_early_render_frame_host_swap_type(early_swap_type);
+ }
+ 
