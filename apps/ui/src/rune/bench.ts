@@ -240,6 +240,12 @@ const paced = Effect.gen(function* () {
 }).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("8 seconds"))
 await Effect.runPromise(paced)
 if (process.argv.includes("--offscreen")) process.exit(0)
+// The rest shows a window, at the display's refresh rate: for a person at a terminal, or one who asks
+// with `--visible`. An agent's or a script's run stops here, as with `--offscreen`.
+if (!process.argv.includes("--visible") && (!process.stdin.isTTY || process.env.BARK_HEADLESS === "1")) {
+	console.log("Skipped the visible window's run: pass --visible to show it")
+	process.exit(0)
+}
 
 const child = spawn(executable, ["--bench"], {
 	stdio: ["pipe", "pipe", "inherit"],

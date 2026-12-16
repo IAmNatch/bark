@@ -78,6 +78,9 @@ public func askNow(_ json: UnsafePointer<CChar>) -> Int32 {
     let cmd = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json)))
       as? Object
   else { return -1 }
+  // A headless run shows nothing, so nobody would answer: the cancel button's answer, as a host with no
+  // alert of its own gives (`portable/desktop.ts`).
+  if headless { return Int32(cmd["cancelButton"] as? Int ?? 0) }
   let app = NSApplication.shared
   // No Dock icon of its own: the alert is Bark's.
   app.setActivationPolicy(.accessory)

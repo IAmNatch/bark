@@ -58,7 +58,8 @@ bun run dev
 ```
 
 This builds Rune and opens Bark. Use `bun run build` and then `bun run start` to launch
-the compiled shell without rebuilding. First launch plays the intro and opens onboarding. Press ⌘T
+the compiled shell without rebuilding. Started from a terminal, Bark shows its window; started from no
+terminal, as agents and scripts start it, it runs [headless](#headless-runs). First launch plays the intro and opens onboarding. Press ⌘T
 and choose **Welcome to Bark…** to revisit it. You can also pass a URL, for example `bun run dev https://example.com/`. The profile lives in
 `~/Library/Application Support/Bark Rune` when run from the workspace, and in `~/Library/Application Support/Bark` in the
 installed app. Set `BARK_PROFILE_DIR` to choose another directory.
@@ -100,12 +101,30 @@ for one interaction. See [Checking Rune](docs/engines.md#checking-rune) for scre
 and macOS integration tests. Use `bun run bench:rune --offscreen`
 to measure rendering at a simulated 144 Hz.
 
+### Headless runs
+
+Smoke runs, tests and agents' runs are headless: Bark runs as an accessory app with no Dock icon, never
+becomes the active app, and keeps every window it orders in clear and click-through, so nothing shows and
+no one's typing or pointer goes to it, while it still draws as a shown window does. Its input is made in
+the process, never posted to the system or the pointer, and it plays no sound and asks nothing of macOS
+(`apps/shell/native/macos/Headless.swift`). Several smoke runs can share a checkout: each has its own
+profile and check site, and their builds take turns.
+
+- Headless by default: `bun run dev --smoke`, a run started from no terminal, or with `CLAUDECODE`,
+  `CODEX_SANDBOX` or `CI` set. `bun run dev --headless` (`bun run start --headless`, `BARK_HEADLESS=1`)
+  asks for it anywhere.
+- Visible by default: `bun run dev` and `bun run start` from a terminal. `--visible` (`BARK_VISIBLE=1`) shows
+  any run, a smoke run too, to watch it: `bun run dev --smoke --visible`.
+- `bun run bench:rune` shows its window only from a terminal or with `--visible`; `--offscreen` never does.
+
 Environment variables for development:
 
 - `BARK_PROFILE_DIR`: use this directory as the profile instead of `~/Library/Application Support/Bark Rune` (`Bark` in the installed app).
-- `BARK_WINDOW`: `background` shows the window without focus, `hidden` never shows it.
-- `BARK_RUNE_INPUT=offscreen`: in `bun run dev --smoke`, replay input against a copy of the Rune tree, so
-  the window can stay hidden.
+- `BARK_WINDOW`: `background` shows the window without focus, `hidden` never orders it in, so its pages count
+  as hidden (for `bark launch`). A run nobody should see is headless instead.
+- `BARK_RUNE_INPUT`: how `bun run dev --smoke` sends its input to Rune: `offscreen` (the default) replays it
+  against a copy of the Rune tree, `appkit` sends it to the window through AppKit, as events made in the
+  process, which a headless window takes too.
 - `BARK_UPDATE_URL`: read updates from a feed on this machine (`http://127.0.0.1:8000/RELEASES.json`), to
   try one; `BARK_UPDATES=0` turns updates off. Both only matter in the installed app.
 - `BARK_TELEMETRY=0` or `1`: force anonymous telemetry (including the daily count) off or on.

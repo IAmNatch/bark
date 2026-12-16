@@ -12,6 +12,13 @@ import { Effect, Option, Schema } from "effect"
 const WindowMode = Schema.Literals(["shown", "background", "hidden"])
 export type WindowMode = typeof WindowMode.Type
 
+/**
+ * Whether this run is headless (`BARK_HEADLESS=1`, which `scripts/headless.ts` sets for smoke runs and runs
+ * started from no terminal): its native process shows nothing and never becomes the active app
+ * (`native/macos/Headless.swift`), and the shell asks no one anything, plays nothing and takes no focus.
+ */
+export const headless = process.env.BARK_HEADLESS === "1"
+
 /** Whether agents may drive the browser this launch (`BARK_CONTROL`), whatever Settings saved. */
 const AgentControl = Schema.Literals(["0", "1"])
 
