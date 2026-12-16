@@ -187,6 +187,15 @@ import {
 	type ToastKind,
 	backStep,
 	ThemeId as ThemeIdSchema,
+	externalLinkDestination,
+	keptLinkRouteText,
+	type LinkDestination,
+	type LinkRedirectWatch,
+	type LinkRouting,
+	MAX_LINK_ROUTES,
+	routedProfile,
+	stillRedirecting,
+	resolvesToAddress,
 } from "@bark/protocol"
 import {
 	Clock,
@@ -352,6 +361,7 @@ import {
 	savedPaletteMemory,
 	savedIntro,
 	savedKeyBindings,
+	savedLinkRouting,
 	savedLayout,
 	savedLiveFolders,
 	savedPinnedExtensions,
@@ -712,6 +722,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let keyBindings = savedKeyBindings.read(
 			yield* storage.load(keyBindingsFile, savedKeyBindings.readable),
 		)
+		const linkRoutingFile = join(userData, savedLinkRouting.name)
+		/** Air Traffic Control's routes, for every profile (Settings ▸ General ▸ Air Traffic Control). */
+		let linkRouting = savedLinkRouting.read(
+			yield* storage.load(linkRoutingFile, savedLinkRouting.readable),
+		)
+		/**
+		 * The tabs a route or a typed URL opened, watched until they settle (`stillRedirecting`): a redirect on
+		 * the way to their first page may still route them (`routeRedirect`).
+		 */
+		const redirectWatches = new WeakMap<OpenTab, LinkRedirectWatch>()
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const drawnButtons = desktop.drawsWindowButtons
 		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
@@ -1763,6 +1783,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			memorySaver: prefs.memorySaver,
 			searchEngine: prefs.searchEngine,
 			siteSearches: prefs.siteSearches,
+			linkRouting,
 			searchSuggestions: prefs.searchSuggestions,
 			appIcon: prefs.appIcon,
 			keyBindings,
@@ -5213,7 +5234,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					),
 					MenuItem.Separator(),
 					item("Actual Size", Math.round(contents.zoom() * 100) !== 100, () => zoomSite("Reset")),
-					item("Reload Without Cache", true, () => contents.reloadIgnoringCache()),
+					item("Reload Without Cache", true, () => {
+						stopWatchingRedirects(contents)
+						contents.reloadIgnoringCache()
+					}),
 					...(unsupported.includes("ViewSource")
 						? []
 						: [
@@ -5237,7 +5261,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					MenuItem.Action({
 						label: "Reload",
 						enabled: contents !== undefined,
-						run: () => contents?.reload(),
+						run: () => {
+							stopWatchingRedirects(contents)
+							contents?.reload()
+						},
 					}),
 					MenuItem.Action({ label: "Hide Sidebar", enabled: true, run: toggleSidebar }),
 				],
@@ -5934,7 +5961,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									),
 								)
 						}),
-					FinishedLoad: () => Effect.sync(() => woke(open, view)),
+					FinishedLoad: () =>
+						Effect.sync(() => {
+							woke(open, view)
+							// Its first page is in: a client redirect has a moment more to route it.
+							const watch = redirectWatches.get(open)
+							if (watch?.settledAt === null)
+								redirectWatches.set(open, {
+									...watch,
+									settledAt: clock.currentTimeMillisUnsafe(),
+								})
+						}),
 					DomReady: () =>
 						Effect.forkChild(
 							Effect.sleep(WAKING_AFTER_DOM_READY_MS).pipe(
@@ -5954,7 +5991,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							publish()
 						}),
 					// Until the page names itself, a visit keeps the title and icon its URL had.
-					Navigated: ({ url }) =>
+					Navigated: ({ url, traversal }) =>
 						Effect.gen(function* () {
 							// A woken page that has committed draws soon; one that never says so shows anyway.
 							if (open.waking !== null)
@@ -5963,7 +6000,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 										Effect.andThen(Effect.sync(() => woke(open, view))),
 									),
 								)
-							remember(open, url, "", false)
+							// Back or Forward (a swipe) is the person's move, never a redirect's.
+							if (traversal === true) redirectWatches.delete(open)
+							// A redirect routed to another profile is that profile's visit, not this one's.
+							if (!routeRedirect(open, url)) remember(open, url, "", false)
 							// Media to go on with is for the page it was playing on.
 							if (resumeAt.get(open.id)?.url !== url) resumeAt.delete(open.id)
 							// The link the pointer was over was the document's it left.
@@ -6018,6 +6058,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							// A load home that failed, was stopped or gave way to another came to rest nowhere.
 							if (mainFrame) open.homing = false
 							if (mainFrame && !aborted) {
+								// Nowhere to be redirected from: Air Traffic Control stops watching the tab.
+								redirectWatches.delete(open)
 								woke(open, view)
 								setProblem(open, PageProblem.cases.LoadFailed.make({ code, description }))
 							}
@@ -6077,6 +6119,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					MouseDown: ({ keys }) =>
 						Effect.sync(() => {
 							pressed(contents, keys)
+							// A person's press: where the tab goes from here is theirs, not a redirect's.
+							redirectWatches.delete(open)
 							if (isDriven(open.id)) return
 							dismissExtensionPopup()
 							focusPane(open.id)
@@ -7613,16 +7657,146 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			arcImport.run(program)
 		}
 
-		/** Opens what was typed or pasted in a new tab: an address, a search, or one of Bark's own pages. */
-		const openInput = (input: string) => {
+		/** A profile a route may send a link to: one still here, and never the Private one. */
+		const routableProfile = (id: ProfileId) => profiles.find((each) => each.id === id && !each.private)
+		const isRoutable = (id: ProfileId) => routableProfile(id) !== undefined
+
+		/**
+		 * The address as the URL parser reads it, which routes are matched against: `https://evil.example\@meet.google.com`
+		 * is evil.example's (`https://evil.example/@meet.google.com`), whatever its text says. As it is where it
+		 * does not parse, which no route then takes for a web address.
+		 */
+		const parsedHref = (url: string) => (URL.canParse(url) ? new URL(url).href : url)
+
+		/** Ends the redirect watch on the tab whose page `contents` is: the person moved it themselves. */
+		const stopWatchingRedirects = (contents: Page | undefined) => {
+			const id = contents === undefined ? undefined : tabIdOf(contents)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open !== undefined) redirectWatches.delete(open)
+		}
+
+		/**
+		 * Watches a tab a link from another app or a typed address opened, on its way to its first page
+		 * (`routeRedirect`). Never a Private tab's.
+		 */
+		const watchRedirects = (open: OpenTab) => {
+			if (!open.profile.private)
+				redirectWatches.set(open, { openedAt: clock.currentTimeMillisUnsafe(), settledAt: null })
+		}
+
+		/**
+		 * Opens `url` in a tab in front in `owner`, which comes on screen with the main window, as Arc's route
+		 * to a space does. `watched`: watched on its way to its first page (`routeRedirect`); a tab a redirect
+		 * was routed to is not, so one link moves at most once, and two routes that send their redirects to
+		 * each other's profiles cannot pass a page back and forth.
+		 */
+		const openRoutedTab = (owner: Profile, url: string, watched = true) => {
+			selectProfile(owner)
+			const open = openTab(owner, url, true, "Today")
+			if (watched) watchRedirects(open)
+			window.focus()
+		}
+
+		/**
+		 * A link from another app (`IncomingLinks`), where Air Traffic Control sends it: the first route that
+		 * matches, else the default, a Little Arc unless changed. A route to a profile gone, or Private, opens
+		 * in the most recent profile instead. A Little Arc is not watched for redirects.
+		 */
+		const openIncomingLink = (link: string) => {
+			if (tearingDown()) return
+			// Matched and opened as the parser reads it, so the route and the page agree on the host.
+			const url = parsedHref(link)
+			Match.value(externalLinkDestination(linkRouting, url).destination).pipe(
+				Match.tagsExhaustive({
+					LittleArc: () => openLittleArc(url),
+					MostRecent: () => openRoutedTab(publicProfile(), url),
+					Profile: ({ id }) => openRoutedTab(routableProfile(id) ?? publicProfile(), url),
+				}),
+			)
+		}
+
+		/**
+		 * A watched tab's new address (`redirectWatches`): one a route sends to another profile opens there,
+		 * once, unwatched, and the tab goes; whether it did. A page cannot change profiles, so the other loads
+		 * the address anew: a link that works only once may be spent by the first load. The window follows a
+		 * tab in front; one behind says where it went in a toast, as Arc's does.
+		 */
+		const routeRedirect = (open: OpenTab, url: string): boolean => {
+			const watch = redirectWatches.get(open)
+			if (watch === undefined) return false
+			if (!stillRedirecting(watch, clock.currentTimeMillisUnsafe())) {
+				redirectWatches.delete(open)
+				return false
+			}
+			const target = routedProfile(linkRouting.routes, parsedHref(url), open.profile.id, isRoutable)
+			const owner = target === null ? undefined : routableProfile(target)
+			if (owner === undefined || open.profile.private) return false
+			redirectWatches.delete(open)
+			// Out of the page's own event: its tab closes once the event is done with it.
+			setImmediate(() => {
+				if (tearingDown() || tabs.get(open.id) !== open) return
+				const front = open.profile === profile && profile.activeTabId === open.id
+				if (front) openRoutedTab(owner, url, false)
+				else {
+					openTab(owner, url, false, "Today")
+					if (owner !== profile) showToast("RoutedTab", { title: owner.name })
+				}
+				close(open.id, false)
+			})
+			return true
+		}
+
+		/**
+		 * Opens what was typed or pasted in a new tab: an address, a search, or one of Bark's own pages. An
+		 * address a route sends to another profile opens there, as Arc's ⌘T does; never out of Private, and
+		 * never a search, typed (`resolvesToAddress`) or picked in the palette (`search`), though its own address
+		 * names the site searched for.
+		 */
+		const openInput = (input: string, search = false) => {
 			if (openedSettingsPage(input)) return
 			const url = resolve(input)
-			if (!routeToChromium(url)) openTab(profile, url, true, "Today")
+			if (routeToChromium(url)) return
+			if (profile.private || search || !resolvesToAddress(input, prefs.searchEngine))
+				return void openTab(profile, url, true, "Today")
+			const routed = routedProfile(linkRouting.routes, parsedHref(url), profile.id, isRoutable)
+			const owner = routed === null ? undefined : routableProfile(routed)
+			if (owner !== undefined) return openRoutedTab(owner, url)
+			watchRedirects(openTab(profile, url, true, "Today"))
+		}
+
+		/** A route never names the Private profile, nor one that is gone: Settings offers neither. */
+		const keepsOut = (destination: LinkDestination) =>
+			destination._tag !== "Profile" || isRoutable(destination.id)
+
+		const changeLinkRouting = (next: LinkRouting) => {
+			linkRouting = next
+			publish()
+			write(linkRoutingFile, savedLinkRouting.write(next))
+		}
+
+		const addLinkRoute = (route: Omit<LinkRouting["routes"][number], "id">) => {
+			const text = keptLinkRouteText(route.text)
+			if (text === null || linkRouting.routes.length >= MAX_LINK_ROUTES || !keepsOut(route.destination))
+				return
+			changeLinkRouting({
+				...linkRouting,
+				routes: [...linkRouting.routes, { ...route, text, id: randomUUID() }],
+			})
+		}
+
+		const moveLinkRoute = (id: string, up: boolean) => {
+			const routes = [...linkRouting.routes]
+			const from = routes.findIndex((route) => route.id === id)
+			const to = from + (up ? -1 : 1)
+			if (from === -1 || to < 0 || to >= routes.length) return
+			const [moved] = routes.splice(from, 1)
+			if (moved !== undefined) routes.splice(to, 0, moved)
+			changeLinkRouting({ ...linkRouting, routes })
 		}
 
 		const run = (command: ShellCommand) =>
 			ShellCommand.match(command, {
-				OpenTab: ({ input }) => openInput(input),
+				OpenTab: ({ input, search }) => openInput(input, search === true),
 				OpenLittleArc: ({ input }) => {
 					closeIfShowing("Palette")
 					if (!openedSettingsPage(input)) openLittleArc(resolve(input))
@@ -7648,11 +7822,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ReloadTab: ({ id }) => {
 					const open = tabs.get(id)
 					const contents = open === undefined ? undefined : live(open)
+					stopWatchingRedirects(contents)
 					contents?.reload()
 				},
 				NavigateTab: ({ id, input }) => {
 					const open = tabs.get(id)
 					if (open === undefined || openedSettingsPage(input)) return
+					// Sent somewhere by the person: no longer on its way anywhere a redirect said.
+					redirectWatches.delete(open)
 					const url = resolve(input)
 					if (open.profile === profile && routeToChromium(url)) return
 					if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, url))
@@ -7896,6 +8073,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
 				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
 				SetLittleArcArchiveAfter: ({ after }) => setLittleArcArchiveAfter(after),
+				AddLinkRoute: ({ match, text, destination }) => addLinkRoute({ match, text, destination }),
+				RemoveLinkRoute: ({ id }) => {
+					if (linkRouting.routes.some((route) => route.id === id))
+						changeLinkRouting({
+							...linkRouting,
+							routes: linkRouting.routes.filter((route) => route.id !== id),
+						})
+				},
+				MoveLinkRoute: ({ id, up }) => moveLinkRoute(id, up),
+				SetLinkRouteFallback: ({ destination }) => {
+					if (keepsOut(destination)) changeLinkRouting({ ...linkRouting, fallback: destination })
+				},
 				OpenPeekInTab: ({ inSourceTab }) => openPeekInTab(inSourceTab === true),
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
@@ -8754,6 +8943,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				LinkReport.match(report.value, {
 					Hover: ({ url, top }) =>
 						void pagePointed.set(page, top === true ? (webAddress(url)?.href ?? "") : ""),
+					// Peek, a Little Arc and a side panel are never watched for redirects.
+					Gesture: () => undefined,
 					Click: ({ url, keys, top }) => {
 						const address = webAddress(url)?.href
 						const opener = linkOpeners.get(page)
@@ -8783,6 +8974,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// While an overlay goes, the view is its own: the state still says what is under the pointer.
 					fitToast()
 					publish()
+				},
+				// A key or a form sent in the tab's page: Air Traffic Control stops watching it (`routeRedirect`).
+				Gesture: () => {
+					const open = tabs.get(id)
+					if (open !== undefined) redirectWatches.delete(open)
 				},
 				Click: ({ url, keys }) => {
 					const open = tabs.get(id)
@@ -9131,8 +9327,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			arcImport.rescan()
 			chromiumImport.rescan()
 		}
-		// Links from other apps, the one that launched Bark first, each in a Little Arc of its own.
-		incomingLinks.take(openLittleArc)
+		// Links from other apps, the one that launched Bark first, each where Air Traffic Control sends it.
+		incomingLinks.take(openIncomingLink)
 
 		const switcherOverlay = () =>
 			switcher === null
@@ -9458,6 +9654,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Match.value(id).pipe(
 				Match.whenOr("NewTab", "OpenLocation", "SplitView", "NewLittleArc", constVoid),
 				Match.orElse(() => closeIfShowing("Palette")),
+			)
+			// Back, Forward or a reload of the tab on screen is the person's, not a redirect's.
+			Match.value(id).pipe(
+				Match.whenOr(
+					"GoBack",
+					"GoForward",
+					"Reload",
+					"ReloadWithoutCache",
+					"ClearCacheAndReload",
+					() => stopWatchingRedirects(active()),
+				),
+				Match.orElse(constVoid),
 			)
 			actions[id](active(), reopenable)
 		}

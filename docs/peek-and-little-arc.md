@@ -23,8 +23,38 @@ Pinned tab, a Favorite and a tab in Split View keep Back to their page's own his
 search in a Little Arc of its own, or goes to an open tab picked from the list. A Little Arc opens in the profile
 shown before the Private one, so ⌥⌘N does nothing while the Private profile is on screen.
 
-Links from other apps open in **Little Arc**: a small window of its own, in the profile on screen, which
-comes forward alone, leaving the main window where it was, with
+Links from other apps open in **Little Arc** unless **Air Traffic Control** says otherwise, as in Arc. Settings ▸
+General ▸ Air Traffic Control keeps routes, checked from the top: each matches a link that **Contains** its text or
+**Is equal to** it (host and path; the query, fragment and a trailing slash don't count), with case, the scheme and
+a leading `www.` ignored on both sides, and the host read as the address has it: a user name and password, a default
+port and a trailing dot don't count (`meet.google.com@evil.example` is `evil.example`'s), and an international host
+matches typed either way (`münchen.de` or `xn--mnchen-3ya.de`). A route opens its link in a tab in the most recent
+profile, in a profile it names (which comes on screen), or in a Little Arc. The first route that matches wins; a link
+no route matches opens where **Links from other apps open in** says: a Little Arc, or a new tab in the most recent
+profile. Bark starts with Arc's own route, `meet.google.com` to a tab, so a call gets a full window. An address typed
+in a new tab goes through the routes too, as Arc's ⌘T does, and moves only for a route to another profile; a search
+never does, typed or picked in the palette (an engine's suggestion, a site search), though its address names the
+site searched for (`linear.app pricing`). A link is matched as the URL parser reads it:
+`https://evil.example\@meet.google.com` is evil.example's.
+
+A tab, not a Little Arc, that a link from another app or a typed address opened is watched for redirects: until its
+first page loads and for 2 seconds after (`LINK_REDIRECT_GRACE_MS`), 10 seconds at most from when it opened
+(`LINK_REDIRECT_LIMIT_MS`). A redirect on the way (a mail tracker's, `google.com/url?q=…`) to an address a route
+sends to another profile opens there anew and the tab goes, the window following a tab in front, and a toast saying
+"New Tab Created in Work" for one behind. The watch ends at once on a person's press or key in the page, a form sent
+there (said by Bark's link script, `link-page.ts`), an address typed into the tab, Back, Forward or a reload
+(a swipe too), and a load that failed: what the tab does then is the person's.
+A tab a redirect was moved to is not watched again, so one link moves at most once, and two routes that send each
+other's redirects back cannot pass a page between profiles. The address moved goes into the history of the profile
+it opened in, not the first. A page cannot change profiles, so the other loads the address again: a link that works
+only once (a sign-in link sent by mail) may be spent by the first load, and a page a form posted to by script is
+loaded again without its form. A route never names the Private profile: Settings doesn't offer it, a route or
+default that names it is not kept, a link from another app never opens there, and what is typed there stays there.
+The rules are pure (`@bark/protocol`'s `link-routes.ts`); the routes are kept in `link-routes.json`, for every
+profile.
+
+A Little Arc is a small window of its own, in the profile on screen, which comes forward alone, leaving the
+main window where it was, with
 Back, Forward, Reload, the page's title, Copy Link and **Open in Bark**, which moves the page into the
 main window as a Today tab; so do ⌘O and making the window big (its green button, or a double-click on its
 title bar). ⌘W, ⌘R, ⌘[ and ⇧⌘C act on its page, and a copied link (⇧⌘C, ⌥⇧⌘C or Copy Link) is said in the

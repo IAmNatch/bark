@@ -4,6 +4,7 @@ import { ActionId } from "./actions.ts"
 import { SearchEngine } from "./address.ts"
 import { SearchSuggestions } from "./search-suggestions.ts"
 import { SiteSearch } from "./site-search.ts"
+import { LinkDestination, LinkRouteMatch } from "./link-routes.ts"
 import { ArchiveAfter, ArchivedTabId, LittleArcArchiveAfter } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
 import { ShortcutPriority } from "./key-bindings.ts"
@@ -45,7 +46,11 @@ import { TabZone, GroupId } from "./tab.ts"
 import { AppIcon, WindowButton, AppMenu, HapticPattern } from "./state.ts"
 
 export const ShellCommand = Schema.TaggedUnion({
-	OpenTab: { input: Schema.String },
+	/**
+	 * Opens what was typed or picked in a new tab. `search`: the palette's pick was a search (an engine's
+	 * suggestion, a site search), which Air Traffic Control never routes, whatever its address names.
+	 */
+	OpenTab: { input: Schema.String, search: Schema.optionalKey(Schema.Boolean) },
 	/** Opens the typed address or search in a new Little Arc (⌥⌘N's palette). */
 	OpenLittleArc: { input: Schema.String },
 	/**
@@ -436,6 +441,17 @@ export const ShellCommand = Schema.TaggedUnion({
 	AddSiteSearch: { search: SiteSearch },
 	/** Forgets the user's site search or shortcut of `keyword`. */
 	RemoveSiteSearch: { keyword: Schema.String },
+	/**
+	 * Adds an Air Traffic Control route at the bottom, as Arc's New Route does. Text with nothing in it, or
+	 * too much, is not kept (`keptLinkRouteText`), nor a route past `MAX_LINK_ROUTES`.
+	 */
+	AddLinkRoute: { match: LinkRouteMatch, text: Schema.String, destination: LinkDestination },
+	/** Forgets the route `id`. */
+	RemoveLinkRoute: { id: Schema.String },
+	/** Moves the route `id` one place up (checked sooner) or down. */
+	MoveLinkRoute: { id: Schema.String, up: Schema.Boolean },
+	/** Where a link from another app that no route matches opens: a Little Arc, or a tab. */
+	SetLinkRouteFallback: { destination: LinkDestination },
 	/** Whether the palette shows the search engine's suggestions (the palette's notice, Settings ▸ General). */
 	SetSearchSuggestions: { mode: SearchSuggestions },
 	/**
