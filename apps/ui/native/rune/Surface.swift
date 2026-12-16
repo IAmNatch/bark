@@ -41,8 +41,21 @@ final class SurfaceView: NSView {
   private var closed = false
   // A dismissed overlay can stay in the stack while its exit completes.
   private var passThrough = false
+  // Where presses go through to the view below while the surface is up: a folder preview's header,
+  // which the sidebar keeps, so a drag or a double-click there is the header's from its first press.
+  private var hole: NSRect?
+  private func inHole(_ point: NSPoint) -> Bool { hole?.contains(point) ?? false }
+  private static let presses: Set<NSEvent.EventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
   override func hitTest(_ point: NSPoint) -> NSView? {
-    passThrough ? nil : super.hitTest(point)
+    if passThrough { return nil }
+    // Only a press goes through, and the rest of its gesture follows it. The wheel stays here: turned
+    // over the header, it would scroll another row under a card measured for this one.
+    if let type = NSApp.currentEvent?.type, Self.presses.contains(type),
+      inHole(convert(point, from: superview))
+    {
+      return nil
+    }
+    return super.hitTest(point)
   }
   private var timer: DispatchWorkItem?
   private var link: SurfaceClock?
@@ -311,6 +324,8 @@ final class SurfaceView: NSView {
     guard !passThrough, !isHidden, let window, let root = window.contentView else { return false }
     if pressed { return true }
     let point = window.mouseLocationOutsideOfEventStream
+    // The header's own cursor shows over the hole.
+    if inHole(convert(point, from: nil)) { return false }
     return root.hitTest(root.superview?.convert(point, from: nil) ?? point) === self
   }
   private func show(cursor code: Double, moved: Bool = true) {
@@ -326,7 +341,17 @@ final class SurfaceView: NSView {
     if (changed || moved) && NSApp.isActive && ownsPointer { cursor.set() }
   }
   override func resetCursorRects() {
-    if !passThrough { addCursorRect(visibleRect, cursor: cursor) }
+    if passThrough { return }
+    let all = visibleRect
+    guard let hole, hole.intersects(all) else { return addCursorRect(all, cursor: cursor) }
+    // Everywhere but the hole, where the header's own cursor shows: above, below, left and right of it.
+    let around = [
+      NSRect(x: all.minX, y: all.minY, width: all.width, height: hole.minY - all.minY),
+      NSRect(x: all.minX, y: hole.maxY, width: all.width, height: all.maxY - hole.maxY),
+      NSRect(x: all.minX, y: hole.minY, width: hole.minX - all.minX, height: hole.height),
+      NSRect(x: hole.maxX, y: hole.minY, width: all.maxX - hole.maxX, height: hole.height),
+    ]
+    for rect in around where rect.width > 0 && rect.height > 0 { addCursorRect(rect, cursor: cursor) }
   }
   override func cursorUpdate(with event: NSEvent) {
     if NSApp.isActive && ownsPointer { cursor.set() } else { super.cursorUpdate(with: event) }
@@ -561,6 +586,8 @@ final class SurfaceView: NSView {
       }
       if action == "hitTest" {
         passThrough = cmd["data"] as? String == "pass"
+        let edges = (cmd["hole"] as? [Double]) ?? []
+        hole = edges.count == 4 ? NSRect(x: edges[0], y: edges[1], width: edges[2], height: edges[3]) : nil
         WindowTree.changed(window)
         window?.invalidateCursorRects(for: self)
         if !passThrough {
