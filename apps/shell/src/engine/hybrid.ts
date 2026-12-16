@@ -18,6 +18,7 @@ import {
 	type EngineDefinition,
 	type EngineName,
 	EngineTrial,
+	type Page,
 	type Session,
 	type SessionHandlers,
 	type View,
@@ -28,6 +29,7 @@ import { join } from "node:path"
 import { CookieStore } from "./cookie-store.ts"
 import { type CookieSync, type Jar, makeCookieSync } from "./cookie-sync.ts"
 import { PortableHost } from "./portable/views.ts"
+import { hybridExtensions } from "./hybrid-extensions.ts"
 
 /** Chromium's pages, beside WebKit's (`hybridEngine`). */
 class ChromiumEngine extends Context.Service<ChromiumEngine, EngineDefinition>()("bark/ChromiumEngine") {}
@@ -188,6 +190,7 @@ const hybridEngine = Layer.effectContext(
 		>()
 		/** Chromium's views, of every session, while they are open. */
 		const chromiumViews = new WeakSet<View>()
+		const webKitPages = new WeakSet<Page>()
 		/** Each paired session's open views in Chromium, for where a download goes, each until it is destroyed. */
 		const opened = new WeakMap<Session, Set<View>>()
 		const pairOf = (session: Session) => {
@@ -205,7 +208,7 @@ const hybridEngine = Layer.effectContext(
 				automation: chromium.automation ?? webKit.automation,
 			}),
 			capabilities: {
-				// Chrome's extensions run on Chromium's pages, and a WebKit page goes without them.
+				// The primary engine supplies the profile's extension store.
 				extensions: chromium.capabilities.extensions,
 				isolatedWorlds: chromium.capabilities.isolatedWorlds && webKit.capabilities.isolatedWorlds,
 				pictureInPicture:
@@ -225,6 +228,7 @@ const hybridEngine = Layer.effectContext(
 				}),
 			createSession: (options, handlers) =>
 				Effect.gen(function* () {
+					const scope = yield* Effect.scope
 					// A private profile's, and every one on a host that keeps nothing on disk, is in memory.
 					const kept = host.persistent && options.storage === "Persistent"
 					const store = yield* cookieStore.open(
@@ -257,6 +261,9 @@ const hybridEngine = Layer.effectContext(
 					const views = new Set<View>()
 					const session: Session = {
 						...own,
+						extensions: hybridExtensions(own.extensions, web.extensionRuntime, scope, (page) =>
+							webKitPages.has(page),
+						),
 						setCookie: (cookie) => setCookies([cookie]),
 						setCookies,
 						clearData: (origin) =>
@@ -309,6 +316,7 @@ const hybridEngine = Layer.effectContext(
 				createWebKit: (session) => {
 					const pair = pairOf(session)
 					const view = webKit.createPageView(pair.webKit)
+					webKitPages.add(view.page)
 					// A page that finished loading may have changed WebKit's cookies: WebKit's own word of it
 					// (`cookiesChanged`) does not come for every store.
 					runFork(

@@ -5,6 +5,7 @@ import { installSecurityKeys } from "../webauthn/page.ts"
 import { installMedia } from "../media-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
 import { webKitDevTools } from "./devtools.ts"
+import { extensionBadge, webKitExtensions } from "./extensions.ts"
 import { certificateError, netError } from "./errors.ts"
 
 const keyRequest = Schema.TaggedStruct("SecurityKey", {
@@ -23,7 +24,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 	name: "WebKit",
 	isolatedWorlds: true,
 	keepsPages: true,
-	hooks: webKitEngine,
+	hooks: { ...webKitEngine, extensionRuntime: webKitExtensions },
 	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
 	automates: true,
@@ -46,7 +47,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 			},
 			extra(line) {
 				const event = decode(line)
-				if (Option.isNone(event)) return false
+				if (Option.isNone(event)) return extensionBadge(line)
 				const { id, serial, origin, request } = event.value
 				const reader = readers.get(id)
 				if (reader)

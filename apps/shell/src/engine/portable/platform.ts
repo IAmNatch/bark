@@ -18,6 +18,7 @@ import {
 	type ProcessGone,
 	ExtensionInstallFailed,
 	type Extensions,
+	type ExtensionRuntime,
 	ScriptFailed,
 	type Session,
 	type SessionHandlers,
@@ -74,6 +75,8 @@ const noExtensions: Extensions = {
  * (`docs/engines.md`). Each is optional: an engine that leaves one out does without it.
  */
 export interface EngineHooks {
+	/** Runs packages supplied by the primary engine in a hybrid profile. */
+	readonly extensionRuntime?: (context: ExtensionsContext) => ExtensionRuntime
 	/**
 	 * A profile's extensions, for an engine that runs them, and what starts them as its session gets ready
 	 * (`Session.ready`); none otherwise.
@@ -103,7 +106,7 @@ export interface EngineHooks {
 }
 
 /** What an engine's extensions have of the profile's session they run in (`EngineHooks.extensions`). */
-interface ExtensionsContext {
+export interface ExtensionsContext {
 	readonly options: SessionOptions
 	readonly handlers: SessionHandlers["extensions"]
 	/** The browser's folder. */
@@ -111,8 +114,10 @@ interface ExtensionsContext {
 	/** Asks the engine's native side of the profile's extensions. */
 	// BOUNDARY: the native side's answer, which the engine's extensions decode.
 	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
+	/** Lifecycle of a browser tab exposed to this runtime. */
+	readonly tab: (action: "attach" | "select" | "detach", page: number, window: number) => void
 	/** A page of the profile's, in no window, which the session closes with it. */
-	readonly createView: () => View
+	readonly createView: (extensionPopup?: { extension: string; page: number }) => View
 	/** Runs what is not waited for, for as long as the session. */
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
 }
@@ -142,7 +147,7 @@ const hashedStore = (root: string, profile: string) =>
  * and questions, and agent control's pages where the engine can be driven. What is the engine's own and
  * not every engine's comes in `hooks`.
  */
-const portableEngine = (hooks: EngineHooks = {}) =>
+const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 	Layer.effect(
 		Engine,
 		Effect.gen(function* () {
@@ -204,9 +209,15 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 				() => certificates,
 			)
 			/** A page in the profile's session, which the session closes with it. */
-			const create = (profile: string) => {
+			const create = (
+				profile: string,
+				extensionPopup?: { extension: string; page: number },
+				extensionTab = false,
+			) => {
 				const view: View = views.create(profile, {
 					store: stores.get(profile) ?? null,
+					extensionTab,
+					...(extensionPopup && { extensionPopup }),
 					zooms: zoomsOf(profile),
 					forget: () => owners.get(profile)?.delete(view),
 				})
@@ -276,7 +287,8 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 								if (certificates === handlers) certificates = undefined
 							}),
 					),
-				createPageView: (session) => create(session.profile),
+				createPageView: (session) =>
+					create(session.profile, undefined, session.extensionRuntime !== undefined),
 				createSession: (options, handlers) => {
 					const { profile, storage } = options
 					return Effect.acquireRelease(
@@ -306,7 +318,7 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 										Effect.asVoid,
 										Effect.mapError((cause) => new SessionFailed({ cause })),
 									)
-							const extensions = hooks.extensions?.({
+							const extensionContext: ExtensionsContext = {
 								options,
 								handlers: handlers.extensions,
 								root,
@@ -318,12 +330,28 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 										store,
 										...request,
 									}),
-								createView: () => create(profile),
+								tab: (action, page, window) =>
+									transport.send({
+										op: "extensionTab",
+										id: 0,
+										profile,
+										store,
+										action,
+										page,
+										window,
+									}),
+								createView: (popup) => create(profile, popup),
 								runFork,
-							})
+							}
+							const extensions = hooks.extensions?.(extensionContext)
+							const runtime =
+								secondary && store !== null
+									? hooks.extensionRuntime?.(extensionContext)
+									: undefined
 							const session: Session = {
 								profile,
 								extensions: extensions?.extensions ?? noExtensions,
+								...(runtime && { extensionRuntime: runtime }),
 								ready: extensions?.ready ?? Effect.void,
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
@@ -340,8 +368,9 @@ const portableEngine = (hooks: EngineHooks = {}) =>
 							}
 							return session
 						}),
-						() =>
+						(session) =>
 							Effect.sync(() => {
+								session.extensionRuntime?.retire()
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
 								stores.delete(profile)
@@ -369,8 +398,8 @@ export interface PlatformEngine {
  * One engine's `Engine`, over its own line and with pages of its own: every engine's is made so. Its views
  * are its own (`fresh`), not the first engine's that a layer built once would give every engine.
  */
-const engineOn = ({ hooks, transport }: PlatformEngine) =>
-	portableEngine(hooks).pipe(
+const engineOn = ({ hooks, transport }: PlatformEngine, secondary = false) =>
+	portableEngine(hooks, secondary).pipe(
 		Layer.provide(Layer.fresh(PortableViews.layer)),
 		Layer.provide(Layer.succeed(PageTransport, PageTransport.of(transport))),
 	)
@@ -386,7 +415,7 @@ export const engines = (list: ReadonlyArray<PlatformEngine>) => {
 	const [first, second, ...rest] = list
 	if (first !== undefined && second === undefined) return engineOn(first)
 	if (first?.name === "Chromium" && second?.name === "WebKit" && rest.length === 0)
-		return hybrid(engineOn(first), engineOn(second))
+		return hybrid(engineOn(first), engineOn(second, true))
 	throw new Error(
 		"A platform has one engine, or Chromium then WebKit, not " +
 			(list.map(({ name }) => name).join(" then ") || "none"),

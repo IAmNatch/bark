@@ -1097,7 +1097,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
-			extensions: profile.session.extensions.list().map(({ id, name, version }) => {
+			extensions: profile.session.extensions.list().map(({ id, name, version, webKit }) => {
 				const badge = profile.session.extensions.badge?.(id)
 				const icon = extensionIcon(profile.session.extensions, id, version)
 				return {
@@ -1105,6 +1105,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					name,
 					version,
 					pinned: profile.pinned.has(id),
+					...(webKit && { webKit }),
 					...(badge !== undefined && { badge }),
 					...(icon !== undefined && { icon }),
 				}
@@ -4585,10 +4586,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			leavePageFullScreen(open.id)
 			autoPictured.delete(open.id)
 			views.detach(view)
-			if (!contents.isDestroyed()) {
-				open.profile.session.extensions.tabRemoved(contents)
-				contents.close()
-			}
+			open.profile.session.extensions.tabRemoved(contents)
+			if (!contents.isDestroyed()) contents.close()
 		}
 
 		/** Swap only the page. Opaque frame state belongs to the old engine. */

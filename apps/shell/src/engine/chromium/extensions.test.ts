@@ -1,11 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import type { Page } from "@bark/engine"
+import type { ExtensionPackage, Page } from "@bark/engine"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ExtensionsRequest } from "../portable/transport.ts"
 import { chromiumExtensions, declaresActiveTab, hexColor, popupOf } from "./extensions.ts"
+import { extensionIdOf } from "./crx.ts"
 import { TAB_IDS_ID, TAB_IDS_VERSION } from "./tab-ids.ts"
 
 const folders: Array<string> = []
@@ -134,6 +135,45 @@ describe("chromiumExtensions", () => {
 		expect(chrome.asked).toContainEqual({ action: "load", path })
 		expect(extensions.list().map((each) => each.id)).toEqual([ublock])
 		expect(extensions.has(TAB_IDS_ID)).toBe(false)
+	})
+
+	it("shares enabled packages with matching profile paths, versions and keys until removal", async () => {
+		const chrome = fakeChrome()
+		const host = hostOf(folder(), chrome)
+		const install = (name: string, root: string, enabled = true, key = name) => {
+			const id = extensionIdOf(name)
+			const path = join(root, id, "1_0")
+			mkdirSync(path, { recursive: true })
+			writeFileSync(
+				join(path, "manifest.json"),
+				JSON.stringify({ name, version: "1", key: Buffer.from(key).toString("base64") }),
+			)
+			chrome.loaded.set(path, { id, enabled })
+			return { id, path: realpathSync(path), version: "1" }
+		}
+		const own = install("own", host.folder)
+		install("borrowed", folder())
+		install("disabled", host.folder, false)
+		install("mismatch", host.folder, true, "wrong key")
+		const shared: Array<ReadonlyArray<ExtensionPackage>> = []
+		let removing: Promise<void> | undefined
+		const { extensions, ready } = chromiumExtensions({
+			...host,
+			runFork: (effect) => {
+				removing = Effect.runPromise(Effect.asVoid(effect))
+			},
+		})
+		extensions.sharePackages?.((packages, removed) =>
+			Effect.sync(() => {
+				shared.push(packages)
+				if (removed) expect(readdirSync(own.path)).toContain("manifest.json")
+			}),
+		)
+		await Effect.runPromise(ready)
+		expect(shared).toEqual([[own]])
+		extensions.uninstall(own.id)
+		await removing
+		expect(shared).toEqual([[own], []])
 	})
 
 	it("takes the native messaging hosts other browsers have for its extensions alone, and keeps its own", async () => {

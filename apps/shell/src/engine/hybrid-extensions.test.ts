@@ -1,0 +1,204 @@
+import {
+	Engine,
+	EngineTrial,
+	type ExtensionRuntime,
+	type HostWindow,
+	type SessionHandlers,
+} from "@bark/engine"
+import { ProfileId } from "@bark/protocol"
+import { Effect, Fiber, Stream } from "effect"
+import { expect, it } from "vitest"
+import { chromium } from "./chromium/engine.ts"
+import { DARK_READER } from "./dark-reader.ts"
+import { nativeLine } from "./portable/native.ts"
+import { nativeLayers } from "./portable/platform.ts"
+import { webKit } from "./webkit/bridge.ts"
+
+const id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+const unknown = "a".repeat(32)
+const packages = [id, unknown, DARK_READER].map((id) => ({ id, path: "/extensions/" + id, version: "1" }))
+const button = {
+	id,
+	menu: false,
+	alignment: "bottom left",
+	anchor: { x: 1, y: 2, width: 3, height: 4 },
+} as const
+const profile = ProfileId.make("work")
+
+// Real adapter and native line with a fixed primary catalog. Only the native process
+// is simulated on the WebKit side. Replies can arrive out of order.
+const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
+	const sent: Array<Record<string, unknown>> = []
+	const line = nativeLine(
+		(message) => {
+			// SAFETY: nativeLine sends JSON objects.
+			const request = JSON.parse(message) as Record<string, unknown>
+			sent.push(request)
+			if (request.op === "create") reply({ _tag: "Ready", id: request.id })
+			if (request.op === "script")
+				reply({ _tag: "Result", id: request.serial, value: { width: 300, height: 400 } })
+		},
+		() => {},
+	)
+	const reply = (fields: Record<string, unknown>) =>
+		line.receive(JSON.stringify({ engine: "webkit", ...fields }))
+	let share: ExtensionRuntime["reconcile"] | undefined
+	const clicked: string[] = []
+	const root = "/bark"
+	const primary = line.pages(chromium, root)
+	const layer = nativeLayers({
+		chrome: { ...line.chromeEvents, send: () => {}, quit: line.quit },
+		host: { root, persistent: true, idStep: 1 },
+		engines: [
+			{
+				...primary,
+				hooks: {
+					extensions: () => ({
+						ready: Effect.void,
+						extensions: {
+							sharePackages: (receive) => {
+								share = receive
+							},
+							list: () => packages.map((p) => ({ ...p, name: p.id })),
+							badge: () => ({ text: "Chrome", color: "" }),
+							activate: (_, action) =>
+								Effect.sync(() => {
+									clicked.push(action.id)
+								}),
+							tabAdded: () => {},
+							tabSelected: () => {},
+							tabRemoved: () => {},
+							provider: () => undefined,
+							has: () => true,
+							icon: () => undefined,
+							install: () => Effect.succeed(true),
+							uninstall: () => {},
+							changes: Stream.empty,
+							popups: Stream.empty,
+							sidePanels: Stream.empty,
+							menuItems: () => [],
+							logs: () => [],
+						},
+					}),
+				},
+			},
+			line.pages(webKit, root),
+		],
+	})
+	const setup = Effect.gen(function* () {
+		const engine = yield* Engine
+		const trial = yield* EngineTrial
+		if (trial?.current !== "Hybrid") throw new Error("Missing hybrid engine")
+		// SAFETY: the test never navigates, downloads or asks for permissions.
+		const session = yield* engine.createSession(
+			{
+				profile,
+				storage,
+				preinstall: [],
+				extensionsPath: undefined,
+				borrowedExtensionsPath: undefined,
+			},
+			{} as SessionHandlers,
+		)
+		const chrome = engine.createPageView(session).page
+		const web = trial.createWebKit(session).page
+		const extensions = session.extensions
+		// SAFETY: windows are identified by reference alone.
+		const window = {} as HostWindow
+		extensions.tabAdded(chrome, window)
+		extensions.tabAdded(web, window)
+		extensions.tabSelected(web)
+		return { chrome, web, extensions, share }
+	})
+	const requests = () => sent.filter((msg) => msg.action === "reconcile")
+	const answer = (index: number, value: string[] | null) =>
+		reply({ _tag: "Result", id: requests()[index]?.serial, value })
+	return { layer, setup, sent, clicked, reply, requests, answer }
+}
+
+it("shares only supported packages and routes actions and badges to the selected engine", () => {
+	const { layer, setup, sent, clicked, reply, requests, answer } = fixture()
+	return Effect.runPromise(
+		Effect.gen(function* () {
+			const { chrome, web, extensions, share } = yield* setup
+			yield* web.run("Promise.resolve(true)", "await")
+			const wait = sent.find((each) => each.op === "script")
+			expect(wait).toMatchObject({ awaitPromise: true })
+			expect(wait).not.toHaveProperty("gesture")
+			const load = yield* share!(packages).pipe(Effect.forkScoped({ startImmediately: true }))
+			expect(requests()).toMatchObject([
+				{ engine: "webkit", profile, packages: [packages[0], packages[2]] },
+			])
+			expect(extensions.list().map((each) => each.webKit)).toEqual([
+				"Loading",
+				"Unavailable",
+				"Loading",
+			])
+			answer(0, [id])
+			yield* Fiber.join(load)
+			expect(extensions.list().map((each) => each.webKit)).toEqual([
+				"Available",
+				"Unavailable",
+				"Failed",
+			])
+			const badge = { _tag: "ExtensionBadge", profile, id: web.id, extension: id, text: "2" }
+			reply({ ...badge, profile: "other" })
+			reply({ ...badge, id: chrome.id })
+			expect(extensions.badge?.(id)).toBeUndefined()
+			reply(badge)
+			expect(extensions.badge?.(id)?.text).toBe("2")
+			expect(yield* Effect.isFailure(extensions.activate(chrome, { ...button, id: unknown }))).toBe(
+				true,
+			)
+			yield* extensions.activate(chrome, button)
+			expect(sent).toContainEqual(
+				expect.objectContaining({ op: "create", extensionPopup: { extension: id, page: web.id } }),
+			)
+			expect(clicked).toEqual([])
+			extensions.tabSelected(chrome)
+			expect(extensions.badge?.(id)?.text).toBe("Chrome")
+			yield* extensions.activate(chrome, button)
+			expect(clicked).toEqual([id])
+			extensions.tabRemoved(web)
+			expect(sent.filter((each) => each.op === "extensionTab").map((each) => each.action)).toEqual([
+				"attach",
+				"select",
+				"detach",
+			])
+		}).pipe(Effect.scoped, Effect.provide(layer)),
+	)
+})
+
+it("ignores a late worker result after uninstall and accepts older WebKit's unsupported reply", () => {
+	const { layer, setup, answer, requests } = fixture()
+	return Effect.runPromise(
+		Effect.gen(function* () {
+			const { share, extensions } = yield* setup
+			const first = yield* share!(packages).pipe(Effect.forkScoped({ startImmediately: true }))
+			const next = yield* share!([], id).pipe(Effect.forkScoped({ startImmediately: true }))
+			expect(requests()[1]).toMatchObject({ packages: [], removed: id })
+			answer(1, [])
+			yield* Fiber.join(next)
+			answer(0, [id])
+			yield* Fiber.join(first)
+			expect(extensions.list()[0]?.webKit).toBe("Unavailable")
+			const old = yield* share!(packages).pipe(Effect.forkScoped({ startImmediately: true }))
+			answer(2, null)
+			yield* Fiber.join(old)
+			expect(extensions.list()[0]?.webKit).toBe("Unavailable")
+		}).pipe(Effect.scoped, Effect.provide(layer)),
+	)
+})
+
+it("never loads or routes an extension to a private WebKit tab", () => {
+	const { layer, setup, clicked, sent } = fixture("Memory")
+	return Effect.runPromise(
+		Effect.gen(function* () {
+			const { share, extensions, chrome } = yield* setup
+			expect(share).toBeUndefined()
+			expect(sent.some((each) => each.extensionTab || each.op === "extensionTab")).toBe(false)
+			expect(yield* Effect.isFailure(extensions.activate(chrome, button))).toBe(true)
+			expect(clicked).toEqual([])
+		}).pipe(Effect.scoped, Effect.provide(layer)),
+	)
+})

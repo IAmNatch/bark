@@ -111,6 +111,7 @@ export const NowPlaying = Schema.Struct({
 export type NowPlaying = typeof NowPlaying.Type
 
 export const Extension = Schema.Struct({
+	webKit: Schema.optionalKey(Schema.Literals(["Available", "Unavailable", "Loading", "Failed"])),
 	id: Schema.String,
 	name: Schema.String,
 	version: Schema.String,
