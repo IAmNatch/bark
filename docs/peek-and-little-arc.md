@@ -25,6 +25,25 @@ page on disk it opens with Bark, such as `open page.html`), from the command lin
 link that launches Bark is caught before the app is ready (`apps/shell/src/links.ts`). Windows hands a link
 over on the command line too, after `--`, so a link can never pass for one of Chromium's switches.
 
+Its ⌄ beside Open in Bark, or ⇧⌘O, opens **Open in**, a menu over the page's top right corner, as in Arc:
+"Search Spaces…" over a row for each profile but Private, the Little Arc's own first, then the rest in the
+sidebar's order (`littleMoveRows`). Typing keeps the rows whose name has it, or says No results; the arrows
+move the highlight, Enter or a click moves the page, and Escape, a click on the page or the window going
+behind another closes the menu. Its own profile takes the page as it is, as Open in Bark does. Another
+profile cannot take a page that holds its own profile's cookies, so it loads the link anew in a Today tab
+there and comes on screen: the link the Little Arc opened when its redirects ended on another site, since a
+sign-in's redirect would mean nothing to the other profile, and otherwise the page shown, as the page moved
+itself on or the person went on from the link (`littleMoveAddress`).
+
+A person's click in the page's top frame on a link that asks for a tab in front (target=_blank) loads in the
+Little Arc itself, as does a ⇧-click, and a ⌘-click opens a tab behind in the main window. What a script
+opens (`window.open` for a sign-in, a payment's check, "continue in a new tab") keeps the Little Arc's page,
+which may be waiting on it, and opens in the main window, as does any link from an iframe. A Little Arc left
+alone is archived after 6 hours, as in Arc, or the 1 or 12 Settings offers (not in a Private profile), with
+its page kept in the Archive. The one with the keyboard never is, nor one whose page plays sound or a video;
+a page in the middle of something (typed text, its own `onbeforeunload`, a call) is asked first, as a Today
+tab's is, and kept, then asked again 10 minutes on.
+
 **Make Bark the Default Browser** (File menu or the palette) registers Bark for http and https; macOS asks
 to confirm. A packaged app declares both schemes in its `Info.plist`. The development executable cannot register
 itself, so Bark opens Desktop & Dock instead.

@@ -42,6 +42,15 @@ import {
 	updateBusy,
 	modCommand,
 	type ArchiveAfter,
+	type LittleArcArchiveAfter,
+	littleLoadsInPlace,
+	LITTLE_MOVE_MENU_HEADER,
+	LITTLE_MOVE_MENU_INSET,
+	LITTLE_MOVE_MENU_WIDTH,
+	littleMoveAddress,
+	littleMoveListHeight,
+	littleMoveRows,
+	littleArcExpired,
 	type ArchivedTabId,
 	type ArchiveReason,
 	ArcImport,
@@ -537,6 +546,7 @@ const isPageAction = Schema.is(PageAction)
 // Menu actions may target a Little Arc even when its page keeps the corresponding keystroke.
 const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
 	"OpenInTab",
+	"OpenLittleArcIn",
 	"CloseTab",
 	"Reload",
 	"CopyUrl",
@@ -1136,13 +1146,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let peek: PeekPage | null = null
 		/** The link under the pointer in a tab's page, and the keys held, as the page said (`Channel.link`). */
 		let linkHover: { readonly tab: TabId; readonly url: string; readonly keys: LinkKeys } | null = null
+		/** Whether a page that is no tab's (a Little Arc's) plays media, as its media report last said. */
+		const pagePlaying = new WeakMap<Page, boolean>()
+		/**
+		 * The link under the pointer in the top frame of a page that is no tab's (a Little Arc's), as Bark's
+		 * link script last said: "" over anything else, an iframe's link too.
+		 */
+		const pagePointed = new WeakMap<Page, string>()
 		/**
 		 * Where a ⇧, ⌥ or ⌥⌘ click opens from a page that is no tab's (Peek's, a Little Arc's, a side panel's):
-		 * a tab of `owner`, in front or behind, while that page is the one shown.
+		 * a tab of `owner`, in front or behind, while that page is the one shown (a Little Arc loads a ⇧-click's
+		 * link itself, as Arc's does).
 		 */
 		const linkOpeners = new WeakMap<
 			Page,
-			{ readonly owner: Profile; readonly open: (url: string, activate: boolean) => void }
+			{
+				readonly owner: Profile
+				/** `top`: clicked in the page's top frame, not an iframe. */
+				readonly open: (url: string, activate: boolean, keys: LinkKeys, top: boolean) => void
+			}
 		>()
 		/** When each page last had a modified click answered, which spaces them (`MODIFIED_CLICK_GAP_MS`). */
 		const lastModifiedClick = new WeakMap<Page, number>()
@@ -1735,10 +1757,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * to the two overlays that show them, the Archive and the palette, and not on every other change.
 		 */
 		const archiveShown = () => {
-			const { after, tabs: archived } = archiveStore.of(profile.id)
+			const { after, littleAfter, tabs: archived } = archiveStore.of(profile.id)
 			const showing = overlay !== null && showsArchive(overlay)
 			return {
 				after,
+				littleAfter,
 				tabs: showing
 					? archived.map((tab) => ({ ...tab, favicon: iconUrl(tab.favicon, profile.session) }))
 					: [],
@@ -1880,6 +1903,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				canGoBack: alive && contents.canGoBack(),
 				canGoForward: alive && contents.canGoForward(),
 				toast: little.toast,
+				move: little.move,
 			}
 		}
 
@@ -6042,6 +6066,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				favicon: null,
 				toast: null,
 				toastWait: undefined,
+				lastUsed: clock.currentTimeMillisUnsafe(),
+				opened: url,
+				move: null,
 			}
 			littleArcs.set(id, little)
 			const current = () => littleArcs.get(id) === little
@@ -6052,6 +6079,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				// Growing into it, the page is laid out by the growth.
 				if (current() && little.growth === undefined)
 					view.setBounds(littleArcPageBounds(width, height, LITTLE_ARC_TOOLBAR_HEIGHT))
+				placeLittleMove(little)
 			}
 			place()
 			littleWindow.onResize(place)
@@ -6062,6 +6090,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						Effect.sync(() =>
 							Match.value(event).pipe(
 								Match.tags({
+									Focused: () => void (little.lastUsed = clock.currentTimeMillisUnsafe()),
+									// The "Open in" menu closes as a menu does once its window goes behind another.
+									Blurred: () => {
+										little.lastUsed = clock.currentTimeMillisUnsafe()
+										if (little.move !== null) showLittleMove(id, false)
+									},
 									// As in Arc, a Little Arc made big (the green button, or a double-click on its title
 									// bar) is wanted as a tab: its page moves into the main window. macOS says so from
 									// inside the resize, so the window is closed once that has returned.
@@ -6072,6 +6106,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									Closed: () => {
 										little.toastWait?.interruptUnsafe()
 										clearInterval(little.growth)
+										little.menu?.page.close()
 										// Moved into the main window, the page lives on as a tab; only the toolbar goes.
 										if (current()) {
 											littleArcs.delete(id)
@@ -6089,22 +6124,60 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 
 			const contents = view.page
-			// A link that opens a tab opens it in the main window, as Arc's Little Arc does.
+			// A ⌘-clicked link opens a tab behind, in the main window, as Arc's Little Arc does.
 			const openFromLittle = (target: string, activate: boolean) => {
 				openLink(owner, target, activate)
 				if (activate) window.focus()
 			}
 			hearPresses(contents)
+			// A click on the page closes the "Open in" menu over it, as a click outside any menu does.
+			watch(contents, (event) =>
+				Effect.sync(() => {
+					if (event._tag === "MouseDown" && current() && little.move !== null)
+						showLittleMove(id, false)
+				}),
+			)
 			linkOpeners.set(contents, {
 				owner,
-				open: (target, activate) => {
-					if (current()) openFromLittle(target, activate)
+				// ⇧ loads the link here, as Arc does; ⌥ and ⌥⌘ open a tab, the main window's to split.
+				open: (target, activate, keys, top) => {
+					if (!current()) return
+					if (keys.shift && top) contents.load(target)
+					else openFromLittle(target, activate)
 				},
 			})
+			/**
+			 * Whether `target` is the link a person just clicked in the Little Arc's top frame: the link the
+			 * pointer is over there (`pagePointed`), with a plain press on the page a moment before, which the
+			 * host says and no script can (`Pressed`). Linux's Chromium says every popup asks for a tab in
+			 * front, so the disposition alone can't say it was a link.
+			 */
+			const clickedThere = (target: string) => {
+				const press = pressedAt.get(contents)
+				const pointed = pagePointed.get(contents)
+				if (press === undefined || pointed === undefined || pointed === "") return false
+				if (clock.currentTimeMillisUnsafe() - press.at > PRESS_TO_CLICK_MS) return false
+				if (press.keys.shift || press.keys.alt || press.keys.meta || press.keys.ctrl) return false
+				if (webAddress(target)?.href !== pointed) return false
+				pressedAt.delete(contents)
+				return true
+			}
 			contents.handle({
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
+					// A person's click on a link in the top frame that asks for a tab in front (target=_blank)
+					// stays in the Little Arc, which has no tabs: one more window for each would pile up. What a
+					// script opens (a sign-in, a payment's 3-D Secure, "continue in a new tab") and anything from
+					// an iframe opens in the main window, as before, and the page that waits on it stays.
+					if (
+						disposition !== "BackgroundTab" &&
+						littleLoadsInPlace(target, true) &&
+						clickedThere(target)
+					) {
+						contents.load(target)
+						return "Deny"
+					}
 					openFromLittle(target, disposition !== "BackgroundTab")
 					return "Deny"
 				},
@@ -6118,7 +6191,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							StartedLoading: publish,
 							StoppedLoading: publish,
 							TitleChanged: publish,
-							Navigated: publish,
+							Navigated: () => {
+								little.lastUsed = clock.currentTimeMillisUnsafe()
+								publish()
+							},
 							NavigatedInPage: publish,
 							FaviconsChanged: ({ favicons }) => {
 								little.favicon = favicons[0] ?? null
@@ -6143,6 +6219,86 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
+		/** The profiles a Little Arc's page can move to: any but Private, as the sidebar orders them. */
+		const littleMoveProfiles = () =>
+			profiles.filter((each) => !each.private).map((each) => ({ id: each.id, name: each.name }))
+
+		/**
+		 * Lays the "Open in" menu's view over the Little Arc's page at its top right corner, as Arc does,
+		 * as tall as its rows: 46 for the search, then 46 a row up to 350, or 64 for No results. In a Little Arc
+		 * shorter than that, it is as tall as the window lets it be, and its rows scroll.
+		 */
+		const placeLittleMove = (little: LittleArcWindow) => {
+			const { menu, move } = little
+			if (menu === undefined || move === null) return
+			const rows = littleMoveRows(littleMoveProfiles(), little.owner.id, move.search).length
+			const { width, height } = little.window.contentSize()
+			const room = Math.max(LITTLE_MOVE_MENU_HEADER, height - 2 * LITTLE_MOVE_MENU_INSET)
+			menu.setBounds({
+				x: Math.max(0, width - LITTLE_MOVE_MENU_INSET - LITTLE_MOVE_MENU_WIDTH),
+				y: LITTLE_MOVE_MENU_INSET,
+				width: LITTLE_MOVE_MENU_WIDTH,
+				height: Math.min(room, LITTLE_MOVE_MENU_HEADER + littleMoveListHeight(rows)),
+			})
+		}
+
+		/** Opens the Little Arc's "Open in" menu (⇧⌘O, its ⌄) over its page, or closes it. */
+		const showLittleMove = (id: LittleArcId, shown: boolean) => {
+			const little = littleArcs.get(id)
+			if (little === undefined || little.growth !== undefined) return
+			if (!shown) {
+				if (little.move === null) return
+				little.move = null
+				if (little.menu !== undefined) little.window.removeView(little.menu)
+				little.view.page.focus()
+				return publish()
+			}
+			if (little.move !== null) return
+			little.move = { search: "" }
+			if (little.menu === undefined) {
+				little.menu = uiHost.createUiView("littleMenu")
+				uiHost.loadUi(little.menu, { view: "little-menu", id })
+			}
+			// Over the page, which it covers in part.
+			little.window.addView(little.menu)
+			placeLittleMove(little)
+			little.menu.page.focus()
+			publish()
+		}
+
+		const searchLittleMove = (id: LittleArcId, search: string) => {
+			const little = littleArcs.get(id)
+			if (little?.move == null) return
+			little.move = { search }
+			placeLittleMove(little)
+			publish()
+		}
+
+		/**
+		 * Moves a Little Arc's page to a profile from its "Open in" menu. To its own profile, the page moves
+		 * as it is (Open in Bark). Another profile cannot take the page, which holds its own profile's
+		 * cookies: it loads the link anew (`littleMoveAddress`) in a Today tab there, and the Little Arc goes.
+		 */
+		const moveLittleArc = (id: LittleArcId, to: ProfileId) => {
+			const little = littleArcs.get(id)
+			const target = profiles.find((each) => each.id === to && !each.private)
+			if (little === undefined || target === undefined || little.growth !== undefined) return
+			showLittleMove(id, false)
+			if (target === little.owner) return openLittleArcInWindow(id)
+			const contents = little.view.page
+			const alive = !contents.isDestroyed()
+			const shown = alive ? contents.url() : ""
+			const address = littleMoveAddress({
+				opened: little.opened,
+				shown,
+				elsewhere: little.opened !== null && !sameSite(little.opened, shown),
+				wentOn: alive && contents.canGoBack(),
+			})
+			openTab(target, address, true, "Today")
+			window.focus()
+			if (!little.window.isDestroyed()) little.window.close()
+		}
+
 		/**
 		 * Moves a Little Arc's page into the main window as a Today tab, as it is. As in Arc, the Little Arc
 		 * first grows over the main window, its page into the place the tab takes there, so the page shows
@@ -6153,6 +6309,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const openLittleArcInWindow = (id: LittleArcId) => {
 			const little = littleArcs.get(id)
 			if (little === undefined || little.growth !== undefined || little.view.page.isDestroyed()) return
+			// The page moves as it is; the menu that would have moved it goes.
+			showLittleMove(id, false)
 			if (
 				desktop.prefersReducedMotion() ||
 				!window.isVisible() ||
@@ -6611,7 +6769,65 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						)
 				}
 			}
+			archiveIdleLittleArcs(now)
 		}
+
+		/**
+		 * Closes each Little Arc left alone longer than its profile allows (Settings ▸ Archive Little Arcs
+		 * after), as Arc does, its page kept at the top of the Archive. The one with the keyboard stays, and so
+		 * does one whose page plays sound or media (a call), or that says it is in the middle of something
+		 * when asked, as a Today tab's is (`askToLetGo`): typed text, its own `onbeforeunload`, a device.
+		 */
+		const archiveIdleLittleArcs = (now: number) => {
+			const focused = windowHost.focusedWindow()
+			for (const little of Array.from(littleArcs.values())) {
+				const { littleAfter } = archiveStore.of(little.owner.id)
+				const alone = { lastUsed: little.lastUsed, focused: little.window === focused }
+				if (little.growth !== undefined || little.asking === true) continue
+				if (!littleArcExpired(alone, littleAfter, now)) continue
+				if (little.refusedAt !== undefined && now - little.refusedAt < REFUSAL_BACKOFF) continue
+				const contents = little.view.page
+				if (contents.isDestroyed() || littleArcBusy(contents)) continue
+				const archiveIt = () => {
+					// Gone, or back in use, while its page answered.
+					if (
+						littleArcs.get(little.id) !== little ||
+						contents.isDestroyed() ||
+						littleArcBusy(contents)
+					)
+						return
+					if (!littleArcExpired(alone, littleAfter, clock.currentTimeMillisUnsafe())) return
+					const page = { url: contents.url(), title: contents.title(), favicon: little.favicon }
+					runFork(
+						archiveStore
+							.add(little.owner.id, [page], "Archived")
+							.pipe(Effect.andThen(publishState)),
+					)
+					if (!little.window.isDestroyed()) little.window.close()
+				}
+				if (contents.inUse === undefined) {
+					archiveIt()
+					continue
+				}
+				little.asking = true
+				void runFork(
+					contents.inUse.pipe(
+						// A page that cannot be asked (its renderer went, or its script failed) holds nothing to lose.
+						Effect.catchTag("ScriptFailed", () => Effect.succeed<ReadonlyArray<PageUse>>([])),
+						Effect.option,
+						Effect.map((answer) => {
+							if (refusal(Option.getOrUndefined(answer)).length === 0) return archiveIt()
+							little.refusedAt = clock.currentTimeMillisUnsafe()
+						}),
+						Effect.ensuring(Effect.sync(() => (little.asking = false))),
+						Effect.withSpan("Browser.askLittleArcToLetGo"),
+					),
+				)
+			}
+		}
+
+		/** A Little Arc's page that is heard, or plays media (a call), which the archive leaves open. */
+		const littleArcBusy = (contents: Page) => contents.isAudible() || pagePlaying.get(contents) === true
 
 		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
 		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
@@ -6704,6 +6920,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const setArchiveAfter = (after: ArchiveAfter) =>
 			void runFork(archiveStore.setAfter(profile.id, after).pipe(Effect.andThen(publishState)))
+		const setLittleArcArchiveAfter = (after: LittleArcArchiveAfter) =>
+			void runFork(archiveStore.setLittleAfter(profile.id, after).pipe(Effect.andThen(publishState)))
 
 		/** Opens the sheet that imports from Arc and reads Arc into it, or shows the import that is running. */
 		const openArcImport = () => {
@@ -7350,6 +7568,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ForgetArchivedTab: ({ id }) =>
 					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
 				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
+				SetLittleArcArchiveAfter: ({ after }) => setLittleArcArchiveAfter(after),
 				OpenPeekInTab: openPeekInTab,
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
@@ -7358,6 +7577,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (little !== undefined) copyLittleArcUrl(little, "CopiedUrl")
 				},
 				OpenLittleArcInWindow: ({ id }) => openLittleArcInWindow(id),
+				ShowLittleArcMove: ({ id, shown }) => showLittleMove(id, shown),
+				SearchLittleArcMove: ({ id, search }) => searchLittleMove(id, search),
+				MoveLittleArc: ({ id, profile }) => moveLittleArc(id, profile),
 				BeganTabDrag: ({ id }) => beginTabDrag(id),
 				EndedTabDrag: () => {
 					forgetDrag()
@@ -8096,9 +8318,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
-			if (open === undefined || !fromMainFrame) return
+			if (!fromMainFrame) return
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
+			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy`).
+			if (open === undefined) return void pagePlaying.set(page, report.value.playing)
 			const floatedBefore = floatingNow(open)
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
@@ -8199,14 +8423,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// a web page only, as from a tab.
 			if (id === undefined) {
 				LinkReport.match(report.value, {
-					Hover: () => undefined,
-					Click: ({ url, keys }) => {
+					Hover: ({ url, top }) =>
+						void pagePointed.set(page, top === true ? (webAddress(url)?.href ?? "") : ""),
+					Click: ({ url, keys, top }) => {
 						const address = webAddress(url)?.href
 						const opener = linkOpeners.get(page)
 						if (address === undefined || opener === undefined) return
 						Match.value(clicked(keys)).pipe(
-							Match.when("Answer", () => opener.open(address, true)),
-							Match.when("AsEngine", () => asEngine(opener.owner, address, keys, opener.open)),
+							Match.when("Answer", () => opener.open(address, true, keys, top === true)),
+							Match.when("AsEngine", () =>
+								asEngine(opener.owner, address, keys, (target, activate) =>
+									opener.open(target, activate, keys, top === true),
+								),
+							),
 							Match.when("Drop", () => undefined),
 							Match.exhaustive,
 						)
@@ -8715,6 +8944,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (little !== undefined) {
 				// ⌘O, as in Arc: the page moves into the main window as a tab.
 				if (id === "OpenInTab") return openLittleArcInWindow(little.id)
+				if (id === "OpenLittleArcIn") return showLittleMove(little.id, little.move === null)
 				if (id === "CopyUrl") return copyLittleArcUrl(little, "CopiedUrl")
 				if (id === "CopyMarkdownUrl") return copyLittleArcUrl(little, "CopiedMarkdownUrl")
 				if (isPageAction(id))
@@ -8739,6 +8969,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			ReopenClosedTab: reopenClosedTab,
 			OpenInTab: openPeekInTab,
+			// A Little Arc's alone (above): the main window has no page to move.
+			OpenLittleArcIn: () => undefined,
 			OpenInOtherEngine: () => {
 				const page = trialPage()
 				if (page) openInOtherEngine(page)
