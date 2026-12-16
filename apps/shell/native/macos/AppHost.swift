@@ -211,7 +211,7 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
 }
 
 // Do not hand page or session commands to the renderer.
-private let rendererCommands: Set<String> = ["surface", "sidebarClock", "toast", "focusShell", "axRead", "axAct"]
+private let rendererCommands: Set<String> = ["surface", "sidebarClock", "toast", "focusShell", "axRead", "axAct", "testHover"]
 private let profileCommands =
   ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
   && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil

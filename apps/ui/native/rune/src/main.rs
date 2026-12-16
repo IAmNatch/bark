@@ -1903,8 +1903,9 @@ mod tests {
         fn bark_pointer_check() -> i32;
     }
 
-    // AppKit gives a mouse-moved event to the first responder only, which a page or a surface is
-    // once clicked: Rune's view then saw no move, and nothing it drew lit up under the pointer.
+    // AppKit gives a mouse-moved event to the key window's first responder only: a page or a surface
+    // once clicked, or nobody while a popup, a panel or another app is key. Rune's view then saw no
+    // move, and nothing it drew followed the pointer.
     #[test]
     #[cfg(target_os = "macos")]
     fn rune_hears_the_pointer_while_a_page_or_a_surface_has_the_keyboard() {

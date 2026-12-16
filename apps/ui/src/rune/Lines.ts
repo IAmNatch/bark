@@ -29,6 +29,8 @@ export const RuneLine = Schema.TaggedUnion({
 	Motion: { reduce: Schema.Boolean },
 	/** What the toast is doing, for the smoke run. */
 	Toast: { said: Schema.String },
+	/** Whether Rune's view heard the smoke run's pointer move, `heard` or `missed` (`Window.swift`). */
+	Hovered: { said: Schema.String },
 	/** What a reader met of a window, answering the smoke run's request `serial` (`Reader.swift`). */
 	Ax: { serial: Count, answer: Schema.String },
 	/** The system's appearance, as the window attaches and at each change. */
@@ -71,6 +73,7 @@ const WORDS = {
 	},
 	motion: (rest) => ({ _tag: "Motion", reduce: rest === "reduce" }),
 	toast: (said) => ({ _tag: "Toast", said }),
+	hovered: (said) => ({ _tag: "Hovered", said }),
 	ax: (rest) => {
 		const [serial, answer] = fields(rest, 2)
 		return { _tag: "Ax", serial, answer }

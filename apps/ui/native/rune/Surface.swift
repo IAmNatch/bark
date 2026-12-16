@@ -266,13 +266,16 @@ final class SurfaceView: NSView {
     super.setFrameSize(size)
     invalidate()
   }
+  // The pointer moves and leaves whichever window is key, as the sidebar's does (`Pointer.swift`): a
+  // part lit while the window was key goes dark when the pointer leaves it after a popup, a panel or
+  // another app took the keyboard.
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     let area = NSTrackingArea(
       rect: .zero,
       options: [
-        .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect,
+        .activeAlways, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect,
       ],
       owner: self, userInfo: nil)
     addTrackingArea(area)
@@ -312,13 +315,14 @@ final class SurfaceView: NSView {
       // The rectangle keeps the shape while the pointer rests, when AppKit sets cursors again.
       window?.invalidateCursorRects(for: self)
     }
-    if (changed || moved) && ownsPointer { cursor.set() }
+    // The pointer is another app's while Bark is behind it.
+    if (changed || moved) && NSApp.isActive && ownsPointer { cursor.set() }
   }
   override func resetCursorRects() {
     if !passThrough { addCursorRect(visibleRect, cursor: cursor) }
   }
   override func cursorUpdate(with event: NSEvent) {
-    if ownsPointer { cursor.set() } else { super.cursorUpdate(with: event) }
+    if NSApp.isActive && ownsPointer { cursor.set() } else { super.cursorUpdate(with: event) }
   }
 
   private func bits(_ mods: NSEvent.ModifierFlags) -> Int {
