@@ -1076,16 +1076,26 @@ fn made(id: i64, browser: Browser) {
                 }
             };
             match media {
-                // Its first page runs the script too: it loads once the script is in.
+                // Its first page runs the script too: it loads once the script is in. A page made at its
+                // address has its first document before then, as Chromium puts a page's agent in only with
+                // a document: that document loads again, so a tab opened at a site reports its media and
+                // says when its Widevine fails.
                 Some(script) => install_media(
                     id,
                     script,
                     Box::new(move |id| {
-                        let browser =
-                            with(|state| state.pages.get(&id).map(|page| page.browser.clone()))
-                                .flatten();
-                        if let Some(browser) = browser {
-                            load(&browser)
+                        let found = with(|state| {
+                            state.pages.get(&id).map(|page| {
+                                let web = page.url.starts_with("http://")
+                                    || page.url.starts_with("https://");
+                                (page.browser.clone(), page.commits > 0 && web)
+                            })
+                        })
+                        .flatten();
+                        match found {
+                            Some((browser, true)) => browser.reload(),
+                            Some((browser, false)) => load(&browser),
+                            None => {}
                         }
                     }),
                 ),

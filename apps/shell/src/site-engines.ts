@@ -157,8 +157,12 @@ export const siteOf = (url: string) => drmRuleOf(url) ?? webPartsOf(url)?.host.r
 const choiceOf = (choices: SiteEngineChoices, url: string): EngineName | undefined => {
 	const rule = drmRuleOf(url)
 	if (rule !== undefined) return choices.get(rule)
-	const labels = siteOf(url).split(".")
-	for (let from = 0; from < labels.length - 1; from++) {
+	const site = siteOf(url)
+	const own = choices.get(site)
+	// An address (`127.0.0.1`, `[::1]`) or a single name (`localhost`) has no domain above it.
+	if (own !== undefined || /^[\d.]+$|:/.test(site)) return own
+	const labels = site.split(".")
+	for (let from = 1; from < labels.length - 1; from++) {
 		const chosen = choices.get(labels.slice(from).join("."))
 		if (chosen !== undefined) return chosen
 	}

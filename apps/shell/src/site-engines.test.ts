@@ -72,6 +72,15 @@ describe("Site engines", () => {
 		expect(engineOf(shop, "https://www.amazon.com/gp/video", bothEngines)).toBe("WebKit")
 	})
 
+	it("keeps a choice for a single name or an address, and for no other address under it", () => {
+		const local = toggledEngine(new Map(), "http://localhost:8123/")
+		expect(engineOf(local, "http://localhost:9000/page", bothEngines)).toBe("WebKit")
+		const ip = toggledEngine(new Map(), "http://127.0.0.1:8123/")
+		expect(engineOf(ip, "http://127.0.0.1/", bothEngines)).toBe("WebKit")
+		expect(engineOf(new Map([["0.0.1", "WebKit"]]), "http://127.0.0.1/", bothEngines)).toBe("Chromium")
+		expect(engineOf(new Map([["com", "WebKit"]]), "https://example.com/", bothEngines)).toBe("Chromium")
+	})
+
 	it("keeps a choice under the listed entry the page falls under", () => {
 		expect(siteOf("https://play.max.com/")).toBe("max.com")
 		const max = toggledEngine(new Map(), "https://play.max.com/")
