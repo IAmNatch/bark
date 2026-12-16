@@ -244,9 +244,11 @@ const arc = Layer.succeed(Arc, {
 					spaces: [],
 					cookies: null,
 					extensions: [],
+					archived: 0,
 				},
 			}),
 		),
+	readArchive: Effect.succeed({ tabs: [], faviconFor: () => null }),
 	importCookies: () => Effect.die(new Error("Cookies were unchecked")),
 })
 
@@ -260,7 +262,13 @@ it("pins a tab imported from Arc to Arc's pinned page, with that page's title", 
 				yield* publishUntil("Arc's library", () => browser.state().arcImport?._tag === "Ready")
 				browser.run({
 					_tag: "ImportFromArc",
-					selection: { favorites: true, spaceIds: [], cookies: false, extensionIds: [] },
+					selection: {
+						favorites: true,
+						spaceIds: [],
+						archive: false,
+						cookies: false,
+						extensionIds: [],
+					},
 				})
 				yield* publishUntil("the import", () => browser.state().arcImport?._tag === "Done")
 				expect(browser.state().tabs.find((each) => each.zone === "Favorite")).toMatchObject({
