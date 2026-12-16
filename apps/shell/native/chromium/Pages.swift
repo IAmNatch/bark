@@ -270,8 +270,20 @@ private func focusPage(_ view: ChromiumView) -> Bool {
   }
   let found = renderer(view)
   if window.firstResponder !== found { window.makeFirstResponder(found ?? view.subviews.first ?? view) }
+  keyboardKept = found?.observe(\.isHidden) { renderer, _ in
+    // Chromium hides the renderer's view a moment after its tab is shown again (a tab in front
+    // of it closed), and AppKit gives a hidden view's keyboard to the window, where a key
+    // reaches nothing.
+    guard !renderer.isHidden, let window = renderer.window, window.firstResponder === window
+    else { return }
+    window.makeFirstResponder(renderer)
+  }
   return found != nil
 }
+
+/// The renderer's view Bark last gave the keyboard (`focusPage`), watched while Chromium hides and
+/// shows it: shown again with the keyboard nobody's, it is given it back.
+private var keyboardKept: NSKeyValueObservation?
 
 /// A smoke run's press on the page, delivered by AppKit as a person's is, as on a WebKit page: what a
 /// script dispatches carries no modifier keys, so only this shows where a ⌘-click opens its link, and
