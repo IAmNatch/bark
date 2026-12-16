@@ -15,7 +15,8 @@ well: WebKit cannot hold a key back from the page, as Chromium can.
 search in a Little Arc of its own, or goes to an open tab picked from the list. A Little Arc opens in the profile
 shown before the Private one, so ⌥⌘N does nothing while the Private profile is on screen.
 
-Links from other apps open in **Little Arc**: a small window of its own, in the profile on screen, with
+Links from other apps open in **Little Arc**: a small window of its own, in the profile on screen, which
+comes forward alone, leaving the main window where it was, with
 Back, Forward, Reload, the page's title, Copy Link and **Open in Bark**, which moves the page into the
 main window as a Today tab; so do ⌘O and making the window big (its green button, or a double-click on its
 title bar). ⌘W, ⌘R, ⌘[ and ⇧⌘C act on its page, and a copied link (⇧⌘C, ⌥⇧⌘C or Copy Link) is said in the

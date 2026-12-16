@@ -7,8 +7,11 @@ import AppKit
 public let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
 /// Brings Bark in front of the other apps, as showing a window of its own does, unless the run is headless
 /// (`Headless.swift`): it runs beside a person's own work, and the active app would take their typing.
+/// Only the window just made key (and main) comes forward, never all of Bark's: a Little Arc opened from
+/// another app stays apart from the main window, as Arc's does. `NSApp.activate` would raise them all.
 public func activateApp() {
-  if !headless { NSApp.activate(ignoringOtherApps: true) }
+  // Without `.activateAllWindows`, activation brings forward only the key and main windows.
+  if !headless { NSRunningApplication.current.activate(options: .activateIgnoringOtherApps) }
 }
 
 /// A site as a certificate, a sign-in or a dialog names it: the port only when it is not the scheme's own.
