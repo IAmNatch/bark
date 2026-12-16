@@ -110,6 +110,9 @@ jobs:
               if: runner.os == 'Linux'
               run: xvfb-run -a bun run dev --smoke
 
+            # The smoke builds only its own launcher: packaging takes the shell, compiled ahead of time.
+            - name: Build the shell
+              run: bun run build
             - name: Package Debian application
               if: runner.os == 'Linux'
               run: bun apps/shell/scripts/pack-desktop.ts
