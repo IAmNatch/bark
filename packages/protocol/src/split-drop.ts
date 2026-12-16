@@ -39,6 +39,21 @@ const PANE_EDGE_SHARE = 0.2
  */
 export const LINK_EDGE_BAND = 60
 
+/**
+ * The events the shell dispatches on a page's window to say whether its tab can take a pane now
+ * (`splitLinksAllowed`), which the split-link script in Bark's isolated world listens for
+ * (`split-link-page.ts`). An event is the one thing the shell's script and that world both see. Until the
+ * shell says so, as in a new document or a page that is no tab (Little Arc, Peek, a side panel), the page
+ * keeps every drop, so no link is lost to a split there is no room for. A page that sends the event itself
+ * only gives up its own drops: the shell still decides whether a pane opens.
+ */
+export const SPLIT_LINKS_ON = "bark-split-links-on"
+export const SPLIT_LINKS_OFF = "bark-split-links-off"
+
+/** What the shell runs in a tab's page to say whether it can take a pane now. */
+export const splitLinksAllowed = (allowed: boolean) =>
+	`(()=>{dispatchEvent(new Event(${JSON.stringify(allowed ? SPLIT_LINKS_ON : SPLIT_LINKS_OFF)}));return true})()`
+
 export interface Box {
 	readonly x: number
 	readonly y: number

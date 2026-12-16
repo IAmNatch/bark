@@ -24,7 +24,12 @@ export type PageClick = (
 	page: Page,
 	x: number,
 	y: number,
-	keys?: { readonly command?: boolean; readonly shift?: boolean; readonly option?: boolean },
+	keys?: {
+		readonly command?: boolean
+		readonly shift?: boolean
+		readonly option?: boolean
+		readonly right?: boolean
+	},
 ) => void
 
 /**
@@ -1284,6 +1289,7 @@ export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
 	page: Page,
 	click: PageClick,
 	type: PageKey,
+	editKeysUnchecked: Effect.Effect<string | undefined> = Effect.undefined,
 ) {
 	const browser = yield* Browser
 	const home = browser.activeTabId()
@@ -1365,9 +1371,45 @@ export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
 	yield* until("Escape to close the palette", () => browser.state().overlay === null)
 	yield* siteKeys("after the palette closed")
 
+	// The Edit menu's keys reach a field on the page: ⌘A selects its text and ⌘C copies it. Neither engine
+	// hands a ⌘ key the page left to the menu bar, and both did nothing. The copy is the page's alone: it
+	// leaves the clipboard of whoever runs the checks as it was.
+	// Chromium's view, in a window that is not key, takes a ⌘ key as typed and gives none back: a headless
+	// run's, with Bark never the active app, leaves them unchecked (`editKeysUnchecked` says why).
+	const unchecked = yield* editKeysUnchecked
+	if (unchecked !== undefined) console.log("⌘A and ⌘C went unchecked:", unchecked)
+	else {
+		yield* page.run(
+			`(()=>{const f=document.createElement("input");f.id="bark-check-edit";f.value="bark edit check";f.style.cssText=${JSON.stringify(TARGET)};document.body.appendChild(f);window.barkCheckCopied="";f.addEventListener("copy",(e)=>{e.preventDefault();window.barkCheckCopied=f.value.slice(f.selectionStart,f.selectionEnd)});return true})()`,
+		)
+		click(page, 80, 40)
+		const edited = (what: string, script: string, expected: string, send: () => void) =>
+			Effect.sync(send).pipe(
+				Effect.andThen(Effect.sleep(150)),
+				Effect.andThen(page.run(script)),
+				Effect.repeat({ until: (said) => said === expected, times: 30 }),
+				Effect.flatMap((said) =>
+					said === expected
+						? Effect.void
+						: Effect.die(
+								`${what} did nothing on the page's field: it said ${JSON.stringify(said)}`,
+							),
+				),
+			)
+		yield* edited(
+			"⌘A",
+			`(()=>{const f=document.getElementById("bark-check-edit");return document.activeElement===f?f.value.slice(f.selectionStart,f.selectionEnd):"focus on "+(document.activeElement?.id||document.activeElement?.tagName)+" "+document.hasFocus()})()`,
+			"bark edit check",
+			() => type("a", 0, "⌘"),
+		)
+		yield* edited("⌘C", "window.barkCheckCopied", "bark edit check", () => type("c", 8, "⌘"))
+		yield* page.run(`(()=>{document.getElementById("bark-check-edit")?.remove();return true})()`)
+	}
+
 	yield* page.run(`(()=>{document.getElementById("bark-check-keys")?.remove();return true})()`)
 	console.log(
 		"⌘K, ⌘Enter, ⌘B, / and ? reached the page clicked, after a tab switch and after the palette;",
+		unchecked === undefined ? "⌘A and ⌘C edited its field;" : "",
 		"Bark's ⌘S, ⌘T and ⌥⌘↓ stayed Bark's",
 	)
 })
@@ -1457,4 +1499,52 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 		"A page that kept ⌘F and ⌘P had them and Bark's find bar stayed shut; left alone ⌘F was Bark's;",
 		"⌘W stayed Bark's",
 	)
+})
+
+/** How many menus have opened in the run, and whether Bark is the active app (`testMenus`). */
+export interface MenusOpened {
+	readonly count: number
+	readonly active: boolean
+}
+
+/**
+ * A right-click on a page opens the page's menu (Back, Reload, Copy, Inspect), as in Chrome or Safari, in
+ * either engine. The press goes through AppKit as a person's does; the host shuts each menu as it opens and
+ * counts it (`testMenus`), which `menus` reads. Chromium's view drops a press in a window that is not key,
+ * as a headless run's is with Bark never the active app, so `dropsInactive` says the engine's page cannot
+ * be pressed there and its menu goes unchecked.
+ */
+export const checkPageMenu = Effect.fn("Trial.checkPageMenu")(function* (
+	page: Page,
+	click: PageClick,
+	menus: Effect.Effect<MenusOpened>,
+	dropsInactive: boolean,
+) {
+	const before = yield* menus
+	click(page, 80, 40, { right: true })
+	const after = yield* menus.pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: (now) => now.count > before.count, times: 100 }),
+	)
+	if (after.count > before.count) console.log("A right-click on the page opened its menu")
+	else if (dropsInactive && !after.active)
+		console.log("The page's right-click menu went unchecked: Bark is not the active app")
+	else return yield* Effect.die("A right-click on the page opened no menu")
+	// A tab's, as its row's right-click asks for it (`RightClickedTab`): Bark's own menu, over the window.
+	const browser = yield* Browser
+	const tab = browser.activeTabId()
+	if (tab === null) return yield* Effect.die("The check site is not the tab in front")
+	browser.run(ShellCommand.cases.ShowTabMenu.make({ id: tab, x: 40, y: 120 }))
+	const shown = yield* Effect.sync(() => browser.state().overlay?._tag === "Menu").pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: Boolean, times: 100 }),
+	)
+	if (!shown) return yield* Effect.die("A tab's right-click menu never opened")
+	browser.run(ShellCommand.cases.CloseOverlay.make({}))
+	const closed = yield* Effect.sync(() => browser.state().overlay === null).pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: Boolean, times: 100 }),
+	)
+	if (!closed) return yield* Effect.die("A tab's right-click menu never closed")
+	console.log("A right-click on a tab opened the tab's menu")
 })

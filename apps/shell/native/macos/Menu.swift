@@ -7,7 +7,7 @@ import BarkHost
 // A shortcut is shown beside its action, but the keyboard's are `beforePage`'s in `AppHost.swift`, which
 // meets each key first, and `afterPage`'s, which meets a key a page had and left: the menu bar's items never
 // run an action from a key, so none runs twice. AppKit's own items (Copy, Hide, Quit, Minimize) keep their
-// keys.
+// keys, and an Edit key a page left runs its item from `afterPage` too (`editKey`).
 
 private enum Picked {
   case action(String)
@@ -68,11 +68,51 @@ private let roles: [String: Selector] = [
   "front": #selector(NSApplication.arrangeInFront(_:)),
 ]
 
+/// The roles whose keys edit what has the keyboard (⌘A, ⌘C and the rest), which `editKey` runs.
+private let editing: Set<String> = [
+  "undo", "redo", "cut", "copy", "paste", "pasteAndMatchStyle", "delete", "selectAll",
+]
+
 public final class AppMenu: NSObject, NSMenuItemValidation {
   public static let shared = AppMenu()
 
+  /// The Edit menu's items with a key, as last installed.
+  private var editItems: [NSMenuItem] = []
+
+  /// Runs the Edit item `event` is the key of, as the menu bar would, and says whether there was one
+  /// that could act. A page's view hands a ⌘ key to its page first, and neither engine gives one the page
+  /// left back to the menu bar: ⌘A and ⌘C did nothing in a page. A key a page left comes back to
+  /// `afterPage` in `AppHost.swift`, which runs it here: a site's own ⌘A or ⌘Z stays the site's.
+  public func editKey(_ event: NSEvent) -> Bool {
+    // Chromium hands back a modifier's own press too, which has no characters to ask for.
+    guard event.type == .keyDown else { return false }
+    let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    guard held.contains(.command), let typed = event.charactersIgnoringModifiers?.lowercased(),
+      let item = editItems.first(where: {
+        $0.keyEquivalent == typed
+          && $0.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift]) == held
+      }),
+      let action = item.action
+    else { return false }
+    // To what has the keyboard of the key's window, as the menu bar sends it in the key window: a
+    // window a key reaches need not be key (a headless run's, behind another app).
+    var responder = (event.window ?? NSApp.keyWindow)?.firstResponder
+    while let each = responder, !each.responds(to: action) { responder = each.nextResponder }
+    guard let target = responder else { return false }
+    if let validator = target as? NSMenuItemValidation, !validator.validateMenuItem(item) {
+      return false
+    }
+    if !(target is NSMenuItemValidation), let validator = target as? NSUserInterfaceValidations,
+      !validator.validateUserInterfaceItem(item)
+    {
+      return false
+    }
+    return NSApp.sendAction(action, to: target, from: item)
+  }
+
   /// Puts up the menus the shell sent (`appMenu`), in place of those there were.
   public func install(_ cmd: Object) {
+    editItems = []
     let bar = NSMenu(title: "Main Menu")
     for menu in cmd["menus"] as? [Object] ?? [] {
       let title = menu["title"] as? String ?? ""
@@ -110,7 +150,9 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
           NSApp.servicesMenu = services
           menu.addItem(holder)
         } else if let action = roles[name] {
-          menu.addItem(shown(NSMenuItem(title: title, action: action, keyEquivalent: ""), item))
+          let entry = shown(NSMenuItem(title: title, action: action, keyEquivalent: ""), item)
+          if editing.contains(name) && !entry.keyEquivalent.isEmpty { editItems.append(entry) }
+          menu.addItem(entry)
         }
       case "action":
         guard let action = item["action"] as? String else { continue }

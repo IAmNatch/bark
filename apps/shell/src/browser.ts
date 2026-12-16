@@ -174,6 +174,7 @@ import {
 	pageTopOf,
 	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_WIDTH,
+	splitLinksAllowed,
 	type Scheme,
 	type ThemeColor,
 	type ThemeId,
@@ -272,7 +273,6 @@ import { Feedback } from "./feedback.ts"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
-import { splitLinksAllowed } from "./engine/split-link-page.ts"
 import {
 	autoPictureInPicture,
 	exitPageFullScreen,

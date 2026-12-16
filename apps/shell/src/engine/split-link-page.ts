@@ -1,3 +1,5 @@
+import { SPLIT_LINKS_OFF, SPLIT_LINKS_ON } from "@bark/protocol"
+
 /**
  * A link dragged onto a tab's page from outside it and let go within `band` of the page's edge opens in
  * Split View there (Bark's own; Arc takes no link over the page). Anywhere else the page keeps it, so a link
@@ -11,16 +13,6 @@
  * with `SplitLink` from `@bark/protocol`, opening only web addresses, at most one pane a second in the
  * window, and only ever panes in the page's own split, never tabs of its own.
  */
-
-/**
- * The events the shell dispatches on the page's window to say whether its tab can take a pane now
- * (`splitLinksAllowed`). An event is the one thing the shell's script and this world both see. Until the
- * shell says so, as in a new document or a page that is no tab (Little Arc, Peek, a side panel), the page
- * keeps every drop, so no link is lost to a split there is no room for. A page that sends the event itself
- * only gives up its own drops: the shell still decides whether a pane opens.
- */
-const SPLIT_LINKS_ON = "bark-split-links-on"
-const SPLIT_LINKS_OFF = "bark-split-links-off"
 
 /** What the page tells the shell: a link to open in Split View (`SplitLink`). */
 type Post = (channel: "splitLink", payload: unknown) => void
@@ -102,10 +94,6 @@ const installSplitLinks =
 			true,
 		)
 	}
-
-/** What the shell runs in a tab's page to say whether it can take a pane now. */
-export const splitLinksAllowed = (allowed: boolean) =>
-	`(()=>{dispatchEvent(new Event(${JSON.stringify(allowed ? SPLIT_LINKS_ON : SPLIT_LINKS_OFF)}));return true})()`
 
 /** The script as `isolated-page.ts` runs it, with `post` its own way of telling the shell. */
 export const splitLinkScript = (post: string, band: number) =>

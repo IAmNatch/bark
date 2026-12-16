@@ -166,6 +166,8 @@ private func placeOnActiveScreen(_ window: NSWindow) {
 }
 
 private var mainId: Int?
+/// How many menus have opened in a smoke run, which shuts each as it opens (`testMenus`).
+private var menusOpened = 0
 
 /// A window's shortcuts as the shell sent them (`window`, `shortcuts`): every key it binds, and of those
 /// the ones that are the page's first (Prefer Websites) and those the page gets once (Use Both). Every other
@@ -280,12 +282,13 @@ private func beforePage(_ event: NSEvent, window id: Int) -> Bool {
 }
 
 /// A key a page had and left, as each engine hands it back (CEF's `OnKeyEvent`, `bark_chromium_unhandled_key`;
-/// WebKit's second offer of it to `PageWebView`): Bark runs its shortcut when the window has one.
+/// WebKit's second offer of it to `PageWebView`): Bark runs its shortcut when the window has one, or else the
+/// Edit menu's item for it (⌘A, ⌘C), as the menu bar would in Chrome or Safari.
 private func afterPage(_ event: NSEvent) -> Bool {
   guard let id = event.window === content.window ? mainId : secondaryId(event.window),
     let binding = binding(event), !recording.contains(id),
     let keys = shortcuts[id], keys.all.contains(binding)
-  else { return false }
+  else { return AppMenu.shared.editKey(event) }
   if keys.useBoth.contains(binding) { offered[id] = nil }
   return run(binding, window: id)
 }
@@ -300,6 +303,29 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
   _ = NotificationCenter.default.addObserver(
     forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
   ) { _ in emit("Resigned", 0) }
+  // A smoke run's menu (a page's, on a right-click) is counted and shut: open, it would hold the run.
+  if smokeRun {
+    _ = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+    ) { note in
+      guard let menu = note.object as? NSMenu, menu !== NSApp.mainMenu else { return }
+      menusOpened += 1
+      // Asked to go before its loop runs, a menu stays: it is asked again, in that loop, until it goes.
+      var open = true
+      let ended = NotificationCenter.default.addObserver(
+        forName: NSMenu.didEndTrackingNotification, object: menu, queue: nil
+      ) { _ in open = false }
+      let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+        guard open else {
+          timer.invalidate()
+          NotificationCenter.default.removeObserver(ended)
+          return
+        }
+        menu.cancelTrackingWithoutAnimation()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+  }
   // While Bark is not the active app, another app becoming active or the Space changing may cover its window
   // or take it off screen with no word to Bark: the shell starts its looks afresh, as on resigning.
   for name in [
@@ -450,6 +476,10 @@ public func command(_ json: UnsafePointer<CChar>) {
         NSApp.postEvent(event, atStart: false)
       }
     }
+    return
+  }
+  if op == "testMenus" && smokeRun {
+    reply(cmd["serial"] as? Int ?? 0, ["count": menusOpened, "active": NSApp.isActive])
     return
   }
   // Answered once AppKit has handed on every key `testKey` queued before it, and Bark's shortcuts have

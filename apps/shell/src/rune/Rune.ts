@@ -64,6 +64,7 @@ import {
 	checkExtensionPopup,
 	checkPageKeptKeys,
 	checkPageKeys,
+	checkPageMenu,
 	checkPages,
 	checkRendererGone,
 	checkScrolledDraw,
@@ -703,11 +704,50 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
 				)
+				/** How many menus have opened, and whether Bark is the active app (`testMenus`). */
+				const menusOpened = ask({ op: "testMenus", id: windowId }).pipe(
+					Effect.map((said) => {
+						const reply = typeof said === "object" && said !== null ? said : {}
+						return {
+							count: "count" in reply && typeof reply.count === "number" ? reply.count : 0,
+							active: !("active" in reply) || reply.active !== false,
+						}
+					}),
+					Effect.orDie,
+				)
+				// A right-click opens the page's menu, and a tab's; neither needs the window key.
+				yield* checkPageMenu(
+					page,
+					(target, x, y, keys) =>
+						write(
+							JSON.stringify({
+								op: "testClick",
+								id: target.id,
+								x,
+								y,
+								...keys,
+								...pressedIn(target),
+							}),
+						),
+					menusOpened,
+					pagesName === "Chromium",
+				)
 				// A site's shortcuts reach its page, and Bark's stay Bark's, typed as a person types them. The
 				// page is clicked in a hidden window too: AppKit hands it a press however the window is shown.
 				const clickPage: PageClick = (target, x, y) =>
 					write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) }))
-				yield* checkPageKeys(page, clickPage, typeKey)
+				yield* checkPageKeys(
+					page,
+					clickPage,
+					typeKey,
+					pagesName === "Chromium"
+						? Effect.map(menusOpened, ({ active }) =>
+								active
+									? undefined
+									: "Bark is not the active app, where Chromium takes them as typed",
+							)
+						: Effect.undefined,
+				)
 				// A page's use of Bark's keys wins, but for the keys that manage Bark.
 				yield* checkPageKeptKeys(page, clickPage, typeKey)
 				// What a page asks of its browser beyond the checks above, after the keys, whose page has the keyboard from its own click (`tests/page-features.tsv`).

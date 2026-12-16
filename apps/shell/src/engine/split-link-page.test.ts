@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { splitLinksAllowed, splitLinkScript } from "./split-link-page.ts"
+import { splitLinksAllowed } from "@bark/protocol"
+import { splitLinkScript } from "./split-link-page.ts"
 
 /**
  * A page with just enough of the DOM for the script, `1000` by `600`, running the same self-contained

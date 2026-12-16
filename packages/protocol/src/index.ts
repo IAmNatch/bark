@@ -254,8 +254,11 @@ export {
 	proposeSplitDrop,
 	SIDEBAR_DROP_BAND,
 	sizesWithPane,
+	SPLIT_LINKS_OFF,
+	SPLIT_LINKS_ON,
 	SplitDropTarget,
 	SplitLink,
+	splitLinksAllowed,
 } from "./split-drop.ts"
 export {
 	isItemTab,
