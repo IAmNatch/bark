@@ -17,6 +17,8 @@ import {
 	grainOpacity,
 	averageColor,
 	windowVeil,
+	menuSurfaceOf,
+	sidebarColors,
 } from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
@@ -454,8 +456,12 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	attrs["cedar-deep"] = turn("#78280a")
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
-	// and a row of it under the pointer and pressed (`.new-menu-row:active`).
-	attrs["new-menu"] = mixOklab(ink.accent, 0.16, "#120707")
+	// and a row of it under the pointer and pressed (`.new-menu-row:active`). The card is always
+	// `MENU_STEP` darker than the sidebar it opens over, however deep the theme is.
+	attrs["new-menu"] = menuSurfaceOf(
+		mixOklab(ink.accent, 0.16, "#120707"),
+		sidebarColors(tokens.colors, backdrop.scheme, opacity),
+	)
 	attrs["new-menu-hover"] = mixSrgb(ink.accent, 0.18, "#392c28")
 	attrs["new-menu-press"] = mixSrgb(attrs["new-menu-hover"], 0.92, "#ffffff")
 	Object.assign(attrs, tabPaint(tokens.accent, tokens.light))
