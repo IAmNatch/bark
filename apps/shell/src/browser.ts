@@ -1093,7 +1093,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						siteEngines = movedToWebKit(siteEngines, url)
 						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
 						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
-						if (isShown(open.id)) showToast("MovedToWebKit", engineSiteOf(url))
+						// A toast publishes the new choice; with none, Site Controls of another of its tabs hears it.
+						if (!(isShown(open.id) && showToast("MovedToWebKit", engineSiteOf(url)))) publish()
 					}),
 				),
 				Match.exhaustive,

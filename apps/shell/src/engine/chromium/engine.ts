@@ -145,7 +145,7 @@ const watchedKeySystems = [
  * world (`Runtime.addBinding`), with the binding taken before the page's own scripts run. It runs once a
  * document: `bark-chromium` runs it again in a document that came before it was installed.
  */
-const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); if (window[ran]) return; window[ran] = true; const send = window.__barkMedia; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)}, ${ANSWER_WITHIN_MS})(post); (${installMedia.toString()})()(post) })()`
+const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); const send = window.__barkMedia; if (window[ran] || typeof send !== "function") return; window[ran] = true; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)}, ${ANSWER_WITHIN_MS})(post); (${installMedia.toString()})()(post) })()`
 
 /**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
