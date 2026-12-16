@@ -74,6 +74,12 @@ const browser: BrowserState = {
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: 260,
 	addressBar: "TopBar",
 	overlay: { _tag: "Palette", mode: "NewTab" },
@@ -119,6 +125,8 @@ const browser: BrowserState = {
 	siteSearches: [],
 	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
 }
 
 const archived = (id: string, title: string, url: string): ArchivedTab => ({

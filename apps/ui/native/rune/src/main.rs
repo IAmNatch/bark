@@ -18,6 +18,7 @@ mod pseudo;
 mod rate;
 #[cfg(target_os = "macos")]
 mod reader;
+mod reveal;
 mod select;
 mod shell;
 #[cfg(target_os = "macos")]
@@ -79,6 +80,8 @@ enum Line {
     /// line that asks the host for a snapshot of it (`patch-lost`, `surface-lost <id>`).
     Lost(String),
     Sidebar(Option<f32>),
+    /// Where the floating sidebar's left edge is while it slides (`floating <x>`).
+    Floating(f32),
     Click(Id),
     Command(CString),
     Skip,
@@ -128,6 +131,9 @@ fn read(line: String, gradients: &mut Gradients) -> Line {
     }
     if let Some(value) = line.strip_prefix("sidebar ") {
         return Line::Sidebar(value.parse::<f32>().ok());
+    }
+    if let Some(value) = line.strip_prefix("floating ") {
+        return value.parse::<f32>().map_or(Line::Skip, Line::Floating);
     }
     if let Some(id) = line.strip_prefix("click ").and_then(|v| v.parse().ok()) {
         return Line::Click(id);
@@ -211,6 +217,9 @@ struct Tree {
     pad: Option<(bool, Pixels)>,
     address_hover: bool,
     sidebar_left: Option<f32>,
+    /// The floating sidebar's left edge as the shell last slid it, or `None` before it first did: then it
+    /// rests where its `floating` margin puts it.
+    floating_left: Option<f32>,
     pointer: [f32; 2],
     pointed_row: Option<Id>,
     dial: Option<(f32, Option<f32>)>,
@@ -231,6 +240,29 @@ struct Tree {
     refocusing: bool,
     held: Vec<(String, u32)>,
     anchors: HashMap<Id, Rect>,
+    // The open row (`follow`), and whether the sidebar's list has yet to bring it into view
+    // (`reveal.rs`). Where that row and its list were laid out, and how far the list is scrolled.
+    follow: Option<Id>,
+    // The last row of a tab opened behind the page, and the row the list is to bring into view.
+    behind: Option<Id>,
+    follow_target: Option<Id>,
+    follow_due: bool,
+    // Frames to wait from the patch: one lays it out, and the next hears where layout put a
+    // row that moved before its `poll` may act on it.
+    follow_wait: u8,
+    // With how far the list was scrolled as layout put it there, which a glide moves on from.
+    follow_row: Option<(Id, [f32; 4], f32)>,
+    follow_scroll: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
+    // The tab the open row is the row of (`follow`'s value): the same tab moving to another row,
+    // as a folder opens or shuts, is not a new open row.
+    follow_tab: Option<String>,
+    // Whether the sidebar is hidden, and whether a row it was to bring into view came while it was:
+    // shown again, it brings that one in, and moves for nothing else.
+    sidebar_hidden: bool,
+    missed: bool,
+    // When the person last scrolled the list with the wheel or trackpad: a row opened as they do, or
+    // just after, leaves the list to them.
+    wheeled: Option<std::time::Instant>,
     dragging: bool,
     suppress_click: Option<Id>,
     // The field that had the keyboard when the pointer last moved over a `holdFocus` part.
@@ -251,6 +283,9 @@ struct Tree {
     // What a part draws over the whole window while it is open: a select's menu.
     floats: RefCell<Vec<El>>,
 }
+
+/// How long after the person last scrolled the sidebar's list it may move on its own again.
+const WHEEL_QUIET_MS: u64 = 600;
 
 impl Tree {
     /// A snapshot is the whole tree: what it leaves out is gone, as the patches that were lost
@@ -279,7 +314,20 @@ impl Tree {
             self.echoes.remove(&id);
             self.lengths.remove(&id);
             self.anchors.remove(&id);
+            // A dropped row is no longer the open one: if it comes back, it is a new one to show.
+            if self.follow == Some(id) {
+                self.follow = None;
+            }
+            if self.behind == Some(id) {
+                self.behind = None;
+            }
+            if self.follow_target == Some(id) {
+                self.follow_due = false;
+            }
         }
+        let mut opened: Option<(Id, String)> = None;
+        let mut behind_opened: Option<Id> = None;
+        let mut sidebar_change: Option<bool> = None;
         for mut item in patch.put {
             if item.class("intro") && item.attrs.contains_key("hidden") {
                 self.intro = None;
@@ -360,6 +408,9 @@ impl Tree {
                 }
             }
             if item.attrs.contains_key("anchor")
+                || item.attrs.contains_key("follow")
+                || item.attrs.contains_key("followList")
+                || item.attrs.contains_key("followBehind")
                 || item.attrs.contains_key("range")
                 || item.class("te-pad")
                 || item.class("new-button")
@@ -406,9 +457,100 @@ impl Tree {
             {
                 self.closed.push(item.id);
             }
+            // A row that stops being the open one (a Favorite was opened, or ⌘T's bar) is one to
+            // show again when it is next.
+            let stops = |key: &str, mark: Option<Id>| {
+                mark == Some(item.id) && !item.attrs.contains_key(key)
+            };
+            let (unfollowed, unbehind) = (
+                stops("follow", self.follow),
+                stops("followBehind", self.behind),
+            );
+            if unfollowed {
+                self.follow = None;
+            }
+            if unbehind {
+                self.behind = None;
+            }
+            // Nor is it to be brought into view any more, if it was on its way.
+            if (unfollowed || unbehind) && self.follow_target == Some(item.id) {
+                self.follow_due = false;
+            }
+            if item.class("sidebar") && item.attrs.contains_key("hidden") != self.sidebar_hidden {
+                sidebar_change = Some(item.attrs.contains_key("hidden"));
+            }
+            // Another row became the open one: the list brings it into view once it is laid out.
+            // A tab opened behind the page does too, unless the open row changed with it.
+            if let Some(tab) = item.attrs.get("follow")
+                && self.follow != Some(item.id)
+            {
+                self.follow = Some(item.id);
+                opened = Some((item.id, tab.clone()));
+            } else if item.attrs.contains_key("followBehind") && self.behind != Some(item.id) {
+                self.behind = Some(item.id);
+                behind_opened = Some(item.id);
+            }
             item.version = self.revision;
             self.nodes.insert(item.id, item);
         }
+        if let Some(hidden) = sidebar_change {
+            self.sidebar_hidden = hidden;
+        }
+        match opened {
+            // The open tab's row is another node now (its folder opened or shut): where the list was
+            // to bring it in, it brings in that node; otherwise it stays.
+            Some((row, tab)) if self.follow_tab.as_ref() == Some(&tab) => {
+                if self.follow_due {
+                    self.follow_target = Some(row);
+                }
+                self.follow_tab = Some(tab);
+            }
+            Some((row, tab)) => {
+                self.aim_follow(row);
+                self.follow_tab = Some(tab);
+            }
+            None => {
+                if self.follow.is_none() {
+                    self.follow_tab = None;
+                }
+                if let Some(row) = behind_opened {
+                    self.aim_follow(row);
+                }
+            }
+        }
+        // Shown again after a row opened while it was away, it brings that row in; else it stays.
+        if sidebar_change == Some(false)
+            && std::mem::take(&mut self.missed)
+            && let Some(open) = self
+                .follow_target
+                .filter(|row| [self.follow, self.behind].contains(&Some(*row)))
+                .or(self.follow)
+        {
+            self.aim_follow(open);
+        }
+    }
+
+    /// Makes `row` the one the list brings into view. What was known of where it is goes: a virtual
+    /// row scrolled off since keeps the place it was last drawn, and the frame that draws it now, if
+    /// any, says again.
+    fn aim_follow(&mut self, row: Id) {
+        self.missed |= self.sidebar_hidden;
+        self.follow_target = Some(row);
+        self.follow_due = !self.dragging;
+        self.follow_wait = 2;
+        self.follow_row = None;
+        if let Some(rect) = self.anchors.get(&row) {
+            rect.set([0.; 4]);
+        }
+    }
+
+    /// Whether `part` is `id` or holds it.
+    fn holds(&self, part: Id, id: Id) -> bool {
+        part == id
+            || self
+                .nodes
+                .get(&part)
+                .is_some_and(|n| n.children.iter().any(|c| self.holds(*c, id)))
     }
 
     // A roving group keeps its one Tab stop on the selected part. When the keyboard is
@@ -429,6 +571,69 @@ impl Tree {
         if let Some(next) = next {
             tx.focus(next.to_string(), tx.focus_visible());
         }
+        // The next frame's `poll` brings a new open row into view from this patch's layout.
+        if self.follow_due {
+            tx.wake_after(std::time::Duration::ZERO)
+        }
+    }
+
+    /// Scrolls the sidebar's list just far enough to show the whole open row, on Arc's 0.22 s
+    /// curve, from the frame after the patch that opened it: that patch's frame lays it out, and
+    /// lands at once. A row that has no layout then, a virtual row far off, jumps into view.
+    pub(crate) fn reveal_open_row(&mut self, tx: &mut rune::Tx) -> bool {
+        let Some(row) = self.follow_target.filter(|_| self.follow_due) else {
+            return false;
+        };
+        if self.follow_wait > 0 {
+            self.follow_wait -= 1;
+            tx.wake_after(std::time::Duration::ZERO);
+            return false;
+        }
+        // Not while the person drags in the sidebar, nor while they scroll the list, or just after.
+        if self.dragging
+            || self
+                .wheeled
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(WHEEL_QUIET_MS))
+        {
+            self.follow_due = false;
+            return false;
+        }
+        // Where layout put it when it moved, else where it was drawn: a row that only became the
+        // open one reports no new layout.
+        let drawn = |id: Id| self.anchors.get(&id).map(Live::get).filter(|r| r[3] > 0.);
+        let at = self.follow_scroll.get();
+        let laid = self
+            .follow_row
+            .filter(|(id, _, _)| *id == row)
+            .map(|(_, r, scrolled)| (r, scrolled))
+            .or_else(|| drawn(row).map(|r| (r, at.offset[1])));
+        let list = self
+            .nodes
+            .values()
+            .find(|n| {
+                n.attrs.contains_key("followList") && n.children.iter().any(|c| self.holds(*c, row))
+            })
+            .map(|n| n.id);
+        let (Some(([_, y, _, h], scrolled)), Some((list, [_, top, _, height]))) =
+            (laid, list.and_then(|list| Some((list, drawn(list)?))))
+        else {
+            self.follow_due = false;
+            tx.scroll_into_view(row.to_string());
+            return true;
+        };
+        self.follow_due = false;
+        let shown = if at.viewport[1] > 0. {
+            at.viewport[1]
+        } else {
+            height
+        };
+        let start = y - top + scrolled;
+        let Some(to) = reveal::origin(start, start + h, at.offset[1], shown, at.max[1]) else {
+            return false;
+        };
+        tx.animated();
+        tx.scroll_to_with(list.to_string(), 0., to, reveal::FOLLOW);
+        true
     }
 
     // The options a select shows beside `id`: all of them when open, its choice when closed.
@@ -530,7 +735,8 @@ impl Tree {
             event["alt"] = json!(mods.alt);
             event["ctrl"] = json!(mods.ctrl);
         }
-        if kind == "mouseenter" {
+        // While the sidebar is hidden, a leave says where the pointer went too (`edge-window`).
+        if kind == "mouseenter" || kind == "mouseleave" {
             event["x"] = json!(self.pointer[0]);
             event["y"] = json!(self.pointer[1]);
         }
@@ -847,6 +1053,19 @@ impl Tree {
         }
         if let Some(bounds) = target.as_ref().or_else(|| self.anchors.get(&id)) {
             el = el.drawn_rect_into(bounds);
+        }
+        // The open row and the list that shows it say where they are laid out (`reveal.rs`).
+        if attr("follow").is_some() || attr("followBehind").is_some() {
+            el = el.on_layout_tx(move |s: &mut Tree, rect, tx| {
+                if s.follow_target == Some(id) {
+                    s.follow_row = Some((id, rect, s.follow_scroll.get().offset[1]));
+                }
+                tx.live_only();
+            });
+        }
+        if attr("followList").is_some() {
+            let at = self.follow_scroll.clone();
+            el = el.on_scroll_offset(move |pos| at.set(pos));
         }
         if let Some(image) = &item.gradient {
             if !class("ob-window") && !class("ob-swatch") && item.wash(1.).is_none() {
@@ -1241,6 +1460,15 @@ impl Tree {
                     tx.live_only();
                 })
         } else if handles("mouseenter") || handles("mouseleave") {
+            // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
+            // follows the pointer everywhere in the window, which the main window hears nowhere else, so
+            // each enter and leave says where the pointer was (`EdgeZones`).
+            if class("edge-window") {
+                el = el.on_pointer_move_local(|s: &mut Tree, p, tx| {
+                    s.pointer = [p.window_x, p.window_y];
+                    tx.live_only();
+                });
+            }
             el = el.on_hover_change(move |s: &mut Tree, over, tx| {
                 s.event(id, if over { "mouseenter" } else { "mouseleave" });
                 tx.live_only()
@@ -1320,9 +1548,10 @@ impl Tree {
             }
         }
         if class("profile-viewport") || class("tab-scroll") {
-            el = el.on_wheel(move |_: &mut Tree, w, tx| {
+            el = el.on_wheel(move |s: &mut Tree, w, tx| {
                 tx.live_only();
                 let Some((x, y)) = sideways(w.dx, w.dy, w.precise, w.mods.shift) else {
+                    s.wheeled = Some(std::time::Instant::now());
                     return false;
                 };
                 println!(
@@ -1468,7 +1697,14 @@ impl Tree {
             Some("end") => el.justify_end(),
             _ => el,
         };
-        if let Some(left) = self.sidebar_left
+        // `.sidebar.floating`: out over the page, `floating` in from the window's edges, and where the
+        // shell slides it.
+        if class("sidebar")
+            && let Some(rest) = number("floating")
+        {
+            let left = self.floating_left.unwrap_or(rest);
+            el = el.pin(Some(left), Some(rest), None, Some(rest));
+        } else if let Some(left) = self.sidebar_left
             && class("sidebar")
         {
             el = el
@@ -1597,12 +1833,20 @@ fn sideways(dx: f32, dy: f32, precise: bool, shift: bool) -> Option<(f32, f32)> 
     Some(if shifted { (-dy, 0.) } else { (-dx, -dy) })
 }
 
-fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if let Some(name) = fields::document_key(e) {
+        // A shortcut names the key as printed on it, as a page's key code does: Shift+Ctrl+2 is
+        // ⇧⌘2 (Ctrl standing for ⌘ here), not the ⇧⌘@ the layout types.
         #[cfg(not(target_os = "macos"))]
-        if bark_desktop::shortcut(name, e.mods.ctrl, e.mods.shift, e.mods.alt) {
-            return true;
+        {
+            let base = e.mods.shift.then(|| tx.key_base()).flatten().map(String::from);
+            let key = base.as_deref().unwrap_or(name);
+            if bark_desktop::shortcut(key, e.mods.ctrl, e.mods.shift, e.mods.alt) {
+                return true;
+            }
         }
+        #[cfg(target_os = "macos")]
+        let _ = tx;
         tree.key(0, name, e.mods);
     }
     false
@@ -1731,6 +1975,11 @@ fn main() {
                 // `at <seconds>` schedules the patches after it on the virtual clock.
                 if let Some(seconds) = line.strip_prefix("at ") {
                     at = seconds.trim().parse::<f64>().ok();
+                    continue;
+                }
+                // `floating <x>` poses the floating sidebar's slide, as the shell's clock does.
+                if let Some(left) = line.strip_prefix("floating ") {
+                    tree.floating_left = left.trim().parse::<f32>().ok();
                     continue;
                 }
                 let patch = gradients.decode(&line).expect("fixture patch");
@@ -1879,11 +2128,18 @@ fn main() {
             .edits
             .iter()
             .find_map(|(&id, edit)| edit.focused.then_some(id));
-        if let Some(previous) = rt.state.focused.replace(focused)
+        let previous = rt.state.focused.replace(focused);
+        if let Some(previous) = previous
             && Some(previous) != focused
             && rt.state.edits.contains_key(&previous)
         {
             rt.state.event(previous, "blur")
+        }
+        // A field that has just taken the keyboard, by a click or by Tab.
+        if let Some(now) = focused
+            && previous != Some(now)
+        {
+            rt.state.event(now, "focus")
         }
         if bench && drawn != rt.state.revision {
             drawn = rt.state.revision;
@@ -1953,6 +2209,10 @@ fn main() {
                         tx.instant();
                         tree.sidebar_left = left;
                     }),
+                    Line::Floating(left) => handle.update(move |tree, tx| {
+                        tx.instant();
+                        tree.floating_left = Some(left);
+                    }),
                     Line::Click(id) => handle.update(move |tree, _| tree.click.set(Some(id))),
                     Line::Command(cmd) => handle.update_if(move |_, _tx| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
@@ -1981,6 +2241,17 @@ mod tests {
     #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn bark_pointer_check() -> i32;
+        fn bark_floating_check() -> i32;
+    }
+
+    // The hidden sidebar out over the pages (`FloatingCover` in `Window.swift`): a press where it covers
+    // them goes past the pages cut for it to Rune's view, which draws it, or to a popup or a surface over
+    // it, and elsewhere to the page.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_press_over_the_floating_sidebar_goes_past_the_pages_to_it() {
+        // SAFETY: the check builds its own views and puts back the shared cover and page test it changes.
+        assert_eq!(unsafe { bark_floating_check() }, 0);
     }
 
     #[test]

@@ -4,10 +4,10 @@ import BarkHost
 // Bark sends the full menu whenever it changes. A selection returns as app-action to
 // rune/Rune.ts, where Bark routes the action to the focused window.
 //
-// A shortcut is shown beside its action, but the keyboard's are `shortcut`'s in `AppHost.swift`, which
-// takes each key first: the menu bar never runs an action from a key, so none runs twice, and a key
-// that monitor leaves (in a Little Arc, say) stays the page's. AppKit's own items (Copy, Hide, Quit,
-// Minimize) keep their keys, and the Edit menu's run from the keyboard too (`editKey`).
+// A shortcut is shown beside its action, but the keyboard's are `beforePage`'s in `AppHost.swift`, which
+// meets each key first, and `afterPage`'s, which meets a key a page had and left: the menu bar's items never
+// run an action from a key, so none runs twice. AppKit's own items (Copy, Hide, Quit, Minimize) keep their
+// keys, and an Edit key a page left runs its item from `afterPage` too (`editKey`).
 
 private enum Picked {
   case action(String)
@@ -38,6 +38,8 @@ func menuKey(_ glyphs: String?) -> (key: String, modifiers: NSEvent.ModifierFlag
     case "⌫": key = "\u{8}"
     case "←": key = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
     case "→": key = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+    case "↑": key = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+    case "↓": key = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
     default: key = String(glyph).lowercased()
     }
   }
@@ -78,11 +80,9 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
   private var editItems: [NSMenuItem] = []
 
   /// Runs the Edit item `event` is the key of, as the menu bar would, and says whether there was one
-  /// that could act. A page's view hands a ⌘ key to its page first, and neither engine gave one the page
-  /// left back to the menu bar: ⌘A and ⌘C did nothing in a page. The keyboard monitor runs it before any
-  /// view (`AppHost.swift`), for a WebKit page, Rune's fields and a panel's; a WebKit page still sees the
-  /// `copy`, `cut` and `paste` events the action fires. A Chromium page has the key first and gives back
-  /// what it leaves (`bark_edit_key`).
+  /// that could act. A page's view hands a ⌘ key to its page first, and neither engine gives one the page
+  /// left back to the menu bar: ⌘A and ⌘C did nothing in a page. A key a page left comes back to
+  /// `afterPage` in `AppHost.swift`, which runs it here: a site's own ⌘A or ⌘Z stays the site's.
   public func editKey(_ event: NSEvent) -> Bool {
     // Chromium hands back a modifier's own press too, which has no characters to ask for.
     guard event.type == .keyDown else { return false }
@@ -200,11 +200,4 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
       FileHandle.standardOutput.write(Data("select-at \(target) \(index)\n".utf8))
     }
   }
-}
-
-/// A key a Chromium page had first and left (`on_key_event` in `chromium/src/macos.rs`): an Edit menu key
-/// runs its item, as the menu bar would. Says whether one ran.
-@_cdecl("bark_edit_key")
-public func editKey(_ event: UnsafeMutableRawPointer) -> Bool {
-  AppMenu.shared.editKey(Unmanaged<NSEvent>.fromOpaque(event).takeUnretainedValue())
 }

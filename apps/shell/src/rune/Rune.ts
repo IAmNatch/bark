@@ -54,6 +54,7 @@ import {
 	checkEarlyPopup,
 	checkElectronSignIns,
 	checkExtensionPopup,
+	checkPageKeptKeys,
 	checkPageKeys,
 	checkPageMenu,
 	checkPages,
@@ -61,6 +62,7 @@ import {
 	checkScrolledDraw,
 	checkWidevine,
 	checkWidevineHandoff,
+	type PageClick,
 	type PageKey,
 } from "../engine/trial/pages.ts"
 
@@ -89,6 +91,35 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		let attached = false
 		let slideId = 0
 		let sidebarTick: ((progress: number) => void) | undefined
+		/**
+		 * Moves the docked sidebar (`sidebar`) or the floating one (`floating`) with the window's display link
+		 * (`sidebarClock`), to where `move` says at each tick: Rune's line for it, at the left edge it returns.
+		 * One clock serves both, so a slide that starts stops the one under way. The docked sidebar's line ends
+		 * with `end`, which hands it back to the layout; the floating one stays where its last tick put it,
+		 * out of sight after a hide until the state that hides it arrives.
+		 */
+		const slide = (
+			line: "sidebar" | "floating",
+			duration: number,
+			move: (progress: number) => number,
+		) => {
+			const generation = ++slideId
+			const clock = (ms: number) =>
+				write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
+			const tick = (progress: number) => {
+				const left = move(progress)
+				if (progress < 1 || line === "floating") write(line + " " + left)
+			}
+			sidebarTick = tick
+			tick(0)
+			clock(duration)
+			return () => {
+				if (sidebarTick !== tick) return
+				sidebarTick = undefined
+				clock(0)
+				if (line === "sidebar") write("sidebar end")
+			}
+		}
 		let windowId: number | undefined
 		let overlayId: number | undefined
 		let toolbarId: number | undefined
@@ -234,7 +265,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				text,
 				glyph,
 				dark: paint.scheme === "dark",
-				failed: toast.kind === "WindowFailed",
+				// No tick on a toast that says something failed, or that asks for a key (Use Both's).
+				failed: toast.kind === "WindowFailed" || toast.kind === "PressAgain",
 				ink: paint["ink-text"],
 				muted: paint["ink-muted"],
 				accent: paint["ink-accent"],
@@ -384,29 +416,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							platform.holdsQuit && { quits: { asked: () => !unasked, answered: answerQuit } }),
 						prefersReducedMotion: () => reduceMotion,
 						...(platform.sidebarClock && {
-							animateSidebar(duration, move) {
-								const generation = ++slideId
-								const clock = (ms: number) =>
-									write(
-										JSON.stringify({
-											op: "sidebarClock",
-											id: windowId,
-											generation,
-											duration: ms,
-										}),
-									)
-								sidebarTick = (progress) => {
-									const left = move(progress)
-									if (progress < 1) write("sidebar " + left)
-								}
-								sidebarTick(0)
-								clock(duration)
-								return () => {
-									sidebarTick = undefined
-									clock(0)
-									write("sidebar end")
-								}
-							},
+							animateSidebar: (duration, move) => slide("sidebar", duration, move),
+							animateFloatingSidebar: (duration, move) => slide("floating", duration, move),
 						}),
 						appearance: appearance.current,
 						appearanceChanges: appearance.changes,
@@ -691,10 +702,11 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				)
 				// A site's shortcuts reach its page, and Bark's stay Bark's, typed as a person types them. The
 				// page is clicked in a hidden window too: AppKit hands it a press however the window is shown.
+				const clickPage: PageClick = (target, x, y) =>
+					write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) }))
 				yield* checkPageKeys(
 					page,
-					(target, x, y) =>
-						write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) })),
+					clickPage,
 					typeKey,
 					pagesName === "Chromium"
 						? Effect.map(menusOpened, ({ active }) =>
@@ -704,6 +716,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							)
 						: Effect.undefined,
 				)
+				// A page's use of Bark's keys wins, but for the keys that manage Bark.
+				yield* checkPageKeptKeys(page, clickPage, typeKey)
 				// What a page asks of its browser beyond the checks above, after the keys, whose page has the keyboard from its own click (`tests/page-features.tsv`).
 				yield* checkFileUpload(page)
 				yield* checkPermissionPrompts(page)

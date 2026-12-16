@@ -115,6 +115,30 @@ export { Channel } from "./channels.ts"
 export { MenuEntry, MenuId, OpenMenu } from "./menu.ts"
 export { Toast, ToastKind } from "./toast.ts"
 export {
+	actionOnKeys,
+	boundShortcuts,
+	type BoundShortcut,
+	chordOf,
+	chordOfQuery,
+	defaultPriority,
+	KeyBindings,
+	knownBindings,
+	NO_KEY_BINDINGS,
+	PREFER_BARK_BY_DEFAULT,
+	priorityOf,
+	resetShortcut,
+	SHORTCUT_PRIORITIES,
+	shortcutChanged,
+	shortcutMatchesQuery,
+	shortcutOf,
+	ShortcutPriority,
+	shortcutPriorityDescription,
+	shortcutPriorityLabel,
+	unbindableReason,
+	withPriority,
+	withShortcut,
+} from "./shortcuts.ts"
+export {
 	FeedbackDiagnostics,
 	FeedbackFiled,
 	FeedbackKind,
@@ -294,6 +318,31 @@ export {
 	SIDEBAR_MIN_WIDTH,
 	SIDEBAR_WIDTH,
 } from "./sidebar.ts"
+export {
+	FLOATING_EDGE,
+	FLOATING_EDGE_IDLE,
+	FLOATING_HIDE_CURVE,
+	FLOATING_HIDE_MS,
+	FLOATING_MARGIN,
+	FLOATING_RADIUS,
+	FLOATING_RELEASE_WAIT_MS,
+	FLOATING_BESIDE_WAIT_MS,
+	FLOATING_REVEAL_MS,
+	FLOATING_SHADOW,
+	FloatingEdge,
+	type FloatingEdgeContext,
+	type FloatingEdgeEffect,
+	type FloatingEdgeInput,
+	type FloatingFrame,
+	floatingEdgeOut,
+	floatingKeep,
+	floatingOffset,
+	floatingRest,
+	floatingSpringAt,
+	fromSidebarEdge,
+	type SidebarSide,
+	stepFloatingEdge,
+} from "./floating-sidebar.ts"
 export { MOD_STATE_LIMIT } from "./mod-state.ts"
 export {
 	ONE_PASSWORD_MOD,

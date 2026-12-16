@@ -185,6 +185,11 @@ export const pinnedDropClass = (
  */
 export interface Pane {
 	readonly activeTabId: TabId | null
+	/**
+	 * The tab on screen. While ⌘T's bar takes `activeTabId` (and its fill), the tab is still the page
+	 * shown, so it is still the current one to assistive technology, and a shut folder still shows it.
+	 */
+	readonly shownTabId: TabId | null
 	readonly dropSlot: DropSlot | null
 	/** What is being dragged in the active pane. */
 	readonly dragging: Dragged | null
@@ -206,11 +211,13 @@ export interface Pane {
 	readonly folds: boolean
 	/** The folder whose header the pointer is on, which is measured for its preview. */
 	readonly hoveredFolder: FolderId | null
+	/** The last tab a link opened behind the page, whose row the list brings into view. */
+	readonly openedBehind: TabId | null
 }
 
 /**
  * What a row draws from beyond its tab, in the order its cache compares them: whether it is the active
- * tab, marked as driven, and the drop line on it. Not `h`, which is new every
+ * tab (drawn open, and the page on screen), opened behind, marked as driven, and the drop line on it. Not `h`, which is new every
  * render: a row is elements alone, whose builders do not keep it, so one drawn with an earlier `h` is
  * still good.
  */
@@ -218,6 +225,8 @@ const rowDeps = (tab: Tab, pane: Pane, drop: string | false, index: number) => [
 	index,
 	tab.id === pane.activeTabId,
 	pane.picks.includes(tab.id),
+	tab.id === pane.shownTabId,
+	tab.id === pane.openedBehind,
 	tab.id === pane.renamingTab && `edit:${pane.tabName ?? ""}`,
 	tab.id === pane.pinHover,
 	drivenOf(pane, tab),
@@ -261,7 +270,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 			.attrs({
 				title: titleOf(tab),
 				"aria-label": titleOf(tab),
-				"aria-current": tab.id === pane.activeTabId ? "page" : undefined,
+				"aria-current": tab.id === pane.shownTabId ? "page" : undefined,
 			})
 			.attr("data-select-tab", tab.id)
 			.on("click", clickedTab(tab.id))
@@ -335,6 +344,7 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 				"tab",
 				tab.id === pane.activeTabId && "active",
 				pane.picks.includes(tab.id) && "picked",
+				tab.id === pane.openedBehind && "behind",
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 				drop,
@@ -362,7 +372,8 @@ const closeOf = (tab: Tab, active: boolean): "Keep" | "Archive" | "Close" =>
  * its pinned page shows its icon, a slash and the page it is on, and its icon goes back (`PinHome`).
  */
 const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
-	const active = tab.id === pane.activeTabId
+	// The tab on screen, even under ⌘T's bar, which takes its fill but not its page.
+	const active = tab.id === pane.shownTabId
 	const pin = tab.zone === "Pinned" && tab.away ? tab.pin : null
 	const homing = pin !== null && pane.pinHover === tab.id
 	const close = closeOf(tab, active)
@@ -371,7 +382,7 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 		pin !== null && PinHome(h, tab, pin, homing),
 		h.button
 			.class("tab-select", pin !== null && "away")
-			.attrs({ title: tab.url, "aria-current": active ? "page" : undefined })
+			.attrs({ title: tab.url, "aria-current": tab.id === pane.shownTabId ? "page" : undefined })
 			.attr("data-select-tab", tab.id)
 			.on("click", clickedTab(tab.id))
 			.on("dblclick", () =>
@@ -473,7 +484,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 			.attrs({
 				title: tab.url,
 				"aria-label": titleOf(tab),
-				"aria-current": tab.id === pane.activeTabId ? "page" : undefined,
+				"aria-current": tab.id === pane.shownTabId ? "page" : undefined,
 			})
 			.attr("data-select-tab", tab.id)
 			.on("click", clickedTab(tab.id))

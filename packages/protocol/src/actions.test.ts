@@ -67,6 +67,12 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: SIDEBAR_WIDTH,
 	addressBar: "TopBar",
 	overlay: null,
@@ -112,6 +118,8 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	siteSearches: [],
 	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
 	...overrides,
 })
 
@@ -124,6 +132,8 @@ describe("actionAvailable", () => {
 				"ImportFromArc",
 				"ImportBookmarks",
 				"NewTab",
+				"NewLittleArc",
+				"PasteAndGo",
 				"OpenLocation",
 				"OpenUiDevTools",
 				"ToggleFullScreen",
@@ -229,8 +239,11 @@ describe("actionAvailable", () => {
 			"ShowArchive",
 			"AddExtension",
 			"NewPullRequestsFolder",
+			// A Little Arc opens in the profile shown before, so it would not be private.
+			"NewLittleArc",
 		] as const)
 			expect(actionAvailable(id, inPrivate)).toBe(false)
+		expect(actionAvailable("NewLittleArc", beside)).toBe(true)
 	})
 
 	it("names the destination engine and offers site routing only from a supported host", () => {

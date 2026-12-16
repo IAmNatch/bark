@@ -1720,6 +1720,9 @@ describe("What a portable host's page asks the browser", () => {
 				})
 				expect(tabs()).toContain("https://a.example/behind")
 				expect(browser.activeTabId()).toBe(id)
+				// The sidebar is told, so it brings the new row into view as Arc's does.
+				const behind = browser.state().tabs.find((tab) => tab.url === "https://a.example/behind")
+				expect(browser.state().openedBehind).toBe(behind?.id)
 				memory.emit({
 					_tag: "Open",
 					id: page.id,
@@ -1739,6 +1742,24 @@ describe("What a portable host's page asks the browser", () => {
 				memory.emit({ _tag: "Open", id: page.id, url: "https://b.example/front" })
 				expect(tabs()).toContain("https://b.example/front")
 				expect(browser.activeTabId()).not.toBe(id)
+				// Once another tab is open, the one behind is no longer news, even back on the tab it came
+				// from, and even when nothing was sent while the other was open.
+				const front = browser.activeTabId()!
+				browser.run(ShellCommand.cases.SelectTab.make({ id }))
+				memory.emit({
+					_tag: "Open",
+					id: page.id,
+					url: "https://a.example/again",
+					disposition: "BackgroundTab",
+				})
+				browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
+				browser.run(ShellCommand.cases.SelectTab.make({ id }))
+				expect(browser.activeTabId()).toBe(id)
+				expect(browser.state().openedBehind).toBeNull()
+				// A tab an agent or an extension opens behind is not the person's, so the sidebar stays put.
+				browser.openTab("https://agent.example/", false, "Today")
+				expect(browser.activeTabId()).toBe(id)
+				expect(browser.state().openedBehind).toBeNull()
 			}),
 		))
 

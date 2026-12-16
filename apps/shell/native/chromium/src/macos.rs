@@ -87,6 +87,8 @@ unsafe extern "C" {
     pub(super) fn objc_autoreleasePoolPush() -> *mut c_void;
     pub(super) fn objc_autoreleasePoolPop(pool: *mut c_void);
 
+    /// Runs Bark's shortcut for a key the page left unused, the `NSEvent` CEF hands `OnKeyEvent` (`Pages.swift`).
+    fn bark_chromium_unhandled_key(event: *mut c_void) -> bool;
     /// Whether the app says what it uses a permission for (`Pages.swift`).
     pub(super) fn bark_chromium_described(permission: *const c_char) -> bool;
     /// Shows a page's menu (`items`, JSON) at a point from its top left, and gives `done` the command
@@ -99,8 +101,6 @@ unsafe extern "C" {
         context: *mut c_void,
         done: extern "C" fn(*mut c_void, i32),
     );
-    /// A key the page left, as AppKit's event: whether the Edit menu's item for it ran (`Menu.swift`).
-    pub(super) fn bark_edit_key(event: *mut c_void) -> bool;
     /// The name of the app that opens a link, copied with `strdup`, or null.
     pub(super) fn bark_chromium_app_for(url: *const c_char) -> *mut c_char;
     /// Opens a link in the app the system opens it in.
@@ -308,22 +308,19 @@ pub(super) fn shutdown_work() {
     }
 }
 
+// A page's key comes back from Chromium when the page left it unused (`OnKeyEvent`), and Bark runs the shortcut
+// it let the page have first (Prefer Websites, Use Both), as Chrome does: so ⌘F finds in Google Docs and ⌘P
+// opens VS Code's quick open. Bark's own keys were taken before the page (`beforePage` in `AppHost.swift`).
 wrap_keyboard_handler! {
-    struct PageKeys;
+    pub(super) struct PageKeys;
     impl KeyboardHandler {
-        /// A key the page had first and left: an Edit menu key (⌘A, ⌘C) goes to its item, as in Chrome.
-        /// Chromium hands a ⌘ key to the page before the menu bar, and gave none back to it in Bark's window.
         fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, os_event: *mut u8) -> i32 {
-            if os_event.is_null() || event.is_none_or(|e| e.type_ != KeyEventType::RAWKEYDOWN) {
+            if event.is_none_or(|e| e.type_ != KeyEventType::RAWKEYDOWN) || os_event.is_null() {
                 return 0;
             }
-            // SAFETY: on the main thread, `os_event` is the `NSEvent` of the key, alive through the call.
-            i32::from(unsafe { bark_edit_key(os_event.cast()) })
+            (unsafe { bark_chromium_unhandled_key(os_event.cast()) }).into()
         }
     }
-}
-pub(super) fn keyboard() -> KeyboardHandler {
-    PageKeys::new()
 }
 
 thread_local! {

@@ -79,6 +79,18 @@ it("lights a picked row short of the open tab's card", () => {
 	expect(compute(part("tab", "li")).attrs.fill).toBeUndefined()
 })
 
+it("marks one open row for the list to show: not a live folder's item, nor a shut folder's hidden copy", () => {
+	const compute = compileStyles(environment)
+	const list = (...parts: ReadonlyArray<ReturnType<typeof part>>) =>
+		nested(compute, part("profile-pane active"), part("tab-scroll"), ...parts).attrs.follow
+	expect(list(part("tab active", "li"))).toBe("1")
+	expect(list(part("tab live-folder-item active", "li"))).toBeUndefined()
+	expect(list(part("pinned-folder-body folded"), part("tab active", "li"))).toBeUndefined()
+	expect(list(part("pinned-folder-body"), part("tab active", "li"))).toBe("1")
+	// Another profile's pane, swiped beside the one on screen, has no open row to show.
+	expect(nested(compute, part("profile-pane"), part("tab active", "li")).attrs.follow).toBeUndefined()
+})
+
 it("shows a press on a row's button over the row's hover, and none on the open tab's card", () => {
 	const compute = compileStyles(environment)
 	const pressed = "ink-pressed@0.48|ink-pressed@0.35"
@@ -138,8 +150,9 @@ it("draws a Favorite's tile in its icon's colour, and in the theme's accent with
 	const green = tile("favorite tinted active", "#22aa55")
 	expect(green.attrs.metal).toMatch(/^2 14 2 #[0-9a-f]{8}$/)
 	expect(green.attrs.metal).not.toBe(tile("favorite tinted active", "#2255cc").attrs.metal)
+	// Arc's tiles hold a 16 icon.
 	expect(compute(part("favicon", "img"), open).attrs).toMatchObject({
-		width: "20",
+		width: "16",
 		radius: "5",
 		scale: "1.08",
 	})
@@ -201,8 +214,10 @@ it("ends the divider's line under Clear and pins Clear past its end", () => {
 	const fresh = compute(part("new-tab", "button"))
 	expect(fresh.attrs).toMatchObject({ height: "38", color: "ink-muted", hoverColor: "ink-text" })
 	expect(compute(part("icon icon-plus", "span"), fresh).attrs.glyph).toBe("new-tab-icon-plus")
+	// While ⌘T's bar is open it is drawn as the open row, as Arc draws it.
 	expect(compute(part("new-tab opening", "button")).attrs).toMatchObject({
-		fill: "ink-hover",
+		fill: "ink-card",
+		shadow: "card",
 		color: "ink-text",
 	})
 })

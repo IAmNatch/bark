@@ -76,6 +76,9 @@ const COUNTED = {
 	BeginSidebarResize: false,
 	ResizeSidebar: false,
 	EndSidebarResize: true,
+	// How often the pointer brings the hidden sidebar out; its going away follows from that.
+	ShowFloatingSidebar: true,
+	HideFloatingSidebar: false,
 	SelectProfile: true,
 	ShowProfileMenu: false,
 	EditProfile: true,
@@ -158,6 +161,13 @@ const COUNTED = {
 	DeleteHistoryEntry: true,
 	// Sent with each pick in the palette, which is counted by what it runs.
 	RememberPalettePick: false,
+	OpenLittleArc: true,
+	SetShortcut: true,
+	SetShortcutPriority: true,
+	ResetShortcut: true,
+	RecordShortcut: false,
+	PointTabSwitcher: false,
+	EndTabSwitcher: false,
 } satisfies Record<ShellCommand["_tag"], boolean>
 
 /** The fixed words a command carries that say what was chosen; nothing the user typed or a page's. */
@@ -171,6 +181,7 @@ const commandDetail = Match.type<ShellCommand>().pipe(
 	Match.tag("SetThemeMode", ({ mode }) => ({ mode })),
 	Match.tag("SetArchiveAfter", ({ after }) => ({ after })),
 	Match.tag("SetMemorySaver", ({ mode }) => ({ mode })),
+	Match.tag("SetShortcutPriority", ({ id, priority }) => ({ action: id, priority })),
 	Match.tag("SplitWithTab", ({ side }) => ({ side })),
 	// The engine's name only: a custom one's template is the user's own.
 	Match.tag("SetSearchEngine", ({ engine }) => ({ engine: engine._tag })),

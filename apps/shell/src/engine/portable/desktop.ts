@@ -47,10 +47,12 @@ export type HostDesktop = Partial<
 		| "drawsWindowButtons"
 		| "revealLabel"
 		| "reportsAppResignation"
+		| "floatsSidebar"
 		| "appearance"
 		| "appearanceChanges"
 		| "nativeToasts"
 		| "animateSidebar"
+		| "animateFloatingSidebar"
 		| "prefersReducedMotion"
 		| "isDefaultBrowser"
 		| "makeDefaultBrowser"
@@ -65,6 +67,7 @@ export type HostDesktop = Partial<
 		| "pickFile"
 		| "share"
 		| "writePng"
+		| "readText"
 		| "openPath"
 		| "reveal"
 		| "trash"
@@ -150,6 +153,8 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				drawsWindowButtons: host.drawsWindowButtons ?? platform !== "darwin",
 				revealLabel: host.revealLabel ?? "Show in Folder",
 				reportsAppResignation: host.reportsAppResignation ?? false,
+				// A host that puts no native page over the UI, as in tests, has nothing to cut.
+				floatsSidebar: host.floatsSidebar ?? true,
 				path: (name) => (name === "downloads" ? (host.downloads ?? join(root, "Downloads")) : root),
 				resourcesPath: host.packaged?.resourcesPath ?? root,
 				isPackaged: host.packaged !== undefined,
@@ -157,6 +162,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				appearance: host.appearance ?? (() => "Light"),
 				nativeToasts: host.nativeToasts ?? false,
 				...(host.animateSidebar && { animateSidebar: host.animateSidebar }),
+				...(host.animateFloatingSidebar && { animateFloatingSidebar: host.animateFloatingSidebar }),
 				prefersReducedMotion: host.prefersReducedMotion ?? (() => false),
 				appearanceChanges: host.appearanceChanges ?? Stream.empty,
 				resigned: resigned.stream,
@@ -166,6 +172,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					...(chrome.uiDevTools ? [] : (["UiDevTools"] as const)),
 					...(host.setDockIcon ? [] : DESKTOP_LIMITS),
 					...(host.quits ? [] : (["QuitConfirmation"] as const)),
+					...(host.readText ? [] : (["ReadClipboard"] as const)),
 					...(host.unsupported ?? []),
 				],
 				popupAppMenu: () => {},
@@ -178,6 +185,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				pickFile: host.pickFile ?? (() => Effect.succeedNone),
 				share: host.share ?? (() => {}),
 				writeText: (value) => chrome.send({ op: "clipboard", value, id: 0 }),
+				readText: host.readText ?? Effect.succeedNone,
 				writePng:
 					host.writePng ??
 					(() => Effect.fail(new DesktopFailed({ cause: "Clipboard images unavailable" }))),

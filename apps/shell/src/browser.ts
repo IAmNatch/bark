@@ -28,8 +28,15 @@ import {
 	widevineOffer,
 } from "./site-engines.ts"
 import {
-	ACTIONS,
+	actionOf,
+	actionOnKeys,
 	actionSupported,
+	boundShortcuts,
+	NO_KEY_BINDINGS,
+	resetShortcut,
+	unbindableReason,
+	withPriority,
+	withShortcut,
 	actionAvailable,
 	updateBusy,
 	modCommand,
@@ -131,7 +138,6 @@ import {
 	TabId,
 	TabZone,
 	type AddressBarPlace,
-	CONTENT_INSET,
 	clearedToday,
 	clampSidebarWidth,
 	clampWindowOpacity,
@@ -231,6 +237,7 @@ import {
 	urlOf,
 } from "./browser-model.ts"
 import { makeDownloads } from "./downloads.ts"
+import { makeFloatingSidebar } from "./floating-sidebar.ts"
 import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
@@ -257,7 +264,15 @@ import {
 	SNAPSHOT_SCHEME,
 	snapshotName,
 } from "./snapshots.ts"
-import { littleArcGrowth, littleArcPageBounds, peekBounds, sidebarEasing, windowButtonsOf } from "./layout.ts"
+import {
+	hiddenLeft,
+	littleArcGrowth,
+	littleArcPageBounds,
+	peekBounds,
+	sidebarEasing,
+	squarePage,
+	windowButtonsOf,
+} from "./layout.ts"
 import { makeBoostPages } from "./boost-pages.ts"
 import { makeLiveFolderSync } from "./live-folder-sync.ts"
 import { markdownLink } from "./markdown.ts"
@@ -296,6 +311,7 @@ import {
 	savedHistory,
 	savedPaletteMemory,
 	savedIntro,
+	savedKeyBindings,
 	savedLayout,
 	savedLiveFolders,
 	savedPinnedExtensions,
@@ -346,6 +362,9 @@ import { makeViewReconciler } from "./view-reconciler.ts"
 import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
+import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
+import { recentTabs, stepCard, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
+import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
 import { type ActionSource, actionUsage, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
@@ -358,6 +377,7 @@ import {
 	Engine,
 	WindowHost,
 	type WindowOptions,
+	type WindowShortcut,
 	type EngineName,
 	EngineTrial,
 	UiHost,
@@ -558,6 +578,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
 		const clock = yield* Clock.Clock
+		/** When this session began: the tab switcher lists only tabs shown since (`recent-tabs.ts`). */
+		const launchedAt = clock.currentTimeMillisUnsafe()
+		/**
+		 * The tabs on screen or opened since launch, which the tab switcher lists (`recent-tabs.ts`): a tab
+		 * restored at launch is given the time it was restored, so its `lastShown` cannot say.
+		 */
+		const sessionTabs = new Set<TabId>()
 		const feedback = yield* Feedback
 		const commandLineTool = yield* CommandLineTool
 		const storage = yield* Storage
@@ -615,6 +642,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				)
 			: noSiteEngines
 
+		const keyBindingsFile = join(userData, savedKeyBindings.name)
+		/** The user's shortcuts (Settings ▸ Shortcuts): what they changed of Bark's. */
+		let keyBindings = savedKeyBindings.read(
+			yield* storage.load(keyBindingsFile, savedKeyBindings.readable),
+		)
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const drawnButtons = desktop.drawsWindowButtons
 		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
@@ -660,29 +692,131 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const next = profiles[index]
 			if (next !== undefined) selectProfile(next)
 		}
+		/**
+		 * The tab switcher (⌃⇥) while ⌃ is held: the tabs it goes through (`recent-tabs.ts`), the card selected,
+		 * and whether its panel shows yet. A tap switches before it does.
+		 */
+		let switcher: { tabs: ReadonlyArray<TabId>; index: number; shown: boolean } | null = null
+		const switcherTimer = yield* makeTimer
+		/** Forgets the switcher without going anywhere: another overlay or profile took its place. */
+		const dropSwitcher = () => {
+			switcher = null
+			switcherTimer.cancel()
+			switcherKeys()
+		}
+		/** The keys of the shortcut running now, while it runs: the tab switcher stays only while ⌃ is held. */
+		let pressing: string | null = null
+		/**
+		 * The window's shortcuts, by their keys: the user's (`keyBindings`), each with who gets it first while a
+		 * page has the keyboard, and in the main window the numbered keys, which are always Bark's.
+		 */
 		const shortcutsFor = (role: WindowOptions["role"]) => {
-			const keys = new Map<string, () => void>()
-			const bind = (key: string, run: () => void) =>
-				keys.set(key, () => {
-					if (shortcutsReady) run()
+			const keys = new Map<string, WindowShortcut>()
+			const bind = (key: string, priority: WindowShortcut["priority"], run: () => void) =>
+				keys.set(key, {
+					priority,
+					toPage: (target) => pressedForPage(target, key),
+					run: () => {
+						// A Use Both press the page handed back, or the one offered after it kept the last.
+						presses = pageLeft(presses, key)
+						if (!shortcutsReady) return
+						pressing = key
+						try {
+							run()
+						} finally {
+							pressing = null
+						}
+						// The press the toast asked for is done: it no longer says to press again.
+						if (toast?.kind === "PressAgain" && toast.keys === key) hideToast()
+					},
 				})
-			for (const { id, shortcut } of ACTIONS) {
-				if (!shortcut || !actionSupported(id, { unsupported })) continue
-				if (role === "mod" && id !== "CloseTab") continue
-				if (role === "little" && !littleArcShortcuts.has(id)) continue
-				bind(shortcut, () => runUserAction(id, "Ui", true))
-			}
 			if (role === "main") {
 				for (let n = 1; n <= 9; n++) {
-					bind("⌘" + n, () => selectTabAt(n === 9 ? -1 : n - 1))
-					bind("⌃" + n, () => selectProfileAt(n - 1))
+					bind("⌘" + n, "Always", () => selectTabAt(n === 9 ? -1 : n - 1))
+					bind("⌃" + n, "Always", () => selectProfileAt(n - 1))
 				}
-				bind("⌃⌥⌘N", () => {
+				bind("⌃⌥⌘N", "PreferBark", () => {
 					const url = active()?.url()
 					if (!profile.private && url && /^https?:/.test(url)) openLittleArc(url)
 				})
 			}
+			for (const { id, keys: key, priority } of boundShortcuts(keyBindings)) {
+				if (!actionSupported(id, { unsupported })) continue
+				if (role === "mod" && id !== "CloseTab") continue
+				if (role === "little" && !littleArcShortcuts.has(id)) continue
+				bind(key, priority, () => runUserAction(id, "Ui", true))
+			}
+			// While the switcher is open, the key above Tab steps it back, as in macOS's ⌘⇥ switcher and Arc's.
+			// Otherwise it stays the page's: ⌃` opens VS Code for the Web's terminal.
+			if (role === "main" && switcher !== null)
+				bind("⌃`", "Always", () => runUserAction("RecentTabBackward", "Ui", true))
 			return keys
+		}
+		/** The main window's keys again, as the switcher opens or goes: ⌃` is Bark's only while it is open. */
+		const switcherKeys = () => window.setShortcuts(shortcutsFor("main"))
+		/** Every window of Bark's takes the user's shortcuts from now on. */
+		const refreshShortcuts = () => {
+			window.setShortcuts(shortcutsFor("main"))
+			for (const little of littleArcs.values()) little.window.setShortcuts(shortcutsFor("little"))
+			for (const panel of modWindows.values()) panel.window.setShortcuts(shortcutsFor("mod"))
+		}
+		/** Keeps and applies the user's shortcuts. */
+		const changeKeyBindings = (next: typeof keyBindings) => {
+			keyBindings = next
+			write(keyBindingsFile, savedKeyBindings.write(next))
+			refreshShortcuts()
+			publish()
+		}
+		/** What Use Both remembers between presses (`use-both.ts`). */
+		let presses = NO_PRESSES
+		/**
+		 * A Use Both press went to the page in `target`. If it has not come back by `USE_BOTH_ANSWER_MS`, the page
+		 * kept it: the next press while the toast shows is Bark's ("Press ⌘W again to Close Tab").
+		 */
+		const pressedForPage = (target: HostWindow, keys: string) => {
+			const at = clock.currentTimeMillisUnsafe()
+			presses = pressedToPage(presses, keys, at)
+			runFork(
+				Effect.sleep(USE_BOTH_ANSWER_MS).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							const answer = pageKept(presses, keys, at)
+							presses = answer.presses
+							const id = actionOnKeys(keys, keyBindings)
+							if (!answer.kept || id === undefined || target.isDestroyed()) return
+							// A press reaches the page only while it has the keyboard, so an overlay that left it there
+							// (a site's prompt, Peek, the find bar after a click into the page) still has the next
+							// press offered. The toast says so with nothing over the page; under an overlay, which
+							// takes the toast's view, the offer stands without it. A press kept in a Little Arc stays
+							// the page's.
+							if (target !== window) return
+							target.offerShortcut(keys, TOAST_MS)
+							showToast("PressAgain", { keys, title: actionOf(id).title.replace(/…$/, "") })
+						}),
+					),
+				),
+			)
+		}
+		/** The action whose new keys Settings ▸ Shortcuts listens for (`RecordShortcut`), or `null`. */
+		let recording: ActionId | null = null
+		const recordShortcut = (id: ActionId | null) => {
+			if (recording === id) return
+			recording = id
+			window.recordKeys(id !== null)
+			publish()
+		}
+		const stopRecording = () => recordShortcut(null)
+		/**
+		 * Keys pressed while listening: Escape stops, Delete leaves the action without keys, and keys that can be
+		 * a shortcut become the action's.
+		 */
+		const recorded = (keys: string) => {
+			if (recording === null) return
+			if (keys === "⎋") return stopRecording()
+			if (keys !== "⌫" && unbindableReason(keys) !== null) return
+			const id = recording
+			stopRecording()
+			changeKeyBindings(withShortcut(keyBindings, id, keys === "⌫" ? null : keys))
 		}
 		const window = windowHost.createWindow({
 			role: "main",
@@ -708,6 +842,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const overlayView = uiHost.createUiView("overlay")
 		window.addView(overlayView, 0)
 
+		/**
+		 * The last tab a link opened behind the page in the profile on screen, and the tab open then
+		 * (`BrowserState.openedBehind`). It is news only until another tab or profile is opened, or it closes.
+		 */
+		let openedBehind: {
+			readonly id: TabId
+			readonly under: Profile
+			readonly from: TabId | null
+		} | null = null
 		/** Every profile's tabs. */
 		const tabs = new Map<TabId, OpenTab>()
 		/** The tab each page is, by its id. */
@@ -819,10 +962,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Shows a window still waiting for the intro's cover (`INTRO_START_DEADLINE_MS`). */
 		const introDeadline = yield* makeTimer
 		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
-		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET
+		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen())
 		let cancelSidebar: (() => void) | undefined
+		/** Puts the sidebar's slide under way where it is going, at once. */
+		let finishSidebar: (() => void) | undefined
 		/** The tab whose page is in its own full screen (a video's full screen button), filling the window. */
 		let fullScreenTab: TabId | null = null
+		/** Whether the window is key, as its last `Focused` or `Blurred` said: a new one comes up key. */
+		let windowKey = true
 		/** Whether the window went full screen for that page, rather than already being so. */
 		let fullScreenForPage = false
 		/** The tabs whose video went into Picture in Picture on its own as they were left. */
@@ -902,6 +1049,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		let windowClosing = false
 		const tearingDown = () => windowClosing || window.isDestroyed()
+
+		/** The hidden sidebar out over the page, which the pointer at the window's edge brings (`App.ts`). */
+		const floatingSidebar = makeFloatingSidebar({
+			window,
+			desktop,
+			sidebarWidth: () => prefs.sidebarWidth,
+			docked: () => prefs.sidebarVisible,
+			pageFullScreen: () => fullScreenTab !== null,
+			closing: tearingDown,
+			publish: () => publish(),
+			whole: () => [
+				...(extensionPopup === undefined ? [] : [extensionPopup.bounds]),
+				// Peek, over the window from a link in the slack, takes the pointer whole.
+				...(peek === null ? [] : [peekPlace()]),
+			],
+		})
 		const agentControl = yield* agentControlOf(process.env)
 		let agent: AgentState = {
 			// `BARK_CONTROL` decides for this launch alone, and saves nothing.
@@ -1332,6 +1495,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			draggedFrom = null
 			draggedTab = null
 		}
+
+		/**
+		 * The tab opened behind the page, while it is still news: once another tab or profile is opened, or
+		 * it closes or moves to another profile, it is forgotten, and coming back to the tab it was opened
+		 * from does not bring it back.
+		 */
+		const forgetStaleBehind = () => {
+			if (
+				openedBehind !== null &&
+				(openedBehind.under !== profile ||
+					openedBehind.from !== profile.activeTabId ||
+					!profile.order.some((placed) => placed.id === openedBehind?.id))
+			)
+				openedBehind = null
+		}
+
 		const state = (): BrowserState => ({
 			...trialState(),
 			sync: profile.private ? undefined : syncStatus,
@@ -1360,7 +1539,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			),
 			tabs: tabsOf(profile),
 			activeTabId: profile.activeTabId,
+			openedBehind: openedBehind?.id ?? null,
 			sidebarVisible: prefs.sidebarVisible,
+			sidebarFloating: floatingSidebar.floating(),
+			sidebarFloats: desktop.floatsSidebar,
+			extensionPopupShown: extensionPopup !== undefined,
+			pageSquare: squarePage(window.isFullScreen(), prefs.sidebarVisible),
+			pageFullScreen: fullScreenTab !== null,
+			windowKey,
 			sidebarWidth: prefs.sidebarWidth,
 			addressBar: prefs.addressBar,
 			overlay,
@@ -1421,6 +1607,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			siteSearches: prefs.siteSearches,
 			searchSuggestions: prefs.searchSuggestions,
 			appIcon: prefs.appIcon,
+			keyBindings,
+			recordingShortcut: recording,
 			toast: overlayFits === "Toast" ? toast : null,
 			platform: desktop.platform,
 			revealLabel: desktop.revealLabel,
@@ -1583,6 +1771,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const updates = makeUiUpdates()
 		const sendState = () => {
 			if (tearingDown()) return
+			// A send that did not come through `publish` (the archive's) says no stale tab behind either.
+			forgetStaleBehind()
 			publishedAt = performance.now()
 			sendPageMenus()
 			settleFolderPreview()
@@ -1635,11 +1825,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const publishState = Effect.sync(sendState)
 
 		/** Sends the state to the UI once whatever else is changing now has changed too. */
-		const publish = () =>
-			publishing.startIfIdle(
+		const publish = () => {
+			// At each change, not only each send: a tab chosen and left again before the next send
+			// has still moved on from the one opened behind.
+			forgetStaleBehind()
+			return publishing.startIfIdle(
 				Math.max(0, PUBLISH_INTERVAL_MS - (performance.now() - publishedAt)),
 				publishState,
 			)
+		}
 
 		/** The groups as the sidebar shows them: with the tabs still open, in its order, none empty. */
 		const groupsShown = (): Array<TabGroup> =>
@@ -2167,6 +2361,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				cornerToast: toastInCorner,
 				left: tabLeft,
 				addressBar: prefs.addressBar,
+				square: squarePage(window.isFullScreen(), prefs.sidebarVisible),
 			}),
 			{
 				hide: (tab) => hide(tab),
@@ -2176,6 +2371,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					tab.lastShown = tab.shownAt = clock.currentTimeMillisUnsafe()
 					tab.unseen = false
 					tab.refusedAt = null
+					sessionTabs.add(tab.id)
 					tabPersistence.changed(tab.profile)
 					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
 				},
@@ -2183,7 +2379,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				closing: tearingDown,
 			},
 		)
-		const { layout, showTabs } = views
+		const { showTabs } = views
+		/** Where Peek's page is, over the window (`peekBounds`). */
+		const peekPlace = () => {
+			const { width, height } = window.contentSize()
+			return peekBounds(views.geometry(width, height).page).page
+		}
+		// Whatever moves the pages moves what lies whole over the floating sidebar too (`FloatingCover.whole`).
+		const layout = () => {
+			views.layout()
+			floatingSidebar.resized()
+		}
 
 		/** The popup on screen loses the focus: it closes, unless an agent holds it (`ExtensionPopup.hold`). */
 		const dismissExtensionPopup = () => extensionPopup?.popup.shown?.dismiss()
@@ -2206,14 +2412,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (Predicate.isTagged(event, "Destroyed") && extensionPopup?.view === view) {
 						extensionPopup = undefined
 						layout()
+						floatingSidebar.resized()
+						publish()
 					}
 				}),
 			)
 			layout()
+			// Over the floating sidebar it opened from, it is not cut, and it holds the sidebar out.
+			floatingSidebar.resized()
+			publish()
 			view.page.focus()
 		}
 
 		const stopAnimation = () => {
+			finishSidebar = undefined
 			cancelSidebar?.()
 			cancelSidebar = undefined
 		}
@@ -2228,14 +2440,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					return tabLeft
 				}
 				tabLeft = progress === 1 ? target : from + (target - from) * sidebarEasing(progress)
-				views.slide()
-				if (progress === 1) stopAnimation()
+				if (progress === 1) {
+					stopAnimation()
+					// Settled, the pages take their corners too: square in full screen with the sidebar hidden.
+					layout()
+				} else views.slide()
 				return tabLeft
 			}
 			if (desktop.prefersReducedMotion() || from === target) {
 				move(1)
 				return
 			}
+			finishSidebar = () => move(1)
 			if (desktop.animateSidebar) {
 				cancelSidebar = desktop.animateSidebar(SIDEBAR_ANIMATION_MS, move)
 				return
@@ -2260,12 +2476,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Cycles through the available address bar layouts for this platform. */
 		const switchAddressBar = () => setAddressBar(nextAddressBar(prefs.addressBar, allowUnified))
 
+		/**
+		 * Into or out of full screen with the sidebar hidden, the page goes square or back within the inset
+		 * (`squarePage`), at once: the window's own transition is the motion.
+		 */
+		const squareChanged = () => {
+			if (tearingDown()) return
+			if (!prefs.sidebarVisible) {
+				stopAnimation()
+				tabLeft = hiddenLeft(window.isFullScreen())
+			}
+			layout()
+		}
+
 		const toggleSidebar = () => {
 			// A folder's preview stands by its folder in the sidebar, and goes with it.
 			closeIfShowing("FolderPreview")
+			// ⌘S over the floating sidebar keeps it, beside the page, as Arc does.
+			floatingSidebar.dock()
 			void changeLayout({ sidebarVisible: !prefs.sidebarVisible })
 			window.setButtonsVisible(buttonsVisible())
-			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET)
+			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen()))
 		}
 
 		/**
@@ -2327,6 +2558,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			profile.dispatch({ _tag: "Select", id })
 			open.lastShown = open.shownAt = clock.currentTimeMillisUnsafe()
 			open.unseen = false
+			sessionTabs.add(id)
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
 			syncPrompt()
@@ -2537,8 +2769,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
-			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it.
+			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it,
+			// as does the tab switcher's list.
 			closeIfShowing("Peek", "FolderPreview")
+			dropSwitcher()
+			closeIfShowing("TabSwitcher")
 			dismissExtensionPopup()
 			showProfile(next)
 			// A tab dragged over to another profile can't be split with its pages: the page's edges go, once
@@ -2589,6 +2824,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!find && Overlay.guards.Find(overlay)) stopFinding()
 			if (!Overlay.guards.Peek(next)) dropPeek()
 			if (!Overlay.guards.Palette(next)) stopSuggesting()
+			if (!Overlay.guards.TabSwitcher(next)) dropSwitcher()
+			// Settings opened at another section (Clear Browsing Data…) leaves Shortcuts, and its listening, too.
+			if (!Overlay.guards.Settings(next) || (next.section !== null && next.section !== "Shortcuts"))
+				stopRecording()
 			// Another overlay takes the menu's place, or the place of the popover it was opened from; one that
 			// leaves the keyboard where it is leaves it where it was before the menu.
 			if (!Overlay.guards.Menu(next) && dropMenu() && !focus) giveBackKeyboard()
@@ -2631,12 +2870,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
-		const showToast = (kind: ToastKind) => {
+		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`); `words` fill in a shortcut's keys and action. */
+		const showToast = (kind: ToastKind, words: Pick<Toast, "keys" | "title"> = {}) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
 			if (overlay !== null) return
 			lastToastId += 1
-			toast = { id: lastToastId, kind }
+			toast = { id: lastToastId, kind, ...words }
 			placeToast(false)
 		}
 
@@ -2743,13 +2982,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const closeOverlay = () => {
 			if (overlay === null) return
+			// Settings ▸ Shortcuts stops listening for keys as it goes.
+			if (Overlay.guards.Settings(overlay)) stopRecording()
 			// A menu opened from the popover goes with it, and gives back the keyboard if it took it.
 			const menuTook = dropMenu()
 			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
 			// Peek's page goes at once, while its frame fades in the overlay's view.
 			Overlay.matchOrElse(
 				overlay,
-				{ Find: stopFinding, Peek: dropPeek, Palette: stopSuggesting },
+				{ Find: stopFinding, Peek: dropPeek, Palette: stopSuggesting, TabSwitcher: dropSwitcher },
 				constVoid,
 			)
 			// The prompts never had the keyboard, so they leave it wherever it is (the page, or the sidebar), as
@@ -3276,6 +3517,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
 				stopAnimation()
+				floatingSidebar.close()
 				for (const little of littleArcs.values()) clearInterval(little.growth)
 				for (const owner of sidePanels.keys()) closeSidePanel(owner)
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
@@ -3681,6 +3923,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Out of the map first: the extensions' `removeTab` below calls back into this.
 			tabs.delete(id)
 			engineAsks.delete(id)
+			sessionTabs.delete(id)
 			resumeAt.delete(id)
 			if (groupOf(id))
 				groups = groups.flatMap((group) => {
@@ -3777,7 +4020,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				items.push(
 					MenuItem.Action({
 						label: "Open Link in New Tab",
-						run: () => void openTab(owner, params.linkUrl, false, "Today"),
+						run: () => void openLink(owner, params.linkUrl, false),
 					}),
 					MenuItem.Separator(),
 				)
@@ -4625,11 +4868,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const openTab = (owner: Profile, url: string, activate: boolean, zone: TabZone): OpenTab => {
 			const open = addTab(owner, zone, { url })
+			sessionTabs.add(open.id)
 			if (activate || (owner.activeTabId === null && owner === profile)) select(open.id)
 			else {
 				// Another profile's first tab is the one it shows when it comes on screen.
 				if (owner.activeTabId === null) owner.dispatch({ _tag: "Select", id: open.id })
 				wake(open)
+				publish()
+			}
+			return open
+		}
+
+		/**
+		 * Opens a link the person pressed for in a tab (⌘-click, a middle click, Open Link in New Tab). One
+		 * opened behind the page the sidebar brings into view, as Arc's does; one an agent or an extension
+		 * opens behind is not news, so the list stays where the person left it.
+		 */
+		const openLink = (owner: Profile, url: string, activate: boolean): OpenTab => {
+			const open = openTab(owner, url, activate, "Today")
+			const from = owner.activeTabId
+			if (!activate && owner === profile && from !== null && from !== open.id) {
+				openedBehind = { id: open.id, under: owner, from }
 				publish()
 			}
 			return open
@@ -4653,10 +4912,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * The page asked for full screen. The engine makes the window full screen, but a tab's view keeps its
 		 * place beside the sidebar, so the page is laid over the whole window, square, above the UI's view.
 		 */
-		const enterPageFullScreen = (open: OpenTab, view: View) => {
+		const enterPageFullScreen = (open: OpenTab) => {
 			if (tearingDown() || !isShown(open.id)) return
 			fullScreenTab = open.id
-			view.setBorderRadius(0)
+			// Nothing floats over a page in its own full screen: the sidebar out over it goes at once.
+			floatingSidebar.dock()
+			publish()
 
 			if (!window.isFullScreen()) {
 				fullScreenForPage = true
@@ -4669,7 +4930,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (fullScreenTab !== id) return
 			fullScreenTab = null
 			if (tearingDown()) return
-			tabs.get(id)?.view?.setBorderRadius(10)
+			publish()
 			if (fullScreenForPage && window.isFullScreen()) window.setFullScreen(false)
 			fullScreenForPage = false
 			layout()
@@ -4808,7 +5069,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						openPeek(owner, target, open.id)
 						return "Deny"
 					}
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					const opened = openLink(owner, target, disposition !== "BackgroundTab")
 					openers.set(opened.id, open.id)
 					return "Deny"
 				},
@@ -5005,7 +5266,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
-					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open, view)),
+					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open)),
 					LeftFullScreen: () => Effect.sync(() => leavePageFullScreen(open.id)),
 					Destroyed: () =>
 						Effect.sync(() => {
@@ -5047,7 +5308,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					const opened = openLink(owner, target, disposition !== "BackgroundTab")
 					openers.set(opened.id, opener)
 					return "Deny"
 				},
@@ -5142,7 +5403,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					openLink(owner, target, disposition !== "BackgroundTab")
 					return "Deny"
 				},
 			})
@@ -5329,7 +5590,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
 					const activate = disposition !== "BackgroundTab"
-					openTab(owner, target, activate, "Today")
+					openLink(owner, target, activate)
 					if (activate) window.focus()
 					return "Deny"
 				},
@@ -6291,13 +6552,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			arcImport.run(program)
 		}
 
+		/** Opens what was typed or pasted in a new tab: an address, a search, or one of Bark's own pages. */
+		const openInput = (input: string) => {
+			if (openedSettingsPage(input)) return
+			const url = resolve(input)
+			if (!routeToChromium(url)) openTab(profile, url, true, "Today")
+		}
+
 		const run = (command: ShellCommand) =>
 			ShellCommand.match(command, {
-				OpenTab: ({ input }) => {
-					if (openedSettingsPage(input)) return
-					const url = resolve(input)
-					if (!routeToChromium(url)) openTab(profile, url, true, "Today")
+				OpenTab: ({ input }) => openInput(input),
+				OpenLittleArc: ({ input }) => {
+					closeIfShowing("Palette")
+					if (!openedSettingsPage(input)) openLittleArc(resolve(input))
 				},
+				SetShortcut: ({ id, keys }) => {
+					if (keys === null || unbindableReason(keys) === null)
+						changeKeyBindings(withShortcut(keyBindings, id, keys))
+				},
+				SetShortcutPriority: ({ id, priority }) =>
+					changeKeyBindings(withPriority(keyBindings, id, priority)),
+				ResetShortcut: ({ id }) => {
+					// Reset while listening for the keys being reset: they are Bark's again, and nothing listens.
+					if (id === null || id === recording) stopRecording()
+					changeKeyBindings(id === null ? NO_KEY_BINDINGS : resetShortcut(keyBindings, id))
+				},
+				RecordShortcut: ({ id }) => recordShortcut(id),
+				PointTabSwitcher: ({ index }) => pointSwitcher(index),
+				EndTabSwitcher: ({ go }) => endSwitcher(go),
 				SelectTab: ({ id }) => select(id),
 				CloseTab: ({ id }) => closeAsking(id, true),
 				RemoveTab: ({ id }) => removeTab(id),
@@ -6395,6 +6677,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				BeginSidebarResize: beginResize,
 				ResizeSidebar: ({ width }) => resize(width),
 				EndSidebarResize: endResize,
+				ShowFloatingSidebar: () => {
+					// The sidebar's own slide away, still under way, ends first: the two share the display's clock.
+					finishSidebar?.()
+					floatingSidebar.show()
+				},
+				HideFloatingSidebar: floatingSidebar.hide,
 				SelectProfile: ({ id }) => {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
@@ -7299,22 +7587,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			for (const each of profiles) each.mods.flush()
 			windowClosing = true
 			stopAnimation()
+			floatingSidebar.close()
 			overlayDeadline.cancel()
 		})
 		/** Leaving Bark floats the video on screen, as leaving its tab does (`floatShownVideos`). */
 		const leftOnBlur = !desktop.reportsAppResignation
-		window.onResize(layout)
+		window.onResize(() => {
+			layout()
+			floatingSidebar.resized()
+		})
 		yield* forEachEvent(
 			window.events,
 			(event) =>
 				Effect.sync(() =>
 					WindowEvent.$match(event, {
 						// The sidebar draws the window's buttons only in full screen.
-						EnteredFullScreen: publish,
+						EnteredFullScreen: () => {
+							publish()
+							squareChanged()
+						},
 						// Out of the window's full screen (the green button, ⌃⌘F), a page is out of its own full
 						// screen too.
 						LeftFullScreen: () => {
 							publish()
+							squareChanged()
 							const page = fullScreenTab === null ? undefined : tabs.get(fullScreenTab)
 							const contents = page === undefined ? undefined : live(page)
 							fullScreenForPage = false
@@ -7326,6 +7622,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						// Arc, a detached DevTools or the floating player itself taking the focus does not count;
 						// elsewhere, the focus going to no window of Bark's.
 						Blurred: () => {
+							// Away from the window, ⌃ can no longer be let go in it: the switcher goes where it is.
+							endSwitcher(true)
+							// The UI lets the floating sidebar go (`windowKey`).
+							windowKey = false
+							publish()
 							if (leftOnBlur)
 								setImmediate(() => {
 									if (!windowHost.hasFocus()) floatShownVideos()
@@ -7334,6 +7635,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						Minimized: floatShownVideos,
 						Hidden: floatShownVideos,
 						Focused: () => {
+							windowKey = true
+							publish()
 							landShownVideos()
 							// Back from another app, the folders catch up on what changed meanwhile.
 							refreshLiveFoldersIfStale()
@@ -7342,6 +7645,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							refreshDefaultBrowser()
 						},
 						Maximized: () => undefined,
+						ControlReleased: () => endSwitcher(true),
+						KeysRecorded: ({ keys }) => recorded(keys),
 					}),
 				),
 			"The window's event",
@@ -7584,6 +7889,69 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		// Links from other apps, the one that launched Bark first, each in a Little Arc of its own.
 		incomingLinks.take(openLittleArc)
 
+		const switcherOverlay = () =>
+			switcher === null
+				? null
+				: Overlay.cases.TabSwitcher.make({ tabs: [...switcher.tabs], index: switcher.index })
+		const showSwitcher = () => {
+			const next = switcherOverlay()
+			if (switcher === null || next === null) return
+			switcher = { ...switcher, shown: true }
+			openOverlay(next)
+		}
+		/**
+		 * ⌃⇥ (`by` 1) or ⌃⇧⇥ (-1): opens the switcher on the next card, or moves it on. Only keys with ⌃ hold it
+		 * open (the window says when ⌃ is let go); the menu, the palette or keys without ⌃ go to the card at once.
+		 */
+		const stepSwitcher = (by: number) => {
+			const held = pressing?.startsWith("⌃") === true
+			if (switcher === null) {
+				const current = profile.activeTabId
+				const cards = recentTabs(
+					profile.order.map((placed) => {
+						const split = splitWith(placed.id)?.id
+						return {
+							id: placed.id,
+							lastShown: sessionTabs.has(placed.id)
+								? tabs.get(placed.id)?.lastShown
+								: undefined,
+							...(split !== undefined && { split }),
+						}
+					}),
+					current,
+					launchedAt,
+				)
+				if (cards.length < 2) return
+				const index = stepCard(0, by, cards.length)
+				const target = cards[index]
+				if (!held) return target === undefined ? undefined : select(target)
+				switcher = { tabs: cards, index, shown: false }
+				switcherKeys()
+				switcherTimer.restart(TAB_SWITCHER_SHOW_MS, Effect.sync(showSwitcher))
+				return
+			}
+			pointSwitcher(stepCard(switcher.index, by, switcher.tabs.length))
+		}
+		const pointSwitcher = (index: number) => {
+			if (switcher === null || index < 0 || index >= switcher.tabs.length) return
+			switcher = { ...switcher, index }
+			const next = switcherOverlay()
+			if (switcher.shown && next !== null && Overlay.guards.TabSwitcher(overlay)) {
+				overlay = next
+				publish()
+			}
+		}
+		/** Lets go of the switcher: on the card selected with `go` (⌃ released), where it began without (Escape). */
+		const endSwitcher = (go: boolean) => {
+			if (switcher === null) return
+			const target = switcher.tabs[switcher.index]
+			switcher = null
+			switcherTimer.cancel()
+			switcherKeys()
+			if (Overlay.guards.TabSwitcher(overlay)) closeOverlay()
+			if (go && target !== undefined && tabs.has(target)) select(target)
+		}
+
 		const cycle = (step: number) => {
 			const { order, activeTabId } = profile
 			if (activeTabId === null || order.length === 0) return
@@ -7722,6 +8090,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			GoForward: (tab) => tab?.goForward(),
 			NextTab: () => cycle(1),
 			PreviousTab: () => cycle(-1),
+			RecentTab: () => stepSwitcher(1),
+			RecentTabBackward: () => stepSwitcher(-1),
+			// ⌥⌘N: the palette, whose Enter opens what was typed in a Little Arc of its own.
+			NewLittleArc: () => openPalette("LittleArc"),
+			PasteAndGo: () =>
+				void runFork(
+					desktop.readText.pipe(
+						Effect.map((text) => pasteLine(Option.getOrUndefined(text))),
+						Effect.andThen((line) => Effect.sync(() => line !== null && openInput(line))),
+					),
+				),
 			// Cmd+D: pins a Today tab, and sends a Pinned one back to Today.
 			TogglePin: () => toggleActiveZone("Pinned"),
 			ToggleFavorite: () => toggleActiveZone("Favorite"),
@@ -7814,11 +8193,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Runs one of the browser's actions on the main window and its active tab. */
 		const runAction = (id: ActionId, reopenable: boolean): void => {
+			// Any other action lets go of the tab switcher where it is.
+			if (id !== "RecentTab" && id !== "RecentTabBackward") endSwitcher(true)
 			if (!actionAvailable(id, state())) return
 			// Any action but the two that open the palette ends it, as picking the action in it would. The
 			// site controls stay, showing what the action did to the site.
 			Match.value(id).pipe(
-				Match.whenOr("NewTab", "OpenLocation", "SplitView", constVoid),
+				Match.whenOr("NewTab", "OpenLocation", "SplitView", "NewLittleArc", constVoid),
 				Match.orElse(() => closeIfShowing("Palette")),
 			)
 			actions[id](active(), reopenable)

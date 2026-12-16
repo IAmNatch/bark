@@ -33,6 +33,12 @@ export const testBrowser: BrowserState = {
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: 260,
 	addressBar: "TopBar",
 	overlay: null,
@@ -78,6 +84,8 @@ export const testBrowser: BrowserState = {
 	siteSearches: [],
 	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
 }
 
 export const TestHtmlHost = Layer.succeed(
