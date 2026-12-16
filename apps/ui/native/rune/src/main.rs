@@ -1555,6 +1555,15 @@ impl Item {
     }
 }
 
+/// Hands the shell a link another app opened with Bark, as an `open-url` line, which it opens in a
+/// Little Arc (`linkFromOtherApp` in `links.ts`). One line each: a link that would break it is no link.
+#[cfg(target_os = "macos")]
+fn open_url(_: &mut Tree, url: &str, _: &mut rune::Tx) {
+    if !url.is_empty() && !url.contains(['\n', '\r']) {
+        println!("open-url {url}");
+    }
+}
+
 // A DOM keydown bubbles to the document whatever has focus. Report the keys nothing
 // in the tree took and leave them unconsumed, so Rune still scrolls and moves focus.
 fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
@@ -1658,7 +1667,8 @@ fn main() {
         });
         #[cfg(target_os = "macos")]
         rune::embed::prewarm();
-        // Before the app runs, so the link or web page that launched Bark reaches the browser.
+        // Before the app runs, so the web page on disk that launched Bark reaches the browser.
+        // Links are Rune's to hear (`open_url`).
         // SAFETY: it only registers an observer, on the main thread, before AppKit starts.
         #[cfg(target_os = "macos")]
         unsafe {
@@ -1730,6 +1740,11 @@ fn main() {
         });
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };
+    // A link another app opens while Bark is the default browser, the one that launched it among
+    // them, comes as a get-URL Apple event, which Rune listens for itself: an app with no hook for
+    // it has its handler taken away once its windows have started, whoever installed it.
+    #[cfg(target_os = "macos")]
+    let app = app.on_open_url(open_url);
     #[cfg(not(target_os = "macos"))]
     let app = app
         .keep_running()
