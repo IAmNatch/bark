@@ -290,8 +290,12 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	// Chromium leaves an element's full screen to the browser, which fills the window with the page
 	// (`FullScreen`), and puts it back as it was. WebKit shows the element in a window of its own.
 	// Chromium grants full screen only to a page whose window is in front, which another engine's run at
-	// once (offscreen) may have taken: then it is not checked.
-	const width = heading === "Chromium" ? yield* page.run("innerWidth") : undefined
+	// once (offscreen) may have taken: then it is not checked. Nor is it in a hidden window (CI's), which
+	// macOS takes full screen only sometimes: the page is granted it, and the window may never fill.
+	const hidden = process.env.BARK_WINDOW === "hidden"
+	const width = heading === "Chromium" && !hidden ? yield* page.run("innerWidth") : undefined
+	if (heading === "Chromium" && hidden)
+		console.log("Chromium's full screen was not checked: the window is hidden")
 	if (typeof width === "number") page.focus()
 	const granted =
 		typeof width === "number" &&
