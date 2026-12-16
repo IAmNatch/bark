@@ -48,10 +48,12 @@ import { fuzzHost } from "../engine/trial/fuzz.ts"
 import { fuzzOptions } from "../engine/trial/fuzz-options.ts"
 import {
 	checkCookieSync,
+	checkEarlyPopup,
 	checkElectronSignIns,
 	checkExtensionPopup,
 	checkPageKeys,
 	checkPages,
+	checkRendererGone,
 	checkScrolledDraw,
 	checkWidevine,
 	checkWidevineHandoff,
@@ -1037,6 +1039,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				yield* opener.run("window.popupCheck.close()")
 				yield* untilPage("window.popupCheck.closed")
 				console.log("Popup was a window that kept its opener, told it, and closed from script")
+				if (pagesName === "Chromium") {
+					yield* checkRendererGone(opener.url())
+					yield* checkEarlyPopup(opener.url())
+				}
 				browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
 				const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
 				yield* opener.run(

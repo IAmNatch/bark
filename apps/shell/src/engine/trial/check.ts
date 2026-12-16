@@ -25,6 +25,12 @@ export const CHECK_SIGN_IN = {
 export const CHECK_LINK = { path: "/opened", heading: "Opened by a link" } as const
 
 /**
+ * A page of the check site that answers late, so a tab going to it stays on its first navigation for a
+ * while: what is checked there runs before any page of the site commits (`checkEarlyPopup`).
+ */
+export const CHECK_SLOW = { path: "/slow", heading: "Answered late", delay: 2500 } as const
+
+/**
  * The check site's cookie pages, for the smoke test of the cookies both engines share (`checkCookieSync`):
  * `set` and `clear` a cookie by `name` (and `value`), `show` what cookies the request came with, and
  * `redirect` to `to`, as a server's sign-in sends a browser on.
@@ -160,6 +166,16 @@ export const serveCheck = (smoke: boolean) => {
 				"Cache-Control": "no-store",
 			})
 			response.end(`<title>${CHECK_LINK.heading}</title><h1>${CHECK_LINK.heading}</h1>`)
+			return
+		}
+		if (request.url === CHECK_SLOW.path) {
+			setTimeout(() => {
+				response.writeHead(200, {
+					"Content-Type": "text/html; charset=utf-8",
+					"Cache-Control": "no-store",
+				})
+				response.end(`<title>${CHECK_SLOW.heading}</title><h1>${CHECK_SLOW.heading}</h1>`)
+			}, CHECK_SLOW.delay)
 			return
 		}
 		if (request.url !== "/" && request.url !== "/test?one=1") {
