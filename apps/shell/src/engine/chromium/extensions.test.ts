@@ -112,7 +112,17 @@ const button = {
 	alignment: "bottom right",
 	menu: false,
 } as const
-const settled = () => Effect.runPromise(Effect.sleep("20 millis"))
+// Wait for the operations this host actually launched, including disk cleanup.
+const trackedExtensions = (host: ReturnType<typeof hostOf>) => {
+	const jobs: Array<Promise<unknown>> = []
+	const adapter = chromiumExtensions({
+		...host,
+		runFork: (effect) => {
+			jobs.push(Effect.runPromise(effect))
+		},
+	})
+	return { ...adapter, settled: () => Promise.all(jobs.splice(0)) }
+}
 
 describe("chromiumExtensions", () => {
 	it("asks nothing of Chrome for a profile without extensions", async () => {
@@ -156,13 +166,7 @@ describe("chromiumExtensions", () => {
 		install("disabled", host.folder, false)
 		install("mismatch", host.folder, true, "wrong key")
 		const shared: Array<ReadonlyArray<ExtensionPackage>> = []
-		let removing: Promise<void> | undefined
-		const { extensions, ready } = chromiumExtensions({
-			...host,
-			runFork: (effect) => {
-				removing = Effect.runPromise(Effect.asVoid(effect))
-			},
-		})
+		const { extensions, ready, settled } = trackedExtensions(host)
 		extensions.sharePackages?.((packages, removed) =>
 			Effect.sync(() => {
 				shared.push(packages)
@@ -172,7 +176,7 @@ describe("chromiumExtensions", () => {
 		await Effect.runPromise(ready)
 		expect(shared).toEqual([[own]])
 		extensions.uninstall(own.id)
-		await removing
+		await settled()
 		expect(shared).toEqual([[own], []])
 	})
 
@@ -223,10 +227,10 @@ describe("chromiumExtensions", () => {
 		const root = folder()
 		const chrome = fakeChrome()
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		const { extensions, ready, settled } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		extensions.uninstall(ublock)
-		await Effect.runPromise(Effect.sleep("50 millis"))
+		await settled()
 		expect(extensions.has(ublock)).toBe(false)
 		expect(readdirSync(join(root, "Extensions"))).toEqual([TAB_IDS_ID])
 	})
@@ -263,7 +267,7 @@ describe("chromiumExtensions with Bark's build of Chromium", () => {
 			(_extension, page) => ({ badge: page === 7 ? text : "", badgeColor: "rgba(255,0,0,1.000)" }),
 		)
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		const { extensions, ready, settled } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		extensions.tabSelected(tab(7))
 		await settled()

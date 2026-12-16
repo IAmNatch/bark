@@ -336,7 +336,7 @@ const pressedKey = PaletteDef.update("PressedKey", ($, { key }) => {
 	return command === undefined ? $.model : $.run(command)
 })
 
-const HANDLED_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter"])
+const HANDLED_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Escape"])
 
 const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 	const mode = paletteModeOf(browser)
@@ -554,12 +554,14 @@ export const PaletteNoDeps = PaletteDef.make({
 			$.model.leaving === null ? $.model : $.evolve(EXITED).run(finishExit).run(scrollToTop),
 	},
 	subscriptions: ({ model }) => [
-		// Escape belongs to the whole palette, including the first frame while
-		// the field takes focus. A mod command handles its own Back action.
+		// Escape can reach the document before the field takes focus. The field
+		// cancels the key when it handles it, and mods own their Back action.
 		isOpen(model) &&
 			!(hasOverlay(model.browser, "Palette") && model.browser.overlay.mod) &&
-			HtmlSubscription.onDocument("keydown", ({ key, composing }) =>
-				key === "Escape" && !composing ? PaletteMessage.PressedKey({ key }) : undefined,
+			HtmlSubscription.onDocument("keydown", ({ key, composing, defaultPrevented }) =>
+				key === "Escape" && !composing && !defaultPrevented
+					? PaletteMessage.PressedKey({ key })
+					: undefined,
 			),
 		Subscription.make(
 			"browserState",
