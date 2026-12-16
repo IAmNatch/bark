@@ -1,0 +1,51 @@
+/**
+ * The smoke run's extension: one with a popup about the size of 1Password's (600 by 450), unpacked in
+ * the throwaway profile's extensions folder before Bark starts, so that Chromium loads it as the profile's
+ * extensions start (`ChromiumExtensions.ready`). `checkExtensionPopup` pins it and opens its popup from
+ * the button.
+ */
+import { createHash, generateKeyPairSync } from "node:crypto"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+/** The extension's name, which the check finds it by. */
+export const POPUP_CHECK_EXTENSION = "Bark Popup Check"
+
+/** The size its popup's page asks for. */
+export const POPUP_CHECK_SIZE = { width: 600, height: 450 } as const
+
+/** Chrome's id for a public key: its SHA-256's first 32 hex digits, each written `a` to `p`. */
+const idOf = (publicKey: Buffer) =>
+	[...createHash("sha256").update(publicKey).digest("hex").slice(0, 32)]
+		.map((digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
+		.join("")
+
+/**
+ * Writes the extension into the default profile's folder of `profile` (`<profile>/Extensions/<id>/<version>`),
+ * with its key, so Chrome gives it the id its folder is named for.
+ */
+export const writeExtensionFixture = (profile: string) => {
+	const { publicKey } = generateKeyPairSync("rsa", {
+		modulusLength: 2048,
+		publicKeyEncoding: { type: "spki", format: "der" },
+		privateKeyEncoding: { type: "pkcs8", format: "pem" },
+	})
+	const id = idOf(publicKey)
+	const folder = join(profile, "Extensions", id, "1.0_0")
+	mkdirSync(folder, { recursive: true })
+	writeFileSync(
+		join(folder, "manifest.json"),
+		JSON.stringify({
+			manifest_version: 3,
+			name: POPUP_CHECK_EXTENSION,
+			version: "1.0",
+			key: publicKey.toString("base64"),
+			action: { default_popup: "popup.html", default_title: POPUP_CHECK_EXTENSION },
+		}),
+	)
+	writeFileSync(
+		join(folder, "popup.html"),
+		`<!doctype html><html><body style="margin:0"><div style="width:${POPUP_CHECK_SIZE.width}px;height:${POPUP_CHECK_SIZE.height}px;background:#246">${POPUP_CHECK_EXTENSION}</div></body></html>`,
+	)
+	return id
+}

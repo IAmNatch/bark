@@ -153,6 +153,7 @@ import { join } from "node:path"
 import { arcThemeId, arcThemes } from "./arc-themes.ts"
 import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
+import { popupBounds } from "./extension-popup.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
@@ -770,7 +771,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * The extension popup the browser shows over its window (`ExtensionPopup.shown`), until it closes
 		 * itself, its button is clicked again, or the person presses a page or goes to another tab.
 		 */
-		let extensionPopup: { readonly popup: ExtensionPopup; readonly view: View } | undefined
+		let extensionPopup:
+			| { readonly popup: ExtensionPopup; readonly view: View; readonly bounds: Rect }
+			| undefined
 		/** The profile on screen. Set once the profiles are made below, before anything reads it. */
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
@@ -1763,10 +1766,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The popup on screen loses the focus: it closes, unless an agent holds it (`ExtensionPopup.hold`). */
 		const dismissExtensionPopup = () => extensionPopup?.popup.shown?.dismiss()
 
-		/**
-		 * Puts the popup over the window, hanging from its button: below it, and opening to the left of its
-		 * right edge (`bottom left`) or to the right of its left edge (`bottom right`), within the window.
-		 */
+		/** Puts the popup over the window, hanging from its button within the window (`popupBounds`). */
 		const showExtensionPopup = (popup: ExtensionPopup) => {
 			const shown = popup.shown
 			if (shown === undefined || tearingDown()) return
@@ -1774,21 +1774,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			extensionPopup = undefined
 			if (before !== undefined && before.popup !== popup) before.popup.close()
 			const { view, anchor, alignment, size } = shown
-			const content = window.contentSize()
-			const x = Match.value(alignment).pipe(
-				Match.when("bottom left", () => anchor.x + anchor.width - size.width),
-				Match.when("bottom right", () => anchor.x),
-				Match.exhaustive,
-			)
-			const y = anchor.y + anchor.height + 4
 			view.setBorderRadius(10)
-			view.setBounds({
-				x: Math.max(CONTENT_INSET, Math.min(x, content.width - size.width - CONTENT_INSET)),
-				y,
-				width: size.width,
-				height: Math.max(1, Math.min(size.height, content.height - y - CONTENT_INSET)),
-			})
-			extensionPopup = { popup, view }
+			const bounds = popupBounds({ anchor, alignment, size, content: window.contentSize() })
+			view.setBounds(bounds)
+			extensionPopup = { popup, view, bounds }
 			watch(view.page, (event) =>
 				Effect.sync(() => {
 					// It closed itself (`window.close()`), or its button closed it.
@@ -6562,6 +6551,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
 			window,
 			activateExtension,
+			/** Where the extension popup on screen is in the window, in points: nothing when none is. */
+			extensionPopupBounds: (): Rect | undefined => extensionPopup?.bounds,
 			onPopup: (listener: (session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void) => {
 				popupListeners.add(listener)
 				return () => popupListeners.delete(listener)
