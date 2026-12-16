@@ -60,14 +60,19 @@ describe("fuzzyScore", () => {
 		expect(fuzzyScore("  ", "anything")).toBe(0)
 	})
 
+	// promise: feedback#1
 	it("scores a text the same whatever was scored before it", () => {
 		const first = fuzzyScore("nt", "Open New Tab")
 		fuzzyScore("side", "Toggle Sidebar")
 		fuzzyScore("nt", "Print")
 		fuzzyScore("x", "Open New Tab")
 		expect(fuzzyScore("nt", "Open New Tab")).toBe(first)
+		// Each text is its own, however much it shares with one scored before it.
+		expect(fuzzyScore("x", "Open Xcode")).not.toBeNull()
+		expect(fuzzyScore("x", "Open Bookmarks")).toBeNull()
 	})
 
+	// promise: feedback#1
 	it("scores texts longer than any before them", () => {
 		// Two word starts apart, past 600 characters that do not match: 9 + 9, less the length's 0.607.
 		const text = `${"x/".repeat(300)}New Tab`

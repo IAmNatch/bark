@@ -1,0 +1,256 @@
+/**
+ * What a page asks of its browser that browsers often get wrong and Bark's trial did not yet check
+ * (`tests/page-features.tsv`): a file input's upload, the camera, notifications, and a page that
+ * asks before it is left. Each runs on the check site's page in either engine, headless or hidden as in a
+ * shown one, and leaves the window as it found it.
+ */
+import { randomUUID } from "node:crypto"
+import { rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Effect, Option, Schedule, Schema } from "effect"
+import type { DevTools, Page } from "@bark/engine"
+import { ShellCommand } from "@bark/protocol"
+import { Browser } from "../../browser.ts"
+import { headless } from "../../env.ts"
+import { CHECK_BEACON, CHECK_UPLOAD } from "./check.ts"
+
+const Tree = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) })
+const World = Schema.Struct({ executionContextId: Schema.Int })
+const Evaluated = Schema.Struct({ result: Schema.Struct({ objectId: Schema.optional(Schema.String) }) })
+
+/** Runs `code` in `page` until it gives `true`, for ten seconds at most. */
+const inPage = (what: string, page: Page, code: string) =>
+	page.run(code).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(40), until: (value) => value === true }),
+		Effect.timeout("10 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+	)
+
+/** A page's promise, settled: to a value, or failed with what it said. */
+const Settled = Schema.fromJsonString(
+	Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ error: Schema.String })]),
+)
+
+/**
+ * What a promise the page makes of `code` settles to, waited for in the page: a script's promise is not
+ * awaited by every engine (Chromium's, without a gesture). Run as a person's press when `gesture`.
+ */
+const settled = (page: Page, code: string, gesture = false) =>
+	Effect.gen(function* () {
+		yield* page.run(
+			`(()=>{window.barkCheckSettled=undefined;Promise.resolve().then(()=>${code}).then((value)=>{window.barkCheckSettled={value}},(error)=>{window.barkCheckSettled={error:String(error)}});return true})()`,
+			gesture,
+		)
+		yield* inPage("the page's promise to settle", page, "window.barkCheckSettled!==undefined")
+		const result = yield* page.run(
+			"(()=>{const r=window.barkCheckSettled;delete window.barkCheckSettled;return JSON.stringify(r)})()",
+		)
+		// BOUNDARY: what the page's promise settled to, as JSON the page wrote.
+		const outcome = Schema.decodeUnknownOption(Settled)(result)
+		if (Option.isSome(outcome) && "value" in outcome.value) return outcome.value.value
+		return yield* Effect.die(`The page's promise failed: ${String(result)}`)
+	})
+
+/** Waits for the browser to be `ready`, for ten seconds at most. */
+const until = (what: string, ready: () => boolean) =>
+	Effect.sync(ready).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
+		Effect.timeout("10 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+	)
+
+/**
+ * A file chosen for a page's `<input type=file>` reaches the page, which reads it and uploads it to the
+ * check site in a form. It is chosen as agent control chooses one (`DOM.setFileInputFiles`): Chromium
+ * sets it on the input, and WebKit clicks the input and answers the panel it opens
+ * (`runOpenPanelWith` in `Popups.swift`) with it. The panel itself needs a person.
+ */
+export const checkFileUpload = Effect.fn("Trial.checkFileUpload")(function* (page: Page) {
+	if (Option.isNone(page.devTools)) return yield* Effect.die("Nothing can choose a file for the page")
+	const client = page.devTools.value
+	const name = `bark-upload-${randomUUID().slice(0, 8)}.txt`
+	const path = join(tmpdir(), name)
+	const content = "Bark engine check upload\n"
+	writeFileSync(path, content)
+	yield* chooseAndUpload(page, client, name, path, content).pipe(
+		Effect.ensuring(Effect.sync(() => rmSync(path, { force: true }))),
+	)
+	console.log("A file chosen for the page's file input was read by the page and uploaded whole")
+})
+
+const chooseAndUpload = Effect.fnUntraced(function* (
+	page: Page,
+	client: DevTools,
+	name: string,
+	path: string,
+	content: string,
+) {
+	// BOUNDARY: a protocol answer, decoded for what is checked of it.
+	const send = <A>(schema: Schema.Decoder<A>, method: string, params: Readonly<Record<string, unknown>>) =>
+		client.send(method, params).pipe(
+			Effect.flatMap((raw) => Schema.decodeUnknownEffect(schema)(raw)),
+			Effect.mapError((error) => new Error(`${method} answered wrongly: ${String(error)}`)),
+			Effect.orDie,
+		)
+	yield* page.run(
+		`(()=>{const i=document.createElement("input");i.type="file";i.id="bark-check-upload";i.addEventListener("change",()=>{const f=i.files[0];f&&f.text().then((text)=>{window.barkCheckUpload={name:f.name,text}})});document.body.appendChild(i);return true})()`,
+	)
+	yield* Effect.acquireUseRelease(
+		client.attach.pipe(Effect.orDie),
+		() =>
+			Effect.gen(function* () {
+				// In an isolated world, as agent control finds an element (`control/pages.ts`): WebKit clicks
+				// the input in that world.
+				const { frameTree } = yield* send(Tree, "Page.getFrameTree", {})
+				const world = yield* send(World, "Page.createIsolatedWorld", {
+					frameId: frameTree.frame.id,
+					worldName: "bark-check",
+				})
+				const input = yield* send(Evaluated, "Runtime.evaluate", {
+					expression: `document.getElementById("bark-check-upload")`,
+					contextId: world.executionContextId,
+					returnByValue: false,
+				})
+				const objectId = input.result.objectId
+				if (objectId === undefined) return yield* Effect.die("The page's file input was not found")
+				yield* send(Schema.Unknown, "DOM.setFileInputFiles", { objectId, files: [path] })
+				yield* send(Schema.Unknown, "Runtime.releaseObject", { objectId })
+			}),
+		() => Effect.sync(() => client.detach()),
+	)
+	yield* inPage(
+		"the page to read the chosen file",
+		page,
+		`window.barkCheckUpload?.name===${JSON.stringify(name)}&&window.barkCheckUpload.text===${JSON.stringify(content)}`,
+	)
+	const received = yield* settled(
+		page,
+		`(()=>{const form=new FormData();form.append("file",document.getElementById("bark-check-upload").files[0]);return fetch(${JSON.stringify(CHECK_UPLOAD)},{method:"POST",body:form}).then((r)=>r.text())})()`,
+	)
+	if (received !== `${name}\n${content}`)
+		return yield* Effect.die("The check site was sent " + JSON.stringify(received))
+	yield* page.run(
+		`document.getElementById("bark-check-upload").remove();delete window.barkCheckUpload;true`,
+	)
+})
+
+/**
+ * `getUserMedia` asks before the page has the camera, in Bark's own prompt over the page, and a refusal
+ * reaches the page as one (`NotAllowedError`). The smoke build says why it wants the camera as Bark.app
+ * does (`apps/ui/native/rune/Info.plist`), and runs as its own app (`OwnApp.swift`), so the prompt is
+ * Bark's to show. A Mac with no camera refuses before anything asks, as Chrome and Safari do, and that is
+ * said. `Notification.requestPermission` answers denied, and asks
+ * nothing: Bark shows no site's notifications yet (`tests/page-features.tsv`).
+ */
+export const checkPermissionPrompts = Effect.fn("Trial.checkPermissionPrompts")(function* (page: Page) {
+	const browser = yield* Browser
+	const heading = yield* page.run("document.querySelector('h1').textContent")
+	const cameras = yield* settled(
+		page,
+		`navigator.mediaDevices?navigator.mediaDevices.enumerateDevices().then((d)=>d.filter((each)=>each.kind==="videoinput").length):-1`,
+	)
+	// As a person's press asks: a page asks for the camera from a click.
+	yield* page.run(
+		`(()=>{window.barkCheckMedia=null;navigator.mediaDevices.getUserMedia({video:true}).then((s)=>{s.getTracks().forEach((t)=>t.stop());window.barkCheckMedia="granted"},(e)=>{window.barkCheckMedia=e.name});return true})()`,
+		true,
+	)
+	const camera = () => browser.state().prompt?.permissions.includes("Camera") === true
+	// Asked about in Bark's prompt, or refused before anything asked.
+	const heard = yield* page.run("window.barkCheckMedia").pipe(
+		Effect.repeat({
+			schedule: Schedule.spaced(40),
+			until: (said) => camera() || (typeof said === "string" && said !== ""),
+		}),
+		Effect.timeout("10 seconds"),
+		// Neither asked nor answered: judged below.
+		Effect.orElseSucceed(() => undefined),
+	)
+	// A window no one sees: hidden (`BARK_WINDOW=hidden`), or a headless run's (`BARK_HEADLESS=1`).
+	const unseen = headless || process.env.BARK_WINDOW === "hidden"
+	const prompt = browser.state().prompt
+	if (prompt && camera()) {
+		browser.run(ShellCommand.cases.AnswerPermissionPrompt.make({ id: prompt.id, answer: "Dismiss" }))
+		yield* until("the camera's prompt to go", () => browser.state().prompt === null)
+		yield* inPage("the page to hear it was refused", page, `window.barkCheckMedia==="NotAllowedError"`)
+		console.log("A page asking for the camera was asked about in Bark's prompt, and refused")
+	}
+	// With no camera Chromium says NotFoundError; WebKit says OverconstrainedError, finding no device that
+	// meets its default size.
+	else if (cameras === 0 && (heard === "NotFoundError" || heard === "OverconstrainedError"))
+		console.log(`This Mac has no camera: the page was refused it (${heard}) before anything asked`)
+	// Known gap (`docs/testing.md`): in a window no one sees, WebKit never calls Bark's delegate
+	// (`requestMediaCapturePermissionFor`), so the page hears nothing.
+	else if (heading === "WebKit" && unseen && heard === undefined)
+		console.log(
+			"WebKit never asked about the camera in a window no one sees, so its prompt is not checked",
+		)
+	else
+		return yield* Effect.die(
+			`The camera was never asked about: ${String(cameras)} cameras, the page heard ${String(heard)}`,
+		)
+	yield* page.run("delete window.barkCheckMedia;true")
+
+	const answer = yield* settled(
+		page,
+		`typeof Notification==="undefined"?"absent":Notification.requestPermission()`,
+		true,
+	).pipe(
+		Effect.timeout("5 seconds"),
+		Effect.tapError(() =>
+			Effect.sync(() => console.error("Notification.requestPermission never answered")),
+		),
+	)
+	// Chromium's page is refused (`on_show_permission_prompt`); WebKit's is refused, or has no Notification.
+	const refused = heading === "Chromium" ? ["denied"] : ["denied", "absent"]
+	if (!refused.includes(String(answer)) || browser.state().prompt !== null)
+		return yield* Effect.die(
+			`Notifications answered ${String(answer)} with ${JSON.stringify(browser.state().prompt)}`,
+		)
+	console.log("Notification.requestPermission answered", answer, "and asked nothing")
+})
+
+/**
+ * A page that asks before it is left (`beforeunload`) has its handler run as its tab closes, and the tab
+ * still closes. The page tells the check site its handler ran (`CHECK_BEACON`). Bark's "Leave this page?"
+ * is not reached: a tab's close disposes its page at once (`close` in `portable/view.ts` drops its
+ * `askFirst`), a known gap (`docs/testing.md`).
+ */
+export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page: Page) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const count = browser.state().tabs.length
+	const token = randomUUID().slice(0, 8)
+	const leaving = browser.openTab(new URL("/", page.url()).href, true, "Today")
+	const leaver = browser.contentsOf(leaving)
+	if (!leaver) return yield* Effect.die("The tab to leave has no page")
+	yield* inPage(
+		"the page to leave",
+		leaver,
+		`document.readyState==="complete"&&!!document.querySelector("h1")`,
+	)
+	// A page asks only once a person has touched it, as Chrome and Safari require.
+	yield* leaver.run(
+		`(()=>{addEventListener("beforeunload",(e)=>{navigator.sendBeacon(${JSON.stringify(`${CHECK_BEACON}?${token}`)});e.preventDefault();e.returnValue=""});return true})()`,
+		true,
+	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
+	yield* until("the tab that asked to close", () => {
+		const state = browser.state()
+		return !state.tabs.some((each) => each.id === leaving) && state.tabs.length === count
+	})
+	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
+	yield* until("the check site in front", () => browser.activeTabId() === home)
+	// The beacon is sent as the page goes, and may reach the check site a moment after the tab is gone.
+	const asked = yield* settled(page, `fetch(${JSON.stringify(CHECK_BEACON)}).then((r)=>r.text())`).pipe(
+		Effect.map((heard) => typeof heard === "string" && heard.split("\n").includes(token)),
+		Effect.repeat({ schedule: Schedule.spaced(100), until: (each) => each }),
+		Effect.timeout("3 seconds"),
+		Effect.orElseSucceed(() => false),
+	)
+	if (asked) return console.log("A page that asks before it is left ran its handler, and its tab closed")
+	// Known gap (`docs/testing.md`): WebKit has no public delegate for beforeunload, and closes the tab.
+	const heading = yield* page.run("document.querySelector('h1').textContent")
+	if (heading !== "WebKit") return yield* Effect.die("The page was closed without its beforeunload")
+	console.log("WebKit closed a tab whose page asks before it is left, without asking: not checked")
+})
