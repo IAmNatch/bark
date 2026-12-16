@@ -1,4 +1,4 @@
-import { styled } from "@bark/mod-ui/html-style"
+import { styled } from "../presentation.ts"
 import { providerControl, type ModView, type ProfileId } from "@bark/protocol"
 import { listingFor } from "../mods/store.ts"
 import { ModFrame } from "./Widget.ts"
@@ -70,7 +70,7 @@ export const SidebarMods = (
 											.children(Icon(h, "reload"))),
 						),
 					widget
-						? ModFrame(h, profile, mod, "sidebar", { height: widget.height + "px" })
+						? ModFrame(h, profile, mod, "sidebar", { height: widget.height })
 						: status === "Loading" &&
 								!rows.length &&
 								h.div.class("mod-row", "mod-pending").children("Refreshing…"),

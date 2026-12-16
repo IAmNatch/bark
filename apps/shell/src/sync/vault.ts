@@ -3,19 +3,13 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scrypt } fro
 import { constants } from "node:fs"
 import { lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
-import { Context, Redacted, Schema } from "effect"
+import { Redacted, Schema } from "effect"
 import { type ProfileId, SyncPassphrase } from "@bark/protocol"
+import type { SyncPlatform } from "./host.ts"
 import { profileDir } from "../profiles.ts"
 import { isInside } from "../storage.ts"
 import { DeviceId } from "./items.ts"
 import { Entries, Checkpoint } from "./journal.ts"
-
-export interface SyncPlatform {
-	readonly choose: (create: boolean) => Promise<string | undefined>
-	readonly protect: (text: string) => Promise<Buffer>
-	readonly unlock: (wrapped: Buffer) => Promise<string>
-}
-export const SyncHost = Context.Reference<SyncPlatform | null>("bark/SyncHost", { defaultValue: () => null })
 
 const VAULT = "Bark Sync"
 const HEADER = "vault-v1"

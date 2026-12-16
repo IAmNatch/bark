@@ -21,7 +21,6 @@ import { Html } from "@effect/ui/html"
 import { Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 
 /** The drag type a tab carries while it is dragged from the sidebar. */
 export const TAB_DRAG = "application/x-bark-tab"
@@ -52,7 +51,7 @@ const draggedOf = (browser: BrowserState | null): TabId | null =>
 	hasOverlay(browser, "SplitDrop") ? browser.overlay.tab : null
 
 /** How many panes the page would show with the dragged tab in it, or `null` when it has no room. */
-const panesWith = (browser: BrowserState, dragged: TabId): number | null => {
+export const panesWith = (browser: BrowserState, dragged: TabId): number | null => {
 	const shown = splitOf(browser.splits, browser.activeTabId)?.tabs ?? [browser.activeTabId]
 	if (shown.includes(dragged)) return shown.length
 	return shown.length >= MAX_SPLIT_TABS ? null : shown.length + 1
@@ -97,26 +96,23 @@ const SplitDropNoDeps = SplitDropDef.make({
 		const dragged = draggedOf(browser)
 		if (browser === null || dragged === null) return h.div.class("split-drop")
 		const panes = panesWith(browser, dragged)
-		return h.div
-			.class("split-drop", "open")
-			.style({ ...themeStyle(shownTheme(browser).backdrop), "--panes": String(panes ?? 1) })
-			.children(
-				panes === null
-					? h.p.class("split-drop-full").children(`Split View shows up to ${MAX_SPLIT_TABS} tabs`)
-					: [
-							model.over !== null &&
-								h.div.class(
-									"split-drop-preview",
-									Match.value(model.over).pipe(
-										Match.when("Left", () => "left"),
-										Match.when("Right", () => "right"),
-										Match.exhaustive,
-									),
+		return h.div.class("split-drop", "open").children(
+			panes === null
+				? h.p.class("split-drop-full").children(`Split View shows up to ${MAX_SPLIT_TABS} tabs`)
+				: [
+						model.over !== null &&
+							h.div.class(
+								"split-drop-preview",
+								Match.value(model.over).pipe(
+									Match.when("Left", () => "left"),
+									Match.when("Right", () => "right"),
+									Match.exhaustive,
 								),
-							Edge(h, "Left", model.over === "Left"),
-							Edge(h, "Right", model.over === "Right"),
-						],
-			)
+							),
+						Edge(h, "Left", model.over === "Left"),
+						Edge(h, "Right", model.over === "Right"),
+					],
+		)
 	},
 })
 

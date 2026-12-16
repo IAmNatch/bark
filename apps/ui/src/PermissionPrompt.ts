@@ -25,7 +25,6 @@ import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-ex
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import { addressAnchor } from "./top-bar.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
@@ -202,11 +201,6 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
 			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x}px`,
-				"--anchor-bottom": `${anchor.bottom}px`,
-			})
 			.children(
 				h.div.class("site-backdrop").on("pointerdown", PermissionPromptMessage.PressedOutside()),
 				h.div

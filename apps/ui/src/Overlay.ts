@@ -31,6 +31,7 @@ import { Toast } from "./Toast.ts"
 
 export const Overlay = Html.component({
 	name: "Overlay",
+	props: Schema.Struct({ nativeToasts: Schema.optional(Schema.Boolean) }),
 	model: Schema.Struct({}),
 	message: Schema.Never,
 }).make({
@@ -59,6 +60,6 @@ export const Overlay = Html.component({
 				SignIn(h, {}),
 				Menu(h, {}),
 				SplitDrop(h, {}),
-				Toast(h, {}),
+				!h.props.nativeToasts && Toast(h, {}),
 			),
 })

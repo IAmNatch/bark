@@ -1,4 +1,3 @@
-import { privatePartition, profilePartition } from "./engine/electron/partition.ts"
 import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
@@ -80,7 +79,6 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	tabs: [active === privateId ? hidden : personal],
 	activeTabId: active === privateId ? hidden.id : personal.id,
 	extensions: [],
-	supportsExtensions: true,
 	extensionInstall: null,
 	chromiumImport: null,
 	defaultBrowserRoute: "Direct",
@@ -155,14 +153,13 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	searchEngine: { _tag: "Google" } as never,
 	appIcon: "Default",
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 })
 
 describe("the Private profile", () => {
-	it("lives in a session of its own that is kept in memory, and a new one is a new session", () => {
-		expect(privatePartition(privateId).startsWith("persist:")).toBe(false)
-		expect(privatePartition(privateProfileId("other"))).not.toBe(privatePartition(privateId))
-		expect(profilePartition(privateId).startsWith("persist:")).toBe(true)
+	it("is named Private", () => {
 		expect(privateProfileMeta(privateId).name).toBe("Private")
 	})
 

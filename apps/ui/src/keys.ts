@@ -2,14 +2,11 @@
  * Keyboard shortcut display for the platform the browser is running on: macOS keeps its symbols (`⇧⌘T`),
  * while Windows and Linux read `Ctrl`, `Alt`, `Shift`, `Backspace` and `Tab` (and `F11` for full screen).
  */
-import { type BrowserState, drawsOwnButtons } from "@bark/protocol"
+import type { BrowserState } from "@bark/protocol"
 
-/**
- * Whether the browser is running on macOS, where shortcuts use ⌘/⌥/⌃/⇧ and Finder: where the window's
- * buttons are the system's traffic lights, not ones Bark draws (shown or hidden).
- */
-export const isMac = (browser: Pick<BrowserState, "windowButtons"> | null | undefined): boolean =>
-	browser == null || !drawsOwnButtons(browser.windowButtons)
+/** Key labels belong to the desktop even when Bark draws its own window buttons. */
+export const isMac = (browser: Pick<BrowserState, "platform"> | null | undefined): boolean =>
+	browser == null || browser.platform === "darwin"
 
 const MODIFIER_ORDER = new Map<string, number>([
 	["Ctrl", 0],

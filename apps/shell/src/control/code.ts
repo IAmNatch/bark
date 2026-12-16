@@ -4,9 +4,9 @@ import { fail } from "./errors.ts"
  * through `bark.<request>(payload)`, the same requests the CLI and MCP tools make. Opening twenty tabs,
  * grouping them and picturing each is one call.
  *
- * The script runs in Bark, in a hidden page of its own: a sandboxed Chromium renderer with no Node, in an
- * in-memory session whose own network requests are refused, so the code can reach nothing but the
- * `bark` object. Each `bark` call goes through the preload (`code-preload.ts`) to `call`, which runs it as
+ * The script runs in Bark, in a hidden page of its own (`Engine.automation`'s script host): no Node, in
+ * an in-memory session whose own network requests are refused, so the code can reach nothing but the
+ * `bark` object. Each `bark` call goes through the page's bridge (`Agent.swift`) to `call`, which runs it as
  * any agent's request is run, asking the user first where one would. The calls belong to the run: when it
  * ends, times out or its agent goes, a call still going is interrupted, and its question to the user
  * closes with it.
@@ -69,30 +69,36 @@ export const runCode = (run: CodeRun) =>
 			// Made before the host, so it closes after it: no call starts once the page is gone, and the
 			// calls still going are interrupted.
 			const runCall = yield* FiberSet.makeRuntimePromise<never, CallAnswer, never>()
-			const host = yield* engine.createScriptHost(
-				// A call for a request the script may not make is answered as one bark does not have.
-				(tag, payload) =>
-					runCall(
-						run.tags.includes(tag)
-							? run.call(tag, payload)
-							: Effect.succeed<CallAnswer>({
-									ok: false,
-									reason: "Invalid",
-									message: `bark has no ${tag}`,
-								}),
+			const host = yield* engine
+				.createScriptHost(
+					// A call for a request the script may not make is answered as one bark does not have.
+					(tag, payload) =>
+						runCall(
+							run.tags.includes(tag)
+								? run.call(tag, payload)
+								: Effect.succeed<CallAnswer>({
+										ok: false,
+										reason: "Invalid",
+										message: `bark has no ${tag}`,
+									}),
+						),
+					// Kept as it is logged, so the lines a script logs as it ends are not lost.
+					({ level, message }) => {
+						if (logged > MAX_LOG_CHARS) return
+						const line = level === "info" || level === "debug" ? message : `${level}: ${message}`
+						logged += line.length
+						logs.push(
+							logged > MAX_LOG_CHARS
+								? `${line.slice(0, 200)} … (more output was dropped)`
+								: line,
+						)
+					},
+				)
+				.pipe(
+					Effect.mapError(({ cause }) =>
+						fail("NotAvailable", `The script's page could not be set up: ${String(cause)}`),
 					),
-				// Kept as it is logged, so the lines a script logs as it ends are not lost.
-				({ level, message }) => {
-					if (logged > MAX_LOG_CHARS) return
-					// Electron's advice to its developers, not the script's output.
-					if (message.startsWith("Electron Security Warning")) return
-					const line = level === "info" || level === "debug" ? message : `${level}: ${message}`
-					logged += line.length
-					logs.push(
-						logged > MAX_LOG_CHARS ? `${line.slice(0, 200)} … (more output was dropped)` : line,
-					)
-				},
-			)
+				)
 			const started = Date.now()
 			yield* host.page.loadAndWait("about:blank")
 			const value = yield* host.page.run(wrap(run.code, run.tags), true).pipe(
@@ -118,9 +124,13 @@ export const runCode = (run: CodeRun) =>
 		}),
 	)
 
-/** An error's message as the page threw it: Electron prefixes its own words, which say nothing new. */
-const messageOf = (error: unknown) =>
-	(error instanceof Error ? error.message : String(error)).replace(
-		/^Error invoking remote method[^:]*: /,
-		"",
-	)
+/**
+ * An error's message as the page threw it. A host's failure holds what the page said as its `cause`
+ * (`RequestFailed`), which its engine's bridge gives as the page put it.
+ * BOUNDARY: whatever the page's host failed with.
+ */
+const messageOf = (error: unknown): string => {
+	if (error instanceof Error && error.message === "" && error.cause !== undefined)
+		return messageOf(error.cause)
+	return error instanceof Error ? error.message : String(error)
+}

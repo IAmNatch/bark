@@ -24,7 +24,6 @@ import {
 	memorySaverLabel,
 	ArchiveAfter,
 	archiveAfterLabel,
-	backdropOf,
 	BrowserState,
 	hasOverlay,
 	BrowsingData,
@@ -52,6 +51,7 @@ import {
 	SearchEngine,
 	SettingsSection,
 	ShellCommand,
+	supports,
 	type Theme,
 	ThemeId,
 	ThemeMode,
@@ -70,7 +70,8 @@ import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { RadioButton, SheetClose, Shortcut } from "./SheetControls.ts"
 import { SyncSettings } from "./SyncSettings.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { backdropFill, grainOpacity, shownTheme, themeStyle } from "./theme.ts"
+import { firstGlyph } from "./tabs.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -143,10 +144,19 @@ const POPULAR_EXTENSIONS: ReadonlyArray<{
 	},
 ]
 
+/** The sections this host has something in: agent control's is left out where no agent can connect. */
+const sectionsOf = (browser: Pick<BrowserState, "unsupported"> | null) =>
+	supports(browser, "AgentControl") ? SECTIONS : SECTIONS.filter((each) => each.section !== "Agents")
+
 /** The section a step of the arrow keys lands on from `section`, round at either end. */
-export const steppedSection = (section: SettingsSection, by: number): SettingsSection => {
-	const at = SECTIONS.findIndex((each) => each.section === section)
-	const next = SECTIONS[(at + by + SECTIONS.length) % SECTIONS.length]
+export const steppedSection = (
+	section: SettingsSection,
+	by: number,
+	browser: Pick<BrowserState, "unsupported"> | null = null,
+): SettingsSection => {
+	const sections = sectionsOf(browser)
+	const at = sections.findIndex((each) => each.section === section)
+	const next = sections[(at + by + sections.length) % sections.length]
 	return next === undefined ? section : next.section
 }
 
@@ -190,7 +200,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedProfile: { id: ProfileId },
 	ClickedProfileMore: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
 	UpdatedProfileName: { id: ProfileId, value: Schema.String },
-	PressedProfileNameKey: { key: Schema.String },
+	PressedProfileNameEnter: {},
 	BlurredProfileName: {},
 	ChangedExtensionPage: { page: ExtensionPage },
 	SearchedMods: { value: Schema.String },
@@ -504,7 +514,11 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 				browser.defaultBrowser
 					? "Links from other apps open in Bark."
 					: browser.defaultBrowserRoute === "Settings"
-						? "Choose Bark for web links in Windows Settings."
+						? mac
+							? "Choose an installed copy of Bark in Desktop & Dock."
+							: browser.platform === "win32"
+								? "Choose Bark for web links in Windows Settings."
+								: "Choose Bark for web links in system settings."
 						: "Open links from other apps in Bark.",
 				browser.defaultBrowser
 					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
@@ -563,7 +577,9 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 				Segmented(
 					h,
 					"Address bar",
-					mac ? ADDRESS_PLACES.filter(({ value }) => value !== "Unified") : ADDRESS_PLACES,
+					drawsOwnButtons(browser.windowButtons)
+						? ADDRESS_PLACES
+						: ADDRESS_PLACES.filter(({ value }) => value !== "Unified"),
 					browser.addressBar,
 					(place) => SettingsMessage.ClickedAddressBar({ place }),
 					(place) => LayoutPreview(h, place),
@@ -615,15 +631,16 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					(mode) => SettingsMessage.ClickedMemorySaver({ mode }),
 				),
 			),
-			Row(h, "Ask before quitting", null, [
-				Shortcut(h, "⌘Q", mac),
-				Switch(
-					h,
-					"Ask before quitting",
-					browser.confirmQuit,
-					SettingsMessage.ClickedConfirmQuit({ confirm: !browser.confirmQuit }),
-				),
-			]),
+			supports(browser, "QuitConfirmation") &&
+				Row(h, "Ask before quitting", null, [
+					Shortcut(h, "⌘Q", mac),
+					Switch(
+						h,
+						"Ask before quitting",
+						browser.confirmQuit,
+						SettingsMessage.ClickedConfirmQuit({ confirm: !browser.confirmQuit }),
+					),
+				]),
 		]),
 		Group(h, "Import", [
 			Row(
@@ -635,7 +652,9 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 			Row(
 				h,
 				"Import from Arc",
-				"Bring over spaces, tabs, themes, extensions and sign-ins.",
+				supports(browser, "Extensions")
+					? "Bring over spaces, tabs, themes, extensions and sign-ins."
+					: "Bring over spaces, tabs, themes and sign-ins.",
 				ActionButton(h, browser, "ImportFromArc", "Import…"),
 			),
 		]),
@@ -649,7 +668,6 @@ const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; 
 ]
 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
-	const backdrop = backdropOf(theme, browser.appearance)
 	const selected = theme.id === browser.themeId
 	return h.li.class("settings-theme", selected && "selected").children(
 		h.button
@@ -657,10 +675,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				h.span.class("settings-theme-swatch").style({
-					backgroundImage: backdropFill(backdrop),
-					"--swatch-grain": grainOpacity(backdrop.grain).toFixed(3),
-				}),
+				h.span.class("settings-theme-swatch").attr("data-theme", theme.id),
 				h.span.class("settings-theme-name").children(theme.name),
 			),
 		theme.origin !== "Preset" &&
@@ -675,7 +690,11 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 /** What the window opacity's row says: what it does, or why the desktop does not show through yet. */
 const windowOpacityDetail = (browser: BrowserState) =>
 	Match.value(browser.windowTranslucency).pipe(
-		Match.when("Unsupported", () => "Seeing through the window needs Windows 11, version 22H2 or later."),
+		Match.when("Unsupported", () =>
+			browser.platform !== "win32"
+				? "This build of Bark cannot show the desktop through its window yet."
+				: "Seeing through the window needs Windows 11, version 22H2 or later.",
+		),
 		Match.when("AfterRestart", () =>
 			browser.windowOpacity < 1
 				? "Quit and open Bark again to see through the window."
@@ -722,7 +741,7 @@ export const appIconTitle = (icon: AppIcon) => {
 
 /** On macOS, which icon the Dock shows: the chosen one large, and every one to pick from beneath it. */
 const AppIconGroup = (h: H, browser: BrowserState) => {
-	if (!isMac(browser)) return null
+	if (!supports(browser, "AppIcon")) return null
 	const chosen = browser.appIcon
 	const icons = APP_ICONS.map(({ id }) => id)
 	return h.section.class("settings-group").children(
@@ -762,7 +781,8 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 										alt: "",
 										draggable: "false",
 									}),
-									h.span.class("settings-app-icon-check").children(Icon(h, "check")),
+									id === chosen &&
+										h.span.class("settings-app-icon-check").children(Icon(h, "check")),
 								),
 								h.span.class("settings-app-icon-name").children(name),
 							),
@@ -815,11 +835,10 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Settin
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
 	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	const backdrop = theme === undefined ? null : backdropOf(theme, browser.appearance)
 	return h.div.class("settings-row", "settings-profile", active && "active").children(
 		h.span
 			.class("settings-profile-icon")
-			.style(backdrop === null ? {} : { backgroundImage: backdropFill(backdrop) })
+			.attr("data-theme", profile.themeId)
 			.children(ProfileMark(h, profile)),
 		h.div.class("settings-row-text").children(
 			h.input
@@ -834,10 +853,10 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Settin
 				.prop("readOnly", profile.private)
 				.value(name)
 				.on("input", ({ value }) => SettingsMessage.UpdatedProfileName({ id: profile.id, value }))
+				// Escape is the sheet's (`PressedEscape`): taken here too, the same press would put the
+				// name back and then, with no name left to put back, close the sheet.
 				.on("keydown", ({ key, composing }) =>
-					composing || (key !== "Enter" && key !== "Escape")
-						? undefined
-						: SettingsMessage.PressedProfileNameKey({ key }),
+					composing || key !== "Enter" ? undefined : SettingsMessage.PressedProfileNameEnter(),
 				)
 				.on("blur", SettingsMessage.BlurredProfileName()),
 			h.span
@@ -895,7 +914,7 @@ const LetterTile = (h: H, name: string, tint: string) =>
 	h.span
 		.class("settings-tile", `tile-${tint}`, "settings-letter")
 		.attr("aria-hidden", "true")
-		.children(name.trim().slice(0, 1).toUpperCase())
+		.children(firstGlyph(name.trim()).toUpperCase())
 
 /** The same tint for an extension every time: a popular one's own, else one picked from its id. */
 const tintOf = (id: string) => {
@@ -1200,7 +1219,8 @@ const ExtensionTabs = (h: H, browser: BrowserState, model: SettingsModel) =>
 			[
 				{ value: "Store", label: "Bark Store", glyph: "puzzle" },
 				{ value: "Library", label: `Installed · ${browser.mods.length}` },
-				{ value: "Chrome", label: "Chrome" },
+				// A host without Chrome extensions has only Bark's mods to show.
+				...(supports(browser, "Extensions") ? [{ value: "Chrome" as const, label: "Chrome" }] : []),
 			],
 			model.extensionPage,
 			(page) => SettingsMessage.ChangedExtensionPage({ page }),
@@ -1373,7 +1393,8 @@ const Extensions = (h: H, browser: BrowserState, model: SettingsModel) => {
 }
 
 const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => {
-	if (!browser.supportsExtensions) return [h.p.children("This engine does not support Chrome extensions.")]
+	if (!supports(browser, "Extensions"))
+		return [h.p.children("Chrome extensions aren’t available in this version of Bark yet.")]
 	const profile = activeProfileOf(browser)
 	const note = installNote(browser, model.extensionInput)
 	const typedId = extensionIdOf(model.extensionInput)
@@ -1668,15 +1689,19 @@ const Agents = (h: H, browser: BrowserState) => {
 						.children("Disconnect"),
 				),
 		]),
-		isMac(browser) &&
-			Group(h, "Command line", [
-				Row(
+		Group(h, "Command line", [
+			Row(
+				h,
+				"bark",
+				"Control Bark from your terminal.",
+				ActionButton(
 					h,
-					"bark",
-					"Control Bark from your terminal.",
-					ActionButton(h, browser, "InstallCommandLineTool", "Install…"),
+					browser,
+					"InstallCommandLineTool",
+					isMac(browser) ? "Install…" : "Show location…",
 				),
-			]),
+			),
+		]),
 	]
 }
 
@@ -1703,32 +1728,33 @@ const About = (h: H, browser: BrowserState) => [
 					h.span.class("settings-row-detail").children(`Version ${browser.update.version}`),
 				),
 		),
-	Group(h, "Updates", [
-		Row(
-			h,
-			"Software update",
-			updateText(browser.update),
-			UpdateStatus.guards.Ready(browser.update.status)
-				? ActionButton(h, browser, "RestartToUpdate", "Restart to update", true)
-				: ActionButton(h, browser, "CheckForUpdates", "Check now"),
-		),
-		Row(
-			h,
-			"Beta updates",
-			UpdateStatus.guards.Ready(browser.update.status)
-				? "Changing this setting won’t cancel the update that’s ready to install."
-				: browser.betaUpdates
-					? "Turn off to switch back when a newer stable version is available."
-					: "Try new features early. Beta versions may be less reliable.",
-			Switch(
+	supports(browser, "Updates") &&
+		Group(h, "Updates", [
+			Row(
+				h,
+				"Software update",
+				updateText(browser.update),
+				UpdateStatus.guards.Ready(browser.update.status)
+					? ActionButton(h, browser, "RestartToUpdate", "Restart to update", true)
+					: ActionButton(h, browser, "CheckForUpdates", "Check now"),
+			),
+			Row(
 				h,
 				"Beta updates",
-				browser.betaUpdates,
-				SettingsMessage.ClickedBetaUpdates({ enabled: !browser.betaUpdates }),
-				updateBusy(browser.update.status),
+				UpdateStatus.guards.Ready(browser.update.status)
+					? "Changing this setting won’t cancel the update that’s ready to install."
+					: browser.betaUpdates
+						? "Turn off to switch back when a newer stable version is available."
+						: "Try new features early. Beta versions may be less reliable.",
+				Switch(
+					h,
+					"Beta updates",
+					browser.betaUpdates,
+					SettingsMessage.ClickedBetaUpdates({ enabled: !browser.betaUpdates }),
+					updateBusy(browser.update.status),
+				),
 			),
-		),
-	]),
+		]),
 	Group(h, "Help", [
 		Row(
 			h,
@@ -1763,11 +1789,11 @@ const Content = (h: H, browser: BrowserState, model: SettingsModel) =>
 		Match.exhaustive,
 	)
 
-const sectionIndex = (section: SettingsSection) => SECTIONS.findIndex((each) => each.section === section)
-
 /** The profile's theme carries through from the sidebar to the settings navigation. */
 const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 	const profile = activeProfileOf(browser)
+	const sections = sectionsOf(browser)
+	const at = sections.findIndex((each) => each.section === section)
 	return h.nav
 		.class("settings-nav")
 		.attr("aria-label", "Settings")
@@ -1783,10 +1809,12 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 			h.div
 				.class("settings-sections")
 				.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" })
-				.style({ "--at": String(sectionIndex(section)) })
 				.children(
-					h.span.class("settings-nav-indicator").attr("aria-hidden", "true"),
-					SECTIONS.map((each) =>
+					// The web slides it with `--at` on the list. A renderer with no CSS reads the row here.
+					h.span
+						.class("settings-nav-indicator")
+						.attrs({ "aria-hidden": "true", "data-at": String(at) }),
+					sections.map((each) =>
 						h.button
 							.ref(SectionTab.at(each.section))
 							.class("settings-section", each.section === section && "selected")
@@ -1902,7 +1930,7 @@ export const SettingsNoDeps = SettingsDef.make({
 		},
 		ClickedSection: ($, { section }) => $.evolve({ section }),
 		PressedSectionKey: ($, { key }) => {
-			const section = steppedSection($.model.section, key === "ArrowDown" ? 1 : -1)
+			const section = steppedSection($.model.section, key === "ArrowDown" ? 1 : -1, $.model.browser)
 			return $.evolve({ section }).run(HtmlCommand.focus(SectionTab.at(section), silent))
 		},
 		ClickedAction: ($, { id }) => $.run(runAction(id)),
@@ -1932,8 +1960,7 @@ export const SettingsNoDeps = SettingsDef.make({
 			const next = $.evolve({ nameDraft: { id, name: value } })
 			return save === null ? next : next.run(save)
 		},
-		PressedProfileNameKey: ($, { key }) => {
-			if (key === "Escape") return $.evolve({ nameDraft: null })
+		PressedProfileNameEnter: ($) => {
 			const save = saveName($.model)
 			return save === null ? $.model : $.evolve({ nameDraft: null }).run(save)
 		},
@@ -2069,8 +2096,10 @@ export const SettingsNoDeps = SettingsDef.make({
 			$.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit),
 	},
 	subscriptions: ({ model }) => [
-		// Escape closes it wherever the keyboard is, as the other overlays do.
+		// Escape closes it wherever the keyboard is, as the other overlays do. A profile's menu open over
+		// the sheet takes it for itself.
 		isOpen(model.browser) &&
+			model.browser.menu === null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>
 				key === "Escape" ? SettingsMessage.PressedEscape() : undefined,
 			),
@@ -2085,39 +2114,36 @@ export const SettingsNoDeps = SettingsDef.make({
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
 		if (browser === null) return h.div.class("palette-layer", "settings-layer")
-		return h.div
-			.class("palette-layer", "settings-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
-				h.div
-					.class("palette", "settings")
-					.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						Nav(h, browser, model.section),
-						h.div
-							.class("settings-panel")
-							.attrs({
-								id: "settings-panel",
-								role: "tabpanel",
-								"aria-labelledby": `settings-tab-${model.section}`,
-							})
-							.children(
-								h.div
-									.class("settings-panel-head")
-									.children(
-										h.h2.class("settings-panel-title").children(model.section),
-										SheetClose(h, SettingsMessage.ClickedClose()),
-									),
-								// Give each section a fresh scroll position, also when the menu selects it.
-								h.div
-									.key(model.section)
-									.class("settings-content")
-									.children(Content(h, browser, model)),
-							),
-					),
-			)
+		return h.div.class("palette-layer", "settings-layer", open ? "open" : "leaving").children(
+			h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
+			h.div
+				.class("palette", "settings")
+				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					Nav(h, browser, model.section),
+					h.div
+						.class("settings-panel")
+						.attrs({
+							id: "settings-panel",
+							role: "tabpanel",
+							"aria-labelledby": `settings-tab-${model.section}`,
+						})
+						.children(
+							h.div
+								.class("settings-panel-head")
+								.children(
+									h.h2.class("settings-panel-title").children(model.section),
+									SheetClose(h, SettingsMessage.ClickedClose()),
+								),
+							// Give each section a fresh scroll position, also when the menu selects it.
+							h.div
+								.key(model.section)
+								.class("settings-content")
+								.children(Content(h, browser, model)),
+						),
+				),
+		)
 	},
 })
 

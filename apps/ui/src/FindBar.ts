@@ -20,7 +20,6 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 
 const FindBarMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -113,7 +112,15 @@ const Bar = (h: H, model: FindBarModel, found: Find) => {
 			h.span
 				.class("find-count")
 				.attr("aria-live", "polite")
-				.children(findCount(model.query, found.searched, found.matches, found.active)),
+				.children(
+					findCount(
+						model.query,
+						found.searched,
+						found.matches,
+						found.active,
+						found.uncounted === true,
+					),
+				),
 			StepButton(h, "chevron-up", "Previous Match", searched).on(
 				"click",
 				FindBarMessage.ClickedPrevious(),
@@ -172,10 +179,7 @@ const FindBarNoDeps = FindBarDef.make({
 		const browser = open ? model.browser : model.leaving
 		const found = findOf(browser)
 		if (browser === null || found === null) return h.div.class("find-layer")
-		return h.div
-			.class("find-layer", !open && "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(Bar(h, model, found))
+		return h.div.class("find-layer", !open && "leaving").children(Bar(h, model, found))
 	},
 })
 

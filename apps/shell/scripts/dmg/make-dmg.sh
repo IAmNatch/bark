@@ -14,8 +14,8 @@ cleanup() {
 trap cleanup EXIT
 
 C="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-"$C" --headless=new --disable-gpu --hide-scrollbars --window-size=660,400 --force-device-scale-factor=1 --screenshot="$W/bg.png" "file://$HERE/background.html"
-"$C" --headless=new --disable-gpu --hide-scrollbars --window-size=660,400 --force-device-scale-factor=2 --screenshot="$W/bg@2x.png" "file://$HERE/background.html"
+"$C" --headless=new --disable-gpu --hide-scrollbars --window-size=660,400 --force-device-scale-factor=1 --screenshot="$W/bg.png" "file://$HERE/background.html" 2>/dev/null
+"$C" --headless=new --disable-gpu --hide-scrollbars --window-size=660,400 --force-device-scale-factor=2 --screenshot="$W/bg@2x.png" "file://$HERE/background.html" 2>/dev/null
 mkdir -p "$W/src/.background"
 tiffutil -cathidpicheck "$W/bg.png" "$W/bg@2x.png" -out "$W/src/.background/background.tiff" >/dev/null
 ditto "$APP" "$W/src/Bark.app"

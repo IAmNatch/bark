@@ -15,6 +15,8 @@ export const ToastKind = Schema.Literals([
 	"ClearedCache",
 	"SentFeedback",
 	"Zoomed",
+	/** A part of the window the host draws stopped working, and could not be brought back. */
+	"WindowFailed",
 ])
 export type ToastKind = typeof ToastKind.Type
 

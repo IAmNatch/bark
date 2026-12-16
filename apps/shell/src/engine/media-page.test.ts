@@ -1,0 +1,267 @@
+import { runInNewContext } from "node:vm"
+import { describe, expect, it } from "vitest"
+import { sessionAction } from "./portable/media.ts"
+import { installMedia } from "./media-page.ts"
+
+type Listener = (event: { readonly target: unknown }) => void
+
+/**
+ * A page with just enough of the DOM for the script: media elements, a Media Session and Picture in
+ * Picture's events, running the same self-contained source WebKit injects. Timers run when `later` says.
+ */
+const page = (top = true) => {
+	const posts: Array<readonly [string, unknown]> = []
+	const documentListeners = new Map<string, Array<Listener>>()
+	const timers: Array<() => void> = []
+	let clock = 0
+	const fire = (type: string, target: unknown) => {
+		for (const listener of documentListeners.get(type) ?? []) listener({ target })
+	}
+
+	class HTMLMediaElement {
+		paused = true
+		ended = false
+		muted = false
+		volume = 1
+		isConnected = true
+		currentTime = 0
+		duration = Number.NaN
+		playbackRate = 1
+		readonly listeners = new Map<string, Array<() => void>>()
+		addEventListener(type: string, listener: () => void) {
+			this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+		}
+		removeEventListener(type: string, listener: () => void) {
+			this.listeners.set(
+				type,
+				(this.listeners.get(type) ?? []).filter((each) => each !== listener),
+			)
+		}
+		emit(type: string) {
+			fire(type, this)
+			for (const listener of this.listeners.get(type) ?? []) listener.call(this)
+		}
+		play() {
+			this.paused = false
+			this.emit("play")
+			return Promise.resolve()
+		}
+		pause() {
+			this.paused = true
+			this.emit("pause")
+		}
+	}
+	class HTMLVideoElement extends HTMLMediaElement {}
+	class MediaSession {
+		#metadata: MediaMetadataInit | null = null
+		#state = "none"
+		get metadata() {
+			return this.#metadata
+		}
+		set metadata(value: MediaMetadataInit | null) {
+			this.#metadata = value
+		}
+		get playbackState() {
+			return this.#state
+		}
+		set playbackState(value: string) {
+			this.#state = value
+		}
+		setActionHandler(_action: MediaSessionAction, _handler: MediaSessionActionHandler | null) {}
+		setPositionState(_state?: MediaPositionState) {}
+	}
+	let exits = 0
+	class Document {
+		pictureInPictureElement = null
+		exitPictureInPicture() {
+			exits++
+			return Promise.resolve()
+		}
+		addEventListener(type: string, listener: Listener) {
+			documentListeners.set(type, [...(documentListeners.get(type) ?? []), listener])
+		}
+	}
+	const session = new MediaSession()
+	const document = new Document()
+	const window: Record<PropertyKey, unknown> = {}
+	window.top = top ? window : {}
+	runInNewContext(`(${installMedia.toString()})()(post)`, {
+		window,
+		document,
+		Document,
+		HTMLMediaElement,
+		HTMLVideoElement,
+		MediaSession,
+		navigator: { mediaSession: session },
+		performance: { now: () => clock },
+		setTimeout: (run: () => void) => timers.push(run),
+		queueMicrotask,
+		post: (channel: string, payload: unknown) => posts.push([channel, payload]),
+	})
+	const act = (action: string) => {
+		const run = window[Symbol.for("bark.mediaAction")]
+		if (typeof run === "function") run(action)
+	}
+	const seek = (to: unknown) => {
+		const run = window[Symbol.for("bark.mediaSeek")]
+		if (typeof run === "function") run(to)
+	}
+	const later = (ms = 0) => {
+		clock += ms
+		for (const run of timers.splice(0)) run()
+	}
+	return {
+		posts,
+		session,
+		document,
+		act,
+		seek,
+		later,
+		fire,
+		exits: () => exits,
+		audio: () => new HTMLMediaElement(),
+		video: () => new HTMLVideoElement(),
+	}
+}
+
+/** Lets the script's queued report go. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+describe("The media page script", () => {
+	it("reports the Media Session, and runs the player's buttons through the page's handlers", async () => {
+		const { posts, session, act } = page()
+		const heard: Array<string> = []
+		session.metadata = {
+			title: "Song",
+			artist: "Band",
+			album: "Record",
+			artwork: [
+				{ src: "https://art.example/small.png", sizes: "96x96" },
+				{ src: "https://art.example/large.png", sizes: "512x512" },
+			],
+		}
+		session.playbackState = "playing"
+		session.setActionHandler("nexttrack", () => heard.push("next"))
+		await settle()
+		expect(posts).toEqual([
+			[
+				"media",
+				{
+					title: "Song",
+					artist: "Band",
+					album: "Record",
+					artwork: "https://art.example/large.png",
+					playing: true,
+					canPlay: false,
+					canPause: false,
+					canPrevious: false,
+					canNext: true,
+					position: 0,
+					duration: null,
+					rate: 1,
+					video: false,
+				},
+			],
+		])
+		act("nexttrack")
+		act("rewind")
+		expect(heard).toEqual(["next"])
+	})
+
+	it("pauses and plays again what sounds, without handlers, leaving a muted clip alone", async () => {
+		const { posts, act, audio } = page()
+		const song = audio()
+		const clip = audio()
+		clip.muted = true
+		await song.play()
+		await clip.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { playing: true, title: "" }])
+		act("pause")
+		expect([song.paused, clip.paused]).toEqual([true, false])
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { playing: false }])
+		act("play")
+		expect(song.paused).toBe(false)
+	})
+
+	it("reports where the element is and how long it runs, and seeks it", async () => {
+		const { posts, seek, video } = page()
+		const film = video()
+		film.currentTime = 12.5
+		film.duration = 300
+		film.playbackRate = 1.5
+		await film.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject([
+			"media",
+			{ position: 12.5, duration: 300, rate: 1.5, video: true },
+		])
+		seek(90)
+		seek(-4)
+		seek("ten")
+		expect(film.currentTime).toBe(90)
+		film.duration = Number.POSITIVE_INFINITY
+		film.emit("durationchange")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { duration: null }])
+	})
+
+	it("counts on from the session's position state, and seeks through its seekto handler", async () => {
+		const { posts, session, seek, later, audio } = page()
+		const asked: Array<MediaSessionActionDetails> = []
+		session.setActionHandler("seekto", (details) => asked.push(details))
+		session.playbackState = "playing"
+		later(1000)
+		session.setPositionState({ position: 30, duration: 200, playbackRate: 2 })
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { position: 30, duration: 200, rate: 2 }])
+		const song = audio()
+		later(500)
+		await song.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { position: 31 }])
+		seek(45)
+		expect(asked).toEqual([{ action: "seekto", seekTime: 45 }])
+		expect(song.currentTime).toBe(0)
+	})
+
+	it("reports nothing of a frame inside the page", async () => {
+		const { posts, session, audio } = page(false)
+		session.playbackState = "playing"
+		await audio().play()
+		await settle()
+		expect(posts).toEqual([])
+	})
+
+	it("says a video went back to its tab only when it left Picture in Picture still playing", async () => {
+		const { posts, document, video, fire, later } = page(false)
+		const shown = video()
+		await shown.play()
+		fire("leavepictureinpicture", shown)
+		later(250)
+		expect(posts).toEqual([["backToTab", undefined]])
+		// The close button pauses it.
+		fire("leavepictureinpicture", shown)
+		shown.pause()
+		later(250)
+		expect(posts).toHaveLength(1)
+		// A script took it out.
+		await shown.play()
+		await document.exitPictureInPicture()
+		fire("leavepictureinpicture", shown)
+		later(250)
+		expect(posts).toHaveLength(1)
+	})
+})
+
+describe("sessionAction", () => {
+	it("names each of the player's buttons as the Media Session does", () => {
+		expect((["Play", "Pause", "PreviousTrack", "NextTrack"] as const).map(sessionAction)).toEqual([
+			"play",
+			"pause",
+			"previoustrack",
+			"nexttrack",
+		])
+	})
+})

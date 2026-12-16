@@ -120,9 +120,16 @@ export const Overlay = Schema.TaggedUnion({
 	 * `searched` is whether the page has answered a search since the bar opened: until it has, the bar
 	 * runs what is in its field again and shows no count. `matches` is how many the page has of what was
 	 * last searched for, and `active` which of them is selected, from 1 (0 while there are none, or
-	 * before Chromium has picked one).
+	 * before Chromium has picked one). `uncounted` is an engine that only says whether there is a match:
+	 * `matches` is then 1 or 0, and the bar shows no numbers.
 	 */
-	Find: { request: Schema.Int, searched: Schema.Boolean, matches: Schema.Int, active: Schema.Int },
+	Find: {
+		request: Schema.Int,
+		searched: Schema.Boolean,
+		matches: Schema.Int,
+		active: Schema.Int,
+		uncounted: Schema.optionalKey(Schema.Boolean),
+	},
 	/**
 	 * The intro, which covers the whole window while it plays. With `onboarding` it goes on, once the mark
 	 * is built, into the first launch's few steps (bring Arc over, pick a theme, be the default browser)

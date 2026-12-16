@@ -12,6 +12,7 @@ export const sameTab = (a: Tab, b: Tab) =>
 	(a.id === b.id &&
 		a.url === b.url &&
 		a.title === b.title &&
+		a.name === b.name &&
 		a.zone === b.zone &&
 		a.folder === b.folder &&
 		a.favicon === b.favicon &&

@@ -1,11 +1,9 @@
-import { BrowserState, modCommand } from "@bark/protocol"
+import { BrowserState, drawsOwnButtons, modCommand } from "@bark/protocol"
 import { Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema, Stream } from "effect"
 import { ModFrame } from "./app/Widget.ts"
-import { isMac } from "./keys.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 
 const Message = UiSchema.TaggedEnum({ Changed: { state: BrowserState } })
 
@@ -31,22 +29,17 @@ export const ModWindow = Html.component({
 		const entry = modCommand(mod, h.props.command)
 		return h.div
 			.class("mod-window")
-			.style(themeStyle(shownTheme(browser).backdrop))
 			.children(
 				h.div
-					.class("mod-titlebar", !isMac(browser) && "windows-caption")
+					.class(
+						"mod-titlebar",
+						browser !== null && drawsOwnButtons(browser.windowButtons) && "windows-caption",
+					)
 					.children(mod?.manifest.name, " · ", entry?.title),
 				browser &&
 					mod &&
 					entry &&
-					ModFrame(
-						h,
-						browser.activeProfileId,
-						mod,
-						"window",
-						{ height: "calc(100vh - 44px)" },
-						entry.id,
-					),
+					ModFrame(h, browser.activeProfileId, mod, "window", { height: "window" }, entry.id),
 			)
 	},
 })

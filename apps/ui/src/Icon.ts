@@ -5,7 +5,7 @@
  */
 import type { ArchivedTab, Profile, ProfileIcon, Tab } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"
-import { titleOf } from "./tabs.ts"
+import { firstGlyph, titleOf } from "./tabs.ts"
 
 export type Glyph =
 	| "sidebar"
@@ -65,6 +65,8 @@ export type Glyph =
 	| "pause-solid"
 	| "previous"
 	| "next"
+	| "skip-back"
+	| "skip-forward"
 	| "space"
 	| "new-tab"
 	| "archive"
@@ -95,5 +97,8 @@ export const Mark = <M>(h: Html.H<M>) => h.span.class("mark").attr("aria-hidden"
 /** The tab's or visited page's favicon, or its title's first letter on a tile while it has none. */
 export const Favicon = <M>(h: Html.H<M>, tab: Pick<Tab | ArchivedTab, "title" | "url" | "favicon">) =>
 	tab.favicon === null
-		? h.span.class("favicon placeholder").children(titleOf(tab).slice(0, 1).toUpperCase())
+		? h.span
+				.class("favicon placeholder")
+				.attr("aria-hidden", "true")
+				.children(firstGlyph(titleOf(tab)).toUpperCase())
 		: h.img.class("favicon").attrs({ src: tab.favicon, alt: "", loading: "lazy" })

@@ -1,75 +1,25 @@
-import type { ShellCommand } from "@bark/protocol"
-import { Channel } from "@bark/protocol/channels"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
-import { overlayHost } from "./test-overlay.ts"
-import { App } from "./App.ts"
+import { HtmlLocator } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
 import { TAB_DRAG } from "./SplitDrop.ts"
-import { Overlay } from "./Overlay.ts"
-import { bridgeFrom, ShellBridge } from "./ShellBridge.ts"
 import { PALETTE_EXIT_MS, THEME_EDITOR_EXIT_MS } from "./overlay-exit.ts"
-import { withBrowser, memoryBrowser } from "../../shell/src/engine/portable/test-browser.ts"
-import type { memoryEngine } from "../../shell/src/engine/portable/memory.ts"
-import type { Browser } from "../../shell/src/browser.ts"
+import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
-type Memory = ReturnType<typeof memoryEngine>
-
-/** Two documents, each with its own IPC state baseline and the same browser clock. */
-const mount = (memory: Memory) =>
-	Effect.gen(function* () {
-		const commands: Array<ShellCommand["_tag"]> = []
-		const documentBridge = (name: "overlay" | null) =>
+it("starts onboarding on a fresh profile and skips only the build on a key press", () =>
+	withBrowserPlay(
+		({ play }, browser) =>
 			Effect.gen(function* () {
-				const view = memory.commands.find(
-					(cmd) => cmd.op === "ui" && new URL(cmd.url).searchParams.get("view") === name,
-				)
-				if (!view) return yield* Effect.die(new Error("Missing UI view"))
-				const id = view.id
-				return bridgeFrom({
-					send: (payload) => {
-						commands.push(payload._tag)
-						memory.emit({ _tag: "Message", id, channel: Channel.command, payload })
-					},
-					ready: () => memory.emit({ _tag: "Message", id, channel: Channel.ready, payload: null }),
-					onState: (receive) => memory.onMessage(id, Channel.state, receive),
-					onHistory: (receive) => memory.onMessage(id, Channel.history, receive),
-				})
-			})
-		const app = yield* HtmlPlay.make(App, {}).pipe(
-			Effect.provideService(ShellBridge, yield* documentBridge(null)),
-		)
-		const play = yield* HtmlPlay.make(Overlay, {}).pipe(
-			Effect.provideService(ShellBridge, yield* documentBridge("overlay")),
-		)
-		yield* publish
-		return { app, play, commands }
-	})
-
-// Let the shell publish its batched updates before settling the renderer.
-const publish = TestClock.adjust("32 millis").pipe(Effect.andThen(TestHost.settle))
-
-const withBrowserPlay = <E>(
-	steps: (
-		views: Effect.Success<ReturnType<typeof mount>>,
-		browser: Browser["Service"],
-	) => Effect.Effect<void, E, TestHost.TestHost>,
-	mode: "Memory" | "Hybrid" = "Memory",
-) =>
-	withBrowser(
-		(browser, memory) =>
-			mount(memory).pipe(
-				Effect.flatMap((views) => steps(views, browser)),
-				Effect.scoped,
-				Effect.provide(overlayHost),
-			),
-		{
-			trial: mode === "Hybrid" ? "Hybrid" : undefined,
-			runtime: memoryBrowser().pipe(Layer.provideMerge(TestClock.layer())),
-		},
-	)
+				expect(browser.state().overlay).toMatchObject({ _tag: "Intro", onboarding: true })
+				yield* play.keydown("document", "Escape")
+				yield* publish
+				yield* play.expect(HtmlLocator.role("button", { name: /Get Started/ })).toExist()
+				yield* TestClock.adjust("3 seconds")
+				expect(browser.state().overlay?._tag).toBe("Intro")
+			}),
+		"FirstLaunch",
+	))
 
 it.each(["Memory", "Hybrid"] as const)("opens a tab through the %s engine and updates the overlay", (mode) =>
 	withBrowserPlay(
@@ -223,3 +173,54 @@ it.each([
 		}),
 	),
 )
+
+it("clears Copy Link feedback when site controls reopen during the previous exit", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.openTab("https://controls.example/", true, "Today")
+			const open = () =>
+				browser.run({ _tag: "OpenSiteControls", anchor: { x: 120, y: 20, width: 28, height: 28 } })
+			open()
+			yield* publish
+			const button = (name: string) => HtmlLocator.role("button", { name })
+			yield* play.click(button("Copy Link"))
+			yield* publish
+			yield* play.expect(button("Copied")).toExist()
+			yield* play.keydown("document", "Escape")
+			yield* publish
+			yield* play.expect(HtmlLocator.role("dialog", { name: "Site Controls" })).toHaveAttribute("inert")
+			open()
+			yield* publish
+			yield* play.expect(button("Copy Link")).toExist()
+			yield* play.click(button("Zoom In"))
+			yield* publish
+			yield* TestClock.adjust(200)
+			expect(browser.state().overlay?._tag).toBe("SiteControls")
+			expect(browser.state().toast).toBeNull()
+			yield* play.expect(Locator.text("110%")).toExist()
+		}),
+	))
+
+it("forgets a filtered Archive entry without restoring it or removing other entries", () =>
+	withBrowserPlay(({ app, play }, browser) =>
+		Effect.gen(function* () {
+			browser.openTab("https://discard.example/", true, "Today")
+			browser.openTab("https://keep.example/", true, "Today")
+			const current = browser.openTab("https://active.example/", true, "Today")
+			yield* publish
+			yield* app.click(HtmlLocator.role("button", { name: "Clear" }))
+			yield* publish
+			browser.runUserAction("ShowArchive", "Ui")
+			yield* publish
+			const field = Locator.attr("aria-label", "Search the Archive")
+			yield* play.type(field, "discard")
+			yield* play.click(HtmlLocator.role("button", { name: "Remove from Archive" }))
+			const empty = Locator.text("No matching tabs. Try a different title or address.")
+			yield* publishUntil("the filtered Archive to empty", () => play.root.query(empty) !== undefined)
+
+			expect(browser.activeTabId()).toBe(current)
+			expect(browser.state().archive.tabs.map((tab) => tab.url)).toEqual(["https://keep.example/"])
+			yield* play.expect(field).toHaveValue("discard")
+			yield* play.expect(HtmlLocator.role("option", { name: /discard.example/ })).toBeAbsent()
+		}),
+	))

@@ -29,18 +29,13 @@ export const AppMessage = UiSchema.TaggedEnum({
 	CompletedWaitAfterCopy: {},
 	ClickedSiteControls: {},
 	CompletedMeasureSiteControls: { anchor: Schema.NullOr(Rect) },
+	ClickedPinnedExtension: { id: Schema.String },
+	CompletedMeasurePinnedExtension: { id: Schema.String, anchor: Schema.NullOr(Rect) },
 	ClickedTab: { id: TabId },
 	ExpiredSelecting: {},
 	ClickedCloseTab: { id: TabId },
 	ClickedRemoveTab: { id: TabId },
 	ClickedTabSound: { id: TabId },
-	ClickedMediaPlayer: { id: TabId },
-	ClickedMediaPlay: { id: TabId },
-	ClickedMediaPause: { id: TabId },
-	ClickedMediaPrevious: { id: TabId },
-	ClickedMediaNext: { id: TabId },
-	ClickedMediaSound: { id: TabId },
-	ClickedMediaClose: { id: TabId },
 	MiddleClickedTab: { id: TabId },
 	RightClickedTab: { id: TabId, x: Schema.Finite, y: Schema.Finite },
 	ClickedNewTab: {},
@@ -103,7 +98,6 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedBucket: {},
 	ClickedFeedback: {},
 	CompletedMeasureBucket: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
-	ScrolledTabs: { offScreen: Schema.Array(Schema.String) },
 	PressedSplitDivider: { id: SplitId, index: Schema.Int },
 	DraggedSplitDivider: { dx: Schema.Finite, room: Schema.Finite },
 	ReleasedSplitDivider: {},
@@ -126,6 +120,9 @@ export const NewMenuButton = Html.ref("App.newMenu", "button")
 export const appMenuButton = (menu: AppMenu) => Html.ref(`App.appMenu.${menu}`, "button")
 
 export const AllMenusButton = Html.ref("App.appMenu", "button")
+
+/** A pinned extension's button in the address bar, whose popup hangs from it. */
+export const pinnedExtensionButton = (id: string) => Html.ref(`App.extension.${id}`, "button")
 
 /** The Pinned folder's name being typed, which the sidebar edits in place of the name. */
 export const FolderNameInput = Html.ref("App.folderName", "input")
@@ -151,11 +148,6 @@ export const AppModel = Schema.Struct({
 	reloads: Schema.Int,
 	/** Whether the pointer is on the bucket, which peeks at the downloads once it has rested there. */
 	hoveringBucket: Schema.Boolean,
-	/**
-	 * The active pane's listed tabs well out of view, which don't glide when the arrangement changes
-	 * (`TrackOffScreenTabs`). Favorites and tabs not measured yet do.
-	 */
-	offScreen: Schema.Array(Schema.String),
 	/**
 	 * The tab just clicked, drawn selected at once rather than a round trip to the shell later, until the
 	 * shell's state selects it too (or it is gone).

@@ -30,5 +30,16 @@ export const MediaReport = Schema.Struct({
 	canPause: Schema.Boolean,
 	canPrevious: Schema.Boolean,
 	canNext: Schema.Boolean,
+	/**
+	 * Where it is in its media, in seconds, when the report was sent: from the session's position state
+	 * where the page set one, or from the media element that played last.
+	 */
+	position: Schema.Finite,
+	/** How long its media is, in seconds, or `null` for a live stream or media not loaded yet. */
+	duration: Schema.NullOr(Schema.Finite),
+	/** How fast it plays: 1 at normal speed. */
+	rate: Schema.Finite,
+	/** Whether what it plays is a video, which Picture in Picture can float. */
+	video: Schema.Boolean,
 })
 export type MediaReport = typeof MediaReport.Type

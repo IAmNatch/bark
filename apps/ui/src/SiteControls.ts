@@ -12,7 +12,6 @@
  * `leaving` on its layer, for as long as `styles.css` takes to animate that, and then tells the shell,
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
-import { ExtensionButton } from "./ExtensionButton.ts"
 import {
 	BOOST_COLORS,
 	BOOST_FONTS,
@@ -35,6 +34,7 @@ import {
 	type Site,
 	SITE_PERMISSIONS,
 	SitePermission,
+	supports,
 	type Tab,
 	ZOOM_MAX,
 	ZOOM_MIN,
@@ -49,7 +49,6 @@ import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -146,7 +145,7 @@ const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>
 		.attrs({ "aria-label": label, "data-tip": label })
 		.children(Icon(h, glyph), done && Spark(h))
 
-const Actions = (h: H, model: SiteControlsModel) => {
+const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
 	const copied = model.feedback === "CopiedLink"
 	const captured = model.feedback === "TookScreenshot"
 	return h.div.class("site-actions").children(
@@ -163,28 +162,20 @@ const Actions = (h: H, model: SiteControlsModel) => {
 			captured ? "Copied, and Saved to Downloads" : "Screenshot",
 			captured,
 		).on("click", SiteControlsMessage.ClickedScreenshot()),
-		ActionButton(h, "code", "Developer Tools", false).on(
-			"click",
-			SiteControlsMessage.ClickedDeveloperTools(),
-		),
+		supports(browser, "DevTools") &&
+			ActionButton(h, "code", "Developer Tools", false).on(
+				"click",
+				SiteControlsMessage.ClickedDeveloperTools(),
+			),
 	)
 }
 
-const ExtensionTile = (h: H, extension: Extension, browser: BrowserState) =>
+const ExtensionTile = (h: H, extension: Extension) =>
 	h.div.class("site-extension").children(
 		h.button
 			.class("site-tile")
 			.attrs({ "aria-label": extension.name, title: extension.name })
 			.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
-			.onMount(
-				ExtensionButton({
-					id: extension.id,
-					profile: browser.activeProfileId,
-					ephemeral: privateOnScreen(browser),
-					sidebar: browser.addressBar === "Sidebar",
-					toolbar: false,
-				}),
-			)
 			.children(h.img.attrs({ alt: "" })),
 		h.button
 			.class("site-pin", extension.pinned && "pinned")
@@ -201,7 +192,7 @@ const Extensions = (h: H, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Extensions"),
 		h.div.class("site-extensions").children(
-			browser.extensions.map((extension) => ExtensionTile(h, extension, browser)),
+			browser.extensions.map((extension) => ExtensionTile(h, extension)),
 			!privateOnScreen(browser) &&
 				h.button
 					.class("site-tile")
@@ -245,14 +236,26 @@ const PermissionRow = (h: H, permission: SitePermission, site: Site) => {
 		.children(RowContent(h, PERMISSION_GLYPHS[permission], permission, SETTING_LABELS[setting]))
 }
 
-const Settings = (h: H, site: Site) =>
+/**
+ * What the engine cannot hold a site to (its permissions, its sound) has no row to promise it. Opening
+ * another app is the browser's own question on every engine, so what was answered can always be undone.
+ */
+const Settings = (h: H, site: Site, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Settings"),
-		SITE_PERMISSIONS.map((permission) => PermissionRow(h, permission, site)),
-		h.button
-			.class("site-row", !site.muted && "on")
-			.on("click", SiteControlsMessage.ClickedSound())
-			.children(RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On")),
+		SITE_PERMISSIONS.filter(
+			(permission) =>
+				permission === "Apps" ||
+				(supports(browser, "SitePermissions") &&
+					(permission !== "Notifications" || supports(browser, "WebNotifications"))),
+		).map((permission) => PermissionRow(h, permission, site)),
+		supports(browser, "Sound") &&
+			h.button
+				.class("site-row", !site.muted && "on")
+				.on("click", SiteControlsMessage.ClickedSound())
+				.children(
+					RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On"),
+				),
 		h.div.class("site-row", site.zoom !== 100 && "on").children(
 			RowContent(h, "zoom", "Zoom", `${site.zoom}%`),
 			h.div.class("site-zoom").children(
@@ -372,7 +375,7 @@ const ZapRow = (h: H, boost: Boost | null) => {
 					h,
 					"zap",
 					"Zap",
-					zapped === 0 ? "Click things on the page to hide them" : `${zapped} hidden`,
+					zapped === 0 ? "Click an element to hide it" : `${zapped} hidden`,
 				),
 			),
 		zapped > 0 &&
@@ -540,7 +543,19 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			// Open, or opened again mid-exit, which turns the exit around from wherever it got to.
-			if (anchorOf(state) !== null) return $.evolve({ browser: state, leaving: null })
+			if (anchorOf(state) !== null) {
+				const previous = activeTab($.model.browser)
+				const current = activeTab(state)
+				const sameVisit =
+					anchorOf($.model.browser) !== null &&
+					previous?.id === current?.id &&
+					previous?.url === current?.url
+				return $.evolve({
+					browser: state,
+					leaving: null,
+					feedback: sameVisit ? $.model.feedback : null,
+				})
+			}
 			return anchorOf($.model.browser) === null
 				? $.evolve({ browser: state })
 				: $.evolve({ browser: state, leaving: $.model.browser }).run(
@@ -690,37 +705,34 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		const tab = activeTab(browser)
 		if (browser === null || anchor === null) return h.div.class("site-layer")
 		const open = openCode(model, browser.site)
-		return h.div
-			.class("site-layer", leaving && "leaving")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x + anchor.width / 2}px`,
-				"--anchor-bottom": `${anchor.y + anchor.height}px`,
-			})
-			.children(
-				h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
-				browser.site !== null &&
-					tab !== undefined &&
-					h.div
-						.class("site-popover")
-						.attrs({ role: "dialog", "aria-label": "Site Controls" })
-						.children(
-							h.span.class("site-arrow").attr("aria-hidden", "true"),
-							open === null
-								? [
-										Actions(h, model),
-										h.div
-											.class("site-scroll")
-											.children(
-												BoostSection(h, browser.site),
-												browser.supportsExtensions && Extensions(h, browser),
-												Settings(h, browser.site),
-											),
-										Footer(h, tab),
-									]
-								: CodeEditor(h, open.boost, open.code),
-						),
-			)
+		return h.div.class("site-layer", leaving && "leaving").children(
+			h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
+			browser.site !== null &&
+				tab !== undefined &&
+				h.div
+					.class("site-popover")
+					.attrs({
+						role: "dialog",
+						"aria-label": "Site Controls",
+						inert: leaving ? "" : undefined,
+					})
+					.children(
+						h.span.class("site-arrow").attr("aria-hidden", "true"),
+						open === null
+							? [
+									Actions(h, model, browser),
+									h.div
+										.class("site-scroll")
+										.children(
+											BoostSection(h, browser.site),
+											supports(browser, "Extensions") && Extensions(h, browser),
+											Settings(h, browser.site, browser),
+										),
+									Footer(h, tab),
+								]
+							: CodeEditor(h, open.boost, open.code),
+					),
+		)
 	},
 })
 

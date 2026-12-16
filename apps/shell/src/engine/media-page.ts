@@ -1,0 +1,239 @@
+/**
+ * The sidebar's media player and Picture in Picture's back-to-tab button, from inside a tab's page: what
+ * Electron's tab preload (`media-preload.ts`) did, as a script each engine runs in the page's own world
+ * before the page's scripts (`webkit/Pages.swift`, and Chromium's `Page.addScriptToEvaluateOnNewDocument`). It tells the shell what the page is playing, from its Media
+ * Session, and runs the player's buttons through the handlers the page gave the session, or, for play and
+ * pause without one, on the media elements it has seen play.
+ *
+ * Every frame runs it. Only the main frame reports Media Session metadata, and the native side drops a
+ * report from any other; any frame says that its video went back to its tab.
+ *
+ * BOUNDARY: the report crosses to the shell as the page shaped it, and a page can call the handler
+ * itself: the shell decodes it with `MediaReport` from `@bark/protocol`.
+ */
+
+/** What the page tells the shell: `media` with a report, or `backToTab`. */
+type Post = (channel: "media" | "backToTab", payload?: unknown) => void
+
+/** Each engine installs this function by source at document start. Keep it self-contained. */
+export const installMedia = () => (post: Post) => {
+	/**
+	 * Calls the listener when a video leaves Picture in Picture through the player's back-to-tab button.
+	 * The page hears no difference between the buttons, so it is told by what they leave behind: closing
+	 * the player pauses its video, going back to the tab leaves it playing. A video taken out by a script
+	 * (the shell's, or the page's own), or replaced in the player by another, did not go back.
+	 */
+	let exitAsked = Number.NEGATIVE_INFINITY
+	const exit = Document.prototype.exitPictureInPicture
+	if (exit !== undefined)
+		Document.prototype.exitPictureInPicture = function (this: Document) {
+			exitAsked = performance.now()
+			return exit.call(this)
+		}
+	const going = (video: HTMLVideoElement) => !video.paused && !video.ended
+	document.addEventListener(
+		"leavepictureinpicture",
+		(event) => {
+			const video = event.target
+			if (!(video instanceof HTMLVideoElement) || !going(video)) return
+			if (performance.now() - exitAsked < 1000) return
+			// The close button's pause reaches the page after it leaves.
+			setTimeout(() => {
+				if (!going(video) || !video.isConnected || document.pictureInPictureElement) return
+				post("backToTab")
+			}, 250)
+		},
+		true,
+	)
+
+	// A frame inside the page reports nothing the shell would use: it hears the main frame only.
+	if (window !== window.top) return
+	const session = navigator.mediaSession
+	if (session === undefined) return
+	const handlers = new Map<string, MediaSessionActionHandler>()
+	/** The media elements that played last, in the page or not (`new Audio()`), oldest first. */
+	const elements = new Set<HTMLMediaElement>()
+	/** What the player's pause paused, for its play to play again. */
+	let paused: Array<HTMLMediaElement> = []
+	let queued = false
+
+	const largest = (artwork: ReadonlyArray<MediaImage>) => {
+		const area = (image: MediaImage) =>
+			Math.max(
+				0,
+				...(image.sizes ?? "").split(/\s+/).map((size) => {
+					const [width, height] = size.toLowerCase().split("x").map(Number)
+					return (width ?? 0) * (height ?? 0) || 0
+				}),
+			)
+		return [...artwork].sort((a, b) => area(b) - area(a))[0]?.src ?? null
+	}
+
+	/** Playing and heard: a muted clip looping in a page's header is neither paused nor resumed. */
+	const sounding = (element: HTMLMediaElement) =>
+		!element.paused && !element.ended && !element.muted && element.volume > 0
+
+	/** What the page last gave `setPositionState`, and when, or `null` when it gave nothing or cleared it. */
+	let positionState: { position: number; duration: number; rate: number; at: number } | null = null
+	/** The element the player shows: the last to play that is playing, or the last to play. */
+	const current = () => {
+		const known = [...elements]
+		return known.findLast(sounding) ?? known.at(-1)
+	}
+	const finite = (value: number) => (Number.isFinite(value) && value > 0 ? value : null)
+	const timing = () => {
+		if (positionState !== null) {
+			const { position, duration, rate, at } = positionState
+			const moved = session.playbackState === "paused" ? 0 : ((performance.now() - at) / 1000) * rate
+			return { position: Math.max(0, position + moved), duration: finite(duration), rate }
+		}
+		const element = current()
+		if (element === undefined) return { position: 0, duration: null, rate: 1 }
+		const time = Number.isFinite(element.currentTime) ? element.currentTime : 0
+		return { position: time, duration: finite(element.duration), rate: element.playbackRate || 1 }
+	}
+
+	const read = () => {
+		const metadata = session.metadata
+		const known = [...elements]
+		return {
+			...timing(),
+			video: current() instanceof HTMLVideoElement,
+			title: metadata?.title ?? "",
+			artist: metadata?.artist ?? "",
+			album: metadata?.album ?? "",
+			artwork: metadata ? largest(metadata.artwork) : null,
+			playing: known.length > 0 ? known.some(sounding) : session.playbackState === "playing",
+			canPlay: handlers.has("play"),
+			canPause: handlers.has("pause"),
+			canPrevious: handlers.has("previoustrack"),
+			canNext: handlers.has("nexttrack"),
+		}
+	}
+
+	/** Reports once whatever else the page is changing now has changed too. */
+	const changed = () => {
+		if (queued) return
+		queued = true
+		queueMicrotask(() => {
+			queued = false
+			post("media", read())
+		})
+	}
+
+	// Where it is and how long it runs change with these; `timeupdate` is not one, as the player counts on.
+	const EVENTS = ["play", "pause", "ended", "seeked", "ratechange", "durationchange", "loadedmetadata"]
+	const forget = (element: HTMLMediaElement) => {
+		elements.delete(element)
+		for (const type of EVENTS) element.removeEventListener(type, changed)
+		element.removeEventListener("emptied", emptied)
+	}
+	/** An element whose media is unloaded holds nothing to play again; it comes back if it plays. */
+	function emptied(this: HTMLMediaElement) {
+		forget(this)
+		changed()
+	}
+	/** Keeps the element, last, and lets go of the oldest past a few, so a page's sound effects aren't held. */
+	const heard = (element: HTMLMediaElement) => {
+		if (elements.delete(element)) return void elements.add(element)
+		elements.add(element)
+		for (const type of EVENTS) element.addEventListener(type, changed)
+		element.addEventListener("emptied", emptied)
+		for (const oldest of elements) {
+			if (elements.size <= 16) break
+			forget(oldest)
+		}
+	}
+	// Media events don't bubble, but a capturing listener on the document hears those in it.
+	document.addEventListener(
+		"play",
+		(event) => {
+			if (event.target instanceof HTMLMediaElement) heard(event.target)
+			changed()
+		},
+		true,
+	)
+
+	const play = HTMLMediaElement.prototype.play
+	HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+		heard(this)
+		return play.call(this)
+	}
+
+	const prototype = MediaSession.prototype
+	const setActionHandler = prototype.setActionHandler
+	prototype.setActionHandler = function (
+		this: MediaSession,
+		action: MediaSessionAction,
+		handler: MediaSessionActionHandler | null,
+	) {
+		const result = setActionHandler.call(this, action, handler)
+		if (this === session) {
+			// The API takes `undefined` as `null`, to clear the handler.
+			if (handler == null) handlers.delete(action)
+			else handlers.set(action, handler)
+			changed()
+		}
+		return result
+	}
+	const setPositionState = prototype.setPositionState
+	if (setPositionState !== undefined)
+		prototype.setPositionState = function (this: MediaSession, state?: MediaPositionState) {
+			const result = setPositionState.call(this, state)
+			if (this === session) {
+				positionState =
+					state?.duration === undefined
+						? null
+						: {
+								position: state.position ?? 0,
+								duration: state.duration,
+								rate: state.playbackRate ?? 1,
+								at: performance.now(),
+							}
+				changed()
+			}
+			return result
+		}
+	for (const name of ["metadata", "playbackState"] as const) {
+		const property = Object.getOwnPropertyDescriptor(prototype, name)
+		const set = property?.set
+		if (property === undefined || set === undefined) continue
+		Object.defineProperty(prototype, name, {
+			...property,
+			set(this: MediaSession, value: unknown) {
+				set.call(this, value)
+				if (this === session) changed()
+			},
+		})
+	}
+
+	/** Runs one of the player's buttons: the page's handler, or play and pause on its media elements. */
+	const act = (action: unknown) => {
+		if (action !== "play" && action !== "pause" && action !== "previoustrack" && action !== "nexttrack")
+			return
+		const handler = handlers.get(action)
+		if (handler !== undefined) return void handler({ action })
+		if (action === "pause") {
+			paused = [...elements].filter(sounding)
+			for (const element of paused) element.pause()
+		}
+		if (action === "play") {
+			const last = [...elements].at(-1)
+			const chosen = paused.length > 0 ? paused : last === undefined ? [] : [last]
+			paused = []
+			for (const element of chosen) void element.play().catch(() => undefined)
+		}
+	}
+	/** Seeks to `to` seconds in: through the page's `seekto` handler, or on the element the player shows. */
+	const seek = (to: unknown) => {
+		if (typeof to !== "number" || !Number.isFinite(to) || to < 0) return
+		const handler = handlers.get("seekto")
+		if (handler !== undefined) return void handler({ action: "seekto", seekTime: to })
+		const element = current()
+		if (element !== undefined) element.currentTime = to
+	}
+	// Where `mediaAction` and `mediaSeek` in `webkit/Pages.swift` find them. They cannot be replaced, and calling
+	// them acts only on this page.
+	Object.defineProperty(window, Symbol.for("bark.mediaAction"), { value: act })
+	Object.defineProperty(window, Symbol.for("bark.mediaSeek"), { value: seek })
+}

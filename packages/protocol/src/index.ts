@@ -34,6 +34,7 @@ export {
 	type Action,
 	actionAvailable,
 	ActionId,
+	actionSupported,
 	actionOf,
 	actionTitle,
 	privateOnScreen,
@@ -102,6 +103,7 @@ export {
 	MAX_FEEDBACK_DETAILS,
 	MAX_FEEDBACK_SCREENSHOT,
 	MAX_FEEDBACK_TITLE,
+	MAX_RUNTIME_VERSIONS,
 } from "./feedback.ts"
 export { UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
 export { MediaAction, MediaReport } from "./media.ts"

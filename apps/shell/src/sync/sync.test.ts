@@ -1,3 +1,4 @@
+import { SyncHost, type SyncPlatform } from "./host.ts"
 import { type Page, type PageMessage, UiHost } from "@bark/engine"
 import {
 	BrowserState,
@@ -24,7 +25,7 @@ import { savedLayout, savedTabs, savedThemes } from "../saved.ts"
 import { EventJournal } from "effect/eventlog"
 import { type Item, validate, validateMutation } from "./items.ts"
 import { type Replica, reconcile, type Entries, type Checkpoint } from "./journal.ts"
-import { configured, connect, resume, SyncHost, type SyncPlatform } from "./vault.ts"
+import { configured, connect, resume } from "./vault.ts"
 
 const password = "a temporary sync passphrase"
 const roots: Array<string> = []

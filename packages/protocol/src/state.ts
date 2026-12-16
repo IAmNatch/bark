@@ -26,10 +26,7 @@ import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split,
 export const WindowButtons = Schema.Literals(["System", "FullScreen", "Windows", "Hidden"])
 export type WindowButtons = typeof WindowButtons.Type
 
-/**
- * Whether Bark draws the window's buttons itself, off macOS, shown or not: there, and not under macOS's
- * traffic lights, Settings ▸ General offers to hide them, and shortcuts read Ctrl rather than ⌘.
- */
+/** Whether Bark draws the window controls, including when the user has hidden them. */
 export const drawsOwnButtons = (buttons: WindowButtons): boolean =>
 	buttons === "Windows" || buttons === "Hidden"
 
@@ -79,7 +76,44 @@ export const APP_ICONS: ReadonlyArray<{ readonly id: AppIcon; readonly name: str
 export const DefaultBrowserRoute = Schema.Literals(["Direct", "Settings"])
 export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
 
+/**
+ * What a host may be unable to do, each offered somewhere in the UI. A host names the ones it lacks
+ * (`BrowserState.unsupported`) and the UI then leaves them out, rather than show a control that does nothing.
+ *
+ * - `DevTools`: the page inspector.
+ * - `UiDevTools`: an inspector for the browser UI, independent of the page engine.
+ * - `ViewSource`: `view-source:` pages.
+ * - `PictureInPicture`: floating a page's video.
+ * - `Sound`: muting a page.
+ * - `SitePermissions`: asking the browser before a page uses the camera, the location and the rest, so
+ *   what the site controls would set is never consulted.
+ * - `WebNotifications`: showing a page's notifications, so whether a site may is not asked.
+ * - `AgentControl`: the control server agents connect to, and the `bark` command that speaks to it.
+ * - `QuitConfirmation`: being asked before ⌘Q quits.
+ * - `AppIcon`: changing the icon in the Dock.
+ * - `Updates`: checking for a newer Bark and installing it.
+ * - `Extensions`: Chrome extensions: adding them, their buttons, and bringing them over from Arc.
+ */
+export const HostFeature = Schema.Literals([
+	"DevTools",
+	"UiDevTools",
+	"ViewSource",
+	"PictureInPicture",
+	"Sound",
+	"SitePermissions",
+	"WebNotifications",
+	"AgentControl",
+	"QuitConfirmation",
+	"AppIcon",
+	"Updates",
+	"Extensions",
+])
+export type HostFeature = typeof HostFeature.Type
+
 export const BrowserState = Schema.Struct({
+	/** Desktop conventions stay the same when the user changes the window layout. */
+	platform: Schema.String,
+	revealLabel: Schema.String,
 	sync: Schema.optional(SyncStatus),
 	/** Every profile, in the order they sit side by side in the sidebar. */
 	profiles: Schema.Array(Profile),
@@ -111,7 +145,8 @@ export const BrowserState = Schema.Struct({
 	 * `SignIn` overlay for it, before any permission prompt: the page shows nothing until it is answered.
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
-	supportsExtensions: Schema.Boolean,
+	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
+	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
 	/**
 	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
 	 * standalone trial's separate windows.
@@ -225,6 +260,12 @@ export const hasOverlay = <Tag extends Overlay["_tag"]>(
 	tag: Tag,
 ): state is BrowserState & { readonly overlay: Extract<Overlay, { _tag: Tag }> } =>
 	Predicate.isTagged(state?.overlay, tag)
+
+/** Whether this host can do `feature`: every host can, but one that says it cannot. */
+export const supports = (
+	state: Pick<BrowserState, "unsupported"> | null | undefined,
+	feature: HostFeature,
+): boolean => state?.unsupported?.includes(feature) !== true
 
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>

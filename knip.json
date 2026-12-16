@@ -10,22 +10,21 @@
 			"ignoreDependencies": ["@effect/language-service", "tsrs"]
 		},
 		"packages/mod-ui": {
-			"entry": ["examples/*/widget.ts", "src/*.typetest.ts"]
+			"entry": ["examples/*/widget.ts", "src/*.typetest.ts", "src/rune.ts"]
+		},
+		"apps/ui": {
+			// Prepended to the widget bundle by the Rune build.
+			"entry": ["native/rune/widget-prelude.js"]
 		},
 		"apps/shell": {
+			// Native packaging tools supplied by Rust and Debian.
+			"ignoreBinaries": ["rustc", "dpkg", "dpkg-deb"],
 			"entry": [
-				"src/main.ts",
-				"scripts/electron-smoke.ts",
-				"src/engine/trial/{launcher,webkit}.ts",
-				"src/engine/electron/chromium.ts",
-				"src/engine/electron/smoke.ts",
-				"src/preload.ts",
-				"src/code-preload.ts",
-				"src/media-preload.ts",
-				"src/security-key-preload.ts",
-				"src/extension-preload.ts",
-				"src/side-panel-preload.ts",
-				// Built on its own into `dist/shot-stage.js`, which a styled shot's page runs.
+				"src/macos/main.ts",
+				"src/desktop/main.ts",
+				"src/desktop/smoke.ts",
+				"src/engine/trial/launcher.ts",
+				// Built on its own into `dist/rune/shot-stage.js`, which a styled shot's page runs.
 				"src/control/shot/stage/main.ts"
 			]
 		}

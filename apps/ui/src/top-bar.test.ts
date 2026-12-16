@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { ThemeColor } from "@bark/protocol"
 import { Schema } from "effect"
-import { addressAnchor, addressPath, barStyle, isLight } from "./top-bar.ts"
+import { addressAnchor, addressPath, isLight } from "./top-bar.ts"
 
 const color = Schema.decodeSync(ThemeColor)
 
@@ -11,33 +11,6 @@ describe("isLight", () => {
 		expect(isLight(color("#f6f8fa"))).toBe(true)
 		expect(isLight(color("#000000"))).toBe(false)
 		expect(isLight(color("#18181b"))).toBe(false)
-	})
-})
-
-describe("barStyle", () => {
-	it("draws the bar in the page's colour, with ink that reads on it", () => {
-		expect(barStyle(color("#18181b"))).toMatchObject({
-			"--bar": "#18181b",
-			"--bar-text": "rgb(255 255 255 / 88%)",
-			"--bar-scheme": "dark",
-		})
-		expect(barStyle(color("#ffffff"))).toMatchObject({
-			"--bar-text": "rgb(0 0 0 / 88%)",
-			"--bar-scheme": "light",
-		})
-	})
-
-	it("uses opaque ink and a matching focus ring near the black/white crossover", () => {
-		expect(barStyle(color("#757575"))).toMatchObject({
-			"--bar-muted": "rgb(255 255 255)",
-			"--focus": "var(--bar-text)",
-			"--accent": "var(--bar-text)",
-		})
-		expect(barStyle(color("#777777"))["--bar-text"]).toBe("rgb(0 0 0)")
-	})
-
-	it("leaves the stylesheet's colours for a page with none known", () => {
-		expect(barStyle(null)).toEqual({})
 	})
 })
 

@@ -52,12 +52,11 @@ const usageSwitch = HtmlLocator.role("switch", { name: /^Share anonymous usage/ 
 const switchedOn = (root: { readonly query: (locator: Locator.Locator) => TestHost.TestNode | undefined }) =>
 	root.query(Locator.attr("aria-checked", "true")) !== undefined
 
-const mount = (rehearsing: boolean) => TestHost.mount(OnboardingNoDeps, { rehearsing })
+const mount = () => TestHost.mount(OnboardingNoDeps, {})
 
 /**
  * Mounts the onboarding on a shell that takes every command and keeps them, and hands `steps` a way to
- * tell it the browser's state, to press a button by its name, and what the shell was sent. `rehearsing`
- * mounts the one the intro draws under its cover, instead of the one that takes the steps.
+ * tell it the browser's state, to press a button by its name, and what the shell was sent.
  */
 const onboarding = <A>(
 	steps: (stage: {
@@ -66,11 +65,10 @@ const onboarding = <A>(
 		readonly press: (name: string | RegExp) => Effect.Effect<void, unknown, TestHost.TestHost>
 		readonly sent: ReadonlyArray<ShellCommand>
 	}) => Effect.Effect<A, unknown, TestHost.TestHost>,
-	rehearsing = false,
 ) => {
 	const sent: Array<ShellCommand> = []
 	return Effect.gen(function* () {
-		const root = yield* mount(rehearsing)
+		const root = yield* mount()
 		yield* TestHost.settle
 		return yield* steps({
 			root,
@@ -252,35 +250,48 @@ describe("Onboarding", () => {
 			}),
 		))
 
-	it("rehearses what every step draws, and takes none of them", () =>
-		onboarding(
-			({ root, says, sent }) =>
-				Effect.gen(function* () {
-					yield* says(browser({ _tag: "Scanning" }, false))
-					// The Arc step with something to pick from, the import under way and the themes, all at once.
-					expect(root.text()).toContain("Bring Arc with you")
-					expect(root.text()).toContain("Moving you in…")
-					expect(root.text()).toContain("Make it yours")
-					expect(root.model()?.step).toBe("Welcome")
-					expect(sent).toEqual([])
-				}),
-			true,
-		))
-
-	it("says on Windows that Settings is where Bark is chosen, and opens it there", () =>
+	it("directs Rune users to Desktop & Dock when macOS needs a registered app", () =>
 		onboarding(({ root, says, press, sent }) =>
 			Effect.gen(function* () {
-				yield* says({ ...browser({ _tag: "NotFound" }, false), defaultBrowserRoute: "Settings" })
+				yield* says({
+					...browser({ _tag: "NotFound" }, false),
+					windowButtons: "Hidden",
+					defaultBrowserRoute: "Settings",
+				})
 				yield* press("Get Started")
 				yield* press("Continue")
-				expect(root.text()).toContain("Windows asks you to choose it there")
+				expect(root.text()).toContain("Desktop & Dock")
+				expect(root.text()).not.toContain("Windows")
 				yield* press("Choose Bark in Settings")
-				expect(sent).toEqual([
-					{ _tag: "SetUsageSharing", enabled: true },
-					{ _tag: "RunAction", id: "MakeDefaultBrowser" },
-				])
+				expect(sent).toContainEqual({ _tag: "RunAction", id: "MakeDefaultBrowser" })
 			}),
 		))
+
+	it.each([
+		{ platform: "win32", settings: "Windows Settings" },
+		{ platform: "linux", settings: "system settings" },
+	])(
+		"uses the default browser settings for $platform with the same window buttons",
+		({ platform, settings }) =>
+			onboarding(({ root, says, press, sent }) =>
+				Effect.gen(function* () {
+					yield* says({
+						...browser({ _tag: "NotFound" }, false),
+						platform,
+						windowButtons: "Windows",
+						defaultBrowserRoute: "Settings",
+					})
+					yield* press("Get Started")
+					yield* press("Continue")
+					expect(root.text()).toContain("Choose Bark for web links in " + settings)
+					yield* press("Choose Bark in Settings")
+					expect(sent).toEqual([
+						{ _tag: "SetUsageSharing", enabled: true },
+						{ _tag: "RunAction", id: "MakeDefaultBrowser" },
+					])
+				}),
+			),
+	)
 
 	it("asks to be the default browser, and opens once it is or is not to be", () =>
 		onboarding(({ root, says, press, sent }) =>

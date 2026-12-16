@@ -7,7 +7,7 @@
  *
  * Nothing here is kept: every step acts through the shell as its own place in the browser does (Import
  * from Arc…, the theme editor, Make Bark the Default Browser), so what was skipped is still there later.
- * The welcome says what Bark shares and lets it be turned off, as Settings ▸ Privacy does: the switch's
+ * The welcome says what Bark shares and lets it be turned off, as Settings › Privacy does: the switch's
  * state is sent as the user goes on from it, and until then the shell sends nothing (`consent.ts` there).
  * The import is the sheet's (`ArcImport.ts`) in three ticks: the shell reads Arc as the intro starts and
  * says how far it is in `BrowserState.arcImport`, and an import left running carries on behind the
@@ -16,13 +16,8 @@
  *
  * Return is the step's main button wherever the keyboard is, as it is in the sheet. A step leaves before
  * the next one shows, and when the last one has, this tells the intro, which opens the window.
- *
- * Before any of it shows, the intro has this rehearse (`rehearsing`): every kind of thing the steps draw,
- * drawn once where it cannot be seen, while the cover is still and nothing can be seen to stutter. The
- * first time a browser draws a kind of thing, a shadow or a gradient or a face of type, it builds what it
- * draws it with, and on a Mac that has never run Bark that holds every frame for a tenth of a second or
- * more. A first launch is that Mac, so unrehearsed each step stuttered as it came in.
  */
+import { isMac } from "./keys.ts"
 import {
 	type ArcImportStep,
 	type ArcItem,
@@ -33,8 +28,6 @@ import {
 	type ChromiumImportStep,
 	type ChromiumProfile,
 	type ChromiumSelection,
-	type Backdrop,
-	backdropOf,
 	BrowserState,
 	PRIVACY_URL,
 	ShellCommand,
@@ -89,7 +82,7 @@ import {
 import { silent } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { backdropFill, grainOpacity, shownTheme, themeStyle } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])
@@ -119,14 +112,6 @@ const OnboardingMessage = UiSchema.TaggedEnum({
 /** The last step is done, or was passed: the window can open. */
 const OnboardingEvents = UiSchema.TaggedEnum({ Finished: {} })
 
-const OnboardingProps = Schema.Struct({
-	/**
-	 * Draws the steps where they cannot be seen, rather than taking them: see the note on rehearsing above.
-	 * The one that rehearses and the one that steps are two instances, so this never changes under either.
-	 */
-	rehearsing: Schema.Boolean,
-})
-
 const OnboardingModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 	step: OnboardingStep,
@@ -154,7 +139,6 @@ type OnboardingModel = typeof OnboardingModel.Type
 
 const OnboardingDef = Html.component({
 	name: "Onboarding",
-	props: OnboardingProps,
 	model: OnboardingModel,
 	message: OnboardingMessage,
 	events: OnboardingEvents,
@@ -313,9 +297,7 @@ const changedBrowserState = OnboardingDef.update("ChangedBrowserState", ($, { st
 	// Asked about an Arc that turns out not to be there, or to have nothing: the step goes by itself.
 	if ($.model.step === "Arc" && factsOf(state).arc === "Absent") return $.combine(arrived, leave)
 	if ($.model.step === "Chromium" && factsOf(state).chromium === "Absent") return $.combine(arrived, leave)
-	return $.model.browser === null && !$.props.rehearsing
-		? $.combine(arrived).run(focusStep)
-		: $.combine(arrived)
+	return $.model.browser === null ? $.combine(arrived).run(focusStep) : $.combine(arrived)
 })
 
 const requestedPrimaryAction = OnboardingDef.update("RequestedPrimaryAction", ($) => {
@@ -381,12 +363,9 @@ const completedWaitForStepExit = OnboardingDef.update("CompletedWaitForStepExit"
 		: $.evolve({ step: next, leaving: false }).run(focusStep)
 })
 
-/** A step's title, which names the step, and the line under it. A rehearsal draws several, and names none. */
+/** A step's title, which names the step, and the line under it. */
 const Heading = (h: H, title: string, detail: string) => [
-	h.h1
-		.class("ob-title")
-		.attrs(h.props.rehearsing ? {} : { id: "ob-title" })
-		.children(title),
+	h.h1.class("ob-title").attr("id", "ob-title").children(title),
 	h.p.class("ob-detail").children(detail),
 ]
 
@@ -460,7 +439,7 @@ const UsageChoice = (h: H, model: OnboardingModel) => {
 		h.p.class("ob-note").children(
 			Icon(h, "lock"),
 			h.span.children(
-				"Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings ▸ Privacy. ",
+				"Never the pages you visit, their addresses or titles, or anything you type. Your profiles stay on this computer. Off, Bark only counts itself as open once a day, under a new random id. Change it any time in Settings › Privacy. ",
 				h.button
 					.class("ob-link")
 					.attrs({ type: "button", title: PRIVACY_URL })
@@ -586,9 +565,7 @@ const ArcImporting = (h: H, model: OnboardingModel, step: ArcImportStep, finishe
 				})
 				.children(
 					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("ob-bar-fill").style({
-						transform: `translateX(${(Math.max(fraction, 0.04) - 1) * 100}%)`,
-					}),
+					h.span.class("ob-bar-fill").attr("data-fraction", String(Math.max(fraction, 0.04))),
 				),
 			step === "Cookies" &&
 				h.p
@@ -762,9 +739,7 @@ const ChromiumImporting = (h: H, model: OnboardingModel, step: ChromiumImportSte
 			.class("ob-bar")
 			.attrs({ role: "progressbar", "aria-label": "Import progress" })
 			.children(
-				h.span
-					.class("ob-bar-fill")
-					.style({ transform: `translateX(${(CHROMIUM_STEP_PROGRESS[step] - 1) * 100}%)` }),
+				h.span.class("ob-bar-fill").attr("data-fraction", String(CHROMIUM_STEP_PROGRESS[step])),
 			),
 	),
 	h.footer
@@ -797,11 +772,10 @@ const Chromium = (h: H, model: OnboardingModel) =>
 	})
 
 /** The browser in small, in the theme: its sidebar on the theme's colour, and the page it frames. */
-const Preview = (h: H, backdrop: Backdrop) =>
+const Preview = (h: H) =>
 	h.div
 		.class("ob-window")
 		.attr("aria-hidden", "true")
-		.style(themeStyle(backdrop))
 		.children(
 			h.span
 				.class("ob-window-side")
@@ -817,28 +791,24 @@ const Preview = (h: H, backdrop: Backdrop) =>
 		)
 
 const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
-	const backdrop = backdropOf(theme, browser.appearance)
 	return h.button
 		.key(theme.id)
 		.class("ob-swatch")
 		.attrs({
 			type: "button",
 			title: theme.name,
+			"data-theme": theme.id,
 			"aria-label": theme.name,
 			"aria-pressed": String(theme.id === browser.themeId),
-		})
-		.style({
-			backgroundImage: backdropFill(backdrop),
-			"--swatch-grain": grainOpacity(backdrop.grain).toFixed(3),
 		})
 		.on("click", OnboardingMessage.ClickedTheme({ id: theme.id }))
 }
 
 const ThemeStep = (h: H, model: OnboardingModel, browser: BrowserState) => {
-	const { theme, backdrop } = shownTheme(browser)
+	const { theme } = shownTheme(browser)
 	return [
 		...Heading(h, "Make it yours", "The colour around your pages. Change it whenever you like."),
-		Preview(h, backdrop),
+		Preview(h),
 		h.p.class("ob-theme-name").attr("aria-live", "polite").children(theme.name),
 		h.div
 			.class("ob-swatches")
@@ -865,7 +835,11 @@ const Default = (h: H, model: OnboardingModel, browser: BrowserState) =>
 						.class("ob-note")
 						.children(
 							Icon(h, "gear"),
-							"Windows asks you to choose it there: Bark opens Settings at its own page, where you pick it for web links.",
+							isMac(browser)
+								? "Choose an installed copy of Bark under Desktop & Dock. This development build cannot register as a default browser."
+								: browser.platform === "win32"
+									? "Choose Bark for web links in Windows Settings."
+									: "Choose Bark for web links in system settings.",
 						),
 				h.footer.class("ob-footer").children(NotNow(h), PrimaryButton(h, primaryOf(model))),
 			]
@@ -911,124 +885,11 @@ const Dots = (h: H, model: OnboardingModel) => {
 	const at = steps.indexOf(model.step)
 	return h.div
 		.class("ob-dots")
+		.attr("data-index", String(at))
 		.attrs({ role: "img", "aria-label": `Step ${at + 1} of ${steps.length}` })
-		.style({ "--ob-at": String(at) })
 		.children(
 			steps.map((step, index) => h.span.key(step).class("ob-dot", index > at && "after")),
 			h.span.key("here").class("ob-dot-here"),
-		)
-}
-
-/** A favicon to rehearse with: sixteen pixels of one colour. */
-const REHEARSED_FAVICON =
-	"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR42mM4UWHznxLMMGrAqAGjBgwXAwDzF3sfL727xAAAAABJRU5ErkJggg=="
-
-const rehearsedItem = (id: string, favicon: string | null): ArcItem => ({
-	id,
-	url: "https://example.com",
-	title: "Example",
-	favicon,
-	folders: [],
-})
-
-/** An Arc with one of everything its step can draw: a tab with a favicon, one without, the rest as counts. */
-const REHEARSED_LIBRARY: ArcLibrary = {
-	favorites: [rehearsedItem("pictured", REHEARSED_FAVICON), rehearsedItem("lettered", null)],
-	spaces: [],
-	cookies: { count: 1, sites: 1 },
-	extensions: [{ id: "extension", name: "Example", icon: null, installed: false }],
-}
-
-/** Two profiles, so the step draws its choice of them too, and both of what one brings. */
-const REHEARSED_PROFILES: ReadonlyArray<ChromiumProfile> = [
-	{
-		id: "chrome",
-		browser: "Chrome",
-		name: "Person 1",
-		bookmarks: 1,
-		bookmarksProblem: null,
-		history: true,
-	},
-	{ id: "edge", browser: "Edge", name: "Profile 1", bookmarks: 0, bookmarksProblem: null, history: true },
-]
-
-const REHEARSED_CHROMIUM_DONE: ChromiumDone = {
-	_tag: "Done",
-	browser: "Chrome",
-	pinned: 1,
-	skipped: 1,
-	history: 1,
-	problems: ["Example"],
-}
-
-const REHEARSED_DONE: ArcDone = {
-	_tag: "Done",
-	favorites: 1,
-	pinned: 1,
-	profiles: 1,
-	skipped: 1,
-	cookies: 1,
-	extensions: 1,
-	problems: ["Example"],
-}
-
-/**
- * One backdrop of each kind the themes have. A kind is how it is drawn: by how many colours it has, which
- * is how many gradients it is, and by whether it has grain.
- */
-const backdropKindsOf = (browser: BrowserState): ReadonlyArray<readonly [kind: string, Backdrop]> => [
-	...new Map(
-		browser.themes
-			.map((theme) => backdropOf(theme, browser.appearance))
-			.map(
-				(backdrop) => [`${backdrop.colors.length}-${String(backdrop.grain > 0)}`, backdrop] as const,
-			),
-	),
-]
-
-/**
- * Everything the steps draw, each in a step of its own laid over the others, at an opacity no screen shows
- * (`.ob-rehearsal` in `styles.css`). The Arc step is there with everything ticked and with nothing, which
- * are drawn differently, and the picture of the browser in each kind of theme. With them, what the window
- * under the cover draws when a theme is picked: its colour fading to each kind's.
- */
-const Rehearsal = (h: H, model: OnboardingModel, browser: BrowserState) => {
-	const unticked = { ...model, arcTabs: false, arcSignIns: false, arcExtensions: false }
-	const kinds = backdropKindsOf(browser)
-	const steps = [
-		{ name: "welcome", view: Welcome(h, model) },
-		{ name: "welcome-declined", view: Welcome(h, { ...model, shareUsage: false }) },
-		{ name: "scanning", view: ArcScanning(h, model) },
-		{ name: "ticked", view: ArcReady(h, model, REHEARSED_LIBRARY) },
-		{ name: "unticked", view: ArcReady(h, unticked, REHEARSED_LIBRARY) },
-		{ name: "importing", view: ArcImporting(h, model, "Cookies", 1, 2) },
-		{ name: "finished", view: ArcFinished(h, model, REHEARSED_DONE) },
-		{ name: "chromium-ready", view: ChromiumReady(h, model, REHEARSED_PROFILES) },
-		{ name: "chromium-importing", view: ChromiumImporting(h, model, "Bookmarks") },
-		{ name: "chromium-finished", view: ChromiumFinished(h, model, REHEARSED_CHROMIUM_DONE) },
-		{ name: "theme", view: ThemeStep(h, model, browser) },
-		...kinds.map(([kind, backdrop]) => ({ name: `preview-${kind}`, view: [Preview(h, backdrop)] })),
-	]
-	const shown = backdropFill(shownTheme(browser).backdrop)
-	return h.div
-		.class("ob-layer ob-rehearsal")
-		.attrs({ "aria-hidden": "true", inert: "" })
-		.children(
-			steps.map(({ name, view }) =>
-				h.div.key(name).class("ob").children(h.div.class("ob-step").children(view)),
-			),
-			kinds.map(([kind, backdrop]) =>
-				h.span
-					.key(kind)
-					.class("ob-rehearsed-backdrop")
-					.style({
-						"--ob-from": shown,
-						"--ob-to": backdropFill(backdrop),
-						"--grain": grainOpacity(backdrop.grain).toFixed(3),
-					}),
-			),
-			h.span.class("ob-rehearsed-settled"),
-			Dots(h, model),
 		)
 }
 
@@ -1065,15 +926,14 @@ export const OnboardingNoDeps = OnboardingDef.make({
 		ClickedTheme: ($, { id }) => ($.model.leaving ? $.model : $.run(selectTheme(id))),
 		CompletedWaitForStepExit: completedWaitForStepExit,
 	},
-	subscriptions: ({ model, props }) => [
+	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
 			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
 				Stream.map((state) => OnboardingMessage.ChangedBrowserState({ state })),
 			),
 		),
-		!props.rehearsing &&
-			!model.finished &&
+		!model.finished &&
 			HtmlSubscription.onDocument(
 				"keydown",
 				// Cancelled, so the focused button took it and keeps it from pressing that button too.
@@ -1088,7 +948,6 @@ export const OnboardingNoDeps = OnboardingDef.make({
 		const { browser } = model
 		// Nothing to show until the shell has said how the browser is, a frame or two after the mark is built.
 		if (browser === null) return h.div.class("ob-layer")
-		if (h.props.rehearsing) return Rehearsal(h, model, browser)
 		return h.div.class("ob-layer").children(
 			h.div
 				.ref(StepBox)

@@ -17,10 +17,10 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
-                  bun-version-file: package.json
+                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
             - name: Install dependencies
               run: bun install --frozen-lockfile
-            - name: Engine boundary
+            - name: Browser, renderer and engine boundaries
               run: bun run check:engine
             - name: Type check
               run: bun run typecheck
@@ -32,5 +32,6 @@ jobs:
               run: bun run knip
             - name: Test
               run: bun run test:once
+            # Bark itself builds only on macOS (`bun run build`); this builds the landing page and the CLI.
             - name: Build
-              run: bunx turbo build
+              run: bunx turbo build --only --filter=@bark/cli --filter=@bark/web

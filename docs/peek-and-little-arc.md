@@ -7,8 +7,8 @@ it; **Open in Tab** (⌘O) keeps the page, history and all, as a Today tab. Link
 drives open as they always did. The page is a view of its own over the overlay view, which draws the card's frame. A page in Peek
 whose renderer crashes would leave the card blank, so it becomes a Today tab instead, which says it
 crashed, with Reload. Where WebKit shares the window with Chromium (macOS beta builds), Peek's page opens
-in the engine its site does, as a tab would ([Engines](engines.md)); a WebKit page takes the sign-ins WebKit
-lacks from Chromium before it loads. Escape in a WebKit page closes Peek too, though the page sees the key as
+in the engine its site does, as a tab would ([Engines](engines.md)), and its site's cookies are synced with
+the profile's cookie store before it loads ([Updates](updates.md)). Escape in a WebKit page closes Peek too, though the page sees the key as
 well: WebKit cannot hold a key back from the page, as Chromium can.
 
 Links from other apps open in **Little Arc**: a small window of its own, in the profile on screen, with
@@ -22,8 +22,8 @@ link that launches Bark is caught before the app is ready (`apps/shell/src/links
 over on the command line too, after `--`, so a link can never pass for one of Chromium's switches.
 
 **Make Bark the Default Browser** (File menu or the palette) registers Bark for http and https; macOS asks
-to confirm. The released app declares both schemes in its `Info.plist` (`scripts/pack-mac.sh`). Run as
-`electron .`, it registers Electron's own bundle instead, so try it with a built Bark.app.
+to confirm. A packaged app declares both schemes in its `Info.plist`. The development executable cannot register
+itself, so Bark opens Desktop & Dock instead.
 
 Windows lets no app make itself the default browser, so there it goes another way
 (`apps/shell/src/default-browser.ts`). Bark says it is a browser in the registry, for the user alone: a

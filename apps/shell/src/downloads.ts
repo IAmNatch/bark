@@ -22,7 +22,6 @@ import {
 	keptDownloads,
 	newDownloadId,
 	restoredDownloads,
-	revealLabel,
 	SavedDownload,
 	thumbnailIdOf,
 	withDownload,
@@ -79,6 +78,8 @@ export interface DownloadsOptions {
 	readonly onChange: () => void
 	/** Called before a menu item acts, which then has the window to itself. */
 	readonly beforeMenuAction: () => void
+	/** Shows a download's menu: the system's at the pointer, or the browser's own at `x`, `y` in the window. */
+	readonly popupMenu: (items: ReadonlyArray<MenuItem>, x: number, y: number) => void
 	/**
 	 * Whether a download the page started may go ahead, when the user has to be asked: a tab an agent
 	 * drives asks first. None for one that goes ahead without asking.
@@ -320,6 +321,9 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 						Updated: () =>
 							Effect.sync(() => {
 								const state = item.state()
+								// An update can be queued when the engine finishes. Only Done can publish a
+								// terminal state, after the file is in place and marked as downloaded.
+								if (state !== "Progressing" && state !== "Paused") return
 								const before = find(id)?.state
 								update(id, (each) => ({ ...each, ...progressed(), state }))
 								changed(before !== state)
@@ -439,7 +443,8 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 			const download = completed(id)
 			if (download !== undefined) page.startDrag(download.path, dragIcon(id))
 		},
-		menu: (id: DownloadId) => {
+		/** The download's menu, where it was right-clicked when the UI says (`x`, `y` in the window). */
+		menu: (id: DownloadId, x?: number, y?: number) => {
 			const download = find(id)
 			if (download === undefined) return
 			const done = completed(id) !== undefined
@@ -447,7 +452,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 				options.beforeMenuAction()
 				action()
 			}
-			desktop.popup(
+			options.popupMenu(
 				[
 					MenuItem.Action({
 						label: "Open",
@@ -455,7 +460,7 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 						run: act(() => void runFork(openFile(download))),
 					}),
 					MenuItem.Action({
-						label: revealLabel(process.platform),
+						label: desktop.revealLabel,
 						run: act(() => desktop.reveal(download.path)),
 					}),
 					...(canRetry(download)
@@ -483,7 +488,8 @@ export const makeDownloads = Effect.fn("Downloads.make")(function* (options: Dow
 							),
 					}),
 				],
-				options.window,
+				x ?? 0,
+				y ?? 0,
 			)
 		},
 	}

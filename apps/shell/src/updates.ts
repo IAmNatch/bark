@@ -1,38 +1,27 @@
 /**
- * The pure part of Bark's updates (`updater.ts` runs them): how the state moves with what the updater
- * reports, versions, where Bark looks, how this copy of Bark can update, and the Mac's feed
- * `scripts/pack-mac.sh` writes.
+ * The pure part of Bark's updates (`macos/Updater.ts` runs them): how the state moves with what the updater
+ * reports, versions, where Bark looks, what a feed offers, and the feed `scripts/pack-rune.sh` writes.
  *
- * Every feed is a static file uploaded with each release to the public releases repo and read from its
- * latest stable release or a specific beta tag, so no server of our own is needed:
- *
- * - On the Mac, `RELEASES.json` (Apple Silicon) or `RELEASES-x64.json` (Intel) in Squirrel.Mac's JSON format (`serverType: "json"`). Squirrel reads
- *   `currentRelease`; when it is not the running version and not older, it downloads the zip that
- *   `releases[].updateTo.url` of that version names, checks its code signature against the running app's,
- *   and installs it when Bark quits.
- * - On Windows and Linux, electron-updater's `latest.yml`, `latest-linux.yml` and
- *   `latest-linux-arm64.yml`, which electron-builder writes beside the builds (`scripts/package.ts`). It
- *   downloads the installer, AppImage or .deb they name, checks its SHA-512, and installs it when Bark quits.
+ * The feed is a static file uploaded with each release to the public releases repo and read from its
+ * latest stable release or a specific beta tag, so no server of our own is needed: `RELEASES.json` (Bark is for
+ * Apple Silicon only), in Squirrel.Mac's JSON format, which the Electron Bark read too
+ * (so it updates into the Rune app). `currentRelease` names the newest version, and the entry of
+ * `releases` with that version names the zip of the signed, notarized app in `updateTo.url`. Bark
+ * downloads it when it is newer than the running version, checks its code signature against the running
+ * app's, and installs it when Bark quits.
  */
 import { updateBusy, type UpdateState } from "@bark/protocol"
-import { Match } from "effect"
+import { Match, Schema } from "effect"
 
 /** Where Bark's releases are published (`.github/workflows/release.yaml`). */
 export const RELEASES_REPO = "Makisuo/bark-releases"
 /** The latest release's assets: GitHub redirects `latest/download` to the newest release's. */
 const LATEST = `https://github.com/${RELEASES_REPO}/releases/latest/download`
 
-/**
- * The Mac's feed among a release's assets, one per arch, since Squirrel.Mac downloads the zip the feed
- * names and the Apple Silicon and Intel apps are two zips. Apple Silicon's keeps the name it always had,
- * which the Bark already installed reads.
- */
-const feedFileOf = (arch: string) => (arch === "x64" ? "RELEASES-x64.json" : "RELEASES.json")
+/** The latest release's feed, under the name the Barks already installed read. */
+export const DEFAULT_FEED_URL = `${LATEST}/RELEASES.json`
 
-/** The latest release's feed, for Apple Silicon (and the folder Windows' and Linux's feeds are read from). */
-export const DEFAULT_FEED_URL = `${LATEST}/${feedFileOf("arm64")}`
-
-/** What the updater (Squirrel.Mac, or electron-updater on Windows and Linux) reports, and the timer that clears a finished message. */
+/** What the updater reports, and the timer that clears a finished message. */
 export type UpdateEvent =
 	| { readonly _tag: "CheckStarted"; readonly manual: boolean }
 	| { readonly _tag: "Available" }
@@ -115,71 +104,14 @@ export const newestReleaseTag = (tags: ReadonlyArray<string>) => {
 }
 
 /**
- * Why this copy of Bark cannot update itself, or `undefined` if it can. Squirrel replaces the app where it
- * is, which it cannot do in a disk image (`/Volumes/…`) or where macOS runs a downloaded app it has not
+ * Why this copy of Bark cannot update itself, or `undefined` if it can. The update replaces the app where
+ * it is, which it cannot do in a disk image (`/Volumes/…`) or where macOS runs a downloaded app it has not
  * moved, from a read-only copy (App Translocation).
  */
 export const installProblem = (appPath: string): string | undefined =>
 	appPath.startsWith("/Volumes/") || appPath.includes("/AppTranslocation/")
 		? "Updates need Bark in Applications. Drag it there from the disk image and open it again."
 		: undefined
-
-/**
- * How this copy of Bark updates itself, from where it runs:
- *
- * - `Squirrel`: the Mac app, with Electron's own `autoUpdater`.
- * - `Nsis`: Windows, installed by the installer, which electron-updater runs again, silently, to update.
- * - `AppImage`: Linux, run as an AppImage (which sets `APPIMAGE`), replaced with the new one.
- * - `Deb`: Linux, installed from the .deb (electron-builder leaves `resources/package-type` saying so),
- *   which electron-updater installs with `pkexec`, asking for the password.
- * - `Cannot`: a copy that has nothing to update with, and what to tell the user.
- */
-export type UpdateRoute =
-	| { readonly _tag: "Squirrel" }
-	| { readonly _tag: "Nsis" }
-	| { readonly _tag: "AppImage" }
-	| { readonly _tag: "Deb" }
-	| { readonly _tag: "Cannot"; readonly message: string }
-
-/** What `routeOf` needs to know about where Bark runs. */
-export interface Installation {
-	readonly platform: NodeJS.Platform
-	/** Where an AppImage runs from (its `APPIMAGE`), if Bark is one. */
-	readonly appImage: string | undefined
-	/** What `resources/package-type` says, if electron-builder left one. */
-	readonly packageType: string | undefined
-	/** Whether the Windows installer's uninstaller sits beside Bark, so it was installed, not unzipped. */
-	readonly installed: boolean
-}
-
-const DOWNLOAD_INSTEAD = "Download the new version from barkbrowser.com."
-
-/** How this copy of Bark updates itself (`UpdateRoute`). */
-export const routeOf = (where: Installation): UpdateRoute => {
-	if (where.platform === "darwin") return { _tag: "Squirrel" }
-	if (where.platform === "win32")
-		return where.installed
-			? { _tag: "Nsis" }
-			: { _tag: "Cannot", message: `The portable Bark does not update itself. ${DOWNLOAD_INSTEAD}` }
-	if (where.platform === "linux") {
-		if (where.appImage !== undefined && where.appImage !== "") return { _tag: "AppImage" }
-		if (where.packageType === "deb") return { _tag: "Deb" }
-		return {
-			_tag: "Cannot",
-			message: `Bark updates itself as an AppImage or from the .deb, not from the tarball. ${DOWNLOAD_INSTEAD}`,
-		}
-	}
-	return { _tag: "Cannot", message: `Bark does not update itself here. ${DOWNLOAD_INSTEAD}` }
-}
-
-/**
- * The folder electron-updater reads `latest*.yml` from: the one the feed is in, so `BARK_UPDATE_URL`
- * names one place for every platform (a local folder serving `RELEASES.json` and the `latest*.yml`).
- */
-export const feedFolderOf = (feedUrl: string): string => new URL(".", feedUrl).href
-
-/** The message Squirrel.Mac gives when the app is on a read-only volume. */
-export const isReadOnlyError = (message: string) => /read-only volume/i.test(message)
 
 /** Whether `url` is served from this machine: the only place `BARK_UPDATE_URL` may point a released Bark. */
 export const isLoopback = (url: string) =>
@@ -189,25 +121,21 @@ export const isLoopback = (url: string) =>
 
 /**
  * Where Bark looks for updates: `BARK_UPDATE_URL` when set (a local feed, to try an update), else the
- * latest release's feed for the arch Bark is built for (`process.arch`: an Intel Bark under Rosetta stays
- * an Intel Bark). `BARK_UPDATES=0` turns updates off, as `undefined`. Only a feed on this machine is taken
+ * latest release's feed. `BARK_UPDATES=0` turns updates off, as `undefined`. Only a feed on this machine is taken
  * from the environment: anything that can set it cannot point Bark at someone else's builds.
  */
-export const feedUrlOf = (
-	env: Readonly<Record<string, string | undefined>>,
-	arch: string,
-): string | undefined => {
+export const feedUrlOf = (env: Readonly<Record<string, string | undefined>>): string | undefined => {
 	if (env.BARK_UPDATES === "0") return undefined
 	const url = env.BARK_UPDATE_URL?.trim()
-	return url === undefined || !isLoopback(url) ? `${LATEST}/${feedFileOf(arch)}` : url
+	return url === undefined || !isLoopback(url) ? DEFAULT_FEED_URL : url
 }
 
-/** The release asset Squirrel downloads: the signed, notarized app, zipped with `ditto`. */
-const zipNameOf = (version: string, arch: string) => `Bark-${version}-${arch}.zip`
+/** The release asset an update downloads: the signed, notarized app, zipped with `ditto`. */
+const zipNameOf = (version: string) => `Bark-${version}-arm64.zip`
 
 /**
  * The feed for a release, in Squirrel.Mac's JSON format: `currentRelease` and the one release it names.
- * Squirrel downloads the whole app whatever version it runs, so older releases need no entry.
+ * An update downloads the whole app whatever version it runs, so older releases need no entry.
  */
 export const releasesFeed = (version: string, zipUrl: string, publishedAt: Date, notes: string) => {
 	if (!isVersion(version)) throw new Error(`Not a release version: ${version}`)
@@ -218,10 +146,10 @@ export const releasesFeed = (version: string, zipUrl: string, publishedAt: Date,
 				version: version,
 				updateTo: {
 					version: version,
-					// Squirrel's date formats have no fractional seconds.
+					// Squirrel's date formats have no fractional seconds (the Electron Bark reads this feed too).
 					pub_date: publishedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
 					notes: notes,
-					// Squirrel reports this as the update's name, which the sidebar shows as its version.
+					// Squirrel reported this as the update's name, which the sidebar showed as its version.
 					name: version,
 					url: zipUrl,
 				},
@@ -230,6 +158,55 @@ export const releasesFeed = (version: string, zipUrl: string, publishedAt: Date,
 	}
 }
 
-/** Where a release's zip for `arch` is on GitHub. */
-export const zipUrlOf = (repo: string, version: string, arch: string) =>
-	`https://github.com/${repo}/releases/download/v${version}/${zipNameOf(version, arch)}`
+/** Where a release's zip is on GitHub. */
+export const zipUrlOf = (repo: string, version: string) =>
+	`https://github.com/${repo}/releases/download/v${version}/${zipNameOf(version)}`
+
+/** A feed as `releasesFeed` writes it, read back: only what an update needs of it. */
+export const UpdateFeed = Schema.Struct({
+	currentRelease: Schema.String,
+	releases: Schema.Array(
+		Schema.Struct({
+			version: Schema.String,
+			updateTo: Schema.Struct({ version: Schema.String, url: Schema.String }),
+		}),
+	),
+})
+
+/** What a feed offers: the version it names and where its zip is. */
+export interface OfferedUpdate {
+	readonly version: string
+	readonly url: string
+}
+
+/**
+ * The update a feed read from `feedUrl` offers a Bark at `running`, or `undefined` when it offers none
+ * newer. Its zip is downloaded over HTTPS, or from this machine when the feed is (a local feed, to try an
+ * update).
+ */
+export const offeredUpdate = (
+	feed: typeof UpdateFeed.Type,
+	running: string,
+	feedUrl: string,
+): OfferedUpdate | undefined => {
+	const release = feed.releases.find((each) => each.version === feed.currentRelease)
+	if (release === undefined || !isVersion(release.updateTo.version)) return undefined
+	if (compareVersions(release.updateTo.version, running) <= 0) return undefined
+	const url = URL.parse(release.updateTo.url)
+	if (url === null || !(url.protocol === "https:" || (isLoopback(feedUrl) && isLoopback(url.href))))
+		return undefined
+	return { version: release.updateTo.version, url: url.href }
+}
+
+/**
+ * The running app's designated requirement, from what `codesign -d -r-` prints: the rule a new copy's
+ * signature must meet (its identifier, and the same team's Developer ID), as Squirrel.Mac checked it.
+ * `undefined` when there is none, as for an app signed ad hoc, which no update can match.
+ */
+export const designatedRequirementOf = (printed: string): string | undefined => {
+	const line = printed.split("\n").find((each) => each.startsWith("designated => "))
+	const requirement = line?.slice("designated => ".length).trim()
+	return requirement === undefined || requirement === "" || requirement.startsWith("cdhash ")
+		? undefined
+		: requirement
+}

@@ -2,12 +2,14 @@
  * What the keyboard shortcuts sheet (`Shortcuts.ts`, ⌘/) lists: every action that has a shortcut, by
  * what it acts on, and the numbered ones the app menu adds (⌘1 to ⌘9, ⌃1 to ⌃9), which are not actions.
  */
-import { type ActionId, actionOf } from "@bark/protocol"
+import { type ActionId, actionOf, actionSupported, type BrowserState } from "@bark/protocol"
 
 export interface ShortcutRow {
 	readonly title: string
 	/** The keys, one chip each: `⇧⌘C` is three. */
 	readonly keys: ReadonlyArray<string>
+	/** The action the keys run, which a host that cannot run it leaves out. The numbered rows have none. */
+	readonly action?: ActionId
 }
 
 export interface ShortcutSection {
@@ -17,7 +19,7 @@ export interface ShortcutSection {
 
 const action = (id: ActionId): ShortcutRow => {
 	const { title, shortcut } = actionOf(id)
-	return { title: title.replace(/…$/, ""), keys: Array.from(shortcut ?? "") }
+	return { title: title.replace(/…$/, ""), keys: Array.from(shortcut ?? ""), action: id }
 }
 
 export const SHORTCUT_SECTIONS: ReadonlyArray<ShortcutSection> = [
@@ -80,16 +82,25 @@ export const SHORTCUT_SECTIONS: ReadonlyArray<ShortcutSection> = [
 	},
 ]
 
-/** The sections with only the rows whose name has every word typed, leaving out those left empty. */
-export const shortcutMatches = (query: string): ReadonlyArray<ShortcutSection> => {
+/**
+ * The sections with only the rows whose name has every word typed, leaving out those left empty, and the
+ * rows of actions `host` cannot run: their keys do nothing there.
+ */
+export const shortcutMatches = (
+	query: string,
+	host: Pick<BrowserState, "unsupported"> | null = null,
+): ReadonlyArray<ShortcutSection> => {
 	const words = query
 		.toLowerCase()
 		.split(/\s+/)
 		.filter((word) => word !== "")
-	if (words.length === 0) return SHORTCUT_SECTIONS
+	const limits = host?.unsupported ?? []
+	if (words.length === 0 && limits.length === 0) return SHORTCUT_SECTIONS
 	return SHORTCUT_SECTIONS.flatMap((section) => {
-		const rows = section.rows.filter((row) =>
-			words.every((word) => row.title.toLowerCase().includes(word)),
+		const rows = section.rows.filter(
+			(row) =>
+				(row.action === undefined || actionSupported(row.action, { unsupported: limits })) &&
+				words.every((word) => row.title.toLowerCase().includes(word)),
 		)
 		return rows.length === 0 ? [] : [{ title: section.title, rows }]
 	})

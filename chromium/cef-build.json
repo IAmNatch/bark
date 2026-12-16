@@ -1,0 +1,7 @@
+{
+	"cef": "158.0.7",
+	"tag": "cef-158.0.7-bark.3",
+	"arm64": {
+		"sha256": "3853efda2a56a50e12fae5e6de82d71c10a0860a4a73086638cfa7ab5bf81b2e"
+	}
+}

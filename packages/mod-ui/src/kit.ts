@@ -7,7 +7,10 @@ export interface WidgetData {
 }
 
 /** Builders retain the component's message type and accept normal Effect UI attributes and children. */
-export const kit = <Msg>(h: Html.H<Msg>) => ({
+export const kit = <Msg>(
+	h: Html.H<Msg>,
+	progressFill?: (percent: number) => ReturnType<Html.H<Msg>["div"]["attr"]>,
+) => ({
 	list: h.div.class("bk-list").attr("role", "list"),
 	item: h.div.class("bk-item").attr("role", "listitem"),
 	compact: h.button.class("bk-compact"),
@@ -62,7 +65,7 @@ export const kit = <Msg>(h: Html.H<Msg>) => ({
 		const percent = Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0
 		return h.div
 			.class("bk-progress")
-			.attrs({ role: "progressbar", "aria-label": label, "aria-valuenow": String(Math.round(percent)) })
-			.children(h.div.style({ width: `${percent}%` }))
+			.attrs({ role: "progressbar", "aria-label": label, "aria-valuenow": String(percent) })
+			.children(progressFill?.(percent) ?? null)
 	},
 })

@@ -11,9 +11,10 @@
  * resize them and the ring round the focused one (`PagePanes`), and its one row in the sidebar.
  *
  * This file has the sidebar, `update` and `view`. Their parts are in `app/`: the messages, Model and refs
- * (`def.ts`), the mounts (`mounts.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
+ * (`def.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
+import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -21,20 +22,16 @@ import {
 	downloadProgress,
 	FolderId,
 	isActive,
-	DEFAULT_PROFILE_ID,
 	dragDivider,
 	evenSizes,
 	MIN_PANE_WIDTH,
 	paletteModeOf,
 	splitOf,
+	supports,
 	clearedToday,
 	type Profile,
 	Rect,
-	SIDE_PANEL_WIDTH,
-	SIDEBAR_WIDTH,
-	SPLIT_GAP,
 	ShellCommand,
-	type MediaAction,
 	type PinnedFolder,
 	type Tab,
 	TabId,
@@ -45,7 +42,6 @@ import {
 import { Command, Component, Subscription } from "@effect/ui"
 import { HtmlCommand } from "@effect/ui/html"
 import { Effect, Layer, Match, Option, Stream } from "effect"
-import { AgentOrb } from "./AgentOrb.ts"
 import { Favicon, type Glyph, Icon, ProfileMark } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { silent } from "./overlay-exit.ts"
@@ -55,7 +51,7 @@ import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
 import { activeTab, titleOf } from "./tabs.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
-import { shownTheme, shownWindowOpacity, themeStyle, windowVeil } from "./theme.ts"
+import { shownTheme } from "./theme.ts"
 import {
 	AllMenusButton,
 	AppDef,
@@ -67,19 +63,11 @@ import {
 	FolderNameInput,
 	type H,
 	NewMenuButton,
+	pinnedExtensionButton,
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
-import { SelectAtOnce, SwipeProfiles, TrackOffScreenTabs, TrackSidebarEdge } from "./app/mounts.ts"
-import {
-	droppedOn,
-	DropZone,
-	FavoriteTile,
-	orbLookOf,
-	type Pane,
-	TabNameField,
-	TodayRows,
-} from "./app/TabRows.ts"
+import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
 import { LiveFolderView, PinnedRows } from "./app/Folders.ts"
 import {
@@ -91,8 +79,8 @@ import {
 	UnifiedBar,
 	WindowButtons,
 } from "./app/Bars.ts"
-import { MediaStack } from "./app/Media.ts"
-import { Backdrops, EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
+import { MediaPlayers } from "./app/Media.ts"
+import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -139,20 +127,39 @@ class WaitForHoverIntent extends Command.Service<WaitForHoverIntent>()("bucket/W
 	)
 }
 
+// Selection, width and paint updates share an immutable tab list. Keep the three
+// partitions and the transition key together for as long as that list lives.
+type TabLists = Record<TabZone, Tab[]>
+const tabLists = new WeakMap<ReadonlyArray<Tab>, TabLists & { arrangement: string }>()
+const rowsOf = (tabs: ReadonlyArray<Tab>) => {
+	const cached = tabLists.get(tabs)
+	if (cached) return cached
+	const zones = { Favorite: new Array<Tab>(), Pinned: new Array<Tab>(), Today: new Array<Tab>() }
+	const arrangement = tabs
+		.map((tab) => {
+			zones[tab.zone].push(tab)
+			return `${tab.zone}:${tab.folder ?? ""}:${tab.id}`
+		})
+		.join(" ")
+	const result = { ...zones, arrangement }
+	tabLists.set(tabs, result)
+	return result
+}
+
 /**
  * Which tabs there are, in what order and where: a change to it (pinning, a drop, a close) animates; a new
  * title or a page loading doesn't, so those commit at once.
  */
 const arrangementOf = (browser: BrowserState) =>
 	[
-		...browser.tabs.map((tab) => `${tab.zone}:${tab.folder ?? ""}:${tab.id}`),
+		rowsOf(browser.tabs).arrangement,
 		// A folder collapsing or expanding is not a change of arrangement: its rows fold away in place
 		// (`.pinned-folder-body`), with the rows below following them down or up, rather than gliding.
 		...browser.folders.map((folder) => `${folder.id}:${folder.parent ?? ""}:${folder.at}`),
 	].join(" ")
 
 const inZone = (browser: BrowserState | null, zone: TabZone) =>
-	browser === null ? [] : browser.tabs.filter((tab) => tab.zone === zone)
+	browser === null ? [] : rowsOf(browser.tabs)[zone]
 
 /** The Pinned tree of the profile on screen. */
 const activePinned = (browser: BrowserState | null): ReadonlyArray<PinnedRow> =>
@@ -254,10 +261,7 @@ const NewButton = (h: H, open: boolean) =>
 const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) => {
 	// The active profile's tabs are the state's own.
 	const tabs = active && model.browser !== null ? model.browser.tabs : profile.tabs
-	const inPane = (zone: TabZone) => tabs.filter((tab) => tab.zone === zone)
-	const favorites = inPane("Favorite")
-	const pinned = inPane("Pinned")
-	const today = inPane("Today")
+	const { Favorite: favorites, Pinned: pinned, Today: today } = rowsOf(tabs)
 	const mods = active ? (model.browser?.mods ?? []) : []
 	const folders = (model.browser?.liveFolders ?? []).filter((each) => each.profile === profile.id)
 	const pinnedRows = pinnedTree(
@@ -266,7 +270,6 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 	)
 	const activeUrl = tabs.find((tab) => tab.id === profile.activeTabId)?.url ?? null
 	const dragging = active && model.dragging !== null
-	const offScreen = new Set<string>(model.offScreen)
 	const pane: Pane = {
 		activeTabId: profile.activeTabId,
 		dropSlot: active ? model.dropSlot : null,
@@ -275,9 +278,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		folderName: model.folderName,
 		renamingTab: active ? model.renamingTab : null,
 		tabName: model.tabName,
-		named: (id) => active && !offScreen.has(id),
 		driving: model.browser?.agent.driving ?? [],
-		orb: orbLookOf(model.browser),
 		splits: model.browser?.splits ?? [],
 	}
 	const palette = active && model.browser !== null ? paletteModeOf(model.browser) : null
@@ -296,6 +297,8 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		) ||
 		dragging
 	const clearable = clearedToday(today, model.browser?.splits ?? [], profile.activeTabId).length > 0
+	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
+	// elements: a row rebuilt under the pointer would lose the drag it started.
 	return h.div
 		.class("profile-pane", active && "active", profile.private && "private")
 		.attr("aria-label", profile.name)
@@ -303,7 +306,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		.children(
 			(favorites.length > 0 || dragging) &&
 				DropZone(
-					h.div.class("favorites-zone", favorites.length === 0 && "empty"),
+					h.div.key("favorites").class("favorites-zone", favorites.length === 0 && "empty"),
 					DropSlot.cases.Zone.make({ zone: "Favorite", index: favorites.length }),
 				).children(
 					favorites.length === 0
@@ -321,12 +324,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 				.filter((each) => each.id === pane.renamingTab)
 				.map((each) =>
 					h.div
+						.key("rename")
 						.class("favorite-rename")
 						.children(Favicon(h, each), TabNameField(h, each, pane.tabName)),
 				),
 			profile.private
 				? // The Private profile is not renamed: it says what it is, and its menu closes it.
 					h.div
+						.key("header")
 						.class("profile-header", "private")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
@@ -346,6 +351,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							h.span.class("private-note").children("Nothing is kept"),
 						)
 				: h.button
+						.key("header")
 						.class("profile-header")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
@@ -365,18 +371,18 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							h.span.class("profile-header-name").children(profile.name),
 						),
 			h.div
+				.key("tabs")
 				.class("tab-scroll")
-				// The list's rows glide inside its group, which clips them to the list (`styles.css`).
-				.style({ viewTransitionName: active ? "tab-list" : "none" })
 				.children(
 					SidebarMods(h, profile.id, mods, "abovePins"),
 					folders.length > 0 &&
 						h.div
+							.key("live")
 							.class("live-folders")
 							.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
 					(pinnedRows.length > 0 || dragging) &&
 						DropZone(
-							h.div.class("pinned-zone", pinnedRows.length === 0 && "empty"),
+							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
 							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
 						).children(
 							pinnedRows.length === 0
@@ -386,9 +392,8 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 					SidebarMods(h, profile.id, mods, "belowPins"),
 					(parted || clearable) &&
 						h.div
+							.key("divider")
 							.class("divider")
-							// Named only in the active pane: a view transition needs each name once.
-							.style({ viewTransitionName: active ? "divider" : "none" })
 							.children(
 								h.hr,
 								clearable &&
@@ -398,12 +403,12 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 										.children(Icon(h, "clear"), "Clear"),
 							),
 					h.button
+						.key("new-tab")
 						.class("new-tab", palette === "NewTab" && "opening")
-						.style({ viewTransitionName: active ? "new-tab" : "none" })
 						.on("click", AppMessage.ClickedNewTab())
 						.children(Icon(h, "plus"), "New Tab"),
 					DropZone(
-						h.div.class("today-zone"),
+						h.div.key("today").class("today-zone"),
 						DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
 					).children(
 						h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
@@ -445,15 +450,19 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	const received = active.reduce((sum, each) => sum + each.receivedBytes, 0)
 	const known = total > 0 && active.every((each) => downloadProgress(each) !== null)
 	const open = hasOverlay(browser, "Downloads")
-	return h.button
-		.ref(BucketButton)
-		.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
-		.attrs({ "aria-label": "Downloads", title: "Downloads" })
-		.style({ "--progress": `${(known ? received / total : UNKNOWN_PROGRESS) * 360}deg` })
-		.on("mouseenter", AppMessage.EnteredBucket())
-		.on("mouseleave", AppMessage.LeftBucket())
-		.on("click", AppMessage.ClickedBucket())
-		.children(Icon(h, "downloads"))
+	const share = known ? received / total : UNKNOWN_PROGRESS
+	return (
+		h.button
+			.ref(BucketButton)
+			.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
+			.attrs({ "aria-label": "Downloads", title: "Downloads" })
+			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
+			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
+			.on("mouseenter", AppMessage.EnteredBucket())
+			.on("mouseleave", AppMessage.LeftBucket())
+			.on("click", AppMessage.ClickedBucket())
+			.children(Icon(h, "downloads"))
+	)
 }
 
 /** The speech bubble beside the bucket: opens the feedback sheet (`Feedback.ts`), as ⌥⌘F does. */
@@ -477,7 +486,6 @@ const Sidebar = (h: H, model: AppModel) => {
 	return (
 		h.aside
 			.class("sidebar", dragging && "dragging")
-			.onMount(SelectAtOnce({}))
 			// Hidden, it slides away but stays in the page, out of reach of the pointer and the keyboard.
 			.prop("inert", browser?.sidebarVisible === false)
 			.children(
@@ -505,16 +513,9 @@ const Sidebar = (h: H, model: AppModel) => {
 				addressInSidebar && SidebarAddress(h, model),
 				h.div
 					.class("profile-viewport", dragging && "dragging")
-					.onMount(SwipeProfiles({ ids: profiles.map(({ id }) => id), index: activeIndex }))
 					.children(
 						h.div
 							.class("profile-track")
-							.onMount(
-								TrackOffScreenTabs({
-									arrangement: browser === null ? "" : arrangementOf(browser),
-									profile: browser?.activeProfileId ?? DEFAULT_PROFILE_ID,
-								}),
-							)
 							.children(
 								profiles.map((each, index) =>
 									ProfilePane(h, model, each, index === activeIndex),
@@ -523,7 +524,14 @@ const Sidebar = (h: H, model: AppModel) => {
 					),
 				AgentBar(h, model),
 				browser !== null && UpdateBar(h, browser.update),
-				browser !== null && browser.nowPlaying.length > 0 && MediaStack(h, browser.nowPlaying),
+				browser !== null &&
+					browser.nowPlaying.length > 0 &&
+					MediaPlayers(h, {
+						props: {
+							players: browser.nowPlaying,
+							pictureInPicture: supports(browser, "PictureInPicture"),
+						},
+					}),
 				h.footer.class("bottom-bar").children(
 					h.div
 						.class("bottom-start")
@@ -575,7 +583,7 @@ const AgentBar = (h: H, model: AppModel) => {
 		.class("agent-bar")
 		.attr("role", "status")
 		.children(
-			AgentOrb(h, orbLookOf(model.browser)),
+			AgentOrb(h),
 			h.span
 				.class("agent-label")
 				.children(agent.clients > 0 ? `Agent connected · ${tabs}` : `Agent used ${tabs}`),
@@ -616,9 +624,6 @@ const UpdateBar = (h: H, update: UpdateState) => {
 	)
 }
 
-const controlMedia = (id: TabId, action: MediaAction) =>
-	send(ShellCommand.cases.ControlMedia.make({ id, action }))
-
 const AppNoDeps = AppDef.make({
 	init: () => ({
 		browser: null,
@@ -629,7 +634,6 @@ const AppNoDeps = AppDef.make({
 		copiedLink: false,
 		reloads: 0,
 		hoveringBucket: false,
-		offScreen: [],
 		selecting: null,
 		renaming: null,
 		folderName: null,
@@ -695,6 +699,28 @@ const AppNoDeps = AppDef.make({
 			),
 		CompletedMeasureSiteControls: ($, { anchor }) =>
 			anchor === null ? $.model : $.run(send(ShellCommand.cases.OpenSiteControls.make({ anchor }))),
+		// An extension's popup hangs from its button, so the shell is told where the button is.
+		ClickedPinnedExtension: ($, { id }) =>
+			$.run(
+				HtmlCommand.measure(pinnedExtensionButton(id), (rect) =>
+					AppMessage.CompletedMeasurePinnedExtension({ id, anchor: anchorOf(rect) }),
+				),
+			),
+		CompletedMeasurePinnedExtension: ($, { id, anchor }) =>
+			anchor === null || $.model.browser === null
+				? $.model
+				: $.run(
+						send(
+							ShellCommand.cases.ActivateExtension.make({
+								id,
+								profile: $.model.browser.activeProfileId,
+								menu: false,
+								anchor,
+								alignment:
+									$.model.browser.addressBar === "Sidebar" ? "bottom right" : "bottom left",
+							}),
+						),
+					),
 		// With no tab on screen there is no address to edit: the palette opens a new one.
 		ClickedAddress: ($) =>
 			$.run(
@@ -723,13 +749,6 @@ const AppNoDeps = AppDef.make({
 		ClickedCloseTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
 		ClickedRemoveTab: ($, { id }) => $.run(send(ShellCommand.cases.RemoveTab.make({ id }))),
 		ClickedTabSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
-		ClickedMediaPlayer: ($, { id }) => $.run(send(ShellCommand.cases.SelectTab.make({ id }))),
-		ClickedMediaPlay: ($, { id }) => $.run(controlMedia(id, "Play")),
-		ClickedMediaPause: ($, { id }) => $.run(controlMedia(id, "Pause")),
-		ClickedMediaPrevious: ($, { id }) => $.run(controlMedia(id, "PreviousTrack")),
-		ClickedMediaNext: ($, { id }) => $.run(controlMedia(id, "NextTrack")),
-		ClickedMediaSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
-		ClickedMediaClose: ($, { id }) => $.run(send(ShellCommand.cases.DismissMedia.make({ id }))),
 		MiddleClickedTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
 		RightClickedTab: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowTabMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
@@ -879,7 +898,6 @@ const AppNoDeps = AppDef.make({
 		ClickedFeedback: ($) => $.run(runAction("SendFeedback")),
 		CompletedMeasureBucket: ($, { anchor, expanded }) =>
 			$.run(send(ShellCommand.cases.OpenDownloads.make({ anchor, expanded }))),
-		ScrolledTabs: ($, { offScreen }) => $.evolve({ offScreen }),
 	},
 	subscriptions: () => [
 		Subscription.make(
@@ -904,23 +922,14 @@ const AppNoDeps = AppDef.make({
 				model.splitResize !== null && "resizing-split",
 				model.browser?.sidePanel != null && "side-panel-open",
 			)
-			.style({
-				...themeStyle(backdrop),
-				"--veil": String(windowVeil(backdrop.scheme, shownWindowOpacity(model.browser))),
-				"--sidebar-width": `${model.browser?.sidebarWidth ?? SIDEBAR_WIDTH}px`,
-				// What the page's place leaves at its right for an extension's side panel (`SidePanelCard`).
-				"--side-panel-room": `${model.browser?.sidePanel == null ? 0 : SIDE_PANEL_WIDTH + SPLIT_GAP}px`,
-			})
 			.children(
-				Backdrops(h, model.browser),
 				model.browser?.addressBar === "TopBar" && TopBar(h, model),
 				model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
 				Sidebar(h, model),
 				h.div
 					.class("sidebar-edge")
 					.attr("aria-hidden", "true")
-					.on("dblclick", AppMessage.DoubleClickedSidebarEdge())
-					.onMount(TrackSidebarEdge()),
+					.on("dblclick", AppMessage.DoubleClickedSidebarEdge()),
 				h.main
 					.class("content")
 					.children(

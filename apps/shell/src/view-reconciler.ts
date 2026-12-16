@@ -20,6 +20,11 @@ interface Scene {
 	readonly driving: readonly OpenTab[]
 	readonly sidePanel: View | undefined
 	readonly peek: View | undefined
+	/**
+	 * An extension's toolbar popup, where the browser placed it: over the pages, and under the overlay when
+	 * that is shown, so the command palette or a menu is not hidden behind it.
+	 */
+	readonly popup: View | undefined
 	readonly overlayShown: boolean
 	readonly overlayFits: "Window" | "FindBar" | "Toast"
 	readonly splitDrop: boolean
@@ -30,23 +35,25 @@ interface Scene {
 }
 
 /** All layers of the main window, back to front. A view is present at most once. */
-const layerOrder = <A>(layers: {
+export const layerOrder = <A>(layers: {
 	ui: A
 	overlay: A
 	overlayShown: boolean
 	peek?: A
+	popup?: A
 	panel?: A
 	full?: A
 	background: readonly A[]
 	shown: readonly A[]
 	capturing: readonly A[]
 }) => {
-	const { ui, overlay, overlayShown, peek, panel, full, background, shown, capturing } = layers
+	const { ui, overlay, overlayShown, peek, popup, panel, full, background, shown, capturing } = layers
 	const order: A[] = []
 	if (!overlayShown) order.push(overlay)
 	order.push(...capturing, ui, ...background, ...shown.filter((view) => view !== full))
 	if (panel !== undefined) order.push(panel)
 	if (full !== undefined) order.push(full)
+	if (popup !== undefined) order.push(popup)
 	if (overlayShown) order.push(overlay)
 	if (peek !== undefined) order.push(peek)
 	return order
@@ -79,6 +86,7 @@ export const makeViewReconciler = (
 			overlay,
 			overlayShown: scene.overlayShown,
 			peek: scene.peek,
+			popup: scene.popup,
 			panel: scene.sidePanel,
 			full: scene.shown.find((tab) => tab.id === scene.fullScreen)?.view ?? undefined,
 			background,

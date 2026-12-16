@@ -1,7 +1,7 @@
 {
 	"name": "bark",
 	"private": true,
-	"description": "A Chromium browser in the spirit of Arc, built on Electron and Effect",
+	"description": "A browser in the spirit of Arc for macOS, drawn by Rune and built with Effect",
 	"homepage": "https://barkbrowser.com",
 	"bugs": {
 		"url": "https://github.com/Makisuo/bark-releases/issues"
@@ -28,17 +28,14 @@
 	},
 	"type": "module",
 	"scripts": {
-		"dev": "turbo dev",
-		"dev:webkit": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/webkit.ts",
-		"dev:netflix": "bun run dev:webkit --netflix",
-		"dev:hybrid": "bun run dev:webkit --hybrid",
-		"package:hybrid": "scripts/pack-hybrid.sh",
-		"test:fairplay": "bun run dev:webkit --fairplay",
-		"test:hybrid": "bun run dev:hybrid --smoke",
-		"test:webkit": "bun run dev:webkit --smoke",
-		"test:electron": "bun run --cwd apps/ui build && cd apps/shell && bun run build && bun scripts/electron-smoke.ts",
+		"dev": "bun apps/shell/scripts/desktop.ts dev",
+		"dev:rune": "cd apps/shell && bun scripts/rune.ts",
+		"test:rune": "vitest run --root apps/ui/src --no-isolate --maxWorkers=6",
+		"test:play": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest run --root apps/ui --mode play --no-isolate --maxWorkers=6",
+		"test:play:watch": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest watch --root apps/ui --mode play --no-isolate --maxWorkers=6",
+		"test:rune:native": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
 		"check:engine": "bun scripts/check-engine.ts",
-		"build": "turbo build typecheck",
+		"build": "bun apps/shell/scripts/desktop.ts build",
 		"typecheck": "bun scripts/effect-rules.ts && turbo typecheck",
 		"format": "oxfmt",
 		"format:check": "oxfmt --check",
@@ -46,17 +43,17 @@
 		"test": "vitest",
 		"test:once": "vitest run",
 		"knip": "knip",
-		"release": "scripts/release.sh",
 		"mod:pack": "bun scripts/pack-mod.ts",
 		"mod:check-swiftui": "bun scripts/check-mod-styles.ts",
-		"bench": "bun apps/bench/src/main.ts",
-		"bench:mods": "bun run build && bun apps/bench/src/mods.ts"
+		"bench:rune": "bun run dev:rune --build-only && bun apps/ui/src/rune/bench.ts",
+		"start": "bun apps/shell/scripts/desktop.ts start"
 	},
 	"devDependencies": {
 		"@effect/tsgo": "0.73.2",
 		"@oxlint/plugins": "1.94.0",
 		"@types/node": "^24.19.2",
 		"knip": "^6.48.0",
+		"oxc-parser": "0.160.0",
 		"oxfmt": "^0.79.0",
 		"oxlint": "1.94.0",
 		"tsrs": "7.1.0-beta.tsrs3",
@@ -65,13 +62,7 @@
 		"vitest": "^5.1.1"
 	},
 	"engines": {
-		"bun": ">=1.2.14"
+		"bun": ">=1.5.0"
 	},
-	"packageManager": "bun@1.4.3",
-	"patchedDependencies": {
-		"electron-chrome-extensions@4.10.0": "patches/electron-chrome-extensions@4.10.0.patch"
-	},
-	"trustedDependencies": [
-		"electron"
-	]
+	"packageManager": "bun@canary"
 }

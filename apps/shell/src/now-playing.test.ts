@@ -11,6 +11,7 @@ const tab = (id: string, heardAt: number | null, audible: boolean): MediaTab => 
 	muted: false,
 	heardAt,
 	media: null,
+	mediaAt: 0,
 })
 
 const report: MediaReport = {
@@ -23,6 +24,10 @@ const report: MediaReport = {
 	canPause: true,
 	canPrevious: false,
 	canNext: true,
+	position: 42,
+	duration: 180,
+	rate: 1,
+	video: false,
 }
 
 describe("playingTabs", () => {
@@ -88,8 +93,12 @@ describe("nowPlayingOf", () => {
 	})
 
 	it("shows the session's metadata and buttons", () => {
-		const shown = nowPlayingOf({ ...tab("a", 1, false), media: report }, served)
+		const shown = nowPlayingOf({ ...tab("a", 1, false), media: report, mediaAt: 1_000 }, served)
 		expect(shown).toMatchObject({
+			position: 42,
+			positionAt: 1_000,
+			duration: 180,
+			video: false,
 			title: "Song",
 			artist: "Band",
 			artwork: "https://cdn.example.com/cover.jpg",

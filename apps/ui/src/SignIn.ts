@@ -16,7 +16,6 @@ import { Layer, Schema, Stream } from "effect"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import { addressAnchor } from "./top-bar.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
@@ -180,11 +179,6 @@ const SignInNoDeps = SignInDef.make({
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
 			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x}px`,
-				"--anchor-bottom": `${anchor.bottom}px`,
-			})
 			.children(
 				h.div.class("site-backdrop").on("pointerdown", SignInMessage.PressedOutside()),
 				h.div

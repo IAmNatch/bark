@@ -2,7 +2,6 @@ import { LiveFolderId, MIN_WINDOW_OPACITY, SIDEBAR_WIDTH } from "@bark/protocol"
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
 import {
-	defaultAddressBar,
 	savedAgent,
 	savedClosedTabs,
 	savedHistory,
@@ -15,17 +14,11 @@ import {
 } from "./saved.ts"
 
 describe("savedLayout", () => {
-	it("starts the address bar in the unified top bar on Windows and Linux, and in the sidebar on macOS", () => {
-		expect(defaultAddressBar("darwin")).toBe("Sidebar")
-		expect(defaultAddressBar("win32")).toBe("Unified")
-		expect(defaultAddressBar("linux")).toBe("Unified")
-	})
-
 	it("reads a missing file, or one that is not a layout, as the sidebar showing at its default width with the address in its platform's place", () => {
 		const first = {
 			sidebarWidth: SIDEBAR_WIDTH,
 			sidebarVisible: true,
-			addressBar: defaultAddressBar(process.platform),
+			addressBar: "Sidebar",
 			windowOpacity: 1,
 			confirmQuit: true,
 			memorySaver: "Balanced",
@@ -35,6 +28,7 @@ describe("savedLayout", () => {
 			appIcon: "Default",
 		}
 		expect(savedLayout.read(undefined)).toEqual(first)
+		expect(savedLayout.read(undefined, "Unified").addressBar).toBe("Unified")
 		expect(savedLayout.read("{")).toEqual(first)
 		expect(savedLayout.read('{"sidebarWidth":"wide"}')).toEqual(first)
 	})

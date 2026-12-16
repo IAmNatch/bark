@@ -3,11 +3,10 @@
  * row, and Today's groups. Each row is a drag source and a drop target, and says where a drop on it lands.
  * Rows are kept between renders while nothing they draw from changed (`row-cache.ts`).
  */
+import { tinted, AgentOrb } from "../presentation.ts"
 import {
-	BrowserState,
 	FolderId,
 	GroupId,
-	hexOfHsl,
 	type Split,
 	SplitId,
 	splitOf,
@@ -17,13 +16,12 @@ import {
 	TabId,
 } from "@bark/protocol"
 import { Match } from "effect"
-import { AgentOrb, type OrbLook } from "../AgentOrb.ts"
 import { Favicon, Icon } from "../Icon.ts"
 import { Dragged, DropSlot, slotOnPinnedTab } from "../pinned.ts"
 import { makeRowCache } from "../row-cache.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
-import { accentOf, iconTone, shownTheme, tintStyle } from "../theme.ts"
+import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
@@ -67,17 +65,15 @@ export const TabNameField = (h: H, tab: Tab, typed: string | null) =>
 /**
  * The drag source and drop target every tab is: `slotAt` says where a drop on it lands, from where the
  * pointer is in its box. A Pinned tab also takes folders. Named, it glides from its old place to its new
- * one when the arrangement changes. `style` is the row's own inline style: a builder's `.style` replaces
- * the one before it, so the row's goes in here with the transition's name rather than ahead of it.
+ * one when the arrangement changes. The optional tint supplies a Favorite’s focus ring.
  */
 const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 	builder: B,
 	tab: Tab,
 	slotAt: (box: Box) => DropSlot,
-	named: boolean,
-	style: Readonly<Record<string, string>> = {},
-) =>
-	TabDragSource(builder, tab)
+	tint?: Tab["tint"],
+) => {
+	const row = TabDragSource(builder, tab)
 		.dropTarget({
 			accepts: tab.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
 			dropEffect: "move",
@@ -85,7 +81,8 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attr("data-tab", tab.id)
-		.style({ ...style, viewTransitionName: named ? `tab-${tab.id}` : "none" })
+	return tint ? tinted(row, [tint]) : row
+}
 
 /**
  * What a tab is to the pointer: dragged around the sidebar (or onto the page's edges, into Split View),
@@ -185,25 +182,21 @@ export interface Pane {
 	readonly tabName: string | null
 	/** The tabs agents are acting on, which are marked. */
 	readonly driving: ReadonlyArray<TabId>
-	/** How the mark on those tabs is coloured. */
-	readonly orb: OrbLook
-	/** Whether the tab or folder of this id glides when the arrangement changes. */
-	readonly named: (id: string) => boolean
 	/** Every split, each drawn as one row where its first tab is. */
 	readonly splits: ReadonlyArray<Split>
 }
 
 /**
  * What a row draws from beyond its tab, in the order its cache compares them: whether it is the active
- * tab, marked as driven, named for the glide, and the drop line on it. Not `h`, which is new every
+ * tab, marked as driven, and the drop line on it. Not `h`, which is new every
  * render: a row is elements alone, whose builders do not keep it, so one drawn with an earlier `h` is
  * still good.
  */
-const rowDeps = (tab: Tab, pane: Pane, drop: string | false) => [
+const rowDeps = (tab: Tab, pane: Pane, drop: string | false, index: number) => [
+	index,
 	tab.id === pane.activeTabId,
 	tab.id === pane.renamingTab && `edit:${pane.tabName ?? ""}`,
-	drivenOf(pane, tab) && `${pane.orb.color}|${pane.orb.light}`,
-	pane.named(tab.id),
+	drivenOf(pane, tab),
 	drop,
 ]
 
@@ -215,7 +208,7 @@ const keptPinned = makeRowCache<Row>()
 
 export const FavoriteTile = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropClass(pane.dropSlot, "Favorite", index, index === count - 1)
-	return keptFavorites(tab.id, tab, [...rowDeps(tab, pane, drop), index], () =>
+	return keptFavorites(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
 		FavoriteTileOf(h, tab, index, pane, drop),
 	)
 }
@@ -237,8 +230,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 			),
 		tab,
 		(box) => DropSlot.cases.Zone.make({ zone: "Favorite", index: slotIndex(box, index, "x") }),
-		pane.named(tab.id),
-		tab.tint === null ? {} : tintStyle(tab.tint),
+		tab.tint,
 	).children(
 		h.button
 			.class("favorite-select")
@@ -254,7 +246,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 }
 
 /** The mark on a tab an agent is acting on, which says so to the pointer and to a screen reader. */
-const AgentMark = (h: H, pane: Pane) =>
+const AgentMark = (h: H) =>
 	h.span
 		.class("tab-agent")
 		.attrs({
@@ -262,21 +254,15 @@ const AgentMark = (h: H, pane: Pane) =>
 			title: "An agent is acting on this tab",
 			"aria-label": "An agent is acting on this tab",
 		})
-		.children(AgentOrb(h, pane.orb))
+		.children(AgentOrb(h))
 
 /** Whether an agent is acting on the tab, which the sidebar marks so the user can see it. */
 const drivenOf = (pane: Pane, tab: Tab) => pane.driving.includes(tab.id)
 
-/** How the agent orb is coloured: the window theme's accent, drawn for its light or dark sidebar. */
-export const orbLookOf = (browser: BrowserState | null): OrbLook => {
-	const { backdrop } = shownTheme(browser)
-	return { color: hexOfHsl(accentOf(backdrop)), light: backdrop.scheme === "Light" }
-}
-
 /** A Today tab's row: dropping on its top half lands before it. */
 const TabRow = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropClass(pane.dropSlot, "Today", index, index === count - 1)
-	return keptToday(tab.id, tab, [...rowDeps(tab, pane, drop), index], () =>
+	return keptToday(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
 		TabRowOf(h, tab, pane, drop, (box) =>
 			DropSlot.cases.Zone.make({ zone: "Today", index: slotIndex(box, index, "y") }),
 		),
@@ -296,7 +282,7 @@ export const PinnedTabRow = (
 	pane: Pane,
 ) => {
 	const drop = pinnedDropClass(pane.dropSlot, folder, index, index === count - 1, tab.id)
-	return keptPinned(tab.id, tab, [...rowDeps(tab, pane, drop), folder, index, pane.dragging], () =>
+	return keptPinned(tab.id, tab, [...rowDeps(tab, pane, drop, index), folder, pane.dragging], () =>
 		TabRowOf(h, tab, pane, drop, (box) =>
 			slotOnPinnedTab(tab, folder, index, fractionOf(box), pane.dragging),
 		),
@@ -316,7 +302,6 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 			),
 		tab,
 		slotAt,
-		pane.named(tab.id),
 	).children(
 		...(pane.renamingTab === tab.id
 			? [h.span.class("tab-rename").children(Favicon(h, tab), TabNameField(h, tab, pane.tabName))]
@@ -339,7 +324,7 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 			.children(
 				Favicon(h, tab),
 				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		TabSound(h, tab),
 		h.button
@@ -404,7 +389,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 			.children(
 				Favicon(h, tab),
 				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		h.button
 			.class("tab-close")
@@ -435,7 +420,6 @@ export const SplitRow = (
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attrs({ "data-tab": first.id, "aria-label": "Split View" })
-		.style({ viewTransitionName: pane.named(first.id) ? `tab-${first.id}` : "none" })
 		.children(h.ul.class("split-parts").children(members.map((tab) => SplitPart(h, tab, pane))))
 
 /** The split's tabs among `listed`, in the split's order, when every one of them is there. */
@@ -481,14 +465,27 @@ const rowOf = (
  * group's coloured name, and its tabs unless it is collapsed.
  */
 export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray<TabGroup>, pane: Pane) => {
+	if (groups.length === 0 && pane.splits.length === 0)
+		return today.map((tab, index) => TabRow(h, tab, index, today.length, pane))
+	// Index once, preserving sidebar order even when a group was rearranged.
+	const byTab = new Map<string, TabGroup>()
+	for (const group of groups) for (const id of group.tabs) if (!byTab.has(id)) byTab.set(id, group)
+	const grouped = new Map<GroupId, Array<{ each: Tab; at: number }>>()
+	today.forEach((each, at) => {
+		const group = byTab.get(each.id)
+		if (!group) return
+		const members = grouped.get(group.id) ?? []
+		members.push({ each, at })
+		grouped.set(group.id, members)
+	})
 	const drawn = new Set<GroupId>()
 	const splitsDrawn = new Set<SplitId>()
 	return today.flatMap((tab, index) => {
-		const group = groups.find((each) => each.tabs.includes(tab.id))
+		const group = byTab.get(tab.id)
 		if (group === undefined) return rowOf(h, tab, index, today, pane, splitsDrawn)
 		if (drawn.has(group.id)) return []
 		drawn.add(group.id)
-		const members = today.flatMap((each, at) => (group.tabs.includes(each.id) ? [{ each, at }] : []))
+		const members = grouped.get(group.id) ?? []
 		return [
 			h.li
 				.class("tab-group", `group-${group.color.toLowerCase()}`, group.collapsed && "collapsed")
@@ -496,7 +493,12 @@ export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray
 					h.div.class("tab-group-header").children(
 						h.button
 							.class("tab-group-toggle")
-							.attrs({ "aria-expanded": String(!group.collapsed), title: group.name })
+							.attrs({
+								"aria-expanded": String(!group.collapsed),
+								// The count is drawn as a badge: said after the name, not run into it.
+								"aria-label": `${group.name}, ${members.length} ${members.length === 1 ? "tab" : "tabs"}`,
+								title: group.name,
+							})
 							.on("click", AppMessage.ClickedGroupHeader({ id: group.id }))
 							.children(
 								h.span.class("tab-group-dot"),

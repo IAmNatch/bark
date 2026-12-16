@@ -16,6 +16,13 @@ describe("steppedSection", () => {
 		expect(steppedSection("About", 1)).toBe("General")
 		expect(steppedSection("Extensions", 1)).toBe("Privacy")
 	})
+
+	it("steps past the agents' section on a host no agent can connect to", () => {
+		const host = { unsupported: ["AgentControl"] } as const
+		expect(steppedSection("Privacy", 1, host)).toBe("About")
+		expect(steppedSection("About", -1, host)).toBe("Privacy")
+		expect(steppedSection("Privacy", 1, { unsupported: ["DevTools"] })).toBe("Agents")
+	})
 })
 
 describe("clearSummary", () => {

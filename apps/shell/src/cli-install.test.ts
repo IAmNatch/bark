@@ -1,5 +1,14 @@
+import { Effect } from "effect"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { adminLinkArgs, adminOutcome, CLI_LINK, linkPlan, unlinkableReason } from "./cli-install.ts"
+import {
+	adminLinkArgs,
+	adminOutcome,
+	CommandLineTool,
+	CLI_LINK,
+	linkPlan,
+	unlinkableReason,
+} from "./cli-install.ts"
 
 const BUNDLED = "/Applications/Bark.app/Contents/Resources/bark"
 
@@ -77,3 +86,17 @@ describe("adminOutcome", () => {
 		})
 	})
 })
+
+it("uses the supplied desktop to locate the CLI without linking it on Windows or Linux", () =>
+	Effect.gen(function* () {
+		const tool = yield* CommandLineTool
+		for (const [platform, name] of [
+			["win32", "bark.exe"],
+			["linux", "bark"],
+		] as const) {
+			expect(yield* tool.install("bundle", platform)).toEqual({
+				linked: false,
+				path: join("bundle", name),
+			})
+		}
+	}).pipe(Effect.provide(CommandLineTool.layer), Effect.runPromise))

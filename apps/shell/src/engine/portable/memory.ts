@@ -1,10 +1,23 @@
 import { Channel } from "@bark/protocol/channels"
 import type { CookieDetails } from "@bark/engine"
-import { Effect } from "effect"
+import { Effect, Match } from "effect"
+import { appendFileSync, writeFileSync } from "node:fs"
 import { cookieKey } from "../cookies.ts"
 import { type Command, type Event, RequestFailed, type Transport } from "./transport.ts"
 
-/** Deterministic peer of the portable host. No DOM, network, or native processes. */
+/** A download the memory host carries: what is to arrive of it, and where it was told to write it. */
+interface Carried {
+	readonly content: Buffer
+	readonly resumable: boolean
+	written: number
+	path: string | undefined
+	paused: boolean
+}
+
+/**
+ * Deterministic peer of the portable host. No DOM, network, or native processes. Its downloads are real
+ * files, of the bytes a test names, written as far as the test says.
+ */
 export const memoryEngine = () => {
 	const commands: Command[] = []
 	const messages = new Set<(command: Extract<Command, { op: "message" }>) => void>()
@@ -15,6 +28,61 @@ export const memoryEngine = () => {
 	let delayed = false
 	const emit = (event: Event) => {
 		for (const listener of listeners) listener(event)
+	}
+	const carried = new Map<number, Carried>()
+	let lastDownload = 0
+	/**
+	 * A download starts: from `page`, as a link to a file in it does, or from none, as one the shell asked
+	 * for. It is `content` long (its address, if not given), and waits to hear where it goes.
+	 */
+	const startDownload = (start: {
+		readonly profile: string
+		readonly url: string
+		readonly page?: number
+		readonly name?: string
+		readonly content?: string
+		/** False for one whose server cannot pick up where a pause left it. */
+		readonly resumable?: boolean
+	}) => {
+		const id = ++lastDownload
+		const content = Buffer.from(start.content ?? start.url)
+		carried.set(id, {
+			content,
+			resumable: start.resumable ?? true,
+			written: 0,
+			path: undefined,
+			paused: false,
+		})
+		emit({
+			_tag: "Download",
+			id,
+			profile: start.profile,
+			page: start.page,
+			url: start.url,
+			name: start.name ?? (URL.parse(start.url)?.pathname.split("/").at(-1) || "download"),
+			total: content.length,
+		})
+		return id
+	}
+	const endDownload = (id: number, state: "Cancelled" | "Interrupted", message?: string) => {
+		if (carried.delete(id)) emit({ _tag: "DownloadDone", id, state, message })
+	}
+	/** What the shell says of a download, as the native host hears it. */
+	const hearOfDownload = (command: Command) => {
+		// A host starts it once it has read the command, never within it.
+		if (command.op === "download")
+			queueMicrotask(() => startDownload({ profile: command.profile, url: command.url }))
+		if (command.op === "downloadCancel") endDownload(command.download, "Cancelled")
+		if (command.op !== "downloadTo" && command.op !== "downloadPause" && command.op !== "downloadResume")
+			return
+		const download = carried.get(command.download)
+		if (download === undefined) return
+		if (command.op === "downloadTo") {
+			download.path = command.path
+			writeFileSync(command.path, "")
+		} else if (command.op === "downloadResume") download.paused = false
+		else if (download.resumable) download.paused = true
+		else endDownload(command.download, "Interrupted", "The server cannot resume this download")
 	}
 	const transport: Transport = {
 		name: "Memory",
@@ -29,13 +97,17 @@ export const memoryEngine = () => {
 			commands.push(command)
 			if (command.op === "message") for (const receive of messages) receive(command)
 			const { id } = command
-			if (command.op === "create") {
+			if (command.op === "create" || command.op === "createUi") {
 				live.add(id)
 				if (!delayed) emit({ _tag: "Ready", id })
 			}
 			if (command.op === "dispose") live.delete(id)
+			hearOfDownload(command)
 			if (command.op === "navigate" || command.op === "ui") {
-				const url = command.url
+				const url =
+					command.op === "ui"
+						? "bark-ui://app/index.html?" + new URLSearchParams(command.query)
+						: command.url
 				queueMicrotask(() => {
 					if (!live.has(id)) return
 					emit({ _tag: "Start", id })
@@ -51,10 +123,23 @@ export const memoryEngine = () => {
 			if (request.op === "script")
 				return Effect.fail(new RequestFailed({ cause: "No JavaScript runtime in the memory engine" }))
 			if (request.op === "cookies") return Effect.succeed(jars.get(request.profile) ?? [])
+			// No extensions in memory: none listed, and none loads.
+			if (request.op === "extensions")
+				return Match.value(request).pipe(
+					Match.when({ action: "load" }, (): Effect.Effect<unknown, RequestFailed> =>
+						Effect.fail(new RequestFailed({ cause: "No extensions in the memory engine" })),
+					),
+					Match.orElse(() => Effect.succeed([])),
+				)
 			if (request.op === "setCookies") {
 				const replaced = new Set(request.cookies.map(cookieKey))
 				const jar = (jars.get(request.profile) ?? []).filter((each) => !replaced.has(cookieKey(each)))
-				jars.set(request.profile, [...jar, ...request.cookies])
+				// One already expired deletes the cookie of its key, as both engines do.
+				const now = Date.now() / 1000
+				const kept = request.cookies.filter(
+					(each) => each.expirationDate === undefined || each.expirationDate > now,
+				)
+				jars.set(request.profile, [...jar, ...kept])
 			}
 			return Effect.succeed(null)
 		},
@@ -75,6 +160,31 @@ export const memoryEngine = () => {
 			}
 		},
 		commands,
+		downloads: {
+			start: startDownload,
+			/** The downloads that have not ended, by id, oldest first. */
+			ids: () => [...carried.keys()],
+			/**
+			 * Writes the next `bytes` of the download (all that is left, if not given) and says so; the last
+			 * of them completes it. False for one not placed yet or paused, of which nothing arrives.
+			 */
+			arrive: (id: number, bytes = Number.POSITIVE_INFINITY) => {
+				const download = carried.get(id)
+				if (download?.path === undefined || download.paused) return false
+				const next = download.content.subarray(download.written, download.written + bytes)
+				appendFileSync(download.path, next)
+				download.written += next.length
+				const total = download.content.length
+				emit({ _tag: "DownloadProgress", id, received: download.written, total })
+				if (download.written === total) {
+					carried.delete(id)
+					emit({ _tag: "DownloadDone", id, state: "Completed" })
+				}
+				return true
+			},
+			/** The connection drops. */
+			fail: (id: number) => endDownload(id, "Interrupted", "The network connection was lost"),
+		},
 		jars,
 		emit,
 		live,

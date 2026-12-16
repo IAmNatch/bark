@@ -7,7 +7,7 @@ import {
 	ShellCommand,
 	type SyncRequest,
 } from "@bark/protocol"
-import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Option, Queue, Schema, Stream } from "effect"
 
 /**
  * What the shell's preload exposes as `window.bark` (`apps/shell/src/preload.ts`).
@@ -26,12 +26,6 @@ export interface BarkPreload {
 	readonly send: (command: typeof ShellCommand.Encoded) => void
 	readonly onState: (listener: (state: unknown) => void) => () => void
 	readonly onHistory: (listener: (history: unknown) => void) => () => void
-}
-
-declare global {
-	interface Window {
-		readonly bark?: BarkPreload
-	}
 }
 
 const decodeUpdate = Schema.decodeUnknownOption(BrowserUpdate)
@@ -58,7 +52,7 @@ const fromChannel = <A>(
 	)
 
 /** One subscription and one decoded snapshot per document, shared by all mounted components. */
-const browserStates = (preload: BarkPreload) => {
+const browserStates = (preload: BarkPreload, onSnapshot?: (state: BrowserState) => void) => {
 	const listeners = new Set<(state: BrowserState) => void>()
 	let current: BrowserSnapshot | undefined
 	let stop: (() => void) | undefined
@@ -77,6 +71,9 @@ const browserStates = (preload: BarkPreload) => {
 			}
 			recovering = false
 			current = next
+			// Native surface state belongs to the document. Update it once, before
+			// component queues can independently drain a burst of older revisions.
+			onSnapshot?.(next.state)
 			for (const listener of listeners) listener(next.state)
 		})
 		preload.ready()
@@ -104,9 +101,9 @@ const browserStates = (preload: BarkPreload) => {
 	)
 }
 
-export const bridgeFrom = (preload: BarkPreload) => {
+export const bridgeFrom = (preload: BarkPreload, onSnapshot?: (state: BrowserState) => void) => {
 	return {
-		states: browserStates(preload),
+		states: browserStates(preload, onSnapshot),
 		sync: (request: SyncRequest) => preload.sync?.(request),
 		// The shell sends it while the palette is open, so it needs no asking.
 		histories: fromChannel(preload.onHistory, decodeHistory, () => undefined),
@@ -120,29 +117,6 @@ export const bridgeFrom = (preload: BarkPreload) => {
 	}
 }
 
-/**
- * The shell, as the UI sees it: the browser's state as it changes, the profile's history for the command
- * palette, and a way to send it commands. Outside the shell (the page opened in a plain
- * browser) nothing arrives and commands go nowhere.
- */
-export class ShellBridge extends Context.Service<ShellBridge>()("bark/ShellBridge", {
-	make: Effect.sync(() => {
-		const preload = window.bark
-		if (preload === undefined) {
-			return {
-				states: Stream.never,
-				sync: (_request: SyncRequest) => undefined,
-				histories: Stream.never,
-				send: (_command: ShellCommand) => Effect.void,
-				sendNow: (_command: ShellCommand) => undefined,
-			}
-		}
-		return bridgeFrom(preload)
-	}),
-}) {
-	static readonly layer = Layer.effect(this, this.make)
-}
-
-/** Only the trusted frame owner chooses a command. The source of a widget cannot access this bridge. */
-export const sendWidgetEvent = (command: Extract<ShellCommand, { _tag: "BackModCommand" | "SetModState" }>) =>
-	window.bark?.send(encodeCommand(command))
+export class ShellBridge extends Context.Service<ShellBridge, ReturnType<typeof bridgeFrom>>()(
+	"bark/ShellBridge",
+) {}

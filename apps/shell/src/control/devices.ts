@@ -41,10 +41,16 @@ const shoot = (capture: DeviceCapture, device: Device) =>
 		Effect.gen(function* () {
 			const engine = (yield* Engine).automation
 			if (!engine) return yield* fail("NotAvailable", "This engine does not support automation")
-			const page = yield* engine.createOffscreenPage(capture.session, {
-				width: device.width,
-				height: device.height,
-			})
+			const page = yield* engine
+				.createOffscreenPage(capture.session, {
+					width: device.width,
+					height: device.height,
+				})
+				.pipe(
+					Effect.mapError(({ cause }) =>
+						fail("NotAvailable", `Cannot emulate ${device.name}: ${String(cause)}`),
+					),
+				)
 			const started = Date.now()
 			const scale = capture.scale ?? device.pixelRatio
 			// The protocol answers only once the page has a document: give it an empty one to emulate on.

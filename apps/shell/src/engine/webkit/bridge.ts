@@ -1,9 +1,11 @@
-import { spawn } from "node:child_process"
-import { createInterface } from "node:readline"
-import { Effect, Option, Schema } from "effect"
-import { securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
+import { WEBKIT_FEATURES, webKitEngine } from "./engine.ts"
+import { Option, Schema } from "effect"
+import { securityKeyDevice, securityKeys, securityKeysAvailable } from "../webauthn/host.ts"
 import { installSecurityKeys } from "../webauthn/page.ts"
-import { Event, RequestFailed, type Transport } from "../portable/transport.ts"
+import { installMedia } from "../media-page.ts"
+import type { NativeEngine } from "../portable/native.ts"
+import { webKitDevTools } from "./devtools.ts"
+import { certificateError, netError } from "./errors.ts"
 
 const keyRequest = Schema.TaggedStruct("SecurityKey", {
 	id: Schema.Int,
@@ -11,120 +13,61 @@ const keyRequest = Schema.TaggedStruct("SecurityKey", {
 	origin: Schema.String,
 	request: Schema.String,
 })
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Event, keyRequest])))
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(keyRequest))
 const keyScript = `(${installSecurityKeys.toString()})()(request => window.webkit.messageHandlers.securityKey.postMessage(request))`
+/** The page's own handle on its handler, taken before the page's scripts can replace `window.webkit`. */
+const mediaScript = `(() => { const handler = window.webkit.messageHandlers.barkMedia; (${installMedia.toString()})()((channel, payload) => handler.postMessage({ channel, payload })) })()`
 
-/** One local child, one ordered command pipe. Request ids are separate from page identities. */
-export const webKit = (executable: string, assets: string) => {
-	// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
-	const child = spawn(executable, [assets], { detached: true, stdio: ["pipe", "pipe", "inherit"] })
-	const { transport, receive } = webKitTransport(
-		(line) => child.stdin.write(line + "\n"),
-		() => child.stdin.end(),
-	)
-	child.stdin.on("error", transport.quit)
-	createInterface({ input: child.stdout }).on("line", receive)
-	const exited = new Promise<number>((resolve) => {
-		child.once("exit", (code) => {
-			transport.quit()
-			resolve(code ?? 1)
-		})
-		child.once("error", (error) => {
-			console.error(error)
-			transport.quit()
-			resolve(1)
-		})
-	})
-	return { transport, exited }
-}
-
-/** The standalone child and the embedded WKWebView use the same commands and native events. */
-export const webKitTransport = (write: (line: string) => void, stop: () => void) => {
-	// BOUNDARY: JavaScript evaluation can return any JSON value.
-	const pending = new Map<number, (reply: Effect.Effect<unknown, RequestFailed>) => void>()
-	const failed = (cause: unknown) => Effect.fail(new RequestFailed({ cause }))
-	const listeners = new Set<(event: Event) => void>()
-	const readers = new Map<number, ReturnType<typeof securityKeys>>()
-	let next = 0
-	let stopped = false
-	const quit = () => {
-		if (stopped) return
-		stopped = true
-		for (const reader of readers.values()) reader.cancel()
-		readers.clear()
-		stop()
-		for (const resume of pending.values()) resume(failed("WebKit stopped"))
-	}
-	const dispatch = Event.matchOrElse(
-		{
-			Result: ({ id, value, error }) =>
-				pending.get(id)?.(error === undefined ? Effect.succeed(value) : failed(error)),
-		},
-		(event) => {
-			for (const listener of listeners) listener(event)
-		},
-	)
-	const receive = (line: string) =>
-		Option.match(decode(line), {
-			onNone: () => console.warn("Invalid WebKit event"),
-			onSome: (event) => {
-				if (event._tag === "SecurityKey") {
-					const { id, serial, origin, request } = event
-					const reader = readers.get(id)
-					if (reader)
-						void reader.request(origin, request).then((value) => {
-							if (readers.get(id) === reader)
-								write(JSON.stringify({ op: "securityKey", id, serial, value }))
-						})
-					return
-				}
+/** Only this adapter knows what WebKit implements and how it reports native failures. */
+export const webKit: NativeEngine<"WebKit"> = {
+	name: "WebKit",
+	isolatedWorlds: true,
+	keepsPages: true,
+	hooks: webKitEngine,
+	features: WEBKIT_FEATURES,
+	drive: webKitDevTools,
+	automates: true,
+	connect(send) {
+		const device = securityKeyDevice()
+		const readers = new Map<number, ReturnType<typeof securityKeys>>()
+		return {
+			create(id): Readonly<Record<string, string>> {
+				if (!securityKeysAvailable) return { mediaScript }
+				readers.set(id, securityKeys(device))
+				return { keyScript, mediaScript }
+			},
+			dispose(id) {
+				readers.get(id)?.cancel()
+				readers.delete(id)
+			},
+			close() {
+				for (const reader of readers.values()) reader.cancel()
+				readers.clear()
+			},
+			extra(line) {
+				const event = decode(line)
+				if (Option.isNone(event)) return false
+				const { id, serial, origin, request } = event.value
+				const reader = readers.get(id)
+				if (reader)
+					void reader.request(origin, request).then((value) => {
+						if (readers.get(id) === reader) send({ op: "securityKey", id, serial, value })
+					})
+				return true
+			},
+			translate(event) {
 				if (event._tag === "Start" || event._tag === "Commit" || event._tag === "Crash")
 					readers.get(event.id)?.cancel()
-				dispatch(event)
+				if (event._tag === "Failed") {
+					const { code, message } = netError(event.message, event.domain, event.code)
+					return { _tag: "Failed", id: event.id, message, code }
+				}
+				if (event._tag === "Certificate") {
+					const { code, ...asked } = event
+					return { ...asked, error: certificateError(code) }
+				}
+				return event
 			},
-		})
-	const transport: Transport = {
-		name: "WebKit",
-		isolatedWorlds: true,
-		listen: (listener) => {
-			listeners.add(listener)
-			return () => {
-				listeners.delete(listener)
-			}
-		},
-		send: (cmd) => {
-			if (stopped) return
-			if (cmd.op === "create" && cmd.profile !== null && securityKeysAvailable) {
-				readers.set(cmd.id, securityKeys())
-				return write(JSON.stringify({ ...cmd, keyScript }))
-			}
-			if (cmd.op === "dispose") {
-				readers.get(cmd.id)?.cancel()
-				readers.delete(cmd.id)
-			}
-			write(JSON.stringify(cmd))
-		},
-		request: (request) =>
-			Effect.suspend(() => {
-				if (stopped) return failed("WebKit stopped")
-				const serial = ++next
-				return Effect.callback<unknown, RequestFailed>((resume) => {
-					// The embedded host can reply during the write.
-					pending.set(serial, resume)
-					try {
-						write(JSON.stringify({ ...request, serial }))
-					} catch (cause) {
-						resume(failed(cause))
-					}
-				}).pipe(
-					Effect.timeoutOrElse({
-						duration: "15 seconds",
-						orElse: () => failed("WebKit request timed out"),
-					}),
-					Effect.ensuring(Effect.sync(() => pending.delete(serial))),
-				)
-			}),
-		quit,
-	}
-	return { transport, receive }
+		}
+	},
 }

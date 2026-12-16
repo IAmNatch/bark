@@ -6,6 +6,7 @@
  * keeps which profile is picked and what was unticked. It is the Arc sheet's sibling (`ArcImport.ts`), in
  * its clothes: the same cards, buttons and exit.
  */
+import { tinted } from "./presentation.ts"
 import {
 	type BrowserState,
 	hasOverlay,
@@ -40,7 +41,6 @@ import {
 	Emblem,
 	EmptyLayer,
 	importFromChromium,
-	LIGHT_INK,
 	Primary,
 	Problems,
 	sheetKeys,
@@ -112,7 +112,7 @@ const pendingSelectionOf = (model: ChromiumImportModel): ChromiumSelection | nul
 }
 
 /** The sheet's glow: Chrome's blue and green, then Bark's cedar and amber. */
-const CHROME_GLOW = ["#4285f4", "#34a853", "var(--cedar)", "var(--amber)"]
+const CHROME_GLOW = ["#4285f4", "#34a853", "#c2542d", "#f2a541"]
 
 /** Each browser's colours, as its icon has them, for its card's swatch. */
 const colorsOf = (browser: ChromiumBrowser) =>
@@ -131,24 +131,20 @@ const ProfileCard = (
 	profile: ChromiumProfile,
 	profiles: ReadonlyArray<ChromiumProfile>,
 	picked: boolean,
-	index: number,
 ) => {
 	const { from, to } = colorsOf(profile.browser)
-	return h.button
-		.key(profile.id)
-		.class("arc-card arc-space")
-		.attrs({
-			type: "button",
-			role: "radio",
-			"aria-checked": String(picked),
-			"aria-pressed": String(picked),
-		})
-		.style({
-			"--arc-from": from,
-			"--arc-to": to,
-			"--arc-ink": LIGHT_INK,
-			"--arc-index": String(Math.min(index, 10)),
-		})
+	return tinted(
+		h.button
+			.key(profile.id)
+			.class("arc-card arc-space")
+			.attrs({
+				type: "button",
+				role: "radio",
+				"aria-checked": String(picked),
+				"aria-pressed": String(picked),
+			}),
+		[from, to],
+	)
 		.on("click", ChromiumImportMessage.ClickedProfile({ id: profile.id }))
 		.children(
 			h.span
@@ -180,12 +176,14 @@ const PartCard = (
 		readonly disabled?: boolean
 	},
 ) =>
-	h.button
-		.key(options.key)
-		.class("arc-card")
-		.attrs({ type: "button", "aria-pressed": String(options.on) })
-		.disabled(options.disabled ?? false)
-		.style({ "--arc-from": options.colors.from, "--arc-to": options.colors.to, "--arc-ink": LIGHT_INK })
+	tinted(
+		h.button
+			.key(options.key)
+			.class("arc-card")
+			.attrs({ type: "button", "aria-pressed": String(options.on) })
+			.disabled(options.disabled ?? false),
+		[options.colors.from, options.colors.to],
+	)
 		.on("click", options.message)
 		.children(
 			h.span.class("arc-swatch").children(Icon(h, options.glyph)),
@@ -253,9 +251,7 @@ const Ready = (h: H, model: ChromiumImportModel, profiles: ReadonlyArray<Chromiu
 					.class("arc-list")
 					.attrs({ role: "radiogroup", "aria-label": "Browser" })
 					.children(
-						choices.map((profile, index) =>
-							ProfileCard(h, profile, profiles, profile.id === picked.id, index),
-						),
+						choices.map((profile) => ProfileCard(h, profile, profiles, profile.id === picked.id)),
 					),
 			h.h2
 				.key("what")
@@ -315,9 +311,7 @@ const Importing = (h: H, step: ChromiumImportStep) => {
 			h.div
 				.class("arc-bar")
 				.attrs({ role: "progressbar", "aria-label": "Import progress" })
-				.children(
-					h.span.class("arc-bar-fill").style({ transform: `translateX(${(fraction - 1) * 100}%)` }),
-				),
+				.children(h.span.class("arc-bar-fill").attr("data-fraction", String(fraction))),
 			h.p
 				.class("arc-step")
 				.attr("aria-live", "polite")

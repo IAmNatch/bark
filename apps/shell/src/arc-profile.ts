@@ -11,6 +11,7 @@ import type { CookieDetails } from "@bark/engine"
 import type { ArcExtension } from "@bark/protocol"
 import { Option, Schema } from "effect"
 import { createDecipheriv, pbkdf2Sync } from "node:crypto"
+import type { DatabaseSync } from "node:sqlite"
 
 /** The key Chromium on macOS derives from the Safe Storage password. */
 export const cookieKey = (password: string): Buffer => pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1")
@@ -49,6 +50,33 @@ export const CookieRow = Schema.Struct({
 	samesite: Schema.Finite,
 })
 export type CookieRow = typeof CookieRow.Type
+
+const decodeRow = Schema.decodeUnknownOption(CookieRow)
+const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ value: Schema.String }))
+
+/** The cookies Bark can set: not partitioned ones, which a site set under another top-level site. */
+const COOKIES_QUERY = `
+	SELECT host_key, name, value, encrypted_value, path, expires_utc / 1000000 AS expires,
+		is_secure, is_httponly, has_expires, samesite
+	FROM cookies
+	WHERE top_frame_site_key = ''`
+
+/**
+ * The rows of a Chromium `Cookies` database that Bark can set, and the database's version, which says how
+ * its values are encrypted (`decryptCookie`).
+ *
+ * BOUNDARY: the rows as SQLite gives them.
+ */
+export const cookieRowsIn = (
+	database: DatabaseSync,
+): { readonly rows: ReadonlyArray<CookieRow>; readonly version: number } => {
+	const version = decodeVersion(database.prepare("SELECT value FROM meta WHERE key = 'version'").get())
+	const rows = database
+		.prepare(COOKIES_QUERY)
+		.all()
+		.flatMap((row) => Option.toArray(decodeRow(row)))
+	return { rows, version: Option.isSome(version) ? Number(version.value.value) : 0 }
+}
 
 /** Seconds between Chromium's epoch (1601) and Unix's. */
 const CHROMIUM_EPOCH_OFFSET = 11_644_473_600

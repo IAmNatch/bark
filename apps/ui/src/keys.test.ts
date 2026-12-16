@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest"
 import { displayKeys, isMac, shortcutKeys, shortcutText } from "./keys.ts"
 
 describe("isMac", () => {
-	it("reads the traffic lights as macOS, and buttons Bark draws, shown or hidden, as not", () => {
-		expect(isMac({ windowButtons: "System" })).toBe(true)
-		expect(isMac({ windowButtons: "FullScreen" })).toBe(true)
-		expect(isMac({ windowButtons: "Windows" })).toBe(false)
-		expect(isMac({ windowButtons: "Hidden" })).toBe(false)
+	it("uses the desktop's key labels independently of its window controls", () => {
+		expect(isMac({ platform: "darwin" })).toBe(true)
+		expect(isMac({ platform: "win32" })).toBe(false)
+		expect(isMac({ platform: "linux" })).toBe(false)
 	})
 })
 

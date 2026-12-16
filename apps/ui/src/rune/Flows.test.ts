@@ -1,0 +1,126 @@
+import { backdropOf, DEFAULT_THEME_ID } from "@bark/protocol"
+import { expect, it } from "vitest"
+import { Effect } from "effect"
+import { runeFlow, waitForPatch } from "./flow.ts"
+
+it("switches profiles from Settings and restores the active tab and theme of each", () =>
+	runeFlow(
+		({ browser, action, click, control, capture }) =>
+			Effect.gen(function* () {
+				const first = browser.state()
+				action("NewProfile")
+				yield* waitForPatch(() =>
+					expect(browser.state().activeProfileId).not.toBe(first.activeProfileId),
+				)
+				const second = browser.state()
+				expect(second.activeTabId).not.toBe(first.activeTabId)
+				expect(second.themeId).not.toBe(first.themeId)
+				action("ShowSettings")
+				yield* click("Profiles")
+				for (const expected of [first, second]) {
+					yield* click("Switch")
+					yield* waitForPatch(() =>
+						expect(browser.state()).toMatchObject({
+							activeProfileId: expected.activeProfileId,
+							activeTabId: expected.activeTabId,
+							themeId: expected.themeId,
+						}),
+					)
+					const profile = expected.profiles.find((p) => p.id === expected.activeProfileId)!
+					yield* control("Profiles, current profile " + profile.name)
+					capture(expected === first ? "original-profile" : "new-profile")
+				}
+			}),
+		{ pins: 2 },
+	))
+
+it("switches presets, edits a custom theme and restores its colors after switching back", () =>
+	runeFlow(({ browser, action, click, fill, control, shell, overlay, capture }) =>
+		Effect.gen(function* () {
+			const theme = () => browser.state().themes.find((t) => t.id === browser.state().themeId)!
+			action("EditTheme")
+			yield* click("Graphite")
+			yield* waitForPatch(() => expect(theme().name).toBe("Graphite"))
+			const preset = theme()
+			yield* click("Dark")
+			yield* waitForPatch(() => expect(theme().origin).toBe("Custom"))
+			const custom = theme()
+			yield* waitForPatch(() =>
+				expect([...shell.nodes.values()].some((n) => n.attrs.scheme === "dark")).toBe(true),
+			)
+			yield* fill("Intensity", "37")
+			yield* waitForPatch(() => expect(backdropOf(theme(), "Light").intensity).toBeCloseTo(0.37))
+			expect(theme().id).toBe(custom.id)
+			const edited = backdropOf(theme(), "Light")
+			expect(browser.state().themes.find((t) => t.id === preset.id)).toEqual(preset)
+			yield* click("Bark")
+			yield* waitForPatch(() => expect(browser.state().themeId).toBe(DEFAULT_THEME_ID))
+			yield* control("Edit Theme: Bark")
+			yield* click("More themes")
+			yield* click(custom.name)
+			yield* waitForPatch(() => expect(theme().id).toBe(custom.id))
+			expect(backdropOf(theme(), "Light")).toEqual(edited)
+			expect(edited.scheme).toBe("Dark")
+			yield* control("Edit Theme: " + custom.name)
+			const dark = yield* control("Dark")
+			expect(overlay.nodes.get(dark)?.attrs.class?.split(" ")).toContain("selected")
+			capture("custom-theme")
+			yield* click("Delete " + custom.name)
+			yield* waitForPatch(() => expect(browser.state().themeId).toBe(DEFAULT_THEME_ID))
+			expect(browser.state().themes.some((t) => t.id === custom.id)).toBe(false)
+			yield* control("Edit Theme: Bark")
+		}),
+	))
+
+it("changes theme modes without duplicating a custom theme", () =>
+	runeFlow(({ browser, action, click, shell, capture }) =>
+		Effect.gen(function* () {
+			action("EditTheme")
+			const count = browser.state().themes.length
+			for (const mode of ["Dark", "Light", "Auto"] as const) {
+				yield* click(mode === "Auto" ? "Auto: follow the system" : mode)
+				yield* waitForPatch(() => {
+					const state = browser.state()
+					const theme = state.themes.find((t) => t.id === state.themeId)!
+					expect(state.themes).toHaveLength(count + 1)
+					expect(theme.origin).toBe("Custom")
+					expect(theme.look).toMatchObject(
+						mode === "Auto"
+							? { _tag: "Adaptive" }
+							: { _tag: "Fixed", backdrop: { scheme: mode } },
+					)
+					const scheme = mode === "Auto" ? state.appearance : mode
+					expect([...shell.nodes.values()].find((n) => n.attrs.scheme)?.attrs.scheme).toBe(
+						scheme.toLowerCase(),
+					)
+				})
+				capture("theme-" + mode.toLowerCase())
+			}
+		}),
+	))
+
+// The same flow with one engine, and with Chromium's pages beside WebKit's as the Rune host runs them.
+it.each(["Memory", "Hybrid"] as const)(
+	"opens a URL from the palette and returns to the previous tab through the sidebar (%s)",
+	(engines) =>
+		runeFlow(
+			({ browser, action, fill, press, clickShell }) =>
+				Effect.gen(function* () {
+					const first = browser.state().activeTabId
+					expect(first).not.toBeNull()
+					action("NewTab")
+					yield* fill("Search or enter URL", "https://example.net/hello")
+					yield* press("https://example.net/hello", "Enter")
+					yield* waitForPatch(() => {
+						const state = browser.state()
+						expect(state.tabs.find((t) => t.id === state.activeTabId)?.url).toBe(
+							"https://example.net/hello",
+						)
+						expect(state.overlay).toBeNull()
+					})
+					yield* clickShell("example.org")
+					yield* waitForPatch(() => expect(browser.state().activeTabId).toBe(first))
+				}),
+			{ pins: 1, ...(engines === "Hybrid" && { engines: ["Chromium", "WebKit"] as const }) },
+		),
+)

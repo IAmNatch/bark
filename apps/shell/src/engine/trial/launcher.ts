@@ -1,109 +1,114 @@
-/** Development only. Each window owns its browser runtime, storage and process lifetime. */
-import { fork, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
+/**
+ * Development only: runs Bark Rune's smoke test against the local check site, once for each engine the
+ * build has (passed by the build script), each on a throwaway profile and a check site of its own.
+ *
+ * Each run makes its engine the browser's (`BARK_ENGINE`), with the platform's engines after it: Chromium's
+ * opens the check site in Chromium, with WebKit for the sites whose rule says so, and WebKit's runs WebKit
+ * alone. Where the native process was built without Chromium only WebKit's runs.
+ * `BARK_SMOKE_ENGINES=webkit` or `=chromium` picks one.
+ *
+ * Run one engine at a time. Visible windows need focus, and hidden windows still share
+ * the GPU when replaying each input in a separate Rune process.
+ */
+import { spawn } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fairPlayDemo, serveCheck } from "./check.ts"
-import { trialUrl } from "../trial.ts"
+import { createInterface } from "node:readline"
+import type { Readable } from "node:stream"
+import { serveCheck } from "./check.ts"
+import { writeElectronFixture } from "./electron-fixture.ts"
+import { writeExtensionFixture } from "./extension-fixture.ts"
 
-const hybrid = process.argv[2] === "--hybrid"
-const input = process.argv[hybrid ? 3 : 2]
-const smoke = input === "--smoke"
-const fairPlay = !hybrid && input === "--fairplay"
-const netflix = !hybrid && input === "--netflix"
-const loadDependency = createRequire(import.meta.url)
-const hosts = new Map<string, { child: ChildProcess; send: (url: string) => void }>()
-// Keep Chromium's temporary site data and CDM across idle shutdowns within one trial.
-let chromiumProfile: string | undefined
+/** An engine's run, by its tag. */
+type Engine = string
+
+const built: ReadonlyArray<Engine> = process.argv.slice(2)
+const asked = process.env.BARK_SMOKE_ENGINES?.split(",").map((each) => each.trim())
+const missing = asked?.filter((engine) => !built.includes(engine)) ?? []
+if (missing.length > 0)
+	throw new Error(
+		`This build of Bark has no ${missing.join(" or ")}: it has ${built.join(" and ")}` +
+			" (BARK_CHROMIUM=0 leaves Chromium out)",
+	)
+const engines = built.filter((engine) => asked === undefined || asked.includes(engine))
+if (engines.length === 0)
+	throw new Error("No engine to run: BARK_SMOKE_ENGINES is " + process.env.BARK_SMOKE_ENGINES)
+const offscreen = process.env.BARK_RUNE_INPUT === "offscreen"
+const children = new Set<ReturnType<typeof spawn>>()
+/** Whether the trial is stopping (a signal, or its time ran out): it fails, and starts no other run. */
 let stopping = false
 const stop = () => {
 	stopping = true
-	for (const { child } of hosts.values()) child.kill()
+	process.exitCode = 1
+	for (const child of children) child.kill()
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop)
 
-const open = (engine: "webkit" | "chromium", url: string) => {
-	if (stopping) return
-	const running = hosts.get(engine)
-	if (running) {
-		running.send(url)
-		return
-	}
-	const execPath = engine === "webkit" ? process.execPath : loadDependency("electron")
-	const profile =
-		engine === "chromium"
-			? (chromiumProfile ??= mkdtempSync(join(tmpdir(), "bark-chromium-")))
-			: mkdtempSync(join(tmpdir(), "bark-webkit-"))
-	writeFileSync(join(profile, "intro.json"), JSON.stringify({ played: true }))
-	console.log("Starting", hybrid ? "Bark Hybrid" : engine)
-	const child = fork(join(import.meta.dirname, engine + ".js"), [], {
-		execPath,
+/** Each line a run writes, marked with its engine. */
+const mark = (from: Readable | null, engine: Engine, to: NodeJS.WriteStream) => {
+	if (!from) return
+	createInterface({ input: from }).on("line", (line) => to.write(`[${engine}] ${line}\n`))
+}
+
+/** One smoke run: whether it passed. */
+const run = async (engine: Engine) => {
+	const address = await serveCheck(true)
+	// Stopped while the check site started: no process is made that nothing would stop.
+	if (stopping) return false
+	const profile = mkdtempSync(join(tmpdir(), `bark-rune-${engine}-`))
+	// What the Electron Bark left, whose sign-in the run brings over (`checkElectronSignIns`).
+	writeElectronFixture(profile)
+	// An extension with a popup, opened from its button (`checkExtensionPopup`).
+	writeExtensionFixture(profile)
+	console.log(`[${engine}] Starting Bark Rune`)
+	// The shell as it ships, compiled ahead of time (`scripts/rune.ts`), with a channel for the check site.
+	const shell = join(import.meta.dirname, process.platform === "win32" ? "smoke-main.exe" : "smoke-main")
+	const child = spawn(shell, [], {
+		stdio: ["pipe", "pipe", "pipe", "ipc"],
 		env: {
 			...process.env,
+			BARK_ENGINE: engine,
 			BARK_PROFILE_DIR: profile,
 			BARK_TELEMETRY: "0",
 			BARK_CONTROL: "0",
 			BARK_EXTENSIONS: "",
-			BARK_UI_URL: undefined,
-			ELECTRON_RUN_AS_NODE: undefined,
-			BARK_TRIAL_HYBRID: hybrid ? "1" : undefined,
-			BARK_TRIAL_SMOKE: smoke ? "1" : undefined,
-			BARK_TRIAL_NETFLIX: netflix ? "1" : undefined,
-			BARK_TRIAL_FAIRPLAY: fairPlay ? "1" : undefined,
+			BARK_TRIAL_SMOKE: "1",
 			// Native mouse events require a visible AppKit window.
-			BARK_WINDOW: smoke && !hybrid ? "hidden" : undefined,
+			BARK_WINDOW: offscreen ? "hidden" : undefined,
 		},
 	})
-	const pending = [url]
+	children.add(child)
+	mark(child.stdout, engine, process.stdout)
+	mark(child.stderr, engine, process.stderr)
 	let ready = false
-	hosts.set(engine, {
-		child,
-		send: (url) => {
-			if (!ready) pending.push(url)
-			else if (child.connected) child.send(url)
-		},
-	})
-	// BOUNDARY: accept a readiness signal or a web address from the other browser process.
+	// BOUNDARY: accept a readiness signal from the browser process.
 	child.on("message", (value: unknown) => {
-		if (value === "ready" && !ready) {
-			ready = true
-			for (const address of pending.splice(0)) child.send(address)
-			return
-		}
-		if (typeof value !== "string") return
-		const address = trialUrl(value)
-		if (address && !hybrid) open(engine === "webkit" ? "chromium" : "webkit", address.href)
+		if (value !== "ready" || ready) return
+		ready = true
+		child.send(address)
 	})
-	child.on("error", (error) => console.error(engine, error))
-	child.once("close", (code) => {
-		hosts.delete(engine)
-		if (engine === "webkit") rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
-		if (hosts.size === 0 && chromiumProfile)
-			rmSync(chromiumProfile, { recursive: true, force: true, maxRetries: 3 })
-		if (code !== 0 && !stopping) {
-			console.error(engine, "stopped unexpectedly")
-			process.exitCode = 1
-			if (smoke) stop()
-		}
-	})
+	child.on("error", (error) => console.error(`[${engine}] Bark Rune`, error))
+	const code = await new Promise<number | null>((resolve) => child.once("close", resolve))
+	children.delete(child)
+	rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
+	if (code === 0 || stopping) return code === 0
+	console.error(`[${engine}] Bark Rune stopped unexpectedly`)
+	return false
 }
 
-if (smoke || fairPlay) {
-	setTimeout(() => {
-		console.error("Engine trial timed out")
-		process.exitCode = 1
-		stop()
-	}, 90_000).unref()
-}
+// Each engine runs every check in about a minute here and up to three on a release runner, slower than the PR's.
+const limit = 150_000 * engines.length
+setTimeout(() => {
+	console.error("Engine trial timed out")
+	stop()
+}, limit).unref()
 
-const initial = hybrid ? "chromium" : "webkit"
-if (fairPlay) {
-	open("webkit", fairPlayDemo)
-} else if (smoke || !input) {
-	open(initial, await serveCheck(smoke))
-} else {
-	const url = trialUrl(netflix ? "https://www.netflix.com/login" : input)
-	if (!url) throw new Error("Expected an HTTP or HTTPS address")
-	open(initial, url.href)
+const passed: Array<boolean> = []
+for (const engine of engines) {
+	// A run stopped or timed out ends the trial: the next engine's run is not started.
+	if (stopping) break
+	passed.push(await run(engine))
 }
+if (stopping || passed.length < engines.length || passed.includes(false)) process.exitCode = 1
+else console.log("Smoke passed in", engines.join(" and "))

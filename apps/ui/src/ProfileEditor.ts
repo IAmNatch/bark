@@ -24,7 +24,7 @@ import { Layer, Schema, Stream } from "effect"
 import { ProfileIconView } from "./Icon.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { themeStyle } from "./theme.ts"
+
 import {
 	closeOverlay,
 	finishExit,
@@ -187,19 +187,12 @@ const EditorNoDeps = EditorDef.make({
 		const leaving = openFor(model.browser) === null
 		const open = openFor(leaving ? model.leaving : model.browser)
 		if (open === null) return h.div.class("icon-picker-layer")
-		return h.div
-			.class("icon-picker-layer", leaving && "leaving")
-			.style({
-				...themeStyle(open.backdrop),
-				"--anchor-x": `${open.anchor.x}px`,
-				"--anchor-y": `${open.anchor.y}px`,
-			})
-			.children(
-				h.div.class("site-backdrop").on("pointerdown", EditorMessage.PressedOutside()),
-				// A point for the editor to sit by: above it, or below it when there is no room above.
-				h.span.class("icon-picker-anchor").attr("aria-hidden", "true"),
-				Editor(h, open.profile, model.draft),
-			)
+		return h.div.class("icon-picker-layer", leaving && "leaving").children(
+			h.div.class("site-backdrop").on("pointerdown", EditorMessage.PressedOutside()),
+			// A point for the editor to sit by: above it, or below it when there is no room above.
+			h.span.class("icon-picker-anchor").attr("aria-hidden", "true"),
+			Editor(h, open.profile, model.draft),
+		)
 	},
 })
 

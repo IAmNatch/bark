@@ -1,9 +1,9 @@
 /**
  * The desktop the browser runs on: its menus, dialogs, clipboard, share sheet and files, and the app's
  * own place in it (its paths, the system's appearance, being the default browser). Like `Engine`, the
- * browser reaches it only through this service; `electron/ElectronDesktop.ts` is Electron's.
+ * browser reaches it only through this service.
  */
-import type { AppMenu, DefaultBrowserRoute, Scheme } from "@bark/protocol"
+import type { AppMenu, DefaultBrowserRoute, HostFeature, Scheme } from "@bark/protocol"
 import { Context, Data, type Effect, type Option, type Stream } from "effect"
 import type { HostWindow } from "./Engine.ts"
 
@@ -65,12 +65,24 @@ export interface SystemMemory {
 }
 
 export interface DesktopDefinition {
+	/** Window controls, focus reporting and file manager terminology come from the desktop. */
+	readonly drawsWindowButtons: boolean
+	readonly reportsAppResignation: boolean
+	readonly revealLabel: string
+	readonly platform: string
 	/** A fresh sample when this host can measure memory. */
 	readonly memory?: () => SystemMemory | undefined
 	/** The memory each of the host's processes holds now, in bytes, by process id, when it can measure it. */
 	readonly processMemory?: () => ReadonlyMap<number, number>
 	/** Shows the menu at the pointer, or at `x`, `y` in `window`. */
 	readonly popup: (items: ReadonlyArray<MenuItem>, window?: HostWindow, x?: number, y?: number) => void
+	/**
+	 * A host with no menu of the system's to pop up: the browser draws a profile's and a download's menus
+	 * itself, as it does a tab's, rather than ask `popup` for one that never shows.
+	 */
+	readonly drawsMenus?: boolean
+	/** What the UI offers of the app and its desktop that this host cannot do; the browser leaves it out. */
+	readonly unsupported?: ReadonlyArray<HostFeature>
 	/**
 	 * Shows the app menu's `menu`, or all of it with each menu as a submenu when `null`, at `x`, `y` in
 	 * `window`: off macOS the system draws no menu bar, and the unified top bar opens its menus with this.
@@ -117,8 +129,11 @@ export interface DesktopDefinition {
 	readonly setDockIcon: (path: string) => boolean
 	/** A PNG of the file, `size` wide: its Quick Look thumbnail, or its icon when it has none. */
 	readonly thumbnail: (path: string, size: number) => Effect.Effect<Option.Option<Uint8Array>>
-	/** The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels. */
-	readonly pixels: (image: Uint8Array, size: number) => Option.Option<Uint8Array>
+	/**
+	 * The image (PNG, JPEG, whatever the system decodes) as `size` by `size` BGRA pixels, or none when the
+	 * system cannot decode it.
+	 */
+	readonly pixels: (image: Uint8Array, size: number) => Effect.Effect<Option.Option<Uint8Array>>
 
 	/** The app's directories. */
 	readonly path: (name: "userData" | "appData" | "downloads") => string
@@ -128,6 +143,10 @@ export interface DesktopDefinition {
 	readonly version: string
 	/** Where the installed app keeps its resources (the `bark` it links). */
 	readonly resourcesPath: string
+	/** The host paints toast state above the page and lets pointer events pass through. */
+	readonly nativeToasts?: boolean
+	/** Drive the sidebar and page together. The callback returns the page's left edge in points. */
+	readonly animateSidebar?: (durationMs: number, move: (progress: number) => number) => () => void
 	readonly appearance: () => Scheme
 	readonly appearanceChanges: Stream.Stream<void>
 	/** Whether the system asks for less motion (Reduce Motion in macOS's Accessibility settings). */
@@ -149,6 +168,11 @@ export interface DesktopDefinition {
 	 */
 	readonly holdQuit: (work: Effect.Effect<void>) => void
 	readonly quit: () => void
+	/**
+	 * Done once a quit has gone ahead: what it was held for is done (`holdQuit`), or the couple of seconds
+	 * passed. What ends the app after a quit waits for it, so nothing held for is cut off.
+	 */
+	readonly quitGone: Effect.Effect<void>
 	/** Whether the system opens http and https links in this app; Windows and Linux are asked by a command. */
 	readonly isDefaultBrowser: Effect.Effect<boolean>
 	/**

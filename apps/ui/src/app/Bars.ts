@@ -11,13 +11,20 @@ import {
 	paletteModeOf,
 	type Tab,
 } from "@bark/protocol"
-import { ExtensionButton } from "../ExtensionButton.ts"
 import { Match } from "effect"
 import { Icon } from "../Icon.ts"
 import { Spark } from "../Spark.ts"
 import { activeTab, displayAddress } from "../tabs.ts"
-import { addressPath, barStyle } from "../top-bar.ts"
-import { AllMenusButton, appMenuButton, AppMessage, AppModel, type H, SiteControlsButton } from "./def.ts"
+import { addressPath } from "../top-bar.ts"
+import {
+	AllMenusButton,
+	appMenuButton,
+	AppMessage,
+	AppModel,
+	type H,
+	pinnedExtensionButton,
+	SiteControlsButton,
+} from "./def.ts"
 import { ModStrip } from "./Widget.ts"
 
 const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, message: AppMessage) =>
@@ -143,17 +150,14 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 export const TopBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
-	return h.header
-		.class("top-bar")
-		.style(barStyle(tab?.color ?? null))
-		.children(
-			// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
-			browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
-			...NavButtons(h, browser),
-			ReloadButton(h, model, "icon-button"),
-			Address(h, browser, "TopBar").children(AddressSite(h, tab, "TopBar"), AddressActions(h, model)),
-			h.div.class("top-bar-end").children(browser !== null && PinnedExtensions(h, browser)),
-		)
+	return h.header.class("top-bar").children(
+		// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
+		browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
+		...NavButtons(h, browser),
+		ReloadButton(h, model, "icon-button"),
+		Address(h, browser, "TopBar").children(AddressSite(h, tab, "TopBar"), AddressActions(h, model)),
+		h.div.class("top-bar-end").children(browser !== null && PinnedExtensions(h, browser)),
+	)
 }
 
 /**
@@ -209,20 +213,21 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 				.map((e) =>
 					h.button
 						.key(e.id)
+						.ref(pinnedExtensionButton(e.id))
 						.class("extension-action")
-						.attrs({ "aria-label": e.name, title: e.name })
-						.onMount(
-							ExtensionButton({
-								id: e.id,
-								profile: browser.activeProfileId,
-								ephemeral: browser.profiles.some(
-									(p) => p.id === browser.activeProfileId && p.private,
-								),
-								sidebar: browser.addressBar === "Sidebar",
-								toolbar: true,
-							}),
-						)
-						.children(h.img.attrs({ alt: "" }), h.span.class("extension-badge")),
+						.attrs({
+							"aria-label": e.badge === undefined ? e.name : `${e.name}, ${e.badge.text}`,
+							title: e.name,
+						})
+						.on("click", AppMessage.ClickedPinnedExtension({ id: e.id }))
+						.children(
+							h.img.attrs({ alt: "", ...(e.icon !== undefined && { src: e.icon }) }),
+							e.badge !== undefined &&
+								h.span
+									.class("extension-badge")
+									.attr("data-color", e.badge.color)
+									.children(e.badge.text),
+						),
 				),
 		),
 ]

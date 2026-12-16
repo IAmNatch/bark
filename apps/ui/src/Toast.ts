@@ -18,7 +18,6 @@ import { Match, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -49,6 +48,10 @@ export const wordsOf = ({ kind, zoom }: ToastState): { readonly glyph: Glyph; re
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
 		Match.when("Zoomed", () => ({ glyph: "zoom" as const, text: `${zoom ?? 100}%` })),
+		Match.when("WindowFailed", () => ({
+			glyph: "reload" as const,
+			text: "Something went wrong. Restart Bark to fix it",
+		})),
 		Match.exhaustive,
 	)
 
@@ -85,7 +88,6 @@ const ZoomDigits = (h: H, zoom: number) => {
 					.children(
 						h.span
 							.class("toast-wheel-digits")
-							.style({ transform: `translateY(-${Number(digit) * 10}%)` })
 							.children(...DIGITS.map((each) => h.span.children(each))),
 					),
 			),
@@ -114,37 +116,34 @@ const ToastNoDeps = ToastDef.make({
 		if (browser === null || toast === null) return h.div.class("toast-layer")
 		const { glyph, text } = wordsOf(toast)
 		const zoom = toast.kind === "Zoomed"
-		return h.div
-			.class("toast-layer", !open && "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div
-					.class("toast", zoom && "zoom")
-					.attrs({
-						role: "status",
-						"aria-live": "polite",
-						"aria-label": zoom ? `Zoom ${text}` : undefined,
-					})
-					.children(
-						// Keyed by the toast, so the same words again rise again.
-						h.div
-							.key(String(toast.id))
-							.class("toast-pill")
-							.children(
-								// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
-								// readout says a state rather than a deed, so it has none.
-								h.span
-									.class("toast-glyph")
-									.children(
-										Icon(h, glyph),
-										!zoom && h.span.class("toast-check").children(Icon(h, "check")),
-									),
-								zoom
-									? ZoomDigits(h, toast.zoom ?? 100)
-									: h.span.class("toast-text").children(text),
-							),
-					),
-			)
+		return h.div.class("toast-layer", !open && "leaving").children(
+			h.div
+				.class("toast", zoom && "zoom")
+				.attrs({
+					role: "status",
+					"aria-live": "polite",
+					"aria-label": zoom ? `Zoom ${text}` : undefined,
+				})
+				.children(
+					// Keyed by the toast, so the same words again rise again.
+					h.div
+						.key(String(toast.id))
+						.class("toast-pill")
+						.children(
+							// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
+							// readout says a state rather than a deed, so it has none.
+							h.span
+								.class("toast-glyph")
+								.children(
+									Icon(h, glyph),
+									!zoom && h.span.class("toast-check").children(Icon(h, "check")),
+								),
+							zoom
+								? ZoomDigits(h, toast.zoom ?? 100)
+								: h.span.class("toast-text").children(text),
+						),
+				),
+		)
 	},
 })
 

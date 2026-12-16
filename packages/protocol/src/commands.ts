@@ -125,6 +125,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	ToggleTabMuted: { id: TabId },
 	/** One of the media player's buttons, for the tab it shows. */
 	ControlMedia: { id: TabId, action: MediaAction },
+	/** The media player's progress bar, or its skips back and forward: to `position` seconds in. */
+	SeekMedia: { id: TabId, position: Schema.Finite },
+	/** The media player's Picture in Picture button: floats the tab's video, or puts it back. */
+	PictureInPictureMedia: { id: TabId },
 	/** The media player's close button: pauses the tab's media and hides the player until it plays again. */
 	DismissMedia: { id: TabId },
 	ZoomSite: { direction: ZoomDirection },
@@ -211,8 +215,15 @@ export const ShellCommand = Schema.TaggedUnion({
 	RetryDownload: { id: DownloadId },
 	/** Starts dragging the downloaded file out of the window, to the Finder or another app. */
 	DragDownload: { id: DownloadId },
-	/** Opens the download's native context menu at the pointer. */
-	ShowDownloadMenu: { id: DownloadId },
+	/**
+	 * Opens the download's context menu: the system's at the pointer, or Bark's own at `x`, `y` in the
+	 * window on a host that draws its menus.
+	 */
+	ShowDownloadMenu: {
+		id: DownloadId,
+		x: Schema.optionalKey(Schema.Int),
+		y: Schema.optionalKey(Schema.Int),
+	},
 	OpenDownloadsFolder: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},

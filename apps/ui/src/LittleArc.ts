@@ -9,7 +9,7 @@
  */
 import {
 	BrowserState,
-	LITTLE_ARC_TOOLBAR_HEIGHT,
+	drawsOwnButtons,
 	type LittleArc as LittleArcPage,
 	LittleArcId,
 	type LittleArcNavigation,
@@ -25,8 +25,7 @@ import { isMac, shortcutKeys } from "./keys.ts"
 import { Spark } from "./Spark.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { displayAddress } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { displayAddress, firstGlyph } from "./tabs.ts"
 import { wordsOf } from "./Toast.ts"
 
 const LittleArcProps = Schema.Struct({ id: LittleArcId })
@@ -61,7 +60,10 @@ const navigate = (id: LittleArcId, navigation: LittleArcNavigation) =>
 
 const Favicon = (h: H, page: LittleArcPage) =>
 	page.favicon === null
-		? h.span.class("favicon placeholder").children((page.title || displayAddress(page.url)).slice(0, 1))
+		? h.span
+				.class("favicon placeholder")
+				.attr("aria-hidden", "true")
+				.children(firstGlyph(page.title || displayAddress(page.url)))
 		: h.img.class("favicon").attrs({ src: page.favicon, alt: "" })
 
 const Said = (h: H, toast: Toast) => {
@@ -93,55 +95,55 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null) =>
 			.children(said !== null && Said(h, said)),
 	)
 
-const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null, mac: boolean) =>
-	h.div
-		.class("little-arc-toolbar", !mac && "windows-caption")
-		.style({ height: `${LITTLE_ARC_TOOLBAR_HEIGHT}px` })
-		.children(
-			mac && h.div.class("traffic-lights"),
-			h.button
-				.class("icon-button")
-				.attrs({ title: "Back", "aria-label": "Back" })
-				.disabled(!page.canGoBack)
-				.on("click", LittleArcMessage.ClickedBack())
-				.children(Icon(h, "back")),
-			h.button
-				.class("icon-button")
-				.attrs({ title: "Forward", "aria-label": "Forward" })
-				.disabled(!page.canGoForward)
-				.on("click", LittleArcMessage.ClickedForward())
-				.children(Icon(h, "forward")),
-			h.button
-				.class("icon-button", page.loading && "loading")
-				.attrs({ title: "Reload", "aria-label": "Reload" })
-				.on("click", LittleArcMessage.ClickedReload())
-				.children(Icon(h, "reload")),
-			Site(h, page, said),
-			ModStrip(h, browser, "littleArc", (id, command) => LittleArcMessage.ClickedMod({ id, command })),
-			h.button
-				.class("icon-button")
-				.attrs({ title: "Copy Link", "aria-label": "Copy Link" })
-				.on("click", LittleArcMessage.ClickedCopyLink())
-				.children(
-					Icon(h, page.toast?.kind === "CopiedUrl" ? "check" : "link"),
-					page.toast?.kind === "CopiedUrl" && Spark(h),
-				),
-			h.button
-				.class("little-arc-open")
-				.attrs({
-					title: "Move this page into Bark's window as a tab",
-					"aria-keyshortcuts": mac ? "Meta+O" : "Control+O",
-				})
-				.on("click", LittleArcMessage.ClickedOpenInBark())
-				.children(
-					h.span.children("Open in Bark"),
-					// Its shortcut, as Arc shows its own; making the window big does the same.
-					h.span
-						.class("little-arc-keys")
-						.attr("aria-hidden", "true")
-						.children(shortcutKeys("⌘O", mac).map((key) => h.kbd.children(key))),
-				),
-		)
+const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null) => {
+	const mac = isMac(browser)
+	const drawn = drawsOwnButtons(browser.windowButtons)
+	return h.div.class("little-arc-toolbar", drawn && "windows-caption").children(
+		!drawn && h.div.class("traffic-lights"),
+		h.button
+			.class("icon-button")
+			.attrs({ title: "Back", "aria-label": "Back" })
+			.disabled(!page.canGoBack)
+			.on("click", LittleArcMessage.ClickedBack())
+			.children(Icon(h, "back")),
+		h.button
+			.class("icon-button")
+			.attrs({ title: "Forward", "aria-label": "Forward" })
+			.disabled(!page.canGoForward)
+			.on("click", LittleArcMessage.ClickedForward())
+			.children(Icon(h, "forward")),
+		h.button
+			.class("icon-button", page.loading && "loading")
+			.attrs({ title: "Reload", "aria-label": "Reload" })
+			.on("click", LittleArcMessage.ClickedReload())
+			.children(Icon(h, "reload")),
+		Site(h, page, said),
+		ModStrip(h, browser, "littleArc", (id, command) => LittleArcMessage.ClickedMod({ id, command })),
+		h.button
+			.class("icon-button")
+			.attrs({ title: "Copy Link", "aria-label": "Copy Link" })
+			.on("click", LittleArcMessage.ClickedCopyLink())
+			.children(
+				Icon(h, page.toast?.kind === "CopiedUrl" ? "check" : "link"),
+				page.toast?.kind === "CopiedUrl" && Spark(h),
+			),
+		h.button
+			.class("little-arc-open")
+			.attrs({
+				title: "Move this page into Bark's window as a tab",
+				"aria-keyshortcuts": mac ? "Meta+O" : "Control+O",
+			})
+			.on("click", LittleArcMessage.ClickedOpenInBark())
+			.children(
+				h.span.children("Open in Bark"),
+				// Its shortcut, as Arc shows its own; making the window big does the same.
+				h.span
+					.class("little-arc-keys")
+					.attr("aria-hidden", "true")
+					.children(shortcutKeys("⌘O", mac).map((key) => h.kbd.children(key))),
+			),
+	)
+}
 
 export const LittleArc = LittleArcDef.make({
 	init: () => ({ browser: null, said: null }),
@@ -181,18 +183,11 @@ export const LittleArc = LittleArcDef.make({
 	view: (h, model) => {
 		const { browser } = model
 		const page = browser?.littleArcs.find((each) => each.id === h.props.id)
-		// It wears the theme of the profile it opened in, whichever the main window shows.
-		const owner = browser?.profiles.find((each) => each.id === page?.profile)
-		const themed =
-			browser === null || owner === undefined ? browser : { ...browser, themeId: owner.themeId }
 		return h.div
 			.class("little-arc")
-			.style(themeStyle(shownTheme(themed).backdrop))
 			.children(
 				h.div.class("backdrop"),
-				browser !== null &&
-					page !== undefined &&
-					Toolbar(h, browser, page, model.said, isMac(browser)),
+				browser !== null && page !== undefined && Toolbar(h, browser, page, model.said),
 			)
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

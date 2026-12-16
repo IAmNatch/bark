@@ -53,31 +53,6 @@ export const isLight = (color: ThemeColor) => {
 }
 
 /**
- * The bar's colours on a page whose top edge is `color`: the edge's own, with text and hovers that read
- * on it. A page with none known keeps the bar's colours from the stylesheet.
- */
-export const barStyle = (color: ThemeColor | null): Record<string, string> => {
-	if (color === null) return {}
-	const light = isLight(color)
-	const ink = light ? "0 0 0" : "255 255 255"
-	// Mid-tones need solid ink. Move their hover towards the paper so it preserves contrast.
-	const luminance = luminanceOf(color)
-	const extreme = light ? luminance > 0.62 : luminance < 0.045
-	const wash = extreme ? ink : light ? "255 255 255" : "0 0 0"
-	return {
-		"--bar": color,
-		"--bar-text": extreme ? `rgb(${ink} / 88%)` : `rgb(${ink})`,
-		"--bar-muted": extreme ? `rgb(${ink} / 80%)` : `rgb(${ink})`,
-		"--bar-hover": `rgb(${wash} / 8%)`,
-		"--bar-pressed": `rgb(${wash} / 14%)`,
-		"--accent": "var(--bar-text)",
-		"--focus": "var(--bar-text)",
-		"--card": "var(--bar-pressed)",
-		"--bar-scheme": light ? "light" : "dark",
-	}
-}
-
-/**
  * Where a card hangs from the address, in the window: a little way along the site's name, and the
  * address's bottom edge. With the address in the sidebar and the sidebar hidden there is nothing to hang
  * from, and the card sits detached at the page's top left.

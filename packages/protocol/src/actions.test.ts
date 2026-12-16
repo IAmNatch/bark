@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { ACTIONS, actionAvailable, actionOf, actionTitle, privateOnScreen } from "./actions.ts"
+import {
+	ACTIONS,
+	actionAvailable,
+	actionOf,
+	actionSupported,
+	actionTitle,
+	privateOnScreen,
+} from "./actions.ts"
 import {
 	extensionIdOf,
 	type BrowserState,
@@ -65,7 +72,6 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	site: null,
 	prompt: null,
 	signIn: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
@@ -91,6 +97,8 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	usageAsked: true,
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",
@@ -139,6 +147,50 @@ describe("actionAvailable", () => {
 				"ChangeAppIcon",
 			].toSorted(),
 		)
+	})
+
+	it("offers nothing a host says it cannot do, whatever else is so", () => {
+		const page = [tab("a", {})]
+		const whole = browser(page, {})
+		for (const id of ["OpenDevTools", "ViewSource", "ToggleAgentControl", "CheckForUpdates"] as const)
+			expect(actionAvailable(id, whole), id).toBe(true)
+		const limited = browser(page, {
+			unsupported: [
+				"DevTools",
+				"UiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"AgentControl",
+				"AppIcon",
+				"Updates",
+			],
+		})
+		const gone = ACTIONS.filter(({ id }) => !actionSupported(id, limited)).map(({ id }) => id)
+		expect(gone.toSorted()).toEqual(
+			[
+				"OpenDevTools",
+				"OpenUiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"ToggleAgentControl",
+				"InstallCommandLineTool",
+				"ChangeAppIcon",
+				"CheckForUpdates",
+				"RestartToUpdate",
+			].toSorted(),
+		)
+		for (const id of gone) expect(actionAvailable(id, limited), id).toBe(false)
+		expect(actionAvailable("Reload", limited)).toBe(true)
+		// A limit an action does not need takes nothing away.
+		expect(actionSupported("OpenDevTools", { unsupported: ["Sound", "SitePermissions"] })).toBe(true)
+	})
+
+	it("offers Add Extension only to a host that runs extensions, and Bark Store everywhere", () => {
+		expect(actionAvailable("AddExtension", browser([], {}))).toBe(true)
+		const rune = browser([], { unsupported: ["Extensions"] })
+		expect(actionSupported("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("ManageExtensions", rune)).toBe(true)
 	})
 
 	it("offers Close Private Profile only while there is one, and keeps it from what would keep its things", () => {

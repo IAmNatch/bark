@@ -1,8 +1,8 @@
 # The intro
 
-As Arc did, Bark opens with an animation and a sound the first time it launches: on grainy paper the mark
-is put together in ink (a dot, its counter, its stem), colour floods in behind it, and then the window opens
-through the mark's counter onto the browser, the cover crumbling away in grain. Its paper and ink are light
+On first launch, Bark plays a sound as the dog pops up on grainy paper, opens its eye, crouches
+and hops. The ear and hind leg appear as it springs up.
+Colour floods in behind it and the window opens through its eye onto the browser. Its paper and ink are light
 or dark as the window is. A click or any key skips it, and **Help > Replay Intro** (or Replay Intro in the
 command palette) shows it again. It is drawn in the overlay view (`Intro.ts`), and `intro.json` in the
 profile directory records that it has played.
@@ -14,10 +14,10 @@ steps on the same paper: the dog steps up out of the way and each step shows und
 at a time, with Return for its main button and **Not Now** to pass it by.
 
 - **Welcome to Bark**, which also asks whether to share anonymous usage (see [Usage data](privacy-and-telemetry.md)): it says
-  what is sent and what never is (including the daily anonymous count when sharing is off), with a switch,
-  on until it is turned off, and **What Bark shares**, which opens the privacy policy
-  (`barkbrowser.com/privacy`) in a Little Arc over the steps. The switch, as it stands, is the answer once
-  the user goes on from the step; nothing is sent before then.
+  what is sent and what never is (including the daily anonymous count when sharing is off), in a row with
+  a tick like the Arc step's, ticked until it is pressed, and **What Bark shares**, a link in the note under
+  it, which opens the privacy policy (`barkbrowser.com/privacy`) in a Little Arc over the steps. The tick,
+  as it stands, is the answer once the user goes on from the step; nothing is sent before then.
 - **Bring Arc with you**, on a computer that has Arc with something in it (macOS and Windows): its tabs
   (Favorites and every space's pinned tabs), its sign-ins (macOS) and its extensions, each to tick or leave.
   It is the import sheet's import in three ticks, and File → Import from Arc… still has every space and
@@ -36,18 +36,36 @@ the command palette) shows it again; **Replay Intro** plays the intro without it
 
 The shell says the intro has steps after it (`Overlay.Intro.onboarding`) and reads Arc and looks for
 Chrome while the dog is built, into the same `BrowserState.arcImport` and `BrowserState.chromiumImport`
-the sheets show. `Intro.ts` draws the cover and the dog,
-`Onboarding.ts` the steps, and `onboarding-steps.ts` says which of them a launch has.
+the sheets show. The shared Effect UI program owns the phases, skip behavior and step decisions.
+[Onboarding](../apps/ui/src/Onboarding.ts) reads the same browser state on both renderers.
 
-Before the dog is built, the cover holds still for a moment and everything after it is rehearsed under
-it: the build, the opening and every step are drawn once at an opacity no screen shows. The first time a
-Mac draws a kind of thing, its GPU first builds what it draws it with, and holds every frame while it
-does; a first launch is the first time for all of it. Rehearsed, that happens while nothing moves, and
-the cover waits for its frames to come evenly again (four seconds at most) before the first beat. What
-moves on a step only slides and fades, and what can be pressed keeps a layer of its own, so the
-compositor runs a step without the page's main thread.
+## Rune on macOS
+
+[Rune](../apps/ui/native/rune/src/intro.rs) draws the paper, colour, grain and dog using cached
+textures. [Welcome](../apps/ui/src/rune/Welcome.ts) lays out the controls and live theme preview.
+The build waits for the first cover frame. On macOS 14 and later, a Metal display link supplies
+a drawable and the target presentation time for each frame. All tracks sample that same time.
+Rune prepares the mark and bloom textures while the paper is still and rests between steps.
+The silhouette grows from just below its centre. It pivots at the paws during the hop and
+crossfades to the [full mark](../assets/brand/mark-color.svg). During the reveal only the
+dog enlarges, with its eye fixed over the opening.
+[Core Animation](../apps/ui/native/rune/Intro.swift) opens a grainy mask through the eye over
+the live browser. Reduce Motion replaces the hop and reveal with fades.
+A serial audio queue prepares, plays and fades the startup sound off the main thread.
+
+Run `bun run test:rune:native` to exercise first launch on a temporary profile with muted audio. It logs
+frame submission times by phase, including time waiting for a Metal drawable. Where available,
+it also reports frame intervals from Metal presentation timestamps. Rune stops drawing the dog once the
+clear part of the mask covers it. The compositor finishes the reveal. Rune wakes once, when the mask
+has cleared the window, to draw an empty frame, so that no cover is left under the mask when it comes off.
+
+## Electron
+
+The web renderer rehearses the build, opening and steps under the still cover to warm its shaders.
+It waits for even frames for up to four seconds before starting the first beat.
+
+## Sound
 
 The sound is `apps/ui/public/intro.mp3`: ["Startup sound computer"](https://freesound.org/people/xkeril/sounds/827123/)
 by xkeril, from Freesound, which its author put in the public domain (CC0). The animation is timed to its
-notes: the beats (`INTRO_BEATS` in `introBeats.ts`) are defined once, and the animation's CSS takes its
-timing from them.
+notes: the beats (`INTRO_BEATS` in `introBeats.ts`) are defined once, and both renderers follow them.

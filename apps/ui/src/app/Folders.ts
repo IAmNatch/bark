@@ -143,7 +143,6 @@ function FolderView(
 				.on("contextmenu", ({ x, y }) => AppMessage.RightClickedFolder({ id: folder.id, x, y }), {
 					preventDefault: true,
 				})
-				.style({ viewTransitionName: pane.named(folder.id) ? `folder-${folder.id}` : "none" })
 				.children(FolderHeading(h, folder, pane)),
 			// What it holds stays drawn while it is collapsed, folded to nothing, so it opens and closes
 			// in place. Folded, it takes no pointer or keyboard, and none of it glides or takes a drop.
@@ -179,13 +178,12 @@ function FolderView(
 		)
 }
 
-/** What a collapsed folder's hidden rows are drawn with: none of them glides, takes a drop or is renamed. */
+/** What a collapsed folder's hidden rows are drawn with: none of them takes a drop or is renamed. */
 const foldedPane = (pane: Pane): Pane => ({
 	...pane,
 	dropSlot: null,
 	renaming: null,
 	renamingTab: null,
-	named: () => false,
 })
 
 /** A collapsed folder's active tab, which it still shows under its header, as Arc's does. */

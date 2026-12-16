@@ -4,7 +4,7 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
-import { hasOverlay } from "./state.ts"
+import { drawsOwnButtons, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
@@ -173,8 +173,34 @@ const splitTabsOf = (state: BrowserState, tab: Tab) =>
 export const privateOnScreen = (state: BrowserState): boolean =>
 	state.profiles.some((each) => each.id === state.activeProfileId && each.private)
 
+/** The actions that are nothing without something a host may lack (`HostFeature`). */
+const ACTION_NEEDS = new Map<ActionId, HostFeature>([
+	["OpenDevTools", "DevTools"],
+	["OpenUiDevTools", "UiDevTools"],
+	["ViewSource", "ViewSource"],
+	["PictureInPicture", "PictureInPicture"],
+	["ToggleAgentControl", "AgentControl"],
+	["InstallCommandLineTool", "AgentControl"],
+	["ChangeAppIcon", "AppIcon"],
+	["CheckForUpdates", "Updates"],
+	["RestartToUpdate", "Updates"],
+	["AddExtension", "Extensions"],
+])
+
+/**
+ * Whether this host can run the action at all. One it cannot is offered nowhere: not in the palette, the
+ * menus or the shortcuts sheet, where an action that is only unavailable for now still shows.
+ */
+export const actionSupported = (id: ActionId, state: Pick<BrowserState, "unsupported">): boolean => {
+	const needs = ACTION_NEEDS.get(id)
+	return needs === undefined || supports(state, needs)
+}
+
 /** Whether the action can do anything now: most need an active tab, some more than that. */
-export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
+export const actionAvailable = (id: ActionId, state: BrowserState): boolean =>
+	actionSupported(id, state) && availableNow(id, state)
+
+const availableNow = (id: ActionId, state: BrowserState): boolean => {
 	const tab = activeTabOf(state)
 	const inPrivate = privateOnScreen(state)
 	return Match.value(id)
@@ -188,6 +214,7 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"SwitchAddressBar",
 				"ToggleFullScreen",
 				"OpenUiDevTools",
+				"ChangeAppIcon",
 				"ShowDownloads",
 				"ToggleAgentControl",
 				"InstallCommandLineTool",
@@ -247,8 +274,6 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"ImportBookmarks",
 				"ShowOnboarding",
 				"ShowArchive",
-				// Nothing installed while it is open would stay.
-				"AddExtension",
 				() => !inPrivate,
 			),
 			// Peek's page, kept as a tab; a Little Arc's moves into the main window before this is asked.
@@ -277,13 +302,10 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 			// where Restart to Update is.
 			Match.when("CheckForUpdates", () => !(state.update.manual && updateBusy(state.update.status))),
 			Match.when("RestartToUpdate", () => UpdateStatus.guards.Ready(state.update.status)),
-			// The Dock is macOS's: where the system draws the window's buttons, not Bark.
-			Match.when(
-				"ChangeAppIcon",
-				() => state.windowButtons === "System" || state.windowButtons === "FullScreen",
-			),
 		)
 		.pipe(
+			// Nothing installed while the Private profile is open would stay.
+			Match.when("AddExtension", () => !inPrivate),
 			Match.when(
 				"ResetSidebarWidth",
 				() => state.sidebarVisible && state.sidebarWidth !== SIDEBAR_WIDTH,
@@ -325,7 +347,7 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
-		Match.value(nextAddressBar(state.addressBar, state.windowButtons === "Windows")).pipe(
+		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(
 			Match.when("Sidebar", () => "Move Address Bar to Sidebar"),
 			Match.when("TopBar", () => "Move Address Bar to Top"),
 			Match.when("Unified", () => "Use Unified Top Bar"),

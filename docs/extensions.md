@@ -1,96 +1,151 @@
-# Extension support (Electron 45.5, electron-chrome-extensions 4.10)
+# Chrome extensions
 
-For Bark’s own extension format, see [Bark mods](mods.md). The [1Password mod](mods.md#use-1password)
-uses the official extension installed in the current profile. With version 8.12.48.25 in an isolated
-profile, the sidebar, Settings and palette all opened or resumed setup. After a restart and 38 seconds
-idle, the worker was running on activation and **Continue** reached **Start setup**. Electron logged
-startup and runtime messaging warnings. Account sign-in, desktop pairing, passkeys and autofill remain
-unverified.
+Chrome extensions run on Bark's Chromium pages. WebKit pages run none: a site that `site-engines.ts`
+sends to WebKit gets no content scripts and no blocking, and an extension's popup cannot see it.
 
-Tried in a dev Bark on a fresh profile: each one installed, its service worker started with no errors at
-launch, after a relaunch and when woken from idle, its content scripts ran on a page, and its toolbar popup
-opened. The extensions in Settings' one-click list are the first six.
+Chromium in Bark is CEF 158 (Chromium 158.0.8127.108). What follows is what CEF gives, what Bark builds
+on it, and what it cannot do.
 
-| Extension             | Worker    | Result                                                                       |
-| --------------------- | --------- | ---------------------------------------------------------------------------- |
-| uBlock Origin Lite    | ES module | Works: blocks trackers (static and dynamic rules), popup shows the site      |
-| 1Password             | ES module | Works: worker runs, onboarding opens, content scripts run; sign-in untried   |
-| Bitwarden             | classic   | Works: worker runs, popup opens, content scripts run; sign-in untried        |
-| Dark Reader           | classic   | Works: darkens pages, popup opens                                            |
-| Grammarly             | classic   | Works: worker runs, popup opens, content scripts run                         |
-| React Developer Tools | classic   | Works: worker runs, popup opens, content scripts run; DevTools panel untried |
-| Vimium                | ES module | Works: link hints come up (through its worker), popup opens                  |
+## What CEF 158 has
 
-uBlock Origin Lite and 1Password used to stop at their first top-level line that read an API
-`electron-chrome-extensions` adds (`browser.commands`, `browser.windows`). That was not their ES module
-workers: both take Chromium's own `browser` namespace when there is one, and the library adds its APIs to
-`chrome` alone. The extensions' preload makes `browser` the same object as `chrome`
-(`apps/shell/src/extension-preload.ts`), which starts them both.
+CEF removed its own extension API (`CefRequestContext::LoadExtension`, `cef_extension.h`) when it went
+to Chrome's runtime. Its headers and the `cef` crate have nothing for extensions now. Chrome's own
+extension system still runs inside it, once per Chrome profile (a request context with a `cache_path`):
+it loads extensions, runs their service workers and content scripts, and keeps them across launches.
+Nothing in CEF reaches it, so Bark goes through Chrome's own pages.
 
-Dashlane offered to fill nothing: it analyses a page's fields only in a tab it is told is active, by the
-`sender.tab` of its content script's messages or by `tabs.onHighlighted`. Electron's `sender.tab` says
-every tab is inactive and in window 0, and nothing fired `tabs.onHighlighted`. The same preload has
-`sender.tab` say whether the tab is active and which window it is in, and fires `tabs.onHighlighted` with
-`tabs.onActivated`, as Chrome does; `tabs.get` and `tabs.query` call the active tab, and only it,
-highlighted and selected. `bark extension-logs <id>` shows what an extension's worker and content scripts
-log (see [Agents](agents.md)).
+Every Bark page is a CEF browser inside a view of Bark's window. On macOS a browser given a parent view
+is always Alloy-style (`cef_types_mac.h`), and Chrome's extension system treats an Alloy browser as half
+a tab:
 
-1Password's popup could hang on "Loading…" with its accounts' icons. It talks to the 1Password app over
-native messaging, and `electron-chrome-extensions` 4.10 read each chunk of the app's output as exactly one
-message: a reply split across chunks failed to parse and was lost, a second message in the same chunk was
-dropped, and messages it sent were sized in UTF-16 units instead of bytes. `patches/` (Bun's
-`patchedDependencies`) frames both directions by their 4-byte length.
+- Content scripts run in it, `declarativeNetRequest` rules apply to it, and an extension's messages
+  from it carry a tab id (`sender.tab.id`). `tabs.get`, `tabs.update` and `tabs.sendMessage` work with
+  that id.
+- It is in no window (`windowId` -1). `tabs.query`, `windows.*` and the tab events
+  (`tabs.onActivated`, `onUpdated`, `onCreated`) never see it.
+- Chrome's UI for extensions is a Chrome window's: its toolbar, its popups, its install prompt, its
+  context menu items and its side panel. An Alloy browser has none of it, and Alloy pages refuse
+  `chrome://extensions`.
 
-It also stayed on a loader when the 1Password app was not running. Chrome keeps an extension's service worker
-running while it has a native port open; Electron stopped 1Password's after 30 idle seconds. An alarm then
-woke it every minute, and it reconnected from scratch. A popup opened while the worker was starting lost its
-request to launch the app, so nothing launched it until the app was opened by hand. Each worker also left its
-`1Password-BrowserSupport` process running, hundreds a day. The same patch keeps a worker alive while it has a
-native port open (`ServiceWorkerMain.startTask`), and closes a port's host when its worker stops or its page
-goes away. It also closes a `runtime.sendNativeMessage` host once it has answered, and rejects the call if the
-host exits without answering.
+The DevTools protocol's `Extensions` domain (`loadUnpacked`, `uninstall`, `triggerAction`) only runs on
+the browser target, which a page's session cannot reach, and it loads into the default profile only.
 
-An extension that set its toolbar badge for a tab (say a mark on the tab it just acted on, from
-`action.onClicked`) showed nothing there once it had also set a badge for all tabs, even an empty one: the
-library's `<browser-action>` let the global badge text, colour, title and icon win over the tab's. The patch
-puts the tab's values first, as Chrome does, and falls back to the global ones where the tab has none or
-cleared its own, both on the button and in `action.getBadgeText`, `getTitle` and the other getters.
+## How Bark runs them
 
-Still missing, for any extension that calls them: `chrome.storage.managed` (Grammarly waits on it and
-carries on), and `contextMenus.update` and `extension.isAllowedFileSchemeAccess`, which log that they are
-not implemented yet.
+`apps/shell/native/chromium/src/extensions.rs` keeps one hidden Chrome-style browser per profile, open on
+`chrome://extensions` (a top-level window at -10000,-10000, `hidden`). Its page has
+`chrome.developerPrivate` and `chrome.management`, which list, load, turn on or off and remove
+extensions. `developerPrivate.loadUnpacked` asks for a folder with a file dialog, which the keeper
+answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and one of `list`, `load`,
+`remove` or `enable`. A profile without extensions makes no keeper.
 
-## Side panels
+`apps/shell/src/engine/chromium/extensions.ts` is the `Extensions` contract on top of it:
 
-Neither Electron nor `electron-chrome-extensions` has `chrome.sidePanel`, so an extension built around one
-would throw as its worker started, and its toolbar button, which has no popup, would do nothing. Bark
-answers `chrome.sidePanel` itself for an extension with the `sidePanel` permission
-(`apps/shell/src/side-panel-preload.ts`, which runs before the library freezes `chrome`, and
-`apps/shell/src/engine/electron/side-panels.ts`): `setPanelBehavior`, `getPanelBehavior`, `setOptions`,
-`getOptions`, `open`, `close` and `getLayout`.
+- **Installing from the Chrome Web Store.** The shell downloads the package from the store's update
+  service, reads the CRX (`crx.ts`) and checks its signatures as Chrome does for the store (every
+  proof holds, the developer's RSA key makes the id, and the store's own ECDSA key signed it; CRX2 is
+  refused), shows the person what it asks for (`approveInstall`), unpacks it
+  into `<profile>/Extensions/<id>/<version>_0` with the store's public key in the manifest's `key`, and
+  loads that folder. The key keeps the store's id, which native messaging hosts and the sites that
+  talk to an extension know it by. The store's signatures (`_metadata/`) are left out, as Chrome
+  refuses them in an unpacked folder. Settings installs by id or store address; the Arc import installs
+  Arc's store extensions this way.
+- **Starting.** Chrome remembers what it loaded. As a profile starts, the shell loads any folder in
+  its `Extensions` that Chrome lost, and the lender's for the Private profile.
+- **Listing, turning on or off, removing.** Read from Chrome each time something changes; removing an
+  extension removes its folder too.
+- **Toolbar buttons and popups.** A click opens the extension's popup page in a Chromium view of the
+  profile that the browser puts over its window, hanging from the button, sized to its content
+  within Chrome's 25–800 by 25–600. It closes on a press in a page, another tab, another profile, a
+  second click of its button or `window.close()`. Before its own scripts run, the popup is given
+  `tabs.query`, `windows.getCurrent` and `windows.getLastFocused` answered from Bark's tabs
+  (`popup-script.ts`), with the tab it was opened over active. An extension that declares `activeTab`
+  is also told that tab's address and title, as Chrome's grant would show them; one that does not is
+  told only what `tabs.get` gives it, as in Chrome.
+- **Tab ids.** CEF does not say which id Chrome's extensions know a Bark tab by. Bark's own small
+  extension (`tab-ids.ts`) is written into each profile with extensions and left out of the list. As a
+  popup opens, Bark gives each tab's page a fresh random token; the extension's content script hands it
+  to its service worker, and Chrome tells the worker which tab sent it. The popup asks the worker which
+  tab each token came from. The id never comes from the page itself: a page can keep its token back and
+  have no id, but cannot take another site's tab's, whose token it never sees.
+- **Tabs an extension opens.** `tabs.create`, `windows.create`, `runtime.openOptionsPage` and a welcome
+  page on install open in the keeper's hidden window. The keeper sends each address to the shell, which
+  opens it as a tab of Bark's, and closes Chrome's.
+- **Native messaging.** Chrome looks for host manifests in `NativeMessagingHosts` in its user data
+  folder, which is Bark's `Chromium` folder. As extensions start, and as one is installed or removed,
+  the shell copies there the manifests in Chrome's, Chromium's, Arc's, Brave's and Edge's folders that
+  name an extension the person installed in Bark (`allowed_origins`), so a host an app installed for
+  them starts for the same extension in Bark. One naming none is not copied, and a copy whose extension
+  has gone is removed.
 
-The panel docks at the right of the tabs, in a card with the extension's icon, name and a close button,
-and the tabs give it their room. A profile has one panel open at a time, as a Chrome window does: opening
-another extension's replaces it, and switching profiles shows the other profile's. Links it opens in a new
-tab open in its profile. Removing or turning off the extension closes it.
+## With Bark's build of CEF
 
-The toolbar button (or the Extensions menu item) opens and closes the panel when the extension asked for
-that with `setPanelBehavior({ openPanelOnActionClick: true })`. What an extension sets is saved with the
-profile (`side-panels.json` in its storage; a private window's is forgotten), as Chrome keeps it: Electron
-fires neither `runtime.onInstalled` nor `runtime.onStartup`, where extensions usually set it. For the same
-reason, the button of an extension that never set it, has a panel and does not listen to
-`action.onClicked` opens its panel too, where Chrome's would do nothing.
+`scripts/build-cef.sh` builds CEF with Bark's patches (`chromium/patches`). With them a page Bark makes
+Chrome style with a parent view is no Alloy browser but a tab of a real Chrome window: each Bark window
+has a Chrome `Browser` of its own per profile, whose window is Bark's (`bark_browser_window.mm`), with
+none of Chrome's UI. Bark still owns the window, the tabs and their order; Chrome is told which tab
+shows and which window has the key. `tabs.rs` finds the patch's functions in the framework, and with
+stock CEF everything above runs as before.
 
-Bark shares one fixed-width panel across tabs. It ignores per-tab options passed to
-`setOptions({ tabId })`.
+- **Tabs and windows.** Bark's tabs are in `tabs.query`, `windows.*` and the tab events, with the ids
+  the extensions see in `sender.tab.id`. A tab moved to another window moves to that window's `Browser`.
+- **Clicks.** A button's click is Chrome's (`ExtensionActionRunner::RunAction`): the extension is given
+  the tab (`activeTab`), and told of the click (`action.onClicked`) or its popup, as `action.setPopup`
+  last set it, opens in Bark's popup view. A button that asks for its side panel says Bark has none.
+- **Badges.** What a button shows over the selected tab (`action.setBadgeText` and its colour) is read
+  from Chrome as the tab changes and as the extension changes it, and drawn on its button.
+- **Listing, loading, removing, turning on or off.** Asked of the profile itself
+  (`bark_cef_extensions`), so there is no keeper window, whose `chrome://extensions` tab extensions
+  would see.
+- **Tabs an extension opens.** Chrome makes them in the Bark window's `Browser`; the shell is sent each
+  address (`StrayClient`) and opens it as a tab of Bark's, in front. The extension was told Chrome's tab,
+  which closes: an extension that keeps the id it made (`tabs.create`'s answer) loses track of it.
+- **Popups** are no tabs: an extension's popup page stays Alloy style, outside `tabs.query`.
+- **A page made before it is in a window** is a tab of the profile's Bark window last made key, or, with
+  none yet, of a `Browser` of no window, whose tabs the first window's `Browser` takes.
 
-## Pinned extensions and the Extensions menu
+Checked in a dev run of the Rune app on the patched framework (arm64): an `action.onClicked` extension
+heard its click with the tab, `scripting.executeScript` ran in it through `activeTab` alone, its
+`tabs.query` and `windows.getAll` saw one window with Bark's tabs and no keeper, its badge text and colour
+reached the button, and its `tabs.create` opened as a Bark tab. uBlock Origin Lite's popup opened through
+Chrome's click, showing `example.com` without `popup-script.ts`, and its badge showed its count. Still to
+check by hand: 1Password's popup (an agent is not let open a password manager) and moving a tab between
+two Bark windows.
 
-Extensions can be pinned to the address bar from Site Controls or Settings ▸ Extensions ▸ Chrome (saved per profile
-in `extensions.json`). As in Arc, the app menu's Extensions menu lists the profile on screen's extensions by
-name, with their icons. Choosing one clicks its toolbar button, pinned or not: its popup opens at the top
-right of the tab, or the extension hears `action.onClicked`. Under them, Add Chrome Extension… opens the Chrome Web
-Store in a new tab and Bark Store & Extensions… opens Settings ▸ Extensions. Select **Chrome** there to manage Chrome extensions. The command palette has both of those
-too, and typing `bark://extensions` or `chrome://extensions` in the address opens Settings ▸ Extensions as
-well (`bark://settings` and `chrome://settings/…` open Settings). The menu changes when you switch profiles
-or install or remove an extension.
+Still missing with the patch: `contextMenus` items, the side panel, keyboard `commands`, and the button's
+own menu.
+
+## Checked
+
+In a dev run of the Rune app (CEF 158.0.7):
+
+- uBlock Origin Lite (`ddkjiahejlhfcafbddmgiahcphecmpfh`) installed from the store, with its store id,
+  and was enabled after a restart. Its rules blocked `pagead2.googlesyndication.com` in a Bark tab while
+  `example.com` loaded. Its welcome page opened as a Bark tab.
+- Its popup opened at 273 by 223, showed `example.org`, filtering mode "optimal" and its controls, and
+  its `tabs.query({ active: true, currentWindow: true })` gave the Bark tab's id and address.
+- An unpacked extension in the profile's `Extensions` folder loaded as the profile started, and its
+  `runtime.sendNativeMessage` reached a test host through a manifest in `Chromium/NativeMessagingHosts`
+  and got its answer back.
+
+## What does not work
+
+- **Extensions on WebKit pages.** None run there.
+- **A button without a popup.** `action.onClicked` is sent by Chrome's toolbar, and there is no API to
+  send it; such a button says so when clicked. So do the extension's own toolbar menu and its keyboard
+  shortcuts (`commands`).
+- **`activeTab`.** Bark's button grants nothing. A popup that declares it is told the active tab's address and title, but
+  an extension that scripts the page or reads its contents through `activeTab` alone is refused, unless
+  it has host permission for the site.
+- **What Chrome draws.** Badges, `action.setIcon`, `action.setPopup` (the manifest's popup is shown),
+  `contextMenus` items, the side panel (`chrome.sidePanel`), install prompts from the Web Store's own
+  "Add to Chrome" button and Chrome's extension error log. Bark lists no menu items, no side panels and no
+  logs for Chromium.
+- **`tabs.query` outside a popup.** A service worker that queries tabs sees only the keeper's hidden
+  page; tab events never fire for Bark's tabs. Extensions that track tabs from their worker (tab
+  managers, session savers) do not work.
+- **Updates.** Chrome does not update an unpacked extension. Installing it again takes the store's
+  latest version.
+- **Hosts that check the browser.** Some native hosts accept only browsers they know by their code
+  signature (1Password's does); those refuse Bark's Chromium.
+- **A tab loaded before its profile's extensions.** It has no id for a popup until it loads again.

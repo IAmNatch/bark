@@ -1,11 +1,14 @@
 import { Schema } from "effect"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { normalizeRef } from "./index.ts"
 import { AgentChoiceJson, agentControlOn, socketDirProblem, socketPath, socketPid } from "./paths.ts"
 
 describe("socketPath", () => {
 	it("keeps the socket in the profile when the path is short enough", () => {
-		expect(socketPath("/Users/a/Bark", 42, "darwin")).toBe("/Users/a/Bark/Control/bark-42.sock")
+		expect(socketPath("/Users/a/Bark", 42, "darwin")).toBe(
+			join("/Users/a/Bark", "Control", "bark-42.sock"),
+		)
 	})
 
 	it("moves a long profile's socket to its own directory under the temp directory", () => {
