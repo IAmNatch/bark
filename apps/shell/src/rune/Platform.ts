@@ -1,11 +1,12 @@
 import type { linkInbox } from "../links.ts"
-import { Context, type Effect, type Option, type Scope } from "effect"
+import { Context, type Effect, type Layer, type Option, type Scope } from "effect"
 import type { BrowserState } from "@bark/protocol"
 import type { NativeEngine } from "../engine/portable/native.ts"
 import type { HostDesktop } from "../engine/portable/desktop.ts"
 import type { developmentBrowser } from "../runtime.ts"
 import type { SyncPlatform } from "../sync/host.ts"
 import type { NativeBridgeDefinition } from "./NativeBridge.ts"
+import type { CookieKey } from "../engine/cookie-store.ts"
 
 type Ask = NativeBridgeDefinition["ask"]
 type Write = NativeBridgeDefinition["write"]
@@ -30,6 +31,11 @@ export class RunePlatform extends Context.Service<
 			smoke: boolean,
 		) => HostDesktop
 		readonly sync?: (ask: Ask) => SyncPlatform
+		/**
+		 * The key the profiles' cookie stores in `root` are encrypted with: the login keychain's on macOS, a file the
+		 * desktop's secret store seals on Windows and Linux. Without one, a key made for the run, which keeps nothing.
+		 */
+		readonly cookieKey?: (root: string) => Layer.Layer<CookieKey>
 		readonly picture?: (ask: Ask, url: string, side: number) => Effect.Effect<Option.Option<string>>
 		readonly menu?: (
 			browser: { state: () => BrowserState; onChange: (listener: () => void) => () => void },

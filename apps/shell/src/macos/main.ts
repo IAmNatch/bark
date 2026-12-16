@@ -5,6 +5,7 @@ import { MacUpdater } from "./Updater.ts"
 import { revealLabel } from "../download-files.ts"
 import { macProfile, checkProfile } from "./profile.ts"
 import { RunePlatform } from "../rune/Platform.ts"
+import { keychainCookieKey } from "../engine/cookie-key.ts"
 import { Effect, Layer, Ref } from "effect"
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
@@ -73,6 +74,7 @@ await runRune(
 				updater: MacUpdater,
 				alert: askAtOnce,
 				sync: nativeSync,
+				cookieKey: () => keychainCookieKey,
 				picture: webPicture,
 				menu: installAppMenu,
 				desktop: ({ write, ask }, attached, smoke) => {

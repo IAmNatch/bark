@@ -1,5 +1,7 @@
 /** Exercise the real child window and engine without touching a user's profile or the network. */
-import { Data, Deferred, Effect } from "effect"
+import { Data, Deferred, Effect, Schema } from "effect"
+import { sealedCookieKey } from "../engine/cookie-key.ts"
+import { CookieKey } from "../engine/cookie-store.ts"
 import { mkdtempSync, rmSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
@@ -104,6 +106,25 @@ const smoke = Effect.gen(function* () {
 				.pipe(Effect.timeout("15 seconds"))) !== value
 		)
 			return yield* new SmokeFailed({ message: "Windows sync protection failed" })
+		// The cookie store's key, sealed by DPAPI in the profile: made once, the same key on the next launch.
+		const decodeText = Schema.decodeUnknownEffect(Schema.String)
+		const seal = {
+			protect: (value: string) =>
+				system.request({ op: "syncProtect", value }).pipe(Effect.flatMap(decodeText)),
+			unlock: (value: string) =>
+				system.request({ op: "syncUnlock", value }).pipe(Effect.flatMap(decodeText)),
+		}
+		const launch = Effect.gen(function* () {
+			const { key } = yield* CookieKey
+			return yield* key
+		}).pipe(
+			Effect.provide(sealedCookieKey(join(root, "cookie-store.key"), seal)),
+			Effect.map((key) => Buffer.from(key).toString("hex")),
+			Effect.timeout("30 seconds"),
+		)
+		const [first, second] = [yield* launch, yield* launch]
+		if (first !== second || first.length !== 64)
+			return yield* new SmokeFailed({ message: "The cookie store's key did not keep" })
 	}
 	const page = host.pages(chromium, root).transport
 	host.write(JSON.stringify({ op: "window", role: "main", id: 1, width: 1200, height: 800 }))

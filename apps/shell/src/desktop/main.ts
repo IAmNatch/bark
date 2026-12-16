@@ -1,8 +1,9 @@
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { existsSync } from "node:fs"
 import { forwardLink, receiveLinks } from "./activation.ts"
 import { webAddress } from "../web-address.ts"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
+import { sealedCookieKey } from "../engine/cookie-key.ts"
 import { homedir } from "node:os"
 import { linkInbox } from "../links.ts"
 import { chromium } from "../engine/chromium/engine.ts"
@@ -15,6 +16,7 @@ import { desktopProfile } from "./profile.ts"
 import { System } from "./System.ts"
 import { pictureBytes } from "./Pictures.ts"
 
+const decodeText = Schema.decodeUnknownEffect(Schema.String)
 const packaged = existsSync(resolve(import.meta.dirname, "installed"))
 const profile = desktopProfile(platform, homedir(), process.env, packaged)
 const desktopLayer = Layer.effect(
@@ -45,6 +47,14 @@ const desktopLayer = Layer.effect(
 			holdsQuit: true,
 			alert: system.alert,
 			sync: () => nativeSync(system.request),
+			// Sealed for this user by DPAPI on Windows and the Secret Service on Linux, as Bark Sync's secrets are.
+			cookieKey: (root) =>
+				sealedCookieKey(join(root, "cookie-store.key"), {
+					protect: (value) =>
+						system.request({ op: "syncProtect", value }).pipe(Effect.flatMap(decodeText)),
+					unlock: (value) =>
+						system.request({ op: "syncUnlock", value }).pipe(Effect.flatMap(decodeText)),
+				}),
 			picture: (ask, url, side) =>
 				webPicture(
 					() =>
