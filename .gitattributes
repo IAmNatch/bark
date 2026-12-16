@@ -1,0 +1,3 @@
+# Text is LF everywhere, as oxfmt writes it: a Windows checkout with core.autocrlf would otherwise get CRLF,
+# which every format run rewrites.
+* text=auto eol=lf
