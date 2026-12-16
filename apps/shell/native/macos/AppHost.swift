@@ -347,7 +347,16 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
       let id = event.window === content.window
         ? mainId : secondaryId(event.window)
     else { return event }
-    return beforePage(event, window: id) ? nil : event
+    if beforePage(event, window: id) { return nil }
+    // AppKit offers a ⌘ key to the key window's views before the menu bar. A headless run's window is never
+    // key, so a ⌘ key went to the menu bar first, and any item with that key took it from the page. Its own
+    // window has it first here, as a key window would.
+    if headless, let window = event.window, !window.isKeyWindow, event.modifierFlags.contains(.command),
+      window.performKeyEquivalent(with: event)
+    {
+      return nil
+    }
+    return event
   }
   // ⌃ let go after ⌃⇥: the tab switcher goes to the card it is on.
   NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in

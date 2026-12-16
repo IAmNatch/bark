@@ -63,6 +63,7 @@ import {
 	checkElectronSignIns,
 	checkExtensionPopup,
 	checkPageKeptKeys,
+	type KeptKeysUnchecked,
 	checkPageKeys,
 	checkPageMenu,
 	checkPages,
@@ -740,16 +741,32 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					page,
 					clickPage,
 					typeKey,
-					pagesName === "Chromium"
-						? Effect.map(menusOpened, ({ active }) =>
-								active
-									? undefined
-									: "Bark is not the active app, where Chromium takes them as typed",
-							)
-						: Effect.undefined,
+					Effect.map(menusOpened, ({ active }) =>
+						active
+							? undefined
+							: pagesName === "Chromium"
+								? "Bark is not the active app, where Chromium takes them as typed"
+								: "Bark is not the active app, and WebKit gives the Edit menu's keys to a key window",
+					),
 				)
 				// A page's use of Bark's keys wins, but for the keys that manage Bark.
-				yield* checkPageKeptKeys(page, clickPage, typeKey)
+				// A page's keeping a key and leaving it both need a key window, which a headless run's is not.
+				const leftUnchecked =
+					"Bark is not the active app, and a key the page left comes back through a key window"
+				yield* checkPageKeptKeys(
+					page,
+					clickPage,
+					typeKey,
+					Effect.map(menusOpened, ({ active }): KeptKeysUnchecked => {
+						if (active) return {}
+						if (pagesName === "Chromium")
+							return {
+								kept: "Bark is not the active app, where Chromium takes them as typed",
+								left: leftUnchecked,
+							}
+						return { left: leftUnchecked }
+					}),
+				)
 				// What a page asks of its browser beyond the checks above, after the keys, whose page has the keyboard from its own click (`tests/page-features.tsv`).
 				yield* checkFileUpload(page)
 				yield* checkPermissionPrompts(page)
