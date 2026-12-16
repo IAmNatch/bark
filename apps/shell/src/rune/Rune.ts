@@ -83,11 +83,14 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		let toolbarId: number | undefined
 		let secondaryWindow: number | undefined
 		let toastProbe = ""
+		/** What Rune's view heard of the smoke run's pointer moves (`testHover` in `Window.swift`). */
+		const hovered: Array<string> = []
 		/** What the native process read of a window for the smoke run, by the request's number (`Reader.swift`). */
 		const axAnswers = new Map<number, string>()
 		let receivedIcon = false
-		const replay =
-			smoke && process.env.BARK_RUNE_INPUT === "offscreen" ? offscreenInput(binary) : undefined
+		/** The shell's tree laid out by Rune off screen, for where its parts are in a smoke run. */
+		const layout = smoke ? offscreenInput(binary) : undefined
+		const replay = process.env.BARK_RUNE_INPUT === "offscreen" ? layout : undefined
 		let input: ((event: typeof Input.Type) => boolean) | undefined
 		/** Takes what the native process said that is the shell's; the rest is the page engine's. */
 		const heard = (said: RuneLine) =>
@@ -110,6 +113,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				},
 				Toast: ({ said }) => {
 					toastProbe = said
+				},
+				Hovered: ({ said }) => {
+					hovered.push(said)
 				},
 				Ax: ({ serial, answer }) => {
 					axAnswers.set(serial, answer)
@@ -447,7 +453,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				write((patch.snapshot ? "snapshot " : "patch ") + JSON.stringify(patch))
 				primaryPictures.patch(patch)
 				if (smoke) {
-					replay?.update(patch)
+					layout?.update(patch)
 					for (const item of patch.put) {
 						if (item.attrs.class?.split(" ").includes("new-button")) plus = item.id
 						if (item.attrs.label === "Log focus session, 1 / 4") compact = item.id
@@ -624,6 +630,33 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				yield* drawn(page)
 				console.log(
 					"The window drew the tab in front, a tab made behind and the one switched back to",
+				)
+				/**
+				 * The pointer moved through AppKit over a tab, over New Tab, into the page and out of the window,
+				 * while Rune's view holds the keyboard of a window that is not key, as it is whenever a popup, a
+				 * panel or another app is in front. AppKit gave Rune's view no move of its own then: a row stayed
+				 * lit where the pointer had been, while AppKit's tooltip showed the row the pointer was on.
+				 */
+				const size = browser.window.contentSize()
+				const middle = (id: number) => {
+					const rect = layout?.rect(id, size)
+					if (!rect) throw new Error("Missing Rune layout of node " + id)
+					return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 }
+				}
+				for (const [step, to] of [
+					["a tab", middle(button)],
+					["New Tab", middle(newTab)],
+					["the page", { x: size.width - 40, y: size.height / 2 }],
+					["out of the window", { x: -1, y: -1, out: true }],
+				] as const) {
+					const heard = hovered.length
+					write(JSON.stringify({ op: "testHover", id: windowId, ...to }))
+					yield* wait(() => hovered.length > heard)
+					if (hovered[heard] !== "heard")
+						return yield* Effect.die(`Rune's view did not hear the pointer move onto ${step}`)
+				}
+				console.log(
+					"Rune's view heard the pointer over two rows, into the page and out of the window",
 				)
 				const overlay = overlayId === undefined ? undefined : documents.get(overlayId)
 				const surface = overlayId

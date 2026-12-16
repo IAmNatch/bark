@@ -70,6 +70,7 @@ private final class SidebarClock: NSObject {
 }
 
 private let sidebarClock = SidebarClock()
+private var pointerRelay: PointerRelay?
 private let content = Pages()
 private let toast = ToastSurface(frame: .zero)
 // Accessibility traversal stops at a page, whose engine supplies its own tree.
@@ -89,8 +90,8 @@ public func attach(
   toast.surface = content
   parent.addSubview(toast)
   WindowTree.install(shell: parent, stack: content, toast: toast)
-  // Rune's view hears the pointer whoever has the keyboard (`Pointer.swift`).
-  PointerRelay.install(on: parent)
+  // Rune's view hears the pointer whoever has the keyboard and whichever window is key (`Pointer.swift`).
+  pointerRelay = PointerRelay.install(on: parent)
   content.publishAppearance()
   func publishMotion() {
     toast.updateMotion()
@@ -121,6 +122,7 @@ private struct RuneRenderer: RendererHost {
         FileHandle.standardOutput.write(Data("toast \(toast.probe())\n".utf8))
       }
     case "focusShell": window.makeFirstResponder(content.superview)
+    case "testHover": testHover(cmd, window)
     case "axRead", "axAct": _ = smokeReader(op, cmd, window)
     default:
       surfaces[id]?.receive(op, cmd)
@@ -147,4 +149,36 @@ public func click(_ id: Int32, _ x: Float, _ y: Float) {
       }
     }
   }
+}
+
+/// The smoke run's pointer moved over Rune's view to `x` `y`, or `out` of the window, as AppKit moves a
+/// person's: the relay's tracking area hears every move and exit, and AppKit itself gives a move to the
+/// key window's first responder only. Rune's view holds the keyboard meanwhile, and the window is taken
+/// for one that is not key, as whenever a popup, a panel or another app is in front. Says whether Rune's
+/// view heard it, so that what it draws under the pointer follows the pointer.
+private func testHover(_ cmd: Object, _ window: NSWindow) {
+  guard ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1", let relay = pointerRelay,
+    let shell = content.superview
+  else { return }
+  let out = cmd["out"] as? Bool ?? false
+  let location = shell.convert(NSPoint(x: cmd.number("x"), y: cmd.number("y")), to: nil)
+  let time = ProcessInfo.processInfo.systemUptime
+  let event =
+    out
+    ? NSEvent.enterExitEvent(
+      with: .mouseExited, location: location, modifierFlags: [], timestamp: time,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
+    : NSEvent.mouseEvent(
+      with: .mouseMoved, location: location, modifierFlags: [], timestamp: time,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+  guard let event else { return }
+  let held = window.firstResponder
+  if held !== shell { window.makeFirstResponder(shell) }
+  // Another window is key, so AppKit gives Rune's view nothing itself: only the relay can.
+  relay.isKey = { _ in false }
+  if out { relay.mouseExited(with: event) } else { relay.mouseMoved(with: event) }
+  relay.isKey = { $0.isKeyWindow }
+  let heard = relay.relayed === event
+  if held !== shell { window.makeFirstResponder(held) }
+  FileHandle.standardOutput.write(Data("hovered \(heard ? "heard" : "missed")\n".utf8))
 }

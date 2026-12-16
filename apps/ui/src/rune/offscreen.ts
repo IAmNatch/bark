@@ -85,13 +85,13 @@ export const offscreenInput = (binary: string) => {
 						"x" +
 						height,
 				)
-			return run.stdout
+			return { stdout: run.stdout, rect }
 		} finally {
 			rmSync(dir, { recursive: true, force: true })
 		}
 	}
 	const play = (id: number, size: Size, gesture: "tap" | "wheel") => {
-		const stdout = runFixture(id, size, gesture)
+		const { stdout } = runFixture(id, size, gesture)
 		const events = stdout
 			.split("\n")
 			.filter((l) => l.startsWith("event "))
@@ -111,6 +111,8 @@ export const offscreenInput = (binary: string) => {
 		check: (id: number, size: Size) => {
 			runFixture(id, size)
 		},
+		/** Where node `id` is laid out in a window of `size`: left, top, width and height. */
+		rect: (id: number, size: Size) => runFixture(id, size).rect,
 		click: (id: number, size: Size) => play(id, size, "tap"),
 		step: (id: number, size: Size) => play(id, size, "wheel"),
 	}
