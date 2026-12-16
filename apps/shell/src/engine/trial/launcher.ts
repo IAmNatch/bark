@@ -132,6 +132,9 @@ const run = async (engine: Engine) => {
 			BARK_RUNE_INPUT: input,
 			// Headless unless the build script was asked to show it (`scripts/rune.ts`).
 			BARK_HEADLESS: process.env.BARK_HEADLESS === "0" ? "0" : "1",
+			// Clear Key, which every Chromium has, watched as Widevine is, so the check site's player can fail
+			// on purpose and move its site to WebKit (`checkWidevineHandoff`).
+			BARK_WIDEVINE_KEY_SYSTEMS: "org.w3.clearkey",
 		},
 	})
 	children.add(child)

@@ -1,24 +1,109 @@
 import { describe, expect, it } from "vitest"
-import { bothEngines, defaultEngineOf, engineOf, savedSiteEngines, toggledEngine } from "./site-engines.ts"
+import {
+	bothEngines,
+	defaultEngineOf,
+	engineOf,
+	isMixedSite,
+	movedToWebKit,
+	savedSiteEngines,
+	siteOf,
+	toggledEngine,
+	widevineFailureMove,
+} from "./site-engines.ts"
 
 describe("Site engines", () => {
-	it("opens sites in Chromium unless their DRM needs FairPlay", () => {
-		expect(defaultEngineOf("https://example.com")).toBe("Chromium")
-		expect(defaultEngineOf("https://www.netflix.com")).toBe("WebKit")
-		expect(defaultEngineOf("https://tv.apple.com")).toBe("WebKit")
-		expect(defaultEngineOf("https://apple.com")).toBe("Chromium")
-		expect(defaultEngineOf("https://notnetflix.com")).toBe("Chromium")
-		expect(defaultEngineOf("not a url")).toBe("Chromium")
+	it.each([
+		["https://example.com", "Chromium"],
+		["https://www.netflix.com", "WebKit"],
+		["https://tv.apple.com", "WebKit"],
+		["https://apple.com", "Chromium"],
+		["https://notnetflix.com", "Chromium"],
+		["not a url", "Chromium"],
+		["file:///Users/me/netflix.com", "Chromium"],
+		// The services Cra adds: players, not the domains other sites sign in through.
+		["https://open.spotify.com/track/1", "WebKit"],
+		["https://accounts.spotify.com/login", "Chromium"],
+		["https://spotify.com", "Chromium"],
+		["https://listen.tidal.com/", "WebKit"],
+		["https://login.tidal.com/", "Chromium"],
+		["https://www.deezer.com/en/", "WebKit"],
+		["https://connect.deezer.com/oauth", "Chromium"],
+		["https://www.crunchyroll.com/watch/1", "WebKit"],
+		["https://www.hotstar.com/in", "WebKit"],
+		["https://www.jiohotstar.com/", "WebKit"],
+		["https://www.joyn.de/play", "WebKit"],
+		["https://www.joyn.at/", "WebKit"],
+		["https://joyn.ch/", "WebKit"],
+		["https://www.rakuten.tv/uk", "WebKit"],
+		["https://open.spotify.com.", "WebKit"],
+		["https://v.qq.com/x/cover", "WebKit"],
+		["https://www.skyshowtime.com/", "WebKit"],
+		["https://www.nowtv.com/", "WebKit"],
+		["https://www.wowtv.de/", "WebKit"],
+		["https://www.showmax.com/", "WebKit"],
+	] as const)("opens %s in %s by default", (url, engine) => {
+		expect(defaultEngineOf(url)).toBe(engine)
 	})
 
-	it("keeps a choice away from the default and forgets one back to it", () => {
+	it.each([
+		["https://www.amazon.com/gp/video/detail/B0X/ref=x?autoplay=1", "WebKit"],
+		["https://www.amazon.com/gp/video", "WebKit"],
+		["https://www.amazon.co.uk/gp/video/storefront", "WebKit"],
+		["https://music.amazon.com/albums/x", "WebKit"],
+		["https://music.amazon.de/", "WebKit"],
+		["https://www.amazon.com/", "Chromium"],
+		["https://www.amazon.com/dp/B0X", "Chromium"],
+		["https://www.amazon.com/gp/videogames", "Chromium"],
+		["https://www.amazon.com/ap/signin?openid.return_to=x", "Chromium"],
+		["https://www.amazon.dk/gp/video", "Chromium"],
+		["https://www.amazon.com/GP/Video/detail/B0X", "WebKit"],
+	] as const)("opens Amazon's %s in %s by its path", (url, engine) => {
+		expect(defaultEngineOf(url)).toBe(engine)
+	})
+
+	it("keeps a choice for Prime Video apart from Amazon's shop", () => {
+		expect(siteOf("https://www.amazon.com/gp/video/detail/1")).toBe("amazon.com/gp/video")
+		expect(siteOf("https://www.amazon.com/dp/B0X")).toBe("amazon.com")
+		const chromium = toggledEngine(new Map(), "https://www.amazon.com/gp/video/detail/1")
+		expect(engineOf(chromium, "https://www.amazon.com/gp/video", bothEngines)).toBe("Chromium")
+		expect(engineOf(chromium, "https://www.amazon.co.uk/gp/video", bothEngines)).toBe("WebKit")
+		const shop = toggledEngine(new Map(), "https://www.amazon.com/dp/B0X")
+		expect(engineOf(shop, "https://www.amazon.com/s?k=tv", bothEngines)).toBe("WebKit")
+		expect(engineOf(shop, "https://www.amazon.com/gp/video", bothEngines)).toBe("WebKit")
+	})
+
+	it("keeps a choice for a single name or an address, and for no other address under it", () => {
+		const local = toggledEngine(new Map(), "http://localhost:8123/")
+		expect(engineOf(local, "http://localhost:9000/page", bothEngines)).toBe("WebKit")
+		const ip = toggledEngine(new Map(), "http://127.0.0.1:8123/")
+		expect(engineOf(ip, "http://127.0.0.1/", bothEngines)).toBe("WebKit")
+		expect(engineOf(new Map([["0.0.1", "WebKit"]]), "http://127.0.0.1/", bothEngines)).toBe("Chromium")
+		expect(engineOf(new Map([["com", "WebKit"]]), "https://example.com/", bothEngines)).toBe("Chromium")
+	})
+
+	it("keeps a choice under the listed entry the page falls under", () => {
+		expect(siteOf("https://play.max.com/")).toBe("max.com")
+		const max = toggledEngine(new Map(), "https://play.max.com/")
+		expect(engineOf(max, "https://www.max.com/", bothEngines)).toBe("Chromium")
+		// Deezer's player is `www.deezer.com` alone: a choice for the rest of Deezer leaves it be.
+		const deezer = toggledEngine(toggledEngine(new Map(), "https://deezer.com/"), "https://deezer.com/")
+		expect(engineOf(deezer, "https://deezer.com/", bothEngines)).toBe("Chromium")
+		expect(engineOf(deezer, "https://www.deezer.com/en/", bothEngines)).toBe("WebKit")
+	})
+
+	it("keeps a choice either way, and a listed site moved back to WebKit goes back to its default", () => {
 		const webKit = toggledEngine(new Map(), "https://example.com")
 		expect(engineOf(webKit, "https://example.com", bothEngines)).toBe("WebKit")
-		expect(toggledEngine(webKit, "https://example.com").size).toBe(0)
+		const back = toggledEngine(webKit, "https://example.com")
+		expect(engineOf(back, "https://example.com", bothEngines)).toBe("Chromium")
+		// Taken back to Chromium, the site is kept there: its Widevine failing moves it no more.
+		expect(back.get("example.com")).toBe("Chromium")
 		const chromium = toggledEngine(new Map(), "https://www.netflix.com")
 		expect(engineOf(chromium, "https://www.netflix.com", bothEngines)).toBe("Chromium")
 		expect(engineOf(chromium, "https://netflix.com", bothEngines)).toBe("Chromium")
 		expect(engineOf(chromium, "http://netflix.com:8080", bothEngines)).toBe("Chromium")
+		expect(toggledEngine(chromium, "https://www.netflix.com").size).toBe(0)
+		expect(toggledEngine(new Map(), "about:blank").size).toBe(0)
 	})
 
 	it("opens a site whose rule names an engine the platform lacks in the engine it has", () => {
@@ -38,5 +123,57 @@ describe("Site engines", () => {
 		expect(savedSiteEngines.read(undefined).size).toBe(0)
 		expect(savedSiteEngines.read('{"sites":{"https://a.com":"Gecko"}}').size).toBe(0)
 		expect(savedSiteEngines.readable("{")).toBe("Unreadable")
+	})
+})
+
+describe("Widevine that fails", () => {
+	const kept = toggledEngine(toggledEngine(new Map(), "https://kept.example"), "https://kept.example")
+	const chosen = toggledEngine(new Map(), "https://chosen.example")
+
+	const keptSubdomain = new Map([["soundcloud.com", "Chromium" as const]])
+
+	it.each([
+		["a site with no choice", new Map(), "https://soundcloud.com/a/b", false, "Move"],
+		["a subdomain's page, kept under its site", new Map(), "https://www.soundcloud.com/a", false, "Move"],
+		["the Private profile", new Map(), "https://soundcloud.com/a", true, "Stay"],
+		["a site the person took back to Chromium", kept, "https://kept.example/film", false, "Stay"],
+		["a subdomain of a site kept in Chromium", keptSubdomain, "https://m.soundcloud.com/", false, "Stay"],
+		// A page that came to a WebKit site in Chromium (a link, a redirect, a tab open before it moved).
+		["a site the person already moved", chosen, "https://chosen.example/film", false, "Switch"],
+		["a listed service", new Map(), "https://www.netflix.com/watch/1", false, "Switch"],
+		["Prime Video under Amazon", new Map(), "https://www.amazon.com/gp/video/x", false, "Switch"],
+		["Amazon's shop", new Map(), "https://www.amazon.com/dp/B0X", false, "Move"],
+		["YouTube, a mixed site", new Map(), "https://www.youtube.com/watch?v=1", false, "Stay"],
+		["YouTube Music, which is not mixed", new Map(), "https://music.youtube.com/", false, "Move"],
+		[
+			"Fandango at Home, a mixed site",
+			new Map(),
+			"https://athome.fandango.com/content/browse/play/1",
+			false,
+			"Stay",
+		],
+		["Fandango's ticket shop", new Map(), "https://www.fandango.com/", false, "Move"],
+		["a page that is no web page", new Map(), "file:///film.html", false, "Stay"],
+	] as const)("%s: %s", (_name, choices, url, inPrivate, move) => {
+		expect(widevineFailureMove(choices, url, { private: inPrivate })).toBe(move)
+	})
+
+	it("moves the site to WebKit, every page of it", () => {
+		const moved = movedToWebKit(new Map(), "https://www.soundcloud.com/a/b")
+		expect(engineOf(moved, "https://soundcloud.com/", bothEngines)).toBe("WebKit")
+		expect(engineOf(moved, "https://example.com/", bothEngines)).toBe("Chromium")
+		// Taken back from Site Controls, it stays in Chromium.
+		const back = toggledEngine(moved, "https://soundcloud.com/")
+		expect(engineOf(back, "https://soundcloud.com/", bothEngines)).toBe("Chromium")
+		expect(widevineFailureMove(back, "https://soundcloud.com/", { private: false })).toBe("Stay")
+		// Its subdomains go with it.
+		expect(engineOf(moved, "https://m.soundcloud.com/", bothEngines)).toBe("WebKit")
+		expect(engineOf(back, "https://m.soundcloud.com/", bothEngines)).toBe("Chromium")
+	})
+
+	it("knows the mixed sites", () => {
+		expect(isMixedSite("https://m.youtube.com/watch?v=1")).toBe(true)
+		expect(isMixedSite("https://music.youtube.com/")).toBe(false)
+		expect(isMixedSite("https://notyoutube.com/")).toBe(false)
 	})
 })

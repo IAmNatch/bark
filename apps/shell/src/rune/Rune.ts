@@ -55,6 +55,7 @@ import {
 	checkPages,
 	checkScrolledDraw,
 	checkWidevine,
+	checkWidevineHandoff,
 	type PageKey,
 } from "../engine/trial/pages.ts"
 
@@ -660,6 +661,12 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					const tabs = browser.state().tabs.length
 					yield* checkWidevine(page.url())
 					yield* wait(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
+					if (browser.state().engineTrial?.sameWindow === true) {
+						yield* checkWidevineHandoff(page.url())
+						yield* wait(
+							() => browser.activeTabId() === id && browser.state().tabs.length === tabs,
+						)
+					}
 				}
 				/**
 				 * The tab in front is what the window draws, not whatever page is behind it: its page is in the
