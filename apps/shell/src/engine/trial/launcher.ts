@@ -97,7 +97,8 @@ const run = async (engine: Engine) => {
 	return false
 }
 
-const limit = 90_000 * engines.length
+// Each engine runs every check in about a minute here and up to three on a release runner, slower than the PR's.
+const limit = 150_000 * engines.length
 setTimeout(() => {
 	console.error("Engine trial timed out")
 	stop()
