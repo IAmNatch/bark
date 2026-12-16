@@ -100,6 +100,7 @@ const SECTIONS: ReadonlyArray<{
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
 
 /** A few extensions many people want, to install in one click. Their ids are the Web Store's. */
+const UBLOCK_LITE = "ddkjiahejlhfcafbddmgiahcphecmpfh"
 const POPULAR_EXTENSIONS: ReadonlyArray<{
 	readonly id: string
 	readonly name: string
@@ -107,7 +108,7 @@ const POPULAR_EXTENSIONS: ReadonlyArray<{
 	readonly tint: string
 }> = [
 	{
-		id: "ddkjiahejlhfcafbddmgiahcphecmpfh",
+		id: UBLOCK_LITE,
 		name: "uBlock Origin Lite",
 		blurb: "Blocks ads and trackers",
 		tint: "red",
@@ -925,6 +926,13 @@ const tintOf = (id: string) => {
 	return tints[sum % tints.length] ?? "green"
 }
 
+const extensionEngines = {
+	Available: "Chromium and WebKit",
+	Unavailable: "Chromium only",
+	Loading: "Starting in WebKit…",
+	Failed: "Chromium only · WebKit failed to load",
+} as const
+
 const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 	h.div.class("settings-row", "settings-extension").children(
 		LetterTile(h, extension.name, tintOf(extension.id)),
@@ -932,7 +940,11 @@ const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 			.class("settings-row-text")
 			.children(
 				h.span.class("settings-row-label").children(extension.name),
-				h.span.class("settings-row-detail").children(`Version ${extension.version}`),
+				h.span
+					.class("settings-row-detail")
+					.children(
+						`Version ${extension.version}${extension.webKit ? " · " + extensionEngines[extension.webKit] : ""}`,
+					),
 			),
 		h.div.class("settings-row-control").children(
 			h.span.class("settings-row-detail").children("In address bar"),
@@ -1491,6 +1503,19 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => 
 									ExtensionRow(h, extension, model.removing),
 								),
 							),
+				browser.extensions.some((each) => each.webKit === "Available" || each.webKit === "Loading") &&
+					h.p
+						.class("settings-store-note")
+						.children("Extension settings can differ between Chromium and WebKit."),
+				browser.extensions.some(
+					(each) =>
+						each.id === UBLOCK_LITE && (each.webKit === "Available" || each.webKit === "Loading"),
+				) &&
+					h.p
+						.class("settings-store-note")
+						.children(
+							"On startup, WebKit may load pages before uBlock Origin Lite starts blocking.",
+						),
 			),
 		h.section.class("settings-group").children(
 			h.h3.class("settings-group-title").children("Popular"),

@@ -52,6 +52,19 @@ it("keeps a failed report editable and sends only on explicit retry", () =>
 		}),
 	))
 
+it.each(["document", "field"])("closes the palette once on Escape from the %s", (source) =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
+			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+			yield* play.expect(field).toExist()
+			yield* source === "document" ? play.keydown("document", "Escape") : play.keydown(field, "Escape")
+			expect(shell.sent).toEqual([{ _tag: "CloseOverlay" }])
+		}),
+	),
+)
+
 it("opens a URL from the palette with Enter", () =>
 	run(
 		Effect.gen(function* () {

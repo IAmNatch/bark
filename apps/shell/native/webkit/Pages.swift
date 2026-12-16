@@ -179,7 +179,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   private var keySerial = 0
   private var keyReply: ((Any?, String?) -> Void)?
   init(
-    _ id: Int, _ profile: String, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?
+    _ id: Int, _ profile: String, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?, _ extensions: Bool
   ) {
     self.id = id
     let config = WKWebViewConfiguration()
@@ -189,6 +189,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       config.applicationNameForUserAgent = "Bark/1.0 Safari/605.1.15"
     }
     config.websiteDataStore = dataStore(profile, storeId)
+    if #available(macOS 15.4, *), extensions {
+      config.webExtensionController = ExtensionHost.get(profile, storeId)?.controller
+    }
     // Without it a video's full screen button, and `requestFullscreen`, do nothing.
     config.preferences.isElementFullscreenEnabled = true
     pagePreferences(config.preferences)
@@ -993,27 +996,62 @@ private func encodedSnapshot(_ image: CGImage, jpeg: Bool) -> String? {
   return bytes.base64EncodedString()
 }
 
+private func pageView(_ id: Int) -> WKWebView? {
+  if let tab = pages[id] { return tab.view }
+  if #available(macOS 15.4, *) {
+    return MainActor.assumeIsolated { ExtensionHost.popup(id) }
+  }
+  return nil
+}
+
 private func apply(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   let tab = pages[id]
-  let view = tab?.view
+  let view = pageView(id)
   let value = cmd["value"] as? Bool ?? false
   let serial = cmd["serial"] as? Int ?? 0
   let profile = cmd["profile"] as? String
   switch op {
+  case "extensions", "extensionTab":
+    if #available(macOS 15.4, *), let profile, let action = cmd["action"] as? String {
+      MainActor.assumeIsolated {
+        guard let host = ExtensionHost.get(profile, cmd["store"] as? String) else {
+          if serial != 0 { engineLine.reply(serial, [String]()) }
+          return
+        }
+        if action == "reconcile" {
+          host.reconcile(cmd["packages"] as? [[String: String]] ?? [], removed: cmd["removed"] as? String, serial: serial)
+        } else if let page = cmd["page"] as? Int, let window = cmd["window"] as? Int {
+          host.tab(action, page, window)
+        }
+      }
+    } else if serial != 0 { engineLine.reply(serial) }
   case "create":
     guard let profile else { return }
+    if let popup = cmd["extensionPopup"] as? Object {
+      if #available(macOS 15.4, *) {
+        MainActor.assumeIsolated {
+          guard let host = ExtensionHost.get(profile, cmd["store"] as? String) else {
+            return ExtensionHost.failed(id)
+          }
+          host.openPopup(id, popup)
+        }
+      } else { engineLine.emit("Failed", id, ["message": "WebKit extensions require macOS 15.4"]) }
+      return
+    }
     pages[id] = Tab(
       id, profile, cmd["store"] as? String, cmd["keyScript"] as? String,
-      cmd["mediaScript"] as? String)
+      cmd["mediaScript"] as? String, cmd["extensionTab"] as? Bool == true)
     engineLine.emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
   case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
   case "mediaSeek": if let seconds = (cmd["value"] as? NSNumber)?.doubleValue { tab?.mediaSeek(seconds) }
   case "dispose":
+    if #available(macOS 15.4, *), tab == nil { MainActor.assumeIsolated { ExtensionHost.dispose(id) } }
     agentForget(id)
     pages.removeValue(forKey: id)?.dispose()
   case "retire":
+    if #available(macOS 15.4, *), let profile { MainActor.assumeIsolated { ExtensionHost.retire(profile) } }
     if let profile, let store = stores.removeValue(forKey: profile) {
       if let watch = cookieWatches.removeValue(forKey: profile) { store.httpCookieStore.remove(watch) }
       transfers.retire(store)
@@ -1059,11 +1097,11 @@ private func apply(_ cmd: Object) {
       tab.view.load(URLRequest(url: url))
     }
   case "script":
-    guard let tab, let code = cmd["code"] as? String else {
+    guard let view, let code = cmd["code"] as? String else {
       engineLine.reply(serial, nil, invalid)
       return
     }
-    let world = tab.scriptWorld(cmd["world"] as? Int)
+    let world = tab?.scriptWorld(cmd["world"] as? Int) ?? .page
     let answer = { (result: Result<Any, Error>) in
       switch result {
       case .success(let value): engineLine.reply(serial, value)
@@ -1078,11 +1116,11 @@ private func apply(_ cmd: Object) {
     }
     // An expression run as a person's click whose promise is waited for: Picture in Picture and
     // playing media ask for both.
-    if cmd["gesture"] as? Bool == true {
-      tab.view.callAsyncJavaScript(
+    if cmd["gesture"] as? Bool == true || cmd["awaitPromise"] as? Bool == true {
+      view.callAsyncJavaScript(
         "return (\n\(code)\n)", arguments: [:], in: nil, in: world, completionHandler: answer)
     } else {
-      tab.view.evaluateJavaScript(code, in: nil, in: world, completionHandler: answer)
+      view.evaluateJavaScript(code, in: nil, in: world, completionHandler: answer)
     }
   case "capture":
     guard let view else {
@@ -1246,7 +1284,7 @@ var engineLine: EngineLine!
 public struct WebKitPages: PageHost {
   public func processIds() -> Set<Int> { Set(pages.values.compactMap { webProcessId($0.view) }) }
   public init(line: EngineLine) { engineLine = line }
-  public func view(_ id: Int) -> NSView? { pages[id]?.view }
+  public func view(_ id: Int) -> NSView? { pageView(id) }
   public func isPage(_ view: NSView) -> Bool { view is WKWebView }
   public func receive(_ command: Object) { apply(command) }
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {

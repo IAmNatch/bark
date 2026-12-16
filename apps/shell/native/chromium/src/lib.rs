@@ -1497,6 +1497,7 @@ fn evaluated(result: Result<Value, String>) -> Result<Value, String> {
 fn script(id: i64, serial: i64, cmd: &Value) {
     let code = string(cmd, "code").unwrap_or_default();
     let gesture = cmd.get("gesture").and_then(Value::as_bool) == Some(true);
+    let wait = gesture || cmd.get("awaitPromise").and_then(Value::as_bool) == Some(true);
     let world = cmd.get("world").and_then(Value::as_i64);
     let pending = Rc::new(Pending::new(serial));
     let run = move |id: i64, context: Option<i64>, pending: Rc<Pending>| {
@@ -1504,7 +1505,7 @@ fn script(id: i64, serial: i64, cmd: &Value) {
             "expression": code,
             "returnByValue": true,
             "userGesture": gesture,
-            "awaitPromise": gesture,
+            "awaitPromise": wait,
         });
         if let Some(context) = context {
             params["contextId"] = context.into();

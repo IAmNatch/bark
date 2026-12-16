@@ -24,7 +24,7 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Match, Schema, Stream } from "effect"
 import { ModFrame } from "./app/Widget.ts"
 import { Favicon, type Glyph, Icon } from "./Icon.ts"
@@ -553,7 +553,16 @@ export const PaletteNoDeps = PaletteDef.make({
 		CompletedWaitForExit: ($) =>
 			$.model.leaving === null ? $.model : $.evolve(EXITED).run(finishExit).run(scrollToTop),
 	},
-	subscriptions: () => [
+	subscriptions: ({ model }) => [
+		// Escape can reach the document before the field takes focus. The field
+		// cancels the key when it handles it, and mods own their Back action.
+		isOpen(model) &&
+			!(hasOverlay(model.browser, "Palette") && model.browser.overlay.mod) &&
+			HtmlSubscription.onDocument("keydown", ({ key, composing, defaultPrevented }) =>
+				key === "Escape" && !composing && !defaultPrevented
+					? PaletteMessage.PressedKey({ key })
+					: undefined,
+			),
 		Subscription.make(
 			"browserState",
 			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(

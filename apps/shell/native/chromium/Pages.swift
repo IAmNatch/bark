@@ -243,11 +243,31 @@ private func chromiumPage(_ cmd: Object) {
     // A tab just opened may have no renderer's view yet: it is looked for again once Chromium focused it.
     if !focused { DispatchQueue.main.async { _ = focusPage(view) } }
   case "dispose":
+    // CEF can clear the window's first responder as it closes a background page.
+    // Remember the renderer that actually had the keyboard, including when a
+    // hidden window has no key window. Never take focus from a new responder.
+    let focused = chromiumViews.values.first { other in
+      guard other !== view, let responder = other.window?.firstResponder as? NSView else {
+        return false
+      }
+      return responder.isDescendant(of: other)
+    }
+    let window = focused?.window
+    let responder = window?.firstResponder as? NSView
     // The container leaves the window now, and is let go once Chromium's browser is gone from it.
     chromiumDismiss(id)
     view?.removeFromSuperview()
     chromiumViews.removeValue(forKey: id)
     forward(nil)
+    if let focused, let window, let responder {
+      DispatchQueue.main.async { [weak focused, weak window, weak responder] in
+        guard let focused, let window, let responder, window.firstResponder === window,
+          responder.window === window, responder.isDescendant(of: focused),
+          !responder.isHiddenOrHasHiddenAncestor
+        else { return }
+        window.makeFirstResponder(responder)
+      }
+    }
   // Chromium draws its own page's background.
   case "background": break
   default: forward(nil)

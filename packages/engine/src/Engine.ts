@@ -327,9 +327,12 @@ export interface Page {
 	readonly snapshot: (maxWidth: number) => Effect.Effect<Option.Option<Uint8Array>, CaptureFailed>
 	/** The page's frames, the main one first. */
 	readonly frames: () => ReadonlyArray<Frame>
-	/** Runs `code` in the main frame's page world; with `userGesture`, as if the person had clicked. */
+	/**
+	 * Runs code in the main frame. Passing true simulates a click. "await" waits for a
+	 * promise without granting a user gesture, for example in an extension document.
+	 */
 	// BOUNDARY: what the script evaluated to; callers decode it.
-	readonly run: (code: string, userGesture?: boolean) => Effect.Effect<unknown, ScriptFailed>
+	readonly run: (code: string, mode?: boolean | "await") => Effect.Effect<unknown, ScriptFailed>
 	/** Runs `code` in an isolated world of the page's main frame, apart from the page's own scripts. */
 	// BOUNDARY: what the script evaluated to; callers decode it.
 	readonly runIsolated: (world: number, code: string) => Effect.Effect<unknown, ScriptFailed>
@@ -569,7 +572,17 @@ export interface ExtensionInstallRequest {
 	readonly manifest: unknown
 }
 
+/** A package approved and installed by Bark. Its directory is read-only to secondary engines. */
+export interface ExtensionPackage {
+	readonly id: string
+	readonly version: string
+	readonly path: string
+}
+
+export type WebKitSupport = "Available" | "Unavailable" | "Loading" | "Failed"
+
 interface ExtensionInfo {
+	readonly webKit?: WebKitSupport
 	readonly id: string
 	readonly name: string
 	readonly version: string
@@ -589,7 +602,29 @@ export interface ExtensionAction {
 	readonly alignment: "bottom right" | "bottom left"
 	readonly menu: boolean
 }
+/** The part of an extension session that operates on one engine's pages. */
+export interface ExtensionRuntime extends Pick<
+	Extensions,
+	| "popupDocument"
+	| "activate"
+	| "badge"
+	| "changes"
+	| "popups"
+	| "tabAdded"
+	| "tabSelected"
+	| "tabRemoved"
+	| "menuItems"
+> {
+	readonly reconcile: (packages: ReadonlyArray<ExtensionPackage>, removed?: string) => Effect.Effect<void>
+	readonly support: (id: string) => WebKitSupport
+	readonly retire: () => void
+}
+
 export interface Extensions {
+	/** The extension's own popup document, offscreen, with no tab grant. */
+	readonly popupDocument?: (id: string) => Effect.Effect<Page, ScriptFailed, Scope.Scope>
+	/** Connect the profile's other runtime before loading the first package. */
+	readonly sharePackages?: (receive: ExtensionRuntime["reconcile"]) => void
 	/** The extension implementing a Bark provider on this engine, or none if unsupported. */
 	readonly provider: (provider: ModProvider) =>
 		| {
@@ -723,6 +758,7 @@ export interface SessionOptions {
 export interface Session {
 	readonly profile: ProfileId
 	readonly extensions: Extensions
+	readonly extensionRuntime?: ExtensionRuntime
 	/** Gets it ready: its extensions store, the extensions it starts with, and those it has loaded. */
 	readonly ready: Effect.Effect<void>
 	/** Clears the origin's cookies and storage, or everything without one. */
