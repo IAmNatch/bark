@@ -47,6 +47,7 @@ import { Favicon, type Glyph, Icon, ProfileMark } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { silent } from "./overlay-exit.ts"
 import {
+	activeWithin,
 	Dragged,
 	DropSlot,
 	pinnedIndex,
@@ -77,13 +78,14 @@ import {
 	FolderNameInput,
 	type H,
 	NewMenuButton,
+	profileHeaderButton,
 	pinnedExtensionButton,
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
 import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
-import { LiveFolderView, PinnedRows } from "./app/Folders.ts"
+import { LiveFolderView, OpenPinnedRow, PinnedRows } from "./app/Folders.ts"
 import {
 	CaptionButtons,
 	NavButtons,
@@ -164,6 +166,26 @@ class WaitAtSidebarEdge extends Command.Service<WaitAtSidebarEdge>()("tabs/WaitA
 	static readonly layer = this.toLayer(
 		Effect.succeed(() =>
 			Effect.sleep(`${EDGE_HOLD_MS} millis`).pipe(Effect.as(AppMessage.CompletedWaitAtSidebarEdge())),
+		),
+	)
+}
+
+/**
+ * How long a click on a profile's header waits for a second one, which makes it a double-click: the
+ * interval Rune pairs clicks within (its runtime's `double_click_interval`, 0.5 s, as macOS's default), so
+ * no double-click the host reports is taken for a click first.
+ */
+const DOUBLE_CLICK_MS = 500
+
+/** Waits out a double-click on a profile's header (`DOUBLE_CLICK_MS`). */
+class WaitForDoubleClick extends Command.Service<WaitForDoubleClick>()("profile/WaitForDoubleClick", {
+	args: {},
+	success: AppMessage,
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(DOUBLE_CLICK_MS).pipe(Effect.as(AppMessage.CompletedHeaderClick())),
 		),
 	)
 }
@@ -439,6 +461,19 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 	// The profile's name, just above Pinned, takes a drop as the top of Pinned: a tab carried up past the
 	// first row, a folder's header above all, still lands first.
 	const topOfPinned = DropSlot.cases.Pinned.make({ folder: null, index: 0 })
+	// Collapsed under the name, Pinned shows only its open tab, and the name takes a dropped tab as the
+	// last of Pinned, as Arc's collapsed space name does.
+	const collapsed = profile.pinnedCollapsed && pinnedRows.length > 0
+	const pinOnHeader = DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length })
+	const headerSlot = collapsed ? pinOnHeader : topOfPinned
+	// A tab already pinned has nothing to gain there: carried over the folded name it lands nowhere.
+	const carried = model.dragging?._tag === "Tab" ? model.dragging.id : null
+	const takesPin = !(collapsed && carried !== null && pinned.some((tab) => tab.id === carried))
+	// Collapsed Pinned is one place to drop: its open tab takes a drop as its header does, and shows no
+	// line for it.
+	const openPinned = collapsed
+		? OpenPinnedRow(h, pinnedRows, { ...pane, dropSlot: null }, takesPin ? pinOnHeader : undefined)
+		: undefined
 	// The line parts Pinned from Today, and carries Clear: with nothing pinned it stays while Clear has work.
 	const parted =
 		pinnedRows.length > 0 ||
@@ -506,15 +541,58 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 				: h.button
 						.key("header")
-						.class("profile-header")
-						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
-						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
-						.on("drop", ({ data }) => droppedOn(data, topOfPinned))
-						.attrs({
-							title: `Rename ${profile.name} or Change Its Icon`,
-							"aria-haspopup": "dialog",
+						.ref(profileHeaderButton(profile.id))
+						.class(
+							"profile-header",
+							collapsed && "collapsed",
+							collapsed &&
+								takesPin &&
+								dragging &&
+								sameSlot(model.dropSlot, pinOnHeader) &&
+								"drop-pin",
+						)
+						// A folder has nothing to gain on a collapsed name: only a tab is pinned there.
+						.dropTarget({
+							accepts: collapsed ? (takesPin ? [TAB_DRAG] : []) : [TAB_DRAG, FOLDER_DRAG],
+							dropEffect: "move",
 						})
-						.on("click", ({ x, y }) => AppMessage.ClickedProfileName({ id: profile.id, x, y }))
+						.on("dragover", () =>
+							takesPin ? AppMessage.DraggedOver({ slot: headerSlot }) : undefined,
+						)
+						.on("drop", ({ data }) => (takesPin ? droppedOn(data, headerSlot) : undefined))
+						.attrs({
+							title:
+								pinnedRows.length === 0
+									? `Double-click or press F2 to rename ${profile.name}`
+									: `${collapsed ? "Show" : "Collapse"} Pinned Tabs. Double-click or press F2 to rename ${profile.name}`,
+							"aria-expanded": pinnedRows.length === 0 ? undefined : String(!collapsed),
+							"aria-keyshortcuts": "F2 Meta+Enter",
+						})
+						// With nothing pinned there is nothing to fold; a double-click still renames.
+						.on("click", () =>
+							pinnedRows.length > 0
+								? AppMessage.ClickedProfileHeader({ id: profile.id })
+								: undefined,
+						)
+						// From the keyboard nothing waits for a second press: Return or Space folds Pinned at
+						// once (or, with nothing pinned, renames), and F2 or ⌘Return renames.
+						.on(
+							"keydown",
+							({ key, meta, ctrl, alt, shift, composing }) =>
+								composing || ctrl || alt || shift
+									? undefined
+									: key === "F2" || (meta && key === "Enter")
+										? AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
+										: !meta && (key === "Enter" || key === " ")
+											? pinnedRows.length > 0
+												? AppMessage.PressedEnterOnProfileHeader({ id: profile.id })
+												: AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
+											: undefined,
+							{ preventDefault: true },
+						)
+						.on("dblclick", ({ x, y }) =>
+							AppMessage.DoubleClickedProfileName({ id: profile.id, x, y }),
+						)
 						.on(
 							"contextmenu",
 							({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }),
@@ -523,6 +601,10 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						.children(
 							ProfileMark(h, profile),
 							h.span.class("profile-header-name").children(profile.name),
+							pinnedRows.length > 0 &&
+								h.span
+									.class("profile-chevron")
+									.children(Icon(h, collapsed ? "chevron-right" : "chevron-down")),
 						),
 			h.div
 				.key("tabs")
@@ -534,7 +616,13 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							.key("live")
 							.class("live-folders")
 							.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
-					(pinnedRows.length > 0 || dragging) &&
+					openPinned !== undefined &&
+						h.div
+							.key("pinned")
+							.class("pinned-zone", "collapsed")
+							.children(h.ul.class("tabs").children(openPinned)),
+					!collapsed &&
+						(pinnedRows.length > 0 || dragging) &&
 						DropZone(
 							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
 							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
@@ -867,6 +955,7 @@ const AppNoDeps = AppDef.make({
 		dragFrom: null,
 		edgeHold: null,
 		dropProfile: null,
+		headerClick: null,
 	}),
 	update: {
 		// A new profile on screen slides in with its pane instead.
@@ -1035,8 +1124,48 @@ const AppNoDeps = AppDef.make({
 			),
 		CompletedMeasureNew: ($, { anchor }) =>
 			anchor === null ? $.model : $.run(send(ShellCommand.cases.ShowNewMenu.make({ anchor }))),
-		ClickedProfileName: ($, { id, x, y }) =>
-			$.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
+		// As a click on a space's name in Arc: its Pinned section folds away under it, or shows again.
+		// It waits out a double-click first, so a double-click renames without folding Pinned on the way.
+		ClickedProfileHeader: ($, { id }) => {
+			const last = $.model.headerClick
+			// A second click is a double-click's: nothing folds, and the clicks after it are let go until
+			// half a second passes with none, each starting the wait again.
+			const quiet = last !== null && (last.quiet || last.id === id)
+			return $.evolve({ headerClick: { id: quiet ? last.id : id, quiet } }).run(
+				WaitForDoubleClick.make({}),
+			)
+		},
+		CompletedHeaderClick: ($) => {
+			const last = $.model.headerClick
+			if (last === null) return $.model
+			const settled = $.evolve({ headerClick: null })
+			return last.quiet
+				? settled
+				: settled.run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id: last.id })))
+		},
+		DoubleClickedProfileName: ($, { id, x, y }) =>
+			$.evolve({ headerClick: { id, quiet: true } })
+				.run(WaitForDoubleClick.make({}))
+				.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
+		PressedEnterOnProfileHeader: ($, { id }) =>
+			$.evolve({ headerClick: null }).run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id }))),
+		// The editor stands beside the name, so the shell is told where the name is.
+		PressedRenameOnProfileHeader: ($, { id }) =>
+			$.run(
+				HtmlCommand.measure(profileHeaderButton(id), (rect) =>
+					AppMessage.CompletedMeasureProfileHeader({ id, anchor: anchorOf(rect) }),
+				),
+			),
+		CompletedMeasureProfileHeader: ($, { id, anchor }) =>
+			$.run(
+				send(
+					ShellCommand.cases.EditProfile.make({
+						id,
+						x: Math.round(anchor === null ? 0 : anchor.x + anchor.width / 2),
+						y: Math.round(anchor === null ? 0 : anchor.y + anchor.height),
+					}),
+				),
+			),
 		RightClickedProfile: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
 		SwipedToProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
@@ -1319,6 +1448,7 @@ export const App = AppNoDeps.pipe(
 			WaitForHoverIntent.layer,
 			WaitForFolderPreview.layer,
 			WaitAtSidebarEdge.layer,
+			WaitForDoubleClick.layer,
 			ExpireSelecting.layer,
 			SendShellCommand.layer,
 		),

@@ -183,7 +183,16 @@ import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
 import { ARCHIVE_CHECK_MS, ARCHIVE_LIMIT, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
 import { buildMenu } from "./bark-menus.ts"
-import { atPin, historyGoingTo, pinIn, pinOf, pinOnPage, previousTab } from "./pinned-page.ts"
+import {
+	atPin,
+	historyGoingTo,
+	pinIn,
+	pinOf,
+	pinOnPage,
+	previousTab,
+	samePage,
+	SETTLING_HOME_MS,
+} from "./pinned-page.ts"
 import {
 	extensionsPathOf,
 	darkSitesFile,
@@ -1302,6 +1311,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						: [],
 				activeTabId: each.activeTabId,
 				private: each.private,
+				pinnedCollapsed: each.pinnedCollapsed,
 			})),
 			activeProfileId: profile.id,
 			mods: withProviderState(
@@ -1903,6 +1913,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		): FolderId => {
 			const id = FolderId.make(randomUUID())
 			const mine = add.filter((tab) => tabs.get(tab)?.profile === owner)
+			// A new folder is named where it shows, so collapsed Pinned opens for it.
+			if (owner.pinnedCollapsed) {
+				owner.pinnedCollapsed = false
+				saveProfiles()
+			}
 			changePinned(
 				owner,
 				(tree) => {
@@ -2108,7 +2123,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				show: (tab) => {
 					const view = tab.view ?? wake(tab)
 					view.page.freezing?.resume()
-					tab.lastShown = clock.currentTimeMillisUnsafe()
+					tab.lastShown = tab.shownAt = clock.currentTimeMillisUnsafe()
 					tab.unseen = false
 					tabPersistence.changed(tab.profile)
 					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
@@ -2258,7 +2273,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || contents === undefined) return
 			if (finding?.tab !== id) closeIfShowing("Find")
 			profile.dispatch({ _tag: "Select", id })
-			open.lastShown = clock.currentTimeMillisUnsafe()
+			open.lastShown = open.shownAt = clock.currentTimeMillisUnsafe()
 			open.unseen = false
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
@@ -2311,7 +2326,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
-			shown.lastShown = clock.currentTimeMillisUnsafe()
+			shown.lastShown = shown.shownAt = clock.currentTimeMillisUnsafe()
 			shown.unseen = false
 			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
@@ -3306,7 +3321,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const open = tabs.get(id)
 				return open === undefined
 					? []
-					: [{ id, zone, awake: live(open) !== undefined, lastShown: open.lastShown }]
+					: [{ id, zone, awake: live(open) !== undefined, shownAt: open.shownAt }]
 			})
 
 		/**
@@ -3418,6 +3433,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								title: titleOf(open),
 								favicon: open.favicon,
 								history: historyOf(open),
+								pin: open.pin,
 							}
 						: undefined,
 			})
@@ -4080,7 +4096,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						? []
 						: [
 								MenuItem.Action({ label: "Rename Tab…", run: () => renameTabLater(id) }),
-								// As Cra's flat row beside Rename…: the page it is on becomes the one it goes back to.
+								// A row of its own beside Rename…, as in Arc: the page it is on becomes the
+								// one it goes back to.
 								MenuItem.Action({
 									label: "Replace Pinned URL with Current",
 									enabled: !atPin(open.pin, urlOf(open)),
@@ -4225,10 +4242,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const before = open.committed
 			open.visited = url
 			open.url = url
-			// Loading its pinned page came to rest here: a pin that redirects is still home on this page.
-			if (open.homing && !inPage && open.pin !== null) {
+			const now = clock.currentTimeMillisUnsafe()
+			if (!inPage) {
+				// Loading its pinned page came to rest here: a pin that redirects is still home on this page.
+				if (open.homing && open.pin !== null)
+					open.pin = { ...open.pin, landed: samePage(url, open.pin.url) ? null : url }
 				open.homing = false
-				open.pin = { ...open.pin, landed: url === open.pin.url ? null : url }
+				open.homeUntil = open.pin !== null && atPin(open.pin, url) ? now + SETTLING_HOME_MS : 0
+			} else if (
+				open.pin !== null &&
+				now <= open.homeUntil &&
+				previous !== null &&
+				atPin(open.pin, previous) &&
+				!atPin(open.pin, url)
+			) {
+				// The app put its own route on the address as it started (`replaceState`): still home. Only
+				// its first move off the page: the next is a person's click, and must not become home in its
+				// place. A fragment (`#inbox`) is the page, and leaves the window open.
+				open.pin = { ...open.pin, landed: url }
+				open.homeUntil = 0
 			}
 			tabPersistence.changed(open.profile)
 			open.committed = historyOf(open)
@@ -4307,11 +4339,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name: zone === "Today" ? null : (page.name ?? null),
 				pin: zone === "Today" ? null : (page.pin ?? null),
 				homing: false,
+				homeUntil: 0,
 				history: null,
 				committed: null,
 				visited: null,
 				lastShown: clock.currentTimeMillisUnsafe(),
 				unseen: false,
+				shownAt: null,
 				heardAt: null,
 				media: null,
 				mediaAt: 0,
@@ -4398,7 +4432,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (history !== null) open.committed = history
 			const url = history?.entries[history.index]?.url ?? open.url
 			// A tab waking on its pinned page counts where that load comes to rest as home.
-			open.homing = open.pin !== null && url === open.pin.url
+			open.homing = open.pin !== null && samePage(url, open.pin.url)
 			const load = () => {
 				if (open.view !== view || view.page.isDestroyed()) return
 				if (history === null) view.page.load(url)
@@ -5899,7 +5933,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						wake(open).page.focus()
 					} else {
 						// Sent elsewhere, it is no longer on its way home; sent home, it is.
-						open.homing = open.pin !== null && url === open.pin.url
+						open.homing = open.pin !== null && samePage(url, open.pin.url)
 						open.view.page.load(url)
 						open.view.page.focus()
 					}
@@ -5985,6 +6019,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SetProfileIcon: ({ id, icon }) => setProfileIcon(id, icon),
 				RenameProfile: ({ id, name }) => renameProfile(id, name),
 				EditProfile: ({ id, x, y }) => editProfile(id, x, y),
+				TogglePinnedCollapsed: ({ id }) => {
+					const owner = profileOf(id)
+					// The Private profile's header does not fold, and with nothing pinned there is nothing to.
+					if (owner === undefined || owner.private || owner.pinnedTree.length === 0) return
+					owner.pinnedCollapsed = !owner.pinnedCollapsed
+					saveProfiles()
+					publish()
+				},
 				ShowNewMenu: ({ anchor }) => toggleOverlay(Overlay.cases.NewMenu.make({ anchor })),
 				ShowTabMenu: ({ id, x, y, picks }) =>
 					picks !== undefined && picks.length > 1 && picks.includes(id)
@@ -6254,7 +6296,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * installs the Web Store and loads its extensions.
 		 */
 		const makeProfile = Effect.fn("Browser.makeProfile")(function* (
-			{ id, name, themeId, icon }: ProfileMeta,
+			{ id, name, themeId, icon, pinnedCollapsed }: ProfileMeta,
 			saved: SavedProfile,
 			isPrivate = false,
 		) {
@@ -6353,8 +6395,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				)
 				.pipe(Scope.provide(scope))
+			// Whether Pinned had anything in it at the last change. It starts empty, so restoring the tabs at
+			// launch keeps a saved fold.
+			let hadPinned = false
 			const store = makeBrowserStore((changes) => {
 				settlePins(owner)
+				// Pinned emptied, by any way out (Today, Favorites, the Archive, a folder deleted), is no longer
+				// folded: the next one pinned shows.
+				const hasPinned = store.state.pinnedTree.length > 0
+				if (hadPinned && !hasPinned && owner.pinnedCollapsed) {
+					owner.pinnedCollapsed = false
+					saveProfiles()
+				}
+				hadPinned = hasPinned
 				tabPersistence.changed(owner, changes)
 				publish()
 			})
@@ -6380,6 +6433,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name,
 				themeId,
 				icon,
+				pinnedCollapsed: pinnedCollapsed ?? false,
 				dir,
 				session: profileSession,
 				extensionInstall: null,

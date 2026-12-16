@@ -65,6 +65,41 @@ it("shows a pinned tab away from its page, takes it back from its icon, and clos
 		}),
 	))
 
+it("collapses Pinned from the space header and keeps the open pinned tab in view", () =>
+	runeFlow(({ browser, shell, capture }) =>
+		Effect.gen(function* () {
+			const titled = (title: RegExp) =>
+				[...shell.nodes.values()].find((n) => title.test(n.attrs.title ?? ""))
+			const first = browser.openTab("https://first.example/", true, "Pinned")
+			browser.openTab("https://second.example/", false, "Pinned")
+			const profile = () => browser.state().profiles[0]
+			const header = yield* waitForPatch(() => {
+				expect(browser.state().tabs.filter((t) => t.zone === "Pinned")).toHaveLength(2)
+				const found = titled(/^Collapse Pinned Tabs\. Double-click or press F2 to rename /)
+				expect(found).toBeDefined()
+				return found!.id
+			})
+			capture("pinned-expanded")
+			expect(shell.input({ id: header, kind: "click" })).toBe(true)
+			yield* waitForPatch(() => {
+				expect(profile()?.pinnedCollapsed).toBe(true)
+				expect(titled(/^Show Pinned Tabs\. /)).toBeDefined()
+			})
+			expect(browser.activeTabId()).toBe(first)
+			capture("pinned-collapsed")
+			// The host reports a double-click by the header's place: the editor opens beside it, not in the corner.
+			const name = titled(/^Show Pinned Tabs\. /)!.id
+			expect(shell.input({ id: name, kind: "dblclick", rect: [8, 96, 244, 26] })).toBe(true)
+			const overlay = yield* waitForPatch(() => {
+				const shown = browser.state().overlay
+				expect(shown?._tag).toBe("EditProfile")
+				return shown
+			})
+			expect(overlay).toMatchObject({ anchor: { x: 130, y: 109 } })
+			expect(profile()?.pinnedCollapsed).toBe(true)
+		}),
+	))
+
 it("keeps the split when changing panes, resizes the pair and resets it on double click", () =>
 	runeFlow(({ browser, clickShell, shell, capture }) =>
 		Effect.gen(function* () {
