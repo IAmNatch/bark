@@ -26,7 +26,7 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
-                  bun-version: canary # Bun 1.5, whose ahead-of-time compiler builds the shell (apps/shell/scripts/rune.ts)
+                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
             # The crate's Swift host (`build.rs`) builds against the macOS 26 SDK; the image may
             # default to an older Xcode.
             - name: Select Xcode 26
@@ -93,7 +93,7 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
-                  bun-version: canary # Bun 1.5, whose ahead-of-time compiler builds the shell (apps/shell/scripts/rune.ts)
+                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
             - name: Install Linux build dependencies, runtime and virtual display
               if: runner.os == 'Linux'
               run: |
