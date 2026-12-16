@@ -185,6 +185,7 @@ import {
 	MAX_RUNTIME_VERSIONS,
 	type Toast,
 	type ToastKind,
+	backStep,
 	ThemeId as ThemeIdSchema,
 } from "@bark/protocol"
 import {
@@ -1239,7 +1240,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				tint: zone === "Favorite" ? tintOf(open) : null,
 				color: open.color,
 				loading: contents?.isLoading() ?? false,
-				canGoBack: contents?.canGoBack() ?? (open.history !== null && open.history.index > 0),
+				canGoBack: backStepOf(open, pageCanGoBack(open)) !== "None",
 				canGoForward:
 					contents?.canGoForward() ??
 					(open.history !== null && open.history.index < open.history.entries.length - 1),
@@ -3287,8 +3288,65 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const isDriven = (id: TabId) => agent.driving.includes(id)
 
-		/** Which page opened each tab or popup window, for a download in it to count as its opener's. */
+		/**
+		 * Which page opened each tab or popup window, for a download in it to count as its opener's, and for Back
+		 * on a tab a link opened to return to it (`referrerOf`).
+		 */
 		const openers = new Map<TabId, TabId>()
+
+		/**
+		 * The tabs Back is closing to their referrer (`goBackIn`), by the tab to show as they go: a page that
+		 * asked to stay was shown again for its question, and on Leave its referrer comes back, not the next tab.
+		 */
+		const backingTo = new Map<TabId, TabId>()
+
+		/**
+		 * The tab a link opened this one from, while it is open in the same profile: Back returns there once the
+		 * page has nothing behind it. Never another profile's, so nothing crosses into or out of Private.
+		 */
+		const referrerOf = (open: OpenTab): OpenTab | undefined => {
+			const from = openers.get(open.id)
+			const referrer = from === undefined ? undefined : tabs.get(from)
+			return referrer !== undefined && referrer !== open && referrer.profile === open.profile
+				? referrer
+				: undefined
+		}
+
+		/**
+		 * Whether the tab's page has an entry behind it: the live page's word, or, while a woken page is still
+		 * restoring (when it says it has none) or asleep, the history kept for it.
+		 */
+		const pageCanGoBack = (open: OpenTab) =>
+			live(open)?.canGoBack() === true || ((open.committed ?? open.history)?.index ?? 0) > 0
+
+		/** What Back does on the tab (`backStep`): its page's own history, its referrer, or nothing. */
+		const backStepOf = (open: OpenTab, canGoBack: boolean) =>
+			backStep({
+				canGoBack,
+				hasReferrer: referrerOf(open) !== undefined,
+				today: placeOf(open.id)?.zone === "Today",
+				inSplit: splitWith(open.id) !== undefined,
+			})
+
+		/**
+		 * Back on the tab: its page goes back, or the tab closes to the one its link was clicked in. The referrer
+		 * is shown first, so no other tab is woken in between, and the page may still ask to stay ("Leave
+		 * site?"), as for ⌘W; `reopenable` as `close` has it.
+		 */
+		const goBackIn = (open: OpenTab, reopenable: boolean) => {
+			Match.value(backStepOf(open, pageCanGoBack(open))).pipe(
+				Match.when("History", () => live(open)?.goBack()),
+				Match.when("Referrer", () => {
+					const referrer = referrerOf(open)
+					if (referrer === undefined) return
+					select(referrer.id)
+					backingTo.set(open.id, referrer.id)
+					closeAsking(open.id, reopenable)
+				}),
+				Match.when("None", () => undefined),
+				Match.exhaustive,
+			)
+		}
 
 		/** Whether an agent drives the page, or a page that opened it (a link to a new tab, a popup). */
 		/** Which tab opened each popup window (an OAuth sign-in, a payment sheet), by its page. */
@@ -4507,6 +4565,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
+			// Closed by Back while on screen, after its page asked: its referrer is shown, not the next tab.
+			const back = backingTo.get(id)
+			backingTo.delete(id)
+			if (
+				back !== undefined &&
+				open.profile === profile &&
+				profile.activeTabId === id &&
+				referrerOf(open)?.id === back
+			)
+				select(back)
 			settleClosing(id, true)
 			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
@@ -5726,8 +5794,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * Whether a link the tab opens in a new tab floats in Peek instead, as in Arc: a link from a Favorite
-		 * or Pinned tab on screen to another site. A tab an agent drives opens its tabs as tabs.
+		 * Whether a link the tab opens in a new tab floats in Peek instead, as in Arc 1.171: a link from a
+		 * Favorite or Pinned tab on screen that asks for a tab (target=_blank, `window.open` without features),
+		 * to another site or its own. A blank page a script fills in later keeps its opener as a tab, and a tab
+		 * an agent drives opens its tabs as tabs.
 		 */
 		const peeks = (open: OpenTab, contents: Page, target: string) => {
 			const zone = placeOf(open.id)?.zone
@@ -5736,8 +5806,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				open.profile === profile &&
 				profile.activeTabId === open.id &&
 				overlay === null &&
-				!drivenOrOpenedByDriven(contents) &&
-				!sameSite(contents.url(), target)
+				isWebLink(target) &&
+				!drivenOrOpenedByDriven(contents)
 			)
 		}
 
@@ -5828,6 +5898,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						unloading.delete(open.id)
 						resting.delete(open.id)
 						pendingSwitches.delete(open)
+						backingTo.delete(open.id)
 						// The page stays in Chromium: its media goes on there.
 						resumeAt.delete(open.id)
 						if (quitting !== undefined) {
@@ -6262,8 +6333,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return open
 		}
 
-		/** Open in Tab: keeps the page in Peek as a Today tab. */
-		const openPeekInTab = () => void peekToTab()
+		/**
+		 * Open in Tab: keeps the page in Peek as a Today tab. ⌘-clicked (`inSourceTab`), the tab Peek came
+		 * from loads it instead, so a pinned app's link stays in its tab, and Back there returns to the page Peek
+		 * opened over. With that tab gone, or no page to load, it is a Today tab as ever.
+		 */
+		const openPeekInTab = (inSourceTab = false) => {
+			const source = peek === null ? undefined : tabs.get(peek.opener)
+			const url = peek === null || peek.view.page.isDestroyed() ? "" : peek.view.page.url()
+			if (!inSourceTab || source === undefined || source.profile !== peek?.owner || !isWebLink(url))
+				return void peekToTab()
+			closeOverlay()
+			select(source.id)
+			// The source's own page, if it is awake, loads it: its history and state go on.
+			const page = live(source) ?? wake(source).page
+			page.load(url)
+		}
 
 		/** The Little Arc whose window has the keyboard, if one does. */
 		const focusedLittleArc = () => {
@@ -7811,7 +7896,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
 				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
 				SetLittleArcArchiveAfter: ({ after }) => setLittleArcArchiveAfter(after),
-				OpenPeekInTab: openPeekInTab,
+				OpenPeekInTab: ({ inSourceTab }) => openPeekInTab(inSourceTab === true),
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
 				CopyLittleArcUrl: ({ id }) => {
@@ -9220,7 +9305,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (profile.activeTabId !== null) closeAsking(profile.activeTabId, reopenable)
 			},
 			ReopenClosedTab: reopenClosedTab,
-			OpenInTab: openPeekInTab,
+			OpenInTab: () => openPeekInTab(),
 			// A Little Arc's alone (above): the main window has no page to move.
 			OpenLittleArcIn: () => undefined,
 			OpenInOtherEngine: () => {
@@ -9249,7 +9334,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const page = tab ?? (shown === undefined ? undefined : wake(shown).page)
 				if (page !== undefined) clearCache(profile, page)
 			},
-			GoBack: (tab) => tab?.goBack(),
+			GoBack: (tab, reopenable) => {
+				const id = tab === undefined ? undefined : tabIdOf(tab)
+				const open = id === undefined ? undefined : tabs.get(id)
+				if (open !== undefined) goBackIn(open, reopenable)
+				else tab?.goBack()
+			},
 			GoForward: (tab) => tab?.goForward(),
 			NextTab: () => cycle(1),
 			PreviousTab: () => cycle(-1),

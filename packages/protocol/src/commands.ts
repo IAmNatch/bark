@@ -349,8 +349,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	/** Sets how long the active profile's Today tabs may go unseen before they are archived. */
 	SetArchiveAfter: { after: ArchiveAfter },
 	SetLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
-	/** Keeps the page in Peek as a Today tab, selected, and closes Peek. */
-	OpenPeekInTab: {},
+	/**
+	 * Keeps the page in Peek as a Today tab, selected, and closes Peek. `inSourceTab` (a ⌘-click on Open in Tab): the tab Peek came from
+	 * loads it instead.
+	 */
+	OpenPeekInTab: { inSourceTab: Schema.optionalKey(Schema.Boolean) },
 	/** Closes the side panel on screen (its header's close button). */
 	CloseSidePanel: {},
 	/** Goes back, forward or reloads in a Little Arc window. */
