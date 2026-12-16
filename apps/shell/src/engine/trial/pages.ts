@@ -643,6 +643,70 @@ const pngPixels = (png: Uint8Array): Pixels | undefined => {
 const SCROLLER = `(()=>{document.head.innerHTML="<style>html,body{margin:0}body{height:4000px;background:linear-gradient(rgb(200,0,0) 0 200px,rgb(0,0,200) 200px 400px,rgb(0,160,0) 400px 600px,rgb(200,0,0) 600px)}header{position:sticky;top:0;height:60px;background:rgb(255,0,255);backdrop-filter:blur(8px)}nav{position:fixed;left:0;top:0;width:40px;height:100vh;background:rgb(0,0,0)}</style>";document.body.innerHTML="<header></header><nav></nav>";scrollTo(0,0);return true})()`
 
 /**
+ * Whether `scrolled`, the page in front, is drawn as it is scrolled once pictured twice at once: what is
+ * wrong, or nothing. `load` puts the banded page in it first (`SCROLLER`); the check that made it behind
+ * has already. The host fuzzer (`fuzz.ts`) runs it on whatever tab is in front.
+ */
+export const scrolledDrawWrong = Effect.fn("Trial.scrolledDrawWrong")(function* (
+	scrolled: Page,
+	load: boolean,
+) {
+	if (load) yield* scrolled.run(SCROLLER)
+	// A page made behind is laid out at its size once it shows.
+	const width = yield* scrolled.run("innerWidth").pipe(
+		Effect.repeat({
+			schedule: Schedule.spaced(40),
+			until: (each) => typeof each === "number" && each >= 100,
+		}),
+		Effect.timeout("10 seconds"),
+		Effect.orElseSucceed(() => 0),
+	)
+	if (typeof width !== "number" || width < 100) return "The page shown is " + String(width) + " wide"
+	yield* Effect.sleep("300 millis")
+	yield* Effect.all([scrolled.snapshot(320), scrolled.snapshot(320)], { concurrency: "unbounded" })
+	yield* scrolled.run("scrollTo(0,300);scrollY")
+	yield* Effect.sleep("300 millis")
+	if ((yield* scrolled.run("scrollY")) !== 300) return "The page did not scroll"
+	// The engine's own picture of what it draws, which the page's own layout cannot tell.
+	const shot = Option.getOrUndefined(yield* scrolled.capture.pipe(Effect.orDie))
+	const pixels = shot && pngPixels(shot)
+	if (pixels === undefined) return "The engine took no picture of the page it can read"
+	const scale = pixels.width / width
+	const colour = (x: number, y: number) => {
+		const at = (Math.round(y * scale) * pixels.width + Math.round(x * scale)) * pixels.channels
+		return [pixels.data[at] ?? 0, pixels.data[at + 1] ?? 0, pixels.data[at + 2] ?? 0]
+	}
+	// Which of the page's colours, or black or white, a pixel is nearest: the engine's picture is in the
+	// screen's colours, not exactly the page's.
+	const PALETTE = {
+		header: [255, 0, 255],
+		red: [200, 0, 0],
+		blue: [0, 0, 200],
+		green: [0, 160, 0],
+		black: [0, 0, 0],
+		white: [255, 255, 255],
+	} as const
+	const nearest = (found: ReadonlyArray<number>) => {
+		const distance = (want: ReadonlyArray<number>) =>
+			found.reduce((sum, value, index) => sum + (value - (want[index] ?? 0)) ** 2, 0)
+		return Object.entries(PALETTE).reduce((best, each) =>
+			distance(each[1]) < distance(best[1]) ? each : best,
+		)[0]
+	}
+	const top = colour(width / 2, 20)
+	const under = colour(width / 2, 150)
+	// At 300 down, 150 points from the top shows the band from 400 to 600 of the page.
+	if (nearest(top) !== "header" || nearest(under) !== "green")
+		return (
+			"The page scrolled 300 down is drawn wrongly: its header's place is " +
+			top.join(",") +
+			" and below it " +
+			under.join(",")
+		)
+	return undefined
+})
+
+/**
  * A page made behind another tab, as each tab Bark restores at launch is, then shown, pictured twice at
  * once (a tab's snapshot after its load stops, and again as it is left) and scrolled, is drawn scrolled:
  * its sticky header at the top of the page and what is under it 300 pixels further down. Chromium takes a
@@ -671,58 +735,8 @@ export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* 
 	yield* scrolled.run(SCROLLER)
 	browser.run(ShellCommand.cases.SelectTab.make({ id: behind }))
 	yield* until("the tab made behind to be in front", () => browser.activeTabId() === behind)
-	// A page made behind is laid out at its size once it shows.
-	const width = yield* scrolled.run("innerWidth").pipe(
-		Effect.repeat({
-			schedule: Schedule.spaced(40),
-			until: (each) => typeof each === "number" && each >= 100,
-		}),
-		Effect.timeout("10 seconds"),
-		Effect.orElseSucceed(() => 0),
-	)
-	if (typeof width !== "number" || width < 100)
-		return yield* Effect.die("The page shown is " + String(width) + " wide")
-	yield* Effect.sleep("300 millis")
-	yield* Effect.all([scrolled.snapshot(320), scrolled.snapshot(320)], { concurrency: "unbounded" })
-	yield* scrolled.run("scrollTo(0,300);scrollY")
-	yield* Effect.sleep("300 millis")
-	if ((yield* scrolled.run("scrollY")) !== 300) return yield* Effect.die("The page did not scroll")
-	// The engine's own picture of what it draws, which the page's own layout cannot tell.
-	const shot = Option.getOrUndefined(yield* scrolled.capture.pipe(Effect.orDie))
-	const pixels = shot && pngPixels(shot)
-	if (pixels === undefined) return yield* Effect.die("The engine took no picture of the page it can read")
-	const scale = pixels.width / width
-	const colour = (x: number, y: number) => {
-		const at = (Math.round(y * scale) * pixels.width + Math.round(x * scale)) * pixels.channels
-		return [pixels.data[at] ?? 0, pixels.data[at + 1] ?? 0, pixels.data[at + 2] ?? 0]
-	}
-	// Which of the page's colours, or black or white, a pixel is nearest: the engine's picture is in the
-	// screen's colours, not exactly the page's.
-	const PALETTE = {
-		header: [255, 0, 255],
-		red: [200, 0, 0],
-		blue: [0, 0, 200],
-		green: [0, 160, 0],
-		black: [0, 0, 0],
-		white: [255, 255, 255],
-	} as const
-	const nearest = (found: ReadonlyArray<number>) => {
-		const distance = (want: ReadonlyArray<number>) =>
-			found.reduce((sum, value, index) => sum + (value - (want[index] ?? 0)) ** 2, 0)
-		return Object.entries(PALETTE).reduce((best, each) =>
-			distance(each[1]) < distance(best[1]) ? each : best,
-		)[0]
-	}
-	const top = colour(width / 2, 20)
-	const under = colour(width / 2, 150)
-	// At 300 down, 150 points from the top shows the band from 400 to 600 of the page.
-	if (nearest(top) !== "header" || nearest(under) !== "green")
-		return yield* Effect.die(
-			"The page scrolled 300 down is drawn wrongly: its header's place is " +
-				top.join(",") +
-				" and below it " +
-				under.join(","),
-		)
+	const wrong = yield* scrolledDrawWrong(scrolled, false)
+	if (wrong !== undefined) return yield* Effect.die(wrong)
 	browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
 	browser.run(ShellCommand.cases.CloseTab.make({ id: behind }))
 	yield* until(

@@ -291,6 +291,21 @@ public func command(_ json: UnsafePointer<CChar>) {
     _ = shortcut(event, window: id)
     return
   }
+  // A smoke run's key, as AppKit hands a person's to whatever holds the window's keyboard (`testKey`):
+  // the page that has it, or Rune's view. It needs no window on screen.
+  if op == "testKey" && smokeRun, let key = cmd["key"] as? String, let code = cmd["code"] as? UInt16 {
+    for type: NSEvent.EventType in [.keyDown, .keyUp] {
+      if let event = NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: code)
+      {
+        window.sendEvent(event)
+      }
+    }
+    return
+  }
   if op == "testDrawn" && smokeRun {
     reply(cmd["serial"] as? Int ?? 0, drawn(pageHost.view(cmd["page"] as? Int ?? 0)))
     return
