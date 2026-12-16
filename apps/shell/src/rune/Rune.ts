@@ -591,6 +591,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						page,
 						{
 							drawn: (target) => ask({ op: "testDrawn", id: main, page: target?.id }),
+							keysHandled: Effect.suspend(() => ask({ op: "testKeysHandled", id: main })),
 							hover: (to) =>
 								Effect.gen(function* () {
 									const heard = hovered.length
