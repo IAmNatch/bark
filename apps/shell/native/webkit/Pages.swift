@@ -217,11 +217,30 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   var address: NSKeyValueObservation?
   private var keySerial = 0
   private var keyReply: ((Any?, String?) -> Void)?
+  /// The scripts its documents run from the start: the security key's and the media player's, given
+  /// as it is made, and the ad and tracker blocking's, which `Blocking` changes.
+  private let keyScript: String?
+  private let mediaScript: String?
+  /// Bark's isolated world's script (`isolated-page.ts`), given as it is made.
+  private let isolatedScript: String?
+  /// The profile it is in, whose paused sites are its.
+  private let profile: String
+  /// The host whose blocking its content-blocker lists and scripts are set for (`blockLoads`), those
+  /// lists, and those scripts.
+  private var blockingHost: String?
+  private var blockingLists = [WKContentRuleList]()
+  private var blockingScripts = [WKUserScript]()
+  /// Scripts agent control gives its documents (`Agent.swift`), kept when it sets its own again.
+  private var addedScripts = [WKUserScript]()
   init(
     _ id: Int, _ profile: String, _ storeId: String?, _ keyScript: String?, _ mediaScript: String?,
     _ isolatedScript: String?, _ extensions: Bool
   ) {
     self.id = id
+    self.profile = profile
+    self.keyScript = keyScript
+    self.mediaScript = mediaScript
+    self.isolatedScript = isolatedScript
     let config = WKWebViewConfiguration()
     // EZDRM selects its public FairPlay demo by user agent. Only the opt-in test needs this.
     let environment = ProcessInfo.processInfo.environment
@@ -252,44 +271,23 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // WebKit's inspector opens in the window (`openInspector`), and Safari's Develop menu lists
     // the page too.
     if #available(macOS 13.3, *) { page.isInspectable = true }
-    if let keyScript {
+    if keyScript != nil {
       config.userContentController.addScriptMessageHandler(
         self, contentWorld: .page, name: "securityKey")
-      config.userContentController.addUserScript(
-        WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    // The sidebar's media player and Picture in Picture's back-to-tab button (`media-page.ts`), in the
-    // page's world, where its Media Session is, and in every frame.
-    if let mediaScript {
+    if mediaScript != nil {
       config.userContentController.add(self, contentWorld: .page, name: "barkMedia")
-      config.userContentController.addUserScript(
-        WKUserScript(source: mediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     // Each frame's document names itself in Bark's own world, where the page cannot, as it comes and goes,
     // and back from the back-forward cache: the frames the shell's scripts run in (`runFrames`).
     config.userContentController.add(self, contentWorld: framesWorld, name: "barkFrames")
-    config.userContentController.addUserScript(
-      WKUserScript(
-        source: """
-          (() => {
-            // Not crypto.randomUUID, which an http: page has none of.
-            const name = [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-")
-            const say = (state) => window.webkit.messageHandlers.barkFrames.postMessage({ name, state })
-            say("new")
-            addEventListener("pageshow", (event) => { if (event.persisted) say("back") })
-            addEventListener("pagehide", () => say("gone"))
-          })()
-          """,
-        injectionTime: .atDocumentStart, forMainFrameOnly: false, in: framesWorld))
-    // Bark's isolated world (`isolated-page.ts`), in every frame: its handler is that world's alone, so
-    // the page's own scripts can neither call it nor make the events its scripts trust.
-    if let isolatedScript {
+    // Bark's isolated world (`isolated-page.ts`): its handler is that world's alone, so the page's own
+    // scripts can neither call it nor make the events its scripts trust. Its script is `addScripts`'.
+    if isolatedScript != nil {
       config.userContentController.add(self, contentWorld: isolatedWorld, name: "barkIsolated")
-      config.userContentController.addUserScript(
-        WKUserScript(
-          source: isolatedScript, injectionTime: .atDocumentStart, forMainFrameOnly: false,
-          in: isolatedWorld))
     }
+    addScripts()
+    blockLoads(nil)
     // Escape closes what Bark lays over the page (Peek, a permission prompt), as it does over Chromium's.
     page.keyDown = { [weak self] event in
       if let self, event.keyCode == 53 { engineLine.emit("KeyDown", self.id, ["key": "Escape"]) }
@@ -348,6 +346,83 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       }
     }
     watchSound()
+  }
+  /// Its own documents' scripts from the start, as it is made. A browser extension's content scripts go in
+  /// the same controller (`ExtensionHost`), so it removes none but its blocking scripts after.
+  func addScripts() {
+    let controller = view.configuration.userContentController
+    if let keyScript {
+      controller.addUserScript(
+        WKUserScript(source: keyScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    // The sidebar's media player and Picture in Picture's back-to-tab button (`media-page.ts`), in the
+    // page's world, where its Media Session is, and in every frame.
+    if let mediaScript {
+      controller.addUserScript(
+        WKUserScript(source: mediaScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
+    // Each frame's document names itself in Bark's own world (`barkFrames`, added as the page is made).
+    controller.addUserScript(
+      WKUserScript(
+        source: """
+          (() => {
+            // Not crypto.randomUUID, which an http: page has none of.
+            const name = [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("-")
+            const say = (state) => window.webkit.messageHandlers.barkFrames.postMessage({ name, state })
+            say("new")
+            addEventListener("pageshow", (event) => { if (event.persisted) say("back") })
+            addEventListener("pagehide", () => say("gone"))
+          })()
+          """,
+        injectionTime: .atDocumentStart, forMainFrameOnly: false, in: framesWorld))
+    // Bark's isolated world (`isolated-page.ts`), in every frame.
+    if let isolatedScript {
+      controller.addUserScript(
+        WKUserScript(
+          source: isolatedScript, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+          in: isolatedWorld))
+    }
+    for script in addedScripts { controller.addUserScript(script) }
+  }
+  /// Its documents' blocking scripts from the next on (`page-script.ts`): none on a paused site. The
+  /// scriptlets run in the page's world, where what they change is; the hiding in Bark's own, where the
+  /// page sees none of its rules. A document already loaded keeps the ones it ran.
+  private func setBlockingScripts(paused: Bool) {
+    let controller = view.configuration.userContentController
+    let wanted = paused ? [] : Blocking.shared.scripts
+    guard wanted != blockingScripts else { return }
+    let remove = Selector(("_removeUserScript:"))
+    if controller.responds(to: remove) {
+      for script in blockingScripts { controller.perform(remove, with: script) }
+    } else {
+      // No way to take out one script: all go, and its own come back.
+      controller.removeAllUserScripts()
+      addScripts()
+    }
+    blockingScripts = wanted
+    for script in wanted { controller.addUserScript(script) }
+  }
+  /// A script for its documents from the start, beside its own.
+  func addScript(_ script: WKUserScript) {
+    addedScripts.append(script)
+    view.configuration.userContentController.addUserScript(script)
+  }
+  /// Sets its content-blocker lists and scripts for a page on `host`: none for a site its profile paused,
+  /// or a site under it. Lists others gave it (agent control's script host) stay.
+  func blockLoads(_ host: String?) {
+    blockingHost = host
+    let paused = host.map { Blocking.shared.isPaused(profile, $0) } == true
+    setBlockingScripts(paused: paused)
+    let controller = view.configuration.userContentController
+    let lists = paused ? [] : Blocking.shared.lists
+    guard lists != blockingLists else { return }
+    for list in blockingLists { controller.remove(list) }
+    blockingLists = lists
+    for list in blockingLists { controller.add(list) }
+  }
+  /// The blocking changed: the lists from now on, and the scripts from the next document.
+  func blockingChanged() {
+    blockLoads(blockingHost ?? view.url?.host?.lowercased())
   }
   func answerKey(_ serial: Int? = nil, _ value: String = "null") {
     guard serial == nil || serial == keySerial else { return }
@@ -524,7 +599,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       decisionHandler(.cancel)
       return
     }
-    if action.targetFrame?.isMainFrame == true {
+    let mainFrame = action.targetFrame?.isMainFrame == true
+    if mainFrame {
       host.navigating = siteKey(url.host ?? "", url.port, secure: url.scheme != "http")
     }
     if let policy = pagePolicy(id, webView, action) {
@@ -537,7 +613,12 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
       // A link with the `download` attribute: its file is kept, whatever it is.
       decisionHandler(.download)
     } else {
-      beforeNavigating(id, action) { decisionHandler($0 ? .allow : .cancel) }
+      beforeNavigating(id, action) { [weak self] go in
+        // What the page loads is blocked as its new site's blocking says, before it asks for any of it;
+        // a navigation that does not go on leaves the page's own as they were.
+        if go, mainFrame { self?.blockLoads(url.host?.lowercased()) }
+        decisionHandler(go ? .allow : .cancel)
+      }
     }
   }
   /// Tells the shell where the page is now, if it moved within its document. Whether it had.
@@ -609,7 +690,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
-  ) { fail(error) }
+  ) {
+    // The page stays where it was, and so does its site's blocking.
+    blockLoads(view.url?.host?.lowercased())
+    fail(error)
+  }
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { terminated("crashed") }
   /// The same, with why (`WKProcessTerminationReason`), which WebKit asks instead of the method
   /// above wherever it has this one: over its memory or its processor's limit, ended by Bark, or a crash.
@@ -629,6 +714,110 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   }
 }
 var pages = [Int: Tab]()
+
+/// Bark's ad and tracker blocking on WebKit's pages (`docs/content-blocking.md`): the shell's content-
+/// blocker lists, compiled once and kept by WebKit between launches under their identifiers, the sites
+/// paused in each profile, and the scripts every frame runs from the start.
+final class Blocking {
+  static let shared = Blocking()
+  private(set) var lists = [WKContentRuleList]()
+  /// The sites paused, by profile.
+  private var paused = [String: Set<String>]()
+  private(set) var scripts = [WKUserScript]()
+  /// The world the hiding script runs in, apart from the page's own scripts.
+  private let world = WKContentWorld.world(name: "Bark blocking")
+  /// Each `blocking` command, so a slower compile of an older one never replaces a newer one's lists.
+  private var generation = 0
+  private let prefix = "bark-blocking-"
+
+  /// Whether the profile paused blocking on `host`, or a site it is under.
+  func isPaused(_ profile: String, _ host: String) -> Bool {
+    guard let sites = paused[profile] else { return false }
+    var at = Substring(host.lowercased())
+    while true {
+      if sites.contains(String(at)) { return true }
+      guard let dot = at.firstIndex(of: ".") else { return false }
+      at = at[at.index(after: dot)...]
+    }
+  }
+
+  private func readPaused(_ cmd: Object) {
+    let byProfile = cmd["paused"] as? [String: [String]] ?? [:]
+    paused = byProfile.mapValues { Set($0.map { $0.lowercased() }) }
+  }
+
+  /// The sites paused changed, and nothing else (`blockingPaused`): no list compiles again.
+  func applyPaused(_ cmd: Object) {
+    readPaused(cmd)
+    for tab in pages.values { tab.blockingChanged() }
+  }
+
+  func apply(_ cmd: Object) {
+    generation += 1
+    let current = generation
+    readPaused(cmd)
+    let page = cmd["pageScript"] as? String ?? ""
+    let isolated = cmd["isolatedScript"] as? String ?? ""
+    scripts =
+      (page.isEmpty
+        ? []
+        : [WKUserScript(source: page, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)])
+      + (isolated.isEmpty
+        ? []
+        : [
+          WKUserScript(source: isolated, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
+        ])
+    // The scripts and the sites paused hold from now, so a page reloaded at once (pausing a site) has
+    // them; the lists follow once they are compiled.
+    for tab in pages.values { tab.blockingChanged() }
+    let wanted = (cmd["lists"] as? [Object] ?? []).compactMap { list -> (String, String)? in
+      guard let id = list["id"] as? String, let path = list["path"] as? String else { return nil }
+      return (id, path)
+    }
+    let store = WKContentRuleListStore.default()!
+    var found = [WKContentRuleList?](repeating: nil, count: wanted.count)
+    let group = DispatchGroup()
+    for (index, (id, path)) in wanted.enumerated() {
+      group.enter()
+      store.lookUpContentRuleList(forIdentifier: id) { list, _ in
+        if let list {
+          found[index] = list
+          group.leave()
+          return
+        }
+        guard let json = try? String(contentsOfFile: path, encoding: .utf8) else {
+          FileHandle.standardError.write(Data("Blocking list \(id) could not be read\n".utf8))
+          group.leave()
+          return
+        }
+        store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { list, error in
+          if let error {
+            FileHandle.standardError.write(Data("Blocking list \(id) did not compile: \(error)\n".utf8))
+          }
+          found[index] = list
+          group.leave()
+        }
+      }
+    }
+    group.notify(queue: .main) { [self] in
+      guard current == generation else { return }
+      lists = found.compactMap { $0 }
+      for tab in pages.values { tab.blockingChanged() }
+      // What an older run compiled and this one no longer uses goes, so WebKit keeps one copy; not for
+      // provisional rules (the bundled list's at launch), whose next rules use what an older run compiled.
+      guard cmd["prune"] as? Bool != false else { return }
+      // The provisional rules' lists stay too, for the next launch's provisional rules.
+      let kept = Set(wanted.map(\.0)).union(cmd["keep"] as? [String] ?? [])
+      store.getAvailableContentRuleListIdentifiers { identifiers in
+        // A newer command may want one of them again.
+        guard current == self.generation else { return }
+        for id in identifiers ?? [] where id.hasPrefix(self.prefix) && !kept.contains(id) {
+          store.removeContentRuleList(forIdentifier: id) { _ in }
+        }
+      }
+    }
+  }
+}
 
 /// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
 func webProcessId(_ view: WKWebView) -> Int? {
@@ -1183,6 +1372,8 @@ private func apply(_ cmd: Object) {
       cmd["mediaScript"] as? String, cmd["isolatedScript"] as? String, cmd["extensionTab"] as? Bool == true)
     engineLine.emit("Ready", id)
   case "securityKey": tab?.answerKey(serial, cmd["value"] as? String ?? "null")
+  case "blocking": Blocking.shared.apply(cmd)
+  case "blockingPaused": Blocking.shared.applyPaused(cmd)
   case "mediaAction": if let action = cmd["value"] as? String { tab?.mediaAction(action) }
   case "mediaSeek": if let seconds = (cmd["value"] as? NSNumber)?.doubleValue { tab?.mediaSeek(seconds) }
   case "dispose":

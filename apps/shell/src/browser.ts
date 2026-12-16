@@ -389,6 +389,7 @@ import { Telemetry } from "./telemetry.ts"
 import { type ActionSource, actionUsage, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
 import type { Credentials } from "@bark/protocol"
 import { Desktop, MenuItem } from "@bark/engine/desktop"
+import { blockingHostOf, ContentBlocking } from "./blocking/content-blocking.ts"
 import {
 	type ContextMenuRequest,
 	type DeviceRequest,
@@ -634,6 +635,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const incomingLinks = yield* IncomingLinks
 		const updater = yield* Updater
 		const telemetry = yield* Telemetry
+		const blocking = yield* ContentBlocking
 		/** Runs what the engine's callbacks start, which are not Effects, with the layer's services. */
 		const runFork = yield* FiberSet.makeRuntime()
 		/** The layer's scope: what listens for as long as the browser runs. */
@@ -1306,10 +1308,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					}
 		}
 
+		/** How many requests each tab's page had blocked since it last loaded a document. */
+		const blockedCounts = new Map<TabId, number>()
+
+		/** Blocking on the page's site, while it is on and the page is a tab on the web. */
+		const siteBlockingOf = (contents: Page, url: string) => {
+			const host = blockingHostOf(url)
+			const tab = tabIdOf(contents)
+			if (!blocking.isOn() || host === null || tab === undefined) return undefined
+			const view = tabs.get(tab)?.view
+			const counted =
+				hybrid !== undefined
+					? view !== null && view !== undefined && hybrid.isChromium(view)
+					: engine.capabilities.countsBlocked === true
+			const on = !blocking.isPaused(ownerOf(contents), url)
+			return { host, on, blocked: blockedCounts.get(tab) ?? 0, counted }
+		}
+
 		const siteOf = (contents: Page): Site => {
 			const url = contents.url()
 			const origin = originOf(url)
+			const siteBlocking = siteBlockingOf(contents, url)
 			return {
+				...(siteBlocking !== undefined && { blocking: siteBlocking }),
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
@@ -1686,6 +1707,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			betaUpdates: prefs.betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
+			contentBlocking: blocking.state(),
 			windowOpacity: prefs.windowOpacity,
 			windowTranslucency: window.translucency(),
 			confirmQuit: prefs.confirmQuit,
@@ -4250,6 +4272,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			engineAsks.delete(id)
 			sessionTabs.delete(id)
 			resumeAt.delete(id)
+			blockedCounts.delete(id)
 			if (groupOf(id))
 				groups = groups.flatMap((group) => {
 					if (!group.tabs.includes(id)) return [group]
@@ -4544,6 +4567,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const setSiteMuted = (contents: Page, muted: boolean) => {
 			contents.setMuted(muted)
 			publish()
+		}
+
+		/** Pauses blocking on the active tab's site, or resumes it, and loads the page again with it. */
+		const toggleSiteBlocking = () => {
+			const contents = active()
+			const host = contents === undefined ? null : blockingHostOf(contents.url())
+			if (contents === undefined || host === null) return
+			runFork(
+				blocking.togglePaused(ownerOf(contents), contents.url()).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (!contents.isDestroyed()) contents.reload()
+							publish()
+						}),
+					),
+				),
+			)
 		}
 
 		const toggleSiteMuted = () => {
@@ -5596,6 +5636,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								linkHover = null
 								fitToast()
 							}
+							// A new document has blocked nothing yet.
+							blockedCounts.delete(open.id)
 							// A new document: the last one's requests and its Allow Once go with it.
 							prompts.forget(open.id)
 							syncPrompt()
@@ -5702,6 +5744,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
+					RequestBlocked: () =>
+						Effect.sync(() => {
+							blockedCounts.set(open.id, (blockedCounts.get(open.id) ?? 0) + 1)
+							// Only the site controls of the tab on screen show the count.
+							if (shownTab() === open) publish()
+						}),
 					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open)),
 					LeftFullScreen: () => Effect.sync(() => leavePageFullScreen(open.id)),
 					Destroyed: () =>
@@ -7333,6 +7381,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					telemetry.setEnabled(enabled)
 					publish()
 				},
+				SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
+				SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
+				UpdateBlockingLists: () => void runFork(blocking.update),
+				ToggleSiteBlocking: toggleSiteBlocking,
 				// Its own window, so it shows over the onboarding as well as over the browser.
 				ShowPrivacyPolicy: () => openLittleArc(PRIVACY_URL),
 				SetAddressBar: ({ place }) => setAddressBar(place),
@@ -7840,6 +7892,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const target = privateProfile()
 			if (target === undefined || tearingDown()) return
 			downloads.forgetPrivate(target.id)
+			blocking.forgetPrivate(target.id)
 			// What it did is not the user's to bring back with ⇧⌘T.
 			yield* retireProfile(target, publicProfile(), false)
 			yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
@@ -7947,6 +8000,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publish()
 			}),
 		).pipe(Effect.forkScoped)
+		// Settings ▸ Privacy shows blocking's lists as they download, and the site controls whether it is on.
+		yield* Stream.runForEach(blocking.changes, () => Effect.sync(publish)).pipe(Effect.forkScoped)
 		// The update's progress shows at the sidebar's foot.
 		const stopUpdates = updater.onChange(publish)
 		yield* Effect.addFinalizer(() => Effect.sync(stopUpdates))

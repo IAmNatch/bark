@@ -5,7 +5,15 @@ import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@b
 import { Browser } from "../../browser.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
-import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN, CHECK_SLOW, CHECK_WIDEVINE } from "./check.ts"
+import {
+	BLOCKING_PAGE_RESULTS,
+	CHECK_BLOCKING,
+	CHECK_COOKIES,
+	CHECK_LINK,
+	CHECK_SIGN_IN,
+	CHECK_SLOW,
+	CHECK_WIDEVINE,
+} from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
@@ -932,6 +940,142 @@ export const checkEarlyPopup = Effect.fn("Trial.checkEarlyPopup")(function* (sit
 	if (early === 0) return yield* Effect.die("No script ran before its tab's first page came")
 	console.log(
 		`${early} of ${EARLY_POPUP_TRIES} new tabs opened a window from script before their first page came`,
+	)
+})
+
+/**
+ * Bark's ad and tracker blocking, on the engine's own pages: the check site's blocking page loads a script
+ * from a host on the list (`CHECK_BLOCKING`), which the engine stops. An engine that counts what it blocks
+ * shows it in the site's controls. Pausing blocking on the site loads the page again, and the script with
+ * it; resuming blocks it again.
+ */
+export const checkContentBlocking = Effect.fn("Trial.checkContentBlocking")(function* (page: Page) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	if (home === null) return yield* Effect.die("No tab is in front to come back to")
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	// On a site of its own, which the smoke run's page rules name (`TRIAL_SITE`) and no other check is on.
+	const address = new URL(CHECK_BLOCKING.page, page.url())
+	address.hostname = CHECK_BLOCKING.host
+	const url = address.href
+	const id = browser.openTab(url, true, "Today")
+	yield* until("the blocking page", () => {
+		const made = browser.contentsOf(id)
+		return made !== undefined && made.url() === url && !made.isLoading()
+	})
+	const blocking = browser.contentsOf(id)
+	if (blocking === undefined) return yield* Effect.die("The blocking page has no tab")
+	/** What became of the page's tracker script (or the one it was redirected to), once the page knows. */
+	const tracker = (what: string, name = "barkTracker") =>
+		blocking.run(`window.${name}`).pipe(
+			Effect.repeat({
+				schedule: Schedule.spaced(50),
+				until: (each) => each === "loaded" || each === "failed",
+			}),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	/**
+	 * What the page's elements and scripts came to (`BLOCKING_PAGE_RESULTS`), against what `when` expects.
+	 * A new Chromium page's first document runs the script only once it has started (`install_blocking`),
+	 * after the page's own first calls: there, what scriptlets do to those is not asked (`timed`).
+	 */
+	const pageIs = (when: keyof typeof BLOCKING_PAGE_RESULTS, timed = true) =>
+		Effect.gen(function* () {
+			const said = yield* blocking.run("window.barkPage").pipe(
+				Effect.repeat({ schedule: Schedule.spaced(50), until: (each) => typeof each === "string" }),
+				Effect.timeout("10 seconds"),
+				Effect.tapError(() =>
+					Effect.sync(() => console.error("Timed out waiting for the page's rules")),
+				),
+			)
+			const untimed = (key: string, value: unknown) =>
+				timed || (key !== "parsed" && key !== "other") ? value : undefined
+			const got = JSON.stringify(JSON.parse(String(said)), untimed)
+			const expected = JSON.stringify(BLOCKING_PAGE_RESULTS[when], untimed)
+			if (got !== expected)
+				return yield* Effect.die(
+					`With blocking ${when}, the page's rules came to ${String(said)}, not ${expected}`,
+				)
+		})
+	const site = () => browser.state().site?.blocking
+	/** Its Service Worker's fetch of the tracker, which no page makes: "none" if it could not register one. */
+	const worker = (what: string) =>
+		blocking.run("window.barkWorker").pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (each) => each !== "waiting" }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+			Effect.map(String),
+		)
+	/** The redirected script and the worker's fetch: both blocked with blocking on, both loaded paused. */
+	const others = (on: boolean) =>
+		Effect.gen(function* () {
+			const want = on ? "failed" : "loaded"
+			const redirected = yield* tracker("the redirected tracker", "barkRedirect")
+			if (redirected !== want)
+				return yield* Effect.die(
+					`A script redirected to the tracker ${String(redirected)}, not ${want}`,
+				)
+			const fetched = yield* worker("the Service Worker's fetch")
+			if (fetched.startsWith("none"))
+				return yield* Effect.die(`The blocking page's Service Worker did not register: ${fetched}`)
+			if (fetched !== want)
+				return yield* Effect.die(`The Service Worker's fetch of the tracker ${fetched}, not ${want}`)
+		})
+	if ((yield* tracker("the blocked tracker")) !== "failed")
+		return yield* Effect.die("The tracker loaded with blocking on")
+	yield* others(true)
+	console.log("A redirect to the tracker and a Service Worker's fetch of it were blocked too")
+	yield* pageIs("On", false)
+	console.log("Hiding, scriptlets and procedural rules applied to the page")
+	if (site()?.counted === true) yield* until("the count", () => (site()?.blocked ?? 0) >= 1)
+	console.log("The tracker was blocked, and the site's controls say", JSON.stringify(site()))
+
+	// The page's document before the toggle is marked, so only the reloaded page's answer counts.
+	const toggle = Effect.andThen(
+		blocking.run(
+			`window.barkTracker="before";window.barkRedirect="before";window.barkWorker="waiting";window.barkPage=undefined`,
+		),
+		Effect.sync(() => browser.run({ _tag: "ToggleSiteBlocking" })),
+	)
+	yield* toggle
+	yield* until("blocking to pause", () => site()?.on === false)
+	if ((yield* tracker("the tracker with blocking paused")) !== "loaded")
+		return yield* Effect.die("The tracker did not load with blocking paused on the site")
+	yield* others(false)
+	yield* pageIs("Paused")
+	console.log("With blocking paused on the site, the tracker loaded and the page's rules did not apply")
+
+	// From another site, redirected to the paused one: its document runs no blocking scripts either.
+	const hop = new URL(CHECK_BLOCKING.hop, page.url())
+	yield* blocking.run(`window.barkPage=undefined`)
+	blocking.load(hop.href)
+	yield* until(
+		"the redirect back to the paused site",
+		() => blocking.url() === url && !blocking.isLoading(),
+	)
+	if ((yield* tracker("the tracker after the redirect")) !== "loaded")
+		return yield* Effect.die("The tracker did not load on the paused site reached by a redirect")
+	yield* pageIs("Paused")
+	console.log("A redirect from another site to the paused one gave its page no blocking scripts")
+
+	yield* toggle
+	yield* until("blocking to resume", () => site()?.on === true)
+	if ((yield* tracker("the tracker blocked again")) !== "failed")
+		return yield* Effect.die("The tracker loaded after blocking resumed on the site")
+	yield* others(true)
+	yield* pageIs("On")
+	browser.run(ShellCommand.cases.CloseTab.make({ id }))
+	browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
+	// Gone from the tabs before the next check counts them.
+	yield* until(
+		"the blocking tab to close, and the check site's tab in front",
+		() => !browser.state().tabs.some((each) => each.id === id) && browser.activeTabId() === home,
 	)
 })
 

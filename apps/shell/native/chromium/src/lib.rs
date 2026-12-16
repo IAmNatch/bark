@@ -24,6 +24,7 @@ pub mod desktop;
 #[cfg(not(target_os = "macos"))]
 use desktop::*;
 
+mod blocking;
 mod extensions;
 mod popups;
 mod sound;
@@ -374,6 +375,18 @@ struct Page {
     /// The pictures asked of it after the one Chromium is taking (`capture`), or none while it takes none.
     /// Those still waiting when it goes are answered that they failed.
     captures: Option<VecDeque<(Rc<Pending>, Option<f64>)>>,
+    /// The identifiers of the blocking scripts its documents run (`install_blocking`), while it has them.
+    blocking_scripts: Vec<String>,
+    /// The sites its profile paused blocking on, as its blocking scripts were made to skip them.
+    blocking_paused: Vec<String>,
+    /// Whether it is changing that script now, and whether the script changed again meanwhile: one change
+    /// at a time, so none is added twice or left behind.
+    blocking_busy: bool,
+    blocking_again: bool,
+    /// A reload asked for while it changed the script (`fromOrigin` or not), made once the new one is in:
+    /// pausing blocking on a site reloads the page, which must run without the script.
+    blocking_reload: Option<bool>,
+
     _observer: Option<Registration>,
 }
 
@@ -835,18 +848,6 @@ fn set_profile_prefs(context: &RequestContext, which: &str) {
     }
 }
 
-wrap_request_context_handler! {
-    struct BarkPrefs;
-
-    impl RequestContextHandler {
-        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
-            if let Some(context) = request_context {
-                set_profile_prefs(context, "a profile");
-            }
-        }
-    }
-}
-
 /// The profile's request context: on disk under its `store` for a persistent profile, in memory otherwise.
 fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<RequestContext> {
     if let Some(found) = state.contexts.get(profile) {
@@ -860,8 +861,8 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
         persist_session_cookies: 1,
         ..Default::default()
     };
-    let mut prefs = BarkPrefs::new();
-    let made = request_context_create_context(Some(&settings), Some(&mut prefs))?;
+    let made =
+        request_context_create_context(Some(&settings), Some(&mut BarkContext::new(profile.into())))?;
     state.contexts.insert(profile.into(), made.clone());
     let file = store.map(|store| state.root.join(store).join(ORIGINS_FILE));
     state
@@ -912,6 +913,8 @@ fn apply(cmd: &Value, view: *mut c_void) {
             }
         }
         "dispose" => dispose(id, cmd.get("unload").and_then(Value::as_bool) == Some(true)),
+        "blocking" => set_blocking(cmd),
+        "blockingPaused" => set_blocking_paused(cmd),
         "navigate" if with(|state| state.making.contains_key(&id)) == Some(true) => {
             // Sent somewhere before Chromium made it: it is made there, or goes there once made.
             let url = string(cmd, "url");
@@ -1136,6 +1139,11 @@ fn made(id: i64, browser: Browser) {
                     profile: making.profile,
                     external_answered: None,
                     captures: None,
+                    blocking_scripts: Vec::new(),
+                    blocking_paused: Vec::new(),
+                    blocking_busy: false,
+                    blocking_again: false,
+                    blocking_reload: None,
                     _observer: observer,
                 },
             );
@@ -1164,6 +1172,14 @@ fn made(id: i64, browser: Browser) {
                     frame.load_url(Some(&CefString::from(url.as_str())));
                 }
             };
+            // Its first page runs the scripts too: it loads once they are in.
+            let then: Box<dyn FnOnce(i64)> = Box::new(move |id| {
+                let browser =
+                    with(|state| state.pages.get(&id).map(|page| page.browser.clone())).flatten();
+                if let Some(browser) = browser {
+                    load(&browser)
+                }
+            });
             match media {
                 // Its first page runs the script too: it loads once the script is in. A page made at its
                 // address has its first document before then, as Chromium puts a page's agent in only with
@@ -1179,14 +1195,9 @@ fn made(id: i64, browser: Browser) {
                             id,
                             isolated,
                             Box::new(move |id| {
-                                let found = with(|state| {
-                                    state
-                                        .pages
-                                        .get(&id)
-                                        .map(|page| (page.browser.clone(), page.commits > 0))
-                                })
-                                .flatten();
-                                let Some((browser, committed)) = found else {
+                                let committed =
+                                    with(|state| state.pages.get(&id).map(|page| page.commits > 0)).flatten();
+                                let Some(committed) = committed else {
                                     return;
                                 };
                                 if committed && !popup {
@@ -1200,12 +1211,19 @@ fn made(id: i64, browser: Browser) {
                                         run_isolated(id, isolated);
                                     }
                                 }
-                                load(&browser)
+                                then(id)
                             }),
                         )
                     }),
                 ),
-                None => load(&browser),
+                // No media script, but the blocking script still runs in its documents.
+                None if !blocking_scripts(&[]).is_empty() => devtools(
+                    id,
+                    "Page.enable",
+                    json!({}),
+                    Box::new(move |id, _| install_blocking(id, true, then)),
+                ),
+                None => then(id),
             }
         }
         // Closed once CEF is done making it: it goes on with the browser after `on_after_created`.
@@ -1402,10 +1420,21 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
             }
         }
         "reload" => {
-            if cmd.get("fromOrigin").and_then(Value::as_bool) == Some(true) {
-                browser.reload_ignore_cache()
-            } else {
-                browser.reload()
+            let from_origin = cmd.get("fromOrigin").and_then(Value::as_bool) == Some(true);
+            let held = with(|state| {
+                state.pages.get_mut(&id).is_some_and(|page| {
+                    if page.blocking_busy {
+                        page.blocking_reload = Some(from_origin);
+                    }
+                    page.blocking_busy
+                })
+            }) == Some(true);
+            if !held {
+                if from_origin {
+                    browser.reload_ignore_cache()
+                } else {
+                    browser.reload()
+                }
             }
         }
         "focus" => {
@@ -1568,7 +1597,7 @@ fn install_media(id: i64, script: String, next: Box<dyn FnOnce(i64)>) {
                                 id,
                                 "Page.addScriptToEvaluateOnNewDocument",
                                 json!({ "source": script }),
-                                Box::new(move |id, _| next(id)),
+                                Box::new(move |id, _| install_blocking(id, true, next)),
                             )
                         }),
                     )
@@ -1725,6 +1754,192 @@ fn isolated_said(id: i64, said: &str) {
             json!({ "channel": "bark:link", "payload": report }),
         )
     }
+}
+
+/// The scripts every page's documents run for Bark's ad and tracker blocking, in the page's world and in
+/// Bark's own (`page-script.ts`), each "" for none: one pair for the process, whichever thread the shell's
+/// command came in on.
+static BLOCKING_SCRIPTS: std::sync::Mutex<(String, String)> =
+    std::sync::Mutex::new((String::new(), String::new()));
+
+/// The world the hiding script runs in: the page's own scripts see none of its rules.
+const BLOCKING_WORLD: &str = "Bark blocking";
+
+/// The blocking scripts with the world each runs in, none in the page's and Bark's otherwise, each made to
+/// do nothing in a page whose site is one of `paused`.
+fn blocking_scripts(paused: &[String]) -> Vec<(String, Option<&'static str>)> {
+    let (page, isolated) = BLOCKING_SCRIPTS.lock().map(|held| held.clone()).unwrap_or_default();
+    [(page, None), (isolated, Some(BLOCKING_WORLD))]
+        .into_iter()
+        .filter(|(script, _)| !script.is_empty())
+        .map(|(script, world)| (unless_paused(&script, paused), world))
+        .collect()
+}
+
+/// `script`, run only in a document whose page is on none of the `paused` sites or a site under one, as
+/// `blocking::paused` reads them. The page is the top document's, which a frame knows by its ancestors'
+/// origins. The sites stay in the script's own scope: the page's scripts can neither read nor change them,
+/// and run only after it.
+fn unless_paused(script: &str, paused: &[String]) -> String {
+    if paused.is_empty() {
+        return script.to_owned();
+    }
+    let sites = serde_json::to_string(paused).unwrap_or_else(|_| "[]".to_owned());
+    format!(
+        "(() => {{ const paused = {sites}; let where = location; \
+         const above = location.ancestorOrigins; \
+         try {{ if (above && above.length > 0) where = new URL(above[above.length - 1]); }} catch {{}} \
+         const host = where.hostname.toLowerCase().replace(/^\\[|\\]$/g, \"\").replace(/\\.$/, \"\"); \
+         if (/^https?:$/.test(where.protocol) && \
+           paused.some((site) => host === site || host.endsWith(\".\" + site))) return; \
+         {script}\n}})()"
+    )
+}
+
+/// Gives each page the blocking scripts again where its profile's paused sites are not what its scripts
+/// were made for, or every page when `all`.
+fn refresh_blocking(all: bool) {
+    let ids: Vec<i64> = with(|state| {
+        state
+            .pages
+            .iter()
+            .filter(|(_, page)| all || blocking::paused_sites(&page.profile) != page.blocking_paused)
+            .map(|(id, _)| *id)
+            .collect()
+    })
+    .unwrap_or_default();
+    for id in ids {
+        install_blocking(id, false, Box::new(|_| {}));
+    }
+}
+
+/// The shell's ad and tracker blocking (`op: "blocking"`): its rules from now on, for every request, and
+/// its scripts for every page's next document.
+fn set_blocking(cmd: &Value) {
+    blocking::set(cmd);
+    let scripts = (
+        string(cmd, "pageScript").unwrap_or_default(),
+        string(cmd, "isolatedScript").unwrap_or_default(),
+    );
+    let changed = BLOCKING_SCRIPTS
+        .lock()
+        .map(|mut held| std::mem::replace(&mut *held, scripts.clone()) != scripts)
+        .unwrap_or(false);
+    refresh_blocking(changed);
+}
+
+/// The sites each profile paused blocking on changed, and nothing else (`op: "blockingPaused"`): the pages
+/// of those profiles have scripts made for the new sites. The shell reloads the page it paused, which waits
+/// for its scripts to change.
+fn set_blocking_paused(cmd: &Value) {
+    blocking::set_paused(cmd);
+    refresh_blocking(false);
+}
+
+/// Gives the page `id` the blocking scripts as they are now, made for its profile's paused sites, in place
+/// of any it had; then `next`, whether or not the page took them. Its media player's script put the page's agent on
+/// already (`install_media`).
+///
+/// `now` also runs them in the documents the page has, for a page's first: Chromium makes a new page's
+/// renderer only for its first navigation, and answers its agent only then, so the first document has
+/// started before the scripts are in.
+fn install_blocking(id: i64, now: bool, next: Box<dyn FnOnce(i64)>) {
+    // A change under way takes this one up when it is done.
+    let busy = with(|state| {
+        state.pages.get_mut(&id).map(|page| {
+            if page.blocking_busy {
+                page.blocking_again = true;
+            }
+            std::mem::replace(&mut page.blocking_busy, true)
+        })
+    })
+    .flatten();
+    if busy != Some(false) {
+        return next(id);
+    }
+    let Some((old, paused)) = with(|state| {
+        state.pages.get_mut(&id).map(|page| {
+            page.blocking_paused = blocking::paused_sites(&page.profile);
+            (std::mem::take(&mut page.blocking_scripts), page.blocking_paused.clone())
+        })
+    })
+    .flatten() else {
+        return next(id);
+    };
+    let scripts = blocking_scripts(&paused);
+    let done = move |id: i64, identifiers: Vec<String>| {
+        let after = with(|state| {
+            state.pages.get_mut(&id).map(|page| {
+                page.blocking_scripts = identifiers;
+                page.blocking_busy = false;
+                let again = std::mem::take(&mut page.blocking_again);
+                (again, page.blocking_reload.take(), page.browser.clone())
+            })
+        })
+        .flatten();
+        next(id);
+        let Some((again, reload, browser)) = after else { return };
+        if again {
+            // The scripts changed again: the reload waits for those too.
+            with(|state| state.pages.get_mut(&id).map(|page| page.blocking_reload = reload));
+            install_blocking(id, false, Box::new(|_| {}));
+        } else if reload == Some(true) {
+            browser.reload_ignore_cache()
+        } else if reload == Some(false) {
+            browser.reload()
+        }
+    };
+    remove_scripts(
+        id,
+        old,
+        Box::new(move |id| add_scripts(id, scripts, now, Vec::new(), Box::new(done))),
+    );
+}
+
+/// Takes the scripts `identifiers` out of the page's next documents, one after another; then `next`.
+fn remove_scripts(id: i64, mut identifiers: Vec<String>, next: Box<dyn FnOnce(i64)>) {
+    let Some(identifier) = identifiers.pop() else {
+        return next(id);
+    };
+    devtools(
+        id,
+        "Page.removeScriptToEvaluateOnNewDocument",
+        json!({ "identifier": identifier }),
+        Box::new(move |id, _| remove_scripts(id, identifiers, next)),
+    )
+}
+
+/// Puts `scripts` in the page's next documents, each in its world, one after another; then `done` with
+/// the identifier of each it took.
+fn add_scripts(
+    id: i64,
+    mut scripts: Vec<(String, Option<&'static str>)>,
+    now: bool,
+    mut added: Vec<String>,
+    done: Box<dyn FnOnce(i64, Vec<String>)>,
+) {
+    if scripts.is_empty() {
+        return done(id, added);
+    }
+    let (source, world) = scripts.remove(0);
+    let mut params = json!({ "source": source, "runImmediately": now });
+    if let Some(world) = world {
+        params["worldName"] = json!(world);
+    }
+    devtools(
+        id,
+        "Page.addScriptToEvaluateOnNewDocument",
+        params,
+        Box::new(move |id, answer| {
+            if let Some(identifier) = answer
+                .ok()
+                .and_then(|value| value.get("identifier").and_then(Value::as_str).map(str::to_owned))
+            {
+                added.push(identifier);
+            }
+            add_scripts(id, scripts, now, added, done)
+        }),
+    )
 }
 
 /// What the media player's script said, as the page's `Message` on the channel it names. The page's own
@@ -4679,6 +4894,123 @@ fn elsewhere(disposition: WindowOpenDisposition) -> Option<&'static str> {
     }
 }
 
+/// What blocking asks of a request: whether it is blocked, and for the page it was blocked in, that it was
+/// (`Blocked`). The page's address is its main frame's; a request no page makes (a Service Worker's, a
+/// shared worker's) is the worker's origin's.
+fn blocked(browser: Option<&mut Browser>, url: &str, initiator: &str, profile: &str) -> bool {
+    let page = browser
+        .as_ref()
+        .and_then(|browser| browser.main_frame())
+        .map(|frame| CefString::from(&frame.url()).to_string())
+        .unwrap_or_else(|| initiator.to_owned());
+    if !blocking::blocks(url, &page, profile) {
+        return false;
+    }
+    if let Some(browser) = browser {
+        let key = browser.identifier();
+        let url = url.to_owned();
+        on_main(Box::new(move || {
+            if let Some(id) = with(|state| state.ids.get(&key).copied()).flatten() {
+                emit("Blocked", id, json!({ "url": url }));
+            }
+        }));
+    }
+    true
+}
+
+/// Where a redirect to a blocked address goes instead: nowhere, as Chromium refuses to redirect a request
+/// to a `data:` address (`ERR_UNSAFE_REDIRECT`), with no lookup of any name.
+const BLOCKED_REDIRECT: &str = "data:,";
+
+wrap_resource_request_handler! {
+    struct BarkResources {
+        profile: String,
+        initiator: String,
+    }
+
+    impl ResourceRequestHandler {
+        // On the network thread, before the request leaves: a request the rules block goes nowhere, and the
+        // page's count of what it had blocked goes up (`Blocked`). A page's own document always loads.
+        fn on_before_resource_load(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else {
+                return ReturnValue::CONTINUE;
+            };
+            if request.resource_type() == ResourceType::MAIN_FRAME {
+                return ReturnValue::CONTINUE;
+            }
+            let url = CefString::from(&request.url()).to_string();
+            if blocked(browser, &url, &self.initiator, &self.profile) {
+                ReturnValue::CANCEL
+            } else {
+                ReturnValue::CONTINUE
+            }
+        }
+
+        // A redirect from an address the rules let through to one they block goes nowhere either, as CEF
+        // asks nothing else of the request at its next address.
+        fn on_resource_redirect(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _response: Option<&mut Response>,
+            new_url: Option<&mut CefString>,
+        ) {
+            let (Some(request), Some(new_url)) = (request, new_url) else {
+                return;
+            };
+            let url = new_url.to_string();
+            // A main frame's redirect is the page's own navigation, which the rules never block.
+            if request.resource_type() == ResourceType::MAIN_FRAME {
+                return;
+            }
+            if blocked(browser, &url, &self.initiator, &self.profile) {
+                *new_url = CefString::from(BLOCKED_REDIRECT);
+            }
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct BarkContext {
+        profile: String,
+    }
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            if let Some(context) = request_context {
+                set_profile_prefs(context, "a profile");
+            }
+        }
+
+        // Every request of the profile's, a page's or a worker's that has no page: nothing is asked of each
+        // while blocking is off, nor of a download.
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: ::std::os::raw::c_int,
+            is_download: ::std::os::raw::c_int,
+            request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            (blocking::active() && is_download == 0).then(|| {
+                BarkResources::new(
+                    self.profile.clone(),
+                    request_initiator.map(|each| each.to_string()).unwrap_or_default(),
+                )
+            })
+        }
+    }
+}
+
 wrap_request_handler! {
     struct BarkRequests;
 
@@ -5521,5 +5853,41 @@ mod agent_tests {
             None
         );
         assert_eq!(protocol_message(b"not json"), None);
+    }
+}
+
+#[cfg(test)]
+mod blocking_wiring {
+    use super::*;
+
+    // A page's blocking scripts are made to skip its profile's paused sites, and are as they were for a
+    // profile that paused none. (The smoke run checks that a paused site's page runs them not.)
+    #[test]
+    fn blocking_scripts_skip_paused_sites() {
+        assert_eq!(unless_paused("run()", &[]), "run()");
+        let guarded = unless_paused("run()", &["paused.example".to_owned()]);
+        assert!(guarded.contains(r#"const paused = ["paused.example"];"#));
+        assert!(guarded.contains("run()\n})()"));
+    }
+
+    // A profile's request context asks its handler of every request, a worker's with no page among them:
+    // the handler gives each the blocking one while blocking is on, and none for a download or while off.
+    // (`context` gives every profile's request context this handler; the smoke run's Service Worker check
+    // shows it on a real one.)
+    #[test]
+    fn a_profile_context_asks_blocking_of_every_request() {
+        let _rules = blocking::TEST_RULES.lock().unwrap_or_else(|held| held.into_inner());
+        // No initiator: making a CEF string needs CEF's library, which a test has none of.
+        let handler = BarkContext::new("default".into());
+        let ask = |download: i32| {
+            handler
+                .resource_request_handler(None, None, None, 0, download, None, None)
+                .is_some()
+        };
+        blocking::set(&serde_json::json!({ "blocked": ["tracker.test"] }));
+        assert!(ask(0));
+        assert!(!ask(1));
+        blocking::set(&serde_json::json!({ "blocked": [] }));
+        assert!(!ask(0));
     }
 }
