@@ -17,7 +17,6 @@
 
 use super::*;
 
-/// How often, and how many times, a keeper is asked whether `chrome://extensions` has its API yet.
 // Win32's window styles (`WinUser.h`), for the keeper's hidden window.
 #[cfg(target_os = "windows")]
 const WS_POPUP: u32 = 0x8000_0000;
@@ -26,6 +25,7 @@ const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 #[cfg(target_os = "windows")]
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 
+/// How often, and how many times, a keeper is asked whether `chrome://extensions` has its API yet.
 const READY_POLL_MS: i64 = 100;
 const READY_TRIES: u32 = 200;
 
