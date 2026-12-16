@@ -89,6 +89,18 @@ unsafe extern "C" {
 
     /// Whether the app says what it uses a permission for (`Pages.swift`).
     pub(super) fn bark_chromium_described(permission: *const c_char) -> bool;
+    /// Shows a page's menu (`items`, JSON) at a point from its top left, and gives `done` the command
+    /// picked, or -1 for none, once (`Pages.swift`).
+    pub(super) fn bark_chromium_context_menu(
+        id: i64,
+        items: *const c_char,
+        x: f64,
+        y: f64,
+        context: *mut c_void,
+        done: extern "C" fn(*mut c_void, i32),
+    );
+    /// A key the page left, as AppKit's event: whether the Edit menu's item for it ran (`Menu.swift`).
+    pub(super) fn bark_edit_key(event: *mut c_void) -> bool;
     /// The name of the app that opens a link, copied with `strdup`, or null.
     pub(super) fn bark_chromium_app_for(url: *const c_char) -> *mut c_char;
     /// Opens a link in the app the system opens it in.
@@ -290,4 +302,115 @@ pub(super) fn shutdown_work() {
         do_message_loop_work();
         objc_autoreleasePoolPop(pool);
     }
+}
+
+wrap_keyboard_handler! {
+    struct PageKeys;
+    impl KeyboardHandler {
+        /// A key the page had first and left: an Edit menu key (⌘A, ⌘C) goes to its item, as in Chrome.
+        /// Chromium hands a ⌘ key to the page before the menu bar, and gave none back to it in Bark's window.
+        fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, os_event: *mut u8) -> i32 {
+            if os_event.is_null() || event.is_none_or(|e| e.type_ != KeyEventType::RAWKEYDOWN) {
+                return 0;
+            }
+            // SAFETY: on the main thread, `os_event` is the `NSEvent` of the key, alive through the call.
+            i32::from(unsafe { bark_edit_key(os_event.cast()) })
+        }
+    }
+}
+pub(super) fn keyboard() -> KeyboardHandler {
+    PageKeys::new()
+}
+
+thread_local! {
+    /// The menus shown, by the token Swift answers with, until one is picked or dismissed.
+    static MENUS: RefCell<(u64, HashMap<u64, RunContextMenuCallback>)> = RefCell::new((0, HashMap::new()));
+}
+
+/// What a menu of Chromium's has, for Swift to draw: each item shown, by its command, label (its `&`
+/// mnemonics gone), state and items within.
+fn menu_items(model: &MenuModel) -> Vec<Value> {
+    use sys::cef_menu_item_type_t as T;
+    (0..model.count())
+        .filter(|&index| model.is_visible_at(index) != 0)
+        .map(|index| {
+            let kind = sys::cef_menu_item_type_t::from(model.type_at(index));
+            if kind == T::MENUITEMTYPE_SEPARATOR {
+                return json!({ "separator": true });
+            }
+            let label = CefString::from(&model.label_at(index))
+                .to_string()
+                .replace("&&", "\u{0}")
+                .replace('&', "")
+                .replace('\u{0}', "&");
+            let mut item = json!({
+                "id": model.command_id_at(index),
+                "label": label,
+                "enabled": model.is_enabled_at(index) != 0,
+                "checked": model.is_checked_at(index) != 0,
+            });
+            if kind == T::MENUITEMTYPE_SUBMENU {
+                let within = model.sub_menu_at(index).map(|sub| menu_items(&sub)).unwrap_or_default();
+                item["items"] = Value::Array(within);
+            }
+            item
+        })
+        .collect()
+}
+
+// `drawn`: whether the menus are a page's in Bark's window, which Bark draws; a popup's Chromium draws.
+wrap_context_menu_handler! {
+    struct PageMenus {
+        drawn: bool,
+    }
+    impl ContextMenuHandler {
+        /// A right-click's menu, Chrome's own (Back, Reload, Copy, Inspect), drawn by Bark: Chrome draws it
+        /// in a window of its own, which a page in Bark's window has none of, and no menu opened.
+        fn run_context_menu(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> i32 {
+            if !self.drawn {
+                return 0;
+            }
+            let (Some(id), Some(params), Some(model), Some(callback)) =
+                (page_of(browser), params, model, callback)
+            else {
+                return 0;
+            };
+            let Ok(items) = CString::new(Value::Array(menu_items(model)).to_string()) else {
+                return 0;
+            };
+            let token = MENUS.with(|menus| {
+                let mut menus = menus.borrow_mut();
+                menus.0 += 1;
+                let token = menus.0;
+                menus.1.insert(token, callback.clone());
+                token
+            });
+            let (x, y) = (f64::from(params.xcoord()), f64::from(params.ycoord()));
+            // SAFETY: on the main thread, with a C string that lives through the call; Swift copies it and
+            // calls `chosen` once with the token, as a plain number.
+            unsafe { bark_chromium_context_menu(id, items.as_ptr(), x, y, token as usize as *mut c_void, chosen) };
+            1
+        }
+    }
+}
+extern "C" fn chosen(context: *mut c_void, command: i32) {
+    let token = context as usize as u64;
+    let Some(callback) = MENUS.with(|menus| menus.borrow_mut().1.remove(&token)) else {
+        return;
+    };
+    if command < 0 {
+        callback.cancel();
+    } else {
+        callback.cont(command, EventFlags::default());
+    }
+}
+pub(super) fn menus(drawn: bool) -> ContextMenuHandler {
+    PageMenus::new(drawn)
 }

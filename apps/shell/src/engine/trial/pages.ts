@@ -16,7 +16,7 @@ export type PageClick = (
 	page: Page,
 	x: number,
 	y: number,
-	keys?: { readonly command?: boolean; readonly shift?: boolean },
+	keys?: { readonly command?: boolean; readonly shift?: boolean; readonly right?: boolean },
 ) => void
 
 /**
@@ -960,9 +960,73 @@ export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
 	yield* until("Escape to close the palette", () => browser.state().overlay === null)
 	yield* siteKeys("after the palette closed")
 
+	// The Edit menu's keys reach a field on the page: ⌘A selects its text and ⌘C copies it. Neither engine
+	// hands a ⌘ key the page left to the menu bar, and both did nothing. The copy is the page's alone: it
+	// leaves the clipboard of whoever runs the checks as it was.
+	yield* page.run(
+		`(()=>{const f=document.createElement("input");f.id="bark-check-edit";f.value="bark edit check";f.style.cssText=${JSON.stringify(TARGET)};document.body.appendChild(f);window.barkCheckCopied="";f.addEventListener("copy",(e)=>{e.preventDefault();window.barkCheckCopied=f.value.slice(f.selectionStart,f.selectionEnd)});return true})()`,
+	)
+	click(page, 80, 40)
+	const edited = (what: string, script: string, expected: string, send: () => void) =>
+		Effect.sync(send).pipe(
+			Effect.andThen(Effect.sleep(150)),
+			Effect.andThen(page.run(script)),
+			Effect.repeat({ until: (said) => said === expected, times: 30 }),
+			Effect.flatMap((said) =>
+				said === expected
+					? Effect.void
+					: Effect.die(`${what} did nothing on the page's field: it said ${JSON.stringify(said)}`),
+			),
+		)
+	yield* edited(
+		"⌘A",
+		`(()=>{const f=document.getElementById("bark-check-edit");return document.activeElement===f?f.value.slice(f.selectionStart,f.selectionEnd):"focus on "+(document.activeElement?.id||document.activeElement?.tagName)+" "+document.hasFocus()})()`,
+		"bark edit check",
+		() => type("a", 0, "⌘"),
+	)
+	yield* edited("⌘C", "window.barkCheckCopied", "bark edit check", () => type("c", 8, "⌘"))
+	yield* page.run(`(()=>{document.getElementById("bark-check-edit")?.remove();return true})()`)
+
 	yield* page.run(`(()=>{document.getElementById("bark-check-keys")?.remove();return true})()`)
 	console.log(
 		"⌘K, ⌘Enter, ⌘B, / and ? reached the page clicked, after a tab switch and after the palette;",
+		"⌘A and ⌘C edited its field;",
 		"Bark's ⌘S, ⌘T and ⌃⇥ stayed Bark's",
 	)
+})
+
+/**
+ * A right-click on a page opens the page's menu (Back, Reload, Copy, Inspect), as in Chrome or Safari, in
+ * either engine. The press goes through AppKit as a person's does; the host shuts each menu as it opens and
+ * counts it (`testMenus`), which `menus` reads.
+ */
+export const checkPageMenu = Effect.fn("Trial.checkPageMenu")(function* (
+	page: Page,
+	click: PageClick,
+	menus: Effect.Effect<number>,
+) {
+	const before = yield* menus
+	click(page, 80, 40, { right: true })
+	const after = yield* menus.pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: (count) => count > before, times: 100 }),
+	)
+	if (after <= before) return yield* Effect.die("A right-click on the page opened no menu")
+	// A tab's, as its row's right-click asks for it (`RightClickedTab`): Bark's own menu, over the window.
+	const browser = yield* Browser
+	const tab = browser.activeTabId()
+	if (tab === null) return yield* Effect.die("The check site is not the tab in front")
+	browser.run(ShellCommand.cases.ShowTabMenu.make({ id: tab, x: 40, y: 120 }))
+	const shown = yield* Effect.sync(() => browser.state().overlay?._tag === "Menu").pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: Boolean, times: 100 }),
+	)
+	if (!shown) return yield* Effect.die("A tab's right-click menu never opened")
+	browser.run(ShellCommand.cases.CloseOverlay.make({}))
+	const closed = yield* Effect.sync(() => browser.state().overlay === null).pipe(
+		Effect.delay("50 millis"),
+		Effect.repeat({ until: Boolean, times: 100 }),
+	)
+	if (!closed) return yield* Effect.die("A tab's right-click menu never closed")
+	console.log("A right-click on the page opened its menu, and on its tab the tab's")
 })

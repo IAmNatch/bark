@@ -826,7 +826,8 @@ extension Tab {
     var keys: NSEvent.ModifierFlags = []
     if cmd["command"] as? Bool == true { keys.insert(.command) }
     if cmd["shift"] as? Bool == true { keys.insert(.shift) }
-    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+    let right = cmd["right"] as? Bool == true
+    for type: NSEvent.EventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
       if let event = NSEvent.mouseEvent(
         with: type, location: location, modifierFlags: keys,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

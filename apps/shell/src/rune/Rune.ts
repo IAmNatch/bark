@@ -51,6 +51,7 @@ import {
 	checkElectronSignIns,
 	checkExtensionPopup,
 	checkPageKeys,
+	checkPageMenu,
 	checkPages,
 	checkScrolledDraw,
 	checkWidevine,
@@ -635,6 +636,25 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					// A move needs no window on screen.
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
+				)
+				// A right-click opens the page's menu, and a tab's; neither needs the window key.
+				yield* checkPageMenu(
+					page,
+					(target, x, y, keys) =>
+						write(
+							JSON.stringify({
+								op: "testClick",
+								id: target.id,
+								x,
+								y,
+								...keys,
+								...pressedIn(target),
+							}),
+						),
+					ask({ op: "testMenus", id: windowId }).pipe(
+						Effect.map((count) => (typeof count === "number" ? count : 0)),
+						Effect.orDie,
+					),
 				)
 				// A site's shortcuts reach its page, and Bark's stay Bark's, typed as a person types them. The
 				// page is clicked in a hidden window too: AppKit hands it a press however the window is shown.

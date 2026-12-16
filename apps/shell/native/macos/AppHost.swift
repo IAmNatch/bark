@@ -166,6 +166,8 @@ private func placeOnActiveScreen(_ window: NSWindow) {
 }
 
 private var mainId: Int?
+/// How many menus have opened in a smoke run, which shuts each as it opens (`testMenus`).
+private var menusOpened = 0
 private var shortcuts = [Int: Set<String>]()
 
 // Match the glyphs published by the Effect action registry. Asking for the
@@ -201,12 +203,43 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
   _ = NotificationCenter.default.addObserver(
     forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
   ) { _ in emit("Resigned", 0) }
+  // A smoke run's menu (a page's, on a right-click) is counted and shut: open, it would hold the run.
+  if smokeRun {
+    _ = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+    ) { note in
+      guard let menu = note.object as? NSMenu, menu !== NSApp.mainMenu else { return }
+      menusOpened += 1
+      // Asked to go before its loop runs, a menu stays: it is asked again, in that loop, until it goes.
+      var open = true
+      let ended = NotificationCenter.default.addObserver(
+        forName: NSMenu.didEndTrackingNotification, object: menu, queue: nil
+      ) { _ in open = false }
+      let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+        guard open else {
+          timer.invalidate()
+          NotificationCenter.default.removeObserver(ended)
+          return
+        }
+        menu.cancelTrackingWithoutAnimation()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+  }
   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-    guard
-      let id = event.window === content.window
-        ? mainId : secondaryId(event.window)
-    else { return event }
-    return shortcut(event, window: id) ? nil : event
+    if let id = event.window === content.window ? mainId : secondaryId(event.window),
+      shortcut(event, window: id)
+    {
+      return nil
+    }
+    // A Chromium page has an Edit key first, as in Chrome, and gives back what it leaves
+    // (`bark_edit_key`): a site's own ⌘A or ⌘Z stays the site's.
+    if NSApp.keyWindow?.firstResponder.map({ NSStringFromClass(Swift.type(of: $0)) })
+      == "RenderWidgetHostViewCocoa"
+    {
+      return event
+    }
+    return AppMenu.shared.editKey(event) ? nil : event
   }
 }
 
@@ -309,6 +342,10 @@ public func command(_ json: UnsafePointer<CChar>) {
         NSApp.postEvent(event, atStart: false)
       }
     }
+    return
+  }
+  if op == "testMenus" && smokeRun {
+    reply(cmd["serial"] as? Int ?? 0, menusOpened)
     return
   }
   if op == "testDrawn" && smokeRun {

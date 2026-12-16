@@ -3314,6 +3314,8 @@ struct Handlers {
     permissions: PermissionHandler,
     #[cfg(target_os = "macos")]
     dialogs: JsdialogHandler,
+    #[cfg(target_os = "macos")]
+    menus: ContextMenuHandler,
 }
 
 // Developer Tools' client: Chromium's defaults, in a window of its own.
@@ -3331,6 +3333,8 @@ wrap_client! {
     impl Client {
         #[cfg(not(target_os="macos"))]
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {Some(desktop::keyboard())}
+        #[cfg(target_os="macos")]
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {Some(macos::keyboard())}
 
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(self.handlers.display.clone())
@@ -3360,6 +3364,10 @@ wrap_client! {
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(self.handlers.dialogs.clone())
         }
+        #[cfg(target_os = "macos")]
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(self.handlers.menus.clone())
+        }
     }
 }
 
@@ -3377,6 +3385,8 @@ impl BarkClient {
             permissions: BarkPermissions::new(),
             #[cfg(target_os = "macos")]
             dialogs: BarkDialogs::new(),
+            #[cfg(target_os = "macos")]
+            menus: macos::menus(true),
         })
     }
 }

@@ -61,6 +61,59 @@ public func chromiumAppFor(_ url: UnsafePointer<CChar>) -> UnsafeMutablePointer<
   return strdup(FileManager.default.displayName(atPath: app.path))
 }
 
+public typealias ChromiumMenuDone = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Void
+
+/// Shows a Chromium page's right-click menu (`items`, Chrome's own, as `run_context_menu` sends them) at a
+/// point from the page's top left, and gives `done` the command picked, or -1 for none, once. Chrome would
+/// draw it in a window of its own, which a page in Bark's window has none of.
+@_cdecl("bark_chromium_context_menu")
+public func chromiumContextMenu(
+  _ id: Int, _ items: UnsafePointer<CChar>, _ x: Double, _ y: Double,
+  _ context: UnsafeMutableRawPointer?, _ done: ChromiumMenuDone
+) {
+  let data = Data(bytes: items, count: strlen(items))
+  // After Chromium's call returns: the menu runs a loop of its own until it closes.
+  DispatchQueue.main.async {
+    guard let view = chromiumViews[id], view.window != nil,
+      let list = (try? JSONSerialization.jsonObject(with: data)) as? [Object]
+    else { return done(context, -1) }
+    let picker = MenuPicker()
+    let point = NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y)
+    picker.build(list).popUp(positioning: nil, at: point, in: view)
+    done(context, picker.chosen)
+  }
+}
+
+/// A menu of Chromium's items, which keeps the command of the one picked.
+private final class MenuPicker: NSObject {
+  var chosen: Int32 = -1
+  func build(_ items: [Object]) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for item in items {
+      if item["separator"] as? Bool == true {
+        // Never two together, nor one first.
+        if let last = menu.items.last, !last.isSeparatorItem { menu.addItem(.separator()) }
+        continue
+      }
+      let entry = NSMenuItem(
+        title: item["label"] as? String ?? "", action: #selector(pick(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.tag = item["id"] as? Int ?? -1
+      entry.isEnabled = item["enabled"] as? Bool ?? true
+      entry.state = item["checked"] as? Bool == true ? .on : .off
+      if let within = item["items"] as? [Object] {
+        entry.action = nil
+        entry.submenu = build(within)
+      }
+      menu.addItem(entry)
+    }
+    if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
+    return menu
+  }
+  @objc func pick(_ sender: NSMenuItem) { chosen = Int32(sender.tag) }
+}
+
 /// Opens a link in its app, once the person let it (`external`).
 @_cdecl("bark_chromium_open")
 public func chromiumOpen(_ url: UnsafePointer<CChar>) {
@@ -314,7 +367,8 @@ private func testClick(_ view: ChromiumView, _ cmd: Object) {
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
   }
   if let moved = event(.mouseMoved) { moveOnto(view, location, moved) }
-  for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+  let right = cmd["right"] as? Bool == true
+  for type: NSEvent.EventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
     if let press = event(type) { window.sendEvent(press) }
   }
 }

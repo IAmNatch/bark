@@ -351,6 +351,9 @@ fn client_of(token: i64, opener: i64) -> Client {
         permissions: BarkPermissions::new(),
         #[cfg(target_os = "macos")]
         dialogs: BarkDialogs::new(),
+        // A popup is a window of its own, Alloy style, where Chromium draws its menu itself.
+        #[cfg(target_os = "macos")]
+        menus: crate::macos::menus(false),
     })
 }
 
