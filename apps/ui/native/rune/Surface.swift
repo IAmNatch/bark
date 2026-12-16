@@ -122,7 +122,7 @@ final class SurfaceView: NSView {
     // The smoke harness needs to advance pending input even when covered.
     // In production sleep until AppKit reports the window is visible.
     guard Self.smoke || window.occlusionState.contains(.visible) else { return }
-    if #available(macOS 14.0, *), window.occlusionState.contains(.visible) {
+    if #available(macOS 14.0, *), Self.displayLinked(window) {
       resumeFrames()
     } else {
       // Occlusion can change between a worker wake and this turn. Never use
@@ -131,6 +131,13 @@ final class SurfaceView: NSView {
       link = nil
       requestFallback()
     }
+  }
+  /// Whether a display link draws this surface: in a window on screen, except a headless one. A
+  /// headless window is clear, and with nothing covering it (CI's runner) its display link gave a
+  /// surface a few frames and then none: the palette never took what a reader typed. It is drawn as a
+  /// covered window is, on a timer.
+  private static func displayLinked(_ window: NSWindow) -> Bool {
+    !headless && window.occlusionState.contains(.visible)
   }
   // On macOS 13 (and when exercising a covered window), nextDrawable can
   // block for an entire refresh. Keep one request in flight and fold any
@@ -148,7 +155,7 @@ final class SurfaceView: NSView {
       if let timing = self.timing {
         timing.longestFallbackWait = max(timing.longestFallbackWait, CACurrentMediaTime() - start)
       }
-      if #available(macOS 14.0, *), window.occlusionState.contains(.visible) {
+      if #available(macOS 14.0, *), Self.displayLinked(window) {
         self.invalidate()
         return
       }
