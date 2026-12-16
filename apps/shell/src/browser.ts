@@ -22,7 +22,7 @@ import {
 	type SiteEngineChoices,
 	siteOf as engineSiteOf,
 	toggledEngine,
-	widevineFailureMoves,
+	widevineFailureMove,
 } from "./site-engines.ts"
 import {
 	ACTIONS,
@@ -1073,19 +1073,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		/**
-		 * A Chromium tab's Widevine failed (`widevine-page.ts`): its site plays in WebKit from now on, signed
-		 * in, unless the person keeps it in Chromium, and the tab's page opens again there at its address.
-		 * A toast says why, where it can be seen; Site Controls takes the site back.
+		 * A Chromium tab's Widevine failed (`widevine-page.ts`): the tab's page opens again in WebKit at its
+		 * address, signed in, and its site plays there from now on unless the person keeps it in Chromium
+		 * (`widevineFailureMove`). The site is kept, and a toast says why where it can be seen, only once the
+		 * page has gone: a tab closing, or a page that keeps itself with "Leave this site?", moves nothing.
+		 * Site Controls takes the site back.
 		 */
 		const widevineFailed = (open: OpenTab) => {
+			if (!hybrid || !usesChromium(open) || unloading.has(open.id)) return
 			const url = urlOf(open)
-			if (!hybrid || !usesChromium(open)) return
-			if (!widevineFailureMoves(siteEngines, url, open.profile)) return
-			siteEngines = movedToWebKit(siteEngines, url)
-			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
-			switchPage(open, url)
-			// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
-			if (!isShown(open.id) || !showToast("MovedToWebKit", engineSiteOf(url))) publish()
+			Match.value(widevineFailureMove(siteEngines, url, open.profile)).pipe(
+				Match.when("Stay", () => {}),
+				Match.when("Switch", () => switchPage(open, url)),
+				Match.when("Move", () =>
+					switchPage(open, url, () => {
+						siteEngines = movedToWebKit(siteEngines, url)
+						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
+						if (isShown(open.id)) showToast("MovedToWebKit", engineSiteOf(url))
+					}),
+				),
+				Match.exhaustive,
+			)
 		}
 
 		let syncStatus: SyncStatus | undefined
@@ -4616,12 +4625,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** Swap only the page. Opaque frame state belongs to the old engine. */
-		const switchPage = (open: OpenTab, url: string) => {
+		/** Opens the tab's page again in the other engine at `url`; `swapped` runs once the old page has gone. */
+		const switchPage = (open: OpenTab, url: string, swapped?: () => void) => {
 			if (unloading.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
 			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
+				swapped?.()
 				if (finding?.tab === open.id) stopFinding()
 				closePage(open)
 				if (!webKitTabs.delete(open)) webKitTabs.add(open)

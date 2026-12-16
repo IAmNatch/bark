@@ -36,7 +36,7 @@ it("moves a site whose Widevine fails to WebKit, says so once, and takes it back
 				expect(browser.state().tabs.find((each) => each.id === tab)?.url).toBe(
 					"https://films.example/watch/1",
 				)
-				yield* play.expect(toast).toHaveText(/Moved films\.example to WebKit for its video/)
+				yield* play.expect(toast).toHaveText(/Moved films\.example to WebKit/)
 				// It stays longer than a shortcut's toast, and then goes.
 				yield* TestClock.adjust("3 seconds")
 				yield* publish
@@ -68,7 +68,7 @@ it("moves a site whose Widevine fails to WebKit, says so once, and takes it back
 		"Hybrid",
 	))
 
-it("moves nothing when a streaming service or a mixed site's Widevine fails", () =>
+it("moves nothing when a mixed site's Widevine fails", () =>
 	withBrowserPlay(
 		({ chromium }, browser) =>
 			Effect.gen(function* () {
@@ -88,6 +88,57 @@ it("moves nothing when a streaming service or a mixed site's Widevine fails", ()
 					current: "Chromium",
 					siteEngine: "Chromium",
 				})
+				expect(browser.state().toast).toBeNull()
+			}),
+		"Hybrid",
+	))
+
+it("moves a second Chromium tab of a site that already moved, without saying so again", () =>
+	withBrowserPlay(
+		({ play, chromium }, browser) =>
+			Effect.gen(function* () {
+				const first = browser.openTab("https://music.example/track/1", true, "Today")
+				const second = browser.openTab("https://music.example/track/2", false, "Today")
+				yield* publishUntil(
+					"both Chromium pages",
+					() => browser.contentsOf(first) !== undefined && browser.contentsOf(second) !== undefined,
+				)
+				const failed = (tab: typeof first) => {
+					const page = browser.contentsOf(tab)
+					if (page === undefined) throw new Error("The tab has no page")
+					chromium.emit({
+						_tag: "Message",
+						id: page.id,
+						channel: Channel.widevine,
+						payload: { reason: "Closed" },
+					})
+				}
+				failed(first)
+				yield* publishUntil(
+					"the first tab in WebKit",
+					() => browser.state().engineTrial?.current === "WebKit",
+				)
+				expect(browser.state().toast?.kind).toBe("MovedToWebKit")
+				yield* TestClock.adjust("7 seconds")
+				yield* publish
+				// The second tab, still in Chromium, fails too: it goes to WebKit alone, and nothing is said.
+				browser.run({ _tag: "SelectTab", id: second })
+				yield* publish
+				expect(browser.state().engineTrial).toMatchObject({
+					current: "Chromium",
+					siteEngine: "WebKit",
+				})
+				// Site Controls says where the tab is, not where its site opens.
+				browser.run({ _tag: "OpenSiteControls", anchor })
+				yield* publish
+				yield* play.expect(engineRow).toHaveAttribute("aria-pressed", "false")
+				yield* play.keydown("document", "Escape")
+				yield* publish
+				failed(second)
+				yield* publishUntil(
+					"the second tab in WebKit",
+					() => browser.state().engineTrial?.current === "WebKit",
+				)
 				expect(browser.state().toast).toBeNull()
 			}),
 		"Hybrid",

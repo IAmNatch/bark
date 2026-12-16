@@ -254,15 +254,18 @@ export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(func
 		)
 	const inChromium = yield* loaded("Chromium")
 	if (inChromium === undefined) return yield* Effect.die("The player's tab has no page")
-	const played = yield* inChromium.run(`play("bad")`, true)
-	if (played !== "refused")
-		return yield* Effect.die("The player's licence was not refused: " + String(played))
+	// Not waited on: the page reports the refusal, and may be gone, before the player hears it.
+	yield* inChromium.run(`play("bad"); "playing"`, true)
+	// Told as the page goes, before WebKit's page has loaded.
+	yield* Effect.sync(() => browser.state().toast?.kind === "MovedToWebKit").pipe(
+		Effect.repeat({ schedule: Schedule.spaced(25), until: Boolean }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The move to WebKit was not told"))),
+	)
 	const inWebKit = yield* loaded("WebKit")
 	if (inWebKit === undefined) return yield* Effect.die("The player's tab has no page in WebKit")
 	const engine = yield* inWebKit.run("engine()")
 	if (engine !== "WebKit") return yield* Effect.die("The moved page runs in " + String(engine))
-	if (browser.state().toast?.kind !== "MovedToWebKit")
-		return yield* Effect.die("The move was not told: " + String(browser.state().toast?.kind))
 	browser.runUserAction("ToggleSiteEngine", "Ui")
 	yield* loaded("Chromium")
 	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))

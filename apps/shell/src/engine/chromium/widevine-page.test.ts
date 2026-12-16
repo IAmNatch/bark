@@ -9,7 +9,7 @@ type Listener = (event: { readonly messageType?: string }) => void
  * source Chromium's pages get. A licence of "good" makes a usable key, any other is refused; timers run when
  * `later` says.
  */
-const frame = () => {
+const frame = (keySystems: ReadonlyArray<string> = WIDEVINE_KEY_SYSTEMS) => {
 	const posts: Array<readonly [string, { readonly reason: string }]> = []
 	const timers: Array<{ readonly at: number; readonly run: () => void }> = []
 	let clock = 0
@@ -27,9 +27,9 @@ const frame = () => {
 		emit(type: string, event: { readonly messageType?: string } = {}) {
 			for (const listener of this.listeners.get(type) ?? []) listener(event)
 		}
-		/** The CDM asks for a licence. */
-		request() {
-			this.emit("message", { messageType: "license-request" })
+		/** The CDM asks for a licence, or for something else first (`individualization-request`). */
+		request(messageType = "license-request") {
+			this.emit("message", { messageType })
 		}
 		update(licence: string) {
 			if (licence !== "good") return Promise.reject(new Error("refused"))
@@ -70,7 +70,7 @@ const frame = () => {
 		setTimeout: (run: () => void, ms: number) => timers.push({ at: clock + ms, run }),
 	}
 	runInNewContext(
-		`(${installWidevine.toString()})(${JSON.stringify(WIDEVINE_KEY_SYSTEMS)}, ${ANSWER_WITHIN_MS})(post)`,
+		`(${installWidevine.toString()})(${JSON.stringify(keySystems)}, ${ANSWER_WITHIN_MS})(post)`,
 		context,
 	)
 	const settle = () => new Promise((resolve) => setImmediate(resolve))
@@ -80,11 +80,12 @@ const frame = () => {
 		reasons: () => posts.map(([, payload]) => payload.reason),
 		/** A player's keys of `keySystem`, given to an element unless `attached` is false, and a session. */
 		play: async (keySystem = "com.widevine.alpha", attached = true) => {
+			const element = new HTMLMediaElement()
 			const keys = await new MediaKeySystemAccess(keySystem).createMediaKeys()
-			if (attached) await new HTMLMediaElement().setMediaKeys(keys)
+			if (attached) await element.setMediaKeys(keys)
 			const session = keys.createSession()
 			await settle()
-			return session
+			return Object.assign(session, { element, keys })
 		},
 		later: async (ms: number) => {
 			clock += ms
@@ -189,6 +190,46 @@ describe("Widevine that fails, in a Chromium frame", () => {
 		await page.settle()
 		session.statuses("output-restricted")
 		await page.later(ANSWER_WITHIN_MS)
+		expect(page.reasons()).toEqual(["Refused"])
+	})
+
+	it("tells of SoundCloud's exact give-up: keys off the element, then the session closed", async () => {
+		const page = frame()
+		const session = await page.play()
+		session.request()
+		await session.element.setMediaKeys(null)
+		await session.close()
+		await page.settle()
+		expect(page.reasons()).toEqual(["Closed"])
+	})
+
+	it("counts keys given to an element after the session was made", async () => {
+		const page = frame()
+		const session = await page.play("com.widevine.alpha", false)
+		await session.element.setMediaKeys(session.keys)
+		session.request()
+		await session.update("bad").catch(() => {})
+		await page.settle()
+		expect(page.reasons()).toEqual(["Refused"])
+	})
+
+	it("takes no answered certificate for a licence: a refusal after it and a close still tell", async () => {
+		const page = frame()
+		const session = await page.play()
+		session.request("individualization-request")
+		await session.update("good")
+		session.request()
+		await session.close()
+		await page.settle()
+		expect(page.reasons()).toEqual(["Closed"])
+	})
+
+	it("watches the key systems it is given: Clear Key, for the smoke run", async () => {
+		const page = frame(["com.widevine", "org.w3.clearkey"])
+		const session = await page.play("org.w3.clearkey")
+		session.request()
+		await session.update("bad").catch(() => {})
+		await page.settle()
 		expect(page.reasons()).toEqual(["Refused"])
 	})
 })

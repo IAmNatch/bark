@@ -239,14 +239,15 @@ const PermissionRow = (h: H, permission: SitePermission, site: Site) => {
 }
 
 /**
- * Which engine the site opens in, where both share the window: on for WebKit, whether the site is a
+ * Which engine the tab's page is in, where both share the window: on for WebKit, whether the site is a
  * streaming service's, the person moved it, or its Widevine failed in Chromium and it moved by itself. A
- * press moves the site and the tab to the other engine, and a site taken back to Chromium stays there.
+ * press moves the site and the tab to the other engine, and a site taken back to Chromium stays there. A tab
+ * that is not in its site's engine (a link took it there) goes to its site's engine, which is the other.
  */
 const EngineRow = (h: H, browser: BrowserState) => {
 	const trial = browser.engineTrial
 	if (trial?.sameWindow !== true || !actionAvailable("ToggleSiteEngine", browser)) return null
-	const webKit = trial.siteEngine === "WebKit"
+	const webKit = trial.current === "WebKit"
 	return h.button
 		.class("site-row", webKit && "on")
 		.attrs({
@@ -640,7 +641,12 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 					)
 		},
 		ClickedSound: ($) => $.run(send(ShellCommand.cases.ToggleSiteMuted.make({}))),
-		ClickedEngine: ($) => $.run(runAction("ToggleSiteEngine")),
+		ClickedEngine: ($) => {
+			const trial = $.model.browser?.engineTrial
+			return $.run(
+				runAction(trial?.current === trial?.siteEngine ? "ToggleSiteEngine" : "OpenInOtherEngine"),
+			)
+		},
 		ClickedZoomOut: ($) => $.run(send(ShellCommand.cases.ZoomSite.make({ direction: "Out" }))),
 		ClickedZoomIn: ($) => $.run(send(ShellCommand.cases.ZoomSite.make({ direction: "In" }))),
 		ClickedMore: ($, { x, y }) =>

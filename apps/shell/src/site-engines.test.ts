@@ -8,7 +8,7 @@ import {
 	savedSiteEngines,
 	siteOf,
 	toggledEngine,
-	widevineFailureMoves,
+	widevineFailureMove,
 } from "./site-engines.ts"
 
 describe("Site engines", () => {
@@ -36,6 +36,11 @@ describe("Site engines", () => {
 		["https://joyn.ch/", "WebKit"],
 		["https://www.rakuten.tv/uk", "WebKit"],
 		["https://open.spotify.com.", "WebKit"],
+		["https://v.qq.com/x/cover", "WebKit"],
+		["https://www.skyshowtime.com/", "WebKit"],
+		["https://www.nowtv.com/", "WebKit"],
+		["https://www.wowtv.de/", "WebKit"],
+		["https://www.showmax.com/", "WebKit"],
 	] as const)("opens %s in %s by default", (url, engine) => {
 		expect(defaultEngineOf(url)).toBe(engine)
 	})
@@ -51,6 +56,7 @@ describe("Site engines", () => {
 		["https://www.amazon.com/gp/videogames", "Chromium"],
 		["https://www.amazon.com/ap/signin?openid.return_to=x", "Chromium"],
 		["https://www.amazon.dk/gp/video", "Chromium"],
+		["https://www.amazon.com/GP/Video/detail/B0X", "WebKit"],
 	] as const)("opens Amazon's %s in %s by its path", (url, engine) => {
 		expect(defaultEngineOf(url)).toBe(engine)
 	})
@@ -64,6 +70,16 @@ describe("Site engines", () => {
 		const shop = toggledEngine(new Map(), "https://www.amazon.com/dp/B0X")
 		expect(engineOf(shop, "https://www.amazon.com/s?k=tv", bothEngines)).toBe("WebKit")
 		expect(engineOf(shop, "https://www.amazon.com/gp/video", bothEngines)).toBe("WebKit")
+	})
+
+	it("keeps a choice under the listed entry the page falls under", () => {
+		expect(siteOf("https://play.max.com/")).toBe("max.com")
+		const max = toggledEngine(new Map(), "https://play.max.com/")
+		expect(engineOf(max, "https://www.max.com/", bothEngines)).toBe("Chromium")
+		// Deezer's player is `www.deezer.com` alone: a choice for the rest of Deezer leaves it be.
+		const deezer = toggledEngine(toggledEngine(new Map(), "https://deezer.com/"), "https://deezer.com/")
+		expect(engineOf(deezer, "https://deezer.com/", bothEngines)).toBe("Chromium")
+		expect(engineOf(deezer, "https://www.deezer.com/en/", bothEngines)).toBe("WebKit")
 	})
 
 	it("keeps a choice either way, and a listed site moved back to WebKit goes back to its default", () => {
@@ -105,28 +121,32 @@ describe("Widevine that fails", () => {
 	const kept = toggledEngine(toggledEngine(new Map(), "https://kept.example"), "https://kept.example")
 	const chosen = toggledEngine(new Map(), "https://chosen.example")
 
+	const keptSubdomain = new Map([["soundcloud.com", "Chromium" as const]])
+
 	it.each([
-		["a site with no choice", new Map(), "https://soundcloud.com/a/b", false, true],
-		["a subdomain's page, kept under its site", new Map(), "https://www.soundcloud.com/a", false, true],
-		["the Private profile", new Map(), "https://soundcloud.com/a", true, false],
-		["a site the person took back to Chromium", kept, "https://kept.example/film", false, false],
-		["a site the person already moved", chosen, "https://chosen.example/film", false, false],
-		["a listed service", new Map(), "https://www.netflix.com/watch/1", false, false],
-		["Prime Video under Amazon", new Map(), "https://www.amazon.com/gp/video/x", false, false],
-		["Amazon's shop", new Map(), "https://www.amazon.com/dp/B0X", false, true],
-		["YouTube, a mixed site", new Map(), "https://www.youtube.com/watch?v=1", false, false],
-		["YouTube Music, which is not mixed", new Map(), "https://music.youtube.com/", false, true],
+		["a site with no choice", new Map(), "https://soundcloud.com/a/b", false, "Move"],
+		["a subdomain's page, kept under its site", new Map(), "https://www.soundcloud.com/a", false, "Move"],
+		["the Private profile", new Map(), "https://soundcloud.com/a", true, "Stay"],
+		["a site the person took back to Chromium", kept, "https://kept.example/film", false, "Stay"],
+		["a subdomain of a site kept in Chromium", keptSubdomain, "https://m.soundcloud.com/", false, "Stay"],
+		// A page that came to a WebKit site in Chromium (a link, a redirect, a tab open before it moved).
+		["a site the person already moved", chosen, "https://chosen.example/film", false, "Switch"],
+		["a listed service", new Map(), "https://www.netflix.com/watch/1", false, "Switch"],
+		["Prime Video under Amazon", new Map(), "https://www.amazon.com/gp/video/x", false, "Switch"],
+		["Amazon's shop", new Map(), "https://www.amazon.com/dp/B0X", false, "Move"],
+		["YouTube, a mixed site", new Map(), "https://www.youtube.com/watch?v=1", false, "Stay"],
+		["YouTube Music, which is not mixed", new Map(), "https://music.youtube.com/", false, "Move"],
 		[
 			"Fandango at Home, a mixed site",
 			new Map(),
 			"https://athome.fandango.com/content/browse/play/1",
 			false,
-			false,
+			"Stay",
 		],
-		["Fandango's ticket shop", new Map(), "https://www.fandango.com/", false, true],
-		["a page that is no web page", new Map(), "file:///film.html", false, false],
-	] as const)("%s: moves %#", (_name, choices, url, inPrivate, moves) => {
-		expect(widevineFailureMoves(choices, url, { private: inPrivate })).toBe(moves)
+		["Fandango's ticket shop", new Map(), "https://www.fandango.com/", false, "Move"],
+		["a page that is no web page", new Map(), "file:///film.html", false, "Stay"],
+	] as const)("%s: %s", (_name, choices, url, inPrivate, move) => {
+		expect(widevineFailureMove(choices, url, { private: inPrivate })).toBe(move)
 	})
 
 	it("moves the site to WebKit, every page of it", () => {
@@ -136,7 +156,10 @@ describe("Widevine that fails", () => {
 		// Taken back from Site Controls, it stays in Chromium.
 		const back = toggledEngine(moved, "https://soundcloud.com/")
 		expect(engineOf(back, "https://soundcloud.com/", bothEngines)).toBe("Chromium")
-		expect(widevineFailureMoves(back, "https://soundcloud.com/", { private: false })).toBe(false)
+		expect(widevineFailureMove(back, "https://soundcloud.com/", { private: false })).toBe("Stay")
+		// Its subdomains go with it.
+		expect(engineOf(moved, "https://m.soundcloud.com/", bothEngines)).toBe("WebKit")
+		expect(engineOf(back, "https://m.soundcloud.com/", bothEngines)).toBe("Chromium")
 	})
 
 	it("knows the mixed sites", () => {

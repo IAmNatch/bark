@@ -65,7 +65,11 @@ export const installWidevine = (keySystems: ReadonlyArray<string>, answerWithin:
 	const createMediaKeys = MediaKeySystemAccess.prototype.createMediaKeys
 	MediaKeySystemAccess.prototype.createMediaKeys = function (this: MediaKeySystemAccess) {
 		const made = createMediaKeys.call(this)
-		if (watches(this.keySystem)) made.then((keys) => watched.add(keys), ignore)
+		try {
+			if (watches(this.keySystem)) made.then((keys) => watched.add(keys), ignore)
+		} catch {
+			// Not an access: `createMediaKeys` has refused it already.
+		}
 		return made
 	}
 	const setMediaKeys = HTMLMediaElement.prototype.setMediaKeys
@@ -109,7 +113,8 @@ export const installWidevine = (keySystems: ReadonlyArray<string>, answerWithin:
 		if (known !== undefined)
 			updated.then(
 				() => {
-					licensed = true
+					// A server certificate or an individualization answered is no licence.
+					if (known.asked > 0) licensed = true
 				},
 				() => fail(this, "Refused"),
 			)

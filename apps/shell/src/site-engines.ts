@@ -1,7 +1,7 @@
 /**
  * Which engine a site's pages open in when Bark runs Chromium and WebKit in one window (`engine/hybrid.ts`).
  * Chromium is the default. Streaming services whose DRM plays at full quality only through FairPlay open in
- * WebKit, a site whose Widevine fails in Chromium moves there by itself (`widevineFailureMoves`), and the
+ * WebKit, a site whose Widevine fails in Chromium moves there by itself (`widevineFailureMove`), and the
  * person can move any site either way; their choices are kept in `site-engines.json`. Pure, so it is tested
  * without either engine.
  */
@@ -58,6 +58,12 @@ const DRM_SITES: ReadonlyArray<string> = [
 	"joyn.at",
 	"joyn.ch",
 	"rakuten.tv",
+	"v.qq.com",
+	// Sky's and Peacock's platforms, which fail as Peacock does.
+	"skyshowtime.com",
+	"nowtv.com",
+	"wowtv.de",
+	"showmax.com",
 	...AMAZON_STORES.map((store) => `${store}/gp/video`),
 	...AMAZON_STORES.map((store) => `music.${store}`),
 ]
@@ -103,7 +109,7 @@ const webPartsOf = (url: string) => {
 	if (!URL.canParse(url)) return undefined
 	const { protocol, hostname, pathname } = new URL(url)
 	if (protocol !== "https:" && protocol !== "http:") return undefined
-	return { host: hostname.toLowerCase().replace(/\.$/, ""), path: pathname }
+	return { host: hostname.toLowerCase().replace(/\.$/, ""), path: pathname.toLowerCase() }
 }
 
 const underHost = (host: string, site: string) => host === site || host.endsWith(`.${site}`)
@@ -138,14 +144,25 @@ export const defaultEngineOf = (url: string): EngineName =>
 	drmRuleOf(url) === undefined ? "Chromium" : "WebKit"
 
 /**
- * What a choice is kept under: the DRM rule with a path the address falls under (`amazon.com/gp/video`,
- * so a choice for Prime Video leaves Amazon's shop alone), else the host without `www.`, so `netflix.com`
- * and `www.netflix.com` are one site. Empty for an address that is no web page's.
+ * What a choice is kept under: the DRM rule the address falls under (`netflix.com` for
+ * `www.netflix.com`, `max.com` for `play.max.com`, `amazon.com/gp/video` so a choice for Prime Video leaves
+ * Amazon's shop alone), else the host without `www.`. Empty for an address that is no web page's.
  */
-export const siteOf = (url: string) => {
+export const siteOf = (url: string) => drmRuleOf(url) ?? webPartsOf(url)?.host.replace(/^www\./, "") ?? ""
+
+/**
+ * The person's choice for the address, if any: the DRM rule's it falls under, else the nearest of its host
+ * and the domains above it, so a choice for `soundcloud.com` holds for `m.soundcloud.com` too.
+ */
+const choiceOf = (choices: SiteEngineChoices, url: string): EngineName | undefined => {
 	const rule = drmRuleOf(url)
-	if (rule?.includes("/")) return rule
-	return webPartsOf(url)?.host.replace(/^www\./, "") ?? ""
+	if (rule !== undefined) return choices.get(rule)
+	const labels = siteOf(url).split(".")
+	for (let from = 0; from < labels.length - 1; from++) {
+		const chosen = choices.get(labels.slice(from).join("."))
+		if (chosen !== undefined) return chosen
+	}
+	return undefined
 }
 
 /**
@@ -157,14 +174,14 @@ export const engineOf = (
 	url: string,
 	available: readonly [EngineName, ...Array<EngineName>],
 ): EngineName => {
-	const wanted = choices.get(siteOf(url)) ?? defaultEngineOf(url)
+	const wanted = choiceOf(choices, url) ?? defaultEngineOf(url)
 	return available.includes(wanted) ? wanted : available[0]
 }
 
 /**
  * The choices with the address's site moved to the other engine. A listed site moved back to WebKit goes
  * back to its default; a site moved to Chromium is kept there, so its Widevine failing does not move it
- * (`widevineFailureMoves`). So a site moves by itself at most once.
+ * (`widevineFailureMove`). So a site moves by itself at most once.
  */
 export const toggledEngine = (choices: SiteEngineChoices, url: string): SiteEngineChoices => {
 	const site = siteOf(url)
@@ -177,23 +194,24 @@ export const toggledEngine = (choices: SiteEngineChoices, url: string): SiteEngi
 }
 
 /**
- * Whether a Chromium page at the address moves its site to WebKit when its Widevine fails there: a web
- * page of a site the person has not chosen an engine for, that is not mixed (a mixed site moves a film's
- * page alone, after asking), outside the Private profile, which keeps nothing.
+ * What a Chromium page at the address does when its Widevine fails there:
+ * - `Move`: its site moves to WebKit, as the person could move it, and the tab with it. A web page of a site
+ *   the person has not kept in Chromium and Bark opens in Chromium, outside the Private profile, which keeps
+ *   nothing, and not of a mixed site, whose films move one page at a time after asking.
+ * - `Switch`: the site already opens in WebKit, and the page came to it in Chromium (a link or a redirect,
+ *   or a tab open before the site moved): the tab alone goes to WebKit.
+ * - `Stay`: nothing moves.
  */
-export const widevineFailureMoves = (
+export type WidevineFailureMove = "Move" | "Switch" | "Stay"
+
+export const widevineFailureMove = (
 	choices: SiteEngineChoices,
 	url: string,
 	from: { readonly private: boolean },
-): boolean => {
-	const site = siteOf(url)
-	return (
-		!from.private &&
-		site !== "" &&
-		!isMixedSite(url) &&
-		!choices.has(site) &&
-		defaultEngineOf(url) === "Chromium"
-	)
+): WidevineFailureMove => {
+	if (from.private || siteOf(url) === "" || isMixedSite(url)) return "Stay"
+	if (choiceOf(choices, url) === "Chromium") return "Stay"
+	return engineOf(choices, url, bothEngines) === "WebKit" ? "Switch" : "Move"
 }
 
 /** The choices with the address's site in WebKit, as its Widevine failing moves it. */

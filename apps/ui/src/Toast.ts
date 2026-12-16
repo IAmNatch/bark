@@ -50,7 +50,8 @@ export const wordsOf = ({ kind, zoom, site }: ToastState): { readonly glyph: Gly
 		Match.when("Zoomed", () => ({ glyph: "zoom" as const, text: `${zoom ?? 100}%` })),
 		Match.when("MovedToWebKit", () => ({
 			glyph: "switch" as const,
-			text: `Moved ${site ?? "this site"} to WebKit for its video`,
+			// Short, to fit the pill: Site Controls says the rest.
+			text: `Moved ${site ?? "this site"} to WebKit`,
 		})),
 		Match.when("WindowFailed", () => ({
 			glyph: "reload" as const,
