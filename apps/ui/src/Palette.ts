@@ -864,7 +864,12 @@ const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Com
 						"aria-autocomplete": "list",
 						"aria-expanded": "true",
 						"aria-controls": "palette-results",
-						"aria-activedescendant": `palette-result-${model.highlighted}`,
+						// Only a row that is there: with no results, nothing is active.
+						"aria-activedescendant":
+							model.highlighted <
+							sectionsOf(model).reduce((n, section) => n + section.items.length, 0)
+								? `palette-result-${model.highlighted}`
+								: undefined,
 						// A scope searches only what it names; the Private profile says so where its pages open.
 						placeholder:
 							scope !== null

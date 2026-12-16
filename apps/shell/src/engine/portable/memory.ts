@@ -153,7 +153,7 @@ export const memoryEngine = () => {
 					if (!live.has(id)) return
 					emit({ _tag: "Start", id })
 					emit({ _tag: "Commit", id, url })
-					emit({ _tag: "Title", id, title: new URL(url).hostname || url })
+					emit({ _tag: "Title", id, title: URL.parse(url)?.hostname || url })
 					if (command.op === "ui")
 						emit({ _tag: "Message", id, channel: Channel.ready, payload: null })
 					emit({ _tag: "Finish", id })

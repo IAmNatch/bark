@@ -355,7 +355,13 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 		.attr("data-picked", pane.picks.includes(tab.id) ? "true" : undefined)
 		.children(
 			...(pane.renamingTab === tab.id
-				? [h.span.class("tab-rename").children(Favicon(h, tab), TabNameField(h, tab, pane.tabName))]
+				? [
+						h.span
+							.class("tab-rename")
+							// The row stays the current one while its name is edited, as its button says otherwise.
+							.attr("aria-current", tab.id === pane.shownTabId ? "page" : undefined)
+							.children(Favicon(h, tab), TabNameField(h, tab, pane.tabName)),
+					]
 				: TabRowContent(h, tab, pane)),
 		)
 

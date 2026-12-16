@@ -7,14 +7,16 @@
  */
 import { BrowserState, type Rect, type TabId } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
-import { Locator, type TestHost } from "@effect/ui/testing"
+import { Locator, TestHost } from "@effect/ui/testing"
 import { Cause, Data, Effect, Layer, Logger, Match, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { CommandLineTool } from "../../../shell/src/cli-install.ts"
 import { memoryBrowser, volatileProfiles } from "../../../shell/src/engine/portable/test-browser.ts"
 import type { memoryEngine } from "../../../shell/src/engine/portable/memory.ts"
 import type { Command } from "../../../shell/src/engine/portable/transport.ts"
-import { publish, publishUntil, withBrowserPlay } from "../test-browser-play.ts"
-import { type Action, describe, type Host } from "./actions.ts"
+import { publish, publishUntil, sleepThrough, withBrowserPlay } from "../test-browser-play.ts"
+import { type Action, describe, type Host, type Run } from "./actions.ts"
+import { documentProblems, replayProblems } from "./ui-checks.ts"
 
 type Memory = ReturnType<typeof memoryEngine>
 type CookieDetails = NonNullable<ReturnType<Memory["jars"]["get"]>>[number]
@@ -28,9 +30,71 @@ class InvariantBroken extends Data.TaggedError("InvariantBroken")<{
 
 const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
 
-/** A key no one in the document listens for goes nowhere, as in a browser; any other failure stands. */
-const unheard = <E>(cause: Cause.Cause<E>) =>
-	Cause.pretty(cause).includes("nothing listens") ? Effect.void : Effect.failCause(cause)
+/**
+ * A key no one in the document listens for goes nowhere, and a press on a control nothing handles or one
+ * that is disabled does nothing, as in a browser; any other failure stands.
+ */
+const unheard = <E>(cause: Cause.Cause<E>) => {
+	const text = Cause.pretty(cause)
+	return text.includes("nothing listens") ||
+		text.includes("nothing handles") ||
+		text.includes("is disabled") ||
+		text.includes("disabled control")
+		? Effect.void
+		: Effect.failCause(cause)
+}
+
+/** The roles a person presses or types in: what `ClickUi` picks among. */
+const CONTROLS = [
+	"button",
+	"link",
+	"menuitem",
+	"menuitemcheckbox",
+	"menuitemradio",
+	"option",
+	"tab",
+	"switch",
+	"checkbox",
+	"radio",
+	"treeitem",
+	"combobox",
+	"textbox",
+	"searchbox",
+	"slider",
+] as const
+
+/** The controls of a document a press can reach: shown, and not disabled. */
+const controlsIn = (root: TestHost.TestNode) =>
+	CONTROLS.flatMap((role) => HtmlLocator.queryAllByRole(root, role)).filter((node) => {
+		const attrs = "attrs" in node ? node.attrs : undefined
+		const props = "props" in node ? node.props : undefined
+		// The window's own Close quits as ⌘Q does, which the fuzzer leaves to the host fuzzer.
+		const classes = (attrs?.class ?? "").split(/\s+/)
+		const quits =
+			classes.includes("close") &&
+			(classes.includes("window-button") || classes.includes("caption-button"))
+		return (
+			!quits &&
+			attrs?.["aria-disabled"] !== "true" &&
+			attrs?.disabled === undefined &&
+			props?.disabled !== true
+		)
+	})
+
+/** A locator for one node already found, which a Play step needs. */
+const exactly = (node: Locator.Node, description: string): Locator.Locator => ({
+	description,
+	all: () => [node] as never,
+})
+
+/** Text as an address carries it: a lone surrogate, which no address can hold, as U+FFFD. */
+const encoded = (text: string) =>
+	encodeURIComponent(
+		text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD"),
+	)
+
+/** Ignores what a page event of the given kind would not carry: the plain one is the first text. */
+const textOr = (text: string, fallback: string) => (text === "" ? fallback : text)
 
 /** The overlays Escape closes when it reaches the overlay's document. */
 const CLOSES_ON_ESCAPE: ReadonlySet<string> = new Set([
@@ -43,6 +107,9 @@ const CLOSES_ON_ESCAPE: ReadonlySet<string> = new Set([
 	"EditProfile",
 	"Find",
 ])
+
+/** What a page asks over the window, which waits its turn under anything else that covers it. */
+const PAGE_PROMPTS: ReadonlySet<string> = new Set(["PermissionPrompt", "SignIn", "EnginePrompt"])
 
 /** Where the window's content is, as the memory host sizes it. */
 const anchorOf = (kind: "Button" | "Empty" | "Corner", width: number): Rect =>
@@ -73,7 +140,10 @@ const cookieName = (engine: "Chromium" | "WebKit", name: string) =>
  * Runs `actions` in a fresh browser and checks the invariants after each. Fails with `InvariantBroken`, or
  * with whatever else went wrong (a step that threw, the Play's settle, the browser's shutdown).
  */
-export const runModel = (actions: ReadonlyArray<Action>) => {
+/** `BARK_FUZZ_TRACE=1` prints the browser after each step, to read a repro by. */
+const trace = process.env.BARK_FUZZ_TRACE === "1"
+
+export const runModel = ({ flush, steps: actions }: Run) => {
 	/** What the browser logged at Error level or worse, which no run should. */
 	const errors: Array<string> = []
 	const logger = Logger.make(({ logLevel, message, cause }) => {
@@ -107,6 +177,10 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 				let serial = 0
 				let pages = 0
 				const urlOf = (host: Host) => "https://" + host + "/" + ++pages
+				/** Serials for what a page asks and waits on (a permission, a sign-in, a certificate). */
+				let asks = 1000
+				/** Download ids, apart from the pages'. */
+				let downloads = 900_000
 				const profile = () => browser.session().profile
 				const tabs = () => browser.state().tabs
 				const tabAt = (index: number) => {
@@ -130,17 +204,20 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 				const contacted = new Set<string>()
 				/** Cookies the step expects in WebKit's jar, checked once its navigation is let go. */
 				let expectedInWebKit: Array<readonly [string, string | undefined]> = []
+				/** The pages of Today tabs the last step closed, which must be gone. */
+				let closedPages: Array<readonly [TabId, number]> = []
 				/** Whether the last step closed the overlay with the keyboard in it. */
 				let closedOverlay = false
 
 				/**
-				 * A key or a press in the overlay's document. One no handler turns into a message is ignored, as a
-				 * browser ignores it, which the Play has acknowledged; one nobody listens for goes nowhere.
+				 * A key or a press in a document (the overlay's unless `on` names the app's). One no handler turns
+				 * into a message is ignored, as a browser ignores it, which the Play has acknowledged; one nobody
+				 * listens for goes nowhere.
 				 */
-				const interact = <E>(step: Effect.Effect<void, E>) =>
+				const interact = <E>(step: Effect.Effect<void, E>, on: typeof app | typeof play = play) =>
 					step.pipe(
 						Effect.catchCause(unheard),
-						Effect.andThen(Effect.exit(play.expectIgnored())),
+						Effect.andThen(Effect.exit(on.expectIgnored())),
 						Effect.asVoid,
 					)
 				const settle = Effect.gen(function* () {
@@ -157,7 +234,10 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 						CloseTab: ({ index }) =>
 							Effect.sync(() => {
 								const tab = tabAt(index)
-								if (tab) browser.run({ _tag: "CloseTab", id: tab.id })
+								if (!tab) return
+								const page = tab.zone === "Today" ? browser.contentsOf(tab.id) : undefined
+								browser.run({ _tag: "CloseTab", id: tab.id })
+								if (page) closedPages.push([tab.id, page.id])
 							}),
 						SelectTab: ({ index }) =>
 							Effect.sync(() => {
@@ -230,6 +310,197 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 							browser.state().overlay?._tag === "Palette"
 								? interact(play.type(field, text))
 								: Effect.void,
+						NavigateTyped: ({ index, input }) =>
+							Effect.sync(() => {
+								const tab = tabAt(index)
+								if (tab) browser.run({ _tag: "NavigateTab", id: tab.id, input })
+							}),
+						FindText: ({ text, forward }) =>
+							Effect.sync(() => browser.run({ _tag: "FindInPage", text, forward })),
+						PageEvent: ({ index, kind, text }) =>
+							Effect.sync(() => {
+								const tab = tabAt(index)
+								const page = tab && browser.contentsOf(tab.id)
+								if (!page || page.isDestroyed()) return
+								const engine = ownerOf(page.id)
+								const id = page.id
+								const parsed = URL.parse(page.url())
+								// A page with no site of its own (`about:blank`) asks as a site would.
+								const origin =
+									parsed === null || parsed.origin === "null"
+										? "https://example.org"
+										: parsed.origin
+								const here = parsed === null ? "about:blank" : page.url().split("#")[0]
+								Match.value(kind).pipe(
+									Match.when("Title", () =>
+										engine.emit({ _tag: "Title", id, title: text }),
+									),
+									Match.when("Favicon", () =>
+										engine.emit({
+											_tag: "Favicon",
+											id,
+											icon: text === "" ? "" : "data:image/png;base64,iVBORw0KGgo=",
+										}),
+									),
+									Match.when("Failed", () =>
+										engine.emit({
+											_tag: "Failed",
+											id,
+											message: textOr(text, "Failed"),
+											code: -105,
+										}),
+									),
+									Match.when("Unresponsive", () =>
+										engine.emit({ _tag: "Unresponsive", id }),
+									),
+									Match.when("Responsive", () => engine.emit({ _tag: "Responsive", id })),
+									Match.when("AudioOn", () =>
+										engine.emit({ _tag: "Audio", id, audible: true }),
+									),
+									Match.when("AudioOff", () =>
+										engine.emit({ _tag: "Audio", id, audible: false }),
+									),
+									Match.when("InPage", () =>
+										engine.emit({
+											_tag: "InPage",
+											id,
+											url: here + "#" + encoded(text),
+										}),
+									),
+									Match.when("Close", () => engine.emit({ _tag: "Close", id })),
+									Match.when("Permission", () =>
+										engine.emit({
+											_tag: "Permission",
+											id,
+											serial: ++asks,
+											permissions:
+												text === ""
+													? ["Camera"]
+													: ["Camera", "Microphone", "Location"],
+											source: origin,
+											mainFrame: true,
+										}),
+									),
+									Match.when("SignIn", () =>
+										engine.emit({
+											_tag: "SignIn",
+											id,
+											serial: ++asks,
+											host: URL.parse(origin)?.host ?? "example.org",
+											realm: text,
+											proxy: false,
+										}),
+									),
+									Match.when("Certificate", () =>
+										engine.emit({
+											_tag: "Certificate",
+											id,
+											serial: ++asks,
+											url: origin + "/",
+											error: "ERR_CERT_AUTHORITY_INVALID",
+											fingerprint: "sha256/" + text.length,
+											mainFrame: true,
+										}),
+									),
+									Match.when("External", () =>
+										engine.emit({
+											_tag: "External",
+											id,
+											serial: ++asks,
+											url: "mailto:" + encoded(text) + "@example.org",
+											app: text === "" ? undefined : "Mail",
+											source: origin,
+											mainFrame: true,
+										}),
+									),
+									Match.when("Download", () =>
+										engine.emit({
+											_tag: "Download",
+											id: ++downloads,
+											profile: profile(),
+											page: id,
+											url: origin + "/file.bin",
+											name: textOr(text, "file.bin"),
+											total: 1024,
+										}),
+									),
+									Match.when("Focus", () => engine.emit({ _tag: "Focus", id })),
+									Match.when("Pressed", () =>
+										engine.emit({
+											_tag: "Pressed",
+											id,
+											shift: text.length % 2 === 1,
+											alt: false,
+											meta: text.length % 3 === 1,
+											ctrl: false,
+										}),
+									),
+									Match.exhaustive,
+								)
+							}),
+						Resize: ({ width, height }) =>
+							Effect.sync(() => memory.emit({ _tag: "Size", id: windowId, width, height })),
+						DragSidebar: ({ width, hide }) =>
+							Effect.sync(() => {
+								browser.run({ _tag: "BeginSidebarResize" })
+								browser.run({ _tag: "ResizeSidebar", width })
+								if (hide) browser.run({ _tag: "HideSidebarByDrag", width })
+								browser.run({ _tag: "EndSidebarResize" })
+							}),
+						FullScreen: ({ value }) =>
+							Effect.sync(() => memory.emit({ _tag: "FullScreen", id: windowId, value })),
+						Minimize: ({ value }) =>
+							Effect.sync(() => memory.emit({ _tag: "Minimized", id: windowId, value })),
+						RunAction: ({ id }) => Effect.sync(() => browser.runUserAction(id, "Ui")),
+						TabCommand: ({ index, command }) =>
+							Effect.sync(() => {
+								const tab = tabAt(index)
+								if (!tab) return
+								if (command === "DuplicateTab") {
+									browser.run({ _tag: "SelectTab", id: tab.id })
+									return browser.runUserAction("DuplicateTab", "Ui")
+								}
+								browser.run({ _tag: command, id: tab.id })
+							}),
+						RenameTab: ({ index, name }) =>
+							Effect.sync(() => {
+								const tab = tabAt(index)
+								if (tab) browser.run({ _tag: "RenameTab", id: tab.id, name })
+							}),
+						ClickUi: ({ doc, pick }) =>
+							Effect.gen(function* () {
+								const target = doc === "App" ? app : play
+								const found = controlsIn(target.root.container)
+								const node = found[pick % Math.max(found.length, 1)]
+								if (node === undefined) return
+								const name = HtmlLocator.nameOf(target.root.container, node)
+								const role = HtmlLocator.roleOf(target.root.container, node)
+								if (trace)
+									process.stderr.write(
+										`[fuzz]    ${found.length} controls; pressing ${role} ${JSON.stringify(name)}\n`,
+									)
+								yield* interact(
+									target.click(exactly(node, `${role} ${JSON.stringify(name)}`)),
+									target,
+								)
+							}),
+						KeyUi: ({ doc, key, shift, meta }) => {
+							const target = doc === "App" ? app : play
+							const details = { shift, meta }
+							return doc === "Overlay" && browser.state().overlay?._tag === "Palette"
+								? interact(play.keydown(field, key, details))
+								: interact(target.keydown("document", key, details), target)
+						},
+						HostSignal: ({ signal }) =>
+							Match.value(signal).pipe(
+								Match.when("Hidden", () => TestHost.setVisible(false)),
+								Match.when("Visible", () => TestHost.setVisible(true)),
+								Match.when("Offline", () => TestHost.setOnline(false)),
+								Match.when("Online", () => TestHost.setOnline(true)),
+								Match.exhaustive,
+							),
+						Sleep: ({ hours }) =>
+							sleepThrough(hours * 3_600_000).pipe(Effect.andThen(TestClock.adjust(1100))),
 						Enter: () =>
 							browser.state().overlay?._tag === "Palette"
 								? interact(play.keydown(field, "Enter"))
@@ -379,6 +650,8 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 						command.op === "stack" && command.id === windowId ? command.pages : undefined,
 					) ?? []
 
+				/** How many commands the shell had sent when the step began. */
+				let sentBefore = 0
 				/** Each invariant: undefined when it holds, what is wrong when it does not. */
 				const check = (action: Action, before: BrowserState): ReadonlyArray<string> => {
 					const state = browser.state()
@@ -446,7 +719,14 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 					) {
 						if (before.menu !== null && before.overlay._tag !== "Menu") {
 							if (state.menu !== null) fail("Escape left the menu open")
-						} else if (state.overlay !== null)
+						} else if (
+							state.overlay !== null &&
+							// A page's prompt that waited under it (a sign-in, a permission) shows once it has gone.
+							!(
+								PAGE_PROMPTS.has(state.overlay._tag) &&
+								state.overlay._tag !== before.overlay._tag
+							)
+						)
 							fail(
 								"Escape left the " +
 									before.overlay._tag +
@@ -483,12 +763,36 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 					}
 					if (closedOverlay && state.overlay === null) {
 						const page = pageOf(state.activeTabId)
-						const expected = page && !page.isDestroyed() ? page.id : shellView
+						// A name the sidebar edits (a new folder's, Rename Tab…) has the keyboard in the sidebar.
+						const renaming = state.renamingFolder !== null || state.renamingTab !== null
+						const expected = !renaming && page && !page.isDestroyed() ? page.id : shellView
+						// A rename begun before the overlay opened may go on or have the page take the keyboard back.
+						const renamedBefore =
+							renaming &&
+							(before.renamingFolder !== null || before.renamingTab !== null) &&
+							focused !== undefined &&
+							(page === undefined
+								? focused !== shellView && focused !== overlayView && shown.includes(focused)
+								: focused === page.id)
 						// A step that closed the tab as well leaves the keyboard on its page, now gone, which the host
 						// takes back on its own (the window's own responder): not checked here.
 						const gone =
 							focused !== undefined && !memory.live.has(focused) && !chromium.live.has(focused)
-						if (focused !== expected && !gone)
+						// A window the step opened (a Little Arc) has the keyboard on its own page.
+						const otherWindow = sent
+							.slice(sentBefore)
+							.some(([, command]) => command.op === "window" && command.id !== windowId)
+						// The browser keeps a Private profile's pages from whoever asks (`contentsOf`): its active page
+						// is the one page in the window that is no UI's.
+						const hidden =
+							!renaming &&
+							activeTab !== undefined &&
+							page === undefined &&
+							focused !== undefined &&
+							focused !== shellView &&
+							focused !== overlayView &&
+							shown.includes(focused)
+						if (focused !== expected && !gone && !hidden && !renamedBefore && !otherWindow)
 							fail("Closing the overlay gave the keyboard to " + focused + ", not " + expected)
 					}
 
@@ -545,6 +849,29 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 					if (activeTab !== undefined && current.length === 0)
 						fail("No sidebar row is marked current for the active tab")
 
+					// Every address the shell sends an engine is one the engine can parse.
+					for (const [, command] of sent.slice(sentBefore))
+						if (command.op === "navigate" && !URL.canParse(command.url))
+							fail(
+								"The shell sent page " +
+									command.id +
+									" to " +
+									JSON.stringify(command.url) +
+									", no URL",
+							)
+
+					// A Today tab closed for good lets its page go.
+					for (const [tab, id] of closedPages)
+						if (!ids.includes(tab) && (memory.live.has(id) || chromium.live.has(id)))
+							fail("Page " + id + " of a closed tab is still alive in its engine")
+
+					// The UI's documents: what a person and a screen reader find in them.
+					for (const problem of documentProblems("App", app.root.container)) fail(problem)
+					for (const problem of documentProblems("Overlay", play.root.container)) fail(problem)
+					// The overlay's document draws what the state says covers the page.
+					if (state.overlay?._tag === "Palette" && play.root.query(field) === undefined)
+						fail("The palette is open but its field is not in the overlay's document")
+
 					// Nothing failed where no one sees it.
 					if (errors.length > 0) fail("Logged: " + errors.join("; "))
 					return problems
@@ -553,6 +880,8 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 				for (const [step, action] of actions.entries()) {
 					const before = browser.state()
 					expectedInWebKit = []
+					closedPages = []
+					sentBefore = sent.length
 					yield* perform(action).pipe(
 						Effect.mapError(
 							(cause) =>
@@ -564,11 +893,28 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 						),
 					)
 					yield* settle
+					// The window's Close ends the session, as quitting does: nothing after it is checked.
+					if (
+						sent
+							.slice(sentBefore)
+							.some(([, command]) => command.op === "close" && command.id === windowId)
+					)
+						break
 					closedOverlay =
 						before.overlay !== null &&
 						browser.state().overlay === null &&
 						before.overlay._tag !== "PermissionPrompt" &&
 						before.overlay._tag !== "EnginePrompt"
+					if (trace) {
+						const now = browser.state()
+						process.stderr.write(
+							`[fuzz] ${step}. ${describe(action)}\n` +
+								`       profile=${profile()} active=${now.activeTabId} page=${pageOf(now.activeTabId)?.id}` +
+								` overlay=${now.overlay?._tag ?? "-"} menu=${now.menu !== null} peek=${now.peek !== null}` +
+								` focus=${lastFocus()} stack=${JSON.stringify(stack())}\n` +
+								`       tabs=${now.tabs.map((tab) => tab.id + ":" + tab.zone + ":" + pageOf(tab.id)?.id).join(" ")}\n`,
+						)
+					}
 					const problems = check(action, before)
 					if (problems.length > 0)
 						return yield* new InvariantBroken({
@@ -577,12 +923,33 @@ export const runModel = (actions: ReadonlyArray<Action>) => {
 							message: problems.join("\n"),
 						})
 				}
+				// Every instance's `update` gives again what it gave, message by message.
+				if (trace)
+					process.stderr.write(
+						`[fuzz] replaying ${app.root.log().filter((entry) => entry._tag === "Mounted").length} + ` +
+							`${play.root.log().filter((entry) => entry._tag === "Mounted").length} mounted instances\n`,
+					)
+				const replayed = [
+					...replayProblems("App", app.root.log()),
+					...replayProblems("Overlay", play.root.log()),
+				]
+				if (replayed.length > 0)
+					return yield* new InvariantBroken({
+						step: actions.length,
+						action: "(the whole run, replayed)",
+						message: replayed.join("\n"),
+					})
 			}),
 		"Hybrid",
 		{
-			runtime: memoryBrowser({ storage: volatileProfiles }).pipe(
-				Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
-			),
+			flush,
+			runtime: memoryBrowser({
+				storage: volatileProfiles,
+				// Install Command Line Tool, from a menu the fuzzer opens, finds the tool already linked.
+				commandLineTool: Layer.succeed(CommandLineTool, {
+					install: () => Effect.succeed({ linked: true, path: "/usr/local/bin/bark" }),
+				}),
+			}).pipe(Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false }))),
 		},
 	)
 }
