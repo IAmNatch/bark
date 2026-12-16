@@ -9,6 +9,12 @@
 #
 # BARK_CEF_ROOT (default ~/Developer/bark-chromium) holds depot_tools and the checkout: about 120 GB. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
 # Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) whenever the `cef` crate moves.
+# CHROMIUM_CHECKOUT builds that CEF on a newer Chromium tag of the same branch than the one CEF pins
+# (CHROMIUM_BUILD_COMPATIBILITY.txt), for Chrome's security fixes before CEF releases them: CEF's API, so the
+# crate, stays the same. Leave it empty to build CEF's own pin; drop it when CEF_COMMIT moves past it.
+# CEF's own patches are made for its pin: where one no longer applies to CHROMIUM_CHECKOUT,
+# chromium/patches/cef-chromium-<CHROMIUM_CHECKOUT's version>.patch rebases it in CEF's checkout first, so
+# CEF's patcher finds it fitting.
 #
 # Bark's patches (chromium/patches) go on after CEF's own: cef-bark-tabs.patch to the CEF checkout, which
 # makes Bark's pages Chrome's own tabs (docs/chromium-embedder.md), and the ones chromium/patches/series lists
@@ -22,6 +28,7 @@ set -euo pipefail
 
 CEF_BRANCH=8127
 CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
+CHROMIUM_CHECKOUT=refs/tags/158.0.8127.137
 ROOT=${BARK_CEF_ROOT:-$HOME/Developer/bark-chromium}
 
 ARCH_FLAG=--arm64-build
@@ -45,6 +52,7 @@ automate() {
 		--depot-tools-dir=$ROOT/depot_tools \
 		--branch=$CEF_BRANCH \
 		--checkout=$CEF_COMMIT \
+		${CHROMIUM_CHECKOUT:+--chromium-checkout=$CHROMIUM_CHECKOUT} \
 		$ARCH_FLAG \
 		--minimal-distrib-only \
 		--no-debug-build \
@@ -65,6 +73,32 @@ apply() {
 		echo "Applied: ${patch:t}"
 	fi
 }
+
+# With --no-chromium-history, automate-git moves a checkout to another Chromium by deleting src (and every
+# build in src/out) and syncing it again. Build another Chromium in its own BARK_CEF_ROOT instead.
+WANT=${CHROMIUM_CHECKOUT:t}
+if [[ -n $WANT && -f $SRC/chrome/VERSION ]]; then
+	HAVE=$(awk -F= '{ v[$1] = $2 } END { print v["MAJOR"] "." v["MINOR"] "." v["BUILD"] "." v["PATCH"] }' \
+		$SRC/chrome/VERSION)
+	[[ $HAVE == $WANT ]] || {
+		echo "$SRC is Chromium $HAVE, not $WANT: moving it would delete it and its builds." >&2
+		echo "Build in a new BARK_CEF_ROOT (about 120 GB), e.g. BARK_CEF_ROOT=~/Developer/bark-chromium-$WANT." >&2
+		exit 1
+	}
+fi
+
+# CEF's checkout is cloned and patched before automate-git applies CEF's patches to Chromium, so a CEF patch
+# rebased for CHROMIUM_CHECKOUT is in place when they go on.
+CEF_DIR=$ROOT/cef/cef
+CEF_REBASE=$PATCHES/cef-chromium-${CHROMIUM_CHECKOUT:t}.patch
+if [[ -n $CHROMIUM_CHECKOUT && -f $CEF_REBASE ]]; then
+	[[ -d $CEF_DIR ]] || git clone https://github.com/chromiumembedded/cef.git $CEF_DIR
+	git -C $CEF_DIR fetch --quiet origin
+	git -C $CEF_DIR checkout --quiet $CEF_COMMIT
+	apply $CEF_DIR $CEF_REBASE
+	# The copy in Chromium's tree, from an earlier run, is the one CEF's patcher reads.
+	[[ ! -d $SRC/cef ]] || apply $SRC/cef $CEF_REBASE
+fi
 
 automate --no-build "$@"
 apply $SRC/cef $PATCHES/cef-bark-tabs.patch

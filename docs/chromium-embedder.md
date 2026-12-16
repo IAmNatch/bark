@@ -93,6 +93,28 @@ generator it builds and runs cannot find `libffmpeg.dylib`. It leaves a minimal 
 goes in `dist/rune/cef` in its place. Each arch takes its own build. Bump `CEF_COMMIT` whenever the crate
 moves.
 
+`CHROMIUM_CHECKOUT` builds that CEF on a newer Chromium tag of the same branch than the one CEF pins, for
+Chrome's security fixes before CEF releases a build with them. CEF's API, and so the `cef` crate, stay the
+same. It is `158.0.8127.137` now, on CEF 158.0.7 (pinned to `158.0.8127.108`). Empty it, or drop it, when
+`CEF_COMMIT` moves to a CEF on that Chromium or newer.
+
+- **CEF's own patches** are made for CEF's pin. Where one no longer applies, a rebased copy goes on CEF's
+  checkout first, before CEF's patcher runs: `chromium/patches/cef-chromium-<version>.patch`. On
+  `158.0.8127.137`, that is `chrome_browser_dialogs_widget.patch`, because Chromium's fix for a use after free
+  rewrote the modal dialog manager.
+- **A new checkout:** `scripts/build-cef.sh` builds without Chromium's history. Moving a checkout to another
+  Chromium would delete it and its builds, so the script stops instead. Build in a new `BARK_CEF_ROOT` (about
+  120 GB more).
+- **Time:** a full build takes about six hours on an 18-core Apple Silicon Mac, after a sync of an hour or
+  more.
+
+To ship one:
+
+1. Set a new tag in `chromium/cef-build.json` (`cef-158.0.7-bark.<n>`; a tag's assets are never replaced).
+2. Run `BARK_CEF_ROOT=<new dir> scripts/build-cef.sh`, then `BARK_CEF_ROOT=<new dir> scripts/package-cef.sh
+   --upload`, which records the archive's SHA-256 (and the Chromium it is built on) in the manifest.
+3. Commit the manifest. CI and releases then pack that build.
+
 Before it ships:
 
 - the framework's architecture, version and hash are checked, not taken from the first match in
