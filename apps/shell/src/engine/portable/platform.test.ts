@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Deferred, Effect, Fiber, Layer, Stream, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
 import { type Download as EngineDownload, DownloadEvent, Engine, type Page, PageEvent } from "@bark/engine"
@@ -266,7 +266,7 @@ describe("Browser on the portable host", () => {
 						...view,
 						page: {
 							...page,
-							isInUse: () => page.url().includes("draft.example"),
+							inUse: Effect.sync(() => (page.url().includes("draft.example") ? ["Typed"] : [])),
 							isDevToolsOpen: () => page.url().includes("inspect.example"),
 							freezing: {
 								isFrozen: () => frozen.has(page.id),
@@ -304,6 +304,8 @@ describe("Browser on the portable host", () => {
 					browser.setAgent({ clients: 1, driving: [driven] })
 					available = 0
 					yield* TestClock.adjust("1 minute")
+					// Each page is asked what it is in the middle of before it sleeps.
+					yield* Effect.yieldNow
 					expect(page.isDestroyed()).toBe(true)
 					const tabs = browser.state().tabs
 					for (const id of [draft, inspect, driven, left, right])
@@ -342,7 +344,9 @@ describe("Browser on the portable host", () => {
 					browser.openTab("https://unrelated.example/", true, "Today")
 					browser.close(first!.id)
 					browser.close(second!.id)
+					// Its pages run their `unload` first (`guardPages`), and then the browser quits, saving.
 					browser.window.close()
+					yield* until(() => existsSync(join(root, savedHistory.name)))
 					const visits = savedHistory.read(readFileSync(join(root, savedHistory.name), "utf8"))
 					expect(visits.some((visit) => visit.url === "https://changed.example/")).toBe(true)
 					const previous = savedTabs.read(readFileSync(join(root, "pinned-recovery.json"), "utf8"))
@@ -645,7 +649,7 @@ describe("Browser on the portable host", () => {
 		))
 })
 
-it("closes a stuck page only once its unload deadline expires", () => {
+it("closes a page that does not answer its beforeunload only once its unload deadline expires", () => {
 	const runtime = memoryBrowser().pipe(
 		Layer.updateService(Engine, (engine) => ({
 			...engine,
@@ -655,8 +659,9 @@ it("closes a stuck page only once its unload deadline expires", () => {
 					...view,
 					page: {
 						...view.page,
-						close: (askFirst) => {
-							if (!askFirst) view.page.close()
+						// A stuck page never says whether it may go.
+						close: (how) => {
+							if (how !== "Ask") view.page.close(how)
 						},
 					},
 				}
@@ -670,7 +675,7 @@ it("closes a stuck page only once its unload deadline expires", () => {
 				const id = browser.openTab("https://stuck.example/", true, "Today")
 				const page = browser.contentsOf(id)!
 				browser.run(ShellCommand.cases.CloseTab.make({ id }))
-				yield* TestClock.adjust(999)
+				yield* TestClock.adjust(2_999)
 				expect(page.isDestroyed()).toBe(false)
 				expect(browser.activeTabId()).toBe(id)
 				yield* TestClock.adjust(1)
@@ -1368,6 +1373,195 @@ describe("A portable host's quit", () => {
 		Effect.gen(function* () {
 			while (told.at(-1) !== "true") yield* Effect.sleep(1)
 		})
+	/**
+	 * Closes the tabs the browser opened with, so no page is left to run its `unload` before a quit
+	 * (`guardPages`), which these leave out to see the host's quit alone.
+	 */
+	const withoutPages = (browser: Browser["Service"]) =>
+		Effect.gen(function* () {
+			for (const { id } of browser.state().tabs) browser.run(ShellCommand.cases.CloseTab.make({ id }))
+			yield* until(() => browser.state().tabs.length === 0)
+		})
+
+	/**
+	 * A host that holds its quits as a logout's (`AppHost.swift`): from the quit until it is answered, and
+	 * for five seconds at most, after which it quits Bark itself. The person answers "Leave this site?" with
+	 * `button` (once `answer` is done, if given) and takes longer than five seconds over it: a quit still held
+	 * as they answer was ended under the question (`timed out`). What the host was told, and what was asked.
+	 */
+	const loggingOut = (button: number, answer?: Deferred.Deferred<void>) => {
+		const told: Array<string> = []
+		let held = false
+		const quits = {
+			asked: () => true,
+			answered: (going: boolean) => {
+				held = false
+				told.push(String(going))
+			},
+		}
+		const asked: Array<string> = []
+		const ask = (_: unknown, box: { readonly message: string }) =>
+			Effect.gen(function* () {
+				asked.push(box.message)
+				if (answer !== undefined) yield* Deferred.await(answer)
+				if (held) told.push("timed out")
+				return button
+			})
+		const quit = (desktop: { readonly quit: () => void }) => {
+			held = true
+			desktop.quit()
+		}
+		return { told, asked, quit, desktop: { quits, ask } }
+	}
+	/** The page of the tab on screen, which the memory engine numbers. */
+	const shownPage = (browser: Browser["Service"]) => Number(browser.contentsOf(browser.activeTabId()!)!.id)
+
+	// A logout held while pages unload without asking; a page that asks lets it go first, never under the question.
+	it("holds a logout while a live page unloads, and lets it go once, unasked", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const page = shownPage(browser)
+					host.quit(desktop)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["true"])
+					expect(host.asked).toEqual([])
+					expect(memory.commands.some((cmd) => cmd.op === "tryClose" && cmd.id === page)).toBe(true)
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go before Leave this site?, and quits once it is answered Leave", () => {
+		const host = loggingOut(0)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* settled(host.told)
+					// The question let the held quit go first: it had all the time it took, and Leave quit Bark.
+					expect(host.told).toEqual(["false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go before Leave this site?, and keeps the page on Stay", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const id = browser.activeTabId()!
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* until(() => host.told.length > 0)
+					yield* Effect.sleep(5)
+					expect(host.told).toEqual(["false"])
+					expect(host.asked).toEqual(["Leave this site?"])
+					expect(browser.contentsOf(id)?.isDestroyed()).toBe(false)
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go at once when Leave this site? is already showing, and quits on Leave", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const id = browser.activeTabId()!
+					memory.asking.add(shownPage(browser))
+					browser.run(ShellCommand.cases.CloseTab.make({ id }))
+					yield* until(() => host.asked.length > 0)
+					host.quit(desktop)
+					// Told no now, before the person answers: nothing ends Bark under the question.
+					yield* until(() => host.told.length > 0)
+					expect(host.told).toEqual(["false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a second held quit go at once while Leave this site? is still showing, and quits on Leave", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* until(() => host.asked.length > 0 && host.told.length > 0)
+					expect(host.told).toEqual(["false"])
+					// The Dock's Quit, or a logout, again with the question open: it is not held under it either.
+					host.quit(desktop)
+					expect(host.told).toEqual(["false", "false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets each held quit go at once while a closing tab's Leave this site? is showing", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					browser.run(ShellCommand.cases.CloseTab.make({ id: browser.activeTabId()! }))
+					yield* until(() => host.asked.length > 0)
+					host.quit(desktop)
+					expect(host.told).toEqual(["false"])
+					host.quit(desktop)
+					expect(host.told).toEqual(["false", "false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "false", "true"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
 
 	it("asks before quitting only where the host sends its quits here", async () => {
 		const lacks = (desktop?: ReturnType<typeof routed>["desktop"]) => {
@@ -1387,8 +1581,9 @@ describe("A portable host's quit", () => {
 	it("stops at a guard, then tells who started, saves and holds, and goes once", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					let allowed = false
 					desktop.guardQuit(() => {
 						told.push("guard")
@@ -1423,8 +1618,9 @@ describe("A portable host's quit", () => {
 	it("answers a quit that comes while the last one holds as that one goes", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					const release = yield* Deferred.make<void>()
 					desktop.beforeQuit(() => told.push("before"))
 					desktop.holdQuit(Deferred.await(release))
@@ -1443,8 +1639,9 @@ describe("A portable host's quit", () => {
 	it("is gone only once what the quit holds for is done", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					const release = yield* Deferred.make<void>()
 					desktop.holdQuit(
 						Effect.andThen(
