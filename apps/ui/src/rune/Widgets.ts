@@ -705,11 +705,15 @@ export type Launch = (on: { line: (line: string) => void; gone: () => void }) =>
 export const helperProcess =
 	(dir: string): Launch =>
 	({ line, gone }) => {
-		const child = spawn(join(dir, "widget"), [join(dir, "widget.js")], {
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "ignore"],
-			env: {},
-		})
+		const child = spawn(
+			join(dir, process.platform === "win32" ? "widget.exe" : "widget"),
+			[join(dir, "widget.js")],
+			{
+				windowsHide: true,
+				stdio: ["pipe", "pipe", "ignore"],
+				env: {},
+			},
+		)
 		child.on("error", gone)
 		child.stdin.on("error", gone)
 		child.on("exit", gone)

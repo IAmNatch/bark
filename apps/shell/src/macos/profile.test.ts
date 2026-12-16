@@ -4,7 +4,9 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { electronHolding } from "./profile.ts"
 
-describe("electronHolding", () => {
+// The Electron Bark's lock is a symbolic link, which Windows lets a test make only in Developer Mode; the
+// code it checks runs on macOS alone.
+describe.skipIf(process.platform === "win32")("electronHolding", () => {
 	const folders: string[] = []
 	const folder = () => {
 		const made = mkdtempSync(join(tmpdir(), "bark-profile-"))

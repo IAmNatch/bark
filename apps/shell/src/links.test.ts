@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { PassThrough } from "node:stream"
+import { pathToFileURL } from "node:url"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "./links.ts"
 
 describe("Links from other apps", () => {
@@ -17,7 +18,9 @@ describe("Links from other apps", () => {
 		expect(linkFromOtherApp("open-url https://a.example/path?q=1")).toBe("https://a.example/path?q=1")
 		expect(linkFromOtherApp("open-url javascript:alert(1)")).toBeUndefined()
 		expect(linkFromOtherApp("open-url file:///tmp/page.html")).toBeUndefined()
-		expect(linkFromOtherApp("open-file /Users/me/My Page.html")).toBe("file:///Users/me/My%20Page.html")
+		expect(linkFromOtherApp("open-file /Users/me/My Page.html")).toBe(
+			pathToFileURL("/Users/me/My Page.html").href,
+		)
 		expect(linkFromOtherApp("open-file relative.html")).toBeUndefined()
 		expect(linkFromOtherApp("motion reduce")).toBeUndefined()
 	})
@@ -32,6 +35,6 @@ describe("Links the launcher heard once the shell had started", () => {
 		input.write("open-url https://late.example/\nopen-url javascript:alert(1)\n")
 		input.end("open-file /Users/me/page.html\n")
 		await closed
-		expect(opened).toEqual(["https://late.example/", "file:///Users/me/page.html"])
+		expect(opened).toEqual(["https://late.example/", pathToFileURL("/Users/me/page.html").href])
 	})
 })

@@ -133,17 +133,17 @@ const electronFolder = (root: string) => {
 describe("electronCookieFiles", () => {
 	it("reads the default profile from the app's own session, then its partition, `persist:bark`", () => {
 		expect(electronCookieFiles("/Bark", DEFAULT_PROFILE_ID)).toEqual([
-			"/Bark/Cookies",
-			"/Bark/Network/Cookies",
-			"/Bark/Partitions/bark/Cookies",
-			"/Bark/Partitions/bark/Network/Cookies",
+			join("/Bark", "Cookies"),
+			join("/Bark", "Network", "Cookies"),
+			join("/Bark", "Partitions", "bark", "Cookies"),
+			join("/Bark", "Partitions", "bark", "Network", "Cookies"),
 		])
 	})
 
 	it("reads another profile from `persist:bark-<id>`, named in lower case as Electron names the folder", () => {
 		expect(electronCookieFiles("/Bark", ProfileId.make("Work-ID"))).toEqual([
-			"/Bark/Partitions/bark-work-id/Cookies",
-			"/Bark/Partitions/bark-work-id/Network/Cookies",
+			join("/Bark", "Partitions", "bark-work-id", "Cookies"),
+			join("/Bark", "Partitions", "bark-work-id", "Network", "Cookies"),
 		])
 	})
 })

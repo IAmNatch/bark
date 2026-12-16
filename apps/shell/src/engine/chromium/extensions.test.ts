@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import type { Page } from "@bark/engine"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
@@ -66,9 +66,7 @@ const fakeChrome = (
 			if (request.action === "load")
 				loaded.set(request.path, {
 					// Bark's own extension has its key's id; the others are named by their folder here.
-					id: request.path.includes(TAB_IDS_ID)
-						? TAB_IDS_ID
-						: (request.path.split("/").at(-2) ?? ""),
+					id: request.path.includes(TAB_IDS_ID) ? TAB_IDS_ID : basename(dirname(request.path)),
 					enabled: true,
 				})
 			if (request.action === "remove")

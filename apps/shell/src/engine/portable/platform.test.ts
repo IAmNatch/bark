@@ -789,7 +789,7 @@ describe("What a portable host cannot do", () => {
 			).then(() => found)
 		}
 		expect(await folder({ downloads: "/Users/someone/Downloads" })).toBe("/Users/someone/Downloads")
-		expect(await folder()).toMatch(/bark-contract-.*\/Downloads$/)
+		expect(await folder()).toMatch(/bark-contract-.*[\\/]Downloads$/)
 	})
 
 	it("leaves a system menu to a desktop that has one", () =>
@@ -1116,7 +1116,9 @@ describe("A portable host's downloads", () => {
 					expect(memory.downloads.arrive(id)).toBe(false)
 					Deferred.doneUnsafe(answer, Effect.succeed(0))
 					while (placed(memory).length === 0) yield* Effect.sleep(1)
-					expect(placed(memory)[0]?.path).toMatch(/\/Downloads\/Unconfirmed .+\.crdownload\.part$/)
+					expect(placed(memory)[0]?.path).toMatch(
+						/[\\/]Downloads[\\/]Unconfirmed .+\.crdownload\.part$/,
+					)
 					memory.downloads.arrive(id)
 					const kept = yield* newest(browser, (each) => each.state === "Completed")
 					expect(kept.name).toBe("setup.dmg")

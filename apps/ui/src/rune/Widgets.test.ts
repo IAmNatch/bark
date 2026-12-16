@@ -1,5 +1,5 @@
 import { waitFor } from "./wait-for.ts"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -591,16 +591,33 @@ it("draws a button's icon from the artwork of its name, and its label where the 
 	expect(nodes().some((node) => node.text === "Odd")).toBe(true)
 })
 
-const script = (body: string) => {
+/**
+ * A helper of the test's: a shell script, or on Windows, which runs none, the JavaScript runtime running
+ * this test with `js` as the helper's script, which it is given as a real helper's is (`helperProcess`).
+ */
+const script = (sh: string, js: string) => {
 	const dir = mkdtempSync(join(tmpdir(), "bark-widget-"))
-	writeFileSync(join(dir, "widget"), "#!/bin/sh\n" + body + "\n")
+	if (process.platform === "win32") {
+		const helper = join(dir, "widget.exe")
+		try {
+			linkSync(process.execPath, helper)
+		} catch {
+			copyFileSync(process.execPath, helper)
+		}
+		writeFileSync(join(dir, "widget.js"), js)
+		return dir
+	}
+	writeFileSync(join(dir, "widget"), "#!/bin/sh\n" + sh + "\n")
 	chmodSync(join(dir, "widget"), 0o755)
 	return dir
 }
 
 it("splits a real helper's output into lines and reports its exit", async () => {
 	vi.useRealTimers()
-	const dir = script("printf 'one\\ntw'; sleep 0.1; printf 'o\\nthree'")
+	const dir = script(
+		"printf 'one\\ntw'; sleep 0.1; printf 'o\\nthree'",
+		'process.stdout.write("one\\ntw"); setTimeout(() => process.stdout.write("o\\nthree"), 100)',
+	)
 	const lines: string[] = []
 	const gone = vi.fn()
 	helperProcess(dir)({ line: (line) => lines.push(line), gone })
@@ -612,7 +629,10 @@ it("splits a real helper's output into lines and reports its exit", async () => 
 
 it("stops reading a real helper that never ends its line", async () => {
 	vi.useRealTimers()
-	const dir = script(`head -c ${WIDGET_LIMITS.line + 4096} /dev/zero | tr '\\0' a; sleep 30`)
+	const dir = script(
+		`head -c ${WIDGET_LIMITS.line + 4096} /dev/zero | tr '\\0' a; sleep 30`,
+		`process.stdout.write("a".repeat(${WIDGET_LIMITS.line + 4096})); setTimeout(() => {}, 30000)`,
+	)
 	const lines: string[] = []
 	const gone = vi.fn()
 	const helper = helperProcess(dir)({ line: (line) => lines.push(line), gone })

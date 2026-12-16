@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { Effect, Layer, Option, Stream } from "effect"
 import { ShellCommand } from "@bark/protocol"
@@ -46,7 +47,7 @@ const pipe = () => {
 describe("one native line, a channel for each engine", () => {
 	it("names each engine, and Chromium's folder, on everything sent on its channel, whatever it is", () => {
 		const { written, chromium, webKit } = pipe()
-		const named = { engine: "chromium", root: "/bark/Chromium" }
+		const named = { engine: "chromium", root: join("/bark", "Chromium") }
 		chromium.send({ op: "bounds", id: 1, rect: { x: 0, y: 0, width: 10, height: 10 } })
 		chromium.send({ op: "permission", id: 1, serial: 1, value: true })
 		chromium.send({ op: "downloadCancel", id: 0, download: 3 })
@@ -115,7 +116,11 @@ describe("one native line, a channel for each engine", () => {
 			webKit.request({ op: "cookies", id: 0, profile: "default", store: null }),
 		)
 		const askedHost = Effect.runPromise(line.ask({ op: "isDefaultBrowser", id: 0 }))
-		expect(written[0]).toMatchObject({ op: "cookies", engine: "chromium", root: "/bark/Chromium" })
+		expect(written[0]).toMatchObject({
+			op: "cookies",
+			engine: "chromium",
+			root: join("/bark", "Chromium"),
+		})
 		expect(written[1]).toMatchObject({ op: "cookies", engine: "webkit" })
 		expect(written[2]).not.toHaveProperty("engine")
 		const [chromiumSerial, webKitSerial, hostSerial] = written.map((each) => each.serial)

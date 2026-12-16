@@ -264,6 +264,9 @@ describe("The store on disk", () => {
 		)
 		expect(Exit.isSuccess(exit)).toBe(true)
 		expect(existsSync(file)).toBe(true)
-		expect(openStore(file, key(), NOW).records().size).toBe(1)
+		// Closed again, as Windows deletes no file that is open.
+		const reopened = openStore(file, key(), NOW)
+		expect(reopened.records().size).toBe(1)
+		reopened.close()
 	})
 })

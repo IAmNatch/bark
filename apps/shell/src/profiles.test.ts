@@ -1,4 +1,5 @@
 import { DEFAULT_PROFILE_ID, DEFAULT_THEME_ID, ProfileId, ThemeId } from "@bark/protocol"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { encodeSavedProfiles, profileDir, readableProfiles, readProfiles } from "./profiles.ts"
 
@@ -64,6 +65,6 @@ describe("profile storage", () => {
 	})
 
 	it("gives every other profile a directory of its own", () => {
-		expect(profileDir("/data", work.id)).toBe("/data/profiles/w0rk")
+		expect(profileDir("/data", work.id)).toBe(join("/data", "profiles", "w0rk"))
 	})
 })
