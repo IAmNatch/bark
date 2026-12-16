@@ -89,7 +89,10 @@ const SCRIPT = /^(javascript|vbscript):/i
 
 /** `https://…`, `chrome-extension://…`, or a scheme with no authority (`about:`, `data:`, `mailto:`). */
 const SCHEME = /^([a-z][a-z0-9+.-]*:\/\/|(about|data|mailto|blob|view-source):)/i
-const HOST_LIKE = /^(localhost|[\w-]+(\.[\w-]+)+|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i
+/** An address with an authority but no host in it (`https://`, `http:///x`): `file:///` alone may have none. */
+const NO_HOST = /^(?!file:)[a-z][a-z0-9+.-]*:\/\/([/?#]|$)/i
+/** A host, its labels in any script (`münchen.de`, `例え.jp`), with a port and a path or not. */
+const HOST_LIKE = /^(localhost|[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/iu
 
 /**
  * The types a typed or pasted `data:` URL may open as: pictures, sound, video, plain text and PDFs. A
@@ -124,7 +127,8 @@ export const resolveInput = (input: string, engine: SearchEngine): string => {
 	if (text === "") return "about:blank"
 	const url = parsedText(text)
 	if (SCRIPT.test(url)) return searchUrl(engine, text)
-	if (SCHEME.test(url) && !url.includes(" ")) {
+	// A scheme with nothing a URL can be made of after it (`https://`) is text to search for.
+	if (SCHEME.test(url) && !url.includes(" ") && !NO_HOST.test(url)) {
 		const data = url.slice(0, "data:".length).toLowerCase() === "data:"
 		if (!data || SAFE_DATA.test(dataTypeOf(url))) return url
 		return searchUrl(engine, text)

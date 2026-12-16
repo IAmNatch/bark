@@ -26,11 +26,21 @@ describe("resolveInput", () => {
 		["data:,hello", "data:,hello"],
 		["data:text/plain;charset=utf-8,hi", "data:text/plain;charset=utf-8,hi"],
 		["data:application/pdf;base64,JVBERi0=", "data:application/pdf;base64,JVBERi0="],
+		["münchen.de", "https://münchen.de"],
+		["例え.jp/パス", "https://例え.jp/パス"],
+		["file:///etc/hosts", "file:///etc/hosts"],
 	])("opens %s as %s", (input, url) => {
 		expect(resolveInput(input, google)).toBe(url)
 	})
 
-	it.each([["effect ui"], ["hello"], ["what is example.com"]])("searches for %s", (input) => {
+	it.each([
+		["effect ui"],
+		["hello"],
+		["what is example.com"],
+		["https://"],
+		["http://"],
+		["https:///path"],
+	])("searches for %s", (input) => {
 		expect(resolveInput(input, google)).toBe(googled(input))
 	})
 

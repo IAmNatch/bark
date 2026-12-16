@@ -9295,6 +9295,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
+		 * The address a tab's page shows: a page just woken or reopened has not committed yet, and shows the
+		 * tab's own until it does. "" for no page.
+		 */
+		const addressOf = (tab: Page | undefined) => {
+			if (tab === undefined) return ""
+			const id = tabIdOf(tab)
+			const open = id === undefined ? undefined : tabs.get(id)
+			return open === undefined ? tab.url() : urlOf(open)
+		}
+		/**
 		 * What each of the browser's actions does on the main window, given its active tab's page `tab`;
 		 * `reopenable` says whether a tab it closes is one ⇧⌘T brings back.
 		 */
@@ -9314,16 +9324,21 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			ToggleSiteEngine: toggleSiteEngine,
 			DuplicateTab: (tab) => {
-				if (tab !== undefined) openTab(profile, tab.url(), true, "Today")
+				const url = addressOf(tab)
+				if (url !== "") openTab(profile, url, true, "Today")
 			},
 			CopyUrl: (tab) => {
-				if (tab === undefined) return
-				desktop.writeText(tab.url())
+				const url = addressOf(tab)
+				if (url === "") return
+				desktop.writeText(url)
 				showToast("CopiedUrl")
 			},
 			CopyMarkdownUrl: (tab) => {
-				if (tab === undefined) return
-				desktop.writeText(markdownLink(tab.title(), tab.url()))
+				const url = addressOf(tab)
+				if (tab === undefined || url === "") return
+				const id = tabIdOf(tab)
+				const open = id === undefined ? undefined : tabs.get(id)
+				desktop.writeText(markdownLink(open === undefined ? tab.title() : titleOf(open), url))
 				showToast("CopiedMarkdownUrl")
 			},
 			Reload: (tab) => tab?.reload(),

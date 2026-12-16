@@ -244,7 +244,10 @@ const ArchiveNoDeps = ArchiveDef.make({
 								"aria-autocomplete": "list",
 								"aria-expanded": "true",
 								"aria-controls": "archive-rows",
-								"aria-activedescendant": `archive-row-${model.highlighted}`,
+								"aria-activedescendant":
+									model.highlighted < rows.length
+										? `archive-row-${model.highlighted}`
+										: undefined,
 								placeholder: "Search the Archive…",
 								spellcheck: "false",
 								autocomplete: "off",

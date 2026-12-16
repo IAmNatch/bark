@@ -10,17 +10,32 @@ in Effect UI's test browser, over the memory engines: Chromium pages on one, Web
 shell on the other, joined as the hybrid engine joins them. It runs at unit-test speed, about 300
 sequences of 30 steps in 9 seconds.
 
-A sequence is an array of `Action`s (`fuzz/actions.ts`), made by Effect's `Arbitrary` from the schema:
+A run is a render policy and an array of `Action`s (`fuzz/actions.ts`), made by Effect's `Arbitrary` from
+the schema. The render policy is Effect UI's `TestHost.Flush`: when a render runs among the scheduler's
+work (queued, first, last, or a seed), since a browser renders on its own clock and nothing may depend on
+when. The steps:
 
-- tabs opened in each zone, closed, selected, moved and dragged between zones, navigated, back and forward,
-  reopened, split, and crashed;
-- the window's shortcuts (`⌘1`, `⌃⇥`, `⌘W`, `⇧⌘T`, `⌘L`, `⌘F`…);
+- tabs opened in each zone, closed, selected, moved and dragged between zones, navigated (to hosts, or to
+  any typed address), back and forward, reopened, split, duplicated, renamed, removed and crashed;
+- ~40 of the window's shortcuts, and every one of the browser's actions (`ActionId`) except those that
+  leave the app (print, DevTools, installers, imports, updates);
 - the palette, typing in it, Enter and Escape; the new-tab menu, the site controls, the tab menu, Settings,
-  Find, and Peek (a link from a Favorite or Pinned tab);
-- Escape and focus in the page, the window becoming key and resigning;
+  Find (with text), and Peek;
+- presses on any control of either document, picked among the shown, enabled buttons, links, menu items,
+  options, switches and fields by Effect UI's role queries (`ClickUi`), and keys pressed in either
+  document with ⇧ and ⌘ (`KeyUi`): a monkey that reaches whatever the UI draws, not only what a step names;
+- what a page says on its own: titles, icons, failures, hangs, sound, in-page navigation, `window.close`,
+  permission, sign-in, certificate and external-app prompts, downloads, presses;
+- the window resized (down to its minimum), full screen, minimized, key and resigning; the sidebar dragged
+  to any width or hidden by the drag;
+- the documents hidden or offline (Effect UI's `Query.Visibility` and `Connectivity`);
 - a new profile and switching between profiles, a site switched to the other engine;
-- cookies set and deleted in either engine's jar, and time passing (past the cookie sync's settle and its
-  periodic sync).
+- cookies set and deleted in either engine's jar, time passing, and the Mac asleep for hours or a month
+  (`sleepThrough`).
+
+Typed text (the palette, Find, addresses, titles, names) is drawn from a list that starts plain and goes on
+to what breaks parsers and layouts: blank, very long, `javascript:`, `data:`, bare schemes, IP and IPv6
+hosts, other scripts, right-to-left, emoji sequences, control characters, a lone surrogate, markup.
 
 After every step (`fuzz/model.ts`):
 
@@ -35,7 +50,16 @@ After every step (`fuzz/model.ts`):
   Chromium's jar after the sync settles, in every profile;
 - the browser's state encodes, goes through JSON and decodes to the same state;
 - the sidebar marks the active tab current, once a profile;
-- nothing logged an error.
+- every address the shell sends an engine parses as a URL;
+- a Today tab closed for good lets its page go in its engine;
+- in both documents: every shown control, dialog, menu and listbox has an accessible name; no two elements
+  share an id; `aria-labelledby`, `aria-describedby`, `aria-activedescendant` and `aria-owns` name ids
+  that are there; no button or link sits inside another; no text or label reads `undefined`, `NaN` or
+  `[object Object]`; and the palette's field is there while the state says the palette is open;
+- nothing logged an error, and Effect UI's test host saw no crash or query problem;
+- at the end of the run, every instance either document mounted replays from Effect UI's message log
+  (`Story.fromLog`) to the same Models, Commands and events: an `update` that read the clock, a random
+  number or anything outside its Model is caught.
 
 A failure is shrunk to its fewest steps and printed with a line that replays it:
 
@@ -45,7 +69,12 @@ BARK_FUZZ_SEED=1234 bun run fuzz               # one seed
 BARK_FUZZ_SEED=1234 BARK_FUZZ_RUNS=300 BARK_FUZZ_STEPS=60 bun run fuzz
 BARK_FUZZ_REPLAY='[0,"1",1129,…]' bun run fuzz # the exact failure a report printed
 bun run fuzz:long                              # 1500 sequences of 60 steps, as at night
+BARK_FUZZ_TRACE=1 BARK_FUZZ_REPLAY='…' bun run fuzz # the browser after each step, to read a repro by
 ```
+
+The window's own Close button is left out of the presses (it quits, as ⌘Q does), and a Private profile's
+pages are hidden from the model as they are from agents (`contentsOf`), so its checks on those pages are
+looser.
 
 `apps/shell/src/extension-popup.property.test.ts` checks the extension popup's placement the same way:
 any content size, popup size, alignment and button, measured or not, puts the popup inside the window and
@@ -133,6 +162,17 @@ Found on cef-158.0.7-bark.3:
   window drew the tab that was. The check now waits for the step and reads the tab each time (above).
 
 The memory engines also dropped WebKit's cookie changes before the fuzzer found it (`memory-native.ts`).
+
+Found when the model fuzzer took on presses anywhere, page events, every action and the document checks:
+
+- The palette and the Archive named a result that was not there as their field's active option
+  (`aria-activedescendant="palette-result-0"` with no results), from SplitView's palette in one step.
+- A typed `https://` (a scheme and nothing more) went to the engine as the address `https://`, which is
+  no URL; and a host in another script (`münchen.de`) was searched for rather than opened (`address.ts`).
+- Duplicate Tab, Copy URL and Copy Markdown URL read the page's address, which is empty for a page just
+  woken or reopened that has not committed: a Pinned tab closed and kept, then duplicated, opened a tab to
+  `""`. They read the tab's own address now.
+- Renaming the current tab in the sidebar took `aria-current` off its row.
 
 Not yet fuzzed: extension popups in the real host, drags, downloads, permission prompts and sign-ins,
 and anything that needs a shown window.

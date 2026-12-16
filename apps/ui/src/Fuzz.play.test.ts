@@ -7,6 +7,7 @@
  * - `BARK_FUZZ_SEED=N` runs that seed alone; `BARK_FUZZ_RUNS` and `BARK_FUZZ_STEPS` set how many
  *   sequences and how long (`bun run fuzz:long` runs many more).
  * - `BARK_FUZZ_REPLAY='…'` runs the failure a report printed, with its shrinking, and nothing else.
+ * - `BARK_FUZZ_TRACE=1` prints the browser after each step.
  */
 import { Effect } from "effect"
 import { expect, it } from "vitest"
@@ -28,7 +29,9 @@ const given = process.env.BARK_FUZZ_SEED ? numberIn("BARK_FUZZ_SEED", 0) : undef
 const fresh = Math.floor(Math.random() * 2 ** 31)
 const seeds = replay ? [0] : given !== undefined ? [given] : [...FIXED, fresh]
 if (given === undefined && !replay)
-	console.log(`Model fuzz: seeds ${seeds.join(", ")} (BARK_FUZZ_SEED=${fresh} runs the new one again)`)
+	process.stderr.write(
+		`Model fuzz: seeds ${seeds.join(", ")} (BARK_FUZZ_SEED=${fresh} runs the new one again)\n`,
+	)
 
 /** Room for shrinking a long failure, which runs its sequence many times. */
 const timeout = 60_000 + runs * steps * 40

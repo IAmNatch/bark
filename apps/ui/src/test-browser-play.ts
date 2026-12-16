@@ -4,7 +4,7 @@ import { Clock, Context, Effect, Layer, Schedule } from "effect"
 import { TestClock } from "effect/testing"
 import { HtmlPlay } from "@effect/ui/html/testing"
 import { TestHost } from "@effect/ui/testing"
-import { overlayHost } from "./test-play.ts"
+import { overlayHostWith } from "./test-play.ts"
 import { App } from "./App.ts"
 import { Overlay } from "./Overlay.ts"
 import { bridgeFrom, ShellBridge } from "./ShellBridge.ts"
@@ -118,10 +118,12 @@ type PlayOptions<E> = Pick<
 	readonly afterRestart?: PlaySteps<E>
 	readonly runtime?: ReturnType<typeof memoryBrowser>
 	readonly services?: Omit<NonNullable<Parameters<typeof memoryBrowser>[0]>, "storage">
+	/** When the UI's renders run among the test scheduler's work (`TestHost.Flush`); queued by default. */
+	readonly flush?: TestHost.Flush
 }
 
 const runSteps =
-	<E>(steps: PlaySteps<E>) =>
+	<E>(steps: PlaySteps<E>, flush?: TestHost.Flush) =>
 	(
 		browser: Browser["Service"],
 		memory: Memory,
@@ -133,17 +135,17 @@ const runSteps =
 		mount(memory, chromium).pipe(
 			Effect.flatMap((views) => steps(views, browser)),
 			Effect.scoped,
-			Effect.provide(overlayHost),
+			Effect.provide(overlayHostWith(flush)),
 		)
 
 export const withBrowserPlay = <E>(
 	steps: PlaySteps<E>,
 	/** `Hybrid` runs Chromium's and WebKit's pages side by side, as the Rune host does (`engine/hybrid.ts`). */
 	mode: "Memory" | "Hybrid" | "FirstLaunch" = "Memory",
-	{ services, storage = "Memory", runtime, afterRestart, ...options }: PlayOptions<E> = {},
+	{ services, storage = "Memory", runtime, afterRestart, flush, ...options }: PlayOptions<E> = {},
 ) =>
-	withBrowser(runSteps(steps), {
-		afterRestart: afterRestart && runSteps(afterRestart),
+	withBrowser(runSteps(steps, flush), {
+		afterRestart: afterRestart && runSteps(afterRestart, flush),
 		...options,
 		firstRun: mode === "FirstLaunch",
 		...(mode === "Hybrid" && { engines: ["Chromium", "WebKit"] as const }),
