@@ -1,14 +1,41 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
-import { copyFileSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { copyFileSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 import shell from "../package.json" with { type: "json" }
 
 const mac = process.platform === "darwin"
-if (!mac && process.platform !== "linux" && process.platform !== "win32")
-	throw new Error("Unsupported Rune platform")
+const windows = process.platform === "win32"
+if (!mac && process.platform !== "linux" && !windows) throw new Error("Unsupported Rune platform")
 if (!mac && process.env.BARK_CHROMIUM === "0") throw new Error("This platform requires Chromium")
 mkdirSync("dist/rune", { recursive: true })
+/**
+ * Cargo's target folder. On Windows it is a short one outside the checkout, one per checkout: MSVC opens no
+ * path of 260 characters or more, and cef-dll-sys builds CEF's C++ wrapper with CMake deep inside it, past
+ * that limit from a worktree. `dist/rune/release` is a junction to its release folder, so the host, CEF's
+ * files beside it and the scripts that read them are where every platform has them. `CARGO_TARGET_DIR`
+ * names another.
+ */
+const target = windows
+	? process.env.CARGO_TARGET_DIR ||
+		join(
+			process.env.LOCALAPPDATA ?? tmpdir(),
+			"Bark",
+			"build",
+			createHash("sha256").update(resolve(".")).digest("hex").slice(0, 12),
+		)
+	: "dist/rune"
+if (windows) {
+	const release = join(target, "release")
+	mkdirSync(release, { recursive: true })
+	const linked = lstatSync("dist/rune/release", { throwIfNoEntry: false })?.isSymbolicLink()
+	if (!linked || realpathSync("dist/rune/release") !== realpathSync(release)) {
+		rmSync("dist/rune/release", { recursive: true, force: true })
+		symlinkSync(resolve(release), "dist/rune/release", "junction")
+	}
+}
 /**
  * The oldest macOS Bark runs on, which the app's `LSMinimumSystemVersion` says too (`scripts/pack-rune.sh`).
  * Rust and the Swift build in `native/rune/build.rs` read it from the environment.
@@ -56,7 +83,7 @@ else {
 		"--manifest-path",
 		"native/widget/Cargo.toml",
 		"--target-dir",
-		"dist/rune",
+		target,
 	])
 	const widget = process.platform === "win32" ? "widget.exe" : "widget"
 	copyFileSync(join("dist/rune/release", widget), join("dist/rune", widget))
@@ -128,14 +155,19 @@ run([
 	"--manifest-path",
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
-	"dist/rune",
+	target,
 	...(process.platform === "win32" ? ["--example", "bark_windows", "--features", "windows-bootstrap"] : []),
 	...(chromium ? [] : ["--no-default-features"]),
 ])
-if (process.platform === "win32") {
+if (windows) {
 	const release = "dist/rune/release"
-	copyFileSync(join(release, "examples/bark_windows.dll"), join(release, "bark-rune.dll"))
-	copyFileSync(join(release, "bootstrapc.exe"), join(release, "bark-rune.exe"))
+	// Copied only when Cargo wrote them anew: a file just written may still be held for a scan.
+	for (const [from, to] of [
+		["examples/bark_windows.dll", "bark-rune.dll"],
+		["bootstrapc.exe", "bark-rune.exe"],
+	] as const)
+		if (time(join(release, from)) > time(join(release, to)))
+			copyFileSync(join(release, from), join(release, to))
 }
 if (mac) rmSync(frameworks, { recursive: true, force: true })
 if (mac && chromium) {
