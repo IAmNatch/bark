@@ -62,6 +62,8 @@ export function runeDocument(
 	let state: BrowserState | null = null
 	let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
 	let receiveHistory: Parameters<BarkPreload["onHistory"]>[0] | undefined
+	let receivePaletteMemory: ((memory: unknown) => void) | undefined
+	let receiveSuggestions: ((suggested: unknown) => void) | undefined
 	let syncState: ((next: BrowserState) => void) | undefined
 	const bridge = bridgeFrom(
 		{
@@ -79,6 +81,18 @@ export function runeDocument(
 				receiveHistory = listener
 				return () => {
 					receiveHistory = undefined
+				}
+			},
+			onPaletteMemory: (listener) => {
+				receivePaletteMemory = listener
+				return () => {
+					receivePaletteMemory = undefined
+				}
+			},
+			onSearchSuggestions: (listener) => {
+				receiveSuggestions = listener
+				return () => {
+					receiveSuggestions = undefined
 				}
 			},
 		},
@@ -172,6 +186,8 @@ export function runeDocument(
 		message(channel: string, payload: unknown) {
 			if (channel === Channel.state) receiveState?.(payload)
 			if (channel === Channel.history) receiveHistory?.(payload)
+			if (channel === Channel.paletteMemory) receivePaletteMemory?.(payload)
+			if (channel === Channel.searchSuggestions) receiveSuggestions?.(payload)
 		},
 		dispose: () => {
 			Effect.runFork(Scope.close(scope, Exit.void))

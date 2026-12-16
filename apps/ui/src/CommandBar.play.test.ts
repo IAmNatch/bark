@@ -2,7 +2,7 @@
  * The command bar's Arc parity: scopes (`%` Tab, Tab, a site's keyword and Tab), the keys that move its
  * highlight, ⌥Return into Split View, one row per page, and installed extensions as rows.
  */
-import { type BrowserState, type Tab, TabId } from "@bark/protocol"
+import { type BrowserState, EMPTY_PALETTE_MEMORY, type Tab, TabId } from "@bark/protocol"
 import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
@@ -78,7 +78,15 @@ it("narrows to this profile's tabs with % and Tab, the one seen last first, and 
 			yield* play.expect(highlighted("Old notes")).toExist()
 			yield* play.expect(Locator.text("Recent mail")).toBeAbsent()
 			yield* play.keydown(field, "Enter")
-			expect(shell.sent).toEqual([{ _tag: "SelectTab", id: "1" }])
+			// It learns the tab picked for the text, which then ranks first for it.
+			expect(shell.sent).toEqual([
+				{
+					_tag: "RememberPalettePick",
+					typed: "notes",
+					pick: { _tag: "Page", url: "https://notes.example/" },
+				},
+				{ _tag: "SelectTab", id: "1" },
+			])
 		}),
 	))
 
@@ -93,7 +101,11 @@ it("narrows to the actions with Tab on the empty field and runs one with Enter",
 			yield* play.type(field, "reload")
 			yield* play.expect(highlighted("Reload")).toExist()
 			yield* play.keydown(field, "Enter")
-			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "Reload" }])
+			// It counts the run, so an action used often rises.
+			expect(shell.sent).toEqual([
+				{ _tag: "RememberPalettePick", typed: "reload", pick: { _tag: "Action", id: "Reload" } },
+				{ _tag: "RunAction", id: "Reload" },
+			])
 		}),
 	))
 
@@ -198,7 +210,14 @@ it("keeps the open tab's row over the history's www and trailing-slash copies of
 			yield* play.expect(Locator.text("Switch to Tab")).toExist()
 			yield* play.keydown(field, "ArrowDown")
 			yield* play.keydown(field, "Enter")
-			expect(shell.sent).toEqual([{ _tag: "SelectTab", id: "4" }])
+			expect(shell.sent).toEqual([
+				{
+					_tag: "RememberPalettePick",
+					typed: "bark docs",
+					pick: { _tag: "Page", url: "https://bark.example/docs" },
+				},
+				{ _tag: "SelectTab", id: "4" },
+			])
 		}),
 	))
 
@@ -282,7 +301,8 @@ it("switches with ⌥Return where a Favorite can't hold a split", () =>
 		}),
 	))
 
-it("takes Tab for the history's completion when it completes to a site that isn't the one its letters start", () =>
+// As in Arc, Tab narrows to the site before it takes a completion to another one.
+it("narrows to a site on Tab even while the history completes the text to another", () =>
 	run(
 		Effect.gen(function* () {
 			const { play, shell } = yield* mount
@@ -291,9 +311,10 @@ it("takes Tab for the history's completion when it completes to a site that isn'
 				{ url: "https://yogaworks.example/", title: "Yoga", favicon: null, lastVisit: 9, visits: 30 },
 			])
 			yield* play.type(field, "yo")
+			yield* play.expect(Locator.text("Search YouTube")).toExist()
 			yield* play.keydown(field, "Tab")
-			yield* play.expect(pill("YouTube")).toBeAbsent()
-			yield* play.expect(field).toHaveValue("yogaworks.example")
+			yield* play.expect(pill("YouTube")).toExist()
+			yield* play.expect(field).toHaveValue("")
 		}),
 	))
 
@@ -312,5 +333,173 @@ it("leaves Shift-Tab to the page: it neither narrows nor takes the completion", 
 			yield* play.expectIgnored()
 			yield* play.expect(pill("YouTube")).toBeAbsent()
 			yield* play.expect(field).toHaveValue("yo")
+		}),
+	))
+
+// Arc's Delete Suggestion, ⌥⌘⌫ on a visited page's row.
+it("deletes the highlighted visited page from the history with ⌥⌘⌫, and nothing else", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* shell.history([
+				{ url: "https://recipes.example/soup", title: "Soup recipe", favicon: null, lastVisit: 9 },
+				{ url: "https://recipes.example/bread", title: "Bread recipe", favicon: null, lastVisit: 8 },
+			])
+			yield* play.type(field, "recipe")
+			// The completed address is first and is no visited page's row: ⌥⌘⌫ leaves it.
+			yield* play.keydown(field, "Backspace", { alt: true, meta: true })
+			yield* play.expect(Locator.text("Soup recipe")).toExist()
+			// Below the completed address and the search of the text.
+			yield* play.keydown(field, "ArrowDown")
+			yield* play.keydown(field, "ArrowDown")
+			yield* play.expect(highlighted("Soup recipe")).toExist()
+			yield* play.keydown(field, "Backspace", { alt: true, meta: true })
+			yield* play.expect(Locator.text("Soup recipe")).toBeAbsent()
+			yield* play.expect(highlighted("Bread recipe")).toExist()
+			yield* play.expect(field).toHaveValue("recipe")
+			expect(shell.sent).toEqual([{ _tag: "DeleteHistoryEntry", url: "https://recipes.example/soup" }])
+		}),
+	))
+
+it("puts the page picked for the text before first, so Enter opens it again, as Arc learns", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* shell.history([
+				{ url: "https://soup.example/", title: "Soup recipe", favicon: null, lastVisit: 9 },
+				{ url: "https://bread.example/", title: "Bread recipe", favicon: null, lastVisit: 8 },
+			])
+			yield* play.type(field, "recipe")
+			// Nothing learned, Enter searches the text.
+			yield* play.expect(highlighted("recipe")).toExist()
+			yield* play.expect(highlighted("Bread recipe")).toBeAbsent()
+			yield* shell.paletteMemory({
+				...EMPTY_PALETTE_MEMORY,
+				picks: [{ text: "recipe", url: "https://bread.example/" }],
+			})
+			yield* play.expect(highlighted("Bread recipe")).toExist()
+			const titles = ["Bread recipe", "Soup recipe"]
+			expect(order(play.root.text(), titles)).toEqual(titles)
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([
+				{
+					_tag: "RememberPalettePick",
+					typed: "recipe",
+					pick: { _tag: "Page", url: "https://bread.example/" },
+				},
+				{ _tag: "OpenTab", input: "https://bread.example/" },
+			])
+		}),
+	))
+
+it("lists the actions run most from the palette first in the Actions scope", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* shell.paletteMemory({ ...EMPTY_PALETTE_MEMORY, actions: { Print: 2, ZoomOut: 5 } })
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("Actions")).toExist()
+			const titles = ["Zoom Out", "Print…", "Close Tab"]
+			expect(order(play.root.text(), titles)).toEqual(titles)
+			yield* play.expect(highlighted("Zoom Out")).toExist()
+		}),
+	))
+
+it("asks before it shows the engine's suggestions, then lists them for the text and searches one", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "green tea")
+			// Not asked yet: nothing typed goes to the engine.
+			expect(shell.sent).toEqual([])
+			yield* play.click(Locator.text("Show suggestions from Google"))
+			expect(shell.sent).toEqual([{ _tag: "SetSearchSuggestions", mode: "On" }])
+			yield* shell.state(browser({ searchSuggestions: "On" }))
+			yield* play.expect(Locator.text("Show suggestions from Google")).toBeAbsent()
+			expect(shell.sent.at(-1)).toEqual({ _tag: "SuggestSearches", text: "green tea" })
+			// An answer for text typed before is not this text's.
+			yield* shell.suggestions({ text: "green", suggestions: ["green day"] })
+			yield* shell.suggestions({ text: "green tea", suggestions: ["green tea latte"] })
+			yield* play.expect(Locator.text("green tea latte")).toExist()
+			yield* play.expect(Locator.text("green day")).toBeAbsent()
+			yield* play.click(Locator.text("green tea latte"))
+			expect(shell.sent.at(-1)).toEqual({ _tag: "OpenTab", input: "green tea latte" })
+		}),
+	))
+
+it("keeps a row highlighted when answering the notice with Return takes its rows away", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "green tea")
+			// Up from the first row wraps to the last: the notice's "Don’t show search suggestions".
+			yield* play.keydown(field, "ArrowUp")
+			yield* play.expect(highlighted("Don’t show search suggestions")).toExist()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent.at(-1)).toEqual({ _tag: "SetSearchSuggestions", mode: "Off" })
+			yield* shell.state(browser({ searchSuggestions: "Off" }))
+			yield* play.expect(Locator.text("Don’t show search suggestions")).toBeAbsent()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent.at(-1)?._tag).not.toBe("SetSearchSuggestions")
+		}),
+	))
+
+it("searches an engine's suggestion that reads as an address rather than visiting it", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser({ searchSuggestions: "On" }))
+			yield* play.type(field, "amaz")
+			yield* shell.suggestions({ text: "amaz", suggestions: ["amazon.com"] })
+			yield* play.click(Locator.text("amazon.com"))
+			expect(shell.sent.at(-1)).toEqual({
+				_tag: "OpenTab",
+				input: "https://www.google.com/search?q=amazon.com",
+			})
+		}),
+	))
+
+it("never sends an address, or what passes for one, for suggestions", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser({ searchSuggestions: "On" }))
+			yield* play.type(field, "localhost:3000/admin?token=secret")
+			yield* play.expect(highlighted("localhost:3000/admin?token=secret")).toExist()
+			// It tells the shell only that nothing may be asked, which stops an ask still waiting.
+			expect(shell.sent).toEqual([{ _tag: "SuggestSearches", text: "" }])
+		}),
+	))
+
+it.each([
+	["4111 1111 111", "4111 1111 1111 1111"],
+	["intranet", "intranet/payroll"],
+])("stops the ask for %s once the text turns private as %s", (first, then) =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser({ searchSuggestions: "On" }))
+			yield* play.type(field, first)
+			expect(shell.sent.at(-1)).toEqual({ _tag: "SuggestSearches", text: first })
+			yield* play.type(field, then)
+			expect(shell.sent.at(-1)).toEqual({ _tag: "SuggestSearches", text: "" })
+		}),
+	),
+)
+
+it("never asks for suggestions in the Private profile", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const profiles = testBrowser.profiles.map((profile) => ({ ...profile, private: true }))
+			yield* shell.state(browser({ profiles, searchSuggestions: "On" }))
+			yield* play.type(field, "green tea")
+			yield* play.expect(highlighted("green tea")).toExist()
+			expect(shell.sent).toEqual([])
 		}),
 	))

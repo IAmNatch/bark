@@ -5,6 +5,8 @@ import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
+	EMPTY_PALETTE_MEMORY,
+	MAX_HISTORY,
 	ONE_PASSWORD_MOD,
 	PRESET_THEMES,
 	SplitId,
@@ -12,8 +14,16 @@ import {
 	TabId,
 } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
+import { fuzzyTextsWorked } from "./fuzzy.ts"
 import { PaletteScope } from "./palette-scope.ts"
-import { archiveMatches, extensionTitle, inlineCompletion, PaletteItem, paletteSections } from "./results.ts"
+import {
+	archiveMatches,
+	extensionTitle,
+	inlineCompletion,
+	PaletteItem,
+	paletteSections,
+	warmHistory,
+} from "./results.ts"
 
 const tab = (id: string, title: string, url: string): Tab => ({
 	id: TabId.make(id),
@@ -106,6 +116,8 @@ const browser: BrowserState = {
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 }
 
@@ -132,6 +144,7 @@ const label = (item: PaletteItem) =>
 		Shortcut: ({ site }) => site.name,
 		SiteSearch: ({ input }) => input,
 		RunExtension: ({ extension }) => extensionTitle(extension),
+		SuggestionsNotice: ({ answer }) => `Suggestions ${answer}`,
 	})
 
 const labels = (query: string, title: string, state: BrowserState = browser) =>
@@ -476,7 +489,12 @@ describe("Bark mod commands", () => {
 
 describe("the command bar's scopes, dedupe and ranking", () => {
 	const scoped = (scope: PaletteScope, query: string, state: BrowserState = browser) =>
-		paletteSections(state, [], query, null, { now: null, scope, keywords: [] })
+		paletteSections(state, [], query, null, {
+			now: null,
+			scope,
+			keywords: [],
+			memory: EMPTY_PALETTE_MEMORY,
+		})
 
 	it("lists only this profile's other tabs in the Tabs scope", () => {
 		const sections = scoped(PaletteScope.cases.Tabs.make({}), "")
@@ -518,6 +536,7 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 			now: null,
 			scope: null,
 			keywords: [repo],
+			memory: EMPTY_PALETTE_MEMORY,
 		})
 		expect(first?.items[0]).toEqual(
 			PaletteItem.Shortcut({ site: repo, url: "https://github.com/example/notes" }),
@@ -526,6 +545,7 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 			now: null,
 			scope: null,
 			keywords: [repo],
+			memory: EMPTY_PALETTE_MEMORY,
 		})
 		expect(words?.items[0]?._tag).toBe("Search")
 	})
@@ -611,7 +631,12 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 		const unseen = { ...tab("4", "Guide", "https://a.example/guide"), lastShown: 0 }
 		const never = tab("5", "Guide", "https://b.example/guide")
 		const state = { ...browser, tabs: [...tabs, never, unseen] }
-		const sections = paletteSections(state, [], "guide", null, { now: 1_000, scope: null, keywords: [] })
+		const sections = paletteSections(state, [], "guide", null, {
+			now: 1_000,
+			scope: null,
+			keywords: [],
+			memory: EMPTY_PALETTE_MEMORY,
+		})
 		const open = sections.find((each) => each.title === "Open Tabs")?.items
 		expect(open?.map((item) => (item._tag === "SwitchTab" ? item.tab.id : ""))).toEqual(["5", "4"])
 	})
@@ -622,12 +647,157 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 			{ url: "https://old.example/guide", title: "Guide", favicon: null, lastVisit: 0 },
 			{ url: "https://new.example/guide", title: "Guide", favicon: null, lastVisit: now - 60_000 },
 		]
-		const sections = paletteSections(browser, history, "guide", null, { now, scope: null, keywords: [] })
+		const sections = paletteSections(browser, history, "guide", null, {
+			now,
+			scope: null,
+			keywords: [],
+			memory: EMPTY_PALETTE_MEMORY,
+		})
 		const visited = sections.find((each) => each.title === "History")?.items
 		expect(visited?.map((item) => (item._tag === "OpenHistory" ? item.entry.url : ""))).toEqual([
 			"https://new.example/guide",
 			"https://old.example/guide",
 		])
+	})
+
+	describe("what it learned", () => {
+		const now = 30 * 86_400_000
+		const history: Array<HistoryEntry> = [
+			{ url: "https://old.example/guide", title: "Guide", favicon: null, lastVisit: 0 },
+			{ url: "https://new.example/guide", title: "Guide", favicon: null, lastVisit: now - 60_000 },
+		]
+		const learned = (memory: Partial<typeof EMPTY_PALETTE_MEMORY>) => ({
+			now,
+			scope: null,
+			keywords: [],
+			memory: { ...EMPTY_PALETTE_MEMORY, ...memory },
+		})
+		const urls = (items: ReadonlyArray<PaletteItem> | undefined) =>
+			items?.map((item) => (item._tag === "OpenHistory" ? item.entry.url : ""))
+
+		it("puts the page picked for the text before, its section first, so Enter opens it", () => {
+			const sections = paletteSections(
+				browser,
+				history,
+				" Guide",
+				null,
+				learned({ picks: [{ text: "guide", url: "https://old.example/guide" }] }),
+			)
+			expect(sections[0]?.title).toBe("History")
+			expect(urls(sections[0]?.items)).toEqual([
+				"https://old.example/guide",
+				"https://new.example/guide",
+			])
+			expect(sections[1]?.title).toBe("Search")
+		})
+
+		it("offers the page picked for the text even when the text does not match it", () => {
+			const sections = paletteSections(
+				browser,
+				history,
+				"gd",
+				null,
+				learned({ picks: [{ text: "gd", url: "https://old.example/guide" }] }),
+			)
+			expect(urls(sections[0]?.items)?.[0]).toBe("https://old.example/guide")
+		})
+
+		it("leaves Enter to the inline completion the text plainly asks for", () => {
+			const completion = { text: "guide", url: "https://guide.example/" }
+			const sections = paletteSections(
+				browser,
+				history,
+				"guide",
+				completion,
+				learned({ picks: [{ text: "guide", url: "https://old.example/guide" }] }),
+			)
+			expect(sections[0]?.title).toBe("Go to")
+			expect(urls(sections.find((each) => each.title === "History")?.items)?.[0]).toBe(
+				"https://old.example/guide",
+			)
+		})
+
+		it("leaves Enter to an address typed out, even one a page was picked for", () => {
+			const sections = paletteSections(
+				browser,
+				history,
+				"old.example",
+				null,
+				learned({ picks: [{ text: "old.example", url: "https://old.example/guide" }] }),
+			)
+			expect(sections[0]?.title).toBe("Go to")
+		})
+
+		it("lifts a tab switched to often in the last week over an equal one", () => {
+			const a = tab("4", "Guide", "https://a.example/guide")
+			const b = tab("5", "Guide", "https://b.example/guide")
+			const state = { ...browser, tabs: [...tabs, a, b] }
+			const order = (switches: Record<string, Array<number>>) =>
+				paletteSections(state, [], "guide", null, learned({ switches }))
+					.find((each) => each.title === "Open Tabs")
+					?.items.map((item) => (item._tag === "SwitchTab" ? item.tab.id : ""))
+			expect(order({})).toEqual(["4", "5"])
+			expect(order({ "5": [now - 1_000, now - 2_000] })).toEqual(["5", "4"])
+			// Switches more than a week ago count for nothing.
+			expect(order({ "5": [0, 1_000] })).toEqual(["4", "5"])
+		})
+
+		it("lifts a command run often from the palette, in the Commands and in the Actions scope", () => {
+			const commands = (
+				query: string,
+				actions: Record<string, number>,
+				scope: PaletteScope | null = null,
+			) =>
+				paletteSections(browser, [], query, null, { ...learned({ actions }), scope })
+					.flatMap((section) => section.items)
+					.flatMap((item) => (item._tag === "RunAction" ? [item.action.id] : []))
+			expect(commands("zoom", {})[0]).toBe("ZoomIn")
+			expect(commands("zoom", { ZoomOut: 3 })[0]).toBe("ZoomOut")
+			const scoped = commands("", { Print: 2, ZoomOut: 5 }, PaletteScope.cases.Actions.make({}))
+			expect(scoped[0]).toBe("ZoomOut")
+			expect(scoped[1]).toBe("Print")
+		})
+	})
+
+	describe("the search engine's suggestions", () => {
+		const context = (suggestions: ReadonlyArray<string>) => ({
+			now: null,
+			scope: null,
+			keywords: [],
+			memory: EMPTY_PALETTE_MEMORY,
+			suggestions,
+		})
+		const last = (state: BrowserState, query: string, suggestions: ReadonlyArray<string> = []) =>
+			paletteSections(state, [], query, null, context(suggestions)).at(-1)
+
+		it("asks before it shows any, last, as what is typed would go to the engine", () => {
+			const notice = last(browser, "green tea")
+			expect(notice?.title).toBe("Search suggestions")
+			expect(notice?.items.map(label)).toEqual(["Suggestions On", "Suggestions Off"])
+		})
+
+		it("lists the engine's suggestions last once on, as searches, without the text typed", () => {
+			const on: BrowserState = { ...browser, searchSuggestions: "On" }
+			const suggested = last(on, "green tea", ["Green tea", "green tea benefits", "green tea latte"])
+			expect(suggested?.items.map((item) => item._tag)).toEqual(["Search", "Search"])
+			expect(suggested?.items.map(label)).toEqual(["green tea benefits", "green tea latte"])
+		})
+
+		it.each([
+			["off", { searchSuggestions: "Off" }, "green tea"],
+			["for an address", {}, "example.com"],
+			["nor asks for a scheme it would not send", {}, "javascript:alert(1)"],
+			["for an engine with none", { searchEngine: { _tag: "Kagi" } }, "green tea"],
+			[
+				"for an engine with none, once on with another",
+				{ searchSuggestions: "On", searchEngine: { _tag: "Kagi" } },
+				"green tea",
+			],
+			["opening beside the page", { overlay: { _tag: "Palette", mode: "Split" } }, "green tea"],
+		] as const)("shows none %s", (_, overrides, query) => {
+			const state: BrowserState = { ...browser, ...overrides }
+			expect(last(state, query, ["green tea latte"])?.title).not.toBe("Search suggestions")
+		})
 	})
 
 	// Arc's command bar lists each extension as "Extension: <name>".
@@ -640,5 +810,26 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 		expect(labels("dark", "Commands", { ...state, overlay: { _tag: "Palette", mode: "Split" } })).toEqual(
 			[],
 		)
+	})
+})
+
+describe("a full history", () => {
+	// A full history's first key once took over half a second, its texts all worked out on it; the palette
+	// now works them out as the history arrives (`warmHistory`), so no key works out a page's text.
+	it("works out none of 5,000 pages' texts on a key once the history is warmed", () => {
+		const history: Array<HistoryEntry> = Array.from({ length: MAX_HISTORY }, (_, n) => ({
+			url: `https://site-${n}.example/articles/${n}/a-page-about-${n % 97}`,
+			title: `Article ${n}: notes on topic ${n % 97}`,
+			favicon: null,
+			lastVisit: n,
+		}))
+		const context = { now: MAX_HISTORY, scope: null, keywords: [], memory: EMPTY_PALETTE_MEMORY }
+		// The tabs and the actions, which the history doesn't bring, are worked out on the first key.
+		paletteSections(browser, [], "a", null, context)
+		warmHistory(history)
+		const before = fuzzyTextsWorked()
+		for (const query of ["a", "ar", "art", "arti"])
+			paletteSections(browser, history, query, null, context)
+		expect(fuzzyTextsWorked()).toBe(before)
 	})
 })

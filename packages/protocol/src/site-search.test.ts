@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
 	ARC_SITE_SEARCHES,
+	addedSiteSearch,
+	chromiumSearchTemplate,
 	isSiteSearchTemplate,
+	joinedSiteSearches,
+	keptSiteSearch,
+	MAX_SITE_SEARCHES,
+	removedSiteSearch,
+	siteSearchesFromChromium,
 	keywordShortcut,
 	offeredSiteSearch,
 	type SiteSearch,
@@ -69,48 +76,39 @@ describe("siteSearchUrl", () => {
 
 describe("offeredSiteSearch", () => {
 	it("offers the site whose host the text begins", () => {
-		expect(offeredSiteSearch("twit", null, [])?.keyword).toBe("twitter.com")
-		expect(offeredSiteSearch("you", null, [])).toBe(youtube)
-		expect(offeredSiteSearch("www.you", null, [])).toBe(youtube)
-		expect(offeredSiteSearch("gm", null, [])).toBeNull()
-		expect(offeredSiteSearch("d", null, [])?.name).toBe("Google Drive")
-	})
-
-	// Bark keeps Tab for an inline completion to another site, so "twit" completing to twitch.tv offers no X.
-	it("offers only the site the text completes to, so Tab still takes a completion to another", () => {
-		expect(offeredSiteSearch("x", "x.com", [])?.keyword).toBe("x.com")
-		expect(offeredSiteSearch("d", "dropbox.com", [])?.name).toBe("Dropbox")
-		expect(offeredSiteSearch("you", "www.youtube.com", [])).toBe(youtube)
-		expect(offeredSiteSearch("twit", "twitch.tv", [])).toBeNull()
-		expect(offeredSiteSearch("g", "google.com", [])).toBeNull()
+		expect(offeredSiteSearch("twit", [])?.keyword).toBe("twitter.com")
+		expect(offeredSiteSearch("you", [])).toBe(youtube)
+		expect(offeredSiteSearch("www.you", [])).toBe(youtube)
+		expect(offeredSiteSearch("gm", [])).toBeNull()
+		expect(offeredSiteSearch("d", [])?.name).toBe("Google Drive")
 	})
 
 	it("takes a keyword typed out in full over Arc's sites", () => {
 		const yt = keyword("YT", "y", "https://yt.example/?q=%s")
-		expect(offeredSiteSearch("y", null, [yt])).toBe(yt)
-		expect(offeredSiteSearch("GH", null, [search])).toBe(search)
+		expect(offeredSiteSearch("y", [yt])).toBe(yt)
+		expect(offeredSiteSearch("GH", [search])).toBe(search)
 	})
 
 	it("offers a keyword the text only begins from two letters, after Arc's sites", () => {
 		const docs = keyword("Docs", "zdocs", "https://docs.example/?q=%s")
-		expect(offeredSiteSearch("z", null, [docs])).toBeNull()
-		expect(offeredSiteSearch("zd", null, [docs])).toBe(docs)
+		expect(offeredSiteSearch("z", [docs])).toBeNull()
+		expect(offeredSiteSearch("zd", [docs])).toBe(docs)
 	})
 
 	it("offers nothing for text with a space or a slash, or for nothing", () => {
-		expect(offeredSiteSearch("you tube", null, [])).toBeNull()
-		expect(offeredSiteSearch("youtube.com/feed", null, [])).toBeNull()
-		expect(offeredSiteSearch("  ", null, [])).toBeNull()
+		expect(offeredSiteSearch("you tube", [])).toBeNull()
+		expect(offeredSiteSearch("youtube.com/feed", [])).toBeNull()
+		expect(offeredSiteSearch("  ", [])).toBeNull()
 	})
 
 	// A keyword whose address takes no words takes no Tab.
 	it("never offers a shortcut", () => {
 		expect(takesWords(repo)).toBe(false)
-		expect(offeredSiteSearch("ghnotes", null, [repo, search])).toBeNull()
-		expect(offeredSiteSearch("gh", null, [repo, search])).toBe(search)
+		expect(offeredSiteSearch("ghnotes", [repo, search])).toBeNull()
+		expect(offeredSiteSearch("gh", [repo, search])).toBe(search)
 		// Nor does a shortcut typed out in full fall through to one of Arc's sites it begins.
 		const corp = keyword("Corp git", "git", "https://git.corp.example/")
-		expect(offeredSiteSearch("git", null, [corp])).toBeNull()
+		expect(offeredSiteSearch("git", [corp])).toBeNull()
 	})
 })
 
@@ -138,9 +136,90 @@ describe("isSiteSearchTemplate", () => {
 		["javascript:alert('%s')", false],
 		["data:text/html,%s", false],
 		["https://%s.example/", false],
+		// The words would run on into the host, so `evil.example` typed opens example.comevil.example.
+		["https://example.com%s", false],
+		["https://%s/x", false],
+		["https://example.com:%s/", false],
 		["https://user@bank.example/?q=%s", false],
 		["github.com/%s", false],
+		// An address reads a backslash as a slash, so `https://\/evil.example` opens evil.example.
+		["https://\\/%s", false],
+		["https://example.com\\%s", false],
+		["https://example.com:abc/%s", false],
+		["https://example.com:99999/%s", false],
+		["https://example.com:8443/?q=%s", true],
+		["https://exa%09mple.com/%s", false],
 	])("%s is a template: %s", (template, valid) => {
 		expect(isSiteSearchTemplate(template)).toBe(valid)
+	})
+})
+
+describe("the user's keywords", () => {
+	const docs = keyword("Docs", "rd", "https://docs.example/?q=%s")
+
+	it("keeps a keyword of one word with a web address, named by its host when unnamed", () => {
+		expect(keptSiteSearch(keyword("", " WWW.Rd ", " https://Docs.example/?q=%s "))).toEqual({
+			name: "docs.example",
+			keyword: "rd",
+			template: "https://Docs.example/?q=%s",
+			color: null,
+		})
+		expect(keptSiteSearch({ ...docs, color: "red" })?.color).toBeNull()
+		expect(keptSiteSearch({ ...docs, color: "#1DB954" })?.color).toBe("#1DB954")
+	})
+
+	it.each([
+		["two words", "r d", "https://docs.example/?q=%s"],
+		["no keyword", " ", "https://docs.example/?q=%s"],
+		["words in the host", "rd", "https://docs.example%s"],
+		["a host of words", "rd", "https://%s/x"],
+		["another scheme", "rd", "javascript:alert('%s')"],
+		["a slash, never offered for Tab", "gh/issues", "https://docs.example/?q=%s"],
+		["the % that narrows to tabs", "%", "https://docs.example/?q=%s"],
+	])("keeps no keyword with %s", (_, word, template) => {
+		expect(keptSiteSearch(keyword("Docs", word, template))).toBeNull()
+		expect(addedSiteSearch([docs], keyword("Docs", word, template))).toBeNull()
+	})
+
+	it("replaces the search of the same keyword in its place, and removes one by its keyword", () => {
+		const other = keyword("Other", "ot", "https://other.example/")
+		const changed = keyword("Docs 2", "RD", "https://docs2.example/?q=%s")
+		expect(addedSiteSearch([docs, other], changed)?.map(({ name }) => name)).toEqual(["Docs 2", "Other"])
+		expect(removedSiteSearch([docs, other], "RD")).toEqual([other])
+	})
+
+	it("adds none past the most kept", () => {
+		const full = Array.from({ length: MAX_SITE_SEARCHES }, (_, at) =>
+			keyword(`S${at}`, `s${at}`, "https://s.example/?q=%s"),
+		)
+		expect(addedSiteSearch(full, keyword("New", "new", "https://new.example/?q=%s"))).toBeNull()
+	})
+
+	it("turns Chromium's keyword addresses into site searches, and leaves what is no web address", () => {
+		expect(
+			chromiumSearchTemplate(
+				"{google:baseURL}search?q={searchTerms}&{google:RLZ}{google:originalQueryForSuggestion}",
+			),
+		).toBe("https://www.google.com/search?q=%s")
+		expect(chromiumSearchTemplate("https://yandex.ru/{yandex:searchPath}?text={searchTerms}")).toBe(
+			"https://yandex.ru/search/?text=%s",
+		)
+		expect(chromiumSearchTemplate("chrome://bookmarks/?q={searchTerms}")).toBeNull()
+		expect(chromiumSearchTemplate("https://{searchTerms}.example/")).toBeNull()
+		expect(
+			siteSearchesFromChromium([
+				{ name: "Docs", keyword: "rd", url: "https://docs.example/?q={searchTerms}" },
+				{ name: "Docs again", keyword: "RD", url: "https://other.example/?q={searchTerms}" },
+				{ name: "History", keyword: "@history", url: "https://history.example/?q={searchTerms}" },
+			]),
+		).toEqual([docs])
+	})
+
+	it("joins imported keywords to the user's, keeping the user's of the same keyword", () => {
+		const imported = [
+			keyword("Theirs", "rd", "https://theirs.example/?q=%s"),
+			keyword("New", "nw", "https://n.example/"),
+		]
+		expect(joinedSiteSearches([docs], imported).map(({ name }) => name)).toEqual(["Docs", "New"])
 	})
 })

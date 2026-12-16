@@ -1,4 +1,4 @@
-import { LiveFolderId, MIN_WINDOW_OPACITY, SIDEBAR_WIDTH } from "@bark/protocol"
+import { EMPTY_PALETTE_MEMORY, LiveFolderId, MIN_WINDOW_OPACITY, SIDEBAR_WIDTH } from "@bark/protocol"
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
 import {
@@ -9,6 +9,7 @@ import {
 	savedIntro,
 	savedLayout,
 	savedLiveFolders,
+	savedPaletteMemory,
 	savedPinnedExtensions,
 	savedTabs,
 	savedTelemetry,
@@ -25,6 +26,8 @@ describe("savedLayout", () => {
 			memorySaver: "Balanced",
 			betaUpdates: false,
 			searchEngine: { _tag: "Google" },
+			siteSearches: [],
+			searchSuggestions: "Ask",
 			windowButtonsShown: true,
 			appIcon: "Default",
 		}
@@ -44,6 +47,10 @@ describe("savedLayout", () => {
 			memorySaver: "Maximum",
 			betaUpdates: true,
 			searchEngine: { _tag: "Custom", template: "https://example.com/?q=%s" },
+			siteSearches: [
+				{ name: "Docs", keyword: "rd", template: "https://docs.example/?q=%s", color: null },
+			],
+			searchSuggestions: "On",
 			windowButtonsShown: false,
 			appIcon: "GoldOnyx",
 		} as const
@@ -97,6 +104,30 @@ describe("savedLayout", () => {
 		expect(savedLayout.read(text).searchEngine).toEqual({ _tag: "Google" })
 	})
 
+	it("drops a keyword edited by hand to search inside a site's host, and keeps the rest", () => {
+		const docs = { name: "Docs", keyword: "rd", template: "https://docs.example/?q=%s", color: null }
+		const text = savedLayout.write({
+			sidebarWidth: 300,
+			sidebarVisible: true,
+			siteSearches: [docs, { ...docs, keyword: "evil", template: "https://docs.example%s" }],
+		})
+		expect(savedLayout.read(text).siteSearches).toEqual([docs])
+		expect(
+			savedLayout.read(savedLayout.write({ sidebarWidth: 300, sidebarVisible: true })).siteSearches,
+		).toEqual([])
+	})
+
+	it("drops a keyword that doesn't decode, or comes twice, without losing the rest of the layout", () => {
+		const docs = '{"name":"Docs","keyword":"rd","template":"https://docs.example/?q=%s","color":null}'
+		const later = '{"name":"Later","keyword":"lt","template":"https://later.example/?q=%s"}'
+		const layout = savedLayout.read(
+			`{"sidebarWidth":321,"sidebarVisible":true,"searchSuggestions":"On","siteSearches":[${docs},${later},${docs}]}`,
+		)
+		expect(layout.sidebarWidth).toBe(321)
+		expect(layout.searchSuggestions).toBe("On")
+		expect(layout.siteSearches.map((each) => each.keyword)).toEqual(["rd"])
+	})
+
 	it("saves memory as usual for a layout saved before Memory Saver, or with a mode this Bark does not know", () => {
 		const base = '"sidebarWidth":300,"sidebarVisible":true'
 		expect(savedLayout.read(`{${base}}`).memorySaver).toBe("Balanced")
@@ -113,6 +144,19 @@ describe("savedLayout", () => {
 			savedLayout.write({ sidebarWidth: SIDEBAR_WIDTH, sidebarVisible: true, windowOpacity: 0 }),
 		)
 		expect(windowOpacity).toBe(MIN_WINDOW_OPACITY)
+	})
+})
+
+describe("savedPaletteMemory", () => {
+	it("reads a missing or damaged file as nothing learned, and what was learned back as it was written", () => {
+		expect(savedPaletteMemory.read(undefined)).toEqual(EMPTY_PALETTE_MEMORY)
+		expect(savedPaletteMemory.read("{ not json")).toEqual(EMPTY_PALETTE_MEMORY)
+		const memory = {
+			picks: [{ text: "gh", url: "https://github.com/" }],
+			switches: { "tab-1": [1, 2] },
+			actions: { Reload: 3 },
+		}
+		expect(savedPaletteMemory.read(savedPaletteMemory.write(memory))).toEqual(memory)
 	})
 })
 

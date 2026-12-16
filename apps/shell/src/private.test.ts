@@ -154,6 +154,8 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" } as never,
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 	toast: null,
 	platform: "darwin",

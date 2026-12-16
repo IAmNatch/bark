@@ -60,16 +60,24 @@ export const ARC_SITE_SEARCHES: ReadonlyArray<SiteSearch> = [
 	site("Spotify", "spotify.com", "https://open.spotify.com/search/%s", "#1DB954"),
 ]
 
-/** An http or https address with a host and no sign-in part (`user@`) that could pass for another site. */
-const ADDRESS = /^https?:\/\/([^\s/?#@]+)(?:[/?#]\S*)?$/i
+/**
+ * An http or https address with a host, and a port of digits if any, and no sign-in part (`user@`) that
+ * could pass for another site. A backslash, which an address reads as a slash (`https://\/%s`), is no part
+ * of a host, nor is a `%`: neither `%s`, which would let the words choose the host, nor an escape (`%09`).
+ */
+const ADDRESS = /^https?:\/\/([^\s/?#@\\:[\]%]+|\[[0-9a-f:.]+\])(?::(\d{1,5}))?(?:[/?#]\S*)?$/i
+
+/** The highest port an address can name. */
+const MAX_PORT = 65_535
 
 /**
- * Whether `template` can be a site search: an http or https address, with any `%s` after its host. Another
- * scheme (`javascript:`, `data:`, `file:`) would run or open what was typed.
+ * Whether `template` can be a site search: an http or https address, with any `%s` after its host, so
+ * that whatever is typed opens the same site. Another scheme (`javascript:`, `data:`, `file:`) would run
+ * or open what was typed.
  */
 export const isSiteSearchTemplate = (template: string): boolean => {
-	const host = ADDRESS.exec(template.trim())?.[1]
-	return host !== undefined && !host.includes("%s")
+	const [, host, port] = ADDRESS.exec(template.trim()) ?? []
+	return host !== undefined && (port === undefined || Number(port) <= MAX_PORT)
 }
 
 /** Whether the search takes the typed words: its address has `%s`. One that does not is a shortcut. */
@@ -102,15 +110,12 @@ export const siteSearchUrl = (search: SiteSearch, words: string): string => {
 /**
  * The site search the typed text offers Tab for, as Arc and Chromium offer it, or `null`. One of the
  * user's keywords typed out in full wins, and one of their shortcuts typed out in full offers nothing.
- * Then, when the text completes inline to an address, only the site it completes to, if it is one of
- * Arc's: Tab is kept for taking a completion to any other site, as before (`g` completing to google.com
- * offers no GitHub; `twit` completing to twitch.tv offers no X). With no completion,
- * the first of Arc's sites whose host the text begins, then, from two letters, a keyword of the user's
- * it begins. Text with a space or a slash is an address or a search, never a keyword.
+ * Then the first of Arc's sites whose host the text begins, whatever the text completes to inline, as in
+ * Arc (`twit` offers X while it completes to twitch.tv), then, from two letters, a keyword of the
+ * user's it begins. Text with a space or a slash is an address or a search, never a keyword.
  */
 export const offeredSiteSearch = (
 	typed: string,
-	completionHost: string | null,
 	keywords: ReadonlyArray<SiteSearch>,
 	sites: ReadonlyArray<SiteSearch> = ARC_SITE_SEARCHES,
 ): SiteSearch | null => {
@@ -119,10 +124,6 @@ export const offeredSiteSearch = (
 	if (text === "") return null
 	const named = keywords.find((each) => keywordOf(each.keyword) === text)
 	if (named !== undefined) return takesWords(named) ? named : null
-	if (completionHost !== null) {
-		const host = keywordOf(completionHost)
-		return sites.find((each) => each.keyword === host && each.keyword.startsWith(text)) ?? null
-	}
 	const started = sites.find((each) => each.keyword.startsWith(text))
 	if (started !== undefined) return started
 	if (text.length < 2) return null
@@ -138,4 +139,95 @@ export const keywordShortcut = (typed: string, keywords: ReadonlyArray<SiteSearc
 	const text = keywordOf(typed)
 	if (text === "" || /\s/.test(text)) return null
 	return keywords.find((each) => !takesWords(each) && keywordOf(each.keyword) === text) ?? null
+}
+
+/** How many site searches and shortcuts the user keeps; past it, adding one does nothing. */
+export const MAX_SITE_SEARCHES = 500
+
+/**
+ * The site search as it is kept, or `null` for one that cannot be: a keyword of one word, without `www.`,
+ * a slash or a `%`;
+ * an http or https address with any `%s` after its host (`isSiteSearchTemplate`); its name, or its
+ * address's host without one. Its colour, `#RRGGBB` or none.
+ */
+export const keptSiteSearch = (search: SiteSearch): SiteSearch | null => {
+	const keyword = keywordOf(search.keyword)
+	const template = search.template.trim()
+	// A keyword with a slash, or the `%` that narrows to tabs, could never be offered for Tab.
+	if (keyword === "" || /[\s/%]/.test(keyword) || !isSiteSearchTemplate(template)) return null
+	const host = ADDRESS.exec(template)?.[1]?.toLowerCase() ?? keyword
+	const color = search.color !== null && /^#[0-9a-f]{6}$/i.test(search.color) ? search.color : null
+	return { name: search.name.trim() === "" ? host : search.name.trim(), keyword, template, color }
+}
+
+/**
+ * The user's site searches with `search` kept in them, taking the place of one of its keyword, or `null`
+ * when it cannot be kept or there is no room.
+ */
+export const addedSiteSearch = (
+	searches: ReadonlyArray<SiteSearch>,
+	search: SiteSearch,
+): ReadonlyArray<SiteSearch> | null => {
+	const kept = keptSiteSearch(search)
+	if (kept === null) return null
+	const at = searches.findIndex((each) => keywordOf(each.keyword) === kept.keyword)
+	if (at !== -1) return searches.with(at, kept)
+	return searches.length >= MAX_SITE_SEARCHES ? null : [...searches, kept]
+}
+
+/** The user's site searches without the one of `keyword`. */
+export const removedSiteSearch = (
+	searches: ReadonlyArray<SiteSearch>,
+	keyword: string,
+): ReadonlyArray<SiteSearch> => searches.filter((each) => keywordOf(each.keyword) !== keywordOf(keyword))
+
+/**
+ * A Chromium keyword engine's address (`keywords.url` in its `Web Data`) as a site search's, or `null`
+ * for one that is no web address (after artile's `normalizeChromiumSearchTemplate`, PR #57).
+ * `{searchTerms}` becomes `%s`, Google's base address Google's, and other `{…}` parameters go.
+ */
+export const chromiumSearchTemplate = (raw: string): string | null => {
+	const template = raw
+		.trim()
+		.replaceAll("{google:baseURL}", "https://www.google.com/")
+		.replaceAll("{searchTerms}", "%s")
+		.replaceAll("{yandex:searchPath}", "search/")
+		.replace(/\{[a-zA-Z0-9_:-]+\}/g, "")
+		.replace(/([?&])&+/g, "$1")
+		.replace(/[?&]ie=$/i, "")
+		.replace(/[?&]+$/, "")
+	return isSiteSearchTemplate(template) && !template.includes("\\") ? template : null
+}
+
+/** A row of a Chromium profile's `keywords` table. */
+export interface ChromiumKeyword {
+	readonly name: string
+	readonly keyword: string
+	readonly url: string
+}
+
+/**
+ * Chromium's keyword engines as site searches, the first of each keyword: those whose keyword is a word
+ * and whose address is a web address. Its `@` scopes (`@tabs`, `@history`) are the palette's own.
+ */
+export const siteSearchesFromChromium = (rows: ReadonlyArray<ChromiumKeyword>): Array<SiteSearch> => {
+	const seen = new Set<string>()
+	return rows.flatMap((row) => {
+		const template = chromiumSearchTemplate(row.url)
+		if (template === null || row.keyword.trim().startsWith("@")) return []
+		const kept = keptSiteSearch({ name: row.name, keyword: row.keyword, template, color: null })
+		if (kept === null || seen.has(kept.keyword)) return []
+		seen.add(kept.keyword)
+		return [kept]
+	})
+}
+
+/** The user's site searches with those imported whose keyword they have no search for yet. */
+export const joinedSiteSearches = (
+	searches: ReadonlyArray<SiteSearch>,
+	imported: ReadonlyArray<SiteSearch>,
+): ReadonlyArray<SiteSearch> => {
+	const known = new Set(searches.map((each) => keywordOf(each.keyword)))
+	const added = imported.filter((each) => !known.has(keywordOf(each.keyword)))
+	return [...searches, ...added].slice(0, Math.max(searches.length, MAX_SITE_SEARCHES))
 }

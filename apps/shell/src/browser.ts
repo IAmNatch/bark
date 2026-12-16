@@ -98,6 +98,20 @@ import {
 	type BrowsingData,
 	clearedSince,
 	forgetHistorySince,
+	addedSiteSearch,
+	asksSuggestionsFor,
+	forgetPage,
+	forgetPicksOf,
+	joinedSiteSearches,
+	removedSiteSearch,
+	keepSwitchesOf,
+	learnPick,
+	noteActionUse,
+	noteSwitch,
+	PaletteMemory,
+	SuggestedSearches,
+	type SearchEngine,
+	PalettePick,
 	type Site,
 	type SitePermission,
 	type ZoomDirection,
@@ -144,7 +158,7 @@ import {
 	Context,
 	Effect,
 	Exit,
-	type Fiber,
+	Fiber,
 	FiberSet,
 	Layer,
 	Match,
@@ -179,6 +193,7 @@ import {
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
+import { SearchSuggest } from "./search-suggest.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
 import { ARCHIVE_CHECK_MS, ARCHIVE_LIMIT, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
@@ -277,6 +292,7 @@ import {
 	savedAgent,
 	savedDarkSites,
 	savedHistory,
+	savedPaletteMemory,
 	savedIntro,
 	savedLayout,
 	savedLiveFolders,
@@ -466,6 +482,8 @@ const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
 const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) => id !== "")
 
 const encodeHistory = Schema.encodeSync(HistorySchema)
+const encodePaletteMemory = Schema.encodeSync(PaletteMemory)
+const encodeSuggestedSearches = Schema.encodeSync(SuggestedSearches)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
 const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
@@ -477,6 +495,12 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"OpenModCommand",
 	"BackModCommand",
 	"SetModState",
+	// The palette's own: what a pick taught it (the pick itself follows), ⌥⌘⌫ on a visited page, the
+	// answer to its suggestions notice, and asking for suggestions as the text changes.
+	"RememberPalettePick",
+	"DeleteHistoryEntry",
+	"SetSearchSuggestions",
+	"SuggestSearches",
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
@@ -525,6 +549,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const storage = yield* Storage
 		const arc = yield* Arc
 		const chromium = yield* Chromium
+		const searchSuggest = yield* SearchSuggest
 		const electronSignIns = yield* ElectronSignIns
 		const archiveStore = yield* ArchiveStore
 		const haptics = yield* Haptics
@@ -1379,6 +1404,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			confirmQuit: prefs.confirmQuit,
 			memorySaver: prefs.memorySaver,
 			searchEngine: prefs.searchEngine,
+			siteSearches: prefs.siteSearches,
+			searchSuggestions: prefs.searchSuggestions,
 			appIcon: prefs.appIcon,
 			toast: overlayFits === "Toast" ? toast : null,
 			platform: desktop.platform,
@@ -1533,6 +1560,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let publishedAt = 0
 		/** The history the palette's view has, by identity: each change makes a new one. */
 		let sentHistory: ReadonlyArray<HistoryEntry> | null = null
+		/** What the palette learned, as its view has it, by identity. */
+		let sentPalette: PaletteMemory | null = null
 
 		const updates = makeUiUpdates()
 		const sendState = () => {
@@ -1549,6 +1578,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Overlay.guards.Palette(overlay) && sentHistory !== profile.history) {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
+			}
+			if (Overlay.guards.Palette(overlay) && sentPalette !== profile.palette) {
+				sentPalette = profile.palette
+				overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(profile.palette))
 			}
 			const recipients = new Map<Profile, Page[]>([[profile, [ui.page, overlayView.page]]])
 			const add = (owner: Profile, page: Page) => {
@@ -2251,6 +2284,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const fullContents = full === undefined ? undefined : live(full)
 			if (fullContents !== undefined) void runFork(exitPageFullScreen(fullContents))
 			if (profile !== next.profile) showProfile(next.profile)
+			if (profile.activeTabId !== id) noteTabSwitch(profile, id)
 			profile.dispatch({ _tag: "Select", id })
 			showTabs()
 			const view = next.view ?? wake(next)
@@ -2536,6 +2570,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const find = Overlay.guards.Find(next)
 			if (!find && Overlay.guards.Find(overlay)) stopFinding()
 			if (!Overlay.guards.Peek(next)) dropPeek()
+			if (!Overlay.guards.Palette(next)) stopSuggesting()
 			// Another overlay takes the menu's place, or the place of the popover it was opened from; one that
 			// leaves the keyboard where it is leaves it where it was before the menu.
 			if (!Overlay.guards.Menu(next) && dropMenu() && !focus) giveBackKeyboard()
@@ -2694,7 +2729,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const menuTook = dropMenu()
 			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
 			// Peek's page goes at once, while its frame fades in the overlay's view.
-			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
+			Overlay.matchOrElse(
+				overlay,
+				{ Find: stopFinding, Peek: dropPeek, Palette: stopSuggesting },
+				constVoid,
+			)
 			// The prompts never had the keyboard, so they leave it wherever it is (the page, or the sidebar), as
 			// does a folder preview that never took it.
 			const hadKeyboard =
@@ -3373,6 +3412,68 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The "isn't responding" question showing for a tab, by tab, which goes once its page answers again. */
 		const hangQuestions = new Map<TabId, Fiber.Fiber<void>>()
+
+		/** The engine's suggestions being fetched for the palette's last text, which a newer one stops. */
+		let suggesting: Fiber.Fiber<void> | null = null
+		/** How long the palette's text must stay as it is before the engine is asked about it. */
+		const SUGGEST_AFTER = "200 millis"
+		/** Counts the asks, so an answer to one a newer ask replaced is never sent. */
+		let suggestAsk = 0
+
+		/** Stops the ask for suggestions waiting or under way, as a newer text or the palette closing does. */
+		function stopSuggesting() {
+			suggestAsk++
+			if (suggesting !== null) void runFork(Fiber.interrupt(suggesting))
+			suggesting = null
+		}
+
+		/**
+		 * Whether the palette may send `text` to the engine: suggestions are on, the palette is open to add a
+		 * tab (not beside the page) on a profile that isn't Private, and `text` is a search, not an address
+		 * or a shortcut (`asksSuggestionsFor`). The palette asks only then; this holds whatever it asks.
+		 */
+		const sendsForSuggestions = (text: string, engine: SearchEngine) =>
+			prefs.searchSuggestions === "On" &&
+			!profile.private &&
+			Overlay.guards.Palette(overlay) &&
+			overlay.mode !== "Split" &&
+			asksSuggestionsFor(text, engine, prefs.siteSearches)
+
+		/**
+		 * Asks the search engine what it suggests for the palette's text and sends the palette's view the
+		 * answer, once the user turned suggestions on; the Private profile never sends what it types. An
+		 * answer is sent only while nothing changed: no newer ask, the same engine, and the palette still
+		 * asking.
+		 */
+		const suggestSearches = (text: string) => {
+			stopSuggesting()
+			const ask = suggestAsk
+			const engine = prefs.searchEngine
+			if (!sendsForSuggestions(text, engine)) return
+			const page = overlayView.page
+			/** Whether this ask still stands: no newer one, the same engine, and the text still may go. */
+			const stands = () =>
+				ask === suggestAsk && prefs.searchEngine === engine && sendsForSuggestions(text, engine)
+			// Asked only once typing settles: each key stops the wait before it, so a word typed, or a paste
+			// fixed straight after, is one request rather than one a key. After the wait it is checked again:
+			// the palette may have closed, or its text turned private or empty (`SuggestSearches` with `""`).
+			suggesting = runFork(
+				Effect.sleep(SUGGEST_AFTER).pipe(
+					Effect.andThen(
+						Effect.suspend(() =>
+							stands() ? searchSuggest.suggest(engine, text) : Effect.succeed(null),
+						),
+					),
+					Effect.map((suggestions) => {
+						if (suggestions !== null && stands())
+							page.send(
+								Channel.searchSuggestions,
+								encodeSuggestedSearches({ text, suggestions }),
+							)
+					}),
+				),
+			)
+		}
 
 		/**
 		 * A page on screen that stopped answering asks whether to wait or reload it, as Chrome does. Chromium
@@ -4231,6 +4332,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (history === owner.history || owner.private) return
 			owner.history = history
 			tabPersistence.historyChanged(owner)
+		}
+
+		/** What the profile's palette learned, which the Private profile does not learn at all. */
+		const changePalette = (owner: Profile, palette: PaletteMemory) => {
+			if (palette === owner.palette || owner.private) return
+			owner.palette = palette
+			tabPersistence.paletteChanged(owner)
+		}
+
+		/** The tab was switched to now; the palette ranks a tab switched to often lately higher. */
+		const noteTabSwitch = (owner: Profile, id: TabId) => {
+			const open = new Set(
+				[...tabs.values()].filter((each) => each.profile === owner).map((each) => each.id),
+			)
+			changePalette(
+				owner,
+				keepSwitchesOf(noteSwitch(owner.palette, id, clock.currentTimeMillisUnsafe()), open),
+			)
 		}
 
 		/**
@@ -5629,6 +5748,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						changeHistory(target, mergeHistory(target.history, imported))
 						history = target.history.filter(({ url }) => !before.has(url)).length
 					}
+					// The keywords that search sites come with the history, joining the user's own: one they
+					// already have a search for keeps theirs.
+					const keywords = yield* chromium.readSiteSearches(source.id)
+					if (present())
+						void changeLayout({ siteSearches: joinedSiteSearches(prefs.siteSearches, keywords) })
 				}
 				chromiumImport.setProgress(
 					ChromiumImport.cases.Done.make({
@@ -6209,11 +6333,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const kept = keptSearchEngine(engine)
 					if (kept !== undefined) void changeLayout({ searchEngine: kept })
 				},
+				AddSiteSearch: ({ search }) => {
+					const siteSearches = addedSiteSearch(prefs.siteSearches, search)
+					if (siteSearches !== null) void changeLayout({ siteSearches })
+				},
+				SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
+				SuggestSearches: ({ text }) => suggestSearches(text),
+				RemoveSiteSearch: ({ keyword }) =>
+					void changeLayout({ siteSearches: removedSiteSearch(prefs.siteSearches, keyword) }),
 				SetAppIcon: ({ icon }) => {
 					if (unsupported.includes("AppIcon")) return
 					if (changeLayout({ appIcon: icon })) showAppIcon()
 				},
 				ClearBrowsingData: ({ data }) => clearBrowsingData(profile, data),
+				DeleteHistoryEntry: ({ url }) => {
+					changeHistory(profile, forgetPage(profile.history, url))
+					// Nor is the page boosted for what was typed to reach it, if it is visited again.
+					changePalette(profile, forgetPicksOf(profile.palette, new Set([url])))
+				},
+				RememberPalettePick: ({ typed, pick }) =>
+					changePalette(
+						profile,
+						PalettePick.match(pick, {
+							Page: ({ url }) => learnPick(profile.palette, typed, url),
+							Action: ({ id }) => noteActionUse(profile.palette, id),
+						}),
+					),
 			})
 
 		const {
@@ -6263,6 +6408,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const since = clearedSince(data.range, clock.currentTimeMillisUnsafe())
 			if (data.history) {
 				changeHistory(owner, forgetHistorySince(owner.history, since))
+				// What the palette learned keeps only pages still in the history: a pick, which isn't dated,
+				// to a page cleared, or to one the history no longer has, goes. Switches, by tab and only of
+				// tabs still open, and how often each action ran, name no page and stay.
+				const kept = new Set(owner.history.map(({ url }) => url))
+				const gone = new Set(owner.palette.picks.flatMap(({ url }) => (kept.has(url) ? [] : [url])))
+				changePalette(
+					owner,
+					data.range === "AllTime"
+						? { ...owner.palette, picks: [] }
+						: forgetPicksOf(owner.palette, gone),
+				)
 				if (data.range === "AllTime") {
 					owner.dispatch({ _tag: "ForgetClosed" })
 					for (const open of tabs.values()) {
@@ -6440,6 +6596,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				scope,
 				liveFolders: saved.liveFolders,
 				history: saved.history,
+				palette: saved.palette,
 				pinned: Option.getOrElse(saved.pinned, (): ReadonlySet<string> => new Set()),
 				decisions: saved.decisions,
 				mods: yield* makeModHost({
@@ -6530,6 +6687,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 				history: savedHistory.read(
 					yield* storage.load(join(dir, savedHistory.name), savedHistory.readable),
+				),
+				palette: savedPaletteMemory.read(
+					yield* storage.load(join(dir, savedPaletteMemory.name), savedPaletteMemory.readable),
 				),
 				mods: savedMods.read(yield* storage.load(join(dir, savedMods.name), savedMods.readable)),
 				boosts: savedBoosts.read(
@@ -6794,7 +6954,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!fromUi(message)) return
 			// A view that loaded again has nothing yet.
 			updates.reset(page)
-			if (page === overlayView.page) sentHistory = null
+			if (page === overlayView.page) {
+				sentHistory = null
+				sentPalette = null
+			}
 			publish()
 		})
 		// BOUNDARY: what the UI sent, decoded before use.

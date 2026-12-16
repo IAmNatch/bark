@@ -4,6 +4,7 @@ import { Locator } from "@effect/ui/testing"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
+import { SearchSuggest } from "../../shell/src/search-suggest.ts"
 import { MENU_EXIT_MS, PALETTE_EXIT_MS } from "./overlay-exit.ts"
 import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 import { mountOverlay, runPlay } from "./test-play.ts"
@@ -236,6 +237,85 @@ it("uses the saved custom engine for an encoded palette search", () =>
 			)
 			expect(state.overlay).toBeNull()
 		}),
+	))
+
+it("adds a keyword in Settings that searches its site from the palette, and keeps it after a restart", () =>
+	withBrowserPlay(
+		({ app, play }, browser) =>
+			Effect.gen(function* () {
+				browser.runUserAction("ShowSettings", "Ui")
+				yield* publish
+				yield* play.type(field("Keyword"), "bug")
+				yield* play.type(field("Keyword name"), "Bugs")
+				// Words typed after the host would make it another site: not kept.
+				yield* play.type(field("Keyword address"), "https://bugs.example%s")
+				yield* play.expect(button("Add")).toBeDisabled()
+				yield* play.keydown(field("Keyword address"), "Enter")
+				yield* publish
+				expect(browser.state().siteSearches).toEqual([])
+				yield* play.type(field("Keyword address"), "https://bugs.example/?q=%s")
+				yield* play.click(button("Add"))
+				yield* publish
+				expect(browser.state().siteSearches).toEqual([
+					{ name: "Bugs", keyword: "bug", template: "https://bugs.example/?q=%s", color: null },
+				])
+				yield* play.expect(button("Remove bug")).toExist()
+				yield* play.keydown("document", "Escape")
+				yield* publish
+				yield* TestClock.adjust(PALETTE_EXIT_MS)
+				yield* app.click(button("New Tab"))
+				yield* publish
+				yield* play.type(address, "bug")
+				yield* play.keydown(address, "Tab")
+				yield* play.expect(Locator.attr("aria-label", "Searching Bugs")).toExist()
+				yield* play.type(address, "a/b crash")
+				yield* play.keydown(address, "Enter")
+				yield* publish
+				const state = browser.state()
+				expect(state.tabs.find((t) => t.id === state.activeTabId)?.url).toBe(
+					"https://bugs.example/?q=a%2Fb%20crash",
+				)
+			}),
+		"Memory",
+		{
+			afterRestart: (_, browser) =>
+				Effect.sync(() => {
+					expect(browser.state().siteSearches.map(({ keyword }) => keyword)).toEqual(["bug"])
+				}),
+		},
+	))
+
+it("shows the engine's suggestions once they are turned on from the palette, and keeps them on", () =>
+	withBrowserPlay(
+		({ app, play }, browser) =>
+			Effect.gen(function* () {
+				yield* app.click(button("New Tab"))
+				yield* publish
+				yield* play.type(address, "green tea")
+				yield* play.click(Locator.text("Show suggestions from Google"))
+				yield* publishUntil("suggestions on", () => browser.state().searchSuggestions === "On")
+				// The palette sees them on and asks once typing settles; the shell's answer comes on a channel
+				// of its own.
+				yield* publish
+				yield* TestClock.adjust("200 millis")
+				yield* publish
+				yield* publish
+				yield* play.expect(Locator.text("green tea latte")).toExist()
+				yield* play.click(Locator.text("green tea latte"))
+				yield* publish
+				const state = browser.state()
+				expect(state.tabs.find((t) => t.id === state.activeTabId)?.url).toBe(
+					"https://www.google.com/search?q=green%20tea%20latte",
+				)
+			}),
+		"Memory",
+		{
+			services: { searchSuggest: SearchSuggest.answering({ "green tea": ["green tea latte"] }) },
+			afterRestart: (_, browser) =>
+				Effect.sync(() => {
+					expect(browser.state().searchSuggestions).toBe("On")
+				}),
+		},
 	))
 
 it("clears recent history before all time, preserving unchecked downloads and another profile's history", () =>

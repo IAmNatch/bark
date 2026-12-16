@@ -12,12 +12,17 @@ import {
 	clampWindowOpacity,
 	DEFAULT_MEMORY_SAVER,
 	DEFAULT_SEARCH_ENGINE,
+	EMPTY_PALETTE_MEMORY,
 	HistoryEntry,
 	isSearchTemplate,
+	addedSiteSearch,
 	MemorySaver,
+	PaletteMemory,
 	SearchEngine,
+	SearchSuggestions,
 	type LiveFolder,
 	SIDEBAR_WIDTH,
+	SiteSearch,
 } from "@bark/protocol"
 import { AGENT_CHOICE_FILE, AgentChoiceJson, agentControlOn } from "@bark/control/paths"
 import { Option, Schema } from "effect"
@@ -45,6 +50,13 @@ const LayoutJson = Schema.fromJsonString(
 		betaUpdates: Schema.optionalKey(Schema.Boolean),
 		/** Missing from a layout saved before the search engine could be chosen: Google. */
 		searchEngine: Schema.optionalKey(SearchEngine),
+		/**
+		 * Missing from a layout saved before keywords could be added: none. Each is decoded alone, so one
+		 * edited by hand, or saved by a later Bark, goes without losing the rest of the layout.
+		 */
+		siteSearches: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+		/** A string, so a choice a later Bark added asks again. Missing from a layout saved before: it asks. */
+		searchSuggestions: Schema.optionalKey(Schema.String),
 		/** Off macOS, whether the sidebar draws the window's buttons. Missing from a layout saved before: it does. */
 		windowButtonsShown: Schema.optionalKey(Schema.Boolean),
 		/**
@@ -57,6 +69,23 @@ const LayoutJson = Schema.fromJsonString(
 const decodeLayout = Schema.decodeUnknownOption(LayoutJson)
 const isAppIcon = Schema.is(AppIcon)
 const isMemorySaver = Schema.is(MemorySaver)
+const isSearchSuggestions = Schema.is(SearchSuggestions)
+
+const decodeSiteSearch = Schema.decodeUnknownOption(SiteSearch)
+
+/**
+ * The saved keywords as `AddSiteSearch` keeps them, one by one: one that doesn't decode, or was edited by
+ * hand to search another host, goes; a keyword twice is kept once, and no more than `MAX_SITE_SEARCHES`.
+ */
+const keptSiteSearches = (saved: ReadonlyArray<unknown>): ReadonlyArray<SiteSearch> =>
+	saved.reduce<ReadonlyArray<SiteSearch>>(
+		(kept, each) =>
+			Option.match(decodeSiteSearch(each), {
+				onNone: () => kept,
+				onSome: (search) => addedSiteSearch(kept, search) ?? kept,
+			}),
+		[],
+	)
 const DEFAULT_APP_ICON: AppIcon = "Default"
 
 /** A layout saved before there was a choice had the address bar on top of the page, and keeps it there. */
@@ -86,6 +115,8 @@ export const savedLayout = {
 				memorySaver: DEFAULT_MEMORY_SAVER,
 				betaUpdates: false,
 				searchEngine: DEFAULT_SEARCH_ENGINE,
+				siteSearches: [],
+				searchSuggestions: "Ask" as const,
 				windowButtonsShown: true,
 				appIcon: DEFAULT_APP_ICON,
 			}),
@@ -101,6 +132,11 @@ export const savedLayout = {
 						: DEFAULT_MEMORY_SAVER,
 				betaUpdates: layout.betaUpdates ?? false,
 				searchEngine: searchEngineOf(layout.searchEngine),
+				siteSearches: keptSiteSearches(layout.siteSearches ?? []),
+				searchSuggestions:
+					layout.searchSuggestions !== undefined && isSearchSuggestions(layout.searchSuggestions)
+						? layout.searchSuggestions
+						: ("Ask" as const),
 				windowButtonsShown: layout.windowButtonsShown ?? true,
 				appIcon:
 					layout.appIcon !== undefined && isAppIcon(layout.appIcon)
@@ -274,6 +310,18 @@ export const savedDarkSites = {
 }
 
 const history = listOf(Schema.decodeUnknownOption(HistoryEntry))
+
+const PaletteMemoryJson = Schema.fromJsonString(PaletteMemory)
+const decodePaletteMemory = Schema.decodeUnknownOption(PaletteMemoryJson)
+
+/** What a profile's palette learned (`@bark/protocol`'s `palette-memory.ts`); none until it learns. */
+export const savedPaletteMemory = {
+	name: "palette.json",
+	read: (text: string | undefined): PaletteMemory =>
+		Option.getOrElse(decodePaletteMemory(text), () => EMPTY_PALETTE_MEMORY),
+	readable: wholly(decodePaletteMemory),
+	write: Schema.encodeSync(PaletteMemoryJson),
+}
 
 /** A profile's browsing history, newest first (`@bark/protocol`'s `history.ts`). */
 export const savedHistory = {

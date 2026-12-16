@@ -36,13 +36,23 @@ interface Prepared {
 	readonly compact: string
 }
 
-/** Past this many texts kept, the cache starts over rather than holding on to pages long gone. */
-const KEPT = 8192
+/**
+ * Past this many texts kept, the cache starts over rather than holding on to pages long gone. A full
+ * history (`MAX_HISTORY`, 5,000 pages: a title and an address each), the tabs and the actions fit: at
+ * 8,192 it started over on every key, and a keystroke took four times as long.
+ */
+const KEPT = 16_384
 const prepared = new Map<string, Prepared>()
+/** How many texts were worked out rather than found kept, so a test can tell a key waited on none. */
+let worked = 0
+
+/** How many texts have been worked out, not found in the cache, since the palette loaded. */
+export const fuzzyTextsWorked = (): number => worked
 
 const prepare = (text: string): Prepared => {
 	const kept = prepared.get(text)
 	if (kept !== undefined) return kept
+	worked++
 	const characters = Array.from(text)
 	const lower = characters.map((character) => character.toLowerCase())
 	const own = Float64Array.from(
@@ -53,6 +63,14 @@ const prepare = (text: string): Prepared => {
 	if (prepared.size >= KEPT) prepared.clear()
 	prepared.set(text, made)
 	return made
+}
+
+/**
+ * Works out each text's characters and word starts ahead of the first key, so it does not wait on a
+ * full history's: the palette warms its cache with the history as the history arrives.
+ */
+export const warmFuzzy = (texts: Iterable<string>): void => {
+	for (const text of texts) prepare(text)
 }
 
 /** A query as it is matched: its characters lowercased without spaces, and them joined. */

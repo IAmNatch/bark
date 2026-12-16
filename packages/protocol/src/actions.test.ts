@@ -109,6 +109,8 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 	...overrides,
 })

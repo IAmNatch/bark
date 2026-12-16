@@ -13,15 +13,23 @@
  */
 import { styled } from "./presentation.ts"
 import {
+	asksSuggestionsFor,
+	suggestionsUrl,
 	type ActionId,
 	BrowserState,
+	EMPTY_PALETTE_MEMORY,
+	SuggestedSearches,
 	hasOverlay,
 	History,
 	MAX_SPLIT_TABS,
 	paletteModeOf,
 	modCommand,
+	PaletteMemory,
+	PalettePick,
 	privateOnScreen,
+	resolveInput,
 	searchEngineLabel,
+	searchUrl,
 	ShellCommand,
 	splitOf,
 } from "@bark/protocol"
@@ -40,8 +48,9 @@ import {
 	PaletteItem,
 	type PaletteSection,
 	paletteSections,
+	warmHistory,
 } from "./results.ts"
-import { hostOf, offeredScope, PaletteScope, scopeHint, scopeName } from "./palette-scope.ts"
+import { offeredScope, PaletteScope, scopeHint, scopeName } from "./palette-scope.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab, displayAddress, titleOf } from "./tabs.ts"
@@ -66,6 +75,8 @@ const Anchor = Schema.Struct({
 const PaletteMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState, now: Schema.Finite },
 	ChangedHistory: { history: History },
+	ChangedPaletteMemory: { memory: PaletteMemory },
+	ChangedSuggestions: { suggested: SuggestedSearches },
 	UpdatedQuery: { value: Schema.String, inputType: Schema.String },
 	AcceptedCompletion: {},
 	/** `alt`: ⌥Return, which opens the result beside the page in Split View. */
@@ -75,6 +86,8 @@ const PaletteMessage = UiSchema.TaggedEnum({
 	EnteredScope: { scope: PaletteScope },
 	/** Backspace on the empty field, which gives back `text`, or Escape, which gives back nothing. */
 	LeftScope: { text: Schema.String },
+	/** ⌥⌘⌫, Arc's Delete Suggestion: the highlighted visited page leaves the history. */
+	DeletedSuggestion: {},
 	CompletedMeasureExtension: { id: Schema.String, anchor: Schema.NullOr(Anchor) },
 	HoveredResult: { index: Schema.Int, at: Point },
 	ClickedResult: { index: Schema.Int },
@@ -90,6 +103,10 @@ const PaletteModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** The profile's history, which the shell sends while the palette is open. */
 	history: History,
+	/** What the palette learned of the profile (picks, switches, actions run), sent with the history. */
+	memory: PaletteMemory,
+	/** The search engine's suggestions for the text they were asked for, while suggestions are on. */
+	suggested: SuggestedSearches,
 	/** When the browser last changed, in ms since the epoch: pages seen lately rank higher. */
 	now: Schema.Finite,
 	query: Schema.String,
@@ -202,8 +219,33 @@ const shownOf = (model: PaletteModel): BrowserState | null =>
  * Its exit is over: the shell can take the view away, and the palette is drawn closed again (`EXITED`),
  * scrolled to the top of the suggestions it next opens on.
  */
+const NO_SUGGESTIONS = { text: "", suggestions: [] }
+
+/**
+ * What the shell is told of the text as it changes, once the user turned suggestions on: the text, to ask
+ * the engine about once typing settles, when it may be sent (`asksSuggestionsFor`); otherwise an empty
+ * text, which stops any ask still waiting, so a text that turned private, or was cleared, is never sent.
+ * Narrowed to a scope or opening beside the page, nothing is asked; the Private profile tells it nothing.
+ */
+const askSuggestions = (browser: BrowserState | null, scope: PaletteScope | null, text: string) =>
+	browser === null || browser.searchSuggestions !== "On" || privateOnScreen(browser)
+		? []
+		: [
+				send(
+					ShellCommand.cases.SuggestSearches.make({
+						text:
+							scope === null &&
+							paletteModeOf(browser) !== "Split" &&
+							asksSuggestionsFor(text, browser.searchEngine, browser.siteSearches)
+								? text
+								: "",
+					}),
+				),
+			]
+
 const EXITED = {
 	leaving: null,
+	suggested: NO_SUGGESTIONS,
 	query: "",
 	scope: null,
 	typedBeforeScope: "",
@@ -224,7 +266,9 @@ const sectionsCache = new WeakMap<
 		now: number
 		completing: boolean
 		history: History
+		memory: PaletteMemory
 		scope: PaletteScope | null
+		suggested: SuggestedSearches
 		completion: Completion | null
 		sections: Array<PaletteSection>
 	}
@@ -239,7 +283,9 @@ const resultsOf = (model: PaletteModel) => {
 		cached.now === model.now &&
 		cached.completing === model.completing &&
 		cached.history === model.history &&
-		cached.scope === model.scope
+		cached.memory === model.memory &&
+		cached.scope === model.scope &&
+		cached.suggested === model.suggested
 	) {
 		return cached
 	}
@@ -252,14 +298,19 @@ const resultsOf = (model: PaletteModel) => {
 	const sections = paletteSections(shown, model.history, model.query, completion, {
 		now: model.now,
 		scope: model.scope,
-		keywords: [],
+		keywords: shown.siteSearches,
+		memory: model.memory,
+		// The suggestions for another text, typed before, are not this text's.
+		suggestions: model.suggested.text === model.query ? model.suggested.suggestions : [],
 	})
 	const results = {
 		query: model.query,
 		now: model.now,
 		completing: model.completing,
 		history: model.history,
+		memory: model.memory,
 		scope: model.scope,
+		suggested: model.suggested,
 		completion,
 		sections,
 	}
@@ -273,6 +324,15 @@ const sectionsOf = (model: PaletteModel): Array<PaletteSection> => resultsOf(mod
 const completionOf = (model: PaletteModel): Completion | null => resultsOf(model).completion
 
 const itemsOf = (model: PaletteModel) => sectionsOf(model).flatMap((section) => section.items)
+
+/**
+ * The model with its highlight on a row it still has: the list can shrink under it, as when the
+ * suggestions notice is answered or a page leaves the history.
+ */
+const keptHighlight = (model: PaletteModel): PaletteModel => {
+	const highlighted = Math.max(0, Math.min(model.highlighted, itemsOf(model).length - 1))
+	return highlighted === model.highlighted ? model : { ...model, highlighted }
+}
 
 /**
  * What picking the item asks the shell for: typed text opens a tab or navigates the active one, and in
@@ -302,7 +362,14 @@ const commandFor = (item: PaletteItem, browser: BrowserState, split: boolean): S
 		)
 	return PaletteItem.$match(item, {
 		Go: ({ input }) => open(input),
-		Search: ({ input }) => open(input),
+		// A search stays a search: an engine's suggestion that reads as an address (`amazon.com`) is searched
+		// for, never visited.
+		Search: ({ input }) =>
+			open(
+				resolveInput(input, browser.searchEngine) === searchUrl(browser.searchEngine, input)
+					? input
+					: searchUrl(browser.searchEngine, input),
+			),
 		Shortcut: ({ url }) => open(url),
 		SiteSearch: ({ url }) => open(url),
 		SwitchTab: ({ tab: target }) =>
@@ -329,6 +396,7 @@ const commandFor = (item: PaletteItem, browser: BrowserState, split: boolean): S
 		OpenHistory: ({ entry }) => open(entry.url),
 		RunAction: ({ action }) => ShellCommand.cases.RunAction.make({ id: action.id }),
 		RunExtension: () => null,
+		SuggestionsNotice: ({ answer }) => ShellCommand.cases.SetSearchSuggestions.make({ mode: answer }),
 	})
 }
 
@@ -344,7 +412,21 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 	}
 	if (mode === before) {
 		const previous = $.model.browser
-		const next = $.evolve({ browser: state, now })
+		// Suggestions just turned on (the palette's notice) are asked for the text already typed.
+		const turnedOn = previous?.searchSuggestions !== "On" && state.searchSuggestions === "On"
+		// Another profile's or engine's suggestions are not this one's.
+		const elsewhere =
+			previous === null ||
+			previous.activeProfileId !== state.activeProfileId ||
+			suggestionsUrl(previous.searchEngine, "a") !== suggestionsUrl(state.searchEngine, "a")
+		const next = $.evolve(
+			keptHighlight({
+				...$.model,
+				browser: state,
+				now,
+				suggested: elsewhere ? NO_SUGGESTIONS : $.model.suggested,
+			}),
+		).run(...(turnedOn ? askSuggestions(state, $.model.scope, $.model.query) : []))
 		return hasOverlay(previous, "Palette") &&
 			previous.overlay.mod &&
 			hasOverlay(state, "Palette") &&
@@ -358,6 +440,7 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 		browser: state,
 		now,
 		leaving: null,
+		suggested: NO_SUGGESTIONS,
 		query: mode === "CurrentTab" ? (activeTab(state)?.url ?? "") : "",
 		scope: null,
 		typedBeforeScope: "",
@@ -408,13 +491,75 @@ const moveSelection = PaletteDef.update("MovedSelection", ($, { by }) => {
 	)
 })
 
+/**
+ * What picking the item teaches the palette, or `null`: the page picked for what was typed, which then
+ * ranks first for it, or an action run, which ranks higher the more it is.
+ * The address typed or completed inline is not learned: the text already says where it goes.
+ */
+const lessonOf = (model: PaletteModel, index: number): ShellCommand | null => {
+	const item = itemsOf(model)[index]
+	if (item === undefined) return null
+	const typed = model.query
+	const page = (url: string) =>
+		typed.trim() === ""
+			? null
+			: ShellCommand.cases.RememberPalettePick.make({
+					typed,
+					pick: PalettePick.cases.Page.make({ url }),
+				})
+	return Match.value(item).pipe(
+		Match.tagsExhaustive({
+			Go: () => null,
+			OpenHistory: ({ entry }) => page(entry.url),
+			SwitchTab: ({ tab }) => page(tab.url),
+			RestoreTab: ({ tab }) => page(tab.url),
+			RunAction: ({ action }) =>
+				ShellCommand.cases.RememberPalettePick.make({
+					typed,
+					pick: PalettePick.cases.Action.make({ id: action.id }),
+				}),
+			Search: () => null,
+			Shortcut: () => null,
+			SiteSearch: () => null,
+			ModProvider: () => null,
+			ModView: () => null,
+			ModCommand: () => null,
+			RunExtension: () => null,
+			SuggestionsNotice: () => null,
+		}),
+	)
+}
+
+/** Picks the item and tells the shell what the pick taught the palette. */
+const picked = (model: PaletteModel, index: number, split = false, clicked = false) => {
+	const command = pick(model, index, split, clicked)
+	if (command === undefined) return undefined
+	const lesson = lessonOf(model, index)
+	return lesson === null ? [command] : [send(lesson), command]
+}
+
 const pressedKey = PaletteDef.update("PressedKey", ($, { key, alt }) => {
 	if (key === "Escape") return $.run(closeOverlay)
-	const command = pick($.model, $.model.highlighted, alt)
-	return command === undefined ? $.model : $.run(command)
+	const commands = picked($.model, $.model.highlighted, alt)
+	return commands === undefined ? $.model : $.run(...commands)
 })
 
 const HANDLED_KEYS = new Set(["Enter", "Escape"])
+
+/**
+ * Arc's Delete Suggestion: a visited page's row leaves the history at once, and the shell forgets it.
+ * The highlight stays on its line, or the last one. Nothing else in the palette is deleted.
+ */
+const deletedSuggestion = PaletteDef.update("DeletedSuggestion", ($) => {
+	const item = itemsOf($.model)[$.model.highlighted]
+	if (item?._tag !== "OpenHistory") return $.model
+	const { url } = item.entry
+	const history = $.model.history.filter((entry) => entry.url !== url)
+	const count = itemsOf({ ...$.model, history }).length
+	return $.evolve({ history, highlighted: Math.max(0, Math.min($.model.highlighted, count - 1)) }).run(
+		send(ShellCommand.cases.DeleteHistoryEntry.make({ url })),
+	)
+})
 
 const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 	const mode = paletteModeOf(browser)
@@ -497,6 +642,20 @@ const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 			h.span.class("palette-detail"),
 			h.span.class("palette-hint").children("Extension"),
 		],
+		SuggestionsNotice: ({ answer, engine }) =>
+			answer === "On"
+				? [
+						Icon(h, "search"),
+						h.span.class("palette-title").children(`Show suggestions from ${engine}`),
+						h.span.class("palette-detail").children(`Sends what you type to ${engine}.`),
+						h.span.class("palette-hint").children("Turn On"),
+					]
+				: [
+						Icon(h, "close"),
+						h.span.class("palette-title").children("Don’t show search suggestions"),
+						h.span.class("palette-detail").children("Change it in Settings ▸ General."),
+						h.span.class("palette-hint").children("Turn Off"),
+					],
 	})
 }
 
@@ -616,6 +775,10 @@ const fieldKey = (
 	if (composing) return undefined
 	const by = selectionStep(key, event, isMac(model.browser))
 	if (by !== undefined) return PaletteMessage.MovedSelection({ by })
+	// ⌥⌘⌫ deletes the highlighted suggestion, in a scope too; ⌘⌫ and ⌥⌫ edit the text, and ⇧⌘⌫ is Clear
+	// Browsing Data.
+	if (key === "Backspace" && event.alt && event.meta && !event.shift && !event.ctrl)
+		return PaletteMessage.DeletedSuggestion()
 	if (model.scope !== null) {
 		// Backspace on the empty field leaves the scope, giving back what entered it; Escape leaves it too.
 		if (key === "Backspace" && model.query === "" && selectionEnd === 0)
@@ -640,12 +803,7 @@ const fieldKey = (
 const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Completion | null) => {
 	const offered =
 		model.scope === null
-			? offeredScope(
-					model.query,
-					completion === null ? null : hostOf(completion.url),
-					[],
-					paletteModeOf(browser) === "Split",
-				)
+			? offeredScope(model.query, browser.siteSearches, paletteModeOf(browser) === "Split")
 			: null
 	const hint = offered === null ? null : scopeHint(offered)
 	const scope = model.scope
@@ -720,6 +878,8 @@ export const PaletteNoDeps = PaletteDef.make({
 		browser: null,
 		leaving: null,
 		history: [],
+		memory: EMPTY_PALETTE_MEMORY,
+		suggested: NO_SUGGESTIONS,
 		now: 0,
 		query: "",
 		scope: null,
@@ -730,9 +890,13 @@ export const PaletteNoDeps = PaletteDef.make({
 	}),
 	update: {
 		ChangedBrowserState: changedBrowserState,
-		ChangedHistory: ($, { history }) => $.evolve({ history }),
+		ChangedHistory: ($, { history }) => $.evolve(keptHighlight({ ...$.model, history })),
+		ChangedPaletteMemory: ($, { memory }) => $.evolve(keptHighlight({ ...$.model, memory })),
+		ChangedSuggestions: ($, { suggested }) => $.evolve(keptHighlight({ ...$.model, suggested })),
 		UpdatedQuery: ($, { value, inputType }) =>
-			$.evolve({ query: value, completing: !inputType.startsWith("delete"), highlighted: 0 }),
+			$.evolve({ query: value, completing: !inputType.startsWith("delete"), highlighted: 0 }).run(
+				...askSuggestions($.model.browser, $.model.scope, value),
+			),
 		AcceptedCompletion: ($) => {
 			const completion = completionOf($.model)
 			return completion === null
@@ -752,6 +916,7 @@ export const PaletteNoDeps = PaletteDef.make({
 			}),
 		LeftScope: ($, { text }) =>
 			$.evolve({ scope: null, query: text, completing: false, highlighted: 0, pointer: null }),
+		DeletedSuggestion: deletedSuggestion,
 		CompletedMeasureExtension: ($, { id, anchor }) =>
 			anchor === null || $.model.browser === null
 				? $.model
@@ -771,8 +936,8 @@ export const PaletteNoDeps = PaletteDef.make({
 				? $.model
 				: $.evolve({ highlighted: index, pointer: at }),
 		ClickedResult: ($, { index }) => {
-			const command = pick($.model, index, false, true)
-			return command === undefined ? $.model : $.run(command)
+			const commands = picked($.model, index, false, true)
+			return commands === undefined ? $.model : $.run(...commands)
 		},
 		BackMod: ($) => $.run(send(ShellCommand.cases.BackModCommand.make({}))),
 		DetachMod: ($) => {
@@ -819,7 +984,21 @@ export const PaletteNoDeps = PaletteDef.make({
 		Subscription.make(
 			"history",
 			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.histories)).pipe(
+				// Its texts are prepared as it arrives, so the first key doesn't wait on a full history's.
+				Stream.tap((history) => Effect.sync(() => warmHistory(history))),
 				Stream.map((history) => PaletteMessage.ChangedHistory({ history })),
+			),
+		),
+		Subscription.make(
+			"suggestedSearches",
+			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.suggestedSearches)).pipe(
+				Stream.map((suggested) => PaletteMessage.ChangedSuggestions({ suggested })),
+			),
+		),
+		Subscription.make(
+			"paletteMemory",
+			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.paletteMemories)).pipe(
+				Stream.map((memory) => PaletteMessage.ChangedPaletteMemory({ memory })),
 			),
 		),
 	],
