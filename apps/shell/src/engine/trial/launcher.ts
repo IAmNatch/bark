@@ -11,8 +11,9 @@
  * the GPU when replaying each input in a separate Rune process.
  */
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { Option, Schema } from "effect"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { Readable } from "node:stream"
@@ -49,6 +50,52 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop)
 const mark = (from: Readable | null, engine: Engine, to: NodeJS.WriteStream) => {
 	if (!from) return
 	createInterface({ input: from }).on("line", (line) => to.write(`[${engine}] ${line}\n`))
+}
+
+/** Where macOS writes a crashed process's report. */
+const REPORTS = join(homedir(), "Library/Logs/DiagnosticReports")
+
+/** What a crash report says of the process it is about: its id, its parent's, and who answers for it. */
+const ReportHeader = Schema.Struct({
+	pid: Schema.optional(Schema.Int),
+	parentPid: Schema.optional(Schema.Int),
+	responsiblePid: Schema.optional(Schema.Int),
+})
+const readHeader = Schema.decodeUnknownOption(Schema.fromJsonString(ReportHeader))
+
+/**
+ * The crash reports written since `since` by the run's process `root` and the processes under it: the
+ * native process (`bark-rune`) and Chromium's helpers. Another Bark running beside it is not this run's.
+ */
+const crashReportsSince = (since: number, root: number | undefined) => {
+	if (process.platform !== "darwin" || root === undefined || !existsSync(REPORTS)) return []
+	// A report is a line of JSON about the report, then the report as JSON.
+	const reports = readdirSync(REPORTS)
+		.filter((name) => name.endsWith(".ips") && statSync(join(REPORTS, name)).mtimeMs >= since)
+		.flatMap((name) => {
+			const body = readFileSync(join(REPORTS, name), "utf8")
+			const header = Option.getOrUndefined(readHeader(body.slice(body.indexOf("\n") + 1)))
+			return header ? [{ name, ...header }] : []
+		})
+	const ours = new Set([root])
+	const found = new Set<string>()
+	// Each pass takes the reports of processes under one already found.
+	for (let grew = true; grew;) {
+		grew = false
+		for (const report of reports) {
+			if (found.has(report.name)) continue
+			if (
+				[report.pid, report.parentPid, report.responsiblePid].some(
+					(pid) => pid !== undefined && ours.has(pid),
+				)
+			) {
+				found.add(report.name)
+				if (report.pid !== undefined) ours.add(report.pid)
+				grew = true
+			}
+		}
+	}
+	return [...found]
 }
 
 /** One smoke run: whether it passed. */
@@ -89,16 +136,27 @@ const run = async (engine: Engine) => {
 		child.send(address)
 	})
 	child.on("error", (error) => console.error(`[${engine}] Bark Rune`, error))
+	const started = Date.now()
 	const code = await new Promise<number | null>((resolve) => child.once("close", resolve))
 	children.delete(child)
 	rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
+	// A fuzz run passes only if no process of Bark's crashed meanwhile, a helper of Chromium's included,
+	// which may go without stopping the run.
+	const crashes = fuzzing ? crashReportsSince(started, child.pid) : []
+	if (crashes.length > 0) {
+		console.error(`[${engine}] Crash reports were written during the run:`, crashes.join(", "))
+		return false
+	}
 	if (code === 0 || stopping) return code === 0
 	console.error(`[${engine}] Bark Rune stopped unexpectedly`)
 	return false
 }
 
+/** A fuzz run's minutes (`fuzz.ts`), on top of the first launch each engine's run makes. */
+const fuzzMinutes = Number(process.env.BARK_FUZZ_MINUTES ?? 0) || 0
+const fuzzing = process.env.BARK_FUZZ_SEED !== undefined
 // Each engine runs every check in about a minute here and up to three on a release runner, slower than the PR's.
-const limit = 150_000 * engines.length
+const limit = (150_000 + fuzzMinutes * 60_000) * engines.length
 setTimeout(() => {
 	console.error("Engine trial timed out")
 	stop()

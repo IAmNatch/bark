@@ -33,6 +33,8 @@
 		"lab:extensions": "bash apps/shell/scripts/extension-lab/run.sh",
 		"test:rune": "vitest run --root apps/ui/src --no-isolate --maxWorkers=6",
 		"test:play": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest run --root apps/ui --mode play --no-isolate --maxWorkers=6",
+		"fuzz": "vitest run --root apps/ui --mode play Fuzz",
+		"fuzz:long": "BARK_FUZZ_RUNS=1500 BARK_FUZZ_STEPS=60 vitest run --root apps/ui --mode play Fuzz",
 		"test:play:watch": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest watch --root apps/ui --mode play --no-isolate --maxWorkers=6",
 		"test:rune:native": "bun run dev --smoke && bun apps/ui/src/rune/gestures.ts && bun apps/ui/src/rune/widgets.play.ts && cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml",
 		"check:engine": "bun scripts/check-engine.ts",
