@@ -649,6 +649,17 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
 				)
+				/** How many menus have opened, and whether Bark is the active app (`testMenus`). */
+				const menusOpened = ask({ op: "testMenus", id: windowId }).pipe(
+					Effect.map((said) => {
+						const reply = typeof said === "object" && said !== null ? said : {}
+						return {
+							count: "count" in reply && typeof reply.count === "number" ? reply.count : 0,
+							active: !("active" in reply) || reply.active !== false,
+						}
+					}),
+					Effect.orDie,
+				)
 				// A right-click opens the page's menu, and a tab's; neither needs the window key.
 				yield* checkPageMenu(
 					page,
@@ -663,10 +674,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 								...pressedIn(target),
 							}),
 						),
-					ask({ op: "testMenus", id: windowId }).pipe(
-						Effect.map((count) => (typeof count === "number" ? count : 0)),
-						Effect.orDie,
-					),
+					menusOpened,
+					pagesName === "Chromium",
 				)
 				// A site's shortcuts reach its page, and Bark's stay Bark's, typed as a person types them. The
 				// page is clicked in a hidden window too: AppKit hands it a press however the window is shown.
@@ -675,6 +684,13 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) })),
 					typeKey,
+					pagesName === "Chromium"
+						? Effect.map(menusOpened, ({ active }) =>
+								active
+									? undefined
+									: "Bark is not the active app, where Chromium takes them as typed",
+							)
+						: Effect.undefined,
 				)
 				yield* checkScrolledDraw(page)
 				yield* checkElectronSignIns(page)

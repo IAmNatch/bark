@@ -94,9 +94,20 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
       }),
       let action = item.action
     else { return false }
-    item.menu?.update()
-    guard item.isEnabled else { return false }
-    return NSApp.sendAction(action, to: nil, from: item)
+    // To what has the keyboard of the key's window, as the menu bar sends it in the key window: a
+    // window a key reaches need not be key (a headless run's, behind another app).
+    var responder = (event.window ?? NSApp.keyWindow)?.firstResponder
+    while let each = responder, !each.responds(to: action) { responder = each.nextResponder }
+    guard let target = responder else { return false }
+    if let validator = target as? NSMenuItemValidation, !validator.validateMenuItem(item) {
+      return false
+    }
+    if !(target is NSMenuItemValidation), let validator = target as? NSUserInterfaceValidations,
+      !validator.validateUserInterfaceItem(item)
+    {
+      return false
+    }
+    return NSApp.sendAction(action, to: target, from: item)
   }
 
   /// Puts up the menus the shell sent (`appMenu`), in place of those there were.

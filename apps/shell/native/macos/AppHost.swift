@@ -234,7 +234,7 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
     }
     // A Chromium page has an Edit key first, as in Chrome, and gives back what it leaves
     // (`bark_edit_key`): a site's own ⌘A or ⌘Z stays the site's.
-    if NSApp.keyWindow?.firstResponder.map({ NSStringFromClass(Swift.type(of: $0)) })
+    if (event.window ?? NSApp.keyWindow)?.firstResponder.map({ NSStringFromClass(Swift.type(of: $0)) })
       == "RenderWidgetHostViewCocoa"
     {
       return event
@@ -345,7 +345,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     return
   }
   if op == "testMenus" && smokeRun {
-    reply(cmd["serial"] as? Int ?? 0, menusOpened)
+    reply(cmd["serial"] as? Int ?? 0, ["count": menusOpened, "active": NSApp.isActive])
     return
   }
   if op == "testDrawn" && smokeRun {
