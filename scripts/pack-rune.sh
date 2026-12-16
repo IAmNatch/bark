@@ -10,8 +10,9 @@
 #
 # Bark.app is two processes and what they carry (docs/releasing.md):
 #   Contents/MacOS/Bark              the launcher (apps/shell/native/launcher.swift), which starts
-#   Contents/MacOS/bark-node         Node, from nodejs.org (NODE_VERSION, checked against its SHASUMS256),
-#                                    running Resources/app/main.js, the shell, which starts and keeps up
+#   Contents/Resources/app/bark-shell
+#                                    the shell, compiled ahead of time with Bun (apps/shell/scripts/rune.ts),
+#                                    which starts and keeps up
 #   Contents/MacOS/bark-rune         the native window (apps/ui/native/rune), with
 #   Contents/Frameworks/libBarkNative.dylib, its Swift half, and Chromium's pages (docs/rune-chromium.md):
 #   Contents/Frameworks/Chromium Embedded Framework.framework
@@ -25,7 +26,7 @@
 #                                    and loads the framework beside it. LSUIElement, so none shows in the
 #                                    Dock; the Renderer and the GPU process may JIT
 #                                    (apps/shell/macos/helper-*.entitlements).
-#   Contents/Resources/app/          main.js and what it loads beside it: the widget and haptics helpers,
+#   Contents/Resources/app/          bark-shell and what it loads beside it: the widget and haptics helpers,
 #                                    the styled shots' 3D stage (shot-stage.js),
 #                                    the USB security key helper, widget.js, the intro's sound and grain.
 #   Contents/Resources/dock-icons/   the app icons' pictures for the Dock; Resources/bark, the command line
@@ -38,7 +39,7 @@
 # ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID name an App Store Connect API key (as in CI), and with `asc`
 # otherwise. The feed links to BARK_RELEASES_REPO (Makisuo/bark-releases by default) and carries
 # BARK_RELEASE_NOTES_FILE's Markdown. Needs Xcode 26 (for the icon), Rust,
-# Bun, and Google Chrome (for the installer's background).
+# Bun 1.5 or later (which compiles the shell ahead of time), and Google Chrome (for the installer's background).
 # --dry-run signs everything and notarizes nothing.
 set -euo pipefail
 
@@ -51,12 +52,10 @@ while (( $# )); do
 	shift
 done
 [[ $(uname -m) == arm64 ]] || { echo "Bark packs on an Apple Silicon Mac" >&2; exit 1; }
-# Apple Silicon, in file names and Node's and Bun's downloads.
+# Apple Silicon, in file names and Bun's targets.
 ARCH=arm64
 RELEASES_REPO=${BARK_RELEASES_REPO:-Makisuo/bark-releases}
 NOTES_FILE=${BARK_RELEASE_NOTES_FILE:-}
-# The Node the app carries: Node 24, as the workspace runs (README). Bump it for Node's security releases.
-NODE_VERSION=24.24.0
 # The oldest macOS Bark runs on; apps/shell/scripts/rune.ts builds for it.
 MINIMUM_MACOS=13.0
 # castlabs' EVS client, which VMP-signs Chromium when EVS_ACCOUNT_NAME and EVS_PASSWD are set.
@@ -138,21 +137,9 @@ swiftc -O -target $MACHO_ARCH-apple-macos$MINIMUM_MACOS apps/shell/native/launch
 # launcher, Bark, would be the same file on a case-insensitive disk.)
 mkdir -p $WORK/cli
 bun build apps/cli/src/main.ts --compile --target=bun-darwin-$ARCH --outfile $WORK/cli/bark >/dev/null
-
-# --- Node, from nodejs.org, checked against the release's sums ---------------------------------------
-NODE_DIST=node-v$NODE_VERSION-darwin-$ARCH
-NODE_CACHE=${XDG_CACHE_HOME:-$HOME/Library/Caches}/bark-pack
-mkdir -p $NODE_CACHE
-if [[ ! -f $NODE_CACHE/$NODE_DIST.tar.gz ]]; then
-	step "Downloading Node $NODE_VERSION for $ARCH"
-	curl -fsSL https://nodejs.org/dist/v$NODE_VERSION/$NODE_DIST.tar.gz -o $NODE_CACHE/$NODE_DIST.tar.gz.part
-	mv $NODE_CACHE/$NODE_DIST.tar.gz.part $NODE_CACHE/$NODE_DIST.tar.gz
-fi
-curl -fsSL https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt -o $WORK/SHASUMS256.txt
-EXPECTED=$(awk -v name=$NODE_DIST.tar.gz '$2 == name { print $1 }' $WORK/SHASUMS256.txt)
-[[ -n $EXPECTED && $(shasum -a 256 $NODE_CACHE/$NODE_DIST.tar.gz | awk '{ print $1 }') == $EXPECTED ]] ||
-	{ rm -f $NODE_CACHE/$NODE_DIST.tar.gz; echo "Node's archive does not match its SHASUMS256" >&2; exit 1; }
-tar -xzf $NODE_CACHE/$NODE_DIST.tar.gz -C $WORK $NODE_DIST/bin/node $NODE_DIST/LICENSE
+# The shell, which the build compiled ahead of time for this Mac (apps/shell/scripts/rune.ts).
+SHELL_EXE=$DIST/bark-shell
+lipo $SHELL_EXE -verify_arch $MACHO_ARCH || { echo "$SHELL_EXE is not built for $ARCH" >&2; exit 1; }
 
 # --- Icon ----------------------------------------------------------------------------------------
 # The Icon Composer document (assets/brand/Bark.icon) compiles to an asset catalog, which macOS 26 draws in
@@ -172,8 +159,6 @@ APP=$WORK/out/Bark.app
 C=$APP/Contents
 mkdir -p $C/MacOS $C/Frameworks $C/Resources/app
 cp $WORK/launcher $C/MacOS/Bark
-cp $WORK/$NODE_DIST/bin/node $C/MacOS/bark-node
-cp $WORK/$NODE_DIST/LICENSE $C/Resources/node-LICENSE
 cp $RUNE $C/MacOS/bark-rune
 # bark-rune names its Swift half by the path Cargo built it at: point it into the app instead.
 NATIVE_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkNative\.dylib/ { print $1 }')
@@ -211,7 +196,7 @@ for helper in $HELPERS; do
 	hplist "Add :LSEnvironment:MallocNanoZone string 0"
 	plutil -lint -s $H/Info.plist
 done
-cp $DIST/{main.js,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
+cp $DIST/{bark-shell,widget.js,shot-stage.js,widget,haptics,intro.mp3,intro-specks-1.png,intro-specks-2.png,intro-specks-3.png} $C/Resources/app/
 cp $SECURITY_KEY $C/Resources/app/bark-security-key
 cp -R $DIST/dock-icons $C/Resources/dock-icons
 cp $WORK/cli/bark $C/Resources/bark
@@ -224,7 +209,7 @@ for binary in $C/MacOS/* $C/Frameworks/*.dylib "$C/Frameworks/bark-rune Helper.a
 		{ echo "${binary:t} links a library outside the app and the system" >&2; exit 1; }
 done
 for binary in $C/MacOS/* $C/Frameworks/*.dylib $C/Frameworks/*.app/Contents/MacOS/* "$CEF/Chromium Embedded Framework" \
-	$CEF/Libraries/*.dylib $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
+	$CEF/Libraries/*.dylib $C/Resources/app/{bark-shell,widget,haptics,bark-security-key} $C/Resources/bark; do
 	lipo $binary -verify_arch $MACHO_ARCH || { echo "${binary:t} does not run on $ARCH" >&2; exit 1; }
 done
 
@@ -329,13 +314,13 @@ for helper in $HELPERS; do
 done
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
-sign apps/shell/macos/node.entitlements $C/MacOS/bark-node
+sign apps/shell/macos/shell.entitlements $C/Resources/app/bark-shell
 sign $ENTITLEMENTS $C/MacOS/bark-rune
 sign $ENTITLEMENTS $APP
 codesign --verify --deep --strict $APP
 for code in $CEF $C/Frameworks/*.app; do codesign --verify --deep --strict $code; done
 for code in $APP $C/MacOS/* $C/Frameworks/*.dylib $CEF $CEF/Libraries/*.dylib $C/Frameworks/*.app \
-	$C/Frameworks/*.app/Contents/MacOS/* $C/Resources/app/{widget,haptics,bark-security-key} $C/Resources/bark; do
+	$C/Frameworks/*.app/Contents/MacOS/* $C/Resources/app/{bark-shell,widget,haptics,bark-security-key} $C/Resources/bark; do
 	# Notarizing needs the hardened runtime on every executable.
 	[[ $(codesign -dv $code 2>&1) == *'flags='*'(runtime)'* ]] || { echo "${code:t} is not signed with the hardened runtime" >&2; exit 1; }
 done
@@ -355,9 +340,10 @@ for helper in $HELPERS; do
 		*) (( jit == 0 && foreign == 0 )) ;;
 	esac || { echo "$helper is not signed with its entitlements" >&2; exit 1; }
 done
-# What runs here: the carried Node, signed as it ships, and the command line tool.
-[[ $($C/MacOS/bark-node -e 'console.log(process.versions.node)') == $NODE_VERSION ]] ||
-	{ echo "the carried Node does not run" >&2; exit 1; }
+# The shell may JIT as Bun's runtime does (apps/shell/macos/shell.entitlements). What runs here: the
+# command line tool. (The shell would start Bark: the smoke run before packing runs it.)
+[[ $(codesign -d --entitlements - --xml $C/Resources/app/bark-shell 2>/dev/null) == *allow-jit* ]] ||
+	{ echo "bark-shell is not signed with its entitlements" >&2; exit 1; }
 [[ $($C/Resources/bark --version) == "bark v$VERSION" ]] || { echo "the bundled bark does not run" >&2; exit 1; }
 
 # --- Updates: the notarized app, zipped, and its feed ----------------------------------------------

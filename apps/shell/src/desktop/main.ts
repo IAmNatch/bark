@@ -1,3 +1,4 @@
+import { appDirectory } from "../app-directory.ts"
 import { join, resolve } from "node:path"
 import { existsSync } from "node:fs"
 import { forwardLink, receiveLinks } from "./activation.ts"
@@ -17,7 +18,7 @@ import { System } from "./System.ts"
 import { pictureBytes } from "./Pictures.ts"
 
 const decodeText = Schema.decodeUnknownEffect(Schema.String)
-const packaged = existsSync(resolve(import.meta.dirname, "installed"))
+const packaged = existsSync(resolve(appDirectory, "installed"))
 const profile = desktopProfile(platform, homedir(), process.env, packaged)
 const desktopLayer = Layer.effect(
 	RunePlatform,
@@ -31,7 +32,7 @@ const desktopLayer = Layer.effect(
 		const incoming = linkInbox()
 		return RunePlatform.of({
 			...(packaged && {
-				packaged: { version: process.env.BARK_VERSION ?? "dev", resourcesPath: import.meta.dirname },
+				packaged: { version: process.env.BARK_VERSION ?? "dev", resourcesPath: appDirectory },
 			}),
 			receiveLinks: (root) =>
 				receiveLinks(root, (text) => {
@@ -95,4 +96,4 @@ const desktopLayer = Layer.effect(
 )
 const address = process.argv[2] && webAddress(process.argv[2])
 if (!address || !(await forwardLink(resolve(process.env.BARK_PROFILE_DIR || profile), address.href)))
-	await runRune(desktopLayer.pipe(Layer.provide(System.layer(platform, import.meta.dirname))))
+	await runRune(desktopLayer.pipe(Layer.provide(System.layer(platform, appDirectory))))

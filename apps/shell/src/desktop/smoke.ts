@@ -1,4 +1,5 @@
 /** Exercise the real child window and engine without touching a user's profile or the network. */
+import { appDirectory } from "../app-directory.ts"
 import { Data, Deferred, Effect, Schema } from "effect"
 import { sealedCookieKey } from "../engine/cookie-key.ts"
 import { CookieKey } from "../engine/cookie-store.ts"
@@ -38,7 +39,7 @@ const site = Effect.acquireRelease(
 		}),
 )
 const widgetSmoke = Effect.callback<void, SmokeFailed>((resume) => {
-	const dir = import.meta.dirname
+	const dir = appDirectory
 	const child = spawn(join(dir, platform === "win32" ? "widget.exe" : "widget"), [join(dir, "widget.js")], {
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "inherit"],
@@ -84,8 +85,8 @@ const smoke = Effect.gen(function* () {
 	yield* receiveLinks(root, (link) => link === url)
 	if (!(yield* Effect.promise(() => forwardLink(root, url))))
 		return yield* new SmokeFailed({ message: "Profile activation failed" })
-	const host = yield* nativeProcess(binary, import.meta.dirname, (line) => !line.startsWith("{"))
-	const system = helper(platform, import.meta.dirname)
+	const host = yield* nativeProcess(binary, appDirectory, (line) => !line.startsWith("{"))
+	const system = helper(platform, appDirectory)
 	const memory = yield* system.request({ op: "memory" }).pipe(Effect.timeout("15 seconds"))
 	if (
 		!memory ||

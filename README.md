@@ -48,8 +48,9 @@ for more. Report bugs and ask for features on
 ## Quick start
 
 For [Windows and Linux development builds](docs/engines.md#development-on-windows-and-linux), see the Rune host guide.
-On macOS, install [Bun](https://bun.sh) 1.2.14 or later, Node 24, a current
-Rust toolchain and the Xcode command line tools. From the repository root, run
+On macOS, install [Bun](https://bun.sh) 1.5 or later (`bun upgrade --canary` until it is released), a
+current Rust toolchain and the Xcode command line tools. Bun compiles the shell ahead of time into
+`bark-shell`, which runs it in Bun's runtime: Bark needs no Node. From the repository root, run
 
 ```sh
 bun install

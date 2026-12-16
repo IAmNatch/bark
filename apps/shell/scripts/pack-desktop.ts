@@ -1,4 +1,4 @@
-/** Package a completed native build on its target OS. Run with the Node 24 binary being shipped. */
+/** Package a completed native build on its target OS. Run with Bun, after `bun run build`. */
 import { execFileSync } from "node:child_process"
 import {
 	chmodSync,
@@ -11,31 +11,26 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import shell from "../package.json" with { type: "json" }
 
 const win = process.platform === "win32"
 if (!win && process.platform !== "linux") throw new Error("Package on Windows or Linux")
-if (!process.versions.node.startsWith("24.")) throw new Error("Use Node 24")
 const root = resolve(import.meta.dirname, "..")
 const output = join(root, "dist")
 const dist = join(output, "rune")
 const release = join(dist, "release")
 const native = join(root, "native/desktop")
-const runtime = dirname(process.execPath)
-const license = [process.env.NODE_LICENSE, join(runtime, "LICENSE"), join(runtime, "../LICENSE")].find(
-	(path) => path && existsSync(path),
-)
-if (!license) throw new Error("Provide NODE_LICENSE from this Node distribution")
+/** The shell, compiled ahead of time with Bun's runtime in it (`scripts/rune.ts`). */
+const shellExecutable = win ? "bark-shell.exe" : "bark-shell"
+if (!existsSync(join(dist, shellExecutable))) throw new Error("Build Bark first: no " + shellExecutable)
 const stage = mkdtempSync(join(output, "package-"))
 const app = join(stage, win ? "Bark" : "opt/bark")
 const version = shell.version
 try {
 	mkdirSync(join(app, "release"), { recursive: true })
-	copyFileSync(process.execPath, join(app, win ? "node.exe" : "node"))
-	copyFileSync(license, join(app, "node-LICENSE"))
+	copyFileSync(join(dist, shellExecutable), join(app, shellExecutable))
 	copyFileSync(join(root, "../../LICENSE"), join(app, "LICENSE"))
-	copyFileSync(join(dist, "main.js"), join(app, "main.mjs"))
 	writeFileSync(join(app, "installed"), version)
 	for (const name of [
 		"intro.mp3",
@@ -109,7 +104,7 @@ try {
 				"[Desktop Entry]",
 				"Type=Application",
 				"Name=Bark",
-				"Exec=/opt/bark/node /opt/bark/main.mjs %u",
+				"Exec=/opt/bark/bark-shell %u",
 				"Icon=/opt/bark/bark.svg",
 				"Terminal=false",
 				"Categories=Network;WebBrowser;",
@@ -126,7 +121,7 @@ try {
 				path,
 				entry.isDirectory() ||
 					entry.name === "widget" ||
-					entry.name === "node" ||
+					entry.name === "bark-shell" ||
 					entry.name === "bark-rune"
 					? 0o755
 					: 0o644,

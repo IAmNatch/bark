@@ -1,6 +1,6 @@
 // Bark.app's own executable (`Contents/MacOS/Bark`, built by `scripts/pack-rune.sh`). Bark is two
-// processes: the shell, in the Node the app carries (`Contents/MacOS/bark-node` running
-// `Resources/app/main.js`), and the native window it starts and keeps up (`Contents/MacOS/bark-rune`).
+// processes: the shell, compiled ahead of time with Bun (`Contents/Resources/app/bark-shell`), and the
+// native window it starts and keeps up (`Contents/MacOS/bark-rune`).
 // This starts the first and leaves.
 //
 // macOS sends the link or web page that launched Bark to the process it launched, as an Apple event,
@@ -41,12 +41,10 @@ final class Launcher: NSObject, NSApplicationDelegate {
     environment["BARK_LAUNCH_LINKS"] = links.joined(separator: "\n")
     environment["BARK_LAUNCH_LINKS_STDIN"] = "1"
     let process = Process()
-    process.executableURL = contents.appendingPathComponent("MacOS/bark-node")
+    process.executableURL = contents.appendingPathComponent("Resources/app/bark-shell")
     // Arguments given to the app (`open --args`, or this run from a terminal) go to the shell, which
     // takes an address to open.
-    process.arguments =
-      [contents.appendingPathComponent("Resources/app/main.js").path]
-      + CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+    process.arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
     process.environment = environment
     process.standardInput = late
     process.terminationHandler = { _ in DispatchQueue.main.async { NSApp.terminate(nil) } }

@@ -84,11 +84,11 @@ sandboxed, found by CEF's name for them, and Chromium uses the keychain; the bar
 run is its own helper, unsandboxed, with a stand-in key (`use-mock-keychain`). `macos/engines.ts` looks
 for the framework in `Frameworks` beside the native process's folder, so the shell finds it in both.
 
-The smoke run passes against the packed app's own Node and native process (both engines, each alone; run
+The smoke run passes against the packed app's native process (both engines, each alone; run
 at once, Chromium's Picture in Picture check can miss its 10 seconds there as in the workspace). To run it,
 build the smoke bundles (`BARK_RUNE_INPUT=offscreen bun run dev --smoke`), copy `smoke-launcher.js`,
-`smoke-main.js` and `check.html` from `apps/shell/dist/rune` into a copy of the app's `Resources/app`, link
-the repo's `packages` four folders above that, and run `Bark.app/Contents/MacOS/bark-node
+`smoke-main` and `check.html` from `apps/shell/dist/rune` into a copy of the app's `Resources/app`, link
+the repo's `packages` four folders above that, and run `bun
 …/smoke-launcher.js` with `BARK_UPDATES=0`.
 
 Not yet checked: notarization itself (the dry run signs and verifies every piece), and an Intel app, which

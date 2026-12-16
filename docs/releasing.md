@@ -87,7 +87,6 @@ Contents/
   Info.plist                    dev.bark.browser; http and https links; HTML and XHTML files (Viewer);
                                 what macOS says when a page asks for the camera, microphone or location
   MacOS/Bark                    the launcher (apps/shell/native/launcher.swift)
-  MacOS/bark-node               Node 24, from nodejs.org, checked against its SHASUMS256
   MacOS/bark-rune               the native window (apps/ui/native/rune), and Chromium's browser process
   Frameworks/libBarkNative.dylib  its Swift half
   Frameworks/Chromium Embedded Framework.framework
@@ -95,7 +94,8 @@ Contents/
   Frameworks/bark-rune Helper.app, bark-rune Helper (GPU).app, (Renderer).app, (Plugin).app, (Alerts).app
                                 Chromium's other processes, one small executable in each
                                 (apps/shell/native/chromium/helper)
-  Resources/app/main.js         the shell, with its helpers, the intro's sound and grain beside it
+  Resources/app/bark-shell      the shell, compiled ahead of time with Bun, with its helpers, the
+                                intro's sound and grain beside it
   Resources/bark                the command line tool (apps/cli), which Install Command Line Tool… links
   Resources/dock-icons/         the app icons' pictures for the Dock
   Resources/Assets.car, Bark.icns  the icon, for macOS 26 and for older macOS
@@ -104,17 +104,17 @@ Contents/
 The app is about 566 MB on disk and its update zip about 231 MB (arm64), of which Chromium is 340 MB and
 135 MB: without it they were about 226 MB and 97 MB.
 
-Bark is two processes: the shell, in the Node the app carries, and the native window it starts and keeps
+Bark is two processes: the shell, a Bun executable compiled ahead of time (`apps/shell/scripts/rune.ts`), and the native window it starts and keeps
 up, starting it again if it crashes. The launcher is what macOS opens. It takes the link or file that
 opened Bark, which macOS sends only to the process it launched, hands it to the shell
 (`BARK_LAUNCH_LINKS`) and leaves once the window's process is up. The shell knows it runs from an app when
-it is `Bark.app/Contents/Resources/app/main.js`, and then reads the version `scripts/rune.ts` baked in,
+it is `Bark.app/Contents/Resources/app/bark-shell`, and then reads the version `scripts/rune.ts` baked in,
 reports usage when the person agreed to, keeps its profile in `~/Library/Application Support/Bark` and
 updates itself.
 
 Everything is signed inside out with the hardened runtime and a timestamp. `bark-rune` and the app carry
 `apps/shell/macos/Bark.entitlements`: the camera, the microphone and the location, which pages ask for.
-`bark-node` carries only `allow-jit`, which V8 needs (`apps/shell/macos/node.entitlements`). `bark`
+`bark-shell` carries Bun's JIT entitlements, as `bark` does (`apps/shell/macos/shell.entitlements`). `bark`
 carries Bun's JIT entitlements (`apps/cli/entitlements.plist`). WebKit's pages run in WebKit's own processes, which
 need nothing of the app. Chromium's run in the helpers, each signed on its own: `bark-rune Helper
 (Renderer)` with `allow-jit`, for V8 (`apps/shell/macos/helper-renderer.entitlements`), `bark-rune Helper

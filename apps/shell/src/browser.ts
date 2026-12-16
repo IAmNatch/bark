@@ -11,6 +11,7 @@
  * can go back to sleep as memory gets tight, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
+import { appDirectory } from "./app-directory.ts"
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import { switchedHistory, webAddress } from "./web-address.ts"
 import {
@@ -449,7 +450,7 @@ const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
-	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(import.meta.dirname, DOCK_ICONS_DIR)
+	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(appDirectory, DOCK_ICONS_DIR)
 
 /** Dragging on the theme editor edits the theme many times a second; it is written once it rests. */
 const THEME_SAVE_DELAY_MS = 300

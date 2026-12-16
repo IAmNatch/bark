@@ -1,3 +1,4 @@
+import { appDirectory } from "../app-directory.ts"
 import { ProfileFailed, ProfileLock } from "./profile.ts"
 import { webAddress } from "../web-address.ts"
 import { readFileSync } from "node:fs"
@@ -283,7 +284,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 								write,
 								(channel, payload) => dispatch({ _tag: "Message", id, channel, payload }),
 								replay ? binary : undefined,
-								import.meta.dirname,
+								appDirectory,
 								pictures.stream((patch) =>
 									write("surface " + id + " " + JSON.stringify(patch)),
 								),
@@ -433,32 +434,29 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			// The window says how the system looks as it attaches, before it can draw anything: the first
 			// picture is in the right scheme, rather than Light until the report comes.
 			yield* appearance.known
-			shell = input = yield* mountShell(
-				(patch) => {
-					write((patch.snapshot ? "snapshot " : "patch ") + JSON.stringify(patch))
-					primaryPictures.patch(patch)
-					if (smoke) {
-						replay?.update(patch)
-						for (const item of patch.put) {
-							if (item.attrs.class?.split(" ").includes("new-button")) plus = item.id
-							if (item.attrs.label === "Log focus session, 1 / 4") compact = item.id
-							if (item.attrs.label === "Open Track focus sessions") openFocus = item.id
-							if (item.attrs.label === "Log session") logSession = item.id
-							if (item.attrs.label === "Site Controls") controls = item.id
-							if (item.attrs.grain) grain = item.attrs.grain
-							if (item.attrs.scheme) scheme = item.attrs.scheme
-						}
-						newTab =
-							patch.put.find((item) => item.attrs.class?.split(" ").includes("new-tab"))?.id ??
-							newTab
-						button =
-							patch.put.find((item) => item.attrs.label === pagesName + " · Engine check")
-								?.id ?? button
-						rows = patch.put.find((item) => item.attrs.virtual)?.children.length ?? rows
+			shell = input = yield* mountShell((patch) => {
+				write((patch.snapshot ? "snapshot " : "patch ") + JSON.stringify(patch))
+				primaryPictures.patch(patch)
+				if (smoke) {
+					replay?.update(patch)
+					for (const item of patch.put) {
+						if (item.attrs.class?.split(" ").includes("new-button")) plus = item.id
+						if (item.attrs.label === "Log focus session, 1 / 4") compact = item.id
+						if (item.attrs.label === "Open Track focus sessions") openFocus = item.id
+						if (item.attrs.label === "Log session") logSession = item.id
+						if (item.attrs.label === "Site Controls") controls = item.id
+						if (item.attrs.grain) grain = item.attrs.grain
+						if (item.attrs.scheme) scheme = item.attrs.scheme
 					}
-				},
-				import.meta.dirname,
-			).pipe(Effect.provideService(ShellBridge, bridge))
+					newTab =
+						patch.put.find((item) => item.attrs.class?.split(" ").includes("new-tab"))?.id ??
+						newTab
+					button =
+						patch.put.find((item) => item.attrs.label === pagesName + " · Engine check")?.id ??
+						button
+					rows = patch.put.find((item) => item.attrs.virtual)?.children.length ?? rows
+				}
+			}, appDirectory).pipe(Effect.provideService(ShellBridge, bridge))
 			if (process.env.BARK_TRIAL_SMOKE !== "1") {
 				// A browser started again after a crash has its tabs back, the address among them.
 				if (start && !restarted) {
@@ -825,10 +823,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				console.log("Theme switched to", scheme, "grain opacity", grain)
 				const manifest = yield* Schema.decodeEffect(Schema.fromJsonString(ModManifest))(
 					readFileSync(
-						join(
-							import.meta.dirname,
-							"../../../../packages/mod-ui/examples/focus/bark.focus.bark.json",
-						),
+						join(appDirectory, "../../../../packages/mod-ui/examples/focus/bark.focus.bark.json"),
 						"utf8",
 					),
 				)

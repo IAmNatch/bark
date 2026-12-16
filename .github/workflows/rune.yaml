@@ -26,10 +26,7 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
-                  bun-version-file: package.json
-            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-              with:
-                  node-version: 24
+                  bun-version: canary # Bun 1.5, whose ahead-of-time compiler builds the shell (apps/shell/scripts/rune.ts)
             # The crate's Swift host (`build.rs`) builds against the macOS 26 SDK; the image may
             # default to an older Xcode.
             - name: Select Xcode 26
@@ -96,10 +93,7 @@ jobs:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
-                  bun-version-file: package.json
-            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-              with:
-                  node-version: 24
+                  bun-version: canary # Bun 1.5, whose ahead-of-time compiler builds the shell (apps/shell/scripts/rune.ts)
             - name: Install Linux build dependencies, runtime and virtual display
               if: runner.os == 'Linux'
               run: |
@@ -118,9 +112,9 @@ jobs:
 
             - name: Package Debian application
               if: runner.os == 'Linux'
-              run: node apps/shell/scripts/pack-desktop.ts
+              run: bun apps/shell/scripts/pack-desktop.ts
             - name: Package Windows application
               if: runner.os == 'Windows'
               run: |
                   $env:ISCC = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-                  node apps/shell/scripts/pack-desktop.ts
+                  bun apps/shell/scripts/pack-desktop.ts

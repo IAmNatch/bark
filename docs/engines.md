@@ -8,7 +8,8 @@ Windows and Linux have development builds with Chromium.
 
 ## Development on Windows and Linux
 
-Install Bun, Node 24 and a current stable Rust toolchain. On Windows use the MSVC toolchain
+Install Bun 1.5 or later (`bun upgrade --canary` until it is released) and a current stable Rust
+toolchain. On Windows use the MSVC toolchain
 with Visual Studio C++ Build Tools, CMake and the Windows SDK. On Linux use an X11 or XWayland
 session with a Vulkan driver, a C/C++ toolchain, pkg-config, GLib and Chromium's runtime
 dependencies including GTK, NSS, ALSA and libxkbcommon-x11. On Debian and Ubuntu, install
@@ -38,9 +39,9 @@ seals and opens a secret with DPAPI and checks that the cookie store's key keeps
 Workspace profiles live under `%APPDATA%\Bark Rune` or `$XDG_CONFIG_HOME/Bark Rune`
 (default `~/.config/Bark Rune`). `BARK_PROFILE_DIR` overrides either location.
 
-After building on the target OS, run `node apps/shell/scripts/pack-desktop.ts` with
-the Node 24 distribution to bundle. Set `NODE_LICENSE` if its LICENSE is outside the
-distribution directory. Linux needs dpkg-deb. Windows needs Inno Setup 6 on PATH or
+After building on the target OS, run `bun apps/shell/scripts/pack-desktop.ts`. It packs the shell
+`bun run build` compiled ahead of time (`bark-shell`: Bun's runtime and the shell's machine code in one
+executable), which `Bark.exe` or `/opt/bark/bark-shell` starts. Linux needs dpkg-deb. Windows needs Inno Setup 6 on PATH or
 `ISCC` set to the compiler path. Packages land in `apps/shell/dist`. Installed builds
 use the profile name `Bark` and register as candidates for HTTP and HTTPS. A second
 launch with a web URL delivers it to the running profile.
@@ -115,7 +116,7 @@ tracks its own revision independently of the store. A missing revision or invali
 
 ## Native Effect UI on macOS
 
-Run `bun run dev` with Bun, Node 24, a current Rust toolchain and the Xcode command line tools.
+Run `bun run dev` with Bun 1.5 or later, a current Rust toolchain and the Xcode command line tools.
 `bun run dev:rune` is an explicit alias. Use `bun run build` followed by `bun run start` to reuse a
 build. The launcher accepts an HTTP or HTTPS address. A fresh profile starts with the native [intro and onboarding](intro.md). Press ⌘T to open the palette, ⌘L to change
 location and ⌘S to toggle the sidebar.
@@ -540,7 +541,7 @@ synced password managers depend on WebKit.
 It checks the relying party against the engine's origin and the public suffix list, constructs the
 client data, and collects the PIN in a native secure field. The PIN stays in the helper. Install Rust
 with Cargo to build it. The release build includes `bark-security-key` beside
-`main.js`. Without the helper, WebKit handles WebAuthn itself.
+`bark-shell`. Without the helper, WebKit handles WebAuthn itself.
 
 To connect another engine, install [the page script](../apps/shell/src/engine/webauthn/page.ts) at
 document start when `securityKeysAvailable` is true. Give each tab its own

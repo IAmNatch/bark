@@ -10,7 +10,7 @@
  * Run one engine at a time. Visible windows need focus, and hidden windows still share
  * the GPU when replaying each input in a separate Rune process.
  */
-import { fork } from "node:child_process"
+import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -34,7 +34,7 @@ const engines = built.filter((engine) => asked === undefined || asked.includes(e
 if (engines.length === 0)
 	throw new Error("No engine to run: BARK_SMOKE_ENGINES is " + process.env.BARK_SMOKE_ENGINES)
 const offscreen = process.env.BARK_RUNE_INPUT === "offscreen"
-const children = new Set<ReturnType<typeof fork>>()
+const children = new Set<ReturnType<typeof spawn>>()
 /** Whether the trial is stopping (a signal, or its time ran out): it fails, and starts no other run. */
 let stopping = false
 const stop = () => {
@@ -59,8 +59,10 @@ const run = async (engine: Engine) => {
 	// What the Electron Bark left, whose sign-in the run brings over (`checkElectronSignIns`).
 	writeElectronFixture(profile)
 	console.log(`[${engine}] Starting Bark Rune`)
-	const child = fork(join(import.meta.dirname, "smoke-main.js"), [], {
-		silent: true,
+	// The shell as it ships, compiled ahead of time (`scripts/rune.ts`), with a channel for the check site.
+	const shell = join(import.meta.dirname, process.platform === "win32" ? "smoke-main.exe" : "smoke-main")
+	const child = spawn(shell, [], {
+		stdio: ["pipe", "pipe", "pipe", "ipc"],
 		env: {
 			...process.env,
 			BARK_ENGINE: engine,

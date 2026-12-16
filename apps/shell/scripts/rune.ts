@@ -10,6 +10,11 @@ const mac = process.platform === "darwin"
 const windows = process.platform === "win32"
 if (!mac && process.platform !== "linux" && !windows) throw new Error("Unsupported Rune platform")
 if (!mac && process.env.BARK_CHROMIUM === "0") throw new Error("This platform requires Chromium")
+// The shell is compiled ahead of time, which Bun does from 1.5 (a canary build until it is released).
+if (!Bun.semver.satisfies(Bun.version, ">=1.5.0"))
+	throw new Error(
+		`Bark's shell compiles with Bun 1.5 or later (bun upgrade --canary); this is ${Bun.version}`,
+	)
 mkdirSync("dist/rune", { recursive: true })
 /**
  * Cargo's target folder. On Windows it is a short one outside the checkout, one per checkout: MSVC opens no
@@ -179,30 +184,45 @@ if (mac && chromium) {
 	symlinkSync(cefFramework(resolve("dist/rune/cef", dirname(dirname(found)))), join(frameworks, framework))
 }
 
-const app = await Bun.build({
-	plugins: [nativeOnly],
-	entrypoints: [
-		mac ? "src/macos/main.ts" : "src/desktop/main.ts",
-		...(smoke ? ["src/engine/trial/launcher.ts"] : []),
-		...(desktopSmoke ? ["src/desktop/smoke.ts"] : []),
-	],
-	outdir: "dist/rune",
-	naming: smoke ? "smoke-[name].js" : "[name].js",
-	target: "node",
-	format: "esm",
-	minify: { syntax: true },
-	// The icons a mod's widget names are drawn from Tabler's artwork, which the bundle carries.
-	banner: `/*! Tabler Icons\n${tablerLicense}*/`,
-	define: {
-		"process.env.BARK_TRIAL_SMOKE": smoke ? '"1"' : '"0"',
-		// The version an installed Bark says it is (`Desktop.version`); a run from the workspace says "dev".
-		"process.env.BARK_VERSION": JSON.stringify(shell.version),
-		"process.env.BARK_BETA": JSON.stringify(String(shell.beta)),
-	},
-})
-if (!app.success) throw new AggregateError(app.logs)
-if (desktopSmoke) run(["node", "dist/rune/smoke.js"])
-else if (smoke) {
+/** An executable's file name on this platform. */
+const executable = (name: string) => join("dist/rune", windows ? name + ".exe" : name)
+/**
+ * Compiles one of the shell's entries to a Bun executable ahead of time: its code, and the npm packages it
+ * imports, as machine code beside Bun's runtime, which is the shell's in place of Node. The executable finds
+ * what the build puts beside it in its own folder (`src/app-directory.ts`).
+ */
+const compile = async (entry: string, name: string, trial: boolean) => {
+	const built = await Bun.build({
+		plugins: [nativeOnly],
+		entrypoints: [entry],
+		// SAFETY: `aot` is Bun's ahead-of-time compiler (Bun 1.5, checked above), which @types/bun does not
+		// describe yet; the rest is CompileBuildOptions as typed.
+		compile: { outfile: executable(name), aot: true } as Bun.CompileBuildOptions,
+		minify: { syntax: true },
+		// The icons a mod's widget names are drawn from Tabler's artwork, which the executable carries.
+		banner: `/*! Tabler Icons\n${tablerLicense}*/`,
+		define: {
+			"process.env.BARK_TRIAL_SMOKE": trial ? '"1"' : '"0"',
+			// The version an installed Bark says it is (`Desktop.version`); a run from the workspace says "dev".
+			"process.env.BARK_VERSION": JSON.stringify(shell.version),
+			"process.env.BARK_BETA": JSON.stringify(String(shell.beta)),
+		},
+	})
+	if (!built.success) throw new AggregateError(built.logs)
+}
+if (desktopSmoke) {
+	await compile("src/desktop/smoke.ts", "smoke", false)
+	run([executable("smoke")])
+} else if (smoke) {
+	await compile("src/macos/main.ts", "smoke-main", true)
+	// The launcher is the trial's, not Bark's: Bun runs it as it is, and it starts the compiled shell.
+	const launcher = await Bun.build({
+		entrypoints: ["src/engine/trial/launcher.ts"],
+		outdir: "dist/rune",
+		naming: "smoke-launcher.js",
+		target: "bun",
+	})
+	if (!launcher.success) throw new AggregateError(launcher.logs)
 	const mark = await Bun.file("../../assets/brand/mark.svg").text()
 	const check = await Bun.file("src/engine/trial/check.html").text()
 	await Bun.write(
@@ -211,6 +231,8 @@ else if (smoke) {
 			.replace('document.querySelector("footer").hidden = false', "")
 			.replace("<!-- bark-mark -->", mark),
 	)
-	run(["node", "dist/rune/smoke-launcher.js", ...(chromium ? ["chromium"] : []), "webkit"])
-} else if (!process.argv.includes("--build-only"))
-	run(["node", "dist/rune/main.js", ...process.argv.slice(2)])
+	run([process.execPath, "dist/rune/smoke-launcher.js", ...(chromium ? ["chromium"] : []), "webkit"])
+} else {
+	await compile(mac ? "src/macos/main.ts" : "src/desktop/main.ts", "bark-shell", false)
+	if (!process.argv.includes("--build-only")) run([executable("bark-shell"), ...process.argv.slice(2)])
+}

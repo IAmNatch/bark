@@ -9,6 +9,7 @@
  * thing in space takes two more steps between: its face is pictured on its own, and the stage's script
  * is run in the page to draw the thing with that face on it (`stage/main.ts`).
  */
+import { appDirectory } from "../../app-directory.ts"
 import { type ImageFormat, MAX_PICTURE_BYTES, MAX_SHOT_BYTES, type StyledShot } from "@bark/control"
 import { join } from "node:path"
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect"
@@ -33,7 +34,7 @@ const PICTURES_READY =
  * The script that draws a thing in space (`stage/main.ts`), which the build puts next to `main.js`. The
  * page loads no script of its own: this one is run in it over the protocol.
  */
-const STAGE_SCRIPT = join(import.meta.dirname, "shot-stage.js")
+const STAGE_SCRIPT = join(appDirectory, "shot-stage.js")
 /** The page is looked at this many pixels a side to tell the stage what room its thing is in. */
 const GLANCE = 48
 /** The largest shot drawn: past it, one frame takes longer to draw and encode than a picture waits. */

@@ -1,11 +1,9 @@
+import { appDirectory } from "../../app-directory.ts"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join, sep } from "node:path"
 
-const helper = join(import.meta.dirname, "bark-security-key").replace(
-	`app.asar${sep}`,
-	`app.asar.unpacked${sep}`,
-)
+const helper = join(appDirectory, "bark-security-key").replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
 export const securityKeysAvailable = process.platform === "darwin" && existsSync(helper)
 
 const prompt = (origin: string, request: string, signal: AbortSignal) =>
