@@ -29,7 +29,7 @@ export const launchMode = (
 	const mode = (headless: boolean, reason: string): LaunchMode => ({ headless, reason, args: rest })
 	if (args.includes("--visible") || env.BARK_VISIBLE === "1") return mode(false, "asked to be visible")
 	if (args.includes("--headless") || env.BARK_HEADLESS === "1") return mode(true, "asked to be headless")
-	if (args.includes("--smoke")) return mode(true, "a smoke run")
+	if (args.includes("--smoke") || args.includes("--fuzz")) return mode(true, "a smoke run")
 	const agent = AGENT_VARIABLES.find((name) => (env[name] ?? "") !== "")
 	if (agent) return mode(true, `run by an agent (${agent} is set)`)
 	if (!terminal) return mode(true, "run from no terminal")

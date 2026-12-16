@@ -18,8 +18,12 @@ describe("launchMode", () => {
 		expect(launchMode([], { CI: "" }, true).headless).toBe(false)
 	})
 
-	it("hides a smoke run, from a terminal too", () => {
+	it("hides a smoke run, a fuzz run too, from a terminal too", () => {
 		expect(launchMode(["--smoke"], {}, true)).toMatchObject({ headless: true, args: ["--smoke"] })
+		expect(launchMode(["--fuzz", "--seed", "7"], {}, true)).toMatchObject({
+			headless: true,
+			args: ["--fuzz", "--seed", "7"],
+		})
 	})
 
 	it("shows any run asked to be visible, and takes the flag out of its arguments", () => {

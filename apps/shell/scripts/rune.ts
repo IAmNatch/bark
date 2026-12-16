@@ -16,6 +16,7 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 import { announce, launchMode } from "./headless.ts"
+import { fuzzEnvironment } from "../src/engine/trial/fuzz-options.ts"
 import shell from "../package.json" with { type: "json" }
 
 const mac = process.platform === "darwin"
@@ -139,7 +140,7 @@ if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
 if (mac && process.arch !== "arm64") throw new Error("Bark for Mac builds on Apple Silicon only")
 const time = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
 // The environment is passed as it is now: Bun gives a child the one it started with otherwise, without
-// what this script set since (`BARK_HEADLESS`).
+// what this script set since (`BARK_HEADLESS`, the fuzz mode's options from `fuzzEnvironment`).
 const run = (cmd: string[]) => {
 	const result = Bun.spawnSync(cmd, {
 		stdout: "inherit",
@@ -222,7 +223,17 @@ if (mac) swiftHelper("native/haptics.swift", "dist/rune/haptics")
 // Framework into `dist/rune/cef` (`CEF_PATH` in `.cargo/config.toml`), and the framework goes in `Frameworks/`
 // beside the executable's folder, as in an app bundle, where the native process and the browser look for it.
 // `BARK_CHROMIUM=0` builds WebKit alone, and a smoke run then checks WebKit's pages only (`trial/launcher.ts`).
-const smoke = mac && mode.args.includes("--smoke")
+/**
+ * `--fuzz [--seed N] [--minutes M] [--steps K]` is a smoke run that takes random steps after the first
+ * launch, in place of the scripted checks (`src/engine/trial/fuzz.ts`), with its options in the
+ * environment the run inherits.
+ */
+const fuzz = fuzzEnvironment(process.argv)
+if (fuzz) {
+	Object.assign(process.env, fuzz)
+	console.log("Fuzzing with seed", fuzz.BARK_FUZZ_SEED, "for", fuzz.BARK_FUZZ_MINUTES, "minutes")
+}
+const smoke = mac && (mode.args.includes("--smoke") || fuzz !== undefined)
 const desktopSmoke = !mac && mode.args.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
