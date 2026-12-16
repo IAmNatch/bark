@@ -22,6 +22,7 @@ import {
 	type SplitSide,
 	type TabId,
 	type TabZone,
+	todayBelow,
 	type ToastKind,
 	type ZoomDirection,
 } from "@bark/protocol"
@@ -431,6 +432,8 @@ export const makeTabMenus = ({
 						...swapItems(id, split.tabs),
 					]),
 		]
+		// As Arc's Archive Tabs Below: the Today tabs under this row go to the Archive, and ⇧⌘T brings them back.
+		const below = todayBelow(open.profile.order, open.profile.splits, id).map((placed) => placed.id)
 		showMenu(
 			"Tab",
 			[
@@ -474,6 +477,14 @@ export const makeTabMenus = ({
 				...(splitItems.length === 0 ? [] : [MenuItem.Separator(), ...splitItems]),
 				MenuItem.Separator(),
 				MenuItem.Action({ label: "Close Tab", run: () => closeAsking(id, true) }),
+				...(below.length === 0
+					? []
+					: [
+							MenuItem.Action({
+								label: "Archive Tabs Below",
+								run: () => archive(open.profile, below, "Archived", true),
+							}),
+						]),
 			],
 			x,
 			y,

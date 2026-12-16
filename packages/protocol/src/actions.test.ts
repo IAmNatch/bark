@@ -20,6 +20,7 @@ import {
 	ProfileId,
 	type Tab,
 	TabId,
+	todayBelow,
 } from "./index.ts"
 import { SIDEBAR_WIDTH } from "./sidebar.ts"
 
@@ -383,6 +384,20 @@ describe("actionAvailable", () => {
 		expect(clearedToday(tabs, [], TabId.make("a")).map((each) => each.id)).toEqual(["b", "c"])
 		expect(clearedToday(tabs, [split], TabId.make("a")).map((each) => each.id)).toEqual(["c"])
 		expect(clearedToday(tabs, [], TabId.make("d")).map((each) => each.id)).toEqual(["a", "b", "c"])
+	})
+
+	it("takes the Today tabs below the tab's row, leaving the rest of its split", () => {
+		const tabs = [tab("p", { zone: "Pinned" }), tab("a", {}), tab("b", {}), tab("c", {}), tab("d", {})]
+		const split = {
+			id: SplitId.make("s"),
+			tabs: [TabId.make("a"), TabId.make("c")],
+			sizes: [0.5, 0.5],
+			orientation: "Horizontal" as const,
+		}
+		expect(todayBelow(tabs, [], TabId.make("b")).map((each) => each.id)).toEqual(["c", "d"])
+		expect(todayBelow(tabs, [split], TabId.make("a")).map((each) => each.id)).toEqual(["b", "d"])
+		expect(todayBelow(tabs, [], TabId.make("d"))).toEqual([])
+		expect(todayBelow(tabs, [], TabId.make("p"))).toEqual([])
 	})
 
 	it("offers Reset Sidebar Width only once the sidebar was resized", () => {
