@@ -3,7 +3,15 @@
 As in Arc, while a tab other than the one on screen plays audio or video, a player sits at the sidebar's
 foot: the media's artwork, title and site, with play and pause, previous and next track, and mute. Click
 the artwork or the title to go to the tab. It shows the tab heard most recently, one still playing before
-one that was paused, and stays for a paused tab until the tab loads another page, sleeps or closes. A tab
+one that was paused, and stays for a paused tab until the tab loads another page, sleeps or closes.
+
+Only media a player is for makes one, as Chrome's media controls count it: a media
+element longer than 5 seconds, or with no end (a stream), that has played with sound, or a Media Session
+the page named. A muted clip looping in a header makes none until it is unmuted. A chat's
+chime or a calendar's ding is shorter, and a game's Web Audio reports no media at all: they light the
+tab's speaker but make no player, so nothing stays behind once they stop. A tab whose video is in
+Picture in Picture has no player while it floats, and has it back when the video returns to the page.
+The rule is `hasPlayer` in `apps/shell/src/now-playing.ts`. A tab
 row whose page is making sound shows a speaker; click it to mute the tab (a muted tab keeps a crossed-out
 speaker to unmute it). A tab left while it plays a video with sound floats the video in Picture in
 Picture, and takes it back on return. So does Bark itself: switching to another app, minimizing or hiding
@@ -11,19 +19,46 @@ the window floats the video on screen, and coming back to the window takes it ba
 
 The title, artist and artwork come from the page's Media Session when it sets one, and otherwise the
 player shows the tab's title and icon. The icon is drawn at its own size on a tile of its colour, not
-stretched to the artwork's, and it is also what shows when the artwork does not load. A script WebKit runs in each tab's page before the page's own, in the page's world
-(`apps/shell/src/engine/webkit/media-page.ts`, installed by `webkit/Pages.swift`), watches the session from inside
-the page and reports it from the top frame to the shell (`MediaReport`, on the `barkMedia` message handler);
+stretched to the artwork's, and it is also what shows when the artwork does not load. A script each engine runs in each tab's page before the page's own, in the page's world
+(`apps/shell/src/engine/media-page.ts`, installed by `webkit/Pages.swift` and Chromium's `Runtime.addBinding`),
+watches the session from inside the page and reports it from the top frame to the shell (`MediaReport`);
 the player's buttons call the handlers the page gave the session (`mediaAction`, run as a click). Without a handler, play and pause act on the page's media
 elements that make sound (a muted clip looping in a header is left alone); previous and next need the
 page's own, so they are dimmed without one. Artwork shows only from `http(s)` URLs. Media playing in a frame
-of another site (a YouTube player embedded in an article) reports nothing, so the player shows the tab,
-and plays and pauses the media in every frame.
+of another site (a YouTube player embedded in an article) says only whether it plays media a player is for
+and whether its video floats (`FrameMedia`, on `bark:frame-media`), so the player shows the tab. The player's play and pause, for a page with no handler of its own, are run by the shell in each frame
+itself, in a world of Bark's own apart from the page's (`Page.runInFrames`; a `WKContentWorld` on WebKit,
+an isolated world a frame on Chromium): each frame pauses what of its media sounds, or plays again what it
+paused, and the engine gives one answer a frame. The page cannot ask a frame inside it to pause or play,
+nor learn what one did. Only the play runs as the person's click on Chromium, so a pause gives no ad's
+frame the activation a popup needs; WebKit runs every script an app runs in a frame as a click. That world sees the frame's document, not the page's scripts, so a sound a frame
+plays out of its document (`new Audio()`) is not paused there; the main frame's is, by the media script.
+Each frame names itself, so an ad's frame with nothing to play takes
+nothing from the player's, and a frame that goes away says so. A page whose renderer crashed has no player.
+On Chromium the media script runs only in frames of the page's own process: a frame of another site,
+isolated in a process of its own, says nothing, as it is heard nothing on Chromium either (its sound
+comes from the same script), so such an embed makes no player there, and the player's pause and Pause
+All Media do not reach it either: they run in the frames of the page's process. WebKit runs the script,
+and the pause, in every frame.
 
-Protected video (Prime Video, Netflix, Disney+) uses Widevine DRM: Bark ships castLabs' Electron build
-(`+wvcus`), waits for Widevine's CDM (`components.whenReady()` in `ElectronEngine.ts`), VMP-signs packaged
-macOS and Windows builds with castLabs EVS, and grants `Bark Helper.app` `disable-library-validation` on
-macOS so Google's signed CDM loads under the hardened runtime.
+**Pause All Media**, in the command bar and the View menu, pauses what plays in every tab Bark has loaded,
+in every profile, and in the Little Arcs and Peek, through the page's own pause where it has one and in
+each frame of the page the engine reaches (above; Arc has none). It pauses and never plays: nothing resumes later,
+sleeping tabs are not woken to be paused, and no tab is selected. A toast says how many pages it paused,
+counting each page once: one whose frames paused something, or that said it was playing media (its
+player), whether or not its frames answer in two seconds. A game's Web Audio has nothing a pause reaches,
+and counts as none. With none, it says that nothing is playing. Each frame is paused before the page's
+own pause, so what the main frame plays is counted, a Little Arc's or Peek's too. As every toast, it does not show under
+an overlay such as Peek, whose page is paused all the same. A song keeps its player however many short sounds the page plays after it: the page forgets
+sounds past the last 16 it played, the short ones first.
+
+Protected video uses DRM. Chromium pages play Widevine (`EngineCapabilities.widevine`): CEF ships no CDM,
+so `bark-chromium` lets Chromium's component updater fetch Google's Widevine CDM, and nothing else, into
+the Chromium folder's `WidevineCdm` on first launch, and register it on later ones; a page loaded before
+it arrived may need loading again. CEF's builds decode no H.264 or AAC, so a site that streams only those
+belongs in WebKit, and without castlabs' VMP signing Widevine plays at L3 and sites may lower its quality
+([Stage 4](rune-chromium.md#stage-4-widevine-done-with-two-limits)). Sites that play through FairPlay
+(Netflix, Disney+) open in WebKit pages (`site-engines.ts`).
 
 ## Protected media in WebKit
 

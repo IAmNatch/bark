@@ -5,15 +5,18 @@
  * Session, and runs the player's buttons through the handlers the page gave the session, or, for play and
  * pause without one, on the media elements it has seen play.
  *
- * Every frame runs it. Only the main frame reports Media Session metadata, and the native side drops a
- * report from any other; any frame says that its video went back to its tab.
+ * Every frame runs it. Only the main frame reports Media Session metadata; a frame inside the page says only
+ * whether it plays something a player is for and whether its video is in Picture in Picture (`frameMedia`),
+ * and any frame says that its video went back to its tab. WebKit's side drops a `media` report from any
+ * other frame and a `frameMedia` one from the main frame; Chromium's binding does not say which frame
+ * called it, so there a frame's script could say either. The shell decodes both as any page's word.
  *
  * BOUNDARY: the report crosses to the shell as the page shaped it, and a page can call the handler
  * itself: the shell decodes it with `MediaReport` from `@bark/protocol`.
  */
 
-/** What the page tells the shell: `media` with a report, or `backToTab`. */
-type Post = (channel: "media" | "backToTab", payload?: unknown) => void
+/** What the page tells the shell: `media` with a report, `frameMedia` from a frame inside it, or `backToTab`. */
+type Post = (channel: "media" | "frameMedia" | "backToTab", payload?: unknown) => void
 
 /** Each engine installs this function by source at document start. Keep it self-contained. */
 export const installMedia = () => (post: Post) => {
@@ -46,8 +49,105 @@ export const installMedia = () => (post: Post) => {
 		true,
 	)
 
-	// A frame inside the page reports nothing the shell would use: it hears the main frame only.
-	if (window !== window.top) return
+	/**
+	 * Media a player is for, as Chrome's media session counts it: longer than 5 s (`FrameMedia.lasting`), or
+	 * with no end, as a stream, and heard: a muted clip looping in a page's header is not one. A chat's chime
+	 * is shorter; media not loaded yet says when its length comes. Once heard, it stays one while paused.
+	 */
+	const heardLasting = new WeakSet<HTMLMediaElement>()
+	const lasting = (element: HTMLMediaElement) => {
+		if (element.duration > 5 && !element.paused && !element.muted && element.volume > 0)
+			heardLasting.add(element)
+		return heardLasting.has(element)
+	}
+	const inPictureInPicture = () => document.pictureInPictureElement != null
+	/**
+	 * Lets go of elements past 16, so a page's sound effects aren't held: those that are no lasting media
+	 * first, oldest first, so a song still playing stays past the chimes played after it.
+	 */
+	const trim = (
+		elements: Set<HTMLMediaElement>,
+		newest: HTMLMediaElement,
+		drop: (element: HTMLMediaElement) => void,
+	) => {
+		while (elements.size > 16) {
+			const known = [...elements]
+			const oldest = known.find((element) => element !== newest && !lasting(element)) ?? known[0]
+			if (oldest === undefined) return
+			drop(oldest)
+		}
+	}
+
+	/** Playing and heard: a muted clip looping in a page's header is neither paused nor resumed. */
+	const sounding = (element: HTMLMediaElement) =>
+		!element.paused && !element.ended && !element.muted && element.volume > 0
+
+	// A frame inside the page says only whether it plays something a player is for, and whether its video is
+	// in Picture in Picture: a player embedded from another site has its tab's card, with the tab's title.
+	// Each frame says it under a name of its own, so two frames' reports stand apart, and takes it back as its
+	// document goes.
+	if (window !== window.top) {
+		const frame = Math.random().toString(36).slice(2) + performance.now().toString(36)
+		/** The media elements of the frame that played, oldest first, a few at most (`trim`). */
+		const played = new Set<HTMLMediaElement>()
+		let wasLasting = false
+		let floating = false
+		const say = () => post("frameMedia", { frame, lasting: wasLasting, pictureInPicture: floating })
+		const tell = () => {
+			// Each is weighed, so every one heard is marked so (`lasting`), not only those up to the first.
+			const lastingNow = [...played].map(lasting).includes(true)
+			const floatingNow = inPictureInPicture()
+			if (lastingNow === wasLasting && floatingNow === floating) return
+			wasLasting = lastingNow
+			floating = floatingNow
+			say()
+		}
+		const FRAME_EVENTS = ["play", "durationchange", "volumechange"]
+		const drop = (element: HTMLMediaElement) => {
+			played.delete(element)
+			for (const type of FRAME_EVENTS) element.removeEventListener(type, tell)
+			element.removeEventListener("emptied", frameEmptied)
+		}
+		/** Its media unloaded: what it loads next is weighed afresh, as in the page (`emptied`). */
+		function frameEmptied(this: HTMLMediaElement) {
+			drop(this)
+			heardLasting.delete(this)
+			tell()
+		}
+		const keep = (element: HTMLMediaElement) => {
+			if (played.delete(element)) return void played.add(element)
+			played.add(element)
+			for (const type of FRAME_EVENTS) element.addEventListener(type, tell)
+			element.addEventListener("emptied", frameEmptied)
+			trim(played, element, drop)
+		}
+		document.addEventListener(
+			"play",
+			(event) => {
+				if (event.target instanceof HTMLMediaElement) keep(event.target)
+				tell()
+			},
+			true,
+		)
+		const playFrame = HTMLMediaElement.prototype.play
+		HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+			keep(this)
+			const playing = playFrame.call(this)
+			// An element out of the document (`new Audio()`) says nothing to the document's listener.
+			queueMicrotask(tell)
+			return playing
+		}
+		for (const type of ["enterpictureinpicture", "leavepictureinpicture"])
+			document.addEventListener(type, tell, true)
+		// The frame's document goes (it navigates, or the page takes the frame away): its report goes with it.
+		window.addEventListener("pagehide", () => {
+			if (!wasLasting && !floating) return
+			wasLasting = false
+			floating = false
+			say()
+		})
+		return
+	}
 	const session = navigator.mediaSession
 	if (session === undefined) return
 	const handlers = new Map<string, MediaSessionActionHandler>()
@@ -68,10 +168,6 @@ export const installMedia = () => (post: Post) => {
 			)
 		return [...artwork].sort((a, b) => area(b) - area(a))[0]?.src ?? null
 	}
-
-	/** Playing and heard: a muted clip looping in a page's header is neither paused nor resumed. */
-	const sounding = (element: HTMLMediaElement) =>
-		!element.paused && !element.ended && !element.muted && element.volume > 0
 
 	/** What the page last gave `setPositionState`, and when, or `null` when it gave nothing or cleared it. */
 	let positionState: { position: number; duration: number; rate: number; at: number } | null = null
@@ -99,6 +195,9 @@ export const installMedia = () => (post: Post) => {
 		return {
 			...timing(),
 			video: current() instanceof HTMLVideoElement,
+			// Each is weighed, so every one heard is marked so (`lasting`), not only those up to the first.
+			lasting: known.map(lasting).includes(true) || metadata != null,
+			pictureInPicture: inPictureInPicture(),
 			title: metadata?.title ?? "",
 			artist: metadata?.artist ?? "",
 			album: metadata?.album ?? "",
@@ -122,7 +221,16 @@ export const installMedia = () => (post: Post) => {
 	}
 
 	// Where it is and how long it runs change with these; `timeupdate` is not one, as the player counts on.
-	const EVENTS = ["play", "pause", "ended", "seeked", "ratechange", "durationchange", "loadedmetadata"]
+	const EVENTS = [
+		"play",
+		"pause",
+		"ended",
+		"seeked",
+		"ratechange",
+		"durationchange",
+		"loadedmetadata",
+		"volumechange",
+	]
 	const forget = (element: HTMLMediaElement) => {
 		elements.delete(element)
 		for (const type of EVENTS) element.removeEventListener(type, changed)
@@ -131,18 +239,17 @@ export const installMedia = () => (post: Post) => {
 	/** An element whose media is unloaded holds nothing to play again; it comes back if it plays. */
 	function emptied(this: HTMLMediaElement) {
 		forget(this)
+		// What it loads next (a chime after a song) is weighed afresh.
+		heardLasting.delete(this)
 		changed()
 	}
-	/** Keeps the element, last, and lets go of the oldest past a few, so a page's sound effects aren't held. */
+	/** Keeps the element, last, and lets go of others past a few (`trim`). */
 	const heard = (element: HTMLMediaElement) => {
 		if (elements.delete(element)) return void elements.add(element)
 		elements.add(element)
 		for (const type of EVENTS) element.addEventListener(type, changed)
 		element.addEventListener("emptied", emptied)
-		for (const oldest of elements) {
-			if (elements.size <= 16) break
-			forget(oldest)
-		}
+		trim(elements, element, forget)
 	}
 	// Media events don't bubble, but a capturing listener on the document hears those in it.
 	document.addEventListener(
@@ -159,6 +266,8 @@ export const installMedia = () => (post: Post) => {
 		heard(this)
 		return play.call(this)
 	}
+	for (const type of ["enterpictureinpicture", "leavepictureinpicture"])
+		document.addEventListener(type, changed, true)
 
 	const prototype = MediaSession.prototype
 	const setActionHandler = prototype.setActionHandler

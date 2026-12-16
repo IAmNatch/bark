@@ -5,6 +5,37 @@ import { installMedia } from "./media-page.ts"
 
 type Listener = (event: { readonly target: unknown }) => void
 
+/** The page's window, as the media script uses it: its events, its top, and the hooks it hangs on it. */
+interface PageWindow {
+	addEventListener: (type: string, listener: (event: MessageLike) => void) => void
+	removeEventListener: (type: string, listener: (event: MessageLike) => void) => void
+	postMessage?: (data: PostedMessage) => void
+	/** Hands `event` to the window's message listeners: what the fixture's `postMessage` does. */
+	dispatch?: (event: MessageLike) => void
+	frames?: Array<PageWindow>
+	parent?: PageWindow
+	top?: unknown
+	[hook: symbol]: unknown
+}
+
+/** A message one window posts another: here, what a page might forge to reach its frames' media. */
+interface PostedMessage {
+	readonly [field: string]: string | boolean
+}
+
+/** A message between windows, as the script reads one. */
+interface MessageLike {
+	readonly data?: unknown
+	readonly source?: PageWindow
+}
+
+/** Puts `child` in a frame of `parent`: the parent posts to it a moment later, as `postMessage` does. */
+const link = (parent: PageWindow, child: PageWindow) => {
+	parent.frames = [child]
+	child.parent = parent
+	child.postMessage = (data) => void setTimeout(() => child.dispatch?.({ data, source: parent }), 0)
+}
+
 /**
  * A page with just enough of the DOM for the script: media elements, a Media Session and Picture in
  * Picture's events, running the same self-contained source WebKit injects. Timers run when `later` says.
@@ -38,7 +69,8 @@ const page = (top = true) => {
 			)
 		}
 		emit(type: string) {
-			fire(type, this)
+			// An element in no document (`new Audio()`) tells only its own listeners.
+			if (this.isConnected) fire(type, this)
 			for (const listener of this.listeners.get(type) ?? []) listener.call(this)
 		}
 		play() {
@@ -72,7 +104,7 @@ const page = (top = true) => {
 	}
 	let exits = 0
 	class Document {
-		pictureInPictureElement = null
+		pictureInPictureElement: HTMLMediaElement | null = null
 		exitPictureInPicture() {
 			exits++
 			return Promise.resolve()
@@ -83,7 +115,19 @@ const page = (top = true) => {
 	}
 	const session = new MediaSession()
 	const document = new Document()
-	const window: Record<PropertyKey, unknown> = {}
+	const windowListeners = new Map<string, Array<(event: MessageLike) => void>>()
+	const window: PageWindow = {
+		addEventListener: (type, listener) =>
+			void windowListeners.set(type, [...(windowListeners.get(type) ?? []), listener]),
+		removeEventListener: (type, listener) =>
+			void windowListeners.set(
+				type,
+				(windowListeners.get(type) ?? []).filter((each) => each !== listener),
+			),
+		dispatch: (event: MessageLike) => {
+			for (const listener of windowListeners.get("message") ?? []) listener(event)
+		},
+	}
 	window.top = top ? window : {}
 	runInNewContext(`(${installMedia.toString()})()(post)`, {
 		window,
@@ -95,6 +139,7 @@ const page = (top = true) => {
 		navigator: { mediaSession: session },
 		performance: { now: () => clock },
 		setTimeout: (run: () => void) => timers.push(run),
+		clearTimeout: () => {},
 		queueMicrotask,
 		post: (channel: string, payload: unknown) => posts.push([channel, payload]),
 	})
@@ -119,6 +164,12 @@ const page = (top = true) => {
 		later,
 		fire,
 		exits: () => exits,
+		leave: () => {
+			for (const listener of windowListeners.get("pagehide") ?? []) listener({})
+		},
+		/** How many listeners the script gave the window for `type`. */
+		listening: (type: string) => windowListeners.get(type)?.length ?? 0,
+		window,
 		audio: () => new HTMLMediaElement(),
 		video: () => new HTMLVideoElement(),
 	}
@@ -160,6 +211,8 @@ describe("The media page script", () => {
 					duration: null,
 					rate: 1,
 					video: false,
+					lasting: true,
+					pictureInPicture: false,
 				},
 			],
 		])
@@ -226,12 +279,194 @@ describe("The media page script", () => {
 		expect(song.currentTime).toBe(0)
 	})
 
-	it("reports nothing of a frame inside the page", async () => {
-		const { posts, session, audio } = page(false)
+	// A chat's chime or a page's Web Audio makes sound, and no player.
+	it("calls a chime no lasting media, and a song or a stream lasting", async () => {
+		const { posts, audio } = page()
+		const chime = audio()
+		await chime.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: false }])
+		chime.duration = 1.2
+		chime.emit("durationchange")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: false }])
+		const song = audio()
+		song.duration = 180
+		await song.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true }])
+		const { posts: radio, audio: radioAudio } = page()
+		const stream = radioAudio()
+		stream.duration = Number.POSITIVE_INFINITY
+		await stream.play()
+		await settle()
+		expect(radio.at(-1)).toMatchObject(["media", { lasting: true }])
+	})
+
+	it("says when its video is in Picture in Picture", async () => {
+		const { posts, document, video, fire } = page()
+		const film = video()
+		film.duration = 600
+		await film.play()
+		document.pictureInPictureElement = film
+		fire("enterpictureinpicture", film)
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { pictureInPicture: true }])
+		document.pictureInPictureElement = null
+		fire("leavepictureinpicture", film)
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { pictureInPicture: false }])
+	})
+
+	it("says of a frame inside the page only whether it plays a player's media, and floats it", async () => {
+		const { posts, session, document, audio, video, fire, leave } = page(false)
 		session.playbackState = "playing"
+		session.metadata = { title: "Not the frame's to say" }
 		await audio().play()
 		await settle()
 		expect(posts).toEqual([])
+		const film = video()
+		await film.play()
+		film.duration = 240
+		film.emit("durationchange")
+		expect(posts).toEqual([
+			["frameMedia", { frame: expect.any(String), lasting: true, pictureInPicture: false }],
+		])
+		document.pictureInPictureElement = film
+		fire("enterpictureinpicture", film)
+		expect(posts.at(-1)).toMatchObject(["frameMedia", { lasting: true, pictureInPicture: true }])
+		// Nothing new: nothing said again.
+		await film.play()
+		await settle()
+		expect(posts).toHaveLength(2)
+		// The frame's document goes, and its report with it.
+		leave()
+		expect(posts.at(-1)).toMatchObject(["frameMedia", { lasting: false, pictureInPicture: false }])
+	})
+
+	it("hears a song a frame plays out of its document", async () => {
+		const { posts, audio } = page(false)
+		const song = audio()
+		song.duration = 200
+		song.isConnected = false
+		await song.play()
+		await settle()
+		expect(posts).toEqual([
+			["frameMedia", { frame: expect.any(String), lasting: true, pictureInPicture: false }],
+		])
+	})
+
+	// A muted clip looping in a page's header is no player, and a chime beside it must not make one.
+	it("calls a muted looping clip no lasting media until it is heard", async () => {
+		const { posts, video } = page()
+		const clip = video()
+		clip.duration = 15
+		clip.muted = true
+		await clip.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: false }])
+		clip.muted = false
+		clip.emit("volumechange")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true }])
+		// Paused, it was heard: still a player.
+		clip.pause()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true }])
+	})
+
+	it("keeps a song still playing a player past the chimes played after it", async () => {
+		const { posts, audio } = page()
+		const song = audio()
+		song.duration = 180
+		await song.play()
+		for (let n = 0; n < 16; n++) {
+			const chime = audio()
+			chime.duration = 1
+			chime.isConnected = false
+			await chime.play()
+			chime.pause()
+		}
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true, playing: true }])
+	})
+
+	// Fable's review of #89: the page asked its frames to pause and play by message, which any page could
+	// forge to pause or play again a frame of another site, or learn whether it sounds. The shell runs the
+	// pause in each frame itself (`media.ts`), where the page cannot reach.
+	it("leaves a frame's media alone whatever the page above it posts, and gives the page no way to it", async () => {
+		const article = page()
+		const embed = page(false)
+		link(article.window, embed.window)
+		const film = embed.video()
+		film.duration = 600
+		await film.play()
+		// No entry point on the page, and no ear for messages in the frame: nothing a page posts is heard.
+		expect(article.window[Symbol.for("bark.frames")]).toBeUndefined()
+		expect([article.listening("message"), embed.listening("message")]).toEqual([0, 0])
+		embed.window.postMessage?.({ "bark:media-relay": "ask", ask: "forged", action: "pause" })
+		await settle()
+		expect(film.paused).toBe(false)
+	})
+
+	// Fable's review of #89: a frame weighed its media only up to the first lasting one, so a video heard
+	// after a song was never marked heard, and the frame lost its player when the song unloaded.
+	it("keeps a frame's heard video a player once the song before it unloads", async () => {
+		const { posts, audio, video } = page(false)
+		const song = audio()
+		song.duration = 200
+		await song.play()
+		const clip = video()
+		clip.duration = 60
+		await clip.play()
+		song.pause()
+		clip.pause()
+		song.emit("emptied")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["frameMedia", { lasting: true }])
+	})
+
+	it("keeps a heard video a player once the song before it unloads", async () => {
+		const { posts, audio, video } = page()
+		const song = audio()
+		song.duration = 200
+		await song.play()
+		const clip = video()
+		clip.duration = 60
+		await clip.play()
+		song.pause()
+		clip.pause()
+		song.emit("emptied")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true }])
+	})
+
+	it("weighs a frame's element afresh when it loads a chime after a song", async () => {
+		const { posts, audio } = page(false)
+		const sound = audio()
+		sound.duration = 200
+		await sound.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["frameMedia", { lasting: true }])
+		sound.pause()
+		sound.emit("emptied")
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["frameMedia", { lasting: false }])
+	})
+
+	it("weighs an element afresh when it loads a chime after a song", async () => {
+		const { posts, audio } = page()
+		const sound = audio()
+		sound.duration = 200
+		await sound.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: true }])
+		sound.pause()
+		sound.emit("emptied")
+		sound.duration = 1.2
+		await sound.play()
+		await settle()
+		expect(posts.at(-1)).toMatchObject(["media", { lasting: false }])
 	})
 
 	it("says a video went back to its tab only when it left Picture in Picture still playing", async () => {

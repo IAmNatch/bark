@@ -171,7 +171,20 @@ type Request =
 	 * `gesture` runs `code`, an expression, as if the person had clicked, and waits for the promise it may
 	 * give. `awaitPromise` waits for the result without a gesture.
 	 */
-	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean; awaitPromise?: boolean }
+	| {
+			op: "script"
+			id: number
+			code: string
+			world?: number
+			gesture?: boolean
+			awaitPromise?: boolean
+			/**
+			 * Runs `code` in every frame the host reaches, in a world of its own apart from the page's, waiting
+			 * for its promise, as a click only with `gesture`, and answers a list: each frame's result, or
+			 * `null` where it could not run.
+			 */
+			frames?: boolean
+	  }
 	| {
 			op: "clear"
 			id: number
@@ -441,11 +454,12 @@ export type Event = typeof Event.Type
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
 
 /**
- * Page scripts can report media, request a return to their tab and say their Widevine failed. Other
- * messages belong to the UI.
+ * Page scripts can report media, a frame's too, request a return to their tab and say their Widevine
+ * failed. Other messages belong to the UI.
  */
 export const PAGE_CHANNELS: ReadonlySet<string> = new Set([
 	Channel.media,
+	Channel.frameMedia,
 	Channel.backToTab,
 	Channel.widevine,
 ])
