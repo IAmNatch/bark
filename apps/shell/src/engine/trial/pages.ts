@@ -837,3 +837,114 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 	yield* until("the button to go", () => extension()?.pinned === false)
 	console.log("An extension's popup hung below its button, inside the window, in each address bar")
 })
+
+/**
+ * A key typed in the smoke window as a person types it (`testKey`): queued with AppKit, so Bark's
+ * shortcuts, the menu bar and the views each meet it on its way to whatever has the keyboard. `key` is
+ * what it types, `code` its macOS key code, `modifiers` the ⌘⇧⌥⌃ held, and `unmodified` what it types
+ * without them when that differs.
+ */
+export type PageKey = (key: string, code: number, modifiers?: string, unmodified?: string) => void
+
+/** What a page heard of a key, as the check's listener writes each down: `key code meta shift`. */
+const heard = (key: string, code: string, meta: boolean, shift = false) => [key, code, meta, shift].join(" ")
+
+/**
+ * A site's own shortcuts reach its page, as in Chrome or Safari: ⌘K (GitHub's command palette), ⌘Enter,
+ * ⌘B, `/` and `?`, with `metaKey` and the key it types, once the page has the keyboard. The page gets it
+ * by a click, after a switch to another tab and back, and after the palette opens and closes. Bark's own
+ * shortcuts (⌘S, ⌘T, ⌃⇥) are Bark's, and the page never hears them. Each key goes through AppKit as a
+ * person's does, never into the page: a key a script dispatches or one handed to Bark's shortcuts alone
+ * (`testShortcut`) cannot show where AppKit sends it.
+ *
+ * Bark gives a tab it switches to the keyboard itself (`Page.focus`): Chromium's once went to CEF's view
+ * around the page, which hands a key to nothing, and a site's shortcuts were dead until the page was
+ * clicked. The click here works in a hidden window too. The page and the tabs are left as they were.
+ */
+export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
+	page: Page,
+	click: PageClick,
+	type: PageKey,
+) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const count = browser.state().tabs.length
+	if (home === null || browser.contentsOf(home) !== page)
+		return yield* Effect.die("The check site is not the tab in front")
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	// Every keydown the page hears, before any of its own handlers: what a site's shortcut listens for.
+	yield* page.run(
+		`(()=>{window.barkCheckKeys=[];if(!window.barkCheckKeysOn){window.barkCheckKeysOn=true;addEventListener("keydown",(e)=>{window.barkCheckKeys.push([e.key,e.code,e.metaKey,e.shiftKey].join(" "))},true)}return true})()`,
+	)
+	const keys = page
+		.run(`window.barkCheckKeys.join("|")`)
+		.pipe(Effect.map((said) => (typeof said === "string" && said !== "" ? said.split("|") : [])))
+	const clear = page.run("(()=>{window.barkCheckKeys=[];return true})()")
+	/** Types `key` until the page hears `expected`: the keyboard may land a frame after what gave it. */
+	const reaches = (what: string, expected: string, send: () => void) =>
+		clear.pipe(
+			Effect.andThen(Effect.sync(send)),
+			Effect.andThen(Effect.sleep(150)),
+			Effect.andThen(keys),
+			Effect.repeat({ until: (said) => said.includes(expected), times: 30 }),
+			Effect.flatMap((said) =>
+				said.includes(expected)
+					? Effect.void
+					: Effect.die(`The page never heard ${what}: it heard ${said.join(", ") || "nothing"}`),
+			),
+		)
+	const siteKeys = (when: string) =>
+		Effect.gen(function* () {
+			yield* reaches("⌘K " + when, heard("k", "KeyK", true), () => type("k", 40, "⌘"))
+			yield* reaches("⌘Enter " + when, heard("Enter", "Enter", true), () => type("\r", 36, "⌘"))
+			yield* reaches("⌘B " + when, heard("b", "KeyB", true), () => type("b", 11, "⌘"))
+			yield* reaches("/ " + when, heard("/", "Slash", false), () => type("/", 44))
+			yield* reaches("? " + when, heard("?", "Slash", false, true), () => type("?", 44, "⇧", "/"))
+		})
+
+	// The page takes the keyboard as a person gives it: a click on it.
+	yield* page.run(
+		`(()=>{const d=document.createElement("div");d.id="bark-check-keys";d.style.cssText=${JSON.stringify(TARGET)};document.body.appendChild(d);return true})()`,
+	)
+	click(page, 80, 40)
+	yield* siteKeys("after a click on the page")
+
+	// Bark's own shortcut is Bark's: the sidebar goes and comes back, and the page hears neither press.
+	const visible = browser.state().sidebarVisible
+	yield* clear
+	type("s", 1, "⌘")
+	yield* until("⌘S to toggle the sidebar", () => browser.state().sidebarVisible !== visible)
+	type("s", 1, "⌘")
+	yield* until("⌘S to toggle the sidebar back", () => browser.state().sidebarVisible === visible)
+	const leaked = (yield* keys).filter((each) => each.startsWith("s KeyS"))
+	if (leaked.length > 0) return yield* Effect.die("Bark's ⌘S reached the page too: " + leaked.join(", "))
+
+	// Away to the next tab with ⌃⇥ and back with ⌃⇧⇥: the page has the keyboard again, as in Chrome.
+	const away = browser.openTab("about:blank", false, "Today")
+	yield* until("the tab behind to be listed", () => browser.state().tabs.length === count + 1)
+	type("\t", 48, "⌃")
+	yield* until("⌃⇥ to switch tabs", () => browser.activeTabId() !== home)
+	type("\t", 48, "⌃⇧")
+	yield* until("⌃⇧⇥ to switch back", () => browser.activeTabId() === home)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: away }))
+	yield* until("the other tab to close", () => browser.state().tabs.length === count)
+	yield* siteKeys("after switching tabs")
+
+	// The palette opens with ⌘T and closes with Escape: the keyboard goes back to the page.
+	type("t", 17, "⌘")
+	yield* until("⌘T to open the palette", () => browser.state().overlay !== null)
+	type("\u{1b}", 53)
+	yield* until("Escape to close the palette", () => browser.state().overlay === null)
+	yield* siteKeys("after the palette closed")
+
+	yield* page.run(`(()=>{document.getElementById("bark-check-keys")?.remove();return true})()`)
+	console.log(
+		"⌘K, ⌘Enter, ⌘B, / and ? reached the page clicked, after a tab switch and after the palette;",
+		"Bark's ⌘S, ⌘T and ⌃⇥ stayed Bark's",
+	)
+})

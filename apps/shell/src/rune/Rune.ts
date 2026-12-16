@@ -48,6 +48,7 @@ import {
 	checkCookieSync,
 	checkElectronSignIns,
 	checkExtensionPopup,
+	checkPageKeys,
 	checkPages,
 	checkScrolledDraw,
 	checkWidevine,
@@ -585,6 +586,17 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					// A move needs no window on screen.
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testMove", id: target.id, x, y, ...pressedIn(target) })),
+				)
+				// A site's shortcuts reach its page, and Bark's stay Bark's, typed as a person types them. The
+				// page is clicked in a hidden window too: AppKit hands it a press however the window is shown.
+				yield* checkPageKeys(
+					page,
+					(target, x, y) =>
+						write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) })),
+					(key, code, modifiers = "", unmodified) =>
+						write(
+							JSON.stringify({ op: "testKey", id: windowId, key, code, modifiers, unmodified }),
+						),
 				)
 				yield* checkScrolledDraw(page)
 				yield* checkElectronSignIns(page)

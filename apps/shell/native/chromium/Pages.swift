@@ -238,8 +238,10 @@ private func chromiumPage(_ cmd: Object) {
     view?.layer?.masksToBounds = true
   case "focus":
     guard let view else { return }
-    view.window?.makeFirstResponder(view.subviews.first ?? view)
+    let focused = focusPage(view)
     forward(nil)
+    // A tab just opened may have no renderer's view yet: it is looked for again once Chromium focused it.
+    if !focused { DispatchQueue.main.async { _ = focusPage(view) } }
   case "dispose":
     // The container leaves the window now, and is let go once Chromium's browser is gone from it.
     chromiumDismiss(id)
@@ -250,6 +252,25 @@ private func chromiumPage(_ cmd: Object) {
   case "background": break
   default: forward(nil)
   }
+}
+
+/// Gives the page in `view` the keyboard, as a click on it does: the view of the renderer that draws it
+/// (Chromium's `RenderWidgetHostViewCocoa`), which hands each key to the page, its shortcuts with ⌘ too.
+/// CEF's own views around it (`CefBrowserHostView`, `WebContentsViewCocoa`) take the keyboard but hand a
+/// key to nothing, and `set_focus` leaves AppKit's first responder where it is. Whether the renderer's view
+/// was found: until it is, CEF's view has the keyboard.
+private func focusPage(_ view: ChromiumView) -> Bool {
+  guard let window = view.window else { return false }
+  func renderer(_ inside: NSView) -> NSView? {
+    for child in inside.subviews {
+      if NSStringFromClass(type(of: child)) == "RenderWidgetHostViewCocoa" { return child }
+      if let found = renderer(child) { return found }
+    }
+    return nil
+  }
+  let found = renderer(view)
+  if window.firstResponder !== found { window.makeFirstResponder(found ?? view.subviews.first ?? view) }
+  return found != nil
 }
 
 /// A smoke run's press on the page, delivered by AppKit as a person's is, as on a WebKit page: what a
