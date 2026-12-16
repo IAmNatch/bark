@@ -54,6 +54,18 @@ unsafe extern "C" {
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_listen_links();
+    fn bark_headless();
+}
+
+/// Whether this run is headless (`BARK_HEADLESS=1`, `Headless.swift`): a smoke run, a test or an agent's,
+/// beside a person's own work. It shows nothing and never becomes the active app. The offscreen tools
+/// (`--fixture`, `--stream`: the gesture replays and the benchmark) always are.
+fn headless() -> bool {
+    std::env::var_os("BARK_HEADLESS").is_some_and(|v| v == "1")
+        || matches!(
+            std::env::args().nth(1).as_deref(),
+            Some("--fixture" | "--stream")
+        )
 }
 
 /// What a line from the host asks of the window.
@@ -1611,6 +1623,15 @@ fn main() {
     if let Some(code) = bark_chromium::child() {
         std::process::exit(code);
     }
+    // Before AppKit starts, so nothing of it shows or activates (`Headless.swift`, which reads the
+    // variable).
+    #[cfg(target_os = "macos")]
+    if headless() {
+        // SAFETY: first in `main`, before this process starts any thread that reads the environment.
+        unsafe { std::env::set_var("BARK_HEADLESS", "1") };
+        // SAFETY: on the main thread, before any other AppKit call.
+        unsafe { bark_headless() };
+    }
     // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
     // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.
     #[cfg(target_os = "macos")]
@@ -1707,6 +1728,8 @@ fn main() {
             drag_regions: true,
             ..Chrome::DEFAULT
         });
+    // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
+    let app = if headless() { app.accessory() } else { app };
     #[cfg(not(target_os = "macos"))]
     let app = app
         .keep_running()

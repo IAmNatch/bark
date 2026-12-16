@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import BarkHost
 import QuartzCore
 
 // Rune paints the complete cover. Mask only its transparent overlay surface so
@@ -15,6 +16,8 @@ final class IntroEffects {
   private var player: AVAudioPlayer?
   private var specks: [CGImage] = []
   private let smoke = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
+  /// A smoke run or a headless one plays the intro without a sound.
+  private var muted: Bool { smoke || headless }
   private var opening = false
   private var duration = 0.8
   private var covered = false
@@ -33,7 +36,7 @@ final class IntroEffects {
         if let player {
           if player.isPlaying { player.stop() }
           if player.currentTime > 0 { player.currentTime = 0 }
-          player.volume = smoke ? 0 : 1
+          player.volume = muted ? 0 : 1
           player.prepareToPlay()
         }
       case "play":
