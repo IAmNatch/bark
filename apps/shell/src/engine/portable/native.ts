@@ -128,6 +128,7 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 			Maximized: chromeEvents.dispatch,
 			Minimized: chromeEvents.dispatch,
 			Resigned: chromeEvents.dispatch,
+			Sight: chromeEvents.dispatch,
 			Shortcut: chromeEvents.dispatch,
 			Close: chromeEvents.dispatch,
 		},
@@ -198,6 +199,7 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 					Maximized: constVoid,
 					Minimized: constVoid,
 					Resigned: constVoid,
+					Sight: constVoid,
 					Shortcut: constVoid,
 					Resource: constVoid,
 					// Only the in-process UI may publish commands or fetch privileged profile resources.

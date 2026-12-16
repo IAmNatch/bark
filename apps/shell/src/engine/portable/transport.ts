@@ -138,6 +138,8 @@ type ChromeCommand =
 	| { op: "resource"; id: number; mime: string; data: string }
 	/** The bar under the app's icon: none, one that only says something is arriving (`null`), or a share. */
 	| { op: "dockProgress"; id: number; shown: boolean; value: number | null }
+	/** Asks the window server what of window `id` is in sight, answered by `Sight`. */
+	| { op: "sight"; id: number }
 
 /** Everything said down a host's line, on a host that carries pages and chrome on one. */
 export type Command = PageCommand | ChromeCommand
@@ -171,7 +173,20 @@ type Request =
 	 * `gesture` runs `code`, an expression, as if the person had clicked, and waits for the promise it may
 	 * give. `awaitPromise` waits for the result without a gesture.
 	 */
-	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean; awaitPromise?: boolean }
+	| {
+			op: "script"
+			id: number
+			code: string
+			world?: number
+			gesture?: boolean
+			awaitPromise?: boolean
+			/**
+			 * Runs `code` in every frame the host reaches, in a world of its own apart from the page's, waiting
+			 * for its promise, as a click only with `gesture`, and answers a list: each frame's result, or
+			 * `null` where it could not run.
+			 */
+			frames?: boolean
+	  }
 	| {
 			op: "clear"
 			id: number
@@ -245,6 +260,13 @@ const step = {
 	entry: Schema.optional(Schema.Literals(["Push", "Replace", "Move"])),
 	by: Schema.optional(Schema.Int),
 }
+/** A rectangle on screen, in points. */
+const rectangle = Schema.Struct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	width: Schema.Finite,
+	height: Schema.Finite,
+})
 export const Event = Schema.TaggedUnion({
 	Ready: { id },
 	/**
@@ -385,6 +407,27 @@ export const Event = Schema.TaggedUnion({
 	/** The app stopped being the active one: another app was, or it was hidden. `id` is 0. */
 	Resigned: { id },
 	/**
+	 * What the window server says of window `id`, answering `sight` (`WindowSight`): whether it is on screen
+	 * and the app hidden, its frame, the windows in front of it, front last, and the displays' frames, all
+	 * in points from the main display's top left.
+	 */
+	Sight: {
+		id,
+		onScreen: Schema.Boolean,
+		hidden: Schema.Boolean,
+		frame: rectangle,
+		inFront: Schema.Array(
+			Schema.Struct({
+				frame: rectangle,
+				alpha: Schema.Finite,
+				layer: Schema.Int,
+				owner: Schema.String,
+				own: Schema.Boolean,
+			}),
+		),
+		displays: Schema.Array(rectangle),
+	},
+	/**
 	 * A download started, and waits to hear where it goes (`downloadTo`) or that it is not wanted
 	 * (`downloadCancel`); nothing of it arrives before. Its `id` is its own, apart from the pages' and
 	 * windows'. `profile` is whose store it is in, and `page` the page it came from: none for one the shell
@@ -441,11 +484,12 @@ export type Event = typeof Event.Type
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
 
 /**
- * Page scripts can report media, request a return to their tab and say their Widevine failed. Other
- * messages belong to the UI.
+ * Page scripts can report media, a frame's too, request a return to their tab and say their Widevine
+ * failed. Other messages belong to the UI.
  */
 export const PAGE_CHANNELS: ReadonlySet<string> = new Set([
 	Channel.media,
+	Channel.frameMedia,
 	Channel.backToTab,
 	Channel.widevine,
 ])

@@ -64,6 +64,7 @@ import {
 	TAB_NAME_MAX,
 	NEW_FOLDER_NAME,
 	type MediaAction,
+	FrameMedia,
 	MediaReport,
 	WidevineFailure,
 	type NowPlaying,
@@ -121,6 +122,7 @@ import {
 	type SearchEngine,
 	PalettePick,
 	type Site,
+	type SiteDarkMode,
 	type SitePermission,
 	type ZoomDirection,
 	zoomed,
@@ -253,7 +255,15 @@ import {
 	playMedia,
 	togglePictureInPicture,
 } from "./media.ts"
-import { nowPlayingOf, playingTabs } from "./now-playing.ts"
+import { framesMedia, isPlaying, nowPlayingOf, playingTabs } from "./now-playing.ts"
+import {
+	floatsOnLeaving,
+	floatsOnLook,
+	type Leaving,
+	LOOK_AGAIN_MS,
+	LOOKS_MS,
+	othersToLand,
+} from "./picture-in-picture.ts"
 import { tintOfIcon } from "./favicon-tint.ts"
 import { ICON_SCHEME, makeIcons } from "./favicons.ts"
 import {
@@ -307,6 +317,7 @@ import {
 } from "./profiles.ts"
 import {
 	savedAgent,
+	type DarkSiteSetting,
 	savedDarkSites,
 	savedHistory,
 	savedPaletteMemory,
@@ -538,6 +549,7 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
+const decodeFrameMedia = Schema.decodeUnknownOption(FrameMedia)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
@@ -976,6 +988,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const autoPictured = new Set<TabId>()
 		/** Whether Bark was left (another app, minimized, hidden) and its window has not had the focus since. */
 		let appLeft = false
+		/** Why tabs leave the screen now: another tab was selected, or another profile (`floatsOnLeaving`). */
+		let leaving: Leaving = "Tab"
+		/** The looks at the window after Bark stopped being the active app (`lookAfterResigning`). */
+		let looks: Fiber.Fiber<void> | undefined
 		/** Every theme, and in `themeId` the active profile's: the one the window shows. */
 		const themesText = yield* storage.load(themesFile, savedThemes.readable)
 		let themes = savedThemes.read(themesText)
@@ -1190,6 +1206,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									heardAt: open.heardAt,
 									media: open.media,
 									mediaAt: open.mediaAt,
+									frameMedia: framesMedia(open.frameMedia.values()),
 								},
 							]
 				}),
@@ -1201,10 +1218,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return playing.map((tab) => nowPlayingOf(tab, artwork))
 		}
 
-		/** Whether `owner` has the site of `url` drawn dark: never a page that is no site's. */
+		/** What `owner` has the site of `url` set to in its site controls (`SiteDarkMode`). */
+		const darkModeSettingOf = (owner: Profile, site: string): SiteDarkMode =>
+			owner.darkSites.get(site) ?? "Auto"
+		/** Whether a site set to Auto is drawn dark now: in Dark appearance, unless Settings turned it off. */
+		const autoIsDark = () => prefs.darkenInDarkAppearance && appearance() === "Dark"
+
+		/** Whether `owner` has the site of `url` drawn dark now: never a page that is no site's. */
 		const isDark = (owner: Profile, url: string) => {
 			const site = boostHostOf(url)
-			return site !== null && owner.darkSites.has(site)
+			if (site === null) return false
+			return Match.value(darkModeSettingOf(owner, site)).pipe(
+				Match.when("Dark", () => true),
+				Match.when("Light", () => false),
+				Match.when("Auto", autoIsDark),
+				Match.exhaustive,
+			)
 		}
 
 		/**
@@ -1214,11 +1243,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const darken = (owner: Profile, contents: Page) =>
 			contents.setAutoDarkMode?.((address) => isDark(owner, address))
 
-		/** Whether the page is drawn dark, or `null` when it cannot be: it has no site, or its engine cannot. */
-		const darkModeOf = (contents: Page) =>
-			contents.setAutoDarkMode === undefined || boostHostOf(contents.url()) === null
-				? null
-				: isDark(ownerOf(contents), contents.url())
+		/**
+		 * Whether the page is drawn dark, and what its site is set to, or `null` for both when it cannot be: it
+		 * has no site, or its engine cannot.
+		 */
+		const darkModeOf = (contents: Page) => {
+			const site = boostHostOf(contents.url())
+			return contents.setAutoDarkMode === undefined || site === null
+				? { darkMode: null, darkModeSetting: null }
+				: {
+						darkMode: isDark(ownerOf(contents), contents.url()),
+						darkModeSetting: darkModeSettingOf(ownerOf(contents), site),
+					}
+		}
 
 		const siteOf = (contents: Page): Site => {
 			const url = contents.url()
@@ -1227,7 +1264,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
-				darkMode: darkModeOf(contents),
+				...darkModeOf(contents),
 				zoom: Math.round(contents.zoom() * 100),
 				boostHost: boostHostOf(url),
 				boost: boostFor(ownerOf(contents).boosts, url) ?? null,
@@ -1609,6 +1646,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			appIcon: prefs.appIcon,
 			keyBindings,
 			recordingShortcut: recording,
+			darkenInDarkAppearance: prefs.darkenInDarkAppearance,
 			toast: overlayFits === "Toast" ? toast : null,
 			platform: desktop.platform,
 			revealLabel: desktop.revealLabel,
@@ -2597,8 +2635,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
+		/**
+		 * Bark stopped being the active app: its video floats only once the window is out of sight
+		 * (`floatsOnLook`). Clicking the Finder on another display, ⌘F's find bar or a small window over Bark
+		 * leaves it in sight, and hiding Bark (⌘H) is not leaving it. The app taking over may order its window
+		 * in front a moment later, so the window is looked at again (`LOOKS_MS`), and then every
+		 * `LOOK_AGAIN_MS` while a tab on screen plays, until it is key again, out of sight, or Bark is hidden:
+		 * an app shown late, or one gone to later over Bark, covers it then. The host says `Resigned` again
+		 * when another app becomes the active one or the Space changes, which starts the looks afresh. A host
+		 * that cannot be asked floats it as soon as Bark is left.
+		 */
+		const lookAfterResigning = () => {
+			const sight = window.sight
+			if (sight === undefined) return floatShownVideos()
+			looks?.interruptUnsafe()
+			looks = runFork(
+				Effect.gen(function* () {
+					let waited = 0
+					let unanswered = false
+					for (let look = 0; ; look++) {
+						const at = LOOKS_MS[look]
+						yield* Effect.sleep(at === undefined ? LOOK_AGAIN_MS : at - waited)
+						if (at !== undefined) waited = at
+						if (tearingDown() || windowHost.hasFocus()) return
+						// Past the first looks, only while a tab on screen plays: nothing would float otherwise.
+						if (at === undefined && !shownTabs().some((each) => live(each)?.isAudible() === true))
+							continue
+						const answer = yield* sight()
+						// Back in a window of Bark's while the window server answered: nothing was left.
+						if (tearingDown() || windowHost.hasFocus()) return
+						const seen = Option.getOrNull(answer)
+						if (floatsOnLook(seen, unanswered)) return floatShownVideos()
+						if (seen?.hidden === true) return
+						unanswered = seen === null
+					}
+				}),
+			)
+		}
+
 		/** Back in the window, the videos that floated as Bark was left come back to their tabs on screen. */
 		const landShownVideos = () => {
+			looks?.interruptUnsafe()
+			looks = undefined
 			if (tearingDown()) return
 			appLeft = false
 			for (const each of shownTabs()) {
@@ -2615,9 +2693,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
 			if (contents !== undefined) {
-				// Its full screen ends with it, and the video it was playing floats on, as in Arc.
+				// Its full screen ends with it, and the video it was playing floats on, as in Arc: not for another
+				// profile, Arc's space, where the tab stays playing as it does for another app.
 				if (shown.id === fullScreenTab) void runFork(exitPageFullScreen(contents))
-				floatVideo(shown.id, contents)
+				if (floatsOnLeaving(leaving)) floatVideo(shown.id, contents)
 			}
 			// A tab an agent drives stays in the window, under the one shown, so it keeps rendering.
 			if (shown.view === null || isDriven(shown.id)) return
@@ -2769,6 +2848,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
+			// Its tabs leave the screen still playing, as Arc's do for another space: no video floats.
+			leaving = "Profile"
+			try {
+				showOtherProfile(next)
+			} finally {
+				leaving = "Tab"
+			}
+		}
+
+		const showOtherProfile = (next: Profile) => {
 			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it,
 			// as does the tab switcher's list.
 			closeIfShowing("Peek", "FolderPreview")
@@ -2870,8 +2959,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`); `words` fill in a shortcut's keys and action. */
-		const showToast = (kind: ToastKind, words: Pick<Toast, "keys" | "title"> = {}) => {
+		/**
+		 * Says what a shortcut did, in a toast at the bottom of the page (`Toast`); `words` fill in a shortcut's
+		 * keys and action, or how many tabs Pause All Media paused.
+		 */
+		const showToast = (kind: ToastKind, words: Pick<Toast, "keys" | "title" | "count"> = {}) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
 			if (overlay !== null) return
 			lastToastId += 1
@@ -4222,29 +4314,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
 		}
 
+		/** Every page open now, with its profile: tabs (split panes among them), Little Arcs and Peek. */
+		const openPages = () =>
+			[
+				...[...tabs.values()].map((open) => {
+					const page = live(open)
+					return page === undefined ? undefined : { owner: open.profile, page }
+				}),
+				...[...littleArcs.values()].map((little) => ({
+					owner: little.owner,
+					page: little.view.page,
+				})),
+				peek === null ? undefined : { owner: peek.owner, page: peek.view.page },
+			].filter((each) => each !== undefined)
+
+		/** Tells every open page again whether it is drawn dark: what Auto draws changed. */
+		const darkenAll = () => {
+			for (const { owner, page } of openPages()) darken(owner, page)
+		}
+
 		/**
-		 * Draws the active tab's site dark, or as it draws itself again, in every page of the profile that shows
-		 * it now. Every other page asks the profile's sites (`darken`) before each load and as each commits.
+		 * Sets the active tab's site to the next of Auto, the opposite of what Auto draws now, and the other, in
+		 * every page of the profile that shows it now. Every other page asks the profile's sites (`darken`)
+		 * before each load and as each commits.
 		 */
 		const toggleSiteDarkMode = () => {
 			const contents = active()
 			const site = contents === undefined ? null : boostHostOf(contents.url())
 			if (contents?.setAutoDarkMode === undefined || site === null) return
 			const owner = ownerOf(contents)
-			const next = new Set(owner.darkSites)
-			if (!next.delete(site)) next.add(site)
+			const against: DarkSiteSetting = autoIsDark() ? "Light" : "Dark"
+			const setting = Match.value(darkModeSettingOf(owner, site)).pipe(
+				Match.when("Auto", () => against),
+				Match.when(against, () => (against === "Dark" ? "Light" : "Dark")),
+				Match.orElse(() => "Auto" as const),
+			)
+			const next = new Map(owner.darkSites)
+			if (setting === "Auto") next.delete(site)
+			else next.set(site, setting)
 			owner.darkSites = next
 			if (!owner.private) write(darkSitesFile(owner), savedDarkSites.write(next))
-			// Its tabs (split panes among them), its Little Arcs and its Peek.
-			const pages = [
-				...[...tabs.values()].map((open) => (open.profile === owner ? live(open) : undefined)),
-				...[...littleArcs.values()].map((little) =>
-					little.owner === owner ? little.view.page : undefined,
-				),
-				peek?.owner === owner ? peek.view.page : undefined,
-			]
-			for (const page of pages)
-				if (page !== undefined && boostHostOf(page.url()) === site) darken(owner, page)
+			for (const each of openPages())
+				if (each.owner === owner && boostHostOf(each.page.url()) === site) darken(owner, each.page)
 			publish()
 		}
 
@@ -4285,6 +4396,51 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Match.when("Pause", () => void runFork(pauseMedia(contents))),
 				Match.whenOr("PreviousTrack", "NextTrack", () => undefined),
 				Match.exhaustive,
+			)
+		}
+
+		/**
+		 * Pause All Media (not in Arc): pauses what plays in every tab Bark has loaded, in every
+		 * profile, and in the Little Arcs and Peek, through the page's own pause where it has one and in every
+		 * frame of it. It pauses and never plays: nothing resumes later, sleeping tabs are not woken to be
+		 * paused, and no tab is selected. The toast counts the pages that had something to pause: a game's Web
+		 * Audio has nothing a pause reaches. It shows once every page answered, or `FRAMES_WAIT` passed (`media.ts`),
+		 * and, as every toast, not under an overlay such as Peek, whose page is paused all the same.
+		 */
+		const pauseAllMedia = () => {
+			const pageOf = (view: View) => (view.page.isDestroyed() ? undefined : view.page)
+			const reported = [...tabs.values()].flatMap((open) => {
+				const contents = live(open)
+				return contents !== undefined &&
+					isPlaying({ audible: contents.isAudible(), media: open.media })
+					? [{ contents, media: open.media }]
+					: []
+			})
+			const loose = [
+				...[...littleArcs.values()].map((little) => pageOf(little.view)),
+				peek === null ? undefined : pageOf(peek.view),
+			].flatMap((contents) =>
+				contents !== undefined && contents.isAudible() ? [{ contents, media: null }] : [],
+			)
+			void runFork(
+				Effect.forEach(
+					[...reported, ...loose],
+					({ contents, media }) => {
+						contents.freezing?.resume()
+						// Each frame's media first, so what the main frame plays is counted before the page's own
+						// pause stops it; then that pause, or its script's, which reaches media out of the document
+						// too. A page whose frames never answer (it hangs) paused nothing the toast can count.
+						return pauseMedia(contents).pipe(
+							Effect.map((inFrames) => inFrames || media?.playing === true),
+							Effect.ensuring(Effect.sync(() => contents.send(Channel.mediaAction, "Pause"))),
+						)
+					},
+					{ concurrency: "unbounded" },
+				).pipe(
+					Effect.map((paused) =>
+						showToast("PausedMedia", { count: paused.filter(Boolean).length }),
+					),
+				),
 			)
 		}
 
@@ -4852,6 +5008,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				heardAt: null,
 				media: null,
 				mediaAt: 0,
+				frameMedia: new Map(),
 				problem: null,
 				waking: null,
 				color: null,
@@ -5178,6 +5335,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							// A new document starts with no media of its own: the old one's report goes, and the
 							// player with it.
 							open.media = null
+							open.frameMedia.clear()
 							open.heardAt = contents.isAudible() ? performance.now() : null
 							publish()
 						}),
@@ -5233,6 +5391,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							}
 							// The engine leaves a crashed page blank; the UI says so, with Reload, in its place.
 							woke(open, view)
+							// What it played went with its renderer: no player, nothing to pause, nothing floating.
+							open.media = null
+							open.frameMedia.clear()
+							open.heardAt = null
 							if (crashed && !contents.isDestroyed())
 								setProblem(open, PageProblem.cases.Crashed.make({}))
 						}),
@@ -5817,6 +5979,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.watcher = null
 			open.heardAt = null
 			open.media = null
+			open.frameMedia.clear()
 			open.waking = null
 			// What still waited on the page (a frame's document, to boost it) stops with its events.
 			watcher?.interruptUnsafe()
@@ -6640,6 +6803,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				},
 				ToggleSiteMuted: toggleSiteMuted,
 				ToggleSiteDarkMode: toggleSiteDarkMode,
+				SetDarkenInDarkAppearance: ({ enabled }) => {
+					if (changeLayout({ darkenInDarkAppearance: enabled })) darkenAll()
+				},
 				ToggleTabMuted: ({ id }) => toggleTabMuted(id),
 				ControlMedia: ({ id, action }) => controlMedia(id, action),
 				SeekMedia: ({ id, position }) => seekMedia(id, position),
@@ -7472,6 +7638,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* Stream.runForEach(desktop.appearanceChanges, () =>
 			Effect.sync(() => {
 				if (prefs.appIcon === "Default") showAppIcon()
+				// Sites set to Auto are drawn dark in Dark appearance.
+				darkenAll()
 				publish()
 			}),
 		).pipe(Effect.forkScoped)
@@ -7539,6 +7707,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!profile.private) Option.map(commandUsage(value), telemetry.record)
 			run(value)
 		})
+		/** Whether the tab's video is in Picture in Picture, as its page or a frame of it last said. */
+		const floatingNow = (open: OpenTab) =>
+			open.media?.pictureInPicture === true ||
+			[...open.frameMedia.values()].some((each) => each.pictureInPicture)
+
+		/**
+		 * The tab's video just went into Picture in Picture: one floating player at a time, whichever engine
+		 * plays it. The others' videos go back into their pages; Chromium replaces its own.
+		 */
+		const keepOneFloating = (open: OpenTab, floatedBefore: boolean) => {
+			if (floatedBefore || !floatingNow(open)) return
+			const floating = [...tabs.values()]
+				.filter(floatingNow)
+				.map((each) => ({ id: each.id, engine: engineOfTab(each) }))
+			for (const id of othersToLand(floating, { id: open.id, engine: engineOfTab(open) })) {
+				const other = tabs.get(id)
+				const contents = other === undefined ? undefined : live(other)
+				if (contents === undefined) continue
+				autoPictured.delete(id)
+				void runFork(exitPictureInPicture(contents))
+			}
+		}
+
 		// BOUNDARY: a page's own report of its media, from its main frame (`media-page.ts`), decoded before use.
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
@@ -7546,6 +7737,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || !fromMainFrame) return
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
+			const floatedBefore = floatingNow(open)
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
 			// A page opened in WebKit as its protected media failed goes on from where it was in Chromium.
@@ -7559,6 +7751,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				resumeAt.delete(open.id)
 				seekMedia(open.id, resume.position)
 			}
+			keepOneFloating(open, floatedBefore)
 			publish()
 		})
 		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
@@ -7569,6 +7762,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || open.contents !== page || tearingDown()) return
 			const failure = decodeWidevineFailure(payload)
 			if (Option.isSome(failure)) widevineFailed(open, failure.value.origin)
+		})
+		// BOUNDARY: a frame inside a tab's page says whether it plays media a player is for (`media-page.ts`).
+		yield* onMessages(Channel.frameMedia, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open === undefined) return
+			const report = decodeFrameMedia(payload)
+			if (Option.isNone(report)) return
+			const floatedBefore = floatingNow(open)
+			const said = report.value
+			// A frame with nothing to say any more (its document went) leaves the tab's report.
+			if (!said.lasting && !said.pictureInPicture) open.frameMedia.delete(said.frame)
+			else {
+				// The latest frames, a few at most: a frame says only what changed, so a newcomer is not dropped.
+				open.frameMedia.delete(said.frame)
+				open.frameMedia.set(said.frame, said)
+				for (const oldest of open.frameMedia.keys()) {
+					if (open.frameMedia.size <= 16) break
+					open.frameMedia.delete(oldest)
+				}
+			}
+			keepOneFloating(open, floatedBefore)
+			publish()
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
@@ -7590,7 +7806,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			floatingSidebar.close()
 			overlayDeadline.cancel()
 		})
-		/** Leaving Bark floats the video on screen, as leaving its tab does (`floatShownVideos`). */
+		/** Leaving Bark floats the video on screen once it is out of sight, as leaving its tab does. */
 		const leftOnBlur = !desktop.reportsAppResignation
 		window.onResize(() => {
 			layout()
@@ -7633,7 +7849,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								})
 						},
 						Minimized: floatShownVideos,
-						Hidden: floatShownVideos,
+						// Hiding Bark (⌘H) is not leaving its tab: the video stays in its page.
+						Hidden: () => undefined,
 						Focused: () => {
 							windowKey = true
 							publish()
@@ -7652,7 +7869,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			"The window's event",
 		).pipe(Effect.forkScoped)
 		if (!leftOnBlur)
-			yield* Stream.runForEach(desktop.resigned, () => Effect.sync(floatShownVideos)).pipe(
+			yield* Stream.runForEach(desktop.resigned, () => Effect.sync(lookAfterResigning)).pipe(
 				Effect.forkScoped,
 			)
 
@@ -8130,6 +8347,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ImportArcThemes: () => runFootAction("ImportArcThemes"),
 			ShowDownloads: () => runFootAction("ShowDownloads"),
 			ToggleFullScreen: () => window.setFullScreen(!window.isFullScreen()),
+			PauseAllMedia: pauseAllMedia,
 			PictureInPicture: (tab) => {
 				if (!engine.capabilities.pictureInPicture) return
 				const id = profile.activeTabId

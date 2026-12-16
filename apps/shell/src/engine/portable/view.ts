@@ -380,6 +380,18 @@ export const makeView = (
 		frames: () => (closed ? [] : [frame]),
 		run: (code, mode) => run(code, undefined, mode),
 		runIsolated: (world, code) => run(code, world),
+		runInFrames: (code, gesture) =>
+			request({
+				op: "script",
+				id,
+				code: code.trim().replace(/;+$/, ""),
+				frames: true,
+				gesture,
+			}).pipe(
+				Effect.mapError((cause) => new ScriptFailed({ cause })),
+				// BOUNDARY: the host answers a list, one result a frame; anything else ran nowhere.
+				Effect.map((results: unknown) => (Array.isArray(results) ? results : [])),
+			),
 		capture: capture(),
 		snapshot: capture,
 		devTools: driver === undefined ? Option.none() : Option.some(driver.devTools),
@@ -606,6 +618,7 @@ export const makeView = (
 			// A window's and the app's, which `platform.ts` hears.
 			Minimized: () => {},
 			Resigned: () => {},
+			Sight: () => {},
 			Download: () => {},
 			DownloadProgress: () => {},
 			DownloadDone: () => {},

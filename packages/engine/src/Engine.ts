@@ -371,6 +371,19 @@ export interface Page {
 	/** Runs `code` in an isolated world of the page's main frame, apart from the page's own scripts. */
 	// BOUNDARY: what the script evaluated to; callers decode it.
 	readonly runIsolated: (world: number, code: string) => Effect.Effect<unknown, ScriptFailed>
+	/**
+	 * Runs `code`, an expression, in every frame of the page the engine reaches, each in a world of Bark's
+	 * own apart from the page's scripts, which can neither see it nor call it, and waits for the promise it
+	 * may give. With `gesture`, as if the person had clicked (a play needs it; a pause should not give every
+	 * frame a click's activation). Gives what each frame evaluated to, or `null` for a frame where it could
+	 * not run: one answer a frame. WebKit reaches every frame, and runs every script as a click; Chromium
+	 * reaches those in the page's own process.
+	 */
+	// BOUNDARY: what each frame's script evaluated to; callers decode it.
+	readonly runInFrames: (
+		code: string,
+		gesture: boolean,
+	) => Effect.Effect<ReadonlyArray<unknown>, ScriptFailed>
 	/** The engine's DevTools protocol for the page, where it has one. */
 	readonly devTools: Option.Option<DevTools>
 }
@@ -445,6 +458,33 @@ export interface WindowOptions {
 	readonly drawsButtons?: boolean
 }
 
+/**
+ * A window in front of a browser window, as the window server lists it: its frame in the same space as the
+ * browser window's (points, from the top left of the main display), how opaque it is, its layer (0 for an
+ * app's normal windows, 20 for the Dock, more for the menu bar and overlays), whose it is, and whether it is
+ * one of Bark's own (a panel, a Little Arc, the floating player).
+ */
+export interface WindowInFront {
+	readonly frame: Rectangle
+	readonly alpha: number
+	readonly layer: number
+	readonly owner: string
+	readonly own: boolean
+}
+
+/**
+ * What the window server says of a browser window, for automatic Picture in Picture (`picture-in-picture.ts`):
+ * whether it is on screen at all (not minimized, not on another desktop), whether the app is hidden (⌘H),
+ * its frame, the windows in front of it, front last, and the displays' frames.
+ */
+export interface WindowSight {
+	readonly onScreen: boolean
+	readonly hidden: boolean
+	readonly frame: Rectangle
+	readonly inFront: ReadonlyArray<WindowInFront>
+	readonly displays: ReadonlyArray<Rectangle>
+}
+
 /** A window of the browser's: a translucent frame the browser lays its views in. It starts hidden. */
 /** The floating sidebar's box in the window, in points, and its corners' radius. */
 export interface FloatingCover {
@@ -517,6 +557,11 @@ export interface HostWindow {
 	readonly offerShortcut: (keys: string, ms: number) => void
 	/** While on, every key with ⌘ or ⌃, and Escape, is `KeysRecorded` and does nothing else. */
 	readonly recordKeys: (on: boolean) => void
+	/**
+	 * What the window server says of the window now, on a host that can ask it (macOS): none when it could
+	 * not say in time, or the host has no such thing to ask.
+	 */
+	readonly sight?: () => Effect.Effect<Option.Option<WindowSight>>
 }
 
 /** A message a page's preload sent the browser: the UI's commands, a page's media report. */
