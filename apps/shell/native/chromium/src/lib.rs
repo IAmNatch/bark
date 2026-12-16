@@ -156,6 +156,7 @@ fn busy() -> bool {
             !state.pages.is_empty()
                 || !state.making.is_empty()
                 || !state.closing.is_empty()
+                || !state.parked.is_empty()
                 || !state.downloads.is_empty()
                 || !state.held.is_empty()
                 || !state.sweepers.is_empty()
@@ -352,6 +353,12 @@ struct Page {
     navigated: bool,
     /// Whether it asked to close (`window.close()`), which is said to the shell once.
     close_asked: bool,
+    /// The shell closes it as a person would (`tryClose`): a `beforeunload` that asks to stay asks the
+    /// shell (`Leave`), and the close, once the page may go, is said as `Close`.
+    trying_close: bool,
+    /// What Chromium waits on while the page hangs (`Unresponsive`), until the shell answers (`hang`) or
+    /// the page answers again.
+    unresponsive: Option<UnresponsiveProcessCallback>,
     /// The search the shell last asked of it.
     find: Search,
     /// The isolated worlds made in its document, by the shell's number for each.
@@ -402,6 +409,8 @@ enum Question {
     /// A prompt, with CEF's id for it, which it names when the prompt is gone without an answer.
     Prompt(PermissionPromptCallback, u64),
     External(String),
+    /// "Leave site?" as the shell closes the page (`tryClose`): `true` leaves.
+    Leave(JsdialogCallback),
 }
 
 /// What a download does next, done once the state is let go, since CEF may call back into it.
@@ -519,6 +528,9 @@ struct Download {
     /// The shell was told of it (`Download`), and is told how it ends.
     announced: bool,
     profile: String,
+    /// The browser it came from, by CEF's identifier: one the shell lets go meanwhile is kept until it
+    /// ends (`parked`).
+    browser: Option<i32>,
 }
 
 fn run_steps(steps: Vec<DownloadStep>) {
@@ -573,6 +585,13 @@ struct State {
     /// The sweepers made, by their id (`SWEEPERS`), until they close.
     sweepers: HashMap<i64, Sweeper>,
     next_sweeper: i64,
+    /// Browsers the shell let go while a download of theirs was arriving, by CEF's identifier, with the
+    /// shell's id the page had and its view: kept, on a blank page, until their downloads end
+    /// (`unpark`), as Chromium stops telling of a download once the browser it came from is gone.
+    parked: HashMap<i32, (i64, Browser, Container)>,
+    /// Browsers running their `unload` as they close (`dispose` with `unload`), by CEF's identifier, until
+    /// they are gone or have had `UNLOAD_GIVE_UP_MS`: closed at once if Chromium shuts down first.
+    unloading: HashMap<i32, Browser>,
     /// The dialogs pages wait on, by the token Swift answers with, with the page that showed each.
     #[cfg(target_os = "macos")]
     dialogs: HashMap<u64, (i64, JsdialogCallback)>,
@@ -668,7 +687,23 @@ pub fn shutdown() {
     })
     .unwrap_or_default();
     for id in ids {
-        dispose(id);
+        dispose(id, false);
+    }
+    let parked: Vec<i32> = with(|state| state.parked.keys().copied().collect()).unwrap_or_default();
+    for key in parked {
+        unpark(key, true);
+    }
+    // No run loop turns for their time to be up: those still running their `unload` close now.
+    let unloading: Vec<(i32, Option<Container>)> = with(|state| {
+        state
+            .unloading
+            .keys()
+            .map(|key| (*key, state.closing.get(key).and_then(|(_, container)| *container)))
+            .collect()
+    })
+    .unwrap_or_default();
+    for (key, container) in unloading {
+        give_up_unloading(key, container);
     }
     extensions::shutdown();
     let sweepers: Vec<i64> =
@@ -768,6 +803,47 @@ wrap_completion_callback! {
 /// How long CEF's work goes on after the last page closed, for what the pages held to be let go.
 const SETTLE_MS: u64 = 150;
 
+/// Chromium's profile preferences Bark sets on every request context, which a switch or feature cannot.
+/// `translate.enabled`: Chromium 158 has no `Translate` feature to turn off, so Translate's offer and the
+/// language list it fetches from Google are turned off as Chrome's own setting does.
+const PROFILE_PREFS: &[(&str, bool)] = &[("translate.enabled", false)];
+
+/// Sets `PROFILE_PREFS` on a request context once it is up: set before, Chromium refuses them.
+fn set_profile_prefs(context: &RequestContext, which: &str) {
+    for &(name, on) in PROFILE_PREFS {
+        let key = CefString::from(name);
+        let Some(mut value) = value_create() else {
+            continue;
+        };
+        value.set_bool(i32::from(on));
+        // Made from "", not `default()`: a default `CefString` reaches CEF as a null pointer, and CEF refuses
+        // the call without setting anything.
+        let mut error = CefString::from("");
+        if context.set_preference(Some(&key), Some(&mut value), Some(&mut error)) == 0 {
+            eprintln!("Chromium did not take {name} for {which}: {error}");
+        }
+        // Read by the Chromium smoke run, which shows the preference as Chromium holds it.
+        if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+            let held = context
+                .preference(Some(&key))
+                .map(|value| value.bool() != 0);
+            eprintln!("bark-chromium: preference {name} {held:?} ({which})");
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct BarkPrefs;
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            if let Some(context) = request_context {
+                set_profile_prefs(context, "a profile");
+            }
+        }
+    }
+}
+
 /// The profile's request context: on disk under its `store` for a persistent profile, in memory otherwise.
 fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<RequestContext> {
     if let Some(found) = state.contexts.get(profile) {
@@ -781,7 +857,8 @@ fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<Requ
         persist_session_cookies: 1,
         ..Default::default()
     };
-    let made = request_context_create_context(Some(&settings), None)?;
+    let mut prefs = BarkPrefs::new();
+    let made = request_context_create_context(Some(&settings), Some(&mut prefs))?;
     state.contexts.insert(profile.into(), made.clone());
     let file = store.map(|store| state.root.join(store).join(ORIGINS_FILE));
     state
@@ -821,7 +898,7 @@ fn apply(cmd: &Value, view: *mut c_void) {
             };
             download_command(op, cmd, download)
         }
-        "credentials" | "trust" | "external" | "permission" => {
+        "credentials" | "trust" | "external" | "permission" | "leave" => {
             if let Some(serial) = serial {
                 answer(op, cmd, id, serial)
             }
@@ -831,7 +908,7 @@ fn apply(cmd: &Value, view: *mut c_void) {
                 retire(&profile)
             }
         }
-        "dispose" => dispose(id),
+        "dispose" => dispose(id, cmd.get("unload").and_then(Value::as_bool) == Some(true)),
         "navigate" if with(|state| state.making.contains_key(&id)) == Some(true) => {
             // Sent somewhere before Chromium made it: it is made there, or goes there once made.
             let url = string(cmd, "url");
@@ -1048,6 +1125,8 @@ fn made(id: i64, browser: Browser) {
                     navigating: None,
                     navigated: sent,
                     close_asked: false,
+                    trying_close: false,
+                    unresponsive: None,
                     find: Search::default(),
                     worlds: HashMap::new(),
                     profile: making.profile,
@@ -1116,12 +1195,19 @@ fn made(id: i64, browser: Browser) {
     }
 }
 
+/// How long a page the shell let go may take over its `beforeunload` and `unload` (`dispose` with
+/// `unload`) before it is closed without them.
+const UNLOAD_GIVE_UP_MS: i64 = 5000;
+
 /// The shell let the page `id` go: one not made yet is never made, and one made closes. Whatever it
-/// waited on is answered, now, as refused.
-fn dispose(id: i64) {
+/// waited on is answered, now, as refused. With `unload` the page first runs its `beforeunload` (answered
+/// Leave, never asked: `on_before_unload_dialog`) and its `unload`, for `UNLOAD_GIVE_UP_MS` at most, so
+/// what a site saves as it closes is saved. One with a download arriving is kept until it ends (`parked`).
+fn dispose(id: i64, unload: bool) {
     enum Gone {
         Queued(Container),
         Live(Box<Page>),
+        Parked(Box<Page>),
     }
     let gone = with(|state| {
         if let Some(making) = state.making.get_mut(&id) {
@@ -1139,30 +1225,83 @@ fn dispose(id: i64) {
         let key = page.browser.identifier();
         state.ids.remove(&key);
         state.starting.retain(|(at, _)| *at != key);
+        if state.downloads.values().any(|download| download.browser == Some(key)) {
+            state.parked.insert(key, (id, page.browser.clone(), page.container));
+            return Some(Gone::Parked(Box::new(page)));
+        }
         state.closing.insert(key, (id, Some(page.container)));
         Some(Gone::Live(Box::new(page)))
     })
     .flatten();
     match gone {
         Some(Gone::Queued(container)) => release(id, container),
-        Some(Gone::Live(page)) => {
+        Some(Gone::Live(page) | Gone::Parked(page)) => {
             forget_questions(id);
             #[cfg(target_os = "macos")]
             forget_dialogs(id);
             sound::forget(id);
             // The windows it opened close with it, as a WebKit page's do.
             popups::close_of(Some(id));
-            for (asked, then) in take_answers(page.browser.identifier()) {
+            let key = page.browser.identifier();
+            for (asked, then) in take_answers(key) {
                 then(asked, Err("The page closed".into()));
             }
-            // Its view goes, which ends the browser whether or not Chromium asks (`do_close`).
-            close(
-                &page.browser,
-                page.browser.identifier(),
-                Some(page.container),
-            );
+            let parked = with(|state| state.parked.contains_key(&key)).unwrap_or(false);
+            if parked {
+                // Its page goes, running its `unload`, and the browser stays, out of sight, for its downloads.
+                hide_parked(&page.container);
+                if let Some(frame) = page.browser.main_frame() {
+                    frame.load_url(Some(&CefString::from("about:blank")));
+                }
+            } else if !with(|state| state.closing.contains_key(&key)).unwrap_or(false) {
+                // Its answered questions already closed it (`forget_questions`): it is gone.
+            } else if unload {
+                // It runs its `beforeunload` and `unload`, and its view goes once Chromium closes it
+                // (`do_close`), or once it has had its time.
+                with(|state| state.unloading.insert(key, page.browser.clone()));
+                if let Some(host) = page.browser.host() {
+                    host.close_browser(0);
+                }
+                let container = page.container;
+                // Only the key is kept meanwhile: a browser gone sooner is not held on to.
+                later(UNLOAD_GIVE_UP_MS, Box::new(move || give_up_unloading(key, Some(container))));
+            } else {
+                // Its view goes, which ends the browser whether or not Chromium asks (`do_close`).
+                close(&page.browser, key, Some(page.container));
+            }
         }
         None => {}
+    }
+}
+
+/// The browser `key` had its time to run its `unload` (`dispose`), or Chromium shuts down: it closes now,
+/// if it is still closing.
+fn give_up_unloading(key: i32, container: Option<Container>) {
+    let browser = with(|state| {
+        let browser = state.unloading.remove(&key)?;
+        state.closing.contains_key(&key).then_some(browser)
+    })
+    .flatten();
+    if let Some(browser) = browser {
+        close(&browser, key, container);
+    }
+}
+
+/// The browser `key`, kept for its downloads (`parked`), closes once none of them is arriving, or now
+/// with `now` (Chromium shuts down).
+fn unpark(key: i32, now: bool) {
+    let found = with(|state| {
+        let arriving = state.downloads.values().any(|download| download.browser == Some(key));
+        if arriving && !now {
+            return None;
+        }
+        let (id, browser, container) = state.parked.remove(&key)?;
+        state.closing.insert(key, (id, Some(container)));
+        Some((browser, container))
+    })
+    .flatten();
+    if let Some((browser, container)) = found {
+        close(&browser, key, Some(container));
     }
 }
 
@@ -1197,6 +1336,32 @@ fn level(factor: f64) -> f64 {
 fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &Browser) {
     let host = browser.host();
     match op {
+        // Closed as a person closes it: Chromium runs its `beforeunload`, which may ask to stay
+        // (`on_before_unload_dialog`), then its `unload`, and says the page may go (`do_close`), which the
+        // shell hears as `Close`.
+        "tryClose" => {
+            with(|state| {
+                state.pages.get_mut(&id).map(|page| {
+                    page.trying_close = true;
+                    page.close_asked = false;
+                })
+            });
+            if let Some(host) = host {
+                host.close_browser(0)
+            }
+        }
+        // The shell's answer to `Unresponsive`: Chromium gives the page longer, and says so again if it
+        // still hangs, or ends its renderer, which then goes as a crash does.
+        "hang" => {
+            let waiting = with(|state| state.pages.get_mut(&id)?.unresponsive.take()).flatten();
+            if let Some(callback) = waiting {
+                if cmd.get("kill").and_then(Value::as_bool) == Some(true) {
+                    callback.terminate()
+                } else {
+                    callback.wait()
+                }
+            }
+        }
         "navigate" => {
             let url = string(cmd, "url").unwrap_or_default();
             let offset = cmd.get("offset").and_then(Value::as_i64).unwrap_or(0);
@@ -1234,6 +1399,26 @@ fn page_command(op: &str, cmd: &Value, id: i64, serial: Option<i64>, browser: &B
             if let Some(host) = host {
                 host.set_zoom_level(level(factor))
             }
+        }
+        // The site controls' Dark Mode: Chrome's own dark mode for web contents, which darkens a light page's
+        // colours and images, for this page alone. Set through its DevTools session, which keeps it for every
+        // document the page loads after, in this renderer or another; turned off, the override is cleared.
+        "autoDark" => {
+            let dark = cmd.get("value").and_then(Value::as_bool) == Some(true);
+            devtools(
+                id,
+                "Emulation.setAutoDarkModeOverride",
+                if dark {
+                    json!({ "enabled": true })
+                } else {
+                    json!({})
+                },
+                Box::new(|id, answer| {
+                    if let Err(error) = answer {
+                        eprintln!("Page {id} could not be drawn dark: {error}");
+                    }
+                }),
+            );
         }
         "mute" => {
             let muted = cmd.get("value").and_then(Value::as_bool) == Some(true);
@@ -2472,6 +2657,13 @@ fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
                 _ => callback.cancel(),
             }
         }
+        ("leave", Question::Leave(callback)) => {
+            // Stay: the page is the shell's again, and a later close asks afresh.
+            if !allowed {
+                with(|state| state.pages.get_mut(&id).map(|page| page.trying_close = false));
+            }
+            callback.cont(allowed.into(), Some(&CefString::from("")))
+        }
         ("trust", Question::Trust(callback)) => {
             if allowed {
                 callback.cont()
@@ -2541,6 +2733,8 @@ fn forget_questions(id: i64) {
             Question::Media(callback, _) => callback.cancel(),
             Question::Prompt(callback, _) => callback.cont(PermissionRequestResult::DENY),
             Question::External(_) => {}
+            // The page goes anyway.
+            Question::Leave(callback) => callback.cont(1, Some(&CefString::from(""))),
         }
     }
 }
@@ -2789,15 +2983,19 @@ fn cancel_download(key: u32) {
         let steps = download.flow.cancel();
         let unheard = !download.flow.placed && download.flow.item.is_none();
         let announced = download.announced;
+        let browser = download.browser;
         if unheard {
             state.downloads.remove(&key);
             state.ended.insert(key);
         }
-        Some((steps, unheard && announced))
+        Some((steps, unheard && announced, browser.filter(|_| unheard)))
     })
     .flatten();
-    let Some((steps, ended)) = found else { return };
+    let Some((steps, ended, browser)) = found else { return };
     run_steps(steps);
+    if let Some(browser) = browser {
+        unpark(browser, false);
+    }
     if ended {
         emit(
             "DownloadDone",
@@ -3153,24 +3351,14 @@ wrap_app! {
     impl App {
         fn on_before_command_line_processing(
             &self,
-            _process_type: Option<&CefString>,
+            process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
             let Some(line) = command_line else { return };
-            // Chromium's calls to Google that a browser of Bark's does not make. The component updater
-            // stays on for Widevine alone (`widevine`).
-            for switch in [
-                "disable-background-networking",
-                "disable-domain-reliability",
-                "disable-sync",
-                "no-default-browser-check",
-                "no-first-run",
-                "metrics-recording-only",
-                // Signing in to a server is asked of the shell (`auth_credentials`), not in Chrome's
-                // own prompt, which a page in a view of Bark's has nowhere to show.
-                "disable-chrome-login-prompt",
-            ] {
-                line.append_switch(Some(&CefString::from(switch)));
+            // Asked for the browser process with no type, and for each helper with its own.
+            let browser = process_type.is_none_or(|kind| kind.to_string().is_empty());
+            for switch in SWITCHES {
+                line.append_switch(Some(&CefString::from(*switch)));
             }
             // A smoke run's hidden window is never on screen, and a headless run's is clear, so Chromium
             // may count its pages as covered and hold back what they load and play, as it does for a
@@ -3185,7 +3373,7 @@ wrap_app! {
             }
             line.append_switch_with_value(
                 Some(&CefString::from("component-updater")),
-                Some(&CefString::from(WIDEVINE_ONLY)),
+                Some(&CefString::from(ON_REQUEST)),
             );
             // Chromium keeps the key it encrypts cookies with in the keychain ("Bark Chromium Safe
             // Storage"), which allows it only to the exact build that asked: a bare executable, rebuilt
@@ -3195,14 +3383,17 @@ wrap_app! {
             if helper().is_none() {
                 line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
-            // `AperitifHelpers` would run Chromium's processes from helper apps of another set of
-            // names ("bark-rune Helper (Aperitif …)") than the ones CEF lays out and Bark.app has.
             line.append_switch_with_value(
                 Some(&CefString::from("disable-features")),
-                Some(&CefString::from(
-                    "Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater,AperitifHelpers",
-                )),
+                Some(&CefString::from(DISABLED_FEATURES.join(",").as_str())),
             );
+            // The Chromium smoke run lists the switches Chromium starts with, as chrome://version does.
+            if browser && std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+                eprintln!(
+                    "bark-chromium: command line {}",
+                    CefString::from(&line.command_line_string())
+                );
+            }
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -3227,6 +3418,10 @@ wrap_browser_process_handler! {
             for cmd in held {
                 apply(&cmd, std::ptr::null_mut());
             }
+            // The global context, which Chrome's own windows and a page with no profile of Bark's use.
+            if let Some(global) = request_context_get_global_context() {
+                set_profile_prefs(&global, "the global context");
+            }
             widevine();
         }
 
@@ -3246,20 +3441,202 @@ wrap_browser_process_handler! {
 /// Widevine's CDM, by its id among Chromium's components: Google's module that plays protected media.
 const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
 
+/// Chromium's switches in Bark (docs/rune-chromium.md, "Google's services and security updates"): the
+/// calls to Google a browser of Bark's does not make, and Chrome's own prompts it has no place for.
+///
+/// `disable-background-networking` is not among them: in Chromium 158 it is what stops Safe Browsing's list
+/// updates (`chrome_sb_protocol_config_provider.cc`). What else it held back in 158 stays off without it:
+///
+/// - Translate's language list: Translate is off by `PROFILE_PREFS` (`translate.enabled`).
+/// - Metrics uploads: `metrics-recording-only`.
+/// - Web Store extension updates: Bark installs extensions unpacked, and the updater skips every location
+///   but the Web Store's and policy's (`Manifest::IsAutoUpdateableLocation`; docs/extensions.md).
+/// - The intranet redirect probe: off by default since Chromium 97 (`IntranetRedirectorBehavior`), and it
+///   asks only the Mac's own DNS server.
+/// - The upgrade detector's checks: compiled only into Google Chrome (`enable_update_notifications`).
+/// - Variations (field trials): an unbranded build like CEF's has no server to fetch them from unless
+///   `--variations-server-url` names one.
+const SWITCHES: &[&str] = &[
+    // Domain Reliability: reports of failed requests to Google's own sites, sent to Google.
+    "disable-domain-reliability",
+    // Chrome Sync: Bark syncs its own way (docs/sync.md).
+    "disable-sync",
+    "no-default-browser-check",
+    "no-first-run",
+    // UMA: metrics recorded in memory, never uploaded.
+    "metrics-recording-only",
+    // Signing in to a server is asked of the shell (`auth_credentials`), not in Chrome's own prompt, which a
+    // page in a view of Bark's has nowhere to show.
+    "disable-chrome-login-prompt",
+];
+
+/// Chromium's features Bark turns off (`--disable-features`).
+const DISABLED_FEATURES: &[&str] = &[
+    // Optimization hints and the models they download from Google.
+    "OptimizationHints",
+    // Casting (Cast, DIAL), which looks for devices on the network.
+    "MediaRouter",
+    // Autofill's form-type queries to Google.
+    "AutofillServerCommunication",
+    // `AperitifHelpers` would run Chromium's processes from helper apps of another set of names ("bark-rune
+    // Helper (Aperitif …)") than the ones CEF lays out and Bark.app has, which link the framework at launch
+    // rather than load it (docs/rune-chromium.md, "Memory").
+    "AperitifHelpers",
+    // A hidden tab keeps its last frame in GPU memory for an instant switch back: about 21 MB for a
+    // 1440×900 window on a Retina display, up to 59 MB for a full-screen 5K one. Chromium keeps five, and
+    // ten when memory is plentiful; Bark keeps five (not yet measured in Bark: docs/rune-chromium.md,
+    // "Memory").
+    "ScalableFrameEviction",
+];
+
 /// How the component updater runs (`--component-updater`): its periodic check, which would fetch every
-/// component Chromium registers, waits a year, so no session reaches it, and it sends Google no pings.
-/// Only `widevine` asks it for anything, and only for Widevine. A CDM installed before registers as
-/// Chromium starts, without asking.
-const WIDEVINE_ONLY: &str = "initial-delay=31536000,disable-pings";
+/// component Chromium registers (19 in CEF 158: models, Privacy Sandbox lists and the like), waits a year,
+/// so no session reaches it, and it sends Google no pings. Bark asks it only for what it wants, by id:
+/// Widevine (`widevine`) and, once Widevine's request is done, the security components
+/// (`security_components`), one request at a time. One installed before registers as Chromium starts,
+/// without asking.
+const ON_REQUEST: &str = "initial-delay=31536000,disable-pings";
+
+/// The components that keep Chromium's certificate checks and Safe Browsing current, as Chrome keeps them,
+/// by id and what they are. Out of date, a revoked certificate still passes and a new phishing page's
+/// download warnings lag.
+const SECURITY_COMPONENTS: &[(&str, &str)] = &[
+    // Revoked certificates and keys (CRLSet), pushed by Google within hours of a revocation.
+    ("hfnkpimlhhgieaddgfemjhofmfblmnib", "CRLSet"),
+    // PKI metadata: Certificate Transparency's log list (Chromium refuses CT-required certificates once
+    // its built-in list is ten weeks old), key pins and the Chrome Root Store's updates.
+    ("efniojlnjndmcbiieegkicadnoecjjef", "PKI metadata"),
+    // Safe Browsing's file type policies: which downloads are dangerous, for its download warnings.
+    ("khaoiebndkojlmppeemjhbpbandiljpe", "File type policies"),
+];
+
+/// How often the security components are asked for again: Chrome's own check interval.
+const SECURITY_COMPONENTS_EVERY_MS: i64 = 5 * 3600 * 1000;
+
+/// How soon they are asked for again after a round in which one was not installed or failed to update.
+const SECURITY_COMPONENTS_RETRY_MS: i64 = 30 * 60 * 1000;
+
+/// Whether the security components have been started, which Widevine's request does once it is done.
+static SECURITY_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a request of this round of the security components failed.
+static SECURITY_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Starts the security components once, after Widevine's request: one request at a time to the updater.
+fn start_security_components() {
+    if !SECURITY_STARTED.swap(true, Ordering::AcqRel) {
+        later(0, Box::new(|| security_components(0)));
+    }
+}
+
+/// Asks the component updater for each security component once Chromium has registered them, then every
+/// `SECURITY_COMPONENTS_EVERY_MS`. A launch keeps what an earlier one installed and asks only to update it.
+fn security_components(looked: u32) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(updater) = component_updater_get() else {
+        return;
+    };
+    let registered = SECURITY_COMPONENTS.iter().all(|(id, _)| {
+        updater
+            .component_by_id(Some(&CefString::from(*id)))
+            .is_some()
+    });
+    if !registered && looked < WIDEVINE_LOOKS {
+        return later(
+            WIDEVINE_LOOK_MS,
+            Box::new(move || security_components(looked + 1)),
+        );
+    }
+    SECURITY_FAILED.store(false, Ordering::Release);
+    security_component(0);
+}
+
+/// Asks for the security component at `index`, and for the next once it is done: one at a time, as
+/// Chrome's own check does. Three asked at once came back with nothing for two of them.
+fn security_component(index: usize) {
+    if SHUT.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(&(id, name)) = SECURITY_COMPONENTS.get(index) else {
+        let every = if SECURITY_FAILED.load(Ordering::Acquire) {
+            SECURITY_COMPONENTS_RETRY_MS
+        } else {
+            SECURITY_COMPONENTS_EVERY_MS
+        };
+        return later(every, Box::new(|| security_components(WIDEVINE_LOOKS)));
+    };
+    let Some(updater) = component_updater_get() else {
+        return;
+    };
+    let Some(component) = updater.component_by_id(Some(&CefString::from(id))) else {
+        eprintln!("Chromium registered no {name} component ({id})");
+        SECURITY_FAILED.store(true, Ordering::Release);
+        return security_component(index + 1);
+    };
+    // Not yet installed, it is asked for as a person would (foreground), as Widevine is; an update after
+    // that in the background, as Chrome's periodic check asks.
+    let priority = if installed_version(&component).is_none() {
+        sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_FOREGROUND
+    } else {
+        sys::cef_component_update_priority_t::CEF_COMPONENT_UPDATE_PRIORITY_BACKGROUND
+    };
+    let mut done = BarkSecurityComponent::new(index);
+    updater.update(
+        Some(&CefString::from(id)),
+        ComponentUpdatePriority::from(priority),
+        Some(&mut done),
+    );
+}
+
+/// A component's version, when one is installed (`0.0.0.0` is none).
+fn installed_version(component: &Component) -> Option<String> {
+    let version = CefString::from(&component.version()).to_string();
+    (!version.is_empty() && version != "0.0.0.0").then_some(version)
+}
+
+wrap_component_update_callback! {
+    struct BarkSecurityComponent {
+        index: usize,
+    }
+
+    impl ComponentUpdateCallback {
+        fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            if SHUT.load(Ordering::Acquire) {
+                return;
+            }
+            let (id, name) = SECURITY_COMPONENTS[self.index];
+            let version = component_updater_get()
+                .and_then(|updater| updater.component_by_id(Some(&CefString::from(id))))
+                .and_then(|component| installed_version(&component));
+            let failed = !matches!(
+                error.as_ref(),
+                sys::cef_component_update_error_t::CEF_COMPONENT_UPDATE_ERROR_NONE
+            );
+            if version.is_none() || failed {
+                SECURITY_FAILED.store(true, Ordering::Release);
+            }
+            // Read by the Chromium smoke run, which lists each with its version.
+            if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+                eprintln!(
+                    "bark-chromium: security component {name} ({id}) {} ({:?})",
+                    version.as_deref().unwrap_or("not installed"),
+                    error.as_ref()
+                );
+            }
+            // Asked from the updater's own callback, the next request would start inside this one.
+            let next = self.index + 1;
+            later(0, Box::new(move || security_component(next)));
+        }
+    }
+}
 
 /// Whether Widevine's CDM is installed, which is when Chromium plays protected media with it.
 fn widevine_installed(updater: &ComponentUpdater) -> bool {
     updater
         .component_by_id(Some(&CefString::from(WIDEVINE)))
-        .is_some_and(|component| {
-            let version = CefString::from(&component.version()).to_string();
-            !version.is_empty() && version != "0.0.0.0"
-        })
+        .is_some_and(|component| installed_version(&component).is_some())
 }
 
 /// Tells the shell where Widevine is (`engine/chromium/engine.ts`): `Ready`, `Pending` while its CDM is
@@ -3280,6 +3657,11 @@ fn widevine() {
 const WIDEVINE_LOOK_MS: i64 = 250;
 const WIDEVINE_LOOKS: u32 = 120;
 
+/// How long the security components wait for Widevine's request before they start without it.
+const WIDEVINE_WAIT_MS: i64 = 2 * 60 * 1000;
+// A request that never completes holds the security components back less than a failed round would.
+const _: () = assert!(WIDEVINE_WAIT_MS > 0 && WIDEVINE_WAIT_MS < SECURITY_COMPONENTS_RETRY_MS);
+
 /// Asks for Widevine's CDM once Chromium has registered its components, which it does a moment after its
 /// context is up: asked before, the updater does not know it.
 fn widevine_registered(looked: u32) {
@@ -3287,6 +3669,7 @@ fn widevine_registered(looked: u32) {
         return;
     }
     let Some(updater) = component_updater_get() else {
+        start_security_components();
         return widevine_state("Unsupported");
     };
     if updater
@@ -3295,6 +3678,7 @@ fn widevine_registered(looked: u32) {
     {
         if looked >= WIDEVINE_LOOKS {
             eprintln!("Chromium registered no Widevine component");
+            start_security_components();
             return widevine_state("Unsupported");
         }
         return later(
@@ -3306,6 +3690,8 @@ fn widevine_registered(looked: u32) {
     if widevine_installed(&updater) {
         widevine_state("Ready");
     }
+    // A request that never completes still lets the security components start.
+    later(WIDEVINE_WAIT_MS, Box::new(start_security_components));
     let mut done = BarkWidevine::new();
     updater.update(
         Some(&CefString::from(WIDEVINE)),
@@ -3321,11 +3707,15 @@ wrap_component_update_callback! {
 
     impl ComponentUpdateCallback {
         fn on_complete(&self, _component_id: Option<&CefString>, error: ComponentUpdateError) {
+            if SHUT.load(Ordering::Acquire) {
+                return;
+            }
             let installed = component_updater_get().is_some_and(|updater| widevine_installed(&updater));
             if !installed {
                 eprintln!("Widevine's CDM was not installed ({:?})", error.as_ref());
             }
             widevine_state(if installed { "Ready" } else { "Unsupported" });
+            start_security_components();
         }
     }
 }
@@ -3747,8 +4137,13 @@ wrap_life_span_handler! {
             let key = browser.identifier();
             let gone = with(|state| {
                 state.starting.retain(|(at, _)| *at != key);
+                state.unloading.remove(&key);
                 if let Some((id, container)) = state.closing.remove(&key) {
                     return Some((id, container, false));
+                }
+                // Kept for its downloads, and gone by itself (its page closed itself as it unloaded).
+                if let Some((id, _, container)) = state.parked.remove(&key) {
+                    return Some((id, Some(container), false));
                 }
                 // Gone without the shell letting it go.
                 let id = state.ids.remove(&key)?;
@@ -3886,7 +4281,25 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            let (Some(id), Some(callback)) = (popups::dialog_owner(browser), callback) else { return 0 };
+            let Some(callback) = callback else { return 0 };
+            // A page the shell let go runs its `unload` (`dispose`): it leaves without asking.
+            let key = browser.as_ref().map(|browser| browser.identifier());
+            // So does one kept for its downloads (`parked`), whose page goes for a blank one.
+            let let_go = with(|state| {
+                key.is_some_and(|key| state.closing.contains_key(&key) || state.parked.contains_key(&key))
+            })
+            .unwrap_or(false);
+            if let_go {
+                callback.cont(1, Some(&CefString::from("")));
+                return 1;
+            }
+            let Some(id) = popups::dialog_owner(browser) else { return 0 };
+            // The shell closes it as a person would (`tryClose`): the shell asks, and calls its close off on Stay.
+            let closing = with(|state| state.pages.get(&id).is_some_and(|page| page.trying_close)).unwrap_or(false);
+            if closing {
+                ask("Leave", id, Question::Leave(callback.clone()), json!({}));
+                return 1;
+            }
             // Browsers no longer show a page's own words here.
             if !agent_dialog(id, "leave", "", "", "", callback) {
                 dialog(id, "leave", "", "", "", callback.clone());
@@ -3899,6 +4312,21 @@ wrap_jsdialog_handler! {
                 #[cfg(target_os = "macos")]
                 forget_dialogs(id);
                 forget_agent_dialogs(id);
+                // Chromium took its "Leave site?" away: the shell's answer settles nothing, and the page
+                // is no longer closing as a person closes it.
+                with(|state| {
+                    let before = state.questions.len();
+                    state.questions.retain(|_, (page, question)| {
+                        *page != id || !matches!(question, Question::Leave(_))
+                    });
+                    // Only a close whose question went: one about to ask (Chromium resets the page's
+                    // other dialogs as a close begins) still closes as a person closes it.
+                    if state.questions.len() < before {
+                        if let Some(page) = state.pages.get_mut(&id) {
+                            page.trying_close = false;
+                        }
+                    }
+                });
             }
         }
     }
@@ -4038,7 +4466,31 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             if let Some(id) = page_of(browser) {
+                with(|state| state.pages.get_mut(&id).map(|page| page.unresponsive = None));
                 emit("Crash", id, json!({}));
+            }
+        }
+
+        // Chromium's hang monitor: the page has not answered input for a while. The shell asks whether
+        // to wait or kill it ("Page Unresponsive"), and Chromium waits for the answer (`hang`). Chromium
+        // says nothing while a debugger is attached to the page, which this process's own DevTools
+        // session counts as without Bark's build of it (`docs/engines.md`).
+        fn on_render_process_unresponsive(
+            &self,
+            browser: Option<&mut Browser>,
+            callback: Option<&mut UnresponsiveProcessCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(id), Some(callback)) = (shown_page(browser), callback) else { return 0 };
+            with(|state| state.pages.get_mut(&id).map(|page| page.unresponsive = Some(callback.clone())));
+            emit("Unresponsive", id, json!({}));
+            1
+        }
+
+        fn on_render_process_responsive(&self, browser: Option<&mut Browser>) {
+            let Some(id) = page_of(browser) else { return };
+            let waited = with(|state| state.pages.get_mut(&id)?.unresponsive.take()).flatten();
+            if waited.is_some() {
+                emit("Responsive", id, json!({}));
             }
         }
 
@@ -4308,6 +4760,7 @@ wrap_download_handler! {
                 let download = state.downloads.entry(key).or_default();
                 download.announced = true;
                 download.profile = profile.clone();
+                download.browser = browser;
                 let steps = download.flow.before(callback.clone());
                 Ok((page, profile, shell, steps))
             })
@@ -4317,6 +4770,10 @@ wrap_download_handler! {
                 Err(item) => {
                     if let Some(item) = item {
                         item.cancel();
+                    }
+                    // A browser kept for this download alone has nothing left to keep it.
+                    if let Some(browser) = browser {
+                        unpark(browser, false);
                     }
                     return 1;
                 }
@@ -4340,12 +4797,13 @@ wrap_download_handler! {
 
         fn on_download_updated(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             download_item: Option<&mut DownloadItem>,
             callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return };
             let key = item.id();
+            let from = browser.map(|browser| browser.identifier());
             let callback = callback.map(|callback| callback.clone());
             let ended = if item.is_complete() == 1 {
                 Some("Completed")
@@ -4363,24 +4821,30 @@ wrap_download_handler! {
                 }
                 // The first word of it may come before `on_before_download`.
                 let download = state.downloads.entry(key).or_default();
+                download.browser = download.browser.or(from);
                 let steps = callback
                     .clone()
                     .map(|callback| download.flow.item(callback))
                     .unwrap_or_default();
                 let (announced, cancelled) = (download.announced, download.flow.cancelled);
+                let browser = download.browser;
                 if ended.is_some() {
                     state.downloads.remove(&key);
                     state.ended.insert(key);
                 }
-                Ok((steps, announced, cancelled))
+                Ok((steps, announced, cancelled, browser))
             });
-            let (steps, announced, cancelled) = match found {
+            let (steps, announced, cancelled, browser) = match found {
                 Some(Ok(found)) => found,
                 Some(Err(Some(going))) => return going.cancel(),
                 _ => return,
             };
             run_steps(steps);
             beat();
+            // The browser it came from, which the shell let go, may close now it has ended.
+            if let (Some(browser), Some(_)) = (browser, ended) {
+                unpark(browser, false);
+            }
             if !announced {
                 return;
             }
@@ -4481,10 +4945,68 @@ wrap_dev_tools_message_observer! {
 #[cfg(test)]
 mod tests {
     use super::{
-        Flow, Step, Trail, certificate_error, host_of, level, main_frame_site, origin_of,
-        same_site, sent_to, step,
+        DISABLED_FEATURES, Flow, ON_REQUEST, PROFILE_PREFS, SECURITY_COMPONENTS, SWITCHES, Step,
+        Trail, certificate_error, host_of, level, main_frame_site, origin_of, same_site, sent_to,
+        step,
     };
     use serde_json::json;
+
+    #[test]
+    fn safe_browsing_lists_are_not_held_back() {
+        // In Chromium 158 `disable-background-networking` is what stops Safe Browsing's list updates.
+        assert!(!SWITCHES.contains(&"disable-background-networking"));
+        assert!(!DISABLED_FEATURES.iter().any(|f| f.contains("SafeBrowsing")));
+    }
+
+    #[test]
+    fn googles_other_services_stay_off() {
+        for switch in [
+            "disable-sync",
+            "disable-domain-reliability",
+            "metrics-recording-only",
+        ] {
+            assert!(SWITCHES.contains(&switch), "{switch}");
+        }
+        for feature in [
+            "OptimizationHints",
+            "MediaRouter",
+            "AutofillServerCommunication",
+        ] {
+            assert!(DISABLED_FEATURES.contains(&feature), "{feature}");
+        }
+        // Its periodic check would fetch every component Chromium registers.
+        assert!(
+            ON_REQUEST.contains("initial-delay=31536000") && ON_REQUEST.contains("disable-pings")
+        );
+        // Chromium 158 has no `Translate` feature, and ignores a feature it does not know: Translate is
+        // off by Chrome's own setting, which the smoke run reads back from Chromium.
+        assert!(PROFILE_PREFS.contains(&("translate.enabled", false)));
+    }
+
+    #[test]
+    fn hidden_tabs_keep_five_frames() {
+        assert!(DISABLED_FEATURES.contains(&"ScalableFrameEviction"));
+    }
+
+    #[test]
+    fn a_feature_chromium_158_has_no_more_is_not_named() {
+        // Gone from Chromium: its CT log list comes with PKI metadata, which Bark now keeps current.
+        assert!(!DISABLED_FEATURES.contains(&"CertificateTransparencyComponentUpdater"));
+        assert!(!DISABLED_FEATURES.contains(&"Translate"));
+    }
+
+    #[test]
+    fn the_security_components_are_asked_for_by_their_ids() {
+        let names: Vec<_> = SECURITY_COMPONENTS.iter().map(|(_, name)| *name).collect();
+        assert_eq!(names, ["CRLSet", "PKI metadata", "File type policies"]);
+        for (id, name) in SECURITY_COMPONENTS {
+            // An extension id: 32 letters a to p.
+            assert!(
+                id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn a_zoom_factor_is_chromiums_level() {

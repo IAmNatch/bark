@@ -46,6 +46,8 @@ export interface HostOps {
 	 * first, then whatever has the keyboard.
 	 */
 	readonly key: PageKey
+	/** Done once every key typed so far was handed on, and what Bark's shortcuts did with it heard. */
+	readonly keysHandled: Effect.Effect<unknown, unknown>
 	/** Whether the overlay's document shows `text` now. */
 	readonly overlayShows: (text: string) => boolean
 	/** The window's content size. */
@@ -170,13 +172,14 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 					["2", 19],
 					["9", 25],
 				])
-				ops.shortcut(key, code, "⌘")
+				// Typed as a person types it (`testKey`): the shortcut lands once AppKit hands the key on.
+				ops.key(key, code, "⌘")
 				return ok("⌘" + key)
 			}),
 		NextTab: () =>
 			Effect.sync(() => {
 				const modifiers = random() < 0.5 ? "⌃" : "⌃⇧"
-				ops.shortcut("\t", 48, modifiers)
+				ops.key("\t", 48, modifiers)
 				return ok(modifiers + "⇥")
 			}),
 		CloseTab: () =>
@@ -321,13 +324,27 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 		// Each step as it is taken, so a crash that takes the process with it still says what led to it.
 		console.log(`fuzz ${log.length}. ${step} ${said}`)
 		if (wrong !== undefined) return yield* broken(wrong)
-		// At rest: nothing covers the page, and the window draws the tab in front.
+		// At rest: nothing covers the page, and the window draws the tab in front. What a step asks of the
+		// host (a key, a pointer move) the browser hears of later, and a tab may close only once its page
+		// lets it: one question to the host first, answered after the lines before it, and the tab in front
+		// read again at each look, so the check is of the tab the browser has in front, not the one it had
+		// before the step landed.
+		yield* ops.keysHandled.pipe(Effect.timeout("5 seconds"), Effect.ignore)
 		yield* until(() => browser.state().overlay === null, "3 seconds")
-		const tab = browser.state().tabs.find((each) => each.id === browser.activeTabId())
-		if (tab && tab.problem === null && !tab.asleep) {
-			const page = front()
-			const drawn = yield* until(() => ops.drawn(page).pipe(Effect.map((value) => value === true)))
-			if (!drawn) return yield* broken("The window does not draw the tab in front: " + tab.url)
+		const inFront = () => {
+			const tab = browser.state().tabs.find((each) => each.id === browser.activeTabId())
+			return tab && tab.problem === null && !tab.asleep ? tab : undefined
+		}
+		if (inFront()) {
+			const drawn = yield* until(() =>
+				inFront() === undefined
+					? true
+					: ops.drawn(front()).pipe(Effect.map((value) => value === true)),
+			)
+			if (!drawn)
+				return yield* broken(
+					"The window does not draw the tab in front: " + (inFront()?.url ?? "none"),
+				)
 		}
 	}
 	console.log(`Host fuzz passed ${log.length} steps (seed ${options.seed})`)

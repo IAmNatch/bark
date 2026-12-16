@@ -34,18 +34,32 @@ import {
 	ShellCommand,
 	type PinnedFolder,
 	type Tab,
+	type TabGroup,
 	TabId,
 	TabZone,
 	type UpdateState,
 	updateShown,
 } from "@bark/protocol"
 import { Command, Component, Subscription } from "@effect/ui"
-import { HtmlCommand } from "@effect/ui/html"
+import { HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Layer, Match, Option, Stream } from "effect"
 import { Favicon, type Glyph, Icon, ProfileMark } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { silent } from "./overlay-exit.ts"
-import { Dragged, DropSlot, pinnedIndex, type PinnedRow, pinnedTree, sameSlot } from "./pinned.ts"
+import {
+	activeWithin,
+	Dragged,
+	DropSlot,
+	pinnedIndex,
+	pinnedPlaceOf,
+	type PinnedRow,
+	pinnedTree,
+	sameSlot,
+	shownTabs,
+} from "./pinned.ts"
+import { PREVIEW } from "./folder-preview.ts"
+import { keptPicks, NO_PICKS, pick, type PickMode, pickedWith } from "./picks.ts"
+import { EDGE_HOLD_MS, edgeStep, type SidebarEdge, steppedIndex } from "./space-switch.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
@@ -59,17 +73,19 @@ import {
 	AppMessage,
 	AppModel,
 	BucketButton,
+	HoveredFolderHeader,
 	FOLDER_DRAG,
 	FolderNameInput,
 	type H,
 	NewMenuButton,
+	profileHeaderButton,
 	pinnedExtensionButton,
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
 import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
-import { LiveFolderView, PinnedRows } from "./app/Folders.ts"
+import { LiveFolderView, OpenPinnedRow, PinnedRows } from "./app/Folders.ts"
 import {
 	CaptionButtons,
 	NavButtons,
@@ -127,6 +143,53 @@ class WaitForHoverIntent extends Command.Service<WaitForHoverIntent>()("bucket/W
 	)
 }
 
+/** Waits out the pointer's rest on a collapsed folder's header (`PREVIEW.hoverMs`) before previewing it. */
+class WaitForFolderPreview extends Command.Service<WaitForFolderPreview>()("folders/WaitForFolderPreview", {
+	args: {},
+	success: AppMessage,
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(PREVIEW.hoverMs).pipe(Effect.as(AppMessage.CompletedFolderHoverIntent())),
+		),
+	)
+}
+
+/** How long a dragged tab stays at the sidebar's side edge before the profile beside it comes in. */
+class WaitAtSidebarEdge extends Command.Service<WaitAtSidebarEdge>()("tabs/WaitAtSidebarEdge", {
+	args: {},
+	success: AppMessage,
+	// Coming to an edge again starts the wait over.
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(`${EDGE_HOLD_MS} millis`).pipe(Effect.as(AppMessage.CompletedWaitAtSidebarEdge())),
+		),
+	)
+}
+
+/**
+ * How long a click on a profile's header waits for a second one, which makes it a double-click: the
+ * interval Rune pairs clicks within (its runtime's `double_click_interval`, 0.5 s, as macOS's default), so
+ * no double-click the host reports is taken for a click first.
+ */
+const DOUBLE_CLICK_MS = 500
+
+/** Waits out a double-click on a profile's header (`DOUBLE_CLICK_MS`). */
+class WaitForDoubleClick extends Command.Service<WaitForDoubleClick>()("profile/WaitForDoubleClick", {
+	args: {},
+	success: AppMessage,
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(DOUBLE_CLICK_MS).pipe(Effect.as(AppMessage.CompletedHeaderClick())),
+		),
+	)
+}
+
 // Selection, width and paint updates share an immutable tab list. Keep the three
 // partitions and the transition key together for as long as that list lives.
 type TabLists = Record<TabZone, Tab[]>
@@ -171,42 +234,150 @@ const activePinned = (browser: BrowserState | null): ReadonlyArray<PinnedRow> =>
 			)
 
 /**
+ * The Today tabs as the sidebar draws them: each group's tabs together where its first one is, and none of a
+ * collapsed group's.
+ */
+const shownToday = (browser: BrowserState): ReadonlyArray<Tab> => {
+	const today = inZone(browser, "Today")
+	const groupOf = new Map<TabId, TabGroup>()
+	for (const group of browser.groups)
+		for (const id of group.tabs) if (!groupOf.has(id)) groupOf.set(id, group)
+	const drawn = new Set<TabGroup>()
+	return today.flatMap((tab) => {
+		const group = groupOf.get(tab.id)
+		if (group === undefined) return [tab]
+		if (drawn.has(group)) return []
+		drawn.add(group)
+		return group.collapsed ? [] : today.filter((each) => groupOf.get(each.id) === group)
+	})
+}
+
+/**
+ * The rows ⌘/⇧-click can pick, in the sidebar's order: the shown Pinned and Today tabs of the profile on
+ * screen, without a split's (a split's row draws no picks).
+ */
+const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
+	if (browser === null) return []
+	const split = new Set(browser.splits.flatMap((each) => each.tabs))
+	return [...shownTabs(activePinned(browser)), ...shownToday(browser)].flatMap((tab) =>
+		split.has(tab.id) ? [] : [tab.id],
+	)
+}
+
+/** The picks a drag of `id` carries, when it started from one of two or more. */
+const carried = (model: AppModel, id: TabId): ReadonlyArray<TabId> | undefined =>
+	model.dragPicks.length > 1 && model.dragPicks.includes(id) ? model.dragPicks : undefined
+
+/** The profile `step` away from the one on screen, none past either end. */
+const profileStepped = (browser: BrowserState | null, step: number) => {
+	const profiles = browser?.profiles ?? []
+	const index = steppedIndex(
+		profiles.findIndex((each) => each.id === browser?.activeProfileId),
+		profiles.length,
+		step,
+	)
+	return index === null ? undefined : profiles[index]
+}
+
+/**
+ * Whether a tab held at `edge` goes over to a profile: there is one beside the profile on screen that way, and
+ * neither is the Private one, which keeps its tabs to itself.
+ */
+const pagesTo = (browser: BrowserState | null, edge: SidebarEdge) => {
+	const here = browser?.profiles.find((each) => each.id === browser.activeProfileId)
+	const next = profileStepped(browser, edgeStep(edge))
+	return here !== undefined && next !== undefined && !here.private && !next.private
+}
+
+/** A ⌘- or ⇧-click on a tab: it picks the row, or, on a row that cannot be picked, selects it as a click. */
+const pickedTab = (mode: PickMode) =>
+	AppDef.update(
+		Match.value(mode).pipe(
+			Match.when("Toggle", () => "CommandClickedTab" as const),
+			Match.when("Range", () => "ShiftClickedTab" as const),
+			Match.exhaustive,
+		),
+		($, { id }) => {
+			const order = pickOrder($.model.browser)
+			// A Favorite or a split's tab goes on screen as a click would, and the picks end as they do then.
+			if (!order.includes(id))
+				return $.evolve({ picks: NO_PICKS }).run(send(ShellCommand.cases.SelectTab.make({ id })))
+			return $.evolve({
+				picks: pick($.model.picks, order, $.model.browser?.activeTabId ?? null, id, mode),
+			})
+		},
+	)
+
+/**
  * A dropped tab lands before the tab at `slot.index` in its zone or folder. The shell counts that index
  * among the other children there, so one moved down its own zone or folder lands one earlier. In Pinned
  * a tab dropped on a tab makes a folder of the two, and one dropped on a folder's header goes in first.
  */
 const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
-	const cleared = $.evolve({ dragging: null, dropSlot: null })
+	const cleared = $.evolve({
+		dragging: null,
+		dropSlot: null,
+		dragPicks: [],
+		dragFrom: null,
+		edgeHold: null,
+		dropProfile: null,
+	})
+	const splits = $.model.browser?.splits ?? []
+	// A picked tab takes every pick along, each with its split, in the sidebar's order: those it started with,
+	// which are another profile's once the drag has gone over to this one.
+	const picks = item._tag === "Tab" ? carried($.model, item.id) : undefined
+	const withSplits = (ids: ReadonlyArray<TabId>) => [
+		...new Set(ids.flatMap((id) => splitOf(splits, id)?.tabs ?? [id])),
+	]
 	const moveTo = (folder: FolderId | null, index: number) =>
 		item._tag === "Tab"
-			? send(ShellCommand.cases.MovePinnedTab.make({ id: item.id, folder, index }))
+			? send(
+					picks === undefined
+						? ShellCommand.cases.MovePinnedTab.make({ id: item.id, folder, index })
+						: ShellCommand.cases.MovePinnedTab.make({ id: item.id, folder, index, picks }),
+				)
 			: send(ShellCommand.cases.MoveFolder.make({ id: item.id, parent: folder, index }))
+	const toPinned = (folder: FolderId | null, index: number) => {
+		// A split's tab moves the split, as one.
+		const moving = item._tag === "Tab" ? withSplits(picks ?? [item.id]) : [item.id]
+		const at = pinnedIndex(activePinned($.model.browser), folder, index, moving)
+		return at === null ? cleared : cleared.run(moveTo(folder, at))
+	}
 	return Match.valueTags(slot, {
 		Zone: ({ zone, index }) => {
 			if (item._tag === "Folder") return cleared
 			const tabs = inZone($.model.browser, zone)
 			// A tab in a split takes the split along, except into Favorites, where it goes alone. The shell
 			// counts the index among the zone's tabs that are not moving.
-			const split = zone === "Favorite" ? undefined : splitOf($.model.browser?.splits ?? [], item.id)
-			const moving: ReadonlyArray<TabId> = split?.tabs ?? [item.id]
+			const lone = zone === "Favorite" ? [item.id] : withSplits([item.id])
+			const moving: ReadonlyArray<TabId> =
+				picks === undefined ? lone : zone === "Favorite" ? picks : withSplits(picks)
 			const from = tabs.findIndex((tab) => moving.includes(tab.id))
 			const at = tabs.slice(0, index).filter((tab) => !moving.includes(tab.id)).length
-			if (from === at && from !== -1) return cleared
-			return cleared.run(send(ShellCommand.cases.MoveTab.make({ id: item.id, zone, index: at })))
+			const there = tabs.slice(from, from + moving.length)
+			const inPlace = there.length === moving.length && there.every((tab, i) => tab.id === moving[i])
+			if (from === at && from !== -1 && inPlace) return cleared
+			const moved = { id: item.id, zone, index: at }
+			return cleared.run(
+				send(
+					picks === undefined
+						? ShellCommand.cases.MoveTab.make(moved)
+						: ShellCommand.cases.MoveTab.make({ ...moved, picks }),
+				),
+			)
 		},
-		Pinned: ({ folder, index }) => {
-			// A split's tab moves the split, as one.
-			const moving =
-				item._tag === "Tab"
-					? (splitOf($.model.browser?.splits ?? [], item.id)?.tabs ?? [item.id])
-					: [item.id]
-			const at = pinnedIndex(activePinned($.model.browser), folder, index, moving)
-			return at === null ? cleared : cleared.run(moveTo(folder, at))
+		Pinned: ({ folder, index }) => toPinned(folder, index),
+		Onto: ({ tab }) => {
+			if (item._tag !== "Tab" || item.id === tab) return cleared
+			// A tab brought over from another profile cannot fold in with this one's: it moves (after asking).
+			const here = $.model.browser?.tabs.some((each) => each.id === item.id) === true
+			if (picks === undefined && here)
+				return cleared.run(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
+			// Picks dropped on a tab go where it is, together; on one of their own they stay.
+			if (picks?.includes(tab) === true) return cleared
+			const place = pinnedPlaceOf(activePinned($.model.browser), tab)
+			return place === undefined ? cleared : toPinned(place.folder, place.index)
 		},
-		Onto: ({ tab }) =>
-			item._tag === "Tab" && item.id !== tab
-				? cleared.run(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
-				: cleared,
 		Into: ({ folder }) => (item.id === folder ? cleared : cleared.run(moveTo(folder, 0))),
 	})
 })
@@ -281,11 +452,28 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		pinHover: active ? model.pinHover : null,
 		driving: model.browser?.agent.driving ?? [],
 		splits: model.browser?.splits ?? [],
+		picks: active ? model.picks.ids : [],
+		// One tab dragged within its own profile folds onto another; picks, or a tab from elsewhere, land beside.
+		folds: model.dragPicks.length < 2 && model.dragFrom === profile.id,
+		hoveredFolder: active ? model.hoveredFolder : null,
 	}
 	const palette = active && model.browser !== null ? paletteModeOf(model.browser) : null
 	// The profile's name, just above Pinned, takes a drop as the top of Pinned: a tab carried up past the
 	// first row, a folder's header above all, still lands first.
 	const topOfPinned = DropSlot.cases.Pinned.make({ folder: null, index: 0 })
+	// Collapsed under the name, Pinned shows only its open tab, and the name takes a dropped tab as the
+	// last of Pinned, as Arc's collapsed space name does.
+	const collapsed = profile.pinnedCollapsed && pinnedRows.length > 0
+	const pinOnHeader = DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length })
+	const headerSlot = collapsed ? pinOnHeader : topOfPinned
+	// A tab already pinned has nothing to gain there: carried over the folded name it lands nowhere.
+	const carried = model.dragging?._tag === "Tab" ? model.dragging.id : null
+	const takesPin = !(collapsed && carried !== null && pinned.some((tab) => tab.id === carried))
+	// Collapsed Pinned is one place to drop: its open tab takes a drop as its header does, and shows no
+	// line for it.
+	const openPinned = collapsed
+		? OpenPinnedRow(h, pinnedRows, { ...pane, dropSlot: null }, takesPin ? pinOnHeader : undefined)
+		: undefined
 	// The line parts Pinned from Today, and carries Clear: with nothing pinned it stays while Clear has work.
 	const parted =
 		pinnedRows.length > 0 ||
@@ -353,15 +541,58 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 				: h.button
 						.key("header")
-						.class("profile-header")
-						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
-						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
-						.on("drop", ({ data }) => droppedOn(data, topOfPinned))
-						.attrs({
-							title: `Rename ${profile.name} or Change Its Icon`,
-							"aria-haspopup": "dialog",
+						.ref(profileHeaderButton(profile.id))
+						.class(
+							"profile-header",
+							collapsed && "collapsed",
+							collapsed &&
+								takesPin &&
+								dragging &&
+								sameSlot(model.dropSlot, pinOnHeader) &&
+								"drop-pin",
+						)
+						// A folder has nothing to gain on a collapsed name: only a tab is pinned there.
+						.dropTarget({
+							accepts: collapsed ? (takesPin ? [TAB_DRAG] : []) : [TAB_DRAG, FOLDER_DRAG],
+							dropEffect: "move",
 						})
-						.on("click", ({ x, y }) => AppMessage.ClickedProfileName({ id: profile.id, x, y }))
+						.on("dragover", () =>
+							takesPin ? AppMessage.DraggedOver({ slot: headerSlot }) : undefined,
+						)
+						.on("drop", ({ data }) => (takesPin ? droppedOn(data, headerSlot) : undefined))
+						.attrs({
+							title:
+								pinnedRows.length === 0
+									? `Double-click or press F2 to rename ${profile.name}`
+									: `${collapsed ? "Show" : "Collapse"} Pinned Tabs. Double-click or press F2 to rename ${profile.name}`,
+							"aria-expanded": pinnedRows.length === 0 ? undefined : String(!collapsed),
+							"aria-keyshortcuts": "F2 Meta+Enter",
+						})
+						// With nothing pinned there is nothing to fold; a double-click still renames.
+						.on("click", () =>
+							pinnedRows.length > 0
+								? AppMessage.ClickedProfileHeader({ id: profile.id })
+								: undefined,
+						)
+						// From the keyboard nothing waits for a second press: Return or Space folds Pinned at
+						// once (or, with nothing pinned, renames), and F2 or ⌘Return renames.
+						.on(
+							"keydown",
+							({ key, meta, ctrl, alt, shift, composing }) =>
+								composing || ctrl || alt || shift
+									? undefined
+									: key === "F2" || (meta && key === "Enter")
+										? AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
+										: !meta && (key === "Enter" || key === " ")
+											? pinnedRows.length > 0
+												? AppMessage.PressedEnterOnProfileHeader({ id: profile.id })
+												: AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
+											: undefined,
+							{ preventDefault: true },
+						)
+						.on("dblclick", ({ x, y }) =>
+							AppMessage.DoubleClickedProfileName({ id: profile.id, x, y }),
+						)
 						.on(
 							"contextmenu",
 							({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }),
@@ -370,6 +601,10 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						.children(
 							ProfileMark(h, profile),
 							h.span.class("profile-header-name").children(profile.name),
+							pinnedRows.length > 0 &&
+								h.span
+									.class("profile-chevron")
+									.children(Icon(h, collapsed ? "chevron-right" : "chevron-down")),
 						),
 			h.div
 				.key("tabs")
@@ -381,7 +616,13 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 							.key("live")
 							.class("live-folders")
 							.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
-					(pinnedRows.length > 0 || dragging) &&
+					openPinned !== undefined &&
+						h.div
+							.key("pinned")
+							.class("pinned-zone", "collapsed")
+							.children(h.ul.class("tabs").children(openPinned)),
+					!collapsed &&
+						(pinnedRows.length > 0 || dragging) &&
 						DropZone(
 							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
 							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
@@ -423,9 +664,22 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
  * Click another profile's icon to go to it, and the active one's to edit its theme; right-click any for
  * its menu (Change Icon, Edit Theme, Delete).
  */
-const ProfileButton = (h: H, profile: Profile, active: boolean, editing: boolean) =>
+const ProfileButton = (
+	h: H,
+	profile: Profile,
+	active: boolean,
+	editing: boolean,
+	dropping: boolean,
+	accepts: boolean,
+) =>
 	h.button
-		.class("space", active && "active", active && editing && "editing", profile.private && "private")
+		.class(
+			"space",
+			active && "active",
+			active && editing && "editing",
+			profile.private && "private",
+			dropping && "drop-into",
+		)
 		.attrs({
 			// The Private profile always wears its own theme.
 			title: active && !profile.private ? `${profile.name}: Edit Theme` : profile.name,
@@ -439,7 +693,40 @@ const ProfileButton = (h: H, profile: Profile, active: boolean, editing: boolean
 		.on("contextmenu", ({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }), {
 			preventDefault: true,
 		})
+		// While a tab is dragged, another profile's icon takes it there (asking first: `MoveTabsToProfile`). This
+		// one's, or the Private one's, cannot: over it the icon left goes dark again, as over nothing.
+		.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
+		.on("dragover", () =>
+			accepts ? AppMessage.DraggedOverProfile({ id: profile.id }) : AppMessage.DraggedOverNothing(),
+		)
+		.on("drop", ({ data }) => {
+			const tab = data[TAB_DRAG]
+			return accepts && tab !== undefined
+				? AppMessage.DroppedOnProfile({ id: profile.id, tab: TabId.make(tab) })
+				: undefined
+		})
 		.children(ProfileMark(h, profile))
+
+/**
+ * A thin strip down the sidebar's left (`Previous`) or right (`Next`) edge, there while a tab is dragged:
+ * held there, the tab goes over to the profile beside it (`CompletedWaitAtSidebarEdge`), as in Arc. The rows
+ * stop short of it, so a drag along the list never pages. Dropped there once it has gone over, the tab lands
+ * at the end of Today; dropped before, in the profile it came from, it lands nowhere and keeps its place,
+ * since the strip says nothing of where in that profile it should go.
+ */
+const SidebarEdgeDrop = (h: H, edge: SidebarEdge, held: SidebarEdge | null, away: boolean) =>
+	h.div
+		.key(`edge-${edge}`)
+		.class("sidebar-edge-drop", edge.toLowerCase(), held === edge && "held")
+		.attr("aria-hidden", "true")
+		.attr("data-edge", edge)
+		.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
+		.on("dragover", () => AppMessage.DraggedToSidebarEdge({ edge }))
+		.on("drop", ({ data }) =>
+			away
+				? droppedOn(data, DropSlot.cases.Zone.make({ zone: "Today", index: Number.MAX_SAFE_INTEGER }))
+				: undefined,
+		)
 
 /** How much of the bucket's ring shows while a download's size is not known: it spins rather than fills. */
 const UNKNOWN_PROGRESS = 0.25
@@ -482,6 +769,7 @@ const Sidebar = (h: H, model: AppModel) => {
 		profiles.findIndex((each) => each.id === browser?.activeProfileId),
 	)
 	const dragging = model.dragging !== null
+	const dragsTab = model.dragging?._tag === "Tab"
 	const addressInSidebar = browser?.addressBar === "Sidebar"
 	const unified = browser?.addressBar === "Unified"
 	return (
@@ -512,17 +800,28 @@ const Sidebar = (h: H, model: AppModel) => {
 						],
 					),
 				addressInSidebar && SidebarAddress(h, model),
-				h.div
-					.class("profile-viewport", dragging && "dragging")
-					.children(
-						h.div
-							.class("profile-track")
-							.children(
-								profiles.map((each, index) =>
-									ProfilePane(h, model, each, index === activeIndex),
-								),
-							),
-					),
+				h.div.class("profile-viewport", dragging && "dragging").children(
+					h.div
+						.class("profile-track")
+						.children(
+							profiles.map((each, index) => ProfilePane(h, model, each, index === activeIndex)),
+						),
+					// A dragged tab held at either side edge goes over to the profile beside it.
+					dragsTab &&
+						(["Previous", "Next"] as const).flatMap((edge) =>
+							pagesTo(browser, edge)
+								? [
+										SidebarEdgeDrop(
+											h,
+											edge,
+											model.edgeHold,
+											model.dragFrom !== null &&
+												model.dragFrom !== browser?.activeProfileId,
+										),
+									]
+								: [],
+						),
+				),
 				AgentBar(h, model),
 				browser !== null && UpdateBar(h, browser.update),
 				browser !== null &&
@@ -547,6 +846,12 @@ const Sidebar = (h: H, model: AppModel) => {
 									each,
 									index === activeIndex,
 									hasOverlay(browser, "ThemeEditor"),
+									model.dropProfile === each.id,
+									// Nothing goes into or out of the Private profile.
+									dragsTab &&
+										each.id !== model.dragFrom &&
+										!each.private &&
+										profiles.find((from) => from.id === model.dragFrom)?.private !== true,
 								),
 							),
 						),
@@ -635,6 +940,8 @@ const AppNoDeps = AppDef.make({
 		copiedLink: false,
 		reloads: 0,
 		hoveringBucket: false,
+		hoveredFolder: null,
+		folderIntent: null,
 		selecting: null,
 		renaming: null,
 		folderName: null,
@@ -643,6 +950,12 @@ const AppNoDeps = AppDef.make({
 		tabName: null,
 		renamedTab: null,
 		pinHover: null,
+		picks: NO_PICKS,
+		dragPicks: [],
+		dragFrom: null,
+		edgeHold: null,
+		dropProfile: null,
+		headerClick: null,
 	}),
 	update: {
 		// A new profile on screen slides in with its pane instead.
@@ -652,7 +965,11 @@ const AppNoDeps = AppDef.make({
 			const state = selecting === null ? sent : withActive(sent, selecting.id)
 			// A drop on the page's edge can take the dragged row away before its `dragend` comes, which then
 			// never does: the drag is over once the edges stop taking it.
-			const dropped = hasOverlay($.model.browser, "SplitDrop") && !hasOverlay(state, "SplitDrop")
+			// Going over to another profile mid-drag ends the edges too, and the drag goes on.
+			const dropped =
+				hasOverlay($.model.browser, "SplitDrop") &&
+				!hasOverlay(state, "SplitDrop") &&
+				$.model.browser?.activeProfileId === state.activeProfileId
 			// The way back to a pinned page goes with the page it led from, its `mouseleave` with it.
 			const pinHover =
 				$.model.pinHover !== null &&
@@ -660,9 +977,25 @@ const AppNoDeps = AppDef.make({
 				state.tabs.some((tab) => tab.id === $.model.pinHover && tab.zone === "Pinned" && tab.away)
 					? $.model.pinHover
 					: null
+			// Picks belong to the profile on screen, and let go of tabs that left its list (`picks.ts`).
+			const picks =
+				$.model.browser?.activeProfileId === state.activeProfileId
+					? keptPicks($.model.picks, pickOrder(state))
+					: NO_PICKS
 			const evolved = dropped
-				? $.evolve({ browser: state, selecting, pinHover, dragging: null, dropSlot: null })
-				: $.evolve({ browser: state, selecting, pinHover })
+				? $.evolve({
+						browser: state,
+						selecting,
+						pinHover,
+						picks,
+						dragging: null,
+						dropSlot: null,
+						dragPicks: [],
+						dragFrom: null,
+						edgeHold: null,
+						dropProfile: null,
+					})
+				: $.evolve({ browser: state, selecting, pinHover, picks })
 			const arranged =
 				$.model.browser !== null &&
 				$.model.browser.activeProfileId === state.activeProfileId &&
@@ -740,15 +1073,21 @@ const AppNoDeps = AppDef.make({
 				),
 			),
 		// `SelectAtOnce` has sent the shell `SelectTab` already, from the click's own task.
+		// A plain click lets the picks go.
 		ClickedTab: ($, { id }) => {
 			const browser = $.model.browser
-			if (browser === null || !selectsAhead(browser, id)) return $.model
+			if (browser === null || !selectsAhead(browser, id)) return $.evolve({ picks: NO_PICKS })
 			// A click before the shell got to the last one is still ahead of the tab the shell has selected.
 			const from = $.model.selecting?.from ?? browser.activeTabId
-			return $.evolve({ browser: withActive(browser, id), selecting: { id, from } }).run(
-				ExpireSelecting.make({}),
-			)
+			return $.evolve({
+				browser: withActive(browser, id),
+				selecting: { id, from },
+				picks: NO_PICKS,
+			}).run(ExpireSelecting.make({}))
 		},
+		CommandClickedTab: pickedTab("Toggle"),
+		ShiftClickedTab: pickedTab("Range"),
+		PressedEscapeWithPicks: ($) => $.evolve({ picks: NO_PICKS }),
 		// The shell never said: what it last said stands (it went A and back before sending anything).
 		ExpiredSelecting: ($) => {
 			const { browser, selecting } = $.model
@@ -764,8 +1103,14 @@ const AppNoDeps = AppDef.make({
 		LeftPinHome: ($, { id }) => ($.model.pinHover === id ? $.evolve({ pinHover: null }) : $.model),
 		ClickedTabSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
 		MiddleClickedTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
-		RightClickedTab: ($, { id, x, y }) =>
-			$.run(send(ShellCommand.cases.ShowTabMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
+		// On one of several picks, the menu acts on them all; on any other row, on it alone, and the picks go.
+		RightClickedTab: ($, { id, x, y }) => {
+			const picks = pickedWith($.model.picks, pickOrder($.model.browser), id)
+			const at = { id, x: Math.round(x), y: Math.round(y) }
+			return picks === undefined
+				? $.evolve({ picks: NO_PICKS }).run(send(ShellCommand.cases.ShowTabMenu.make(at)))
+				: $.run(send(ShellCommand.cases.ShowTabMenu.make({ ...at, picks })))
+		},
 		ClickedNewTab: ($) => $.run(send(ShellCommand.cases.OpenPalette.make({ mode: "NewTab" }))),
 		ClickedReopenClosedTab: ($) => $.run(runAction("ReopenClosedTab")),
 		// The menu stands over the plus, so the shell is told where the plus is.
@@ -779,11 +1124,96 @@ const AppNoDeps = AppDef.make({
 			),
 		CompletedMeasureNew: ($, { anchor }) =>
 			anchor === null ? $.model : $.run(send(ShellCommand.cases.ShowNewMenu.make({ anchor }))),
-		ClickedProfileName: ($, { id, x, y }) =>
-			$.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
+		// As a click on a space's name in Arc: its Pinned section folds away under it, or shows again.
+		// It waits out a double-click first, so a double-click renames without folding Pinned on the way.
+		ClickedProfileHeader: ($, { id }) => {
+			const last = $.model.headerClick
+			// A second click is a double-click's: nothing folds, and the clicks after it are let go until
+			// half a second passes with none, each starting the wait again.
+			const quiet = last !== null && (last.quiet || last.id === id)
+			return $.evolve({ headerClick: { id: quiet ? last.id : id, quiet } }).run(
+				WaitForDoubleClick.make({}),
+			)
+		},
+		CompletedHeaderClick: ($) => {
+			const last = $.model.headerClick
+			if (last === null) return $.model
+			const settled = $.evolve({ headerClick: null })
+			return last.quiet
+				? settled
+				: settled.run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id: last.id })))
+		},
+		DoubleClickedProfileName: ($, { id, x, y }) =>
+			$.evolve({ headerClick: { id, quiet: true } })
+				.run(WaitForDoubleClick.make({}))
+				.run(send(ShellCommand.cases.EditProfile.make({ id, x: Math.round(x), y: Math.round(y) }))),
+		PressedEnterOnProfileHeader: ($, { id }) =>
+			$.evolve({ headerClick: null }).run(send(ShellCommand.cases.TogglePinnedCollapsed.make({ id }))),
+		// The editor stands beside the name, so the shell is told where the name is.
+		PressedRenameOnProfileHeader: ($, { id }) =>
+			$.run(
+				HtmlCommand.measure(profileHeaderButton(id), (rect) =>
+					AppMessage.CompletedMeasureProfileHeader({ id, anchor: anchorOf(rect) }),
+				),
+			),
+		CompletedMeasureProfileHeader: ($, { id, anchor }) =>
+			$.run(
+				send(
+					ShellCommand.cases.EditProfile.make({
+						id,
+						x: Math.round(anchor === null ? 0 : anchor.x + anchor.width / 2),
+						y: Math.round(anchor === null ? 0 : anchor.y + anchor.height),
+					}),
+				),
+			),
 		RightClickedProfile: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
 		SwipedToProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
+		TurnedWheelToProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
+		// The wait starts when the tab comes to an edge, and goes on while it stays there.
+		DraggedToSidebarEdge: ($, { edge }) =>
+			$.model.edgeHold === edge
+				? $.model
+				: $.evolve({ edgeHold: edge, dropSlot: null, dropProfile: null }).run(
+						WaitAtSidebarEdge.make({}),
+					),
+		CompletedWaitAtSidebarEdge: ($) => {
+			const edge = $.model.edgeHold
+			const next =
+				edge === null || $.model.dragging === null || !pagesTo($.model.browser, edge)
+					? undefined
+					: profileStepped($.model.browser, edgeStep(edge))
+			// Past the first or last profile there is nowhere to go, as for a swipe, nor to or from Private: the
+			// hold ends, so the edge is not lit when the drag comes back to a profile it pages from.
+			if (next === undefined) return edge === null ? $.model : $.evolve({ edgeHold: null })
+			return $.run(send(ShellCommand.cases.SelectProfile.make({ id: next.id }))).run(
+				WaitAtSidebarEdge.make({}),
+			)
+		},
+		DraggedOverNothing: ($) =>
+			$.model.edgeHold === null && $.model.dropProfile === null && $.model.dropSlot === null
+				? $.model
+				: $.evolve({ edgeHold: null, dropProfile: null, dropSlot: null }),
+		DraggedOverProfile: ($, { id }) =>
+			$.model.dropProfile === id
+				? $.model
+				: $.evolve({ dropProfile: id, edgeHold: null, dropSlot: null }),
+		DroppedOnProfile: ($, { id, tab }) =>
+			$.evolve({
+				dragging: null,
+				dropSlot: null,
+				dragPicks: [],
+				dragFrom: null,
+				edgeHold: null,
+				dropProfile: null,
+			}).run(
+				send(
+					ShellCommand.cases.MoveTabsToProfile.make({
+						ids: carried($.model, tab) ?? [tab],
+						profile: id,
+					}),
+				),
+			),
 		ClickedClearToday: ($) => $.run(runAction("ClearToday")),
 		ClickedToggleSidebar: ($) => $.run(runAction("ToggleSidebar")),
 		PressedSidebarEdge: ($) =>
@@ -853,12 +1283,27 @@ const AppNoDeps = AppDef.make({
 		ClickedCloseGroup: ($, { id }) => $.run(send(ShellCommand.cases.CloseGroup.make({ id }))),
 		// While a tab is dragged, the page's edges take it too, into Split View (`SplitDrop.ts`).
 		StartedDraggingTab: ($, { id }) =>
-			$.evolve({ dragging: Dragged.cases.Tab.make({ id }) }).run(
-				send(ShellCommand.cases.BeganTabDrag.make({ id })),
-			),
-		StartedDraggingFolder: ($, { id }) => $.evolve({ dragging: Dragged.cases.Folder.make({ id }) }),
+			$.evolve({
+				dragging: Dragged.cases.Tab.make({ id }),
+				dragPicks: pickedWith($.model.picks, pickOrder($.model.browser), id) ?? [],
+				dragFrom: $.model.browser?.activeProfileId ?? null,
+			}).run(send(ShellCommand.cases.BeganTabDrag.make({ id }))),
+		// Dragged from under its preview (the overlay lets the header's presses through), the card goes.
+		StartedDraggingFolder: ($, { id }) =>
+			hasOverlay($.model.browser, "FolderPreview")
+				? $.evolve({ dragging: Dragged.cases.Folder.make({ id }), folderIntent: null }).run(
+						send(ShellCommand.cases.CloseOverlay.make({})),
+					)
+				: $.evolve({ dragging: Dragged.cases.Folder.make({ id }), folderIntent: null }),
 		EndedDragging: ($) =>
-			$.evolve({ dragging: null, dropSlot: null }).run(send(ShellCommand.cases.EndedTabDrag.make({}))),
+			$.evolve({
+				dragging: null,
+				dropSlot: null,
+				dragPicks: [],
+				dragFrom: null,
+				edgeHold: null,
+				dropProfile: null,
+			}).run(send(ShellCommand.cases.EndedTabDrag.make({}))),
 		PressedSplitDivider: ($, { id, index }) => {
 			const split = $.model.browser?.splits.find((each) => each.id === id)
 			return split === undefined ? $.model : $.evolve({ splitResize: { id, index, from: split.sizes } })
@@ -882,11 +1327,14 @@ const AppNoDeps = AppDef.make({
 						),
 					)
 		},
+		// Anywhere else in the sidebar, the edge and the profile icons let go.
 		DraggedOver: ($, { slot }) =>
-			sameSlot($.model.dropSlot, slot) ? $.model : $.evolve({ dropSlot: slot }),
+			sameSlot($.model.dropSlot, slot) && $.model.edgeHold === null && $.model.dropProfile === null
+				? $.model
+				: $.evolve({ dropSlot: slot, edgeHold: null, dropProfile: null }),
 		Dropped: dropped,
 		ClickedFolderHeader: ($, { id }) =>
-			$.run(send(ShellCommand.cases.ToggleFolderCollapsed.make({ id }))),
+			$.evolve({ folderIntent: null }).run(send(ShellCommand.cases.ToggleFolderCollapsed.make({ id }))),
 		RightClickedFolder: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowFolderMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
 		// The shell starts the edit, as it does from the menu, so the next state keeps it going.
@@ -912,8 +1360,44 @@ const AppNoDeps = AppDef.make({
 		ClickedFeedback: ($) => $.run(runAction("SendFeedback")),
 		CompletedMeasureBucket: ($, { anchor, expanded }) =>
 			$.run(send(ShellCommand.cases.OpenDownloads.make({ anchor, expanded }))),
+		EnteredFolderHeader: ($, { id }) =>
+			$.model.browser?.folders.find((each) => each.id === id)?.collapsed === true
+				? $.evolve({ hoveredFolder: id, folderIntent: id }).run(WaitForFolderPreview.make({}))
+				: $.evolve({ hoveredFolder: id, folderIntent: null }),
+		// Only the header the pointer is on: leaving another one, after coming onto this, changes nothing.
+		LeftFolderHeader: ($, { id }) =>
+			$.model.hoveredFolder === id ? $.evolve({ hoveredFolder: null }) : $.model,
+		// Only a collapsed folder previews, and not while something is dragged or over the page.
+		CompletedFolderHoverIntent: ($) => {
+			const id = $.model.hoveredFolder
+			const folder = $.model.browser?.folders.find((each) => each.id === id)
+			return id !== null &&
+				$.model.folderIntent === id &&
+				folder?.collapsed === true &&
+				$.model.dragging === null &&
+				$.model.renaming === null &&
+				$.model.renamingTab === null &&
+				$.model.browser?.overlay === null &&
+				// Hidden while the pointer rested (⌘S), the sidebar has no header to show it beside.
+				$.model.browser.sidebarVisible
+				? $.run(
+						HtmlCommand.measure(HoveredFolderHeader, (rect) =>
+							AppMessage.CompletedMeasureFolderHeader({ id, anchor: anchorOf(rect) }),
+						),
+					)
+				: $.model
+		},
+		CompletedMeasureFolderHeader: ($, { id, anchor }) =>
+			anchor === null || $.model.hoveredFolder !== id
+				? $.model
+				: $.run(send(ShellCommand.cases.OpenFolderPreview.make({ id, anchor }))),
 	},
-	subscriptions: () => [
+	subscriptions: ({ model }) => [
+		// Escape lets the picks go, wherever the keyboard is in the sidebar.
+		model.picks.ids.length > 0 &&
+			HtmlSubscription.onDocument("keydown", ({ key }) =>
+				key === "Escape" ? AppMessage.PressedEscapeWithPicks() : undefined,
+			),
 		Subscription.make(
 			"browserState",
 			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
@@ -962,6 +1446,9 @@ export const App = AppNoDeps.pipe(
 		Layer.mergeAll(
 			WaitAfterCopy.layer,
 			WaitForHoverIntent.layer,
+			WaitForFolderPreview.layer,
+			WaitAtSidebarEdge.layer,
+			WaitForDoubleClick.layer,
 			ExpireSelecting.layer,
 			SendShellCommand.layer,
 		),

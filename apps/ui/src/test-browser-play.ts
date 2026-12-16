@@ -37,6 +37,9 @@ const mount = (memory: Memory, chromium: Memory) =>
 					ready: () => memory.emit({ _tag: "Message", id, channel: Channel.ready, payload: null }),
 					onState: (receive) => memory.onMessage(id, Channel.state, receive),
 					onHistory: (receive) => memory.onMessage(id, Channel.history, receive),
+					onPaletteMemory: (receive) => memory.onMessage(id, Channel.paletteMemory, receive),
+					onSearchSuggestions: (receive) =>
+						memory.onMessage(id, Channel.searchSuggestions, receive),
 				})
 			})
 		const app = yield* HtmlPlay.make(App, {}).pipe(

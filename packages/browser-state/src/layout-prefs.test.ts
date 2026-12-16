@@ -10,6 +10,8 @@ const prefs: LayoutPrefs = {
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Custom", template: "https://search.example/?q=%s" },
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	windowButtonsShown: true,
 	appIcon: "Default",
 }

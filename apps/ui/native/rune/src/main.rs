@@ -55,6 +55,7 @@ unsafe extern "C" {
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
+    fn bark_own_app() -> i32;
 }
 
 /// Whether this run is headless (`BARK_HEADLESS=1`, `Headless.swift`): a smoke run, a test or an agent's,
@@ -459,17 +460,19 @@ impl Tree {
     }
     // A handler can outlive its node by one patch, so look the node up again.
     fn activate(&self, id: Id) {
+        self.activate_with(id, rune::Mods::default());
+    }
+
+    // A press with the modifier keys held as it landed: ⌘- and ⇧-click pick sidebar tabs.
+    fn activate_with(&self, id: Id, mods: rune::Mods) {
         let Some(node) = self.nodes.get(&id) else {
             return;
         };
-        self.event(
-            id,
-            if node.attrs.contains_key("toggle") {
-                "change"
-            } else {
-                "click"
-            },
-        );
+        if node.attrs.contains_key("toggle") {
+            self.event(id, "change");
+        } else {
+            self.event_with(id, "click", Some(mods));
+        }
     }
 
     // What a component asks of one of its parts: focus, select, reveal or blur it.
@@ -515,8 +518,18 @@ impl Tree {
         );
     }
     fn event(&self, id: Id, kind: &str) {
+        self.event_with(id, kind, None);
+    }
+
+    fn event_with(&self, id: Id, kind: &str, mods: Option<rune::Mods>) {
         let rect = self.anchors.get(&id).map(Live::get);
         let mut event = json!({"surface":self.surface,"id":id,"kind":kind});
+        if let Some(mods) = mods {
+            event["shift"] = json!(mods.shift);
+            event["meta"] = json!(mods.cmd);
+            event["alt"] = json!(mods.alt);
+            event["ctrl"] = json!(mods.ctrl);
+        }
         if kind == "mouseenter" {
             event["x"] = json!(self.pointer[0]);
             event["y"] = json!(self.pointer[1]);
@@ -525,7 +538,12 @@ impl Tree {
             event["rect"] = json!(rect)
         }
         #[cfg(test)]
-        self.sent.borrow_mut().push(format!("{kind} {id}"));
+        {
+            let held = mods.unwrap_or_default();
+            let meta = if held.cmd { " meta" } else { "" };
+            let shift = if held.shift { " shift" } else { "" };
+            self.sent.borrow_mut().push(format!("{kind} {id}{meta}{shift}"));
+        }
         println!("event {event}");
     }
 
@@ -1103,7 +1121,7 @@ impl Tree {
                     .tab_index(stop.unwrap_or_default())
                     .on_press_tx(move |s: &mut Tree, tx| {
                         if s.suppress_click.take() != Some(id) {
-                            s.activate(id)
+                            s.activate_with(id, tx.mods())
                         }
                         // The web cancelled this press's `mousedown`, so the field kept the
                         // keyboard. A Tab stop here took it at the press: hand it back.
@@ -1177,6 +1195,8 @@ impl Tree {
         }
         if handles("contextmenu") {
             el = el.on_secondary_press(move |s: &mut Tree, p, tx| {
+                #[cfg(test)]
+                s.sent.borrow_mut().push(format!("contextmenu {id}"));
                 println!(
                     "event {}",
                     json!({"surface":s.surface,"id":id,"kind":"contextmenu","x":p.x,"y":p.y})
@@ -1302,12 +1322,12 @@ impl Tree {
         if class("profile-viewport") || class("tab-scroll") {
             el = el.on_wheel(move |_: &mut Tree, w, tx| {
                 tx.live_only();
-                if w.dx.abs() <= w.dy.abs() {
+                let Some((x, y)) = sideways(w.dx, w.dy, w.precise, w.mods.shift) else {
                     return false;
-                }
+                };
                 println!(
                     "event {}",
-                    json!({"id":id,"kind":"swipe","x":-w.dx,"y":-w.dy})
+                    json!({"id":id,"kind":"swipe","x":x,"y":y,"precise":w.precise})
                 );
                 true
             });
@@ -1566,6 +1586,17 @@ fn open_url(_: &mut Tree, url: &str, _: &mut rune::Tx) {
 
 // A DOM keydown bubbles to the document whatever has focus. Report the keys nothing
 // in the tree took and leave them unconsumed, so Rune still scrolls and moves focus.
+/// The travel a wheel turn gives the sidebar's profile paging, or `None` for one that scrolls the list:
+/// a sideways turn, or a notched wheel's vertical lines with Shift held, which page too even where macOS
+/// left them vertical. `precise` tells a trackpad's swipe from a wheel's lines.
+fn sideways(dx: f32, dy: f32, precise: bool, shift: bool) -> Option<(f32, f32)> {
+    let shifted = !precise && shift && dx == 0. && dy != 0.;
+    if dx.abs() <= dy.abs() && !shifted {
+        return None;
+    }
+    Some(if shifted { (-dy, 0.) } else { (-dx, -dy) })
+}
+
 fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
     if let Some(name) = fields::document_key(e) {
         #[cfg(not(target_os = "macos"))]
@@ -1631,6 +1662,15 @@ fn main() {
     #[cfg(feature = "chromium")]
     if let Some(code) = bark_chromium::child() {
         std::process::exit(code);
+    }
+    // A smoke run's Bark, started again as its own app (`OwnApp.swift`): this process only waits for it.
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: first in `main`, before this process starts any thread.
+        let code = unsafe { bark_own_app() };
+        if code >= 0 {
+            std::process::exit(code);
+        }
     }
     // Before AppKit starts, so nothing of it shows or activates (`Headless.swift`, which reads the
     // variable).
@@ -1935,12 +1975,24 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Gradients, Line, Patch, Tree, read};
+    use super::{Gradients, Line, Patch, Tree, read, sideways};
     use serde_json::json;
 
     #[cfg(target_os = "macos")]
     unsafe extern "C" {
         fn bark_pointer_check() -> i32;
+    }
+
+    #[test]
+    fn a_shifted_wheel_or_a_sideways_turn_pages_the_profiles_and_a_plain_one_scrolls() {
+        // A notched wheel's lines with Shift held go sideways, the way a turn down pages forward.
+        assert_eq!(sideways(0., 3., false, true), Some((-3., 0.)));
+        // Without Shift, or on a trackpad, vertical travel scrolls the list.
+        assert_eq!(sideways(0., 3., false, false), None);
+        assert_eq!(sideways(0., 3., true, true), None);
+        // Sideways travel pages, mostly sideways or not at all.
+        assert_eq!(sideways(-4., 1., true, false), Some((4., -1.)));
+        assert_eq!(sideways(1., 4., true, false), None);
     }
 
     // AppKit gives a mouse-moved event to the key window's first responder only: a page or a surface

@@ -92,6 +92,12 @@ export const Tab = Schema.Struct({
 	 * its icon takes it back. Always `false` for a Today tab.
 	 */
 	away: Schema.Boolean,
+	/**
+	 * When it was last on screen (or opened, until it is), in ms since the epoch: the palette lists the tabs
+	 * seen most lately first and lifts them in its results. 0 for a Favorite or Pinned tab not seen since
+	 * launch; absent where the shell does not say.
+	 */
+	lastShown: Schema.optionalKey(Schema.Finite),
 })
 export type Tab = typeof Tab.Type
 
@@ -185,6 +191,11 @@ export const Profile = Schema.Struct({
 	 * everything it held when it is closed or Bark quits.
 	 */
 	private: Schema.Boolean,
+	/**
+	 * Whether its Pinned section is collapsed under its name, as a click on a space's name does in Arc:
+	 * only its open Pinned tab still shows, and a tab dropped on the name is pinned.
+	 */
+	pinnedCollapsed: Schema.Boolean,
 })
 export type Profile = typeof Profile.Type
 export const GroupId = Schema.String.pipe(Schema.brand("GroupId"))

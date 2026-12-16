@@ -15,14 +15,17 @@ import { appDirectory } from "./app-directory.ts"
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
 import { switchedHistory, webAddress } from "./web-address.ts"
 import {
+	alwaysInWebKit,
+	alwaysSiteOf,
+	askedSiteOf,
+	frameSiteOf,
 	bothEngines,
 	engineOf,
-	movedToWebKit,
+	noSiteEngines,
 	savedSiteEngines,
-	type SiteEngineChoices,
-	siteOf as engineSiteOf,
+	type SiteEngines,
 	toggledEngine,
-	widevineFailureMove,
+	widevineOffer,
 } from "./site-engines.ts"
 import {
 	ACTIONS,
@@ -73,7 +76,11 @@ import {
 	type OpenMenu,
 	Overlay,
 	type PaletteMode,
+	type PageUse,
 	type PermissionPrompt,
+	type EnginePrompt,
+	type EnginePromptAnswer,
+	EnginePromptId,
 	PageProblem,
 	type PromptAnswer,
 	PRIVACY_URL,
@@ -92,6 +99,20 @@ import {
 	type BrowsingData,
 	clearedSince,
 	forgetHistorySince,
+	addedSiteSearch,
+	asksSuggestionsFor,
+	forgetPage,
+	forgetPicksOf,
+	joinedSiteSearches,
+	removedSiteSearch,
+	keepSwitchesOf,
+	learnPick,
+	noteActionUse,
+	noteSwitch,
+	PaletteMemory,
+	SuggestedSearches,
+	type SearchEngine,
+	PalettePick,
 	type Site,
 	type SitePermission,
 	type ZoomDirection,
@@ -136,9 +157,10 @@ import {
 import {
 	Clock,
 	Context,
+	Deferred,
 	Effect,
 	Exit,
-	type Fiber,
+	Fiber,
 	FiberSet,
 	Layer,
 	Match,
@@ -161,24 +183,36 @@ import { popupBounds } from "./extension-popup.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
-import { type ArcArchived, archiveHomes, importPlan, latestArchived, spaceHomes, splitSizes } from "./arc.ts"
+import {
+	type ArcArchived,
+	archiveHomes,
+	archiveLanding,
+	importPlan,
+	latestArchived,
+	spaceHomes,
+	splitSizes,
+} from "./arc.ts"
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
+import { SearchSuggest } from "./search-suggest.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
-import {
-	ARCHIVE_CHECK_MS,
-	ARCHIVE_LIMIT,
-	archivable,
-	ArchiveStore,
-	type ArchivingTab,
-	importable,
-} from "./archive.ts"
+import { ARCHIVE_CHECK_MS, ARCHIVE_LIMIT, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
 import { buildMenu } from "./bark-menus.ts"
-import { atPin, historyGoingTo, pinIn, pinOf, pinOnPage, previousTab } from "./pinned-page.ts"
+import {
+	atPin,
+	historyGoingTo,
+	pinIn,
+	pinOf,
+	pinOnPage,
+	previousTab,
+	samePage,
+	SETTLING_HOME_MS,
+} from "./pinned-page.ts"
 import {
 	extensionsPathOf,
+	darkSitesFile,
 	historyOf,
 	type LittleArcWindow,
 	live,
@@ -258,7 +292,9 @@ import {
 } from "./profiles.ts"
 import {
 	savedAgent,
+	savedDarkSites,
 	savedHistory,
+	savedPaletteMemory,
 	savedIntro,
 	savedLayout,
 	savedLiveFolders,
@@ -296,7 +332,16 @@ import {
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
-import { type LifecycleTab, planTabLifecycle } from "./tab-lifecycle.ts"
+import {
+	type AwakeReason,
+	awakeReasons,
+	holding,
+	type LifecycleTab,
+	lifecyclePolicy,
+	planTabLifecycle,
+	REFUSAL_BACKOFF,
+	refusal,
+} from "./tab-lifecycle.ts"
 import { makeViewReconciler } from "./view-reconciler.ts"
 import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
@@ -330,7 +375,6 @@ import {
 	type PageMessage,
 	type SignInRequest,
 	type Session,
-	type SessionFailed,
 	type SidePanelRequest,
 	type View,
 	WindowEvent,
@@ -360,8 +404,11 @@ const OVERLAY_QUERY = { view: "overlay" }
  * cannot keep the page from being clicked.
  */
 const OVERLAY_EXIT_DEADLINE_MS = 500
-/** How long a closing page's `beforeunload` may take before the tab closes anyway. */
-const UNLOAD_DEADLINE_MS = 1_000
+/**
+ * How long a closing page's `beforeunload` may take to answer, or to go once the person said Leave, before
+ * the tab closes anyway. A page that asks "Leave site?" waits for the person.
+ */
+const UNLOAD_DEADLINE_MS = 3_000
 
 /**
  * A woken tab's page is drawn over its snapshot with a clear background, so the snapshot shows until the
@@ -386,8 +433,6 @@ const CLEAR_BACKGROUND = "#00000000"
 
 /** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
 const TOAST_MS = 2000
-/** How long a toast that explains a move the person did not ask for shows (`MovedToWebKit`). */
-const EXPLAINING_TOAST_MS = 6000
 const TOAST_EXIT_MS = 200
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
@@ -451,15 +496,25 @@ const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
 const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) => id !== "")
 
 const encodeHistory = Schema.encodeSync(HistorySchema)
+const encodePaletteMemory = Schema.encodeSync(PaletteMemory)
+const encodeSuggestedSearches = Schema.encodeSync(SuggestedSearches)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
-const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "SplitDrop"])
+const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
+/** The prompts, which never take the keyboard, so they leave it wherever it is as they close. */
+const takesNoKeyboard = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt"])
 const modCommandFromUi = ShellCommand.isAnyOf(["SetModState", "OpenModCommand"])
 const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"FinishedOverlayExit",
 	"OpenModCommand",
 	"BackModCommand",
 	"SetModState",
+	// The palette's own: what a pick taught it (the pick itself follows), ⌥⌘⌫ on a visited page, the
+	// answer to its suggestions notice, and asking for suggestions as the text changes.
+	"RememberPalettePick",
+	"DeleteHistoryEntry",
+	"SetSearchSuggestions",
+	"SuggestSearches",
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
@@ -508,6 +563,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const storage = yield* Storage
 		const arc = yield* Arc
 		const chromium = yield* Chromium
+		const searchSuggest = yield* SearchSuggest
 		const electronSignIns = yield* ElectronSignIns
 		const archiveStore = yield* ArchiveStore
 		const haptics = yield* Haptics
@@ -549,11 +605,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const agentFile = join(userData, savedAgent.name)
 		/** The profiles and which is active; each profile's own files are in its directory (`profiles.ts`). */
 		const profilesFile = join(userData, "profiles.json")
-		const siteEnginesFile = join(userData, savedSiteEngines.name)
-		/** Where each site opens when both engines share the window (`site-engines.ts`). */
-		let siteEngines: SiteEngineChoices = hybrid
-			? savedSiteEngines.read(yield* storage.load(siteEnginesFile, savedSiteEngines.readable))
-			: new Map()
+		/**
+		 * Where each site opened when both engines shared the window, from before each profile kept its own
+		 * (`Profile.siteEngines`): the default profile starts from it until it saves its own.
+		 */
+		const sharedSiteEngines: SiteEngines = hybrid
+			? savedSiteEngines.read(
+					yield* storage.load(join(userData, savedSiteEngines.name), savedSiteEngines.readable),
+				)
+			: noSiteEngines
 
 		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
 		const drawnButtons = desktop.drawsWindowButtons
@@ -793,37 +853,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
 		let lastPublic: ProfileId = savedProfiles.active
-		/**
-		 * How many of Arc's archived tabs an import of every space it offers would file: each profile they go
-		 * to (`spaceHomes`, `archiveHomes`; a new one for a space no profile is named after) takes only the
-		 * addresses it lacks, and only into the room its Archive has left (`importable`).
-		 */
-		const arcArchiveLanding = (library: ArcLibrary, archived: ReadonlyArray<ArcArchived>) => {
-			const offered = library.spaces.filter((space) => space.pinned.length + space.today.length > 0)
-			const homes = spaceHomes(
-				offered,
-				profiles.filter((each) => !each.private),
-				profile,
-			)
-			const byHome = new Map<Profile | string, Array<ArcArchived>>()
-			for (const [spaceId, entries] of archiveHomes(
-				archived,
-				offered,
-				offered.map(({ id }) => id),
-			)) {
-				const home = spaceId === null ? profile : (homes.get(spaceId) ?? spaceId)
-				const bucket = byHome.get(home)
-				if (bucket === undefined) byHome.set(home, [...entries])
-				else bucket.push(...entries)
-			}
-			let landing = 0
-			for (const [home, entries] of byHome)
-				landing += importable(
-					typeof home === "string" ? [] : archiveStore.of(home.id).tabs,
-					entries,
-				).length
-			return landing
-		}
 		/** The import from Arc, its sheet and the onboarding's step (`imports.ts`). */
 		const arcImport = yield* makeImportSheet<ArcImport>({
 			tag: "ArcImport",
@@ -840,10 +869,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					library: {
 						...library,
 						extensions: engine.capabilities.extensions ? library.extensions : [],
-						archived:
-							library.archived === 0
-								? 0
-								: arcArchiveLanding(library, (yield* arc.readArchive).tabs),
+						// Nothing comes over into the Private profile, so its Archive is not even read.
+						archived: profile.private
+							? 0
+							: archiveLanding(
+									library.spaces,
+									(yield* arc.readArchive).tabs,
+									profiles,
+									profile,
+									(each) => archiveStore.of(each.id).tabs,
+								),
 					},
 				})
 			}),
@@ -947,6 +982,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								favicon: iconUrl(open.pin.favicon, open.profile.session),
 							},
 				away: zone !== "Today" && !atPin(open.pin, urlOf(open)),
+				// A Favorite or Pinned tab not seen since launch is listed by the palette as never seen (0).
+				lastShown: open.unseen ? 0 : open.lastShown,
 			}
 		}
 
@@ -1001,6 +1038,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return playing.map((tab) => nowPlayingOf(tab, artwork))
 		}
 
+		/** Whether `owner` has the site of `url` drawn dark: never a page that is no site's. */
+		const isDark = (owner: Profile, url: string) => {
+			const site = boostHostOf(url)
+			return site !== null && owner.darkSites.has(site)
+		}
+
+		/**
+		 * Gives the page `owner`'s sites drawn dark, which it is told of before each load it is sent on (so a
+		 * dark site's first frame is dark) and at each commit, and is told again of where it is now.
+		 */
+		const darken = (owner: Profile, contents: Page) =>
+			contents.setAutoDarkMode?.((address) => isDark(owner, address))
+
+		/** Whether the page is drawn dark, or `null` when it cannot be: it has no site, or its engine cannot. */
+		const darkModeOf = (contents: Page) =>
+			contents.setAutoDarkMode === undefined || boostHostOf(contents.url()) === null
+				? null
+				: isDark(ownerOf(contents), contents.url())
+
 		const siteOf = (contents: Page): Site => {
 			const url = contents.url()
 			const origin = originOf(url)
@@ -1008,6 +1064,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
+				darkMode: darkModeOf(contents),
 				zoom: Math.round(contents.zoom() * 100),
 				boostHost: boostHostOf(url),
 				boost: boostFor(ownerOf(contents).boosts, url) ?? null,
@@ -1068,17 +1125,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const canHandoff = () =>
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
-		/** The engine the page's site opens in: by the site's rule in one window, by the toggle otherwise. */
+		/**
+		 * The engine the page's site opens in for the profile on screen: by the site's rule in one window, by
+		 * the toggle otherwise.
+		 */
 		const siteEngine = (page: URL): EngineName =>
 			hybrid
-				? engineOf(siteEngines, page.href, bothEngines)
+				? engineOf(profile.siteEngines.choices, page.href, bothEngines)
 				: chromiumSites.has(page.origin)
 					? "Chromium"
 					: "WebKit"
-		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
-		const engineForAddress = (input: string): EngineName => {
+		/**
+		 * The engine a tab of the profile on the address opens in, with both in the window: Chromium for all
+		 * but web pages.
+		 */
+		const engineForAddress = (owner: Profile, input: string): EngineName => {
 			const url = webAddress(input)
-			return url ? engineOf(siteEngines, url.href, bothEngines) : "Chromium"
+			return url ? engineOf(owner.siteEngines.choices, url.href, bothEngines) : "Chromium"
+		}
+		/** Keeps the profile's choices of engine in its own folder; the Private profile keeps none. */
+		const saveSiteEngines = (owner: Profile) => {
+			if (!owner.private)
+				write(join(owner.dir, savedSiteEngines.name), savedSiteEngines.write(owner.siteEngines))
 		}
 		const engineOfTab = (open: OpenTab): EngineName => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
@@ -1105,7 +1173,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				return handoff.open(url.href)
 			}
 			const open = shownTab()
-			if (hybrid && open) switchPage(open, url.href)
+			if (hybrid && open) {
+				// Put in Chromium by the person, the tab is not asked to leave it again while on the site.
+				if (usesChromium(open)) keptInChromium.delete(open)
+				else keptInChromium.set(open, askedSiteOf(url.href))
+				switchPage(open, url.href)
+			}
 		}
 		const routeToChromium = (input: string) => {
 			if (handoff?.current !== "WebKit" || !canHandoff()) return false
@@ -1122,42 +1195,143 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
 				return publish()
 			}
-			siteEngines = toggledEngine(siteEngines, page.href)
-			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+			profile.siteEngines = toggledEngine(profile.siteEngines, page.href)
+			saveSiteEngines(profile)
 			const open = shownTab()
 			if (open && engineOfTab(open) !== siteEngine(page)) switchPage(open, page.href)
 			else publish()
 		}
+		/** A question whether to open a tab's page in WebKit (`EnginePrompt`), for the site it was asked for. */
+		interface EngineAsk {
+			readonly id: EnginePromptId
+			readonly site: string
+			readonly always: boolean
+		}
+		/** Each tab's question, until it is answered or the tab leaves the site or Chromium. */
+		const engineAsks = new Map<TabId, EngineAsk>()
+		let lastEngineAsk = 0
+		/** The sites answered Not now, by profile, which are not asked about again until Bark restarts. */
+		const notNow = new Set<string>()
+		const notNowKey = (owner: Profile, site: string) => `${owner.id} ${site}`
 		/**
-		 * A Chromium tab's Widevine failed (`widevine-page.ts`): the tab's page opens again in WebKit at its
-		 * address, signed in, and its site plays there from now on unless the person keeps it in Chromium
-		 * (`widevineFailureMove`). The site is kept, and a toast says why where it can be seen, only once the
-		 * page has gone: a tab closing, or a page that keeps itself with "Leave this site?", moves nothing.
-		 * Site Controls takes the site back.
+		 * Tabs the person opened in Chromium themselves (Open in Chromium), by the site they were on: their
+		 * failures there ask nothing, and a site they go on to asks again.
 		 */
-		const widevineFailed = (open: OpenTab) => {
-			if (!hybrid || !usesChromium(open) || unloading.has(open.id)) return
+		const keptInChromium = new WeakMap<OpenTab, string>()
+		const keptOnSite = (open: OpenTab) => keptInChromium.get(open) === askedSiteOf(urlOf(open))
+		/**
+		 * Where a tab's media was as it left Chromium for WebKit, and the page it was on, for that page in
+		 * WebKit to go on from. It goes as the tab goes to another page, stays in Chromium, or closes.
+		 */
+		const resumeAt = new Map<TabId, { readonly url: string; readonly position: number }>()
+		/** Whether the tab is still on the site its question is about, in Chromium. */
+		const askStands = (open: OpenTab, ask: EngineAsk) =>
+			usesChromium(open) && alwaysSiteOf(urlOf(open)) === ask.site
+		/** Drops the questions whose tab has gone, or left the site or Chromium. */
+		const pruneEngineAsks = () => {
+			for (const [tab, ask] of engineAsks) {
+				const open = tabs.get(tab)
+				if (open === undefined || !askStands(open, ask)) engineAsks.delete(tab)
+			}
+		}
+		/**
+		 * The question of a tab on screen, for its prompt: the focused tab's, else another split pane's, so a
+		 * pane's failure is asked about while it shows; `null` when none has a question that still stands.
+		 */
+		const engineAskShown = (): EnginePrompt | null => {
+			const focused = shownTab()
+			const onScreen = [focused, ...shownIdsOf(profile).map((id) => tabs.get(id))]
+			const shown = onScreen.find((open) => {
+				const ask = open === undefined ? undefined : engineAsks.get(open.id)
+				return open !== undefined && ask !== undefined && askStands(open, ask)
+			})
+			const ask = shown === undefined ? undefined : engineAsks.get(shown.id)
+			if (shown === undefined || ask === undefined) return null
+			const owner = shown.profile
+			// The Private profile's WebKit pages run no extensions (`docs/extensions.md`).
+			const staying = owner.session.extensions
+				.list()
+				.filter(({ webKit }) => owner.private || webKit !== "Available")
+				.map(({ name }) => name)
+			return { id: ask.id, site: ask.site, always: ask.always, staying }
+		}
+		/**
+		 * A Chromium tab's page says its Widevine failed (`widevine-page.ts`). Any page can say so, so nothing
+		 * moves: the tab asks whether to open the page in WebKit, once it is on screen and nothing else is
+		 * over it (`syncPrompt`). A word from a frame of another site than the tab's (it navigated meanwhile),
+		 * from a tab the person put in Chromium, or about a site they keep there or answered Not now for,
+		 * asks nothing; and a tab asks once.
+		 */
+		const widevineFailed = (open: OpenTab, origin: string) => {
+			if (!hybrid || !usesChromium(open) || unloading.has(open.id) || keptOnSite(open)) return
 			const url = urlOf(open)
-			Match.value(widevineFailureMove(siteEngines, url, open.profile)).pipe(
-				Match.when("Stay", () => {}),
-				Match.when("Switch", () => switchPage(open, url)),
-				Match.when("Move", () =>
-					switchPage(open, url, () => {
-						// Another tab of the site may have moved it while this one was asked to unload, or the
-						// person chosen Chromium for it.
-						if (widevineFailureMove(siteEngines, url, open.profile) !== "Move") return
-						siteEngines = movedToWebKit(siteEngines, url)
-						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
-						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
-						// A toast publishes the new choice; with none, Site Controls of another of its tabs hears it.
-						if (!(isShown(open.id) && showToast("MovedToWebKit", engineSiteOf(url)))) publish()
+			const site = alwaysSiteOf(url)
+			// The frame that saw it is the tab's own site's: any of its hosts, but no shared-hosting neighbour.
+			if (site === "" || frameSiteOf(origin) !== frameSiteOf(url)) return
+			if (engineAsks.has(open.id) || notNow.has(notNowKey(open.profile, site))) return
+			const offer = widevineOffer(open.profile.siteEngines.choices, url, open.profile)
+			if (offer === "None") return
+			lastEngineAsk += 1
+			engineAsks.set(open.id, {
+				id: EnginePromptId.make(String(lastEngineAsk)),
+				site,
+				always: offer === "Always",
+			})
+			syncPrompt()
+		}
+		/** Opens the tab's page in WebKit, signed in, going on from where its media was. */
+		const openInWebKit = (open: OpenTab) => {
+			const url = urlOf(open)
+			const media = open.media
+			const playedSince =
+				media?.playing === true ? (clock.currentTimeMillisUnsafe() - open.mediaAt) / 1000 : 0
+			const position =
+				media === null || media.duration === null ? 0 : media.position + playedSince * media.rate
+			keptInChromium.delete(open)
+			// Kept once the page is WebKit's: not by a tab already unloading, nor a page that stays.
+			switchPage(open, url, () => {
+				if (position > 0) resumeAt.set(open.id, { url, position })
+			})
+		}
+		const enginePromptState = (): Pick<BrowserState, "enginePrompt"> => {
+			const enginePrompt = engineAskShown()
+			return enginePrompt === null ? {} : { enginePrompt }
+		}
+		/** The person's answer to a tab's question; one to a question gone, or that no longer stands, does nothing. */
+		const answerEnginePrompt = (id: EnginePromptId, answer: EnginePromptAnswer) => {
+			const asked = [...engineAsks].find(([, ask]) => ask.id === id)
+			if (asked === undefined) return
+			const [tab, ask] = asked
+			engineAsks.delete(tab)
+			const open = tabs.get(tab)
+			if (open !== undefined && askStands(open, ask))
+				Match.value(answer).pipe(
+					Match.when("NotNow", () => void notNow.add(notNowKey(open.profile, ask.site))),
+					// Pressed away from, as a click meant for the page may be: it closes, and asks again.
+					Match.when("Dismiss", () => {}),
+					Match.when("Once", () => openInWebKit(open)),
+					Match.when("Always", () => {
+						// Kept for the profile, and only where it was offered.
+						if (ask.always) {
+							open.profile.siteEngines = alwaysInWebKit(open.profile.siteEngines, urlOf(open))
+							saveSiteEngines(open.profile)
+						}
+						openInWebKit(open)
 					}),
-				),
-				Match.exhaustive,
-			)
+					Match.exhaustive,
+				)
+			syncPrompt()
 		}
 
 		let syncStatus: SyncStatus | undefined
+		/** The profile a tab being dragged in the sidebar came from, from `BeganTabDrag` to `EndedTabDrag`. */
+		let draggedFrom: Profile | null = null
+		/** The tab being dragged in the sidebar, which ends the drag's hold on `draggedFrom` when it goes. */
+		let draggedTab: TabId | null = null
+		const forgetDrag = () => {
+			draggedFrom = null
+			draggedTab = null
+		}
 		const state = (): BrowserState => ({
 			...trialState(),
 			sync: profile.private ? undefined : syncStatus,
@@ -1167,11 +1341,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				themeId: each.themeId,
 				icon: each.icon,
 				// Only the profiles next to the active one can be swiped into view; the rest skip the work. The
-				// active one's tabs are `tabs`.
+				// active one's tabs are `tabs`. A dragged tab's own profile keeps its rows however far the drag
+				// pages, or the row carrying the drag would go and the drag with it.
 				tabs:
-					each !== profile && Math.abs(index - profiles.indexOf(profile)) <= 1 ? tabsOf(each) : [],
+					each !== profile &&
+					(Math.abs(index - profiles.indexOf(profile)) <= 1 || each === draggedFrom)
+						? tabsOf(each)
+						: [],
 				activeTabId: each.activeTabId,
 				private: each.private,
+				pinnedCollapsed: each.pinnedCollapsed,
 			})),
 			activeProfileId: profile.id,
 			mods: withProviderState(
@@ -1188,6 +1367,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
+			...enginePromptState(),
 			extensions: profile.session.extensions.list().map(({ id, name, version, webKit }) => {
 				const badge = profile.session.extensions.badge?.(id)
 				const icon = extensionIcon(profile.session.extensions, id, version)
@@ -1238,6 +1418,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			confirmQuit: prefs.confirmQuit,
 			memorySaver: prefs.memorySaver,
 			searchEngine: prefs.searchEngine,
+			siteSearches: prefs.siteSearches,
+			searchSuggestions: prefs.searchSuggestions,
 			appIcon: prefs.appIcon,
 			toast: overlayFits === "Toast" ? toast : null,
 			platform: desktop.platform,
@@ -1379,25 +1561,31 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (file !== null && desktop.setDockIcon(join(dockIcons, file))) dockIconChanged = true
 		}
 
-		const { afterAskingAboutDownloads, guardDownloads, requestQuit } = yield* makeQuit({
+		const { afterAskingAboutDownloads, guardDownloads, guardPages, requestQuit } = yield* makeQuit({
 			window,
 			arriving: () => downloads.arriving(),
 			tearingDown,
 			confirmQuit: () => prefs.confirmQuit,
 			stopConfirmingQuit: () => void changeLayout({ confirmQuit: false }),
 			hasPrivateProfile: () => profiles.some((each) => each.private),
+			letPagesGo: Effect.suspend(() => letPagesGoForQuit),
+			hasLivePages: () => [...tabs.values()].some((open) => live(open) !== undefined),
+			askingToLeave: () => askingToLeave,
 		})
 
 		const publishing = yield* makeTimer
 		let publishedAt = 0
 		/** The history the palette's view has, by identity: each change makes a new one. */
 		let sentHistory: ReadonlyArray<HistoryEntry> | null = null
+		/** What the palette learned, as its view has it, by identity. */
+		let sentPalette: PaletteMemory | null = null
 
 		const updates = makeUiUpdates()
 		const sendState = () => {
 			if (tearingDown()) return
 			publishedAt = performance.now()
 			sendPageMenus()
+			settleFolderPreview()
 			const snapshot = state()
 			// The icons that state shows are kept; past the limits, the others may go (`favicons.ts`).
 			icons.settle()
@@ -1407,6 +1595,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Overlay.guards.Palette(overlay) && sentHistory !== profile.history) {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
+			}
+			if (Overlay.guards.Palette(overlay) && sentPalette !== profile.palette) {
+				sentPalette = profile.palette
+				overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(profile.palette))
 			}
 			const recipients = new Map<Profile, Page[]>([[profile, [ui.page, overlayView.page]]])
 			const add = (owner: Profile, page: Page) => {
@@ -1481,23 +1673,121 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const placeOf = (id: TabId) => tabs.get(id)?.profile.order.find((placed) => placed.id === id)
 		/**
+		 * Moves the tabs to `target`, another profile, once the person says so. A tab cannot change sessions,
+		 * and each profile keeps its own sign-ins, so its page opens in `target` and is closed here, signed in
+		 * as `target` is or not at all. Bark asks first, every time, since its spaces are its profiles.
+		 * Nothing goes into or out of the Private profile, whose pages are kept nowhere.
+		 * The tabs open at the top of `target`'s Today; `land` follows, and `placed` says it puts them
+		 * somewhere of its own.
+		 */
+		const moveAcross = (
+			ids: ReadonlyArray<TabId>,
+			target: Profile,
+			land: (moved: ReadonlyArray<TabId>) => void = () => {},
+			placed = false,
+		) => {
+			const leaving = ids.flatMap((id) => {
+				const open = tabs.get(id)
+				return open === undefined || open.profile === target ? [] : [open]
+			})
+			const first = leaving[0]
+			const source = first?.profile
+			// Every one checked: none goes out of the Private profile, whichever asks.
+			if (first === undefined || source === undefined || target.private) return
+			if (leaving.some((open) => open.profile.private)) return
+			const what = leaving.length === 1 ? `“${titleOf(first)}”` : `${leaving.length} tabs`
+			const pages = leaving.length === 1 ? "Its page loads" : "Their pages load"
+			// What stays behind, said only where it applies: a split's other tabs, a name or a folder.
+			const going = new Set(leaving.map((open) => open.id))
+			const splitLeft = leaving.some((open) =>
+				splitWith(open.id)?.tabs.some((each) => !going.has(each)),
+			)
+			const placeLeft = leaving.some(
+				(open) => open.name !== null || (parentOf(open.profile.pinnedTree, open.id) ?? null) !== null,
+			)
+			// A Pinned tab or a Favorite moved by a menu or onto an icon goes into Today there.
+			const unpinned = !placed && leaving.some((open) => placeOf(open.id)?.zone !== "Today")
+			const left = [
+				splitLeft &&
+					(leaving.length === 1
+						? " The tabs beside it in Split View stay here."
+						: " The tabs beside them in Split View stay here."),
+				placeLeft && " Names given in Bark and folders stay behind.",
+				unpinned && " Pinned tabs and Favorites go into Today there.",
+			]
+				.filter((each) => each !== false)
+				.join("")
+			void runFork(
+				desktop
+					.ask(window, {
+						kind: "Question",
+						message: `Move ${what} to ${target.name}?`,
+						detail: `${pages} again with ${target.name}’s sign-ins and site data, and may ask you to sign in. Nothing of ${source.name}’s comes along.${left}`,
+						buttons: ["Move", "Cancel"],
+						defaultButton: 0,
+						cancelButton: 1,
+					})
+					.pipe(
+						Effect.map((answer) => {
+							// A profile removed while the question was up takes nothing: the tabs stay where they are.
+							if (answer !== 0 || tearingDown() || !profiles.includes(target)) return
+							// A tab closed while the question was up stays closed.
+							const still = leaving.filter((open) => tabs.get(open.id) === open)
+							// Today opens newest first: the last opened lands on top, so they open in reverse.
+							const moved = still
+								.toReversed()
+								.map((open) => openTab(target, urlOf(open), false, "Today").id)
+								.toReversed()
+							// Moved, not closed: ⇧⌘T would bring them back twice.
+							closeAll(
+								still.map((open) => open.id),
+								false,
+							)
+							if (moved.length > 0) land(moved)
+						}),
+					),
+			)
+		}
+
+		/**
 		 * Moves the tab to `zone` before the tab at `index` there; a tab in a split takes the split with it.
 		 * Within Pinned it lands beside the tab before it, in that tab's folder. A Favorite is never in a
-		 * split, so a tab made one leaves its split instead.
+		 * split, so a tab made one leaves its split instead. With `picks` (the tabs picked with it in the
+		 * sidebar, in their order), every one of them in the tab's profile goes along, next to each other.
 		 */
-		const move = (id: TabId, zone: TabZone, index: number) => {
+		const move = (id: TabId, zone: TabZone, index: number, picks: ReadonlyArray<TabId> = [id]) => {
 			const open = tabs.get(id)
 			const owner = open?.profile
 			if (open === undefined || owner === undefined) return
-			// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen, and
-			// goes back to its page's title.
-			if (zone === "Today" && placeOf(id)?.zone !== "Today") {
-				open.lastShown = clock.currentTimeMillisUnsafe()
-				open.name = null
-				if (renamingTab === id) renamingTab = null
+			const moving = picks.includes(id)
+				? picks.filter((each) => tabs.get(each)?.profile === owner)
+				: [id]
+			// Dropped in the profile on screen after the drag went over to it (held at the sidebar's edge).
+			if (owner !== profile)
+				return moveAcross(
+					moving,
+					profile,
+					(moved) => {
+						const target = tabs.get(moved[0] ?? id)?.profile
+						if (target === undefined) return
+						target.dispatch({ _tag: "Move", ids: moved, zone, index })
+						if (target === profile) showTabs()
+						publish()
+					},
+					true,
+				)
+			for (const each of moving) {
+				// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen,
+				// and goes back to its page's title.
+				const tab = tabs.get(each)
+				if (tab === undefined || zone !== "Today" || placeOf(each)?.zone === "Today") continue
+				tab.lastShown = clock.currentTimeMillisUnsafe()
+				tab.unseen = false
+				tab.name = null
+				if (renamingTab === each) renamingTab = null
 			}
 
-			owner.dispatch({ _tag: "Move", id, zone, index })
+			owner.dispatch({ _tag: "Move", ids: moving, zone, index })
 			if (owner === profile) showTabs()
 			publish()
 		}
@@ -1520,12 +1810,37 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Pins the tab into `folder` (the top for `null`) before the child at `index` there, counted without
 		 * the tab itself; a tab already Pinned moves there. A folder of another profile leaves it be.
 		 */
-		const movePinnedTab = (id: TabId, folder: FolderId | null, index: number) => {
+		const movePinnedTab = (
+			id: TabId,
+			folder: FolderId | null,
+			index: number,
+			picks: ReadonlyArray<TabId> = [id],
+		) => {
 			const owner = tabs.get(id)?.profile
 			if (owner === undefined) return
+			const chosen = picks.includes(id)
+				? picks.filter((each) => tabs.get(each)?.profile === owner)
+				: [id]
+			// Dropped in Pinned of the profile on screen after the drag went over to it: there once it has moved,
+			// in that profile even if another is on screen by the time the question is answered.
+			if (owner !== profile) {
+				const target = profile
+				if (folder !== null && findFolder(target.pinnedTree, folder) === undefined) return
+				return moveAcross(chosen, target, (moved) => pinInto(target, moved, folder, index), true)
+			}
+			pinInto(owner, chosen, folder, index)
+		}
+
+		/** Pins `chosen`, `owner`'s, into `folder` before the child at `index`, each with its split. */
+		const pinInto = (
+			owner: Profile,
+			chosen: ReadonlyArray<TabId>,
+			folder: FolderId | null,
+			index: number,
+		) => {
 			if (folder !== null && findFolder(owner.pinnedTree, folder) === undefined) return
-			// A split goes as one, its tabs one after another.
-			const together = splitWith(id)?.tabs ?? [id]
+			// Each tab takes its split, as one, its tabs one after another; picked tabs go in their order.
+			const together = [...new Set(chosen.flatMap((each) => splitWith(each)?.tabs ?? [each]))]
 			changePinned(
 				owner,
 				(tree) =>
@@ -1576,6 +1891,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Favorites, another profile's tabs and a fifth tab are refused.
 		 */
 		const splitWithTab = (id: TabId, side: SplitSide) => {
+			// Dropped on the page's edge: the drag is over, and its `dragend` may never come.
+			forgetDrag()
 			endTabDrag()
 			if (profile.dispatch({ _tag: "Split", id, side, splitId: SplitId.make(randomUUID()) })) select(id)
 		}
@@ -1613,6 +1930,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * ends. Favorites stay out of splits, and a page in its own full screen is left alone.
 		 */
 		const beginTabDrag = (id: TabId) => {
+			draggedFrom = tabs.get(id)?.profile ?? null
+			draggedTab = id
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
 			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
@@ -1644,6 +1963,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		): FolderId => {
 			const id = FolderId.make(randomUUID())
 			const mine = add.filter((tab) => tabs.get(tab)?.profile === owner)
+			// A new folder is named where it shows, so collapsed Pinned opens for it.
+			if (owner.pinnedCollapsed) {
+				owner.pinnedCollapsed = false
+				saveProfiles()
+			}
 			changePinned(
 				owner,
 				(tree) => {
@@ -1849,7 +2173,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				show: (tab) => {
 					const view = tab.view ?? wake(tab)
 					view.page.freezing?.resume()
-					tab.lastShown = clock.currentTimeMillisUnsafe()
+					tab.lastShown = tab.shownAt = clock.currentTimeMillisUnsafe()
+					tab.unseen = false
+					tab.refusedAt = null
 					tabPersistence.changed(tab.profile)
 					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
 				},
@@ -1935,6 +2261,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const switchAddressBar = () => setAddressBar(nextAddressBar(prefs.addressBar, allowUnified))
 
 		const toggleSidebar = () => {
+			// A folder's preview stands by its folder in the sidebar, and goes with it.
+			closeIfShowing("FolderPreview")
 			void changeLayout({ sidebarVisible: !prefs.sidebarVisible })
 			window.setButtonsVisible(buttonsVisible())
 			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET)
@@ -1974,6 +2302,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const fullContents = full === undefined ? undefined : live(full)
 			if (fullContents !== undefined) void runFork(exitPageFullScreen(fullContents))
 			if (profile !== next.profile) showProfile(next.profile)
+			if (profile.activeTabId !== id) noteTabSwitch(profile, id)
 			profile.dispatch({ _tag: "Select", id })
 			showTabs()
 			const view = next.view ?? wake(next)
@@ -1996,7 +2325,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || contents === undefined) return
 			if (finding?.tab !== id) closeIfShowing("Find")
 			profile.dispatch({ _tag: "Select", id })
-			open.lastShown = clock.currentTimeMillisUnsafe()
+			open.lastShown = open.shownAt = clock.currentTimeMillisUnsafe()
+			open.unseen = false
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
 			syncPrompt()
@@ -2048,7 +2378,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
-			shown.lastShown = clock.currentTimeMillisUnsafe()
+			shown.lastShown = shown.shownAt = clock.currentTimeMillisUnsafe()
+			shown.unseen = false
 			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
 			if (contents !== undefined) {
@@ -2206,10 +2537,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
-			// Peek floats over a tab of the profile on screen, and goes with it.
-			closeIfShowing("Peek")
+			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it.
+			closeIfShowing("Peek", "FolderPreview")
 			dismissExtensionPopup()
 			showProfile(next)
+			// A tab dragged over to another profile can't be split with its pages: the page's edges go, once
+			// the state says whose they were.
+			endTabDrag()
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
 			showTabs()
@@ -2254,6 +2588,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const find = Overlay.guards.Find(next)
 			if (!find && Overlay.guards.Find(overlay)) stopFinding()
 			if (!Overlay.guards.Peek(next)) dropPeek()
+			if (!Overlay.guards.Palette(next)) stopSuggesting()
 			// Another overlay takes the menu's place, or the place of the popover it was opened from; one that
 			// leaves the keyboard where it is leaves it where it was before the menu.
 			if (!Overlay.guards.Menu(next) && dropMenu() && !focus) giveBackKeyboard()
@@ -2296,14 +2631,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Shows a toast, and says whether it shows: an overlay over the page takes its place. */
-		const showToast = (kind: ToastKind, site?: string) => {
+		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
+		const showToast = (kind: ToastKind) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return false
+			if (overlay !== null) return
 			lastToastId += 1
-			toast = { id: lastToastId, kind, ...(site !== undefined && { site }) }
-			placeToast(false, kind === "MovedToWebKit" ? EXPLAINING_TOAST_MS : TOAST_MS)
-			return true
+			toast = { id: lastToastId, kind }
+			placeToast(false)
 		}
 
 		/**
@@ -2314,13 +2648,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay !== null) return
 			if (toast?.kind !== "Zoomed") lastToastId += 1
 			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true, TOAST_MS)
+			placeToast(true)
 		}
 
-		const placeToast = (inCorner: boolean, showFor: number) => {
+		const placeToast = (inCorner: boolean) => {
 			const moved = toastInCorner !== inCorner
 			toastInCorner = inCorner
-			toastTimer.restart(showFor, Effect.sync(hideToast))
+			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
 			fitToast()
 			// Already fitted to a toast in the other place, the view moves to this one's.
 			if (moved && overlayFits === "Toast") layout()
@@ -2413,9 +2747,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const menuTook = dropMenu()
 			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
 			// Peek's page goes at once, while its frame fades in the overlay's view.
-			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
-			// The prompt never had the keyboard, so it leaves it wherever it is (the page, or the sidebar).
-			const hadKeyboard = menuTook || !Overlay.guards.PermissionPrompt(overlay)
+			Overlay.matchOrElse(
+				overlay,
+				{ Find: stopFinding, Peek: dropPeek, Palette: stopSuggesting },
+				constVoid,
+			)
+			// The prompts never had the keyboard, so they leave it wherever it is (the page, or the sidebar), as
+			// does a folder preview that never took it.
+			const hadKeyboard =
+				menuTook ||
+				(Overlay.guards.FolderPreview(overlay) ? overlayKeyboard : !takesNoKeyboard(overlay))
 			overlay = null
 			overlayExiting = true
 			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
@@ -2441,19 +2782,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const syncPrompt = () => {
 			if (tearingDown()) return
+			pruneEngineAsks()
 			const shown = shownTab()
 			const signing = shown !== undefined && signIns.first(shown.id) !== undefined
 			const waiting = shown !== undefined && prompts.first(shown.id) !== undefined
+			// Whether to open the page in WebKit is asked after the site's own requests.
+			const askingEngine = !waiting && engineAskShown() !== null
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
 			// prompt, and takes the keyboard to be typed in.
-			if (signing && (overlay === null || Overlay.guards.PermissionPrompt(overlay)))
+			if (signing && (overlay === null || takesNoKeyboard(overlay)))
 				return openOverlay(Overlay.cases.SignIn.make({}))
 			// A permission prompt must not take the keyboard mid-typing.
 			const ask = () => openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
+			const askEngine = () => openOverlay(Overlay.cases.EnginePrompt.make({}), false)
 			Match.value(overlay).pipe(
-				Match.when(null, waiting ? ask : publish),
+				Match.when(null, waiting ? ask : askingEngine ? askEngine : publish),
 				Match.tag("SignIn", signing ? publish : closeOverlay),
 				Match.tag("PermissionPrompt", waiting ? publish : closeOverlay),
+				Match.tag("EnginePrompt", askingEngine ? publish : closeOverlay),
 				Match.orElse(publish),
 			)
 		}
@@ -2862,6 +3208,54 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openOverlay(Overlay.cases.Downloads.make({ anchor: anchor ?? open?.anchor ?? null, expanded }))
 		}
 
+		/**
+		 * The tabs a preview of folder `id` lists, the one last shown first; none for a folder that is gone,
+		 * open, or empty, which has nothing to preview.
+		 */
+		const folderPreviewOrder = (id: FolderId): ReadonlyArray<TabId> | undefined => {
+			const folder = findFolder(profile.pinnedTree, id)
+			if (folder === undefined || !folder.collapsed) return undefined
+			const held = pinnedTabsOf(folder.children)
+			if (held.length === 0) return undefined
+			const shownAt = (tab: TabId) => tabs.get(tab)?.lastShown ?? 0
+			return held.toSorted((a, b) => shownAt(b) - shownAt(a))
+		}
+
+		/**
+		 * Previews the collapsed folder beside the sidebar, its tabs the one last shown first, when nothing
+		 * else is over the page.
+		 */
+		const openFolderPreview = (id: FolderId, anchor: Rect) => {
+			if (overlay !== null || !prefs.sidebarVisible) return
+			const order = folderPreviewOrder(id)
+			// It leaves the keyboard where it is: a pointer resting on a folder must not take the typing.
+			if (order !== undefined)
+				openOverlay(Overlay.cases.FolderPreview.make({ folder: id, anchor, order }), false)
+		}
+
+		/**
+		 * The preview goes with its folder, once it is gone, opened or emptied, however that came (sync, ⌘W, the
+		 * folder's menu), and lists the tabs it holds now when they change.
+		 */
+		const settleFolderPreview = () => {
+			const preview = overlay
+			if (!Overlay.guards.FolderPreview(preview)) return
+			const order = folderPreviewOrder(preview.folder)
+			if (order === undefined) return closeOverlay()
+			// The same tabs shown in another order are listed again too.
+			const same =
+				order.length === preview.order.length && order.every((id, at) => preview.order[at] === id)
+			if (!same) overlay = Overlay.cases.FolderPreview.make({ ...preview, order })
+		}
+
+		/** The preview's card takes the keyboard, once the pointer is on it or its field is pressed. */
+		const takeOverlayKeyboard = () => {
+			if (!Overlay.guards.FolderPreview(overlay) || overlayKeyboard) return
+			overlayKeyboard = true
+			overlayView.page.focus()
+			publish()
+		}
+
 		/** Opens the site controls under their button, when there is a site to control. */
 		const openSiteControls = (anchor: Rect) =>
 			active() === undefined
@@ -2904,7 +3298,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const closeAsking = (id: TabId, reopenable: boolean) => {
 			const open = tabs.get(id)
-			if (open === undefined || unloading.has(id)) return
+			if (open === undefined || unloading.has(id) || leavingForQuit.has(id)) return
 			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
@@ -2917,22 +3311,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				tabPersistence.changed(open.profile)
 				resting.add(id)
 			}
-			unloading.set(
-				id,
-				runFork(
-					Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
-						Effect.map(() => {
-							unloading.delete(id)
-							finishClosing(id)
-						}),
-					),
+			unloading.set(id, unloadDeadline(id))
+			contents.close("Ask")
+		}
+
+		/** What closes the tab `id` anyway once its page has had `UNLOAD_DEADLINE_MS` to go (`closeAsking`). */
+		const unloadDeadline = (id: TabId) =>
+			runFork(
+				Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
+					Effect.map(() => {
+						unloading.delete(id)
+						finishClosing(id)
+					}),
 				),
 			)
-			contents.close(true)
-		}
 
 		/** Ends a close its page let go of: a Favorite or Pinned tab rests, any other is closed. */
 		const finishClosing = (id: TabId) => {
+			settleClosing(id, true)
 			const open = tabs.get(id)
 			const resume = open && pendingSwitches.get(open)
 			if (open && resume) {
@@ -2984,7 +3380,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const open = tabs.get(id)
 				return open === undefined
 					? []
-					: [{ id, zone, awake: live(open) !== undefined, lastShown: open.lastShown }]
+					: [{ id, zone, awake: live(open) !== undefined, shownAt: open.shownAt }]
 			})
 
 		/**
@@ -3001,7 +3397,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.committed = null
 			open.visited = null
 			if (hybrid) {
-				if (engineForAddress(pin.url) === "WebKit") webKitTabs.add(open)
+				if (engineForAddress(open.profile, pin.url) === "WebKit") webKitTabs.add(open)
 				else webKitTabs.delete(open)
 			}
 			tabPersistence.changed(open.profile)
@@ -3023,43 +3419,224 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
-		/** Asks whether to leave a page whose `beforeunload` wants to stay; `true` to leave. */
-		const askToLeave = () =>
-			desktop.askNow(window, {
-				kind: "Question",
-				message: "Leave this site?",
-				detail: "Changes you made may not be saved.",
-				buttons: ["Leave", "Stay"],
-				defaultButton: 0,
-				cancelButton: 1,
-			}) === 0
+		/** One "Leave site?" at a time over the window: several pages may ask as Bark quits. */
+		const leaveQuestions = Semaphore.makeUnsafe(1)
+
+		/**
+		 * Asks whether to leave a page whose `beforeunload` wants to stay; `true` to leave. Its tab is shown
+		 * first, so the person sees which page asks. Once a quit is called off, the pages still waiting to ask
+		 * stay without asking.
+		 */
+		/** Whether "Leave this site?" is showing (`askToLeave`). */
+		let askingToLeave = false
+		const askToLeave = (open: OpenTab) =>
+			leaveQuestions.withPermits(1)(
+				Effect.gen(function* () {
+					// Its tab closed, or its page went, while another page asked: nothing is left to ask about.
+					if (tabs.get(open.id) !== open || live(open) === undefined) return true
+					if (quitCalledOff && (leavingForQuit.has(open.id) || closingWaits.has(open.id)))
+						return false
+					if (!isShown(open.id) && !tearingDown()) select(open.id)
+					window.show()
+					// A quit the host holds (a logout) waits five seconds at most: it is let go before the question,
+					// which may take longer, and Bark quits itself once the person says Leave.
+					askingToLeave = true
+					desktop.releaseQuit()
+					const button = yield* desktop
+						.ask(window, {
+							kind: "Question",
+							message: "Leave this site?",
+							detail: "Changes you made may not be saved.",
+							buttons: ["Leave", "Stay"],
+							defaultButton: 0,
+							cancelButton: 1,
+						})
+						.pipe(Effect.ensuring(Effect.sync(() => (askingToLeave = false))))
+					return button === 0
+				}),
+			)
+
+		/**
+		 * What a quit waits on of a tab that was already closing as it began (`closeAsking`): `true` once the
+		 * tab closed, `false` if its page asked and the person said Stay.
+		 */
+		const closingWaits = new Map<TabId, Deferred.Deferred<boolean>>()
+		const settleClosing = (id: TabId, went: boolean) => {
+			const wait = closingWaits.get(id)
+			if (wait === undefined) return
+			closingWaits.delete(id)
+			Deferred.doneUnsafe(wait, Exit.succeed(went))
+		}
+
+		/**
+		 * The tabs whose page is going as Bark quits (`letPagesGoForQuit`), each with what says whether it went
+		 * (`true`) or stayed, and the deadline that lets it go anyway.
+		 */
+		const leavingForQuit = new Map<
+			TabId,
+			{ readonly went: Deferred.Deferred<boolean>; deadline: Fiber.Fiber<void> | undefined }
+		>()
+		/** Whether a page asked to stay as Bark quit, and the person said Stay. */
+		let quitCalledOff = false
+
+		/** The tab's page went as Bark quits, or had its time: it sleeps, as it was when it went. */
+		const wentForQuit = (open: OpenTab) => {
+			const leaving = leavingForQuit.get(open.id)
+			if (leaving === undefined) return
+			leavingForQuit.delete(open.id)
+			leaving.deadline?.interruptUnsafe()
+			pendingSwitches.delete(open)
+			closePage(open)
+			tabPersistence.changed(open.profile)
+			Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
+			publish()
+		}
+
+		/** What lets the tab's page go as Bark quits once it has had `UNLOAD_DEADLINE_MS` to answer. */
+		const quitDeadline = (open: OpenTab) =>
+			runFork(Effect.sleep(UNLOAD_DEADLINE_MS).pipe(Effect.map(() => wentForQuit(open))))
+
+		/**
+		 * Before Bark quits, each live page runs its `beforeunload` and `unload`, as Chrome's do: what a site
+		 * saves as it closes is saved (Discord puts back its sign-in). A page that asks to stay asks ("Leave
+		 * site?"), and Stay calls the quit off: Bark goes on as it was, but for the pages that had already
+		 * gone, which sleep as they were. `true` once every page went.
+		 */
+		const letPagesGoForQuit: Effect.Effect<boolean> = Effect.suspend(() => {
+			quitCalledOff = false
+			// A question already showing may take longer than a quit the host holds waits for it.
+			if (askingToLeave) desktop.releaseQuit()
+			const pages = [...tabs.values()].filter(
+				(open) => live(open) !== undefined && !leavingForQuit.has(open.id),
+			)
+			return Effect.forEach(
+				pages,
+				(open) =>
+					Effect.suspend(() => {
+						const contents = live(open)
+						if (contents === undefined) return Effect.succeed(true)
+						// Closing already, perhaps asking "Leave site?": the quit waits for that close.
+						if (unloading.has(open.id)) {
+							const wait = closingWaits.get(open.id) ?? Deferred.makeUnsafe<boolean>()
+							closingWaits.set(open.id, wait)
+							return Deferred.await(wait)
+						}
+						const went = Deferred.makeUnsafe<boolean>()
+						// Kept now, while the page can still say where it is: it sleeps once it has gone (`sleep`).
+						open.url = urlOf(open)
+						open.title = titleOf(open)
+						open.history = historyOf(open)
+						leavingForQuit.set(open.id, { went, deadline: quitDeadline(open) })
+						contents.freezing?.resume()
+						contents.close("Ask")
+						return Deferred.await(went)
+					}),
+				{ concurrency: "unbounded" },
+			).pipe(
+				Effect.map((went) => went.every(Boolean)),
+				Effect.withSpan("Browser.letPagesGoForQuit"),
+			)
+		})
 
 		/** The "isn't responding" question showing for a tab, by tab, which goes once its page answers again. */
 		const hangQuestions = new Map<TabId, Fiber.Fiber<void>>()
 
+		/** The engine's suggestions being fetched for the palette's last text, which a newer one stops. */
+		let suggesting: Fiber.Fiber<void> | null = null
+		/** How long the palette's text must stay as it is before the engine is asked about it. */
+		const SUGGEST_AFTER = "200 millis"
+		/** Counts the asks, so an answer to one a newer ask replaced is never sent. */
+		let suggestAsk = 0
+
+		/** Stops the ask for suggestions waiting or under way, as a newer text or the palette closing does. */
+		function stopSuggesting() {
+			suggestAsk++
+			if (suggesting !== null) void runFork(Fiber.interrupt(suggesting))
+			suggesting = null
+		}
+
 		/**
-		 * A page on screen that stopped answering asks whether to wait or reload it, as Chrome does. Chromium
-		 * only notices a page hang when it is sent input, so a tab in the background is never asked about.
+		 * Whether the palette may send `text` to the engine: suggestions are on, the palette is open to add a
+		 * tab (not beside the page) on a profile that isn't Private, and `text` is a search, not an address
+		 * or a shortcut (`asksSuggestionsFor`). The palette asks only then; this holds whatever it asks.
+		 */
+		const sendsForSuggestions = (text: string, engine: SearchEngine) =>
+			prefs.searchSuggestions === "On" &&
+			!profile.private &&
+			Overlay.guards.Palette(overlay) &&
+			overlay.mode !== "Split" &&
+			asksSuggestionsFor(text, engine, prefs.siteSearches)
+
+		/**
+		 * Asks the search engine what it suggests for the palette's text and sends the palette's view the
+		 * answer, once the user turned suggestions on; the Private profile never sends what it types. An
+		 * answer is sent only while nothing changed: no newer ask, the same engine, and the palette still
+		 * asking.
+		 */
+		const suggestSearches = (text: string) => {
+			stopSuggesting()
+			const ask = suggestAsk
+			const engine = prefs.searchEngine
+			if (!sendsForSuggestions(text, engine)) return
+			const page = overlayView.page
+			/** Whether this ask still stands: no newer one, the same engine, and the text still may go. */
+			const stands = () =>
+				ask === suggestAsk && prefs.searchEngine === engine && sendsForSuggestions(text, engine)
+			// Asked only once typing settles: each key stops the wait before it, so a word typed, or a paste
+			// fixed straight after, is one request rather than one a key. After the wait it is checked again:
+			// the palette may have closed, or its text turned private or empty (`SuggestSearches` with `""`).
+			suggesting = runFork(
+				Effect.sleep(SUGGEST_AFTER).pipe(
+					Effect.andThen(
+						Effect.suspend(() =>
+							stands() ? searchSuggest.suggest(engine, text) : Effect.succeed(null),
+						),
+					),
+					Effect.map((suggestions) => {
+						if (suggestions !== null && stands())
+							page.send(
+								Channel.searchSuggestions,
+								encodeSuggestedSearches({ text, suggestions }),
+							)
+					}),
+				),
+			)
+		}
+
+		/**
+		 * A page on screen that stopped answering asks whether to wait for it or kill it, as Chrome's "Page
+		 * Unresponsive" does. Chromium only notices a page hang when it is sent input, so a tab in the
+		 * background is never asked about. Wait gives it longer, and it is asked about again if it still hangs;
+		 * Kill Page ends its renderer, and the tab shows the page crashed, with Reload. A host that cannot end
+		 * a renderer reloads the page in a new one instead.
 		 */
 		const askAboutHang = (open: OpenTab, contents: Page) => {
-			if (hangQuestions.has(open.id) || !isShown(open.id) || tearingDown()) return
+			if (hangQuestions.has(open.id) || tearingDown()) return
+			// Gone from screen as it hung: Chromium is told to wait, and asks again if input finds it still stuck.
+			if (!isShown(open.id)) return contents.answerHang?.("Wait")
 			const title = titleOf(open)
+			const kills = contents.answerHang !== undefined
 			const question = desktop
 				.ask(window, {
 					kind: "Warning",
 					message: "This page isn't responding",
-					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or reload it.`,
-					buttons: ["Wait", "Reload"],
+					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or ${kills ? "kill it" : "reload it"}.`,
+					buttons: ["Wait", kills ? "Kill Page" : "Reload"],
 					defaultButton: 0,
 					cancelButton: 0,
 				})
 				.pipe(
 					Effect.map((button) => {
-						if (button === 1 && open.contents === contents) contents.forceReload()
+						if (open.contents !== contents) return
+						const kill = button === 1
+						if (contents.answerHang !== undefined) contents.answerHang(kill ? "Kill" : "Wait")
+						else if (kill) contents.forceReload()
 					}),
 					Effect.ensuring(Effect.sync(() => hangQuestions.delete(open.id))),
 				)
-			hangQuestions.set(open.id, runFork(question))
+			const asking = runFork(question)
+			// One answered at once is over already, and must not keep the next hang from being asked about.
+			if (asking.pollUnsafe() === undefined) hangQuestions.set(open.id, asking)
 		}
 
 		/** Takes the question away: the page answers again, crashed, or is gone. */
@@ -3078,6 +3655,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
+			settleClosing(id, true)
 			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
 			resting.delete(id)
@@ -3096,11 +3674,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								title: titleOf(open),
 								favicon: open.favicon,
 								history: historyOf(open),
+								pin: open.pin,
 							}
 						: undefined,
 			})
 			// Out of the map first: the extensions' `removeTab` below calls back into this.
 			tabs.delete(id)
+			engineAsks.delete(id)
+			resumeAt.delete(id)
 			if (groupOf(id))
 				groups = groups.flatMap((group) => {
 					if (!group.tabs.includes(id)) return [group]
@@ -3113,6 +3694,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
 			if (Overlay.guards.SplitDrop(overlay) && overlay.tab === id) endTabDrag()
+			if (draggedTab === id) forgetDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
 			if (peek?.opener === id) closeIfShowing("Peek")
@@ -3125,6 +3707,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			} else if (owner === profile) layout()
 			syncPrompt()
 			publish()
+		}
+
+		/**
+		 * Closes several tabs, the one on screen last: closed first, it would hand the screen to the next of
+		 * them, waking a sleeping one only to close it.
+		 */
+		const closeAll = (ids: ReadonlyArray<TabId>, reopenable: boolean) => {
+			const shown = ids.filter((id) => tabs.get(id)?.profile.activeTabId === id)
+			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown]) close(id, reopenable)
 		}
 
 		/** The page's menu; `pageOwner` is the profile of a page that is no tab's (Peek's, a Little Arc's). */
@@ -3388,6 +3979,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
 		}
 
+		/**
+		 * Draws the active tab's site dark, or as it draws itself again, in every page of the profile that shows
+		 * it now. Every other page asks the profile's sites (`darken`) before each load and as each commits.
+		 */
+		const toggleSiteDarkMode = () => {
+			const contents = active()
+			const site = contents === undefined ? null : boostHostOf(contents.url())
+			if (contents?.setAutoDarkMode === undefined || site === null) return
+			const owner = ownerOf(contents)
+			const next = new Set(owner.darkSites)
+			if (!next.delete(site)) next.add(site)
+			owner.darkSites = next
+			if (!owner.private) write(darkSitesFile(owner), savedDarkSites.write(next))
+			// Its tabs (split panes among them), its Little Arcs and its Peek.
+			const pages = [
+				...[...tabs.values()].map((open) => (open.profile === owner ? live(open) : undefined)),
+				...[...littleArcs.values()].map((little) =>
+					little.owner === owner ? little.view.page : undefined,
+				),
+				peek?.owner === owner ? peek.view.page : undefined,
+			]
+			for (const page of pages)
+				if (page !== undefined && boostHostOf(page.url()) === site) darken(owner, page)
+			publish()
+		}
+
 		const toggleTabMuted = (id: TabId) => {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
@@ -3622,11 +4239,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								items: others.map((other) =>
 									MenuItem.Action({
 										label: other.name,
-										run: () => {
-											openTab(other, urlOf(open), true, "Today")
-											// Moved, not closed: ⇧⌘T would bring it back twice.
-											close(id, false)
-										},
+										// It shows there once moved, as it did when it moved without asking.
+										run: () =>
+											moveAcross(
+												[id],
+												other,
+												([moved]) => moved !== undefined && select(moved),
+											),
 									}),
 								),
 							}),
@@ -3718,7 +4337,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						? []
 						: [
 								MenuItem.Action({ label: "Rename Tab…", run: () => renameTabLater(id) }),
-								// As Cra's flat row beside Rename…: the page it is on becomes the one it goes back to.
+								// A row of its own beside Rename…, as in Arc: the page it is on becomes the
+								// one it goes back to.
 								MenuItem.Action({
 									label: "Replace Pinned URL with Current",
 									enabled: !atPin(open.pin, urlOf(open)),
@@ -3750,11 +4370,126 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
+		/**
+		 * The menu on a tab that is one of several picked with ⌘/⇧-click, as Arc's:
+		 * every row acts on all the picks in the clicked tab's profile, in sidebar order. Open in Split View
+		 * shows while none of them is in a split already and dims past four panes; Favorites stay out of it.
+		 */
+		const pickedTabsMenu = (id: TabId, picks: ReadonlyArray<TabId>, x: number, y: number) => {
+			const owner = tabs.get(id)?.profile
+			if (owner === undefined) return
+			const picked = picks.flatMap((each) => {
+				const open = tabs.get(each)
+				return open === undefined || open.profile !== owner ? [] : [open]
+			})
+			const ids = picked.map((open) => open.id)
+			const count = ids.length
+			const others = owner.private ? [] : profiles.filter((each) => each !== owner && !each.private)
+			const inSplit = ids.some((each) => splitWith(each) !== undefined)
+			// Picks from Pinned and Today together are left out: a split lives in one zone, and would pin the rest.
+			const zones = new Set(ids.map((each) => placeOf(each)?.zone))
+			const splittable = owner === profile && zones.size === 1 && !zones.has("Favorite")
+			const tree = owner.pinnedTree
+			const firstPinned = ids.find((each) => placeOf(each)?.zone === "Pinned")
+			showMenu(
+				"Tabs",
+				[
+					MenuItem.Action({
+						label: "Copy Links",
+						run: () => {
+							desktop.writeText(picked.map(urlOf).join("\n"))
+							showToast("CopiedLinks")
+						},
+					}),
+					MenuItem.Separator(),
+					...(inSplit || !splittable
+						? []
+						: [
+								MenuItem.Action({
+									label: "Open in Split View",
+									enabled: count <= MAX_SPLIT_TABS,
+									run: () => {
+										const [lead, ...rest] = ids
+										if (lead === undefined) return
+										select(lead)
+										for (const each of rest) splitWithTab(each, "Right")
+									},
+								}),
+							]),
+					MenuItem.Action({
+						label: "Duplicate",
+						run: () => {
+							// Each goes to the top of Today, so the last goes first and they keep their order.
+							for (const open of picked.toReversed())
+								openTab(owner, urlOf(open), false, "Today")
+						},
+					}),
+					...(others.length === 0
+						? []
+						: [
+								MenuItem.Submenu({
+									label: "Move to",
+									items: others.map((other) =>
+										MenuItem.Action({
+											label: other.name,
+											run: () => moveAcross(ids, other),
+										}),
+									),
+								}),
+							]),
+					MenuItem.Action({
+						label: `New Folder with ${count} Items`,
+						run: () => {
+							// In the first Pinned pick's place, or at the top of Pinned; a split's tabs go too.
+							const parent =
+								firstPinned === undefined ? null : (parentOf(tree, firstPinned) ?? null)
+							const siblings =
+								parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
+							const at =
+								firstPinned === undefined
+									? 0
+									: siblings.findIndex((node) => node.id === firstPinned)
+							const together = [
+								...new Set(ids.flatMap((each) => splitWith(each)?.tabs ?? [each])),
+							]
+							createFolder(owner, parent, Math.max(0, at), together)
+						},
+					}),
+					MenuItem.Separator(),
+					// As Arc's: every pick, Pinned ones too, without asking.
+					MenuItem.Action({
+						label: "Archive Tabs",
+						run: () => archive(owner, ids, "Archived", true),
+					}),
+				],
+				x,
+				y,
+			)
+		}
+
 		const changeHistory = (owner: Profile, history: ReadonlyArray<HistoryEntry>) => {
 			// The Private profile keeps no history, not even in memory.
 			if (history === owner.history || owner.private) return
 			owner.history = history
 			tabPersistence.historyChanged(owner)
+		}
+
+		/** What the profile's palette learned, which the Private profile does not learn at all. */
+		const changePalette = (owner: Profile, palette: PaletteMemory) => {
+			if (palette === owner.palette || owner.private) return
+			owner.palette = palette
+			tabPersistence.paletteChanged(owner)
+		}
+
+		/** The tab was switched to now; the palette ranks a tab switched to often lately higher. */
+		const noteTabSwitch = (owner: Profile, id: TabId) => {
+			const open = new Set(
+				[...tabs.values()].filter((each) => each.profile === owner).map((each) => each.id),
+			)
+			changePalette(
+				owner,
+				keepSwitchesOf(noteSwitch(owner.palette, id, clock.currentTimeMillisUnsafe()), open),
+			)
 		}
 
 		/**
@@ -3766,10 +4501,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const before = open.committed
 			open.visited = url
 			open.url = url
-			// Loading its pinned page came to rest here: a pin that redirects is still home on this page.
-			if (open.homing && !inPage && open.pin !== null) {
+			const now = clock.currentTimeMillisUnsafe()
+			if (!inPage) {
+				// Loading its pinned page came to rest here: a pin that redirects is still home on this page.
+				if (open.homing && open.pin !== null)
+					open.pin = { ...open.pin, landed: samePage(url, open.pin.url) ? null : url }
 				open.homing = false
-				open.pin = { ...open.pin, landed: url === open.pin.url ? null : url }
+				open.homeUntil = open.pin !== null && atPin(open.pin, url) ? now + SETTLING_HOME_MS : 0
+			} else if (
+				open.pin !== null &&
+				now <= open.homeUntil &&
+				previous !== null &&
+				atPin(open.pin, previous) &&
+				!atPin(open.pin, url)
+			) {
+				// The app put its own route on the address as it started (`replaceState`): still home. Only
+				// its first move off the page: the next is a person's click, and must not become home in its
+				// place. A fragment (`#inbox`) is the page, and leaves the window open.
+				open.pin = { ...open.pin, landed: url }
+				open.homeUntil = 0
 			}
 			tabPersistence.changed(open.profile)
 			open.committed = historyOf(open)
@@ -3848,10 +4598,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name: zone === "Today" ? null : (page.name ?? null),
 				pin: zone === "Today" ? null : (page.pin ?? null),
 				homing: false,
+				homeUntil: 0,
 				history: null,
 				committed: null,
 				visited: null,
 				lastShown: clock.currentTimeMillisUnsafe(),
+				unseen: false,
+				shownAt: null,
+				refusedAt: null,
 				heardAt: null,
 				media: null,
 				mediaAt: 0,
@@ -3859,7 +4613,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				waking: null,
 				color: null,
 			}
-			if (hybrid && engineForAddress(open.url) === "WebKit") webKitTabs.add(open)
+			if (hybrid && engineForAddress(owner, open.url) === "WebKit") webKitTabs.add(open)
 			tabs.set(id, open)
 			owner.dispatch({ _tag: "Insert", id, zone, index })
 			return open
@@ -3938,7 +4692,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (history !== null) open.committed = history
 			const url = history?.entries[history.index]?.url ?? open.url
 			// A tab waking on its pinned page counts where that load comes to rest as home.
-			open.homing = open.pin !== null && url === open.pin.url
+			open.homing = open.pin !== null && samePage(url, open.pin.url)
 			const load = () => {
 				if (open.view !== view || view.page.isDestroyed()) return
 				if (history === null) view.page.load(url)
@@ -4041,6 +4795,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 			// A page from Peek or a Little Arc was visited before it was a tab's.
 			if (contents.url() !== "") remember(open, contents.url(), contents.title(), false)
+			// It may have come to its site before the site was drawn dark, or in another profile's window.
+			darken(owner, contents)
 
 			contents.handle({
 				// A popup with window features (OAuth sign-in, a payment sheet) stays a real window, so
@@ -4065,16 +4821,36 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					answerPrompt(request.id, "Dismiss")
 					return true
 				},
-				// A page's "Leave site?" (`beforeunload`).
-				beforeUnload: () => {
-					if (askToLeave()) return true
-					// Stay: a close waiting on the page is called off.
-					unloading.get(open.id)?.interruptUnsafe()
-					unloading.delete(open.id)
-					resting.delete(open.id)
-					pendingSwitches.delete(open)
-					return false
-				},
+				// A page's "Leave site?" (`beforeunload`), as it closes or as Bark quits.
+				beforeUnload: () =>
+					Effect.gen(function* () {
+						// The page asks: its close waits for the person, however long they take.
+						unloading.get(open.id)?.interruptUnsafe()
+						const quitting = leavingForQuit.get(open.id)
+						quitting?.deadline?.interruptUnsafe()
+						if (yield* askToLeave(open)) {
+							// It goes now; one whose `unload` then hangs is closed anyway.
+							if (unloading.has(open.id)) unloading.set(open.id, unloadDeadline(open.id))
+							if (quitting !== undefined) quitting.deadline = quitDeadline(open)
+							return true
+						}
+						// Stay: a close waiting on the page is called off, and so is a quit.
+						if (closingWaits.has(open.id)) {
+							quitCalledOff = true
+							settleClosing(open.id, false)
+						}
+						unloading.delete(open.id)
+						resting.delete(open.id)
+						pendingSwitches.delete(open)
+						// The page stays in Chromium: its media goes on there.
+						resumeAt.delete(open.id)
+						if (quitting !== undefined) {
+							quitCalledOff = true
+							leavingForQuit.delete(open.id)
+							Deferred.doneUnsafe(quitting.went, Exit.succeed(false))
+						}
+						return false
+					}),
 			})
 
 			const handle = (event: PageEvent): Effect.Effect<void> =>
@@ -4131,6 +4907,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									),
 								)
 							remember(open, url, "", false)
+							// Media to go on with is for the page it was playing on.
+							if (resumeAt.get(open.id)?.url !== url) resumeAt.delete(open.id)
 							// A new document: the last one's requests and its Allow Once go with it.
 							prompts.forget(open.id)
 							syncPrompt()
@@ -4185,6 +4963,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							prompts.forget(open.id)
 							signIns.forget(open.id)
 							syncPrompt()
+							// A page that crashed as it was let go has nothing left to run: its close goes on.
+							if (leavingForQuit.has(open.id)) return wentForQuit(open)
+							if (unloading.has(open.id)) {
+								unloading.get(open.id)?.interruptUnsafe()
+								unloading.delete(open.id)
+								return finishClosing(open.id)
+							}
 							// The engine leaves a crashed page blank; the UI says so, with Reload, in its place.
 							woke(open, view)
 							if (crashed && !contents.isDestroyed())
@@ -4225,7 +5010,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					Destroyed: () =>
 						Effect.sync(() => {
 							stopAskingAboutHang(open.id)
-							if (open.contents === contents) finishClosing(open.id)
+							if (open.contents !== contents) return
+							// It went as Bark quits: it sleeps where it is.
+							if (leavingForQuit.has(open.id)) wentForQuit(open)
+							else finishClosing(open.id)
 						}),
 				})
 			open.watcher = watch(contents, handle)
@@ -4235,6 +5023,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const loosePage = (owner: Profile) => {
 			const view = engine.createPageView(owner.session)
 			view.setBorderRadius(10)
+			darken(owner, view.page)
 			return view
 		}
 
@@ -4248,7 +5037,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const openPeek = (owner: Profile, url: string, opener: TabId) => {
 			dropPeek()
 			// With both engines in the window, the page opens in the engine its site does, as a tab would.
-			const webKit = hybrid !== undefined && engineForAddress(url) === "WebKit"
+			const webKit = hybrid !== undefined && engineForAddress(owner, url) === "WebKit"
 			const view = webKit ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
 			view.setBorderRadius(10)
 			const contents = view.page
@@ -4301,6 +5090,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 			)
 			peek = { owner, view, opener, watcher }
+			darken(owner, contents)
 			openOverlay(Overlay.cases.Peek.make({}), false)
 			contents.focus()
 			// Its site's cookies synced with the profile's store first, as a tab's are when it opens.
@@ -4754,6 +5544,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const closePage = (open: OpenTab) => {
 			const { view, contents, watcher } = open
 			if (view === null || contents === null) return
+			// A page that goes while Bark quits has gone, however it went.
+			const leaving = leavingForQuit.get(open.id)
+			if (leaving !== undefined) {
+				leavingForQuit.delete(open.id)
+				leaving.deadline?.interruptUnsafe()
+				Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
+			}
 			open.view = null
 			open.contents = null
 			open.watcher = null
@@ -4763,7 +5560,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// What still waited on the page (a frame's document, to boost it) stops with its events.
 			watcher?.interruptUnsafe()
 			tabOfContents.delete(contents.id)
-			// Its page is gone, and with it what the page asked for and was allowed once.
+			// Its page is gone, and with it what the page asked for and was allowed once, and any question
+			// about it hanging.
+			stopAskingAboutHang(open.id)
 			prompts.forget(open.id)
 			open.problem = null
 			signIns.forget(open.id)
@@ -4771,7 +5570,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			autoPictured.delete(open.id)
 			views.detach(view)
 			open.profile.session.extensions.tabRemoved(contents)
-			if (!contents.isDestroyed()) contents.close()
+			// What the site saves as it goes is saved: the page runs its `unload` as it leaves.
+			if (!contents.isDestroyed()) contents.close("Unload")
 		}
 
 		/**
@@ -4779,7 +5579,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * belongs to the old engine. `swapped` runs once the new page is the tab's.
 		 */
 		const switchPage = (open: OpenTab, url: string, swapped?: () => void) => {
-			if (unloading.has(open.id)) return
+			if (unloading.has(open.id) || leavingForQuit.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
 			const carriesSignIn = sameSite(urlOf(open), url)
@@ -4813,16 +5613,78 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			closePage(open)
 		}
 
-		/** A page in use is spared by both automatic sleep and the Archive. */
-		const inUse = (open: OpenTab, page: Page) =>
-			isDriven(open.id) ||
-			unloading.has(open.id) ||
-			open.media?.playing === true ||
-			page.isAudible() ||
-			page.isDevToolsOpen() ||
-			Option.exists(page.devTools, (client) => client.isAttached()) ||
-			// Prefer the host's live PiP signal. The auto-return flag can outlast a closed player.
-			(page.isInUse?.() ?? autoPictured.has(open.id))
+		/**
+		 * Why the tab's page stays awake, by what the browser knows of it; both automatic sleep and the Archive
+		 * spare such a page. What the page itself is in the middle of is asked just before (`askToLetGo`).
+		 */
+		const awakeOf = (open: OpenTab, page: Page): ReadonlyArray<AwakeReason> =>
+			awakeReasons({
+				driven: isDriven(open.id),
+				closing: unloading.has(open.id) || leavingForQuit.has(open.id),
+				loading: page.isLoading(),
+				waking: open.waking !== null,
+				playing: open.media?.playing === true || page.isAudible(),
+				devTools:
+					page.isDevToolsOpen() || Option.exists(page.devTools, (client) => client.isAttached()),
+				pictured: autoPictured.has(open.id),
+				// Slack and Gmail keep notifying while they are awake.
+				notifications:
+					permissionsFor(open.profile.decisions, originOf(page.url())).Notifications === "Allow",
+			})
+
+		/** What keeps a tab from the Archive: not what only keeps its page from sleeping for now (its load). */
+		const keepsFromArchive = (reason: AwakeReason) => reason !== "Loading" && reason !== "Waking"
+
+		/** What still holds the tab's page awake now: its soft reasons give way to pressure and disuse (`holding`). */
+		const holdsFor =
+			(open: OpenTab) =>
+			<R extends AwakeReason | "NoReply">(reasons: ReadonlyArray<R>) =>
+				holding(
+					reasons,
+					lifecyclePolicy(desktop.memory?.(), prefs.memorySaver).pressed,
+					clock.currentTimeMillisUnsafe() - open.lastShown,
+				)
+
+		/** The tabs whose page is being asked what it is in the middle of (`askToLetGo`). */
+		const askingToLetGo = new Set<TabId>()
+
+		/**
+		 * Asks the tab's page, just before it would sleep or go to the Archive, what it is in the middle of
+		 * (`Page.inUse`): typed text, its own `onbeforeunload`, a call, capture, a device or
+		 * Picture in Picture. A page in the middle of any, or that does not answer in time, is kept and not asked again
+		 * for a while (`REFUSAL_BACKOFF`); any other is let go (`then`), unless it came on screen, or started
+		 * to be in use as the browser knows it, while it answered.
+		 */
+		const askToLetGo = (
+			open: OpenTab,
+			then: () => void,
+			keeps: (reason: AwakeReason) => boolean = () => true,
+		) => {
+			const contents = live(open)
+			if (contents === undefined || askingToLetGo.has(open.id)) return
+			const holds = holdsFor(open)
+			const letGo = () => {
+				if (live(open) !== contents || isShown(open.id) || holds(awakeOf(open, contents)).some(keeps))
+					return
+				then()
+			}
+			if (contents.inUse === undefined) return letGo()
+			askingToLetGo.add(open.id)
+			void runFork(
+				contents.inUse.pipe(
+					// A page that cannot be asked (its renderer went, or its script failed) holds nothing to lose.
+					Effect.catchTag("ScriptFailed", () => Effect.succeed<ReadonlyArray<PageUse>>([])),
+					Effect.option,
+					Effect.map((answer) => {
+						if (holds(refusal(Option.getOrUndefined(answer))).length === 0) return letGo()
+						// A page that went meanwhile refused nothing.
+						if (live(open) === contents) open.refusedAt = clock.currentTimeMillisUnsafe()
+					}),
+					Effect.ensuring(Effect.sync(() => askingToLetGo.delete(open.id))),
+					Effect.withSpan("Browser.askToLetGo"),
+				),
+			)
+		}
 
 		const manageTabs = () => {
 			if (tearingDown()) return
@@ -4845,7 +5707,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					id: open.id,
 					state: active ? "Active" : page.freezing?.isFrozen() ? "Frozen" : "Background",
 					lastShown: open.lastShown,
-					busy: !active && (open.waking !== null || page.isLoading() || inUse(open, page)),
+					awake: active ? [] : awakeOf(open, page),
+					refusedAt: open.refusedAt ?? undefined,
 					canFreeze: page.freezing !== undefined,
 					memory: shareOf(pid),
 				}
@@ -4860,9 +5723,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			for (const id of plan.freeze) tabs.get(id)?.contents?.freezing?.freeze()
 			for (const id of plan.sleep) {
 				const open = tabs.get(id)
-				if (open) sleep(open)
+				if (open)
+					askToLetGo(open, () => {
+						sleep(open)
+						publish()
+					})
 			}
-			if (plan.sleep.length > 0) publish()
 		}
 
 		/** What the Archive keeps of a tab: where it was, and the title and icon it showed. */
@@ -4883,7 +5749,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const open = tabs.get(id)
 				return open === undefined ? [] : [archivingOf(open)]
 			})
-			for (const id of ids) close(id, reopenable)
+			closeAll(ids, reopenable)
 			// The Private profile has no Archive: its tabs are let go.
 			if (!owner.private)
 				void runFork(archiveStore.add(owner.id, leaving, reason).pipe(Effect.andThen(publishState)))
@@ -4904,7 +5770,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined || open.pin === null || placeOf(id)?.zone === "Today") return
 			const { pin } = open
 			if (!atPin(pin, urlOf(open))) {
-				if (hybrid && engineOfTab(open) !== engineForAddress(pin.url)) switchPage(open, pin.url)
+				if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, pin.url))
+					switchPage(open, pin.url)
 				else if (open.view === null) {
 					// It wakes there, with the page it was on behind it.
 					open.history = historyGoingTo(
@@ -4938,14 +5805,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const open = tabs.get(id)
 					if (open === undefined) return []
 					const contents = live(open)
-					const busy = contents !== undefined && inUse(open, contents)
+					const refused = open.refusedAt !== null && now - open.refusedAt < REFUSAL_BACKOFF
+					// What only keeps a page from sleeping for now (its load) does not keep its tab from the Archive.
+					const busy =
+						refused ||
+						(contents !== undefined &&
+							holdsFor(open)(awakeOf(open, contents)).some(keepsFromArchive))
 					const current = shown.has(id)
 					return archivable({ zone, current, busy, lastShown: open.lastShown }, after, now)
 						? [id]
 						: []
 				})
-				// The user did not close them, so ⇧⌘T leaves them be.
-				if (idle.length > 0) archive(owner, idle, "Archived", false)
+				// The user did not close them, so ⇧⌘T leaves them be. A live page is asked first, as sleep asks.
+				for (const id of idle) {
+					const open = tabs.get(id)
+					if (open === undefined) continue
+					// Still a Today tab of this profile once its page answered: it may have been pinned meanwhile.
+					const stillIdle = () =>
+						owner.order.some((place) => place.id === id && place.zone === "Today")
+					if (live(open) === undefined) archive(owner, [id], "Archived", false)
+					else
+						askToLetGo(
+							open,
+							() => {
+								if (stillIdle()) archive(owner, [id], "Archived", false)
+							},
+							keepsFromArchive,
+						)
+				}
 			}
 		}
 
@@ -5126,6 +6013,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						changeHistory(target, mergeHistory(target.history, imported))
 						history = target.history.filter(({ url }) => !before.has(url)).length
 					}
+					// The keywords that search sites come with the history, joining the user's own: one they
+					// already have a search for keeps theirs.
+					const keywords = yield* chromium.readSiteSearches(source.id)
+					if (present())
+						void changeLayout({ siteSearches: joinedSiteSearches(prefs.siteSearches, keywords) })
 				}
 				chromiumImport.setProgress(
 					ChromiumImport.cases.Done.make({
@@ -5420,7 +6312,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (open === undefined || openedSettingsPage(input)) return
 					const url = resolve(input)
 					if (open.profile === profile && routeToChromium(url)) return
-					if (hybrid && engineOfTab(open) !== engineForAddress(url)) return switchPage(open, url)
+					if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, url))
+						return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -5429,14 +6322,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						wake(open).page.focus()
 					} else {
 						// Sent elsewhere, it is no longer on its way home; sent home, it is.
-						open.homing = open.pin !== null && url === open.pin.url
+						open.homing = open.pin !== null && samePage(url, open.pin.url)
 						open.view.page.load(url)
 						open.view.page.focus()
 					}
 				},
-				MoveTab: ({ id, zone, index }) => move(id, zone, index),
+				MoveTab: ({ id, zone, index, picks }) => move(id, zone, index, picks),
 				RunAction: ({ id }) => runUserAction(id, "Ui", true),
-				MovePinnedTab: ({ id, folder, index }) => movePinnedTab(id, folder, index),
+				MovePinnedTab: ({ id, folder, index, picks }) => movePinnedTab(id, folder, index, picks),
 				MoveFolder: ({ id, parent, index }) => moveFolder(id, parent, index),
 				CreateFolder: ({ at, add }) => createFolderAt(at, add),
 				ToggleFolderCollapsed: ({ id }) => toggleFolderCollapsed(id),
@@ -5458,11 +6351,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SubmitFeedback: submitFeedback,
 				SetSitePermission: ({ permission, setting }) => setSitePermission(permission, setting),
 				AnswerPermissionPrompt: ({ id, answer }) => answerPrompt(id, answer),
+				AnswerEnginePrompt: ({ id, answer }) => answerEnginePrompt(id, answer),
 				AnswerSignIn: ({ id, credentials }) => {
 					signIns.answer(id, credentials)
 					syncPrompt()
 				},
 				ToggleSiteMuted: toggleSiteMuted,
+				ToggleSiteDarkMode: toggleSiteDarkMode,
 				ToggleTabMuted: ({ id }) => toggleTabMuted(id),
 				ControlMedia: ({ id, action }) => controlMedia(id, action),
 				SeekMedia: ({ id, position }) => seekMedia(id, position),
@@ -5504,12 +6399,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
 				},
+				MoveTabsToProfile: ({ ids, profile: to }) => {
+					const target = profileOf(to)
+					if (target !== undefined)
+						moveAcross(ids, target, ([moved]) => moved !== undefined && select(moved))
+				},
 				ShowProfileMenu: ({ id, x, y }) => profileMenu(id, x, y),
 				SetProfileIcon: ({ id, icon }) => setProfileIcon(id, icon),
 				RenameProfile: ({ id, name }) => renameProfile(id, name),
 				EditProfile: ({ id, x, y }) => editProfile(id, x, y),
+				TogglePinnedCollapsed: ({ id }) => {
+					const owner = profileOf(id)
+					// The Private profile's header does not fold, and with nothing pinned there is nothing to.
+					if (owner === undefined || owner.private || owner.pinnedTree.length === 0) return
+					owner.pinnedCollapsed = !owner.pinnedCollapsed
+					saveProfiles()
+					publish()
+				},
 				ShowNewMenu: ({ anchor }) => toggleOverlay(Overlay.cases.NewMenu.make({ anchor })),
-				ShowTabMenu: ({ id, x, y }) => tabMenu(id, x, y),
+				ShowTabMenu: ({ id, x, y, picks }) =>
+					picks !== undefined && picks.length > 1 && picks.includes(id)
+						? pickedTabsMenu(id, picks, x, y)
+						: tabMenu(id, x, y),
 				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
 				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
 				EditTheme: ({ backdrop }) => changeThemes(editActiveTheme(themes, backdrop, newThemeId())),
@@ -5527,6 +6438,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				OpenChromiumImport: openChromiumImport,
 				ImportFromChromium: ({ selection }) => importFromChromium(selection),
 				OpenDownloads: ({ anchor, expanded }) => openDownloads(anchor, expanded),
+				OpenFolderPreview: ({ id, anchor }) => openFolderPreview(id, anchor),
+				TakeOverlayKeyboard: takeOverlayKeyboard,
 				OpenDownload: ({ id }) => {
 					closeOverlay()
 					downloads.open(id)
@@ -5637,7 +6550,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				},
 				OpenLittleArcInWindow: ({ id }) => openLittleArcInWindow(id),
 				BeganTabDrag: ({ id }) => beginTabDrag(id),
-				EndedTabDrag: endTabDrag,
+				EndedTabDrag: () => {
+					forgetDrag()
+					endTabDrag()
+				},
 				SplitWithTab: ({ id, side }) => splitWithTab(id, side),
 				SplitWithNewTab: ({ input }) => splitWithNewTab(input),
 				ResizeSplit: ({ id, sizes }) => resizeSplit(id, sizes),
@@ -5682,11 +6598,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const kept = keptSearchEngine(engine)
 					if (kept !== undefined) void changeLayout({ searchEngine: kept })
 				},
+				AddSiteSearch: ({ search }) => {
+					const siteSearches = addedSiteSearch(prefs.siteSearches, search)
+					if (siteSearches !== null) void changeLayout({ siteSearches })
+				},
+				SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
+				SuggestSearches: ({ text }) => suggestSearches(text),
+				RemoveSiteSearch: ({ keyword }) =>
+					void changeLayout({ siteSearches: removedSiteSearch(prefs.siteSearches, keyword) }),
 				SetAppIcon: ({ icon }) => {
 					if (unsupported.includes("AppIcon")) return
 					if (changeLayout({ appIcon: icon })) showAppIcon()
 				},
 				ClearBrowsingData: ({ data }) => clearBrowsingData(profile, data),
+				DeleteHistoryEntry: ({ url }) => {
+					changeHistory(profile, forgetPage(profile.history, url))
+					// Nor is the page boosted for what was typed to reach it, if it is visited again.
+					changePalette(profile, forgetPicksOf(profile.palette, new Set([url])))
+				},
+				RememberPalettePick: ({ typed, pick }) =>
+					changePalette(
+						profile,
+						PalettePick.match(pick, {
+							Page: ({ url }) => learnPick(profile.palette, typed, url),
+							Action: ({ id }) => noteActionUse(profile.palette, id),
+						}),
+					),
 			})
 
 		const {
@@ -5736,6 +6673,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const since = clearedSince(data.range, clock.currentTimeMillisUnsafe())
 			if (data.history) {
 				changeHistory(owner, forgetHistorySince(owner.history, since))
+				// What the palette learned keeps only pages still in the history: a pick, which isn't dated,
+				// to a page cleared, or to one the history no longer has, goes. Switches, by tab and only of
+				// tabs still open, and how often each action ran, name no page and stay.
+				const kept = new Set(owner.history.map(({ url }) => url))
+				const gone = new Set(owner.palette.picks.flatMap(({ url }) => (kept.has(url) ? [] : [url])))
+				changePalette(
+					owner,
+					data.range === "AllTime"
+						? { ...owner.palette, picks: [] }
+						: forgetPicksOf(owner.palette, gone),
+				)
 				if (data.range === "AllTime") {
 					owner.dispatch({ _tag: "ForgetClosed" })
 					for (const open of tabs.values()) {
@@ -5769,7 +6717,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * installs the Web Store and loads its extensions.
 		 */
 		const makeProfile = Effect.fn("Browser.makeProfile")(function* (
-			{ id, name, themeId, icon }: ProfileMeta,
+			{ id, name, themeId, icon, pinnedCollapsed }: ProfileMeta,
 			saved: SavedProfile,
 			isPrivate = false,
 		) {
@@ -5868,8 +6816,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				)
 				.pipe(Scope.provide(scope))
+			// Whether Pinned had anything in it at the last change. It starts empty, so restoring the tabs at
+			// launch keeps a saved fold.
+			let hadPinned = false
 			const store = makeBrowserStore((changes) => {
 				settlePins(owner)
+				// Pinned emptied, by any way out (Today, Favorites, the Archive, a folder deleted), is no longer
+				// folded: the next one pinned shows.
+				const hasPinned = store.state.pinnedTree.length > 0
+				if (hadPinned && !hasPinned && owner.pinnedCollapsed) {
+					owner.pinnedCollapsed = false
+					saveProfiles()
+				}
+				hadPinned = hasPinned
 				tabPersistence.changed(owner, changes)
 				publish()
 			})
@@ -5895,12 +6854,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name,
 				themeId,
 				icon,
+				pinnedCollapsed: pinnedCollapsed ?? false,
 				dir,
 				session: profileSession,
 				extensionInstall: null,
 				scope,
 				liveFolders: saved.liveFolders,
 				history: saved.history,
+				palette: saved.palette,
 				pinned: Option.getOrElse(saved.pinned, (): ReadonlySet<string> => new Set()),
 				decisions: saved.decisions,
 				mods: yield* makeModHost({
@@ -5921,6 +6882,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				}).pipe(Scope.provide(scope)),
 				boosts: saved.boosts,
+				siteEngines: saved.siteEngines,
+				darkSites: saved.darkSites,
 				adding: null,
 			}
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
@@ -5990,9 +6953,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				history: savedHistory.read(
 					yield* storage.load(join(dir, savedHistory.name), savedHistory.readable),
 				),
+				palette: savedPaletteMemory.read(
+					yield* storage.load(join(dir, savedPaletteMemory.name), savedPaletteMemory.readable),
+				),
 				mods: savedMods.read(yield* storage.load(join(dir, savedMods.name), savedMods.readable)),
 				boosts: savedBoosts.read(
 					yield* storage.load(join(dir, savedBoosts.name), savedBoosts.readable),
+				),
+				siteEngines: Option.match(
+					Option.fromUndefinedOr(
+						yield* storage.load(join(dir, savedSiteEngines.name), savedSiteEngines.readable),
+					),
+					{
+						// The default profile starts from the choices all profiles shared before it kept its own.
+						onNone: () => (meta.id === DEFAULT_PROFILE_ID ? sharedSiteEngines : noSiteEngines),
+						onSome: (text) => savedSiteEngines.read(text),
+					},
+				),
+				darkSites: savedDarkSites.read(
+					yield* storage.load(join(dir, savedDarkSites.name), savedDarkSites.readable),
 				),
 			})
 		})
@@ -6240,7 +7219,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!fromUi(message)) return
 			// A view that loaded again has nothing yet.
 			updates.reset(page)
-			if (page === overlayView.page) sentHistory = null
+			if (page === overlayView.page) {
+				sentHistory = null
+				sentPalette = null
+			}
 			publish()
 		})
 		// BOUNDARY: what the UI sent, decoded before use.
@@ -6278,6 +7260,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Option.isNone(report)) return
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
+			// A page opened in WebKit as its protected media failed goes on from where it was in Chromium.
+			const resume = resumeAt.get(open.id)
+			if (
+				resume !== undefined &&
+				!usesChromium(open) &&
+				urlOf(open) === resume.url &&
+				report.value.duration !== null
+			) {
+				resumeAt.delete(open.id)
+				seekMedia(open.id, resume.position)
+			}
 			publish()
 		})
 		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
@@ -6286,7 +7279,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
 			if (open === undefined || open.contents !== page || tearingDown()) return
-			if (Option.isSome(decodeWidevineFailure(payload))) widevineFailed(open)
+			const failure = decodeWidevineFailure(payload)
+			if (Option.isSome(failure)) widevineFailed(open, failure.value.origin)
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
@@ -6571,7 +7565,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		// The live folders are read at once, then again every few minutes, for as long as the browser runs.
 		yield* fetchLiveFolders.pipe(Effect.repeat(Schedule.spaced(LIVE_FOLDER_REFRESH)), Effect.forkScoped)
 		desktop.guardQuit(guardDownloads)
+		desktop.guardQuit(guardPages)
 		window.guardClose(guardDownloads)
+		// The window stays while its pages go; once they have, the quit closes it.
+		window.guardClose(() => guardPages() === true)
 		// A change saved on a delay is written before the browser quits.
 		desktop.beforeQuit(() => {
 			tabPersistence.flush()

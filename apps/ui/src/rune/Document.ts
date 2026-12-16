@@ -30,6 +30,18 @@ const PALETTE_LAYERS: ReadonlySet<string> = new Set([
 	"Settings",
 ])
 
+/**
+ * Where the overlay lets presses through while it is up: a folder preview's header, which stays the
+ * sidebar's own, so it is dragged, double-clicked to rename and clicked there in one gesture
+ * (`FolderPreview.ts`). `[x, y, width, height]` in the window's points, from its top left.
+ */
+const holeOf = (state: BrowserState | null) => {
+	const overlay = state?.overlay
+	if (overlay?._tag !== "FolderPreview") return undefined
+	const { x, y, width, height } = overlay.anchor
+	return [x, y, width, height]
+}
+
 /** How many times a document that failed is mounted again before it is left failed. */
 const REMOUNTS = 1
 
@@ -50,6 +62,8 @@ export function runeDocument(
 	let state: BrowserState | null = null
 	let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
 	let receiveHistory: Parameters<BarkPreload["onHistory"]>[0] | undefined
+	let receivePaletteMemory: ((memory: unknown) => void) | undefined
+	let receiveSuggestions: ((suggested: unknown) => void) | undefined
 	let syncState: ((next: BrowserState) => void) | undefined
 	const bridge = bridgeFrom(
 		{
@@ -69,12 +83,27 @@ export function runeDocument(
 					receiveHistory = undefined
 				}
 			},
+			onPaletteMemory: (listener) => {
+				receivePaletteMemory = listener
+				return () => {
+					receivePaletteMemory = undefined
+				}
+			},
+			onSearchSuggestions: (listener) => {
+				receiveSuggestions = listener
+				return () => {
+					receiveSuggestions = undefined
+				}
+			},
 		},
 		(next) => syncState?.(next),
 	)
 	const replay = fixture ? offscreenInput(fixture) : undefined
-	const control = (action: string, data: string, motion?: { duration?: number; replay?: boolean }) =>
-		write(JSON.stringify({ op: "control", id, action, data, ...motion }))
+	const control = (
+		action: string,
+		data: string,
+		motion?: { duration?: number; replay?: boolean; hole?: ReadonlyArray<number> },
+	) => write(JSON.stringify({ op: "control", id, action, data, ...motion }))
 	let coverReady = Deferred.makeUnsafe<void>()
 	const ready = Effect.suspend(() => Deferred.await(coverReady)).pipe(
 		Effect.timeoutOption("1500 millis"),
@@ -157,6 +186,8 @@ export function runeDocument(
 		message(channel: string, payload: unknown) {
 			if (channel === Channel.state) receiveState?.(payload)
 			if (channel === Channel.history) receiveHistory?.(payload)
+			if (channel === Channel.paletteMemory) receivePaletteMemory?.(payload)
+			if (channel === Channel.searchSuggestions) receiveSuggestions?.(payload)
 		},
 		dispose: () => {
 			Effect.runFork(Scope.close(scope, Exit.void))
@@ -179,13 +210,20 @@ export function runeDocument(
 						control("introPhase", "")
 					if (measure && before !== after && before !== "Intro" && after !== "Intro")
 						control("measure", after ?? "Exit")
-					if (state === null || (before === undefined) !== (after === undefined))
+					const hole = holeOf(next)
+					if (
+						state === null ||
+						(before === undefined) !== (after === undefined) ||
+						String(hole) !== String(holeOf(state))
+					)
 						control(
 							"hitTest",
 							after ? "capture" : "pass",
-							before !== undefined && PALETTE_LAYERS.has(before)
-								? { duration: PALETTE_EXIT_MS / 1000 }
-								: undefined,
+							after && hole
+								? { hole }
+								: before !== undefined && PALETTE_LAYERS.has(before)
+									? { duration: PALETTE_EXIT_MS / 1000 }
+									: undefined,
 						)
 				} else if (measure && state === null) control("measure", view ?? "")
 				if (view === "little") {

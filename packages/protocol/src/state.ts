@@ -2,6 +2,8 @@
 import { Predicate, Schema } from "effect"
 import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
+import { SearchSuggestions } from "./search-suggestions.ts"
+import { SiteSearch } from "./site-search.ts"
 import { Archive } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
 import { ProfileId } from "./profile.ts"
@@ -15,7 +17,7 @@ import { AddressBarPlace } from "./sidebar.ts"
 import { ModView } from "./mod.ts"
 import { LiveFolder } from "./live-folders.ts"
 import { OpenMenu } from "./menu.ts"
-import { Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Site } from "./site.ts"
+import { EnginePrompt, Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Site } from "./site.ts"
 import { Scheme, Theme, ThemeId, WindowTranslucency } from "./theme.ts"
 import { TabId } from "./tab-id.ts"
 import { Toast } from "./toast.ts"
@@ -85,6 +87,7 @@ export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
  * - `ViewSource`: `view-source:` pages.
  * - `PictureInPicture`: floating a page's video.
  * - `Sound`: muting a page.
+ * - `AutoDarkMode`: drawing a site's light pages dark, as Chrome's own dark mode for web contents does.
  * - `SitePermissions`: asking the browser before a page uses the camera, the location and the rest, so
  *   what the site controls would set is never consulted.
  * - `WebNotifications`: showing a page's notifications, so whether a site may is not asked.
@@ -100,6 +103,7 @@ export const HostFeature = Schema.Literals([
 	"ViewSource",
 	"PictureInPicture",
 	"Sound",
+	"AutoDarkMode",
 	"SitePermissions",
 	"WebNotifications",
 	"AgentControl",
@@ -145,6 +149,12 @@ export const BrowserState = Schema.Struct({
 	 * `SignIn` overlay for it, before any permission prompt: the page shows nothing until it is answered.
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
+	/**
+	 * The shown tab's question whether to open its page in WebKit, once its protected media failed in
+	 * Chromium; absent when it has none. The shell opens the `EnginePrompt` overlay for it when nothing
+	 * else is over the page.
+	 */
+	enginePrompt: Schema.optionalKey(EnginePrompt),
 	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
 	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
 	/**
@@ -249,6 +259,13 @@ export const BrowserState = Schema.Struct({
 	memorySaver: MemorySaver,
 	/** Where the address field searches what is not an address (Settings ▸ General). */
 	searchEngine: SearchEngine,
+	/**
+	 * The user's site searches and shortcuts, which the palette's keywords name (Settings ▸ General), on top
+	 * of Arc's own sites (`ARC_SITE_SEARCHES`).
+	 */
+	siteSearches: Schema.Array(SiteSearch),
+	/** Whether the palette shows the search engine's suggestions, which it asks before it first does. */
+	searchSuggestions: SearchSuggestions,
 	/** Bark's icon in the Dock, on macOS (Settings ▸ Appearance). */
 	appIcon: AppIcon,
 })

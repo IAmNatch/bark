@@ -5,7 +5,7 @@ import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@b
 import { Browser } from "../../browser.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
-import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN, CHECK_WIDEVINE } from "./check.ts"
+import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN, CHECK_SLOW, CHECK_WIDEVINE } from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
@@ -225,11 +225,11 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 })
 
 /**
- * A site whose Widevine fails moves to WebKit (`widevine-page.ts`), with both engines in the window: a tab of
- * the check site's player (`CHECK_WIDEVINE`), in Chromium, plays Clear Key, which the run watches as
- * Widevine, and its licence is refused. The tab's page opens again in WebKit at its address and says so once,
- * and the site is taken back to Chromium with its engine's switch, as from Site Controls. The tabs are left
- * as they were.
+ * A site whose Widevine fails is offered WebKit (`widevine-page.ts`), with both engines in the window: a tab
+ * of the check site's player (`CHECK_WIDEVINE`), in Chromium, plays Clear Key, which the run watches as
+ * Widevine. A player that gives up asks nothing; a refused licence asks, and moves nothing until answered.
+ * Answered Always, the tab's page opens again in WebKit at its address, and the site is taken back to
+ * Chromium with its engine's switch, as from Site Controls. The tabs are left as they were.
  */
 export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(function* (address: string) {
 	const browser = yield* Browser
@@ -260,14 +260,23 @@ export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(func
 		Effect.timeout("15 seconds"),
 		Effect.tapError(() => Effect.sync(() => console.error("The player's page has no media script"))),
 	)
-	// Not waited on: the page reports the refusal, and may be gone, before the player hears it.
-	yield* inChromium.run(`play("bad"); "playing"`, true)
-	// Told as the page goes, before WebKit's page has loaded.
-	yield* Effect.sync(() => browser.state().toast?.kind === "MovedToWebKit").pipe(
-		Effect.repeat({ schedule: Schedule.spaced(25), until: Boolean }),
+	// A player that gives up before its licence comes back is no failure: nothing is asked.
+	const closed = yield* inChromium.run(`play("close")`, "await")
+	if (closed !== "closed") return yield* Effect.die("The player said " + String(closed) + " on giving up")
+	const refused = yield* inChromium.run(`play("bad")`, "await")
+	// Chromium tells of a response its module cannot read as a TypeError (`widevine-page.ts`).
+	if (refused !== "refused TypeError")
+		return yield* Effect.die("The player said " + String(refused) + " of a refused licence")
+	// The refusal only asks: the page is still in Chromium until it is answered.
+	const question = yield* Effect.sync(() => browser.state().enginePrompt).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(25), until: (asked) => asked !== undefined }),
 		Effect.timeout("15 seconds"),
-		Effect.tapError(() => Effect.sync(() => console.error("The move to WebKit was not told"))),
+		Effect.tapError(() => Effect.sync(() => console.error("Opening the page in WebKit was not asked"))),
 	)
+	if (question === undefined) return yield* Effect.die("Nothing was asked")
+	if (browser.state().engineTrial?.current !== "Chromium")
+		return yield* Effect.die("The page moved before it was answered")
+	browser.run(ShellCommand.cases.AnswerEnginePrompt.make({ id: question.id, answer: "Always" }))
 	const inWebKit = yield* loaded("WebKit")
 	if (inWebKit === undefined) return yield* Effect.die("The player's tab has no page in WebKit")
 	const engine = yield* inWebKit.run("engine()")
@@ -276,7 +285,7 @@ export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(func
 	yield* loaded("Chromium")
 	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
 	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
-	console.log("A site whose Widevine failed in Chromium moved to WebKit, said so, and was taken back")
+	console.log("A site whose Widevine failed in Chromium asked, opened in WebKit, and was taken back")
 })
 
 /**
@@ -786,6 +795,108 @@ export const scrolledDrawWrong = Effect.fn("Trial.scrolledDrawWrong")(function* 
  * left one emulated, which moved the whole page down by as much as it was scrolled, with black above,
  * until it reloaded.
  */
+/** Another site than `site`'s, so a tab of it has a renderer of its own. */
+const otherSite = (site: string) => {
+	const other = new URL(site)
+	other.hostname = other.hostname === "localhost" ? "127.0.0.1" : "localhost"
+	return other
+}
+
+/**
+ * A Chromium tab whose renderer goes (a crash, the system ending it for memory) is the tab's problem, not
+ * Bark's: it says so with Reload, and Reload brings the page back. Chrome put its sad tab in the tab's
+ * BrowserView, which a tab in CEF's window has none of, and took Bark with it (`chromium-bark.patch`).
+ * `chrome://kill` ends the renderer as a crash would, with no crash report.
+ */
+export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* (site: string) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(20), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const other = otherSite(site)
+	const id = browser.openTab(new URL("/", other).href, false, "Today")
+	yield* until("the tab behind", () => browser.contentsOf(id) !== undefined)
+	const page = browser.contentsOf(id)
+	if (page === undefined) return yield* Effect.die("The tab behind has no page")
+	yield* until("the tab behind to load", () => page.url().startsWith(other.origin) && !page.isLoading())
+	const problem = () => browser.state().tabs.find((tab) => tab.id === id)?.problem?._tag
+	page.load("chrome://kill")
+	yield* until("the tab's renderer to go", () => problem() === "Crashed")
+	browser.run(ShellCommand.cases.ReloadTab.make({ id }))
+	yield* until("the page to come back", () => problem() === undefined && !page.isLoading())
+	if ((yield* page.run("location.origin")) !== other.origin)
+		return yield* Effect.die("Reload did not bring the page back")
+	browser.run(ShellCommand.cases.CloseTab.make({ id }))
+	yield* until(
+		"the tab to be gone",
+		() => browser.contentsOf(id) === undefined && browser.activeTabId() === home,
+	)
+	console.log("A tab whose renderer went said so, and Reload brought its page back")
+})
+
+/** How many new tabs `checkEarlyPopup` opens a window from before their first page comes. */
+const EARLY_POPUP_TRIES = 12
+
+/**
+ * A window a script opens from a new tab before its first page comes. When the page needs a frame of its
+ * own and the tab's first frame is not yet live, Chromium makes the page's frame current at once (an
+ * early swap), and its renderer runs script from then on, though the page has not come. A window opened
+ * from there crashed Chromium: it copies its opener's state of the web platform's features, which the
+ * frame had not been given (`chromium-bark.patch`). Whether the frame is live first is a race, so the
+ * check opens a window from several tabs, each as soon as it has a page. The check site answers late
+ * (`CHECK_SLOW`), so the script runs before the page comes. Nothing a person does runs one there, but
+ * Bark's own scripts and an agent's do.
+ */
+export const checkEarlyPopup = Effect.fn("Trial.checkEarlyPopup")(function* (site: string) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(20), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const slow = new URL(CHECK_SLOW.path, otherSite(site)).href
+	let early = 0
+	for (let tries = 1; tries <= EARLY_POPUP_TRIES; tries++) {
+		const id = browser.openTab(slow, false, "Today")
+		yield* until("the late tab's page", () => browser.contentsOf(id) !== undefined)
+		const page = browser.contentsOf(id)
+		if (page === undefined) return yield* Effect.die("The late tab has no page")
+		// Pressed as a person presses it: Chromium blocks a window a script opens on its own.
+		const opened = yield* page
+			.run(
+				`(()=>{const w=window.open("about:blank","early","popup,width=320,height=240");if(w)w.close();return {opened:!!w,at:location.href}})()`,
+				true,
+			)
+			.pipe(Effect.retry({ schedule: Schedule.spaced(20), times: 50 }))
+		const said = typeof opened === "object" && opened !== null ? opened : {}
+		if (!("opened" in said) || said.opened !== true)
+			return yield* Effect.die(
+				"A tab on its first navigation opened no window: " + JSON.stringify(opened),
+			)
+		if ("at" in said && said.at === "about:blank") early++
+		if (tries === EARLY_POPUP_TRIES) {
+			yield* until("the late page to come", () => page.url() === slow && !page.isLoading())
+			if ((yield* page.run("document.querySelector('h1').textContent")) !== CHECK_SLOW.heading)
+				return yield* Effect.die("The late page did not come after the window")
+		}
+		browser.run(ShellCommand.cases.CloseTab.make({ id }))
+		yield* until(
+			"the late tab to be gone",
+			() => browser.contentsOf(id) === undefined && browser.activeTabId() === home,
+		)
+	}
+	if (early === 0) return yield* Effect.die("No script ran before its tab's first page came")
+	console.log(
+		`${early} of ${EARLY_POPUP_TRIES} new tabs opened a window from script before their first page came`,
+	)
+})
+
 export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* (page: Page) {
 	const browser = yield* Browser
 	const home = browser.activeTabId()

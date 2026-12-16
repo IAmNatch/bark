@@ -1,15 +1,17 @@
-import { Deferred, Effect, Match, Option, Schema } from "effect"
-import { MediaAction } from "@bark/protocol"
+import { Deferred, Effect, type Fiber, Match, Option, Schema } from "effect"
+import { MediaAction, PageUse } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import {
 	CaptureFailed,
 	type Frame,
 	openWindowAnswer,
 	type Page,
+	type PageClose,
 	PageEvent,
 	type PageHandlers,
 	type PageHistory,
 	PageId,
+	PageSilent,
 	type PageMessage,
 	ScriptFailed,
 	type View,
@@ -26,12 +28,17 @@ import {
 } from "./transport.ts"
 import type { SiteZooms } from "./zoom.ts"
 import { sessionAction } from "./media.ts"
+import { IN_USE_PROBE } from "../activity-page.ts"
 
 /** Chromium's `ERR_FAILED` and `ERR_ABORTED`, as `PageEvent.LoadFailed` names a failure. */
 const FAILED = -2
 const ABORTED = -3
 
 const decodeMediaAction = Schema.decodeUnknownOption(MediaAction)
+// BOUNDARY: what the page's probe gave (`activity-page.ts`): what it names that Bark does not know is left out.
+const decodeUses = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
+/** How long a page has to say what it is in the middle of before it is taken to be stuck. */
+const PROBE_TIMEOUT = "2 seconds"
 const decodeSeconds = Schema.decodeUnknownOption(Schema.Finite)
 
 /** What the browser's own UI tells the shell. */
@@ -81,7 +88,10 @@ const stepped = (
  * Who draws a view: the engine, for a page (`PageTransport`), or the chrome, for the browser's own UI,
  * which asks nothing of a page and keeps none.
  */
-export type ViewHost = Pick<PageTransportDefinition, "request" | "keepsPages" | "drive"> & {
+export type ViewHost = Pick<
+	PageTransportDefinition,
+	"request" | "keepsPages" | "drive" | "features" | "asksToLeave"
+> & {
 	readonly uiDevTools?: boolean
 	readonly send: (command: ViewCommand) => void
 }
@@ -122,6 +132,8 @@ export const makeView = (
 	let target: number | undefined
 	/** The shell sent the page somewhere, and its host has not started a load for it yet. */
 	let asked = false
+	/** Which addresses its profile draws dark (`setAutoDarkMode`), for a host that can. */
+	let darkAt: ((address: string) => boolean) | undefined
 	let findId = 0
 	let loaded = Deferred.makeUnsafe<void>()
 	/** Does `say` once the host has the view, or now if it has; nothing once it is gone. */
@@ -131,6 +143,13 @@ export const makeView = (
 		else queued.push(say)
 	}
 	const send = (command: ViewCommand) => later(() => transport.send(command))
+	/**
+	 * Tells the host whether to draw the page dark at `address`. Said each time, not only on a change: a
+	 * renderer that crashed, or a call that failed while it was gone, would otherwise leave the page as it was.
+	 */
+	const darken = (address: string) => {
+		if (darkAt !== undefined && address !== "") send({ op: "autoDark", id, value: darkAt(address) })
+	}
 	/**
 	 * Makes the page as large as its site is kept: it came to another site, or the site was resized. A page
 	 * that is no site's is as large as this view last made one.
@@ -148,15 +167,22 @@ export const makeView = (
 		Deferred.doneUnsafe(loaded, Effect.void)
 		bus.emit(PageEvent.StoppedLoading())
 	}
-	const close = () => {
+	/** The page's "Leave site?" being asked of its owner (`Leave`), which ends with the page. */
+	let leaving: Fiber.Fiber<void> | undefined
+	/** The shell let the page go; with `unload`, the host first lets it run its `unload` (`PageClose`). */
+	const close = (unload = false) => {
 		if (closed) return
 		closed = true
+		leaving?.interruptUnsafe()
+		leaving = undefined
 		loading = false
 		Deferred.doneUnsafe(disposed, Effect.fail(new ViewFailed({ cause: "Page closed" })))
 		queued.length = 0
 		Deferred.doneUnsafe(ready, Effect.fail(new ViewFailed({ cause: "Closed before ready" })))
 		Deferred.doneUnsafe(loaded, Effect.void)
-		transport.send({ op: "dispose", id })
+		transport.send(
+			unload && transport.asksToLeave === true ? { op: "dispose", id, unload } : { op: "dispose", id },
+		)
 		driver?.close()
 		forget()
 		bus.end(PageEvent.Destroyed())
@@ -168,6 +194,8 @@ export const makeView = (
 		target = index
 		loading = true
 		asked = true
+		// Before the load starts, so a dark site's first frame is drawn dark.
+		darken(next)
 		send({
 			op: "navigate",
 			id,
@@ -261,6 +289,12 @@ export const makeView = (
 			muted = value
 			send({ op: "mute", id, value })
 		},
+		...(transport.features?.includes("AutoDarkMode") === true && {
+			setAutoDarkMode: (rule: (address: string) => boolean) => {
+				darkAt = rule
+				darken(url)
+			},
+		}),
 		zoom: () => zoom,
 		setZoom: (value) => {
 			zoom = value
@@ -300,7 +334,31 @@ export const makeView = (
 		},
 		forceReload: () => navigate(url, history.index),
 		focus: () => send({ op: "focus", id }),
-		close,
+		close: (how: PageClose = "Now") =>
+			Match.value(how).pipe(
+				Match.when("Now", () => close()),
+				Match.when("Unload", () => close(true)),
+				// A host that cannot ask, or a page not made yet, which has nothing to ask with, goes at once.
+				Match.when("Ask", () =>
+					transport.asksToLeave === true && created && !closed
+						? transport.send({ op: "tryClose", id })
+						: close(true),
+				),
+				Match.exhaustive,
+			),
+		inUse: Effect.suspend(() => run(IN_USE_PROBE)).pipe(
+			Effect.timeoutOrElse({
+				duration: PROBE_TIMEOUT,
+				orElse: () => Effect.fail(new PageSilent()),
+			}),
+			Effect.flatMap((answer) =>
+				Option.match(decodeUses(answer), {
+					onNone: () => Effect.fail(new ScriptFailed({ cause: "The page's answer is not a list" })),
+					onSome: (uses) => Effect.succeed(uses.filter(Schema.is(PageUse))),
+				}),
+			),
+		),
+		answerHang: (answer) => send({ op: "hang", id, kill: answer === "Kill" }),
 		// A web page hears only the media player's buttons and seeks, which its host runs in it
 		// (`media-page.ts`).
 		send: (channel, payload) => {
@@ -388,6 +446,8 @@ export const makeView = (
 						: placed(history, target, url)
 				target = undefined
 				resize()
+				// Where the page went itself (a link, a redirect) is only known now.
+				darken(url)
 				bus.emit(PageEvent.Navigated({ url }))
 			},
 			InPage: (event) => {
@@ -502,7 +562,18 @@ export const makeView = (
 						payload: event.payload,
 					})
 			},
-			Close: close,
+			// The page called `window.close()`, or may go as the shell closes it (`tryClose`): its `unload` ran.
+			Close: () => close(),
+			// "Leave site?": the page's owner says, a page with none stays, as the engine's own answer is.
+			Leave: ({ serial }) => {
+				const ask = handlers.beforeUnload
+				const answer = (value: boolean) => send({ op: "leave", id, serial, value })
+				if (ask === undefined) return answer(false)
+				leaving?.interruptUnsafe()
+				leaving = Effect.runFork(Effect.map(ask(), answer))
+			},
+			Unresponsive: () => bus.emit(PageEvent.Unresponsive()),
+			Responsive: () => bus.emit(PageEvent.Responsive()),
 			Key: () => {},
 			Size: () => {},
 			/**

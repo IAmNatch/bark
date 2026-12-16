@@ -6,7 +6,9 @@ import {
 	type Boost,
 	type ExtensionInstall,
 	DEFAULT_PROFILE_ID,
+	EMPTY_PALETTE_MEMORY,
 	type HistoryEntry,
+	type PaletteMemory,
 	type LiveFolder,
 	type LittleArcId,
 	type MediaReport,
@@ -26,8 +28,9 @@ import { savedBoosts } from "./boosts.ts"
 import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
-import { savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
+import { savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
 import type { Pin } from "./pinned-page.ts"
+import { noSiteEngines, type SiteEngines } from "./site-engines.ts"
 
 /**
  * A profile while the browser runs: its session with its extensions, its tabs in the sidebar's order,
@@ -45,6 +48,8 @@ export interface Profile extends SidebarState {
 	/** Its theme, which fills the window while it is the active profile. */
 	themeId: ThemeId
 	icon: ProfileIcon
+	/** Whether its Pinned section is collapsed under its name, saved in `profiles.json`. */
+	pinnedCollapsed: boolean
 	/**
 	 * Where its files are: `sidebar.json`, `extensions.json`, `site-permissions.json`, `boosts.json`,
 	 * `Extensions/`.
@@ -65,10 +70,19 @@ export interface Profile extends SidebarState {
 	readonly mods: ModHost
 	/** What the user changed about sites for themselves (`boosts.ts`). */
 	boosts: ReadonlyArray<Boost>
+	/**
+	 * Which engine the sites it chose for open in, with both in the window (`site-engines.ts`), saved to its
+	 * own `site-engines.json`. The Private profile's are its own and in memory only.
+	 */
+	siteEngines: SiteEngines
+	/** The sites whose pages the engine draws dark (`savedDarkSites`). */
+	darkSites: ReadonlySet<string>
 	/** Its live folders, above its Pinned tabs, in the sidebar's order. */
 	liveFolders: Array<Omit<LiveFolder, "profile">>
 	/** The pages it visited, newest first, saved to `history.json`. */
 	history: ReadonlyArray<HistoryEntry>
+	/** What its palette learned: picks, switches and actions run, saved to `palette.json`. */
+	palette: PaletteMemory
 	/**
 	 * The tab `extensions.tabAdded` is registering. The extensions activate every tab they are given and
 	 * call back `selectTab`, which would select background tabs; `openTab` decides that instead.
@@ -91,6 +105,7 @@ export const liveFoldersFile = (profile: Profile) => join(profile.dir, savedLive
 /** What each site was allowed or refused in the site controls (`permissions.ts`). */
 export const sitePermissionsFile = (profile: Profile) => join(profile.dir, "site-permissions.json")
 export const boostsFile = (profile: Profile) => join(profile.dir, savedBoosts.name)
+export const darkSitesFile = (profile: Profile) => join(profile.dir, savedDarkSites.name)
 
 /** What a profile saved of its own, read before it starts. */
 export interface SavedProfile {
@@ -99,8 +114,11 @@ export interface SavedProfile {
 	readonly pinned: Option.Option<ReadonlySet<string>>
 	readonly decisions: ReadonlyArray<Decision>
 	readonly history: ReadonlyArray<HistoryEntry>
+	readonly palette: PaletteMemory
 	readonly mods: ReadonlyArray<SavedMod>
 	readonly boosts: ReadonlyArray<Boost>
+	readonly siteEngines: SiteEngines
+	readonly darkSites: ReadonlySet<string>
 }
 
 /** What the Private profile starts with: nothing. */
@@ -109,8 +127,11 @@ export const NOTHING_SAVED: SavedProfile = {
 	pinned: Option.some(new Set()),
 	decisions: [],
 	history: [],
+	palette: EMPTY_PALETTE_MEMORY,
 	boosts: [],
+	darkSites: new Set(),
 	mods: [],
+	siteEngines: noSiteEngines,
 }
 
 /** Where a sleeping tab was in its history, so it wakes with Back and Forward as they were. */
@@ -149,6 +170,12 @@ export interface OpenTab {
 	 * (`Pin.landed`) when the pin redirects.
 	 */
 	homing: boolean
+	/**
+	 * Until when (clock millis) a move within the document it landed on home keeps the tab home: an app
+	 * that puts its own route or fragment on its address as it starts (`#inbox`, `/` to `/home`) is still on
+	 * its pinned page. `0` once that time is past or it was never home.
+	 */
+	homeUntil: number
 	/** Its history when it was put to sleep, or `null` for a tab that has not had a page yet. */
 	history: History | null
 	/**
@@ -166,6 +193,22 @@ export interface OpenTab {
 	 * and archiving it. Wall-clock time, so the hours the Mac sleeps count towards both.
 	 */
 	lastShown: number
+	/**
+	 * A Favorite or Pinned tab restored at launch and not on screen since, which the palette lists after
+	 * the tabs that were. Its `lastShown` stays as it was, for sleep and archiving.
+	 */
+	unseen: boolean
+	/**
+	 * When it was last on screen, or `null` if it never has been: unlike `lastShown`, opening it in the
+	 * background does not count, so the tab "used before" one closed is one that was used.
+	 */
+	shownAt: number | null
+	/**
+	 * When its page last said, as it was about to sleep or go to the Archive, that it was in the middle of
+	 * something (`Page.inUse`), or `null`: it is not asked again for a while (`REFUSAL_BACKOFF`), or until
+	 * it is shown.
+	 */
+	refusedAt: number | null
 	/**
 	 * When its page last made sound, or `null` when it has not since it loaded: such a tab is one the
 	 * sidebar's media player can show (`now-playing.ts`).
@@ -214,7 +257,7 @@ export interface SleepingTab {
 	readonly favicon?: string | null | undefined
 	readonly name?: string | undefined
 	/** The page it is pinned to, when it is a Favorite or Pinned tab that was saved or imported with one. */
-	readonly pin?: Pin | undefined
+	readonly pin?: Pin | null | undefined
 }
 
 /** The page in Peek, floating over `opener`, the Favorite or Pinned tab whose link opened it. */

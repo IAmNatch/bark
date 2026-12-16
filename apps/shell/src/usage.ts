@@ -26,11 +26,13 @@ const COUNTED = {
 	SelectTab: false,
 	CloseTab: false,
 	RemoveTab: true,
+	TogglePinnedCollapsed: true,
 	GoToPinnedPage: true,
 	ReloadTab: false,
 	NavigateTab: false,
 	MoveTab: true,
 	MovePinnedTab: false,
+	MoveTabsToProfile: false,
 	MoveFolder: false,
 	CreateFolder: true,
 	ToggleFolderCollapsed: false,
@@ -52,8 +54,10 @@ const COUNTED = {
 	SubmitFeedback: true,
 	SetSitePermission: true,
 	AnswerPermissionPrompt: true,
+	AnswerEnginePrompt: true,
 	AnswerSignIn: false,
 	ToggleSiteMuted: true,
+	ToggleSiteDarkMode: true,
 	ToggleTabMuted: true,
 	ControlMedia: true,
 	// Sent at each step of the progress bar as it is dragged.
@@ -91,6 +95,8 @@ const COUNTED = {
 	OpenChromiumImport: true,
 	ImportFromChromium: true,
 	OpenDownloads: true,
+	OpenFolderPreview: true,
+	TakeOverlayKeyboard: false,
 	OpenDownload: true,
 	RevealDownload: true,
 	CancelDownload: true,
@@ -142,8 +148,16 @@ const COUNTED = {
 	SetBetaUpdates: false,
 	SetWindowButtonsShown: true,
 	SetSearchEngine: true,
+	AddSiteSearch: true,
+	RemoveSiteSearch: true,
+	SetSearchSuggestions: true,
+	// Sent as the palette's text changes.
+	SuggestSearches: false,
 	SetAppIcon: true,
 	ClearBrowsingData: true,
+	DeleteHistoryEntry: true,
+	// Sent with each pick in the palette, which is counted by what it runs.
+	RememberPalettePick: false,
 } satisfies Record<ShellCommand["_tag"], boolean>
 
 /** The fixed words a command carries that say what was chosen; nothing the user typed or a page's. */
@@ -160,6 +174,7 @@ const commandDetail = Match.type<ShellCommand>().pipe(
 	Match.tag("SplitWithTab", ({ side }) => ({ side })),
 	// The engine's name only: a custom one's template is the user's own.
 	Match.tag("SetSearchEngine", ({ engine }) => ({ engine: engine._tag })),
+	Match.tag("SetSearchSuggestions", ({ mode }) => ({ mode })),
 	Match.tag("ClearBrowsingData", ({ data }) => ({ range: data.range })),
 	Match.tag("SetAppIcon", ({ icon }) => ({ icon })),
 	Match.tag("ShowAppMenu", ({ menu }) => ({ menu: menu ?? "All" })),

@@ -2,6 +2,8 @@
 import { Schema } from "effect"
 import { ActionId } from "./actions.ts"
 import { SearchEngine } from "./address.ts"
+import { SearchSuggestions } from "./search-suggestions.ts"
+import { SiteSearch } from "./site-search.ts"
 import { ArchiveAfter, ArchivedTabId } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
 import { ThemeMode } from "./color.ts"
@@ -18,8 +20,11 @@ import { ModManifest, ModSurface } from "./mod.ts"
 import { LiveFolderId } from "./live-folders.ts"
 import { MediaAction } from "./media.ts"
 import { MenuId } from "./menu.ts"
+import { PalettePick } from "./palette-memory.ts"
 import {
 	Credentials,
+	EnginePromptAnswer,
+	EnginePromptId,
 	PaletteMode,
 	PermissionSetting,
 	PromptAnswer,
@@ -53,13 +58,33 @@ export const ShellCommand = Schema.TaggedUnion({
 	/** Loads the tab's page again: Try Again on a page that could not load, or Reload on one that crashed. */
 	ReloadTab: { id: TabId },
 	NavigateTab: { id: TabId, input: Schema.String },
-	/** Puts the tab in `zone` before the tab now at `index` in it, or at its end. */
-	MoveTab: { id: TabId, zone: TabZone, index: Schema.Int },
+	/**
+	 * Puts the tab in `zone` before the tab now at `index` in it, or at its end. With `picks`, the tabs
+	 * picked with ⌘/⇧-click it was dragged with, in sidebar order and itself among them, go together.
+	 */
+	MoveTab: {
+		id: TabId,
+		zone: TabZone,
+		index: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
 	/**
 	 * Pins the tab, or moves it within Pinned, into `folder` (the top for `null`) before the child now at
-	 * `index` there, tabs and folders counted together and the tab itself not counted.
+	 * `index` there, tabs and folders counted together and the tab itself not counted. With `picks`, as
+	 * `MoveTab`'s, every picked tab goes there in order, none of them counted.
 	 */
-	MovePinnedTab: { id: TabId, folder: Schema.NullOr(FolderId), index: Schema.Int },
+	MovePinnedTab: {
+		id: TabId,
+		folder: Schema.NullOr(FolderId),
+		index: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
+	/**
+	 * Moves the tabs (one, or several picked, in sidebar order) to the top of another profile's Today and shows
+	 * them there, as a drop on that profile's icon does. Profiles keep their own sign-ins, so the shell asks
+	 * first; neither profile may be the Private one.
+	 */
+	MoveTabsToProfile: { ids: Schema.Array(TabId), profile: ProfileId },
 	/** Moves the folder, with what it holds, as `MovePinnedTab` moves a tab. Never into itself. */
 	MoveFolder: { id: FolderId, parent: Schema.NullOr(FolderId), index: Schema.Int },
 	/**
@@ -126,7 +151,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	AnswerPermissionPrompt: { id: PromptId, answer: PromptAnswer },
 	/** Answers the sign-in request `id` with what was typed, or cancels it with `null`. */
 	AnswerSignIn: { id: SignInId, credentials: Schema.NullOr(Credentials) },
+	/** Answers the question `id` whether to open a page in WebKit; the shell drops an answer to one gone. */
+	AnswerEnginePrompt: { id: EnginePromptId, answer: EnginePromptAnswer },
 	ToggleSiteMuted: {},
+	/** Draws the active tab's site dark, or as it draws itself again, in every tab of the profile. */
+	ToggleSiteDarkMode: {},
 	/** Mutes the tab, or lets it be heard again: its row's speaker, and the media player's. */
 	ToggleTabMuted: { id: TabId },
 	/** One of the media player's buttons, for the tab it shows. */
@@ -173,6 +202,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	SelectProfile: { id: ProfileId },
 	/** Opens the profile's native menu (icon, colour, delete) at `x`, `y`, where it was right-clicked. */
 	ShowProfileMenu: { id: ProfileId, x: Schema.Int, y: Schema.Int },
+	/** Collapses the profile's Pinned section under its name, or shows it again (a click on its name). */
+	TogglePinnedCollapsed: { id: ProfileId },
 	/** Opens the profile's name and icon editor by `x`, `y`: its icon, or its name at the top of its pane. */
 	EditProfile: { id: ProfileId, x: Schema.Int, y: Schema.Int },
 	/** Renames the profile; a name that is only spaces leaves it as it was. */
@@ -184,8 +215,16 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * or closes it when it is open. An action run from it closes it.
 	 */
 	ShowNewMenu: { anchor: Rect },
-	/** Opens the tab's menu at `x`, `y`, where it was right-clicked. */
-	ShowTabMenu: { id: TabId, x: Schema.Int, y: Schema.Int },
+	/**
+	 * Opens the tab's menu at `x`, `y`, where it was right-clicked. With `picks`, the tabs picked with
+	 * ⌘/⇧-click in sidebar order (two or more, `id` among them), the menu acts on all of them, as Arc's does.
+	 */
+	ShowTabMenu: {
+		id: TabId,
+		x: Schema.Int,
+		y: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
 	/** Opens the rest of the active tab's site controls (site data, actual size) as a menu at `x`, `y`. */
 	ShowSiteMenu: { x: Schema.Int, y: Schema.Int },
 	SelectTheme: { id: ThemeId },
@@ -212,6 +251,16 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * already are, it closes them. A peek never takes the keyboard from the page.
 	 */
 	OpenDownloads: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
+	/**
+	 * Previews the collapsed folder by its header at `anchor` (`Overlay.FolderPreview`), while nothing else
+	 * is over the page. An open folder, or one with no tabs, has nothing to preview.
+	 */
+	OpenFolderPreview: { id: FolderId, anchor: Rect },
+	/**
+	 * The folder preview takes the keyboard, once the pointer is on its card or its field is pressed: it
+	 * opens leaving the keyboard where it was, so a pointer resting on a folder never takes the typing.
+	 */
+	TakeOverlayKeyboard: {},
 	/** Opens the downloaded file in its app, and closes the downloads. */
 	OpenDownload: { id: DownloadId },
 	/** Shows the downloaded file in the Finder. */
@@ -324,6 +373,20 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetWindowButtonsShown: { shown: Schema.Boolean },
 	/** Searches with `engine` from now on; a `Custom` one that is not a search template is ignored. */
 	SetSearchEngine: { engine: SearchEngine },
+	/**
+	 * Keeps a site search or shortcut of the user's (Settings ▸ General), in place of one of its keyword; one
+	 * whose address is not http or https, or whose `%s` is in its host, is not kept (`addedSiteSearch`).
+	 */
+	AddSiteSearch: { search: SiteSearch },
+	/** Forgets the user's site search or shortcut of `keyword`. */
+	RemoveSiteSearch: { keyword: Schema.String },
+	/** Whether the palette shows the search engine's suggestions (the palette's notice, Settings ▸ General). */
+	SetSearchSuggestions: { mode: SearchSuggestions },
+	/**
+	 * Asks the search engine what it suggests for the palette's text, when suggestions are on; the answer
+	 * comes on `Channel.searchSuggestions`. Only the last asked is answered.
+	 */
+	SuggestSearches: { text: Schema.String },
 	/** On macOS, shows `icon` in the Dock from now on, and at every launch. */
 	SetAppIcon: { icon: AppIcon },
 	/**
@@ -331,6 +394,16 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * history and downloads list from `range`, and cookies with site data, and the cache, entirely.
 	 */
 	ClearBrowsingData: { data: BrowsingData },
+	/**
+	 * Forgets the page at `url` from the active profile's history, as the palette's Delete Suggestion
+	 * (⌥⌘⌫ on a visited page's row) asks, with what the palette learned for it.
+	 */
+	DeleteHistoryEntry: { url: Schema.String },
+	/**
+	 * What a pick in the palette taught it, for the active profile: the page picked for `typed`, which
+	 * then ranks first for it, or an action run, which ranks higher the more it is.
+	 */
+	RememberPalettePick: { typed: Schema.String, pick: PalettePick },
 })
 export type ShellCommand = typeof ShellCommand.Type
 

@@ -25,6 +25,12 @@ export const CHECK_SIGN_IN = {
 export const CHECK_LINK = { path: "/opened", heading: "Opened by a link" } as const
 
 /**
+ * A page of the check site that answers late, so a tab going to it stays on its first navigation for a
+ * while: what is checked there runs before any page of the site commits (`checkEarlyPopup`).
+ */
+export const CHECK_SLOW = { path: "/slow", heading: "Answered late", delay: 2500 } as const
+
+/**
  * The check site's cookie pages, for the smoke test of the cookies both engines share (`checkCookieSync`):
  * `set` and `clear` a cookie by `name` (and `value`), `show` what cookies the request came with, and
  * `redirect` to `to`, as a server's sign-in sends a browser on.
@@ -43,7 +49,7 @@ export const CHECK_COOKIES = {
  * answers the licence request with a working key, `play('bad')` with one the CDM refuses, as a streaming
  * service's licence server refuses a Chromium without Verified Media Path, `play('none')` never answers and
  * `play('close')` gives up as SoundCloud's player does; each says what happened. `engine()` says which engine
- * shows the page. After Cra's `clearkey.html`.
+ * shows the page.
  */
 export const CHECK_WIDEVINE = {
 	path: "/widevine",
@@ -67,7 +73,7 @@ function play(answer) {
 			session.addEventListener("message", () => {
 				if (answer === "close") return v.setMediaKeys(null).then(() => session.close()).then(() => done("closed"))
 				if (!(answer in licences)) return done("asked")
-				session.update(new TextEncoder().encode(licences[answer])).then(() => done("licensed"), () => done("refused"))
+				session.update(new TextEncoder().encode(licences[answer])).then(() => done("licensed"), (error) => done("refused " + error.name))
 			})
 			session.generateRequest("keyids", new TextEncoder().encode(JSON.stringify({ kids: [kid] })))
 				.catch((error) => done("no request " + error.name))
@@ -76,6 +82,21 @@ function play(answer) {
 function engine() { return "userAgentData" in navigator ? "Chromium" : "WebKit" }
 </script>`,
 } as const
+
+/** Where the check site takes a form's file (`checkFileUpload`), and answers with its name and content. */
+export const CHECK_UPLOAD = "/upload"
+
+/**
+ * Where a page tells the check site something as it goes (`navigator.sendBeacon`, `checkLeavePage`): a
+ * POST records its query, and a GET answers with every query recorded, a line each.
+ */
+export const CHECK_BEACON = "/beacon"
+
+/** The name and content of the first file a multipart form carries, or nothing. */
+const formFile = (body: string) => {
+	const match = /filename="([^"]*)"\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(body)
+	return match ? `${match[1]}\n${match[2]}` : ""
+}
 
 const html = (text: string) => text.replace(/[&<>"]/g, (each) => `&#${each.charCodeAt(0)};`)
 
@@ -111,7 +132,30 @@ const cookiePage = (url: URL, cookies: string, response: ServerResponse): boolea
 // preview can run outside the checkout, with no server left after the trial exits.
 export const serveCheck = (smoke: boolean) => {
 	const page = readFileSync(join(import.meta.dirname, "check.html"))
+	const beacons: Array<string> = []
 	const server = createServer((request, response) => {
+		const url = new URL(request.url ?? "/", "http://check/")
+		if (url.pathname === CHECK_UPLOAD && request.method === "POST") {
+			const chunks: Array<Buffer> = []
+			request.on("data", (chunk: Buffer) => chunks.push(chunk))
+			request.on("end", () => {
+				response.writeHead(200, {
+					"Content-Type": "text/plain; charset=utf-8",
+					"Cache-Control": "no-store",
+				})
+				response.end(formFile(Buffer.concat(chunks).toString("utf8")))
+			})
+			return
+		}
+		if (url.pathname === CHECK_BEACON) {
+			if (request.method === "POST") beacons.push(url.search.slice(1))
+			response.writeHead(200, {
+				"Content-Type": "text/plain; charset=utf-8",
+				"Cache-Control": "no-store",
+			})
+			response.end(request.method === "POST" ? "" : beacons.join("\n"))
+			return
+		}
 		if (
 			request.url?.startsWith("/cookie/") &&
 			cookiePage(new URL(request.url, "http://check/"), request.headers.cookie ?? "", response)
@@ -160,6 +204,16 @@ export const serveCheck = (smoke: boolean) => {
 				"Cache-Control": "no-store",
 			})
 			response.end(`<title>${CHECK_LINK.heading}</title><h1>${CHECK_LINK.heading}</h1>`)
+			return
+		}
+		if (request.url === CHECK_SLOW.path) {
+			setTimeout(() => {
+				response.writeHead(200, {
+					"Content-Type": "text/html; charset=utf-8",
+					"Cache-Control": "no-store",
+				})
+				response.end(`<title>${CHECK_SLOW.heading}</title><h1>${CHECK_SLOW.heading}</h1>`)
+			}, CHECK_SLOW.delay)
 			return
 		}
 		if (request.url !== "/" && request.url !== "/test?one=1") {

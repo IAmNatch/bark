@@ -48,15 +48,45 @@ pub(super) fn handled(node: &Item, edit: &TextEdit, e: &KeyEvent) -> Option<&'st
     let plain = !e.mods.shift && !e.mods.cmd && !e.mods.ctrl && !e.mods.alt;
     let complete = plain && node.attrs.contains_key("completion");
     let navigate = plain && node.attrs.contains_key("navigate");
-    match e.key {
+    // Only the command palette's own field narrows on Tab and moves its highlight with ⌃J/K/N/P; the
+    // Archive's search moves focus with Tab and edits with ⌃K as any field does.
+    let palette = node.attrs.contains_key("palette");
+    let unmodified = plain && palette;
+    // A scope to narrow to (`%`, a site's keyword, or nothing typed for the actions); without one, Tab
+    // moves focus as in any field.
+    let narrows = unmodified && node.attrs.contains_key("scope");
+    // macOS's text keys; on Windows and Linux Ctrl+N and Ctrl+P are the app's own shortcuts.
+    let control =
+        cfg!(target_os = "macos") && e.mods.ctrl && !e.mods.shift && !e.mods.cmd && !e.mods.alt;
+    match &e.key {
         Key::Up if navigate => Some("ArrowUp"),
         Key::Down if navigate => Some("ArrowDown"),
-        Key::Tab if complete => Some("Tab"),
+        // The palette's Tab narrows it, or takes what completes, and Backspace on its empty field leaves
+        // what it narrowed to.
+        Key::Tab if complete || narrows => Some("Tab"),
+        Key::Backspace if unmodified && edit.text.is_empty() => Some("Backspace"),
+        // ⌥⌘⌫ deletes the palette's highlighted suggestion, as Arc's Delete Suggestion; ⌘⌫ and ⌥⌫ edit.
+        Key::Backspace if palette && e.mods.alt && e.mods.cmd && !e.mods.shift && !e.mods.ctrl => {
+            Some("Backspace")
+        }
+        // ⌃J ⌃N down and ⌃K ⌃P up, as Arc's command bar: AppKit may send the letter or its control code.
+        Key::Text(text) if palette && control => selection_key(text),
         Key::Right if complete && edit.focus == edit.text.len() && edit.anchor == edit.focus => {
             Some("ArrowRight")
         }
         Key::Enter if node.tag != "textarea" || e.mods.cmd || e.mods.ctrl => Some("Enter"),
         Key::Escape => Some("Escape"),
+        _ => None,
+    }
+}
+
+/// The palette's selection key a letter pressed with Control is, as its letter or its C0 control code.
+fn selection_key(text: &str) -> Option<&'static str> {
+    match text {
+        "j" | "J" | "\u{0a}" => Some("j"),
+        "k" | "K" | "\u{0b}" => Some("k"),
+        "n" | "N" | "\u{0e}" => Some("n"),
+        "p" | "P" | "\u{10}" => Some("p"),
         _ => None,
     }
 }
@@ -86,12 +116,30 @@ fn named(key: &Key) -> Option<&'static str> {
     })
 }
 
+/// A function key a control or the document may listen for, as HTML names it (F2 renames): F1 to F12
+/// pressed alone, but not F6, which Rune keeps to move between landmarks. A modified one (Shift+F10's
+/// context menu, Shift+F6) stays with Rune too.
+fn function_key(e: &KeyEvent) -> Option<&'static str> {
+    match e.key {
+        Key::Function(n @ 1..=12) if n != 6 && e.mods == rune::Mods::default() => {
+            Some(FUNCTION_KEYS[usize::from(n) - 1])
+        }
+        _ => None,
+    }
+}
+
+/// F1 to F12 as HTML names them.
+const FUNCTION_KEYS: [&str; 12] = [
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+];
+
 /// The keys a focused control reports to its own handlers. Return always goes, so the host
 /// can run the HTML default. Space stays with Rune, which presses the control.
 pub(super) fn control_key(e: &KeyEvent, listens: bool) -> Option<&'static str> {
     match e.key {
         Key::Enter => Some("Enter"),
         Key::Text(_) => None,
+        Key::Function(_) if listens => function_key(e),
         _ if listens => named(&e.key),
         _ => None,
     }
@@ -103,6 +151,7 @@ pub(super) fn control_key(e: &KeyEvent, listens: bool) -> Option<&'static str> {
 pub(super) fn document_key(e: &KeyEvent) -> Option<&str> {
     match &e.key {
         Key::Text(typed) => Some(typed),
+        Key::Function(_) => function_key(e),
         key => named(key),
     }
 }
@@ -415,12 +464,15 @@ impl Tree {
                 };
                 #[cfg(test)]
                 s.values.borrow_mut().push(format!("keydown {id} {key}"));
-                println!(
-                    "event {}",
-                    json!({"surface":s.surface,"id":id,"kind":"keydown","value":key,
-                        "shift":e.mods.shift,"meta":e.mods.cmd,"alt":e.mods.alt,"ctrl":e.mods.ctrl,
-                        "start":utf16_start(edit),"end":utf16_end(edit)})
-                );
+                let mut event = json!({"surface":s.surface,"id":id,"kind":"keydown","value":key,
+                    "shift":e.mods.shift,"meta":e.mods.cmd,"alt":e.mods.alt,"ctrl":e.mods.ctrl,
+                    "start":utf16_start(edit),"end":utf16_end(edit)});
+                // An anchored field says where it is, as an anchored part's events do (the palette's
+                // field, which an extension's popup hangs from).
+                if let Some(rect) = s.anchors.get(&id) {
+                    event["rect"] = json!(rect.get());
+                }
+                println!("event {event}");
                 true
             });
         if fixed {
@@ -671,6 +723,92 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_field_hands_its_scope_and_selection_keys_to_the_page() {
+        let attrs = json!({"value":"","navigate":"1","palette":"1","scope":"1","width":"200","height":"24"});
+        let mut rt = planted("input", attrs, (0.5, 0.5));
+        let ctrl = |text: &str| KeyEvent {
+            key: Key::Text(text.into()),
+            mods: Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        };
+        // Tab and Backspace on the empty field, then ⌃J ⌃K ⌃N ⌃P as letters and as control codes.
+        press(&mut rt, key(Key::Tab));
+        press(&mut rt, key(Key::Backspace));
+        for event in [ctrl("j"), ctrl("k"), ctrl("\u{0e}"), ctrl("\u{10}")] {
+            press(&mut rt, event);
+        }
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        let keys: Vec<_> = sent.iter().filter(|line| line.starts_with("keydown")).collect();
+        // ⌃J ⌃K ⌃N ⌃P are macOS's; elsewhere they are the app's own shortcuts.
+        let selection: &[&str] = if cfg!(target_os = "macos") {
+            &["keydown 1 j", "keydown 1 k", "keydown 1 n", "keydown 1 p"]
+        } else {
+            &[]
+        };
+        let expected: Vec<&str> = ["keydown 1 Tab", "keydown 1 Backspace"]
+            .into_iter()
+            .chain(selection.iter().copied())
+            .collect();
+        assert_eq!(keys, expected);
+        // With text in it, Backspace deletes as usual and ⌃ with another letter stays with the field.
+        press(&mut rt, key(Key::Text("a".into())));
+        press(&mut rt, key(Key::Backspace));
+        press(&mut rt, ctrl("a"));
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        assert!(sent.iter().all(|line| !line.starts_with("keydown")), "{sent:?}");
+        assert_eq!(rt.state.edits[&1].text, "");
+        // ⌥⌘⌫ deletes the highlighted suggestion, leaving the text; ⌥⌫ still edits it.
+        press(&mut rt, key(Key::Text("ab".into())));
+        let mods = |cmd| Mods {
+            alt: true,
+            cmd,
+            ..Mods::default()
+        };
+        press(&mut rt, KeyEvent { key: Key::Backspace, mods: mods(true) });
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        let keys: Vec<_> = sent.iter().filter(|line| line.starts_with("keydown")).collect();
+        assert_eq!(keys, ["keydown 1 Backspace"]);
+        assert_eq!(rt.state.edits[&1].text, "ab");
+        press(&mut rt, KeyEvent { key: Key::Backspace, mods: mods(false) });
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        assert!(sent.iter().all(|line| !line.starts_with("keydown")), "{sent:?}");
+    }
+
+    #[test]
+    fn another_combobox_keeps_tab_and_control_keys_for_itself() {
+        // The Archive's search navigates its list with ↑ ↓ but is no palette.
+        let attrs = json!({"value":"","navigate":"1","width":"200","height":"24"});
+        let mut rt = planted("input", attrs, (0.5, 0.5));
+        press(&mut rt, key(Key::Down));
+        press(&mut rt, key(Key::Tab));
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Text("k".into()),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            },
+        );
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        let keys: Vec<_> = sent.iter().filter(|line| line.starts_with("keydown")).collect();
+        assert_eq!(keys, ["keydown 1 ArrowDown"]);
+    }
+
+    #[test]
+    fn the_palette_field_leaves_tab_to_focus_with_no_scope_to_narrow_to() {
+        // Split View's empty field, or text that offers no scope and completes to nothing.
+        let attrs = json!({"value":"","navigate":"1","palette":"1","width":"200","height":"24"});
+        let mut rt = planted("input", attrs, (0.5, 0.5));
+        press(&mut rt, key(Key::Tab));
+        let sent = std::mem::take(&mut *rt.state.values.borrow_mut());
+        assert!(sent.iter().all(|line| !line.starts_with("keydown")), "{sent:?}");
+    }
+
+    #[test]
     fn a_limit_holds_for_typing_and_for_a_paste() {
         let attrs = json!({"value":"bark","maxlength":"6","width":"200","height":"24"});
         let mut rt = planted("input", attrs, (0.9, 0.5));
@@ -876,13 +1014,62 @@ mod tests {
     }
 
     #[test]
+    fn a_focused_name_that_listens_for_keys_takes_f2_and_leaves_shift_f10_its_menu() {
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let mut tree = Tree::default();
+        tree.apply(super::super::Patch {
+            put: vec![
+                node(json!({"id":0,"tag":"root","attrs":{},"children":[1]})),
+                node(json!({"id":1,"tag":"button","children":[],
+                    "attrs":{"events":"click keydown contextmenu","width":"120","height":"24"}})),
+            ],
+            drop: vec![],
+        });
+        let env = rune::Env::new(false, 2.);
+        let mut rt = rune::Runtime::new(tree, super::super::view, (320., 240.), env);
+        settle(&mut rt);
+        rt.update(|tree, tx| tree.control(tx, "focus", "1"));
+        settle(&mut rt);
+        press(&mut rt, key(Key::Function(2)));
+        assert_eq!(*rt.state.values.borrow(), ["keydown 1 F2"]);
+        let menu = KeyEvent {
+            key: Key::Function(10),
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        };
+        press(&mut rt, menu);
+        assert_eq!(*rt.state.values.borrow(), ["keydown 1 F2"]);
+        let sent = rt.state.sent.borrow();
+        assert!(sent.iter().any(|event| event == "contextmenu 1"));
+    }
+
+    #[test]
     fn a_focused_control_reports_return_and_only_the_keys_it_listens_for() {
         assert_eq!(control_key(&key(Key::Enter), false), Some("Enter"));
         assert_eq!(control_key(&key(Key::Down), false), None);
         assert_eq!(control_key(&key(Key::Down), true), Some("ArrowDown"));
         assert_eq!(control_key(&key(Key::Text(" ".into())), true), None);
         assert_eq!(control_key(&key(Key::Tab), true), None);
+        // F2 renames a profile from its focused name.
+        assert_eq!(control_key(&key(Key::Function(2)), true), Some("F2"));
+        assert_eq!(control_key(&key(Key::Function(12)), true), Some("F12"));
+        assert_eq!(control_key(&key(Key::Function(13)), true), None);
+        assert_eq!(document_key(&key(Key::Function(2))), Some("F2"));
         assert_eq!(document_key(&key(Key::Text(" ".into()))), Some(" "));
+        // F6 and a modified function key (Shift+F10's menu) stay with Rune.
+        assert_eq!(control_key(&key(Key::Function(6)), true), None);
+        assert_eq!(document_key(&key(Key::Function(6))), None);
+        let shifted = |n| KeyEvent {
+            key: Key::Function(n),
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        };
+        assert_eq!(control_key(&shifted(10), true), None);
+        assert_eq!(document_key(&shifted(2)), None);
         // A letter is for the document too: a menu's type-ahead.
         assert_eq!(document_key(&key(Key::Text("a".into()))), Some("a"));
         assert_eq!(document_key(&key(Key::Tab)), None);

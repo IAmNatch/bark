@@ -58,6 +58,7 @@ const browser: BrowserState = {
 			tabs,
 			activeTabId: TabId.make("1"),
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -151,7 +152,7 @@ const typeInto = ({ history, edits }: Case) => {
 		const root = yield* TestHost.mount(PaletteNoDeps, {})
 		yield* TestHost.settle
 		root.send({ _tag: "ChangedHistory", history: historyOf(history) })
-		root.send({ _tag: "ChangedBrowserState", state: browser })
+		root.send({ _tag: "ChangedBrowserState", state: browser, now: 0 })
 		yield* TestHost.settle
 		const input = root.get(field)
 		if (focused !== input) return yield* Effect.fail("opening the palette didn't focus its field")

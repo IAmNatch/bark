@@ -21,6 +21,22 @@ export {
 	searchUrl,
 } from "./address.ts"
 export {
+	addedSiteSearch,
+	ARC_SITE_SEARCHES,
+	type ChromiumKeyword,
+	isSiteSearchTemplate,
+	joinedSiteSearches,
+	keptSiteSearch,
+	MAX_SITE_SEARCHES,
+	keywordShortcut,
+	offeredSiteSearch,
+	removedSiteSearch,
+	SiteSearch,
+	siteSearchesFromChromium,
+	siteSearchUrl,
+	takesWords,
+} from "./site-search.ts"
+export {
 	BrowsingData,
 	CLEAR_RANGES,
 	ClearRange,
@@ -45,6 +61,7 @@ export {
 	MemorySaver,
 	memorySaverDescription,
 	memorySaverLabel,
+	PageUse,
 } from "./memory-saver.ts"
 export {
 	Archive,
@@ -120,6 +137,7 @@ export {
 export { SIDE_PANEL_HEADER_HEIGHT, SIDE_PANEL_WIDTH, SidePanel } from "./side-panel.ts"
 export {
 	describeVisit,
+	forgetPage,
 	History,
 	HistoryEntry,
 	isRemembered,
@@ -127,6 +145,30 @@ export {
 	mergeHistory,
 	recordVisit,
 } from "./history.ts"
+export {
+	actionUses,
+	EMPTY_PALETTE_MEMORY,
+	forgetPicksOf,
+	keepSwitchesOf,
+	LEARNED_PICK_BOOST,
+	learnedFor,
+	learnPick,
+	noteActionUse,
+	noteSwitch,
+	PaletteMemory,
+	PalettePick,
+	recentSwitches,
+	switchesOf,
+} from "./palette-memory.ts"
+export {
+	asksSuggestionsFor,
+	MAX_SEARCH_SUGGESTIONS,
+	SearchSuggestions,
+	SuggestedSearches,
+	suggestionsFrom,
+	suggestionsUrl,
+	suggestsSearches,
+} from "./search-suggestions.ts"
 export { FOLDER_NAME_MAX, FolderId, NEW_FOLDER_NAME, PinnedFolder } from "./folders.ts"
 export {
 	clearedToday,
@@ -221,6 +263,9 @@ export {
 	PermissionPrompt,
 	PermissionSetting,
 	PromptAnswer,
+	EnginePrompt,
+	EnginePromptAnswer,
+	EnginePromptId,
 	PromptId,
 	promptWish,
 	Rect,

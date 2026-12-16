@@ -51,6 +51,8 @@ export const tabRecipes = {
 		tracking: -0.14,
 	},
 	"profile-glyph": { foreground: "accent" },
+	// Pushed to the header's end, and there while the header is pointed at, as Arc's.
+	"profile-chevron": { layout: "row", reveal: true },
 	"private-note": { foreground: "muted", size: 11, weight: 550, tracking: 0 },
 	"favorites-zone": { margin: [0, 0, 10, 0] },
 	favorites: { gap: 8 },
@@ -324,6 +326,16 @@ export const styleTab = ({ tag, has, inside, closest }: Part, recipe: Recipe) =>
 		delete recipe.hoverForeground
 	}
 	if (has("profile-emoji") && inside("profile-header")) recipe.size = 15
+	// Arc's band for a tab held over a collapsed space name: the header's 36 points, across the whole
+	// sidebar with square corners, lighter than the sidebar (RE § "A tab dropped on a space's collapsed name").
+	if (has("profile-header") && has("drop-pin")) {
+		recipe.height = 36
+		recipe.radius = 0
+		recipe.margin = [-2, -8, 0, -8]
+		recipe.inset = [0, 16, 0, 16]
+		recipe.background = "card"
+		delete recipe.hover
+	}
 	if (has("tab-title") && closest("live-folder-item", 2)?.includes("draft")) recipe.foreground = "muted"
 	if (has("pinned-folder-header") && has("drop-into")) delete recipe.hover
 }
@@ -332,8 +344,14 @@ export const styleTab = ({ tag, has, inside, closest }: Part, recipe: Recipe) =>
 export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Part, attrs: Attributes) => {
 	const ink = (role: string) => "ink-" + role
 	if (tag === "text" && inside("tab-title")) attrs.fade = "16"
-	// `.private-note`: `margin-left: auto`.
-	if (has("profile-header-name") && closest("profile-header", 1)?.includes("private")) attrs.grow = "1"
+	// A folder's header says where it is when the pointer comes onto it, for its preview to open beside.
+	if (has("pinned-folder-header")) attrs.anchor = "1"
+	// The name takes the room: the private note (`margin-left: auto`) and the chevron sit at the end.
+	if (has("profile-header-name")) attrs.grow = "1"
+	// The header is the row whose pointer and keyboard show its chevron.
+	if (has("profile-header") && !has("private")) attrs.hot = "1"
+	// While a tab is held over a collapsed name, the chevron shows.
+	if (has("profile-chevron") && closest("profile-header", 1)?.includes("drop-pin")) delete attrs.reveal
 	if (has("tab-group-name") || has("live-folder-name")) attrs.shrink = "1"
 
 	const favorite = has("favorite") ? undefined : closest("favorite", 2)
@@ -376,6 +394,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 		attrs.fades = "1"
 		if (!has("split-row") && !has("live-folder-item")) attrs.hot = "1"
 		if (has("drop-onto")) Object.assign(attrs, dropTarget(ink))
+		// `.tab.picked`: one of the rows picked with ⌘/⇧-click, lit short of the open one's card.
+		else if (has("picked") && !has("active")) attrs.fill = ink("accent") + "@0.12"
 	}
 	if (has("split-part")) {
 		attrs.hot = attrs.shrink = "1"
@@ -467,6 +487,7 @@ export const tabGlyph = ({
 		return { ink: light ? "#095322" : "#72ef90" }
 	}
 	if (closest("pinned-folder-header", 2)) return { ink: "ink-muted" }
+	if (inside("profile-chevron")) return { size: 12, ink: "ink-muted" }
 	return undefined
 }
 

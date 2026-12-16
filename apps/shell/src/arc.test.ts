@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { FolderId, TabId } from "@bark/protocol"
 import {
 	archiveHomes,
+	archiveLanding,
 	importPlan,
 	latestArchived,
 	MAX_IMPORTED_TITLE,
@@ -627,5 +628,60 @@ describe("Arc's Today tabs and Archive", () => {
 			2,
 		)
 		expect(kept.map(({ id }) => id)).toEqual(["new", "b"])
+	})
+
+	describe("archiveLanding", () => {
+		const personal = { name: "Personal", private: false }
+		const own = (count: number) =>
+			Array.from({ length: count }, (_, n) => ({ url: `https://own${n}.example/` }))
+		const landing = (
+			current: { readonly name: string; readonly private: boolean },
+			archiveOf: (profile: { readonly name: string }) => ReadonlyArray<{ readonly url: string }>,
+			profiles = [current],
+		) => {
+			if (sidebar === null || archive === null) throw new Error("the fixtures did not parse")
+			return archiveLanding(sidebar.spaces, archive, profiles, current, archiveOf)
+		}
+
+		it("counts each archived tab that would land: Work's and no space's on screen, Home's in a new profile", () => {
+			expect(landing(personal, () => [])).toBe(6)
+		})
+
+		it("counts only the room a profile near its 500 has left, and none in a full one", () => {
+			expect(landing(personal, () => own(498))).toBe(2 + 1)
+			expect(landing(personal, () => own(500))).toBe(0 + 1)
+			// An address the profile has archived itself is not counted again.
+			expect(landing(personal, () => [{ url: "https://example.com/old/work" }])).toBe(5)
+		})
+
+		it("counts against the Archive of the profile each space goes to, and an address once in it", () => {
+			const home = { name: "Home", private: false }
+			// Home's 1 goes to the Home profile, whose Archive is full.
+			expect(landing(personal, (profile) => (profile === home ? own(500) : []), [personal, home])).toBe(
+				5,
+			)
+			// One address archived from Work and again from no space lands once on screen.
+			const work = archive?.find(({ id }) => id === "a1")
+			if (sidebar === null || archive === null || work === undefined)
+				throw new Error("the fixtures did not parse")
+			const twice = [
+				...archive,
+				{ ...work, id: "again", spaceId: null, archivedAt: work.archivedAt - 1 },
+			]
+			expect(archiveLanding(sidebar.spaces, twice, [personal], personal, () => [])).toBe(6)
+		})
+
+		it("counts none with the Private profile on screen, and never sends a space to it", () => {
+			const privateOne = { name: "Private", private: true }
+			expect(landing(privateOne, () => [])).toBe(0)
+			const homeIsPrivate = { name: "Home", private: true }
+			// Home goes to a new profile, not the private one named after it, whose Archive is full.
+			expect(
+				landing(personal, (profile) => (profile === homeIsPrivate ? own(500) : []), [
+					personal,
+					homeIsPrivate,
+				]),
+			).toBe(6)
+		})
 	})
 })

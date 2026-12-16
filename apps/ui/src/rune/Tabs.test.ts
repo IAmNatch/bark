@@ -67,6 +67,18 @@ it("raises the open tab as a card with no hover of its own, and tints its close 
 	expect(compute(part("tab drop-after", "li")).attrs.after).toBe("6 - 6 -2 - 2 1 ink-accent")
 })
 
+it("has a folder's header say where it is, for the folder's preview", () => {
+	const compute = compileStyles(environment)
+	expect(compute(part("pinned-folder-header", "div")).attrs.anchor).toBe("1")
+})
+
+it("lights a picked row short of the open tab's card", () => {
+	const compute = compileStyles(environment)
+	expect(compute(part("tab picked", "li")).attrs.fill).toBe("ink-accent@0.12")
+	expect(compute(part("tab active picked", "li")).attrs.fill).toBe("ink-card")
+	expect(compute(part("tab", "li")).attrs.fill).toBeUndefined()
+})
+
 it("shows a press on a row's button over the row's hover, and none on the open tab's card", () => {
 	const compute = compileStyles(environment)
 	const pressed = "ink-pressed@0.48|ink-pressed@0.35"
@@ -325,4 +337,21 @@ it("stacks a pinned tab's title over Back to Pinned URL rather than laying one o
 		size: "11",
 		color: "ink-muted",
 	})
+})
+
+it("puts the Pinned chevron at the profile's name's end, and draws Arc's band for a tab held over a collapsed name", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const header = compute(part("profile-header collapsed", "button"))
+	expect(header.attrs.hot).toBe("1")
+	expect(compute(part("profile-header-name", "span"), header).attrs.grow).toBe("1")
+	const chevron = compute(part("profile-chevron", "span"), header)
+	expect(chevron.attrs.reveal).toBe("1")
+	expect(compute(part("icon icon-chevron-right", "span"), chevron).attrs).toMatchObject({
+		width: "12",
+		color: "ink-muted",
+	})
+	const band = compute(part("profile-header collapsed drop-pin", "button"))
+	expect(band.attrs).toMatchObject({ height: "36", radius: "0", fill: "ink-card" })
+	expect(band.attrs.hover).toBeUndefined()
+	expect(compute(part("profile-chevron", "span"), band).attrs.reveal).toBeUndefined()
 })

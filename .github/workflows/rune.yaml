@@ -81,14 +81,25 @@ jobs:
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke
-            # Random steps on the real host, offscreen, for a minute (docs/fuzzing.md). A fixed seed in
-            # WebKit until the Chromium crash and undrawn tab it finds are fixed; the nightly Fuzz workflow
-            # takes new seeds in both engines.
+            # Random steps on the real host, offscreen, for a minute (docs/fuzzing.md), with fixed seeds: in
+            # WebKit, and in Chromium without popups, until a CEF built with chromium-bark.patch's fix for a
+            # window opened before a tab's first page comes is released (cef-build.json). The nightly Fuzz
+            # workflow takes new seeds in both engines.
             - name: Fuzz the host
               env:
                   BARK_RUNE_INPUT: offscreen
                   BARK_SMOKE_ENGINES: webkit
               run: bun run dev --fuzz --seed 713966262 --minutes 1
+            # The seeds that once found the tab in front undrawn: each a shortcut or a close the browser
+            # takes after the step, and a site switched to Chromium (docs/fuzzing.md).
+            - name: Fuzz the host's tab switches
+              env:
+                  BARK_RUNE_INPUT: offscreen
+                  BARK_SMOKE_ENGINES: chromium
+              run: |
+                  BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut,NextTab,Wait bun run dev --fuzz --seed 1 --steps 40 --minutes 5
+                  BARK_FUZZ_ONLY=OpenInFront,OpenBehind,SelectByShortcut,NextTab,CloseTab,MoveOverPage,HoverShell,KeyToPage,ScrollAndCapture,Wait bun run dev --fuzz --seed 1 --steps 90 --minutes 5
+                  BARK_SMOKE_ENGINES=webkit bun run dev --fuzz --seed 1853754014 --steps 180 --minutes 5
 
     desktop:
         strategy:

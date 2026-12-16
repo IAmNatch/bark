@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { Deferred, Effect, Fiber, Layer, Stream, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
-import { type Download as EngineDownload, DownloadEvent, Engine, PageEvent } from "@bark/engine"
+import { type Download as EngineDownload, DownloadEvent, Engine, type Page, PageEvent } from "@bark/engine"
 import { savedHistory, savedTabs } from "../../saved.ts"
 import {
 	actionAvailable,
@@ -266,7 +266,7 @@ describe("Browser on the portable host", () => {
 						...view,
 						page: {
 							...page,
-							isInUse: () => page.url().includes("draft.example"),
+							inUse: Effect.sync(() => (page.url().includes("draft.example") ? ["Typed"] : [])),
 							isDevToolsOpen: () => page.url().includes("inspect.example"),
 							freezing: {
 								isFrozen: () => frozen.has(page.id),
@@ -304,6 +304,8 @@ describe("Browser on the portable host", () => {
 					browser.setAgent({ clients: 1, driving: [driven] })
 					available = 0
 					yield* TestClock.adjust("1 minute")
+					// Each page is asked what it is in the middle of before it sleeps.
+					yield* Effect.yieldNow
 					expect(page.isDestroyed()).toBe(true)
 					const tabs = browser.state().tabs
 					for (const id of [draft, inspect, driven, left, right])
@@ -342,7 +344,9 @@ describe("Browser on the portable host", () => {
 					browser.openTab("https://unrelated.example/", true, "Today")
 					browser.close(first!.id)
 					browser.close(second!.id)
+					// Its pages run their `unload` first (`guardPages`), and then the browser quits, saving.
 					browser.window.close()
+					yield* until(() => existsSync(join(root, savedHistory.name)))
 					const visits = savedHistory.read(readFileSync(join(root, savedHistory.name), "utf8"))
 					expect(visits.some((visit) => visit.url === "https://changed.example/")).toBe(true)
 					const previous = savedTabs.read(readFileSync(join(root, "pinned-recovery.json"), "utf8"))
@@ -645,7 +649,7 @@ describe("Browser on the portable host", () => {
 		))
 })
 
-it("closes a stuck page only once its unload deadline expires", () => {
+it("closes a page that does not answer its beforeunload only once its unload deadline expires", () => {
 	const runtime = memoryBrowser().pipe(
 		Layer.updateService(Engine, (engine) => ({
 			...engine,
@@ -655,8 +659,9 @@ it("closes a stuck page only once its unload deadline expires", () => {
 					...view,
 					page: {
 						...view.page,
-						close: (askFirst) => {
-							if (!askFirst) view.page.close()
+						// A stuck page never says whether it may go.
+						close: (how) => {
+							if (how !== "Ask") view.page.close(how)
 						},
 					},
 				}
@@ -670,7 +675,7 @@ it("closes a stuck page only once its unload deadline expires", () => {
 				const id = browser.openTab("https://stuck.example/", true, "Today")
 				const page = browser.contentsOf(id)!
 				browser.run(ShellCommand.cases.CloseTab.make({ id }))
-				yield* TestClock.adjust(999)
+				yield* TestClock.adjust(2_999)
 				expect(page.isDestroyed()).toBe(false)
 				expect(browser.activeTabId()).toBe(id)
 				yield* TestClock.adjust(1)
@@ -680,6 +685,25 @@ it("closes a stuck page only once its unload deadline expires", () => {
 		{ runtime },
 	)
 })
+
+// promise: crash-closed-tab-twice
+it("closes a tab whose page closed itself, and takes a close that arrives after as nothing", () =>
+	withBrowser((browser) =>
+		Effect.gen(function* () {
+			const first = yield* loadedTab(browser, "https://a.example/")
+			const second = yield* loadedTab(browser, "https://b.example/")
+			// The page's own `window.close()`, then Bark's close of the same tab, as the extensions ask.
+			second.page.close()
+			yield* until(() => !browser.state().tabs.some((tab) => tab.id === second.id))
+			const before = browser.state().tabs
+			browser.run(ShellCommand.cases.CloseTab.make({ id: second.id }))
+			// And an agent's close, which goes straight to the tab's close.
+			browser.close(second.id)
+			yield* Effect.yieldNow
+			expect(browser.state().tabs).toEqual(before)
+			expect(browser.activeTabId()).toBe(first.id)
+		}),
+	))
 
 describe("What a portable host cannot do", () => {
 	it("is in its state with what its host adds, so none of it is offered or run", () =>
@@ -1349,6 +1373,195 @@ describe("A portable host's quit", () => {
 		Effect.gen(function* () {
 			while (told.at(-1) !== "true") yield* Effect.sleep(1)
 		})
+	/**
+	 * Closes the tabs the browser opened with, so no page is left to run its `unload` before a quit
+	 * (`guardPages`), which these leave out to see the host's quit alone.
+	 */
+	const withoutPages = (browser: Browser["Service"]) =>
+		Effect.gen(function* () {
+			for (const { id } of browser.state().tabs) browser.run(ShellCommand.cases.CloseTab.make({ id }))
+			yield* until(() => browser.state().tabs.length === 0)
+		})
+
+	/**
+	 * A host that holds its quits as a logout's (`AppHost.swift`): from the quit until it is answered, and
+	 * for five seconds at most, after which it quits Bark itself. The person answers "Leave this site?" with
+	 * `button` (once `answer` is done, if given) and takes longer than five seconds over it: a quit still held
+	 * as they answer was ended under the question (`timed out`). What the host was told, and what was asked.
+	 */
+	const loggingOut = (button: number, answer?: Deferred.Deferred<void>) => {
+		const told: Array<string> = []
+		let held = false
+		const quits = {
+			asked: () => true,
+			answered: (going: boolean) => {
+				held = false
+				told.push(String(going))
+			},
+		}
+		const asked: Array<string> = []
+		const ask = (_: unknown, box: { readonly message: string }) =>
+			Effect.gen(function* () {
+				asked.push(box.message)
+				if (answer !== undefined) yield* Deferred.await(answer)
+				if (held) told.push("timed out")
+				return button
+			})
+		const quit = (desktop: { readonly quit: () => void }) => {
+			held = true
+			desktop.quit()
+		}
+		return { told, asked, quit, desktop: { quits, ask } }
+	}
+	/** The page of the tab on screen, which the memory engine numbers. */
+	const shownPage = (browser: Browser["Service"]) => Number(browser.contentsOf(browser.activeTabId()!)!.id)
+
+	// A logout held while pages unload without asking; a page that asks lets it go first, never under the question.
+	it("holds a logout while a live page unloads, and lets it go once, unasked", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const page = shownPage(browser)
+					host.quit(desktop)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["true"])
+					expect(host.asked).toEqual([])
+					expect(memory.commands.some((cmd) => cmd.op === "tryClose" && cmd.id === page)).toBe(true)
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go before Leave this site?, and quits once it is answered Leave", () => {
+		const host = loggingOut(0)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* settled(host.told)
+					// The question let the held quit go first: it had all the time it took, and Leave quit Bark.
+					expect(host.told).toEqual(["false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go before Leave this site?, and keeps the page on Stay", () => {
+		const host = loggingOut(1)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const id = browser.activeTabId()!
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* until(() => host.told.length > 0)
+					yield* Effect.sleep(5)
+					expect(host.told).toEqual(["false"])
+					expect(host.asked).toEqual(["Leave this site?"])
+					expect(browser.contentsOf(id)?.isDestroyed()).toBe(false)
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a held quit go at once when Leave this site? is already showing, and quits on Leave", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					const id = browser.activeTabId()!
+					memory.asking.add(shownPage(browser))
+					browser.run(ShellCommand.cases.CloseTab.make({ id }))
+					yield* until(() => host.asked.length > 0)
+					host.quit(desktop)
+					// Told no now, before the person answers: nothing ends Bark under the question.
+					yield* until(() => host.told.length > 0)
+					expect(host.told).toEqual(["false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets a second held quit go at once while Leave this site? is still showing, and quits on Leave", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					host.quit(desktop)
+					yield* until(() => host.asked.length > 0 && host.told.length > 0)
+					expect(host.told).toEqual(["false"])
+					// The Dock's Quit, or a logout, again with the question open: it is not held under it either.
+					host.quit(desktop)
+					expect(host.told).toEqual(["false", "false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "false", "true"])
+					expect(host.asked).toEqual(["Leave this site?"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("lets each held quit go at once while a closing tab's Leave this site? is showing", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(0, answer)
+		return withBrowser(
+			(browser, memory, _engine, _root, desktop) =>
+				Effect.gen(function* () {
+					yield* until(
+						() =>
+							browser.activeTabId() !== null &&
+							browser.contentsOf(browser.activeTabId()!) !== undefined,
+					)
+					memory.asking.add(shownPage(browser))
+					browser.run(ShellCommand.cases.CloseTab.make({ id: browser.activeTabId()! }))
+					yield* until(() => host.asked.length > 0)
+					host.quit(desktop)
+					expect(host.told).toEqual(["false"])
+					host.quit(desktop)
+					expect(host.told).toEqual(["false", "false"])
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* settled(host.told)
+					expect(host.told).toEqual(["false", "false", "true"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
 
 	it("asks before quitting only where the host sends its quits here", async () => {
 		const lacks = (desktop?: ReturnType<typeof routed>["desktop"]) => {
@@ -1368,8 +1581,9 @@ describe("A portable host's quit", () => {
 	it("stops at a guard, then tells who started, saves and holds, and goes once", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					let allowed = false
 					desktop.guardQuit(() => {
 						told.push("guard")
@@ -1404,8 +1618,9 @@ describe("A portable host's quit", () => {
 	it("answers a quit that comes while the last one holds as that one goes", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					const release = yield* Deferred.make<void>()
 					desktop.beforeQuit(() => told.push("before"))
 					desktop.holdQuit(Deferred.await(release))
@@ -1424,8 +1639,9 @@ describe("A portable host's quit", () => {
 	it("is gone only once what the quit holds for is done", () => {
 		const { told, desktop: host } = routed()
 		return withBrowser(
-			(_browser, _memory, _engine, _root, desktop) =>
+			(browser, _memory, _engine, _root, desktop) =>
 				Effect.gen(function* () {
+					yield* withoutPages(browser)
 					const release = yield* Deferred.make<void>()
 					desktop.holdQuit(
 						Effect.andThen(
@@ -1913,6 +2129,161 @@ describe("What a portable host's page asks the browser", () => {
 				memory.emit({ _tag: "Crash", id: page.id })
 				expect(page.isAudible()).toBe(false)
 			}),
+		))
+
+	it("draws a site dark in each of its tabs and keeps it so, on an engine that can", () => {
+		/** What the host last told `page` of being drawn dark, and how often it has been told. */
+		const told = (memory: ReturnType<typeof memoryEngine>, page: Page) =>
+			memory.commands.filter((each) => each.op === "autoDark" && each.id === Number(page.id))
+		const darkness = (memory: ReturnType<typeof memoryEngine>, page: Page) => told(memory, page).at(-1)
+		const site = (browser: Browser["Service"]) => browser.state().site?.darkMode
+		/** What `page` was first told of being drawn dark, so long as that came before it was sent anywhere. */
+		const toldFirst = (memory: ReturnType<typeof memoryEngine>, page: Page) => {
+			const at = (op: string) =>
+				memory.commands.findIndex((each) => each.op === op && each.id === Number(page.id))
+			return at("autoDark") !== -1 && at("autoDark") < at("navigate")
+				? told(memory, page)[0]
+				: undefined
+		}
+		return withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = yield* loadedTab(browser, "https://reader.example/one")
+					expect(darkness(memory, first.page)).toMatchObject({ value: false })
+					const other = yield* loadedTab(browser, "https://other.example/")
+					// www. is the same site; the tab in front is the one the site controls are for.
+					const second = yield* loadedTab(browser, "https://www.reader.example/two")
+					expect(site(browser)).toBe(false)
+					browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+					expect(site(browser)).toBe(true)
+					// Every tab of the site at once, and no other site's.
+					expect(darkness(memory, second.page)).toMatchObject({ value: true })
+					expect(darkness(memory, first.page)).toMatchObject({ value: true })
+					expect(darkness(memory, other.page)).toMatchObject({ value: false })
+					// A new tab on the site is dark from its first frame: told before it is sent there.
+					const third = browser.contentsOf(
+						browser.openTab("https://reader.example/new", true, "Today"),
+					)!
+					expect(toldFirst(memory, third)).toMatchObject({ value: true })
+					// A dark tab that goes to another site is drawn as that site draws itself.
+					memory.emit({ _tag: "Commit", id: first.page.id, url: "https://other.example/more" })
+					yield* until(() => {
+						const last = darkness(memory, first.page)
+						return last !== undefined && "value" in last && last.value === false
+					})
+					// A page whose renderer crashed is told again as it loads anew.
+					const before = told(memory, second.page).length
+					memory.emit({ _tag: "Crash", id: second.page.id })
+					memory.emit({ _tag: "Commit", id: second.page.id, url: "https://www.reader.example/two" })
+					yield* until(() => told(memory, second.page).length > before)
+					expect(darkness(memory, second.page)).toMatchObject({ value: true })
+				}),
+			{
+				features: ["AutoDarkMode"],
+				afterRestart: (browser, memory) =>
+					Effect.gen(function* () {
+						// A tab kept from before wakes dark, told before its page is sent anywhere.
+						const kept = browser
+							.state()
+							.tabs.find((tab) => tab.url === "https://www.reader.example/two")!
+						browser.select(kept.id)
+						const woken = browser.contentsOf(kept.id)!
+						yield* until(() =>
+							memory.commands.some(
+								(each) => each.op === "navigate" && each.id === Number(woken.id),
+							),
+						)
+						expect(toldFirst(memory, woken)).toMatchObject({ value: true })
+						const again = yield* loadedTab(browser, "https://reader.example/three")
+						expect(darkness(memory, again.page)).toMatchObject({ value: true })
+						expect(site(browser)).toBe(true)
+						browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+						expect(darkness(memory, again.page)).toMatchObject({ value: false })
+						expect(site(browser)).toBe(false)
+					}),
+			},
+		)
+	})
+
+	it("draws a site dark in its Peek and its Little Arcs too", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					/** How often the host told the page with engine id `id` of being drawn dark, and what last. */
+					const told = (id: number) =>
+						memory.commands.filter((each) => each.op === "autoDark" && each.id === id).length
+					const darkness = (id: number) =>
+						memory.commands.findLast((each) => each.op === "autoDark" && each.id === id)
+					const created = () => memory.commands.findLast((each) => each.op === "create")!.id
+					/** Whether the page with engine id `id` was first sent `first` before it was first sent `then`. */
+					const before = (id: number, first: string, then: string) => {
+						const at = (op: string) =>
+							memory.commands.findIndex((each) => each.op === op && each.id === id)
+						return at(first) !== -1 && at(first) < at(then)
+					}
+					yield* loadedTab(browser, "https://reader.example/")
+					browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+					// A pinned tab's link to another site opens in Peek, drawn as its site is kept.
+					const pinned = browser.contentsOf(browser.openTab("https://a.example/", true, "Pinned"))!
+					yield* until(() => pinned.url() === "https://a.example/")
+					memory.emit({
+						_tag: "Open",
+						id: pinned.id,
+						url: "https://reader.example/peeked",
+						disposition: "ForegroundTab",
+					})
+					yield* until(() => browser.state().peek !== null)
+					const peeked = created()
+					// Told before its load starts, so its first frame is dark.
+					expect(darkness(peeked)).toMatchObject({ value: true })
+					expect(before(peeked, "autoDark", "navigate")).toBe(true)
+					yield* until(() => browser.state().peek?.loading === false)
+					// Peek goes to the pinned tab's site, which is not dark.
+					const sent = told(peeked)
+					memory.emit({ _tag: "Commit", id: peeked, url: "https://a.example/more" })
+					yield* until(() => told(peeked) > sent)
+					expect(darkness(peeked)).toMatchObject({ value: false })
+					// A Little Arc opens on the page in front.
+					const main = memory.commands.find((each) => each.op === "window")!
+					memory.emit({ _tag: "Shortcut", id: main.id, key: "⌃⌥⌘N" })
+					yield* until(() => browser.state().littleArcs.length === 1)
+					const little = created()
+					expect(darkness(little)).toMatchObject({ value: false })
+					expect(before(little, "autoDark", "navigate")).toBe(true)
+					yield* until(() => browser.state().littleArcs[0]?.loading === false)
+					// Turned on for the site in front, its tab, Peek and Little Arc are told at once.
+					browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+					expect(darkness(Number(pinned.id))).toMatchObject({ value: true })
+					expect(darkness(peeked)).toMatchObject({ value: true })
+					expect(darkness(little)).toMatchObject({ value: true })
+				}),
+			{ features: ["AutoDarkMode"] },
+		))
+
+	it("offers no dark mode on an engine that cannot draw a page dark", () =>
+		withBrowser((browser, memory) =>
+			Effect.gen(function* () {
+				yield* loadedTab(browser, "https://reader.example/")
+				expect(browser.state().site?.darkMode).toBeNull()
+				browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+				expect(memory.commands.some((each) => each.op === "autoDark")).toBe(false)
+			}),
+		))
+
+	it("offers no dark mode for a page that is no site's", () =>
+		withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const { page } = yield* loadedTab(browser, "https://reader.example/")
+					memory.emit({ _tag: "Commit", id: page.id, url: "file:///Users/someone/notes.html" })
+					yield* until(() => page.url().startsWith("file:"))
+					expect(browser.state().site?.darkMode).toBeNull()
+					browser.run(ShellCommand.cases.ToggleSiteDarkMode.make({}))
+					const told = memory.commands.filter((each) => each.op === "autoDark")
+					expect(told.length).toBeGreaterThan(0)
+					expect(told.every((each) => "value" in each && each.value === false)).toBe(true)
+				}),
+			{ features: ["AutoDarkMode"] },
 		))
 
 	it("opens a link chosen in the page's menu beside its tab, or in a Little Arc", () =>

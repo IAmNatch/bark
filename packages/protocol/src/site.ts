@@ -4,6 +4,7 @@
  */
 import { Schema } from "effect"
 import { Boost } from "./boost.ts"
+import { FolderId } from "./folders.ts"
 import { ProfileId } from "./profile.ts"
 import { TabId } from "./tab-id.ts"
 
@@ -99,6 +100,12 @@ export const Overlay = Schema.TaggedUnion({
 	/** The sheet that imports from Chrome and its kind (`BrowserState.chromiumImport` says how far it is). */
 	ChromiumImport: {},
 	Downloads: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
+	/**
+	 * A collapsed Pinned folder's preview, as Arc's: a dark card beside the sidebar, by the folder's header
+	 * at `anchor`, listing every tab the folder holds, in its folders too. `order` is those tabs, the one
+	 * last shown first. It opens on a hover and goes once the pointer has left both the header and it.
+	 */
+	FolderPreview: { folder: FolderId, anchor: Rect, order: Schema.Array(TabId) },
 	/** The profile's Archive (`archive.ts`): its archived and cleared tabs, to search and restore. */
 	Archive: {},
 	/** Every keyboard shortcut, by what it acts on (⌘/), searchable as the Archive is. */
@@ -142,6 +149,11 @@ export const Overlay = Schema.TaggedUnion({
 	PermissionPrompt: {},
 	/** A site's or a proxy's request to sign in, under the address bar; `BrowserState.signIn` says who asks. */
 	SignIn: {},
+	/**
+	 * Whether to open a page whose protected media failed in Chromium in WebKit, under the address bar;
+	 * `BrowserState.enginePrompt` says for which site.
+	 */
+	EnginePrompt: {},
 	/**
 	 * A tab is being dragged from the sidebar, and the page's edges take it into Split View. Unlike the
 	 * others it covers only the page, not the sidebar where the drag may still land, and it never has the
@@ -221,6 +233,36 @@ export const SignInPrompt = Schema.Struct({
 export type SignInPrompt = typeof SignInPrompt.Type
 
 export const Credentials = Schema.Struct({ username: Schema.String, password: Schema.String })
+
+export const EnginePromptId = Schema.String.pipe(Schema.brand("EnginePromptId"))
+export type EnginePromptId = typeof EnginePromptId.Type
+
+/**
+ * The shown tab's protected media failed in Chromium (`widevine-page.ts`), and the shell asks whether to
+ * open the page in WebKit, whose FairPlay may play it.
+ */
+export const EnginePrompt = Schema.Struct({
+	id: EnginePromptId,
+	/** The site as the prompt names it, and as Always keeps it. */
+	site: Schema.String,
+	/**
+	 * Whether Always is offered: not in the Private profile, which keeps nothing, nor for a site whose other
+	 * pages play in Chromium (YouTube), nor for one that opens in WebKit already.
+	 */
+	always: Schema.Boolean,
+	/** The profile's extensions that do not run on WebKit pages, by name, which the prompt warns of. */
+	staying: Schema.Array(Schema.String),
+})
+export type EnginePrompt = typeof EnginePrompt.Type
+
+/**
+ * How the person answered: open this page in WebKit (`Once`), and the site's pages from now on in this
+ * profile (`Always`), or neither, and do not ask again for the site until Bark restarts (`NotNow`, the
+ * button or Escape), or only close the question (`Dismiss`, a press outside, which may have been meant for
+ * the page).
+ */
+export const EnginePromptAnswer = Schema.Literals(["Once", "Always", "NotNow", "Dismiss"])
+export type EnginePromptAnswer = typeof EnginePromptAnswer.Type
 export type Credentials = typeof Credentials.Type
 
 const PERMISSION_WISHES = {
@@ -274,6 +316,11 @@ export const Site = Schema.Struct({
 	origin: Schema.NullOr(Schema.String),
 	permissions: SitePermissions,
 	muted: Schema.Boolean,
+	/**
+	 * Whether the engine draws the site's pages dark (`AutoDarkMode`), kept for its `boostHostOf` site, or
+	 * `null` for a page that cannot be: one with no site, or a page of an engine that cannot (WebKit's).
+	 */
+	darkMode: Schema.NullOr(Schema.Boolean),
 	/** The page's zoom in percent. */
 	zoom: Schema.Int,
 	/** The site a new boost would be for (`boostHostOf`), or `null` for a page that cannot be boosted. */

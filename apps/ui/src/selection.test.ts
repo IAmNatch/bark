@@ -47,6 +47,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 			tabs,
 			activeTabId: tabs[0]?.id ?? null,
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -97,6 +98,8 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 	...overrides,
 })

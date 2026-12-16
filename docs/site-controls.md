@@ -6,9 +6,9 @@ The sliders button in the address bar opens a popover over the page, in the same
 palette: share, copy link, screenshot (to the clipboard and Downloads) and developer tools; the extensions,
 each with a pin that decides whether its button also shows in the address bar (`extensions.json` in the
 profile); and the site's camera, microphone, location, notifications and Apps, opening links in other
-apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, the engine
-and zoom. The engine's row, where Chromium and WebKit share the window, is on while the tab's page is
-WebKit's, and a press moves the site and the tab to the other engine; a site moved to WebKit because its
+apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, Dark Mode,
+the engine and zoom. The engine's row, where Chromium and WebKit share the window, is on while the tab's
+page is WebKit's, and a press moves the site and the tab to the other engine; a site kept in WebKit after its
 Widevine failed is taken back to Chromium here, and stays there ([Protected media in
 WebKit](media.md#protected-media-in-webkit)).
 Its "…" opens the rest (clearing the site's data, resetting its permissions, actual size, reloading
@@ -18,9 +18,33 @@ through it and its submenus, a typed character jumps to the next row that starts
 Rune shell, whose document hears only the named keys), and Escape, a press outside or the window losing
 focus close it. A menu taller than the window scrolls, and follows the row the keys reach.
 
+Dark Mode draws the site's pages dark, as Chrome's own dark mode for web contents does: Chromium darkens a
+light page's colours and images itself, and leaves a page that is dark already as it is. It is kept for the
+site (its host without `www.`, as a [boost](boosts.md) is) in `dark-sites.json` in the profile, so every tab
+of the site is drawn dark at once and stays so after a restart; the Private profile keeps it until it closes.
+It is Chromium's `Emulation.setAutoDarkModeOverride`, set through each page's DevTools session. A page is
+told before each load Bark sends it on (a new tab, a tab waking or restored, Peek, a Little Arc, a site
+moved from WebKit), so a dark site's first frame is dark; where the page goes by itself (a link, a redirect)
+is known only as it commits, so a light site after a dark one can flash dark for a frame, and the other way
+round. The row is the site's setting: a page the call failed for (its renderer gone) is told again at its next
+load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is no site's
+have no Dark Mode row; a boost's Dark colours (a filter over the page) work in both engines. A boost's Dark
+colours on a site also drawn dark undo each other more or less (a dark page inverted is light again), so use
+one or the other.
+
+What stays light:
+
+- **Another site's frames in the page** (an embedded video, a map, a sign-in button). Chromium draws a
+  cross-site frame in its own process with its own DevTools target, and the override goes to the page's own
+  target only. Reaching them takes auto-attaching to every frame target of a dark page and pausing each one
+  until it is told, which agent control also turns on and off for the page it drives; that is left for later,
+  with a CEF to try it on.
+- **Windows a page opens** (an OAuth sign-in, a payment sheet). Chromium makes them itself, outside the
+  shell's pages, and they are mostly another site's anyway; each draws as it draws itself.
+
 When a site asks for one of those that is still Ask, Bark holds the request and asks, as Arc does: a card
-hangs from the address bar (at the page's top left while it is in the hidden sidebar) with Block, Allow Once and
-Allow. Allow and Block are saved for the origin in `site-permissions.json`; Allow Once lasts until the page
+hangs from the address bar (at the page's top left while it is in the hidden sidebar) with Block, Allow Once
+and Allow. Allow and Block are saved for the origin in `site-permissions.json`; Allow Once lasts until the page
 navigates or closes; Escape or a press outside refuses just that request, and the page is not asked for it
 again until it navigates, so a page that asks again whenever it is refused cannot keep the prompt up. The
 page keeps the keyboard, and the answers take a click only half a second after a request appears, so a

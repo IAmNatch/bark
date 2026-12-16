@@ -55,6 +55,11 @@ export const Input = Schema.Struct({
 	rect: Schema.optional(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
 	value: Schema.optional(Schema.String),
 	inputType: Schema.optional(Schema.String),
+	/**
+	 * A `swipe`'s deltas are a trackpad's or a free-spinning wheel's points (`true`, the default), or a notched
+	 * mouse wheel's lines turned to points (`false`), which switch profiles a line at a time (`space-switch.ts`).
+	 */
+	precise: Schema.optional(Schema.Boolean),
 })
 type Input = typeof Input.Type
 const source = Schema.is(Schema.Struct({ data: Schema.Record(Schema.String, Schema.String) }))
@@ -629,7 +634,8 @@ export const runeHost = (
 				bottom: top + height,
 			}
 		}
-		if (kind === "click" && rect) {
+		// A press the host reports by its part's place is taken at the middle of it.
+		if ((kind === "click" || kind === "dblclick") && rect) {
 			x = rect[0] + rect[2] / 2
 			y = rect[1] + rect[3] / 2
 		}
@@ -677,7 +683,8 @@ export const runeHost = (
 		if (kind === "click") {
 			const tab = target.attrs.get("data-select-tab")
 			const profile = target.attrs.get("data-select-profile")
-			if (tab !== undefined) {
+			// A ⌘- or ⇧-click picks the tab rather than going to it (`picks.ts`): the UI decides.
+			if (tab !== undefined && !(meta || shift)) {
 				send(ShellCommand.cases.SelectTab.make({ id: TabId.make(tab) }))
 				handled = true
 			} else if (profile !== undefined) {

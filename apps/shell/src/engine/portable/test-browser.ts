@@ -11,6 +11,7 @@ import { Storage, isInside } from "../../storage.ts"
 import { emptyImports } from "../trial/empty-imports.ts"
 import { CommandLineTool } from "../../cli-install.ts"
 import { GitHub } from "../../github.ts"
+import { SearchSuggest } from "../../search-suggest.ts"
 import { Feedback } from "../../feedback.ts"
 import { Haptics } from "../../haptics.ts"
 import { ElectronSignIns } from "../../electron-sign-ins.ts"
@@ -77,6 +78,8 @@ export const memoryBrowser = (services?: Parameters<typeof developmentBrowser>[1
 			install: () => Effect.die(new Error("Provide a test CLI installer")),
 		}),
 		haptics: Layer.succeed(Haptics, { play: () => {} }),
+		// No test reaches a search engine: one that wants suggestions gives its own table.
+		searchSuggest: SearchSuggest.answering({}),
 		electronSignIns: Layer.succeed(ElectronSignIns, { migrate: () => Effect.succeed([]) }),
 		feedback: Layer.succeed(Feedback, {
 			send: () => Effect.die(new Error("Provide a test feedback transport")),
@@ -133,7 +136,10 @@ export const withBrowser = <E>(
 		if (options.siteEngines)
 			yield* fs.writeFileString(
 				join(root, savedSiteEngines.name),
-				savedSiteEngines.write(new Map(Object.entries(options.siteEngines))),
+				savedSiteEngines.write({
+					choices: new Map(Object.entries(options.siteEngines)),
+					asked: new Set(),
+				}),
 			)
 		if (options.history)
 			yield* fs.writeFileString(join(root, savedHistory.name), savedHistory.write(options.history))
@@ -199,4 +205,10 @@ export const withBrowser = <E>(
 						),
 					)
 		}
-	}).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.timeout("4 seconds"), Effect.runPromise)
+	}).pipe(
+		Effect.scoped,
+		Effect.provide(NodeServices.layer),
+		// A Rune flow that captures its frames (`BARK_RUNE_CAPTURE`) renders each one natively as it goes.
+		Effect.timeout(process.env.BARK_RUNE_CAPTURE ? "60 seconds" : "4 seconds"),
+		Effect.runPromise,
+	)

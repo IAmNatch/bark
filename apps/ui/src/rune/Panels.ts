@@ -3,6 +3,7 @@ import { sheetStyle } from "./Sheets.ts"
 import { pageStyle } from "./SettingsPages.ts"
 import { popoverStyle } from "./Popovers.ts"
 import { cardStyle } from "./Cards.ts"
+import { folderPreviewStyle } from "./FolderPreview.ts"
 import { settingsStyle } from "./Settings.ts"
 import { splitDragStyle } from "./SplitDrag.ts"
 import { welcomeStyle } from "./Welcome.ts"
@@ -56,6 +57,9 @@ group("palette-detail", { expand: true, foreground: "muted", size: 13, weight: 4
 // One line of inline content: its words, then the glyph a mod's view row ends with.
 group("palette-hint", { layout: "row", gap: 0, foreground: "muted", size: 12 })
 group("palette-keys", { ...row, gap: 3 })
+// What Tab would narrow to, at the field's end ("Search Tabs  Tab"), and the pill a scope puts before it.
+group("palette-scope-hint", { ...row, gap: 6, foreground: "muted", size: 13 })
+group("palette-scope-pill", { ...row, height: 24, inset: [0, 8, 0, 8], radius: 6, size: 13, weight: 600 })
 // The plus menu, from the `.new-menu-*` rules: always dark, whatever the theme's scheme.
 group("new-menu-row", { ...row, gap: 12, height: 38, inset: [0, 10, 0, 10], radius: 9, weight: 600 })
 group("new-menu-shortcut", { ...row, gap: 3, weight: 500 })
@@ -77,6 +81,7 @@ export function panelStyle(n: Node, a: Record<string, string>, size: Size, state
 	sheetStyle(n, a, size)
 	popoverStyle(n, a, size, state)
 	cardStyle(n, a, size, state)
+	folderPreviewStyle(n, a, size, state)
 	peekLittleStyle(n, a, size, state)
 	pageStyle(n, a, size)
 	// CSS hands colour and font down the tree. A part keeps what a recipe of its own set and
@@ -233,6 +238,11 @@ function partStyle(
 	}
 	if (n.tag === "input" && get("role") === "combobox") {
 		a.navigate = "1"
+		// The palette's own field takes ⌃J/K/N/P (`fields.rs`), and Tab while it offers a scope to narrow to,
+		// and reports where it is with its keys, where an extension's popup hangs from; the Archive's search
+		// keeps Tab for moving focus.
+		if (n.parent?.has("palette-input")) Object.assign(a, { palette: "1", anchor: "1" })
+		if (get("data-scope")) a.scope = "1"
 		const suffix = get("data-completion")
 		if (suffix) a.completion = suffix
 	}
@@ -310,6 +320,11 @@ function paletteStyle(n: Node, a: Record<string, string>, w: number) {
 		Object.assign(a, { absolute: "1", left: "0", top: "0", width: "100%", height: "100%", inert: "1" })
 	}
 	if (has("palette-typed")) a.opacity = "0"
+	// A site's pill in the site's colour, as Arc's; the Tabs and Actions pills in the accent.
+	if (has("palette-scope-pill")) {
+		const color = n.attrs.get("data-color")
+		Object.assign(a, { fill: color ?? "ink-accent", color: "#ffffff" })
+	}
 	if (has("palette-rest")) Object.assign(a, { fill: "ink-accent@0.3", shrink: "1" })
 	if (has("palette-results")) {
 		// `scroll-padding: 8px` under a rule. Empty, it and its rule are not drawn.
@@ -317,6 +332,8 @@ function paletteStyle(n: Node, a: Record<string, string>, w: number) {
 		if (!n.children.length) a.hidden = "1"
 	}
 	const lit = row?.has("highlighted")
+	// A row reports where it is with its click, where a picked extension's popup hangs from.
+	if (has("palette-row")) a.anchor = "1"
 	if (has("palette-row") && has("highlighted"))
 		Object.assign(a, { fill: "ink-accent+ink-palette@0.16", ring: "ink-accent@0.15", ringWidth: "1" })
 	// `.palette-field` is muted and its input is not: only the glyph takes the field's colour.

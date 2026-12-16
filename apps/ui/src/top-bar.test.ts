@@ -37,6 +37,8 @@ describe("addressAnchor", () => {
 		confirmQuit: true,
 		memorySaver: "Balanced",
 		searchEngine: { _tag: "Google" },
+		siteSearches: [],
+		searchSuggestions: "Ask",
 		appIcon: "Default",
 	} as const
 

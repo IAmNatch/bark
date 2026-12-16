@@ -2,6 +2,8 @@
 import {
 	type BrowserState,
 	type History,
+	type PaletteMemory,
+	type SuggestedSearches,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
 	PRESET_THEMES,
@@ -22,6 +24,7 @@ export const testBrowser: BrowserState = {
 			tabs: [],
 			activeTabId: null,
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -72,6 +75,8 @@ export const testBrowser: BrowserState = {
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 }
 
@@ -96,6 +101,8 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 			const operations: Array<SyncRequest["_tag"]> = []
 			const states = yield* PubSub.unbounded<BrowserState>({ replay: 1 })
 			const histories = yield* PubSub.unbounded<History>()
+			const memories = yield* PubSub.unbounded<PaletteMemory>()
+			const suggested = yield* PubSub.unbounded<SuggestedSearches>()
 			const sendNow = (command: ShellCommand) => {
 				sent.push(command)
 			}
@@ -104,9 +111,13 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 				operations,
 				state: (state: BrowserState) => PubSub.publish(states, state),
 				history: (history: History) => PubSub.publish(histories, history),
+				paletteMemory: (memory: PaletteMemory) => PubSub.publish(memories, memory),
+				suggestions: (suggestion: SuggestedSearches) => PubSub.publish(suggested, suggestion),
 				bridge: ShellBridge.of({
 					states: Stream.fromPubSub(states),
 					histories: Stream.fromPubSub(histories),
+					paletteMemories: Stream.fromPubSub(memories),
+					suggestedSearches: Stream.fromPubSub(suggested),
 					// Never retain passphrases in a test log.
 					sync: (request) => {
 						operations.push(request._tag)

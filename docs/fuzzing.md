@@ -57,14 +57,19 @@ below the button.
 after the first launch takes random steps in each engine (`apps/shell/src/engine/trial/fuzz.ts`): tabs
 opened in front and behind, closed and selected by shortcut, the pointer moved over the page and the
 shell, a key typed into the page, a page scrolled and captured, the palette opened with ⌘T and closed
-with Escape, a site switched to the other engine, and a popup opened from the page. A key into the page and
-Escape in the palette are typed as a person types them (`testKey`): queued with AppKit, so Bark's
-shortcuts, the menu and the views meet each on its way to whatever has the keyboard.
+with Escape, a site switched to the other engine, and a popup opened from the page. A key into the page,
+the tab shortcuts (`⌘1`…`⌘9`, `⌃⇥`, `⌃⇧⇥`) and Escape in the palette are typed as a person types them
+(`testKey`): queued with AppKit, so Bark's shortcuts, the menu and the views meet each on its way to
+whatever has the keyboard.
 
 It checks that the host stays alive with no crash report from it or its helpers, that the window draws the
 tab in front (`testDrawn`), that a page scrolled while being captured is drawn scrolled, that a key
-reaches the focused page, that hover reaches Rune, and that nothing covers the page at rest. Every step is
-logged; a failure prints the seed, the last steps and the line that takes them again.
+reaches the focused page, that hover reaches Rune, and that nothing covers the page at rest. A step can
+land after it returns: a queued key, a shortcut the browser takes on the host's next turn, a tab closed
+once its page agrees. So before checking, the fuzzer queues a marker behind the keys it typed and waits
+for AppKit to hand it on (`testKeysHandled`), and it reads the tab in front again at each look rather
+than once. Every step is logged; a failure prints the seed, the last steps and the line that takes them
+again.
 
 ```sh
 bun run dev --fuzz                       # a new seed, logged, a minute in each engine
@@ -85,8 +90,8 @@ key check (`checkPageKeys`) has no such fallback and fails there, on a build tha
 
 - `bun run test:once` runs the model fuzzer: seeds 1, 2 and 3 and one new seed it logs, 60 sequences of
   30 steps each, about 4 seconds.
-- The Rune workflow fuzzes the host for a minute after the smoke run, in WebKit with one seed that
-  passes, until the failures below are fixed: about a minute and a half with the launch.
+- The Rune workflow fuzzes the host for a minute after the smoke run, in WebKit with seed 713966262, and
+  then takes again the seeds that once found the tab in front undrawn (below).
 - The Fuzz workflow (nightly, or by hand with a seed and minutes) runs `bun run fuzz:long` and the host on
   both engines for ten minutes each.
 
@@ -103,12 +108,31 @@ Caught again from past bugs, each reverted or simulated:
 - the CEF build that hid a tab's view made in the background (cef-158.0.7-bark.2): the host fuzzer, at
   step 11 of seed 1 with only background tabs and switching.
 
-Found on the current build: with seed 1, the host fuzzer crashes Chromium (a trap inside the framework,
-after a popup) within twenty steps, and finds the tab in front not drawn after background tabs and
-switching (`BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut,NextTab,Wait`, step 25), or after a tab closed
-and the pointer moved over the page (step 70 of seed 1 with `Popup`, `Palette` and `SwitchEngine` left
-out, and in WebKit with a site switched to Chromium, seed 1853754014 at step 172). The memory engines also
-dropped WebKit's cookie changes before the fuzzer found it (`memory-native.ts`).
+Found on cef-158.0.7-bark.3:
+
+- With seed 1 the host fuzzer crashed Chromium within twenty steps, after a popup: a script opened a
+  window in a tab whose first page had not yet come. When a frame cannot take a navigation (a new tab's
+  first page outruns its renderer, or the renderer has gone), Chromium swaps in the page's frame before
+  its document commits (an early swap), and that frame has no `RuntimeFeatureStateDocumentData`, which
+  opening a window `CHECK`s for (`SetOriginDependentStateOfNewFrame`). `chromium-bark.patch` gives the
+  swapped-in frame the default until its document commits. Whether a new tab's first frame is live
+  before its navigation starts is a race, so the smoke run (`checkEarlyPopup`) opens a window from twelve
+  new tabs waiting on `/slow`; on a build without the fix it crashed in each of three runs. A tab whose
+  renderer has gone always takes the early swap, but DevTools holds a page's scripts from a navigation's
+  start to its end, so Bark's own scripts cannot reach that frame.
+- Looking for that route found another crash: any Chromium tab whose renderer went (a crash, the system
+  ending it for memory, `chrome://kill`) took Bark with it. Chrome puts a sad tab in the tab's
+  `BrowserView`, which a tab in CEF's window has none of, and its `CHECK` is not fatal before M162, so it
+  went on to use the null view (`sad_tab_controller.cc`). The patch leaves the sad tab out; Bark shows the
+  crash with Reload in its place. The smoke run ends a tab's renderer with `chrome://kill` and reloads it
+  (`checkRendererGone`), which crashes bark.3 every time.
+- The tab in front not drawn (`BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut,NextTab,Wait` at step 25 of
+  seed 1; step 70 of seed 1 with `Popup`, `Palette` and `SwitchEngine` left out; seed 1853754014 at step
+  172 in WebKit; seed 713966262 with real keys) was the fuzzer's: it read the tab in front before the step's
+  shortcut or close had landed, then waited for a page that was no longer in front to be drawn. The
+  window drew the tab that was. The check now waits for the step and reads the tab each time (above).
+
+The memory engines also dropped WebKit's cookie changes before the fuzzer found it (`memory-native.ts`).
 
 Not yet fuzzed: extension popups in the real host, drags, downloads, permission prompts and sign-ins,
 and anything that needs a shown window.

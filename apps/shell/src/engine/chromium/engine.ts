@@ -9,8 +9,9 @@ import { Option, Schema } from "effect"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { installMedia } from "../media-page.ts"
+import { installActivity } from "../activity-page.ts"
 import { installSound } from "./sound-page.ts"
-import { ANSWER_WITHIN_MS, installWidevine, WIDEVINE_KEY_SYSTEMS } from "./widevine-page.ts"
+import { installWidevine, WIDEVINE_KEY_SYSTEMS } from "./widevine-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
 import type { EngineHooks } from "../portable/platform.ts"
 import { chromiumDevTools } from "./devtools.ts"
@@ -130,22 +131,25 @@ const chromiumHooks: EngineHooks = {
 }
 
 /**
- * The key systems whose failures move a site to WebKit (`widevine-page.ts`): Widevine's, and those a test
- * run adds (`BARK_WIDEVINE_KEY_SYSTEMS=org.w3.clearkey`, which every Chromium has and whose licence a
- * fixture can refuse on purpose).
+ * The key systems whose failures offer WebKit (`widevine-page.ts`): Widevine's, and in a smoke run those it
+ * adds (`BARK_WIDEVINE_KEY_SYSTEMS=org.w3.clearkey`, which every Chromium has and whose licence a fixture
+ * can refuse on purpose). Anywhere else the variable is not read.
  */
 const watchedKeySystems = [
 	...WIDEVINE_KEY_SYSTEMS,
-	...(process.env.BARK_WIDEVINE_KEY_SYSTEMS ?? "").split(",").filter((keySystem) => keySystem !== ""),
+	...(process.env.BARK_TRIAL_SMOKE === "1" ? (process.env.BARK_WIDEVINE_KEY_SYSTEMS ?? "") : "")
+		.split(",")
+		.filter((keySystem) => keySystem !== ""),
 ]
 
 /**
  * The sidebar's media player in the page (`media-page.ts`), whether the page is heard (`sound-page.ts`)
  * and whether its Widevine fails (`widevine-page.ts`), told through the binding Chromium gives the page's
- * world (`Runtime.addBinding`), with the binding taken before the page's own scripts run. It runs once a
+ * world (`Runtime.addBinding`), with the binding taken before the page's own scripts run; and what the page
+ * is in the middle of, which the shell asks before it sleeps (`activity-page.ts`). It runs once a
  * document: `bark-chromium` runs it again in a document that came before it was installed.
  */
-const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); const send = window.__barkMedia; if (window[ran] || typeof send !== "function") return; window[ran] = true; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)}, ${ANSWER_WITHIN_MS})(post); (${installMedia.toString()})()(post) })()`
+const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); const send = window.__barkMedia; if (window[ran] || typeof send !== "function") return; window[ran] = true; const post = (channel, payload) => send(JSON.stringify({ channel, payload })); (${installSound.toString()})()(post); (${installWidevine.toString()})(${JSON.stringify(watchedKeySystems)})(post); (${installMedia.toString()})()(post); (${installActivity.toString()})()() })()`
 
 /**
  * Chromium's pages: its DevTools, the site's camera, microphone and location asked of the browser, Picture
@@ -161,8 +165,11 @@ export const chromium: NativeEngine<"Chromium"> = {
 	name: "Chromium",
 	isolatedWorlds: true,
 	keepsPages: false,
+	// A close runs the page's beforeunload and unload, and its question comes back as `Leave` (`lib.rs`):
+	// on macOS, where Bark handles Chromium's dialogs (`BarkDialogs`); elsewhere Chromium shows its own.
+	asksToLeave: process.platform === "darwin",
 	hooks: chromiumHooks,
-	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource"],
+	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource", "AutoDarkMode"],
 	drive: chromiumDevTools,
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
 	fields: (root) => ({ root: chromiumRoot(root) }),

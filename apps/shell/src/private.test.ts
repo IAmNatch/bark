@@ -62,6 +62,7 @@ const profileView = (id: ProfileId, tabs: ReadonlyArray<Tab>, isPrivate: boolean
 	tabs,
 	activeTabId: tabs[0]?.id ?? null,
 	private: isPrivate,
+	pinnedCollapsed: false,
 })
 
 const download = (id: string) => ({
@@ -153,6 +154,8 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" } as never,
+	siteSearches: [],
+	searchSuggestions: "Ask",
 	appIcon: "Default",
 	toast: null,
 	platform: "darwin",
