@@ -210,6 +210,8 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 				const page = front()
 				if (!page || browser.state().overlay !== null) return ok("no page")
 				if (!keyWindow()) return ok("window not key")
+				// A page still loading would put a new document, without the listener, in place of this one.
+				yield* until(() => !page.isLoading(), "10 seconds")
 				// Given the keyboard as Bark gives a tab it switches to (`Page.focus`): Chromium's page itself,
 				// not CEF's view around it, in a hidden window too.
 				page.focus()
