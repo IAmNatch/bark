@@ -19,6 +19,8 @@
 //!   until then such a child has no width and the right margin `collapse` gives.
 //! - `hotPose`: `scale degrees`, how a child of a `hot` part is drawn while the pointer is on
 //!   that part (`a:hover b { transform }`), in place of its own `scale` and `turn`.
+//! - `leans`: a part whose `hoverTurn` glyph leans that many degrees while the pointer is on
+//!   the part, turning there and back on a 240ms ease-out (`a:hover b { rotate }`).
 //! - `reveal`: a part drawn only while the pointer is on the hover group it is in, or while
 //!   the keyboard shows on it (`a:hover b, b:focus-visible { opacity: 1 }`). Its value is the
 //!   opacity it is drawn at then: less than 1 for a part that is only offered.
@@ -196,7 +198,30 @@ impl Tree {
                 tx.instant()
             });
         }
+        if attr("leans").is_some() {
+            el = el.on_hover_change(move |tree: &mut Tree, over, tx| {
+                let next = if over {
+                    Some(id)
+                } else if tree.leaning == Some(id) {
+                    None
+                } else {
+                    tree.leaning
+                };
+                if next == tree.leaning {
+                    return tx.live_only();
+                }
+                tree.leaning = next;
+                tx.animated()
+            });
+        }
         el
+    }
+
+    /// Whether the pointer is on the `leans` part that `glyph` is drawn in.
+    pub(super) fn leans(&self, glyph: Id) -> bool {
+        self.leaning
+            .and_then(|part| self.nodes.get(&part))
+            .is_some_and(|part| part.children.contains(&glyph))
     }
 
     /// `child` as it is drawn among the children of `parent`: what depends on its place there

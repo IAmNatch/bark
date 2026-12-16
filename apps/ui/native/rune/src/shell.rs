@@ -115,10 +115,8 @@ impl Tree {
 }
 
 /// One picture at rest and another while the hover group it is in is hovered, each fading as
-/// the other shows: a glyph whose ink follows `:hover { color }`. The hovered one is drawn
-/// `turn` degrees round, where the rule leans it under the pointer: it fades in leaning, where
-/// CSS turns it there.
-pub(super) fn crossfade(rest: &Pixels, hovered: &Pixels, turn: f32) -> El {
+/// the other shows: a glyph whose ink follows `:hover { color }`.
+pub(super) fn crossfade(rest: &Pixels, hovered: &Pixels) -> El {
     let layer = |pixels: &Pixels, at_rest: f32, under: f32| {
         col()
             .absolute(0., 0.)
@@ -132,7 +130,7 @@ pub(super) fn crossfade(rest: &Pixels, hovered: &Pixels, turn: f32) -> El {
     col()
         .dissolve()
         .child(layer(rest, 1., 0.).key("rest"))
-        .child(layer(hovered, 0., 1.).key("hovered").rotate(turn.to_radians()))
+        .child(layer(hovered, 0., 1.).key("hovered"))
 }
 
 // `--address-reveal`: `220ms cubic-bezier(0.32, 0.72, 0, 1)`.

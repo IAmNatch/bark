@@ -95,6 +95,21 @@ pub(super) fn turned(el: El, waiting: bool) -> El {
         .rotate_motion(Curve::tween(0.62, EASE_OUT))
 }
 
+// `.reload-button .icon`: `transform 240ms var(--ease-out)`, there and back. A tween takes up
+// from where the glyph is drawn, so a pointer that leaves mid-turn turns it back from there.
+const LEAN: Curve = Curve::tween(0.24, EASE_OUT);
+
+// `hoverTurn`: a glyph that leans `turn` degrees while the pointer is on its `leans` part, and
+// stands upright again when it leaves. It animates in a frame that lands the rest at once.
+pub(super) fn lean(el: El, turn: Option<f32>) -> El {
+    el.key("lean")
+        .w_full()
+        .h_full()
+        .rotate(turn.unwrap_or(0.).to_radians())
+        .rotate_motion(LEAN)
+        .animated_changes()
+}
+
 impl Item {
     fn presence(&self) -> bool {
         self.attrs.contains_key("layer")
@@ -1218,6 +1233,57 @@ mod tests {
         assert!(turns.iter().any(|turn| (-6. ..-0.5).contains(turn)), "{turns:?}");
         assert_eq!(*turns.last().unwrap(), 0.);
         assert!(rt.state.turning.is_empty());
+    }
+
+    #[test]
+    fn a_reload_arrow_leans_under_the_pointer_and_eases_back_from_wherever_it_got() {
+        let button = || item(2, &[("leans", "1"), ("width", "28"), ("height", "28")], &[3]);
+        let arrow = || {
+            item(
+                3,
+                &[("glyph", "icon-reload"), ("hoverTurn", "40"), ("width", "16"), ("height", "16")],
+                &[],
+            )
+        };
+        for reduced in [false, true] {
+            let parts = vec![item(0, &[], &[1]), item(1, &[], &[2]), button(), arrow()];
+            let mut rt = scene(parts, reduced);
+            rt.update(|tree, _| tree.images = Some(super::super::ImageCache::new(std::sync::Arc::new(|| {}))));
+            advance(&mut rt, 2);
+            let lean = |rt: &Runtime<Tree>| {
+                rt.presented_pose("lean")
+                    .map_or(0., |pose| pose.rotation().to_degrees())
+            };
+            assert_eq!(lean(&rt), 0.);
+            // On the button's edge, off the arrow itself: the whole button leans it.
+            let [x, y, w, h] = shown(&rt, "2").unwrap().rect;
+            rt.pointer_move(x + w - 2., y + h - 2.);
+            let mut seen = vec![];
+            for _ in 0..frames(120.) {
+                advance(&mut rt, 1);
+                seen.push(lean(&rt));
+            }
+            if reduced {
+                assert!(seen.iter().all(|&turn| turn == 0.), "{seen:?}");
+                continue;
+            }
+            // Through the frames between, not at once, and most of the way there by halfway.
+            assert!(seen.iter().any(|&turn| (1. ..30.).contains(&turn)), "{seen:?}");
+            assert!(seen.windows(2).all(|pair| pair[1] >= pair[0]), "{seen:?}");
+            let midway = *seen.last().unwrap();
+            assert!((25. ..40.).contains(&midway), "{midway} at 120ms");
+            // Left mid-turn, it goes back from where it is rather than jumping.
+            rt.pointer_move(300., 230.);
+            advance(&mut rt, 1);
+            let back = lean(&rt);
+            assert!((midway - 8. ..=midway).contains(&back), "{back} after leaving at {midway}");
+            advance(&mut rt, frames(260.));
+            assert_eq!(lean(&rt), 0.);
+            // And all the way over, given the time.
+            rt.pointer_move(x + w / 2., y + h / 2.);
+            advance(&mut rt, frames(260.));
+            assert!((lean(&rt) - 40.).abs() < 0.01, "{}", lean(&rt));
+        }
     }
 
     #[test]
