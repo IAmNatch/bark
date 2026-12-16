@@ -1,4 +1,5 @@
-import { Effect, Schedule } from "effect"
+import { inflateSync } from "node:zlib"
+import { Effect, Option, Schedule } from "effect"
 import { Engine, type Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
@@ -572,4 +573,159 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	yield* until("the tab to fall silent", () => tab()?.audible === false)
 	yield* unmoved
 	console.log("A page playing Web Audio was heard, and silent once it stopped")
+})
+
+/** A picture's pixels, as RGB(A) rows from its top left. */
+interface Pixels {
+	readonly width: number
+	readonly height: number
+	readonly channels: number
+	readonly data: Uint8Array
+}
+
+/**
+ * The pixels of a PNG an engine took of its page (`Page.capture`): 8-bit RGB or RGBA, not interlaced, as
+ * Chromium and WebKit write theirs. Another kind is none.
+ */
+const pngPixels = (png: Uint8Array): Pixels | undefined => {
+	const bytes = Buffer.from(png)
+	if (bytes.length < 33 || bytes.toString("latin1", 12, 16) !== "IHDR") return undefined
+	const width = bytes.readUInt32BE(16)
+	const height = bytes.readUInt32BE(20)
+	const color = bytes[25]
+	if (bytes[24] !== 8 || (color !== 2 && color !== 6) || bytes[28] !== 0) return undefined
+	const channels = color === 6 ? 4 : 3
+	const chunks: Array<Buffer> = []
+	for (let at = 8; at + 8 <= bytes.length;) {
+		const length = bytes.readUInt32BE(at)
+		if (bytes.toString("latin1", at + 4, at + 8) === "IDAT")
+			chunks.push(bytes.subarray(at + 8, at + 8 + length))
+		at += 12 + length
+	}
+	const raw = inflateSync(Buffer.concat(chunks))
+	const stride = width * channels
+	const data = new Uint8Array(stride * height)
+	// Each row says how it was filtered against the row above and the pixel before (PNG's filters 0 to 4).
+	for (let y = 0; y < height; y++) {
+		const filter = raw[y * (stride + 1)] ?? 0
+		for (let i = 0; i < stride; i++) {
+			const at = y * stride + i
+			const left = i >= channels ? (data[at - channels] ?? 0) : 0
+			const up = y > 0 ? (data[at - stride] ?? 0) : 0
+			const corner = i >= channels && y > 0 ? (data[at - stride - channels] ?? 0) : 0
+			const estimate = left + up - corner
+			const near = (value: number) => Math.abs(estimate - value)
+			const paeth =
+				near(left) <= near(up) && near(left) <= near(corner)
+					? left
+					: near(up) <= near(corner)
+						? up
+						: corner
+			const predicted =
+				filter === 1
+					? left
+					: filter === 2
+						? up
+						: filter === 3
+							? Math.floor((left + up) / 2)
+							: filter === 4
+								? paeth
+								: 0
+			data[at] = ((raw[y * (stride + 1) + 1 + i] ?? 0) + predicted) & 255
+		}
+	}
+	return { width, height, channels, data }
+}
+
+/** The page the drawn-after-scrolling check scrolls: three colours of bands under a sticky header. */
+const SCROLLER = `(()=>{document.head.innerHTML="<style>html,body{margin:0}body{height:4000px;background:linear-gradient(rgb(200,0,0) 0 200px,rgb(0,0,200) 200px 400px,rgb(0,160,0) 400px 600px,rgb(200,0,0) 600px)}header{position:sticky;top:0;height:60px;background:rgb(255,0,255);backdrop-filter:blur(8px)}nav{position:fixed;left:0;top:0;width:40px;height:100vh;background:rgb(0,0,0)}</style>";document.body.innerHTML="<header></header><nav></nav>";scrollTo(0,0);return true})()`
+
+/**
+ * A page made behind another tab, as each tab Bark restores at launch is, then shown, pictured twice at
+ * once (a tab's snapshot after its load stops, and again as it is left) and scrolled, is drawn scrolled:
+ * its sticky header at the top of the page and what is under it 300 pixels further down. Chromium takes a
+ * picture of a clip by emulating a viewport over the page and putting back what it found: two at once once
+ * left one emulated, which moved the whole page down by as much as it was scrolled, with black above,
+ * until it reloaded.
+ */
+export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* (page: Page) {
+	const browser = yield* Browser
+	const home = browser.activeTabId()
+	if (home === null) return yield* Effect.die("No tab is in front to come back to")
+	const until = (what: string, ready: () => boolean) =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(30), until: Boolean }),
+			Effect.timeout("10 seconds"),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const behind = browser.openTab(new URL(CHECK_LINK.path, page.url()).href, false, "Today")
+	yield* until("the tab made behind to load", () => {
+		const made = browser.contentsOf(behind)
+		return made !== undefined && made.url().endsWith(CHECK_LINK.path) && !made.isLoading()
+	})
+	const scrolled = browser.contentsOf(behind)
+	if (scrolled === undefined || browser.activeTabId() === behind)
+		return yield* Effect.die("The tab was not made behind")
+	yield* scrolled.run(SCROLLER)
+	browser.run(ShellCommand.cases.SelectTab.make({ id: behind }))
+	yield* until("the tab made behind to be in front", () => browser.activeTabId() === behind)
+	// A page made behind is laid out at its size once it shows.
+	const width = yield* scrolled.run("innerWidth").pipe(
+		Effect.repeat({
+			schedule: Schedule.spaced(40),
+			until: (each) => typeof each === "number" && each >= 100,
+		}),
+		Effect.timeout("10 seconds"),
+		Effect.orElseSucceed(() => 0),
+	)
+	if (typeof width !== "number" || width < 100)
+		return yield* Effect.die("The page shown is " + String(width) + " wide")
+	yield* Effect.sleep("300 millis")
+	yield* Effect.all([scrolled.snapshot(320), scrolled.snapshot(320)], { concurrency: "unbounded" })
+	yield* scrolled.run("scrollTo(0,300);scrollY")
+	yield* Effect.sleep("300 millis")
+	if ((yield* scrolled.run("scrollY")) !== 300) return yield* Effect.die("The page did not scroll")
+	// The engine's own picture of what it draws, which the page's own layout cannot tell.
+	const shot = Option.getOrUndefined(yield* scrolled.capture.pipe(Effect.orDie))
+	const pixels = shot && pngPixels(shot)
+	if (pixels === undefined) return yield* Effect.die("The engine took no picture of the page it can read")
+	const scale = pixels.width / width
+	const colour = (x: number, y: number) => {
+		const at = (Math.round(y * scale) * pixels.width + Math.round(x * scale)) * pixels.channels
+		return [pixels.data[at] ?? 0, pixels.data[at + 1] ?? 0, pixels.data[at + 2] ?? 0]
+	}
+	// Which of the page's colours, or black or white, a pixel is nearest: the engine's picture is in the
+	// screen's colours, not exactly the page's.
+	const PALETTE = {
+		header: [255, 0, 255],
+		red: [200, 0, 0],
+		blue: [0, 0, 200],
+		green: [0, 160, 0],
+		black: [0, 0, 0],
+		white: [255, 255, 255],
+	} as const
+	const nearest = (found: ReadonlyArray<number>) => {
+		const distance = (want: ReadonlyArray<number>) =>
+			found.reduce((sum, value, index) => sum + (value - (want[index] ?? 0)) ** 2, 0)
+		return Object.entries(PALETTE).reduce((best, each) =>
+			distance(each[1]) < distance(best[1]) ? each : best,
+		)[0]
+	}
+	const top = colour(width / 2, 20)
+	const under = colour(width / 2, 150)
+	// At 300 down, 150 points from the top shows the band from 400 to 600 of the page.
+	if (nearest(top) !== "header" || nearest(under) !== "green")
+		return yield* Effect.die(
+			"The page scrolled 300 down is drawn wrongly: its header's place is " +
+				top.join(",") +
+				" and below it " +
+				under.join(","),
+		)
+	browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
+	browser.run(ShellCommand.cases.CloseTab.make({ id: behind }))
+	yield* until(
+		"the tab to be gone",
+		() => browser.activeTabId() === home && browser.contentsOf(behind) === undefined,
+	)
+	console.log("A page made behind, pictured twice at once and scrolled, was drawn scrolled")
 })

@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::c_void,
     io::Write,
     path::PathBuf,
@@ -361,6 +361,9 @@ struct Page {
     /// When the person last answered its question about another app: until `EXTERNAL_QUIET_MS` after,
     /// it asks none, as a page that asks again as soon as it hears no would ask forever.
     external_answered: Option<Instant>,
+    /// The pictures asked of it after the one Chromium is taking (`capture`), or none while it takes none.
+    /// Those still waiting when it goes are answered that they failed.
+    captures: Option<VecDeque<(Rc<Pending>, Option<f64>)>>,
     _observer: Option<Registration>,
 }
 
@@ -1049,6 +1052,7 @@ fn made(id: i64, browser: Browser) {
                     worlds: HashMap::new(),
                     profile: making.profile,
                     external_answered: None,
+                    captures: None,
                     _observer: observer,
                 },
             );
@@ -1564,15 +1568,63 @@ fn script(id: i64, serial: i64, cmd: &Value) {
 }
 
 /// A picture of the page as base64: a PNG, or a JPEG no wider than `max_width` pixels when one is given.
+///
+/// The page takes one at a time, the next once Chromium answered the last. For a clip, Chromium emulates
+/// a viewport over the page and, when the picture is taken, puts back the emulation it found: a picture
+/// asked while another is taken (a tab's snapshot after each load stops, and as it hides) finds the
+/// other's, and puts that back last. The page is then drawn moved down by as much as it is scrolled, with
+/// nothing above, until it reloads.
 fn capture(id: i64, serial: i64, max_width: Option<f64>) {
     let pending = Rc::new(Pending::new(serial));
+    let now = with(|state| {
+        let Some(page) = state.pages.get_mut(&id) else {
+            return Some(pending.clone());
+        };
+        match &mut page.captures {
+            Some(queue) => {
+                queue.push_back((pending.clone(), max_width));
+                None
+            }
+            None => {
+                page.captures = Some(VecDeque::new());
+                Some(pending.clone())
+            }
+        }
+    })
+    .flatten();
+    if let Some(pending) = now {
+        take_picture(id, pending, max_width)
+    }
+}
+
+/// The page's picture was taken, or failed: it takes the next it was asked for, or none.
+fn captured(id: i64) {
+    let next = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        let next = page.captures.as_mut()?.pop_front();
+        if next.is_none() {
+            page.captures = None;
+        }
+        next
+    })
+    .flatten();
+    if let Some((pending, max_width)) = next {
+        take_picture(id, pending, max_width)
+    }
+}
+
+fn take_picture(id: i64, pending: Rc<Pending>, max_width: Option<f64>) {
+    // The next picture is taken once this one is answered, or let go unanswered.
+    let done = Rc::new(Then::new(move || captured(id)));
     let shot = move |id: i64, params: Value, pending: Rc<Pending>| {
+        let done = done.clone();
         devtools(
             id,
             "Page.captureScreenshot",
             params,
             Box::new(move |_, result| {
-                pending.answer(result.map(|shot| shot.get("data").cloned().unwrap_or(Value::Null)))
+                pending.answer(result.map(|shot| shot.get("data").cloned().unwrap_or(Value::Null)));
+                done.run();
             }),
         )
     };
