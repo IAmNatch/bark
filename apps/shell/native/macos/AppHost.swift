@@ -291,6 +291,26 @@ public func command(_ json: UnsafePointer<CChar>) {
     _ = shortcut(event, window: id)
     return
   }
+  // A smoke run's key, typed as a person's is: queued with AppKit, so the keyboard monitor, the menu's
+  // key equivalents and the views' own `performKeyEquivalent:` and `keyDown:` each meet it in turn, and
+  // it goes to whatever has the keyboard. `testShortcut` hands a key to Bark's shortcuts alone.
+  if op == "testKey" && smokeRun, let key = cmd["key"] as? String,
+    let code = cmd["code"] as? UInt16
+  {
+    let flags = testModifiers(cmd["modifiers"] as? String ?? "")
+    for type: NSEvent.EventType in [.keyDown, .keyUp] {
+      if let event = NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: key,
+        charactersIgnoringModifiers: cmd["unmodified"] as? String ?? key, isARepeat: false,
+        keyCode: code)
+      {
+        NSApp.postEvent(event, atStart: false)
+      }
+    }
+    return
+  }
   if op == "testDrawn" && smokeRun {
     reply(cmd["serial"] as? Int ?? 0, drawn(pageHost.view(cmd["page"] as? Int ?? 0)))
     return
