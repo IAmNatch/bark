@@ -2161,9 +2161,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * there is a page to split it with: the overlay's view lays drop targets over the page until the drag
 		 * ends. Favorites stay out of splits, and a page in its own full screen is left alone.
 		 */
+		/**
+		 * The tab a press in the sidebar chose as it went down, and the tab it replaced: until the next choice
+		 * of any tab, however it is made (`select` forgets it), a drag of it from that press is a drag of a tab
+		 * in the background, so it takes the choice back.
+		 */
+		let pressedChoice: { readonly id: TabId; readonly replaced: TabId } | null = null
+
+		const selectTab = (id: TabId, pressed: boolean) => {
+			const replaced = profile.activeTabId
+			const same = tabs.get(id)?.profile === profile
+			select(id)
+			pressedChoice = pressed && same && replaced !== null && replaced !== id ? { id, replaced } : null
+		}
+
 		const beginTabDrag = (id: TabId) => {
 			draggedFrom = tabs.get(id)?.profile ?? null
 			draggedTab = id
+			const choice = pressedChoice
+			pressedChoice = null
+			// Only while the pressed tab is still the one shown: left for another since, by the keyboard or a
+			// link, there is nothing of the press's to take back.
+			if (choice?.id === id && profile.activeTabId === id && tabs.has(choice.replaced))
+				select(choice.replaced)
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
 			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
@@ -2537,14 +2557,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen()))
 		}
 
+		/** Whether this drag of the sidebar's edge hid the sidebar, which a drag back out shows again. */
+		let hiddenByDrag = false
+
 		/**
 		 * A drag of the sidebar's edge stops a show or hide in progress. The page stays where it is in the
 		 * window's views: macOS sends the whole drag to the view it started in, the UI's, even over the page.
+		 * It starts afresh, though the last drag's end never came.
 		 */
-		const beginResize = () => stopAnimation()
+		const beginResize = () => {
+			hiddenByDrag = false
+			stopAnimation()
+		}
 
 		const resize = (width: number) => {
+			if (!prefs.sidebarVisible && hiddenByDrag) {
+				hiddenByDrag = false
+				prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
+				toggleSidebar()
+				return
+			}
 			if (!prefs.sidebarVisible) return
+			// The edge goes where the pointer is, not where a show it brought back would take it.
+			stopAnimation()
 			// Saved once the drag ends (`endResize`).
 			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
 			tabLeft = prefs.sidebarWidth
@@ -2552,7 +2587,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		const endResize = () => saveLayout()
+		/** A drag under 82 hides the sidebar, keeping the width it had when the drag began, as Arc's does. */
+		const hideByDrag = (width: number) => {
+			if (!prefs.sidebarVisible) return
+			hiddenByDrag = true
+			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
+			toggleSidebar()
+		}
+
+		const endResize = () => {
+			// The first time a drag hides the sidebar, a tip says how to get it back; an overlay holds the
+			// toast back, and the tip with it till a drag it can show for.
+			if (hiddenByDrag && !prefs.sidebarVisible && !prefs.sidebarTipShown && overlay === null) {
+				showToast("HidSidebar")
+				prefs = { ...prefs, sidebarTipShown: true }
+			}
+			hiddenByDrag = false
+			saveLayout()
+		}
 
 		/**
 		 * Selects the tab, switching to its profile first when it is another's. A tab in a split brings the
@@ -2561,6 +2613,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const select = (id: TabId) => {
 			const next = tabs.get(id)
 			if (next === undefined) return
+			pressedChoice = null
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
 			if (finding?.tab !== id) closeIfShowing("Find")
 			if (profile.activeTabId !== id) dismissExtensionPopup()
@@ -4612,6 +4665,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									openTab(profile, `view-source:${url}`, true, "Today")
 								}),
 							]),
+				],
+				x,
+				y,
+			)
+		}
+
+		/** A narrow sidebar's "…" (`ShowNavigationMenu`): Reload and Hide Sidebar, which its top row drops. */
+		const navigationMenu = (x: number, y: number) => {
+			const contents = active()
+			showMenu(
+				"Navigation",
+				[
+					MenuItem.Action({
+						label: "Reload",
+						enabled: contents !== undefined,
+						run: () => contents?.reload(),
+					}),
+					MenuItem.Action({ label: "Hide Sidebar", enabled: true, run: toggleSidebar }),
 				],
 				x,
 				y,
@@ -6743,7 +6814,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				RecordShortcut: ({ id }) => recordShortcut(id),
 				PointTabSwitcher: ({ index }) => pointSwitcher(index),
 				EndTabSwitcher: ({ go }) => endSwitcher(go),
-				SelectTab: ({ id }) => select(id),
+				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),
 				CloseTab: ({ id }) => closeAsking(id, true),
 				RemoveTab: ({ id }) => removeTab(id),
 				GoToPinnedPage: ({ id }) => goToPinnedPage(id),
@@ -6849,6 +6920,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					floatingSidebar.show()
 				},
 				HideFloatingSidebar: floatingSidebar.hide,
+				HideSidebarByDrag: ({ width }) => hideByDrag(width),
 				SelectProfile: ({ id }) => {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
@@ -6876,6 +6948,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						? pickedTabsMenu(id, picks, x, y)
 						: tabMenu(id, x, y),
 				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
+				ShowNavigationMenu: ({ x, y }) => navigationMenu(x, y),
 				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
 				EditTheme: ({ backdrop }) => changeThemes(editActiveTheme(themes, backdrop, newThemeId())),
 				PlayHaptic: ({ pattern }) => haptics.play(pattern),

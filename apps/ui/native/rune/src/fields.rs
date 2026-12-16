@@ -1144,6 +1144,238 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_is_chosen_as_the_button_goes_down_and_other_buttons_on_release() {
+        use super::super::{Patch, Tree, view};
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let button = |id: u64, class: &str, left: &str| {
+            node(serde_json::json!({"id":id,"tag":"button","children":[],
+                "attrs":{"events":"click","class":class,"absolute":"1","left":left,"top":"60",
+                    "width":"40","height":"20"}}))
+        };
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1,2,3]})),
+                button(1, "tab-select", "10"),
+                button(2, "favorite-select", "100"),
+                button(3, "icon-button", "200"),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let mut down_then_up = |id: &str| {
+            let (x, y) = rt.find(id).unwrap();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.frame(1. / 60.);
+            let down = std::mem::take(&mut *rt.state.sent.borrow_mut());
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            let up = std::mem::take(&mut *rt.state.sent.borrow_mut());
+            (down, up)
+        };
+        assert_eq!(down_then_up("1"), (vec!["click 1".to_string()], vec![]));
+        assert_eq!(down_then_up("2"), (vec!["click 2".to_string()], vec![]));
+        assert_eq!(down_then_up("3"), (vec![], vec!["click 3".to_string()]));
+    }
+
+    #[test]
+    fn a_tab_dragged_and_let_go_is_chosen_at_the_next_press_or_a_readers() {
+        use super::super::{Patch, Tree, view};
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[2]})),
+                node(serde_json::json!({"id":2,"tag":"div","children":[1],
+                    "attrs":{"events":"dragstart"}})),
+                node(serde_json::json!({"id":1,"tag":"button","children":[],
+                    "attrs":{"events":"click","class":"tab-select","dragSource":"2","absolute":"1",
+                        "left":"10","top":"60","width":"120","height":"20"}})),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let (x, y) = rt.find("1").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        rt.pointer_move(x + 30., y + 30.);
+        rt.frame(1. / 60.);
+        rt.pointer_up(x + 30., y + 30.);
+        rt.frame(1. / 60.);
+        let clicks = |rt: &mut Runtime<Tree>| -> Vec<String> {
+            std::mem::take(&mut *rt.state.sent.borrow_mut())
+                .into_iter()
+                .filter(|sent| sent.starts_with("click"))
+                .collect()
+        };
+        clicks(&mut rt);
+        // A reader's press comes with no mouse-down, so nothing the drag left may stand in its way.
+        assert!(rt.accessibility_action("1", rune::accesskit::Action::Click, None));
+        rt.frame(1. / 60.);
+        assert_eq!(clicks(&mut rt), vec!["click 1".to_string()]);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(clicks(&mut rt), vec!["click 1".to_string()]);
+    }
+
+    #[test]
+    fn a_tab_pressed_with_command_or_shift_is_chosen_on_release_and_says_which() {
+        use super::super::{Patch, Tree, view};
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[2]})),
+                node(serde_json::json!({"id":2,"tag":"div","children":[1],
+                    "attrs":{"events":"dragstart"}})),
+                node(serde_json::json!({"id":1,"tag":"button","children":[],
+                    "attrs":{"events":"click","class":"tab-select","dragSource":"2","absolute":"1",
+                        "left":"10","top":"60","width":"120","height":"20"}})),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let (x, y) = rt.find("1").unwrap();
+        let hold = |rt: &mut Runtime<Tree>, mods: rune::Mods| {
+            rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+        };
+        let take = |rt: &mut Runtime<Tree>| std::mem::take(&mut *rt.state.sent.borrow_mut());
+        for mods in [
+            rune::Mods { cmd: true, ..Default::default() },
+            rune::Mods { shift: true, ..Default::default() },
+        ] {
+            hold(&mut rt, mods);
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.frame(1. / 60.);
+            assert_eq!(take(&mut rt), Vec::<String>::new());
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            let held = if mods.cmd { "click 1 meta" } else { "click 1 shift" };
+            assert_eq!(take(&mut rt), vec![held.to_string()]);
+            // Dragged instead, it is not chosen at all.
+            rt.pointer_down(x, y);
+            rt.frame(1. / 60.);
+            rt.pointer_move(x + 30., y + 30.);
+            rt.frame(1. / 60.);
+            rt.pointer_up(x + 30., y + 30.);
+            rt.frame(1. / 60.);
+            assert!(!take(&mut rt).iter().any(|sent| sent.starts_with("click")));
+            rt.pointer_move(x, y);
+        }
+        // With nothing held it is chosen as the button goes down, as before.
+        hold(&mut rt, rune::Mods::default());
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(take(&mut rt), vec!["click 1".to_string()]);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(take(&mut rt), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_picked_tab_pressed_is_chosen_on_release_so_a_drag_carries_the_picks() {
+        use super::super::{Patch, Tree, view};
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[2]})),
+                node(serde_json::json!({"id":2,"tag":"div","children":[1],
+                    "attrs":{"events":"dragstart"}})),
+                node(serde_json::json!({"id":1,"tag":"button","children":[],
+                    "attrs":{"events":"click","class":"tab-select in-picks","dragSource":"2",
+                        "absolute":"1","left":"10","top":"60","width":"120","height":"20"}})),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let (x, y) = rt.find("1").unwrap();
+        let take = |rt: &mut Runtime<Tree>| std::mem::take(&mut *rt.state.sent.borrow_mut());
+        // A plain click would let the picks go, so the press waits for the button to come up.
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(take(&mut rt), Vec::<String>::new());
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(take(&mut rt), vec!["click 1".to_string()]);
+        // Dragged, the picks go with it and none is chosen.
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        rt.pointer_move(x + 30., y + 30.);
+        rt.frame(1. / 60.);
+        rt.pointer_up(x + 30., y + 30.);
+        rt.frame(1. / 60.);
+        assert!(!take(&mut rt).iter().any(|sent| sent.starts_with("click")));
+    }
+
+    #[test]
+    fn a_drag_of_the_sidebars_edge_outlives_the_sidebar_hiding_under_it() {
+        use super::super::{Patch, Tree, view};
+        use rune::{Env, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let edge = |hidden: bool| {
+            let mut item = node(serde_json::json!({"id":1,"tag":"div","children":[],
+                "attrs":{"class":"sidebar-edge","absolute":"1","left":"100","top":"0","width":"8",
+                    "height":"200"}}));
+            if hidden {
+                item.attrs.insert("hidden".into(), "1".into());
+            }
+            item
+        };
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})),
+                edge(false),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let (x, y) = rt.find("1").unwrap();
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        for step in 1..=3 {
+            rt.pointer_move(x - 10. * step as f32, y);
+            rt.frame(1. / 60.);
+        }
+        // Dragged under 82: the sidebar hides, and its edge with it, while the button is held.
+        rt.update(move |tree, _| {
+            tree.receive(Patch {
+                put: vec![edge(true)],
+                drop: vec![],
+            })
+        });
+        rt.frame(1. / 60.);
+        rt.pointer_move(x + 40., y);
+        rt.frame(1. / 60.);
+        let held = std::mem::take(&mut *rt.state.sent.borrow_mut());
+        assert_eq!(held.first().map(String::as_str), Some("resizeStart 1"));
+        assert!(!held.iter().any(|e| e == "resizeEnd 1"), "{held:?}");
+        assert_eq!(held.last().map(String::as_str), Some("resize 1"));
+        rt.pointer_up(x + 40., y);
+        rt.frame(1. / 60.);
+        assert_eq!(*rt.state.sent.borrow(), ["resizeEnd 1"]);
+        // Let go, a hidden edge is gone again.
+        rt.frame(1. / 60.);
+        assert!(rt.find("1").is_none());
+    }
+
+    #[test]
     fn a_press_the_web_cancels_leaves_the_keyboard_in_the_field() {
         use super::super::{Patch, Tree, view};
         use rune::{Env, Runtime};

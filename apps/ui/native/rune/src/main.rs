@@ -43,6 +43,9 @@ use std::ffi::{c_char, c_void};
 use rustc_hash::FxHashMap as HashMap;
 type Rect = Live<[f32; 4]>;
 
+/// The host's clock for the times it stamps on input.
+static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 use std::{
     ffi::CString,
     io::{self, BufRead},
@@ -264,7 +267,15 @@ struct Tree {
     // just after, leaves the list to them.
     wheeled: Option<std::time::Instant>,
     dragging: bool,
+    // A drag of the sidebar's edge is held: the edge stays drawn while a drag under 82 hides the
+    // sidebar, so the same drag can bring it back.
+    resizing: bool,
     suppress_click: Option<Id>,
+    // The button the pointer went down on, while it is held: a press it runs is the pointer's.
+    down_on: Option<Id>,
+    // A tab or favorite pressed with ⌘ or ⇧ held, and those keys: chosen as the button comes up,
+    // not down, so the press can pick rows rather than switch to one.
+    held_press: Option<(Id, rune::Mods)>,
     // The field that had the keyboard when the pointer last moved over a `holdFocus` part.
     kept: Option<Id>,
     targets: RefCell<Vec<(Id, Rect)>>,
@@ -822,7 +833,8 @@ impl Tree {
                         && !item.attrs.contains_key("words")
                         && (!child.attrs.contains_key("hidden")
                             || child.attrs.contains_key("layer")
-                            || (self.sidebar_left.is_some() && child.class("sidebar")))
+                            || (self.sidebar_left.is_some() && child.class("sidebar"))
+                            || (self.resizing && child.class("sidebar-edge")))
                         && !self.swapped_out(child)
                 })
                 .map(move |&n| {
@@ -1333,14 +1345,23 @@ impl Tree {
                 let listens = handles("keydown");
                 let option = attr("option").is_some();
                 let hold = attr("holdFocus").is_some();
+                // A tab or favorite pressed with ⌘ or ⇧ waits for the button to come up, which only
+                // its drag sees (`held_press`); one that cannot be dragged is chosen at once. So does
+                // a picked tab pressed at all: its click would let go of the picks its drag carries.
+                let waits = (class("tab-select") || class("favorite-select"))
+                    && (attr("dragSource").is_some() || handles("dragstart"));
+                let in_picks = class("in-picks");
                 // A row that only listens for clicks is not a Tab stop in HTML either.
                 let stop = fields::tab_stop(&item.tag, attr("tabindex"), attr("option").is_some());
                 el = el
                     .focusable(stop.is_some())
                     .tab_index(stop.unwrap_or_default())
                     .on_press_tx(move |s: &mut Tree, tx| {
-                        if s.suppress_click.take() != Some(id) {
-                            s.activate_with(id, tx.mods())
+                        let mods = tx.mods();
+                        if waits && s.down_on == Some(id) && (mods.cmd || mods.shift || in_picks) {
+                            s.held_press = Some((id, mods));
+                        } else if s.suppress_click.take() != Some(id) {
+                            s.activate_with(id, mods)
                         }
                         // The web cancelled this press's `mousedown`, so the field kept the
                         // keyboard. A Tab stop here took it at the press: hand it back.
@@ -1380,10 +1401,20 @@ impl Tree {
                         tx.live_only();
                         true
                     });
-                if !env.reduced_motion
-                    && (class("favorite-select") || attr("widgetButton").is_some())
-                {
-                    el = el.press_scale(0.96)
+                // A tab is chosen as the button goes down, as Arc's is, not on release: the
+                // page is on its way while the finger is still on the row. Rows give a little
+                // under the press, Favorites' tiles a little more, as Arc's do.
+                if class("tab-select") || class("favorite-select") {
+                    el = el.press_on_down()
+                }
+                if !env.reduced_motion {
+                    if class("favorite-select") {
+                        el = el.press_scale(0.99)
+                    } else if class("tab-select") {
+                        el = el.press_scale(0.992)
+                    } else if attr("widgetButton").is_some() {
+                        el = el.press_scale(0.96)
+                    }
                 }
                 if hold {
                     // Rune has no hook for a press going down, so note who has the keyboard
@@ -1641,14 +1672,28 @@ impl Tree {
             })
         } else if class("sidebar-edge") {
             el = el.cursor(Cursor::ResizeColumn).no_window_drag().on_drag(
-                move |_: &mut Tree, d, tx| {
+                move |s: &mut Tree, d, tx| {
                     let kind = match d.phase {
                         Phase::Down => "resizeStart",
                         Phase::Move => "resize",
                         Phase::Up => "resizeEnd",
                     };
-                    println!("event {}", json!({"id":id,"kind":kind,"x":d.dx}));
-                    tx.live_only()
+                    s.resizing = !matches!(d.phase, Phase::Up);
+                    // When the pointer was read, for the drag's speed: a slow one snaps to 228
+                    // (`sidebar-resize.ts`). Moves a frame takes together keep their own times.
+                    let read = tx.input_time().unwrap_or_else(std::time::Instant::now);
+                    // The first reading starts the clock, so none comes before it.
+                    let epoch = *EPOCH.get_or_init(|| read);
+                    let at = read.saturating_duration_since(epoch).as_secs_f64() * 1000.;
+                    #[cfg(test)]
+                    s.sent.borrow_mut().push(format!("{kind} {id}"));
+                    println!("event {}", json!({"id":id,"kind":kind,"x":d.dx,"at":at}));
+                    // Let go, an edge the drag kept drawn while hidden is taken away.
+                    if matches!(d.phase, Phase::Up) {
+                        tx.instant()
+                    } else {
+                        tx.live_only()
+                    }
                 },
             )
         } else if let Some(source) = attr("dragSource")
@@ -1656,10 +1701,15 @@ impl Tree {
             .or_else(|| handles("dragstart").then_some(id))
         {
             // Rune captures the innermost press target. Forward a real drag to the row
-            // that owns it, keeping short movements as clicks on its button.
+            // that owns it, keeping short movements as clicks on its button. A button that
+            // acts as it goes down has no release click to keep from the drag's end, and a
+            // reader's press or Space, which come with no mouse-down, would find it in the way.
+            let on_down = class("tab-select") || class("favorite-select");
             el = el.on_drag(move |s: &mut Tree, d, tx| match d.phase {
                 Phase::Down => {
                     s.suppress_click = None;
+                    s.held_press = None;
+                    s.down_on = Some(id);
                     tx.live_only()
                 }
                 Phase::Move if !s.dragging && d.dx.hypot(d.dy) < 4. => tx.live_only(),
@@ -1674,7 +1724,11 @@ impl Tree {
                     }
                 }
                 Phase::Up if s.dragging => {
-                    s.suppress_click = Some(id);
+                    s.down_on = None;
+                    s.held_press = None;
+                    if !on_down {
+                        s.suppress_click = Some(id);
+                    }
                     if !d.cancelled() {
                         s.drop_at("drop", d.window_point())
                     }
@@ -1682,7 +1736,17 @@ impl Tree {
                     s.event(source, "dragend");
                     tx.instant()
                 }
-                Phase::Up => tx.live_only(),
+                Phase::Up => {
+                    s.down_on = None;
+                    // Let go where it went down, a press held for ⌘ or ⇧ chooses the tab now.
+                    if let Some((pressed, mods)) = s.held_press.take()
+                        && pressed == id
+                        && !d.cancelled()
+                    {
+                        s.activate_with(id, mods)
+                    }
+                    tx.live_only()
+                }
             })
         }
         el = match attr("align") {

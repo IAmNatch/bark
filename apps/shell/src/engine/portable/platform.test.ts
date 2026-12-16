@@ -770,6 +770,130 @@ describe("What a portable host cannot do", () => {
 			{ desktop: { drawsMenus: true } },
 		))
 
+	it("hides the sidebar dragged under its least keeping its width, and tells how to get it back once", () =>
+		withBrowser(
+			(browser) =>
+				Effect.sync(() => {
+					const drag = (...steps: ReadonlyArray<ShellCommand>) => {
+						browser.run(ShellCommand.cases.BeginSidebarResize.make({}))
+						for (const step of steps) browser.run(step)
+						browser.run(ShellCommand.cases.EndSidebarResize.make({}))
+					}
+					// Dragged under and back out in one drag, it shows again at the pointer, with no tip.
+					drag(
+						ShellCommand.cases.ResizeSidebar.make({ width: 240 }),
+						ShellCommand.cases.HideSidebarByDrag.make({ width: 300 }),
+						ShellCommand.cases.ResizeSidebar.make({ width: 250 }),
+					)
+					expect(browser.state()).toMatchObject({ sidebarVisible: true, sidebarWidth: 250 })
+					expect(browser.state().toast).toBeNull()
+					drag(ShellCommand.cases.HideSidebarByDrag.make({ width: 300 }))
+					expect(browser.state()).toMatchObject({ sidebarVisible: false, sidebarWidth: 300 })
+					expect(browser.state().toast?.kind).toBe("HidSidebar")
+					browser.runUserAction("ToggleSidebar", "Ui")
+					expect(browser.state()).toMatchObject({ sidebarVisible: true, sidebarWidth: 300 })
+					browser.run(ShellCommand.cases.ShowNavigationMenu.make({ x: 120, y: 30 }))
+					const menu = browser.state().menu
+					expect(menu).toMatchObject({ label: "Navigation", x: 120, y: 30 })
+					expect(
+						menu?.items.flatMap((each) => (each._tag === "Action" ? [each.label] : [])),
+					).toEqual(["Reload", "Hide Sidebar"])
+					if (menu) browser.run(ShellCommand.cases.DismissMenu.make({ menu: menu.id }))
+					const tip = browser.state().toast?.id
+					drag(ShellCommand.cases.HideSidebarByDrag.make({ width: 250 }))
+					expect(browser.state().sidebarVisible).toBe(false)
+					// The tip is not shown a second time.
+					expect(browser.state().toast?.id ?? null).toBe(tip ?? null)
+				}),
+			{ desktop: { drawsMenus: true } },
+		))
+
+	it("keeps the sidebar's tip for a drag that hides it with no overlay over the window", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const hide = () => {
+					browser.run(ShellCommand.cases.BeginSidebarResize.make({}))
+					browser.run(ShellCommand.cases.HideSidebarByDrag.make({ width: 300 }))
+					browser.run(ShellCommand.cases.EndSidebarResize.make({}))
+				}
+				browser.runUserAction("ShowSettings", "Ui")
+				hide()
+				expect(browser.state().toast).toBeNull()
+				browser.run(ShellCommand.cases.CloseOverlay.make({}))
+				browser.run(ShellCommand.cases.FinishedOverlayExit.make({}))
+				browser.runUserAction("ToggleSidebar", "Ui")
+				hide()
+				expect(browser.state().toast?.kind).toBe("HidSidebar")
+			}),
+		))
+
+	it("starts each drag of the sidebar's edge afresh, though the last one never said it ended", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				// A drag hides the sidebar, and its end is lost (the window lost the pointer).
+				browser.run(ShellCommand.cases.BeginSidebarResize.make({}))
+				browser.run(ShellCommand.cases.HideSidebarByDrag.make({ width: 300 }))
+				browser.runUserAction("ToggleSidebar", "Ui")
+				browser.runUserAction("ToggleSidebar", "Ui")
+				expect(browser.state().sidebarVisible).toBe(false)
+				// The next drag that reads a width does not show the sidebar hidden by ⌘S.
+				browser.run(ShellCommand.cases.BeginSidebarResize.make({}))
+				browser.run(ShellCommand.cases.ResizeSidebar.make({ width: 250 }))
+				browser.run(ShellCommand.cases.EndSidebarResize.make({}))
+				expect(browser.state().sidebarVisible).toBe(false)
+			}),
+		))
+
+	it("takes back a press's choice of a tab when the press becomes a drag of it", () =>
+		withBrowser((browser) =>
+			Effect.sync(() => {
+				const behind = browser.openTab("https://behind.example/", false, "Today")
+				const shown = browser.openTab("https://shown.example/", true, "Today")
+				const press = (id: typeof shown) =>
+					browser.run(ShellCommand.cases.SelectTab.make({ id, pressed: true }))
+				// Pressed and dragged to the page's edge: the page shown stays, and the edges offer Split View.
+				press(behind)
+				expect(browser.activeTabId()).toBe(behind)
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: behind }))
+				expect(browser.activeTabId()).toBe(shown)
+				expect(browser.state().overlay).toMatchObject({ _tag: "SplitDrop", tab: behind })
+				browser.run(ShellCommand.cases.EndedTabDrag.make({}))
+				// Pressed and dragged to another place in the list: it moves, and the page shown stays.
+				press(behind)
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: behind }))
+				browser.run(ShellCommand.cases.MoveTab.make({ id: behind, zone: "Today", index: 1 }))
+				browser.run(ShellCommand.cases.EndedTabDrag.make({}))
+				expect(browser.activeTabId()).toBe(shown)
+				// Pressed and let go: it is chosen, and stays chosen however the next drag goes.
+				press(behind)
+				expect(browser.activeTabId()).toBe(behind)
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: shown }))
+				browser.run(ShellCommand.cases.EndedTabDrag.make({}))
+				expect(browser.activeTabId()).toBe(behind)
+				// A choice made otherwise, by the keyboard or the palette, is never taken back.
+				browser.run(ShellCommand.cases.SelectTab.make({ id: shown }))
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: shown }))
+				expect(browser.activeTabId()).toBe(shown)
+				// Pressed and let go, then left for another tab some other way (here a link opening in front):
+				// a later drag of it, with ⌘ or ⇧ held, so with no press of its own, leaves the page where it is.
+				press(behind)
+				const front = browser.openTab("https://front.example/", true, "Today")
+				expect(browser.activeTabId()).toBe(front)
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: behind }))
+				expect(browser.activeTabId()).toBe(front)
+				browser.run(ShellCommand.cases.EndedTabDrag.make({}))
+				// Nor when it was left and gone back to by the keyboard (Next Tab, Previous Tab): that choice is
+				// no press's.
+				press(behind)
+				browser.run(ShellCommand.cases.RunAction.make({ id: "NextTab" }))
+				expect(browser.activeTabId()).not.toBe(behind)
+				browser.run(ShellCommand.cases.RunAction.make({ id: "PreviousTab" }))
+				expect(browser.activeTabId()).toBe(behind)
+				browser.run(ShellCommand.cases.BeganTabDrag.make({ id: behind }))
+				expect(browser.activeTabId()).toBe(behind)
+			}),
+		))
+
 	it("gives a menu drawn over a peek the keyboard, and the page it back as the menu closes", () =>
 		withBrowser(
 			(browser, memory) =>

@@ -47,8 +47,12 @@ export const ShellCommand = Schema.TaggedUnion({
 	OpenTab: { input: Schema.String },
 	/** Opens the typed address or search in a new Little Arc (⌥⌘N's palette). */
 	OpenLittleArc: { input: Schema.String },
-	/** Selects the tab, and its profile when that is not the active one. */
-	SelectTab: { id: TabId },
+	/**
+	 * Selects the tab, and its profile when that is not the active one. `pressed`: the sidebar chose it as
+	 * the button went down, so a drag of it that starts from the press takes the choice back
+	 * (`BeganTabDrag`).
+	 */
+	SelectTab: { id: TabId, pressed: Schema.optionalKey(Schema.Boolean) },
 	/**
 	 * Closes the tab. A Favorite or Pinned one keeps its place, as Arc's Close and Keep Pinned does: it
 	 * unloads and goes back to its pinned page.
@@ -211,6 +215,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	ShowFloatingSidebar: {},
 	/** The pointer went well past the floating sidebar: it slides away again. */
 	HideFloatingSidebar: {},
+	/**
+	 * The drag of the sidebar's edge went under 82: the sidebar hides, keeping `width`, the one it had when
+	 * the drag began. A `ResizeSidebar` in the same drag brings it back.
+	 */
+	HideSidebarByDrag: { width: Schema.Int },
 	/** Makes the profile the active one: the sidebar swiped or its dot was clicked. */
 	SelectProfile: { id: ProfileId },
 	/** Opens the profile's native menu (icon, colour, delete) at `x`, `y`, where it was right-clicked. */
@@ -240,6 +249,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	},
 	/** Opens the rest of the active tab's site controls (site data, actual size) as a menu at `x`, `y`. */
 	ShowSiteMenu: { x: Schema.Int, y: Schema.Int },
+	/**
+	 * Opens what a narrow sidebar's top row has no room for (Reload, Hide Sidebar) as a menu at `x`, `y`,
+	 * from its "…".
+	 */
+	ShowNavigationMenu: { x: Schema.Int, y: Schema.Int },
 	SelectTheme: { id: ThemeId },
 	/**
 	 * Replaces the backdrop the active theme shows in the current appearance. A preset is never changed:
@@ -344,7 +358,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	OpenLittleArcInWindow: { id: LittleArcId },
 	/**
 	 * A tab started being dragged in the sidebar: while it is, the page takes it at its edges to show it
-	 * in Split View beside what is there (`Overlay.SplitDrop`).
+	 * in Split View beside what is there (`Overlay.SplitDrop`). A press that chose the tab as it went down
+	 * is taken back first, so the page that showed before the press shows again.
 	 */
 	BeganTabDrag: { id: TabId },
 	/** The drag ended, dropped or not; the page's edges stop taking it. */
