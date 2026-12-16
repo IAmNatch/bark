@@ -1382,6 +1382,16 @@ fn media_said(id: i64, said: &str) {
         ),
         // Whether a frame is heard (`sound.rs`).
         Some("sound") => sound::said(id, said.get("payload")),
+        // Widevine failing in a frame (`widevine-page.ts`), for the shell to move the site to WebKit.
+        Some("widevine") => {
+            if let Some(failure) = said.get("payload").filter(|failure| failure.is_object()) {
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:widevine", "payload": failure }),
+                )
+            }
+        }
         _ => {}
     }
 }

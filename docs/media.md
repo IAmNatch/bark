@@ -24,3 +24,65 @@ Protected video (Prime Video, Netflix, Disney+) uses Widevine DRM: Bark ships ca
 (`+wvcus`), waits for Widevine's CDM (`components.whenReady()` in `ElectronEngine.ts`), VMP-signs packaged
 macOS and Windows builds with castLabs EVS, and grants `Bark Helper.app` `disable-library-validation` on
 macOS so Google's signed CDM loads under the hardened runtime.
+
+## Protected media in WebKit
+
+The big streaming services refuse a Chromium without Widevine's Verified Media Path, or play it at low
+quality, and every one of them serves FairPlay to Safari. So with both engines in the window
+([engines](engines.md#pages-in-chromium)), their players open in WebKit, which plays FairPlay, and a site
+whose Widevine fails in Chromium moves there by itself. WebKit's pages say they are Safari
+(`Version/<Safari's version> Safari/605.1.15`, `safariToken` in `PageEngine.swift`), since the services
+choose their DRM by browser. The rules are in [`site-engines.ts`](../apps/shell/src/site-engines.ts), after
+Cra's `ProtectedMediaSites`.
+
+- **The services' players** open in WebKit: `open.spotify.com`, `netflix.com`, `primevideo.com`,
+  `disneyplus.com`, `max.com`, `hbomax.com`, `tv.apple.com`, `music.apple.com`, `hulu.com`, `peacocktv.com`,
+  `paramountplus.com`, `listen.tidal.com`, `www.deezer.com`, `crunchyroll.com`, `hotstar.com`,
+  `jiohotstar.com`, Joyn (`joyn.de`, `.at`, `.ch`) and Rakuten TV (`rakuten.tv`). A host covers its
+  subdomains. They are the players, not whole domains: other sites sign in with Spotify, Tidal and Deezer
+  through `accounts.spotify.com`, `login.tidal.com` and `connect.deezer.com`, and a sign-in has to finish in
+  the engine it started in. Amazon has path rules: Prime Video at `amazon.<store>/gp/video` and Amazon Music
+  at `music.amazon.<store>`, for Amazon's twelve stores that serve them there; Amazon's shop and its sign-in
+  stay in Chromium, and a choice for Prime Video (kept as `amazon.com/gp/video`) leaves the shop alone.
+- **A site whose Widevine fails** moves to WebKit as if it were listed. Every frame of a Chromium page runs
+  a script before the page's own ([`widevine-page.ts`](../apps/shell/src/engine/chromium/widevine-page.ts),
+  installed with the media player's), which wraps the page's Encrypted Media Extensions and watches
+  playback only: keys of Widevine that a `<video>` or `<audio>` element was given (`setMediaKeys`), and
+  then the licence refused (`MediaKeySession.update` rejected), every key `output-restricted` or
+  `internal-error`, a licence request unanswered for 10 seconds while its session stays open, or the session
+  closed before its licence came while no licence had worked in the frame yet (SoundCloud's player, which
+  is refused with a 403 it never hands the session, closes the session and tries the next track). A page
+  that only asks for Widevine, as fingerprinting scripts do, a session no element plays, a track skipped
+  after a licence worked, and a film that plays (one usable key is enough) tell nothing. Each session tells
+  once, through the media player's binding (`widevine` there, `bark:widevine` to the shell), which the shell
+  decodes (`WidevineFailure`) before it believes it.
+- **The move**: the site is kept in WebKit in `site-engines.json`, and the tab's page opens again in WebKit
+  at its address, in its place, with the site's cookies, which both engines share through the profile's
+  store (`hybrid.ts`), so it arrives signed in. Other tabs of the site move when they next load a page of
+  it. Not from the Private profile, which keeps nothing, not for a site the person has chosen an engine
+  for, and not for a mixed site (below).
+- **Telling**: as a site moves, a toast says so ("Moved soundcloud.com to WebKit for its video") for six
+  seconds, three times a shortcut's toast. That is once a site: moved, its pages are WebKit's and fail in
+  Chromium no more, and taken back it is kept in Chromium. A move from a tab in the background, or under
+  an overlay, shows no toast; Site Controls' row says where the site is.
+- **Taking it back**: Site Controls' WebKit row (on for a site in WebKit) moves the site and the tab back to
+  Chromium, and keeps it there: its Widevine failing moves it no more. Turned on again, the site is back in
+  WebKit; a listed service turned back on is listed again rather than chosen. The same switch is in
+  Settings ▸ General.
+- **Mixed sites**: YouTube (without `music.youtube.com`) and Fandango at Home (`athome.fandango.com`) have
+  bought and rented films among ordinary videos, and moving them whole would take every page's extensions
+  for a few films. Their Widevine failing moves nothing.
+
+**Not seen:** a player frame from another site. It runs in another renderer process, and the script goes in
+through the page's own DevTools session (`Page.addScriptToEvaluateOnNewDocument` in
+`apps/shell/native/chromium`), which does not reach it; that needs the session to attach to such frames, or
+the script to be injected from the renderer. A player frame of the page's own site runs the script, and its
+failure counts for its page.
+
+Tested by the rules' table tests (`site-engines.test.ts`), the script on a stand-in of the Encrypted Media
+Extensions (`widevine-page.test.ts`), a Play test of the move, its toast and Site Controls' row
+(`WidevineHandoff.play.test.ts`), and the smoke run (`checkWidevineHandoff`), whose check site has a Clear
+Key player (`CHECK_WIDEVINE` in [`check.ts`](../apps/shell/src/engine/trial/check.ts)) that the run watches
+as Widevine (`BARK_WIDEVINE_KEY_SYSTEMS=org.w3.clearkey`): its licence refused in Chromium, the tab reopens
+in WebKit and says so, and the switch takes it back. No real DRM and no account are needed. Whether a real
+service that is not listed moves and then plays needs an account, and is checked by hand.

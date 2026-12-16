@@ -13,6 +13,7 @@
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
 import {
+	actionAvailable,
 	BOOST_COLORS,
 	BOOST_FONTS,
 	BOOST_TINTS,
@@ -70,6 +71,7 @@ const SiteControlsMessage = UiSchema.TaggedEnum({
 	ClickedAddExtension: {},
 	ClickedPermission: { permission: SitePermission },
 	ClickedSound: {},
+	ClickedEngine: {},
 	ClickedZoomOut: {},
 	ClickedZoomIn: {},
 	ClickedMore: { x: Schema.Finite, y: Schema.Finite },
@@ -237,6 +239,25 @@ const PermissionRow = (h: H, permission: SitePermission, site: Site) => {
 }
 
 /**
+ * Which engine the site opens in, where both share the window: on for WebKit, whether the site is a
+ * streaming service's, the person moved it, or its Widevine failed in Chromium and it moved by itself. A
+ * press moves the site and the tab to the other engine, and a site taken back to Chromium stays there.
+ */
+const EngineRow = (h: H, browser: BrowserState) => {
+	const trial = browser.engineTrial
+	if (trial?.sameWindow !== true || !actionAvailable("ToggleSiteEngine", browser)) return null
+	const webKit = trial.siteEngine === "WebKit"
+	return h.button
+		.class("site-row", webKit && "on")
+		.attrs({
+			"aria-pressed": String(webKit),
+			title: "Open this site in WebKit, which plays protected video",
+		})
+		.on("click", SiteControlsMessage.ClickedEngine())
+		.children(RowContent(h, "switch", "WebKit", webKit ? "On" : "Off"))
+}
+
+/**
  * What the engine cannot hold a site to (its permissions, its sound) has no row to promise it. Opening
  * another app is the browser's own question on every engine, so what was answered can always be undone.
  */
@@ -256,6 +277,7 @@ const Settings = (h: H, site: Site, browser: BrowserState) =>
 				.children(
 					RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On"),
 				),
+		EngineRow(h, browser),
 		h.div.class("site-row", site.zoom !== 100 && "on").children(
 			RowContent(h, "zoom", "Zoom", `${site.zoom}%`),
 			h.div.class("site-zoom").children(
@@ -618,6 +640,7 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 					)
 		},
 		ClickedSound: ($) => $.run(send(ShellCommand.cases.ToggleSiteMuted.make({}))),
+		ClickedEngine: ($) => $.run(runAction("ToggleSiteEngine")),
 		ClickedZoomOut: ($) => $.run(send(ShellCommand.cases.ZoomSite.make({ direction: "Out" }))),
 		ClickedZoomIn: ($) => $.run(send(ShellCommand.cases.ZoomSite.make({ direction: "In" }))),
 		ClickedMore: ($, { x, y }) =>

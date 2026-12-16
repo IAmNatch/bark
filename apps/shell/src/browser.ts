@@ -17,9 +17,12 @@ import { switchedHistory, webAddress } from "./web-address.ts"
 import {
 	bothEngines,
 	engineOf,
+	movedToWebKit,
 	savedSiteEngines,
 	type SiteEngineChoices,
+	siteOf as engineSiteOf,
 	toggledEngine,
+	widevineFailureMoves,
 } from "./site-engines.ts"
 import {
 	ACTIONS,
@@ -52,6 +55,7 @@ import {
 	NEW_FOLDER_NAME,
 	type MediaAction,
 	MediaReport,
+	WidevineFailure,
 	type NowPlaying,
 	type LittleArc,
 	LITTLE_ARC_TOOLBAR_HEIGHT,
@@ -374,6 +378,8 @@ const CLEAR_BACKGROUND = "#00000000"
 
 /** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
 const TOAST_MS = 2000
+/** How long a toast that explains a move the person did not ask for shows (`MovedToWebKit`). */
+const EXPLAINING_TOAST_MS = 6000
 const TOAST_EXIT_MS = 200
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
@@ -448,6 +454,7 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"SetModState",
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
+const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
@@ -1005,29 +1012,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const canHandoff = () =>
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
-		/** The engine the origin's pages open in: by the site's rule in one window, by the toggle otherwise. */
-		const siteEngine = (origin: string): EngineName =>
+		/** The engine the page's site opens in: by the site's rule in one window, by the toggle otherwise. */
+		const siteEngine = (page: URL): EngineName =>
 			hybrid
-				? engineOf(siteEngines, origin, bothEngines)
-				: chromiumSites.has(origin)
+				? engineOf(siteEngines, page.href, bothEngines)
+				: chromiumSites.has(page.origin)
 					? "Chromium"
 					: "WebKit"
 		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
 		const engineForAddress = (input: string): EngineName => {
 			const url = webAddress(input)
-			return url ? engineOf(siteEngines, url.origin, bothEngines) : "Chromium"
+			return url ? engineOf(siteEngines, url.href, bothEngines) : "Chromium"
 		}
 		const engineOfTab = (open: OpenTab): EngineName => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
 			if (!trial) return {}
-			const origin = trialPage()?.origin ?? null
+			const page = trialPage()
 			const shown = shownTab()
 			return {
 				engineTrial: {
 					current: handoff?.current ?? (shown ? engineOfTab(shown) : "Chromium"),
 					sameWindow: hybrid !== undefined,
-					origin,
-					siteEngine: origin === null ? null : siteEngine(origin),
+					origin: page?.origin ?? null,
+					siteEngine: page === undefined ? null : siteEngine(page),
 				},
 			}
 		}
@@ -1059,11 +1066,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
 				return publish()
 			}
-			siteEngines = toggledEngine(siteEngines, page.origin)
+			siteEngines = toggledEngine(siteEngines, page.href)
 			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
 			const open = shownTab()
-			if (open && engineOfTab(open) !== siteEngine(page.origin)) switchPage(open, page.href)
+			if (open && engineOfTab(open) !== siteEngine(page)) switchPage(open, page.href)
 			else publish()
+		}
+		/**
+		 * A Chromium tab's Widevine failed (`widevine-page.ts`): its site plays in WebKit from now on, signed
+		 * in, unless the person keeps it in Chromium, and the tab's page opens again there at its address.
+		 * A toast says why, where it can be seen; Site Controls takes the site back.
+		 */
+		const widevineFailed = (open: OpenTab) => {
+			const url = urlOf(open)
+			if (!hybrid || !usesChromium(open)) return
+			if (!widevineFailureMoves(siteEngines, url, open.profile)) return
+			siteEngines = movedToWebKit(siteEngines, url)
+			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+			switchPage(open, url)
+			// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
+			if (!isShown(open.id) || !showToast("MovedToWebKit", engineSiteOf(url))) publish()
 		}
 
 		let syncStatus: SyncStatus | undefined
@@ -2201,12 +2223,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
-		const showToast = (kind: ToastKind) => {
+		/** Shows a toast, and says whether it shows: an overlay over the page takes its place. */
+		const showToast = (kind: ToastKind, site?: string) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return
+			if (overlay !== null) return false
 			lastToastId += 1
-			toast = { id: lastToastId, kind }
-			placeToast(false)
+			toast = { id: lastToastId, kind, ...(site !== undefined && { site }) }
+			placeToast(false, kind === "MovedToWebKit" ? EXPLAINING_TOAST_MS : TOAST_MS)
+			return true
 		}
 
 		/**
@@ -2217,13 +2241,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay !== null) return
 			if (toast?.kind !== "Zoomed") lastToastId += 1
 			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true)
+			placeToast(true, TOAST_MS)
 		}
 
-		const placeToast = (inCorner: boolean) => {
+		const placeToast = (inCorner: boolean, showFor: number) => {
 			const moved = toastInCorner !== inCorner
 			toastInCorner = inCorner
-			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
+			toastTimer.restart(showFor, Effect.sync(hideToast))
 			fitToast()
 			// Already fitted to a toast in the other place, the view moves to this one's.
 			if (moved && overlayFits === "Toast") layout()
@@ -5991,6 +6015,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
 			publish()
+		})
+		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
+		// (`widevine-page.ts`), decoded before use.
+		yield* onMessages(Channel.widevine, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open === undefined || open.contents !== page || tearingDown()) return
+			if (Option.isSome(decodeWidevineFailure(payload))) widevineFailed(open)
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.

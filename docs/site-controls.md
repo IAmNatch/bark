@@ -6,7 +6,11 @@ The sliders button in the address bar opens a popover over the page, in the same
 palette: share, copy link, screenshot (to the clipboard and Downloads) and developer tools; the extensions,
 each with a pin that decides whether its button also shows in the address bar (`extensions.json` in the
 profile); and the site's camera, microphone, location, notifications and Apps, opening links in other
-apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound and zoom.
+apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, the engine
+and zoom. The engine's row, where Chromium and WebKit share the window, is on while the site opens in
+WebKit, and a press moves the site and the tab to the other engine; a site moved to WebKit because its
+Widevine failed is taken back to Chromium here, and stays there ([Protected media in
+WebKit](media.md#protected-media-in-webkit)).
 Its "…" opens the rest (clearing the site's data, resetting its permissions, actual size, reloading
 without the cache, the page's source) as a menu over the popover. Like a tab's and a folder's menu in the
 sidebar, it is Bark's own (`Menu.ts`), not the system's: the arrow keys, Home, End, Enter and Space move
