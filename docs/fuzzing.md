@@ -53,7 +53,7 @@ below the button.
 
 ## The host fuzzer
 
-`bun run dev --fuzz` builds and runs the real Rune host as the smoke run does, hidden and offscreen, and
+`bun run dev --fuzz` builds and runs the real Rune host as the smoke run does, headless and offscreen, and
 after the first launch takes random steps in each engine (`apps/shell/src/engine/trial/fuzz.ts`): tabs
 opened in front and behind, closed and selected by shortcut, the pointer moved over the page and the
 shell, a key typed into the page, a page scrolled and captured, the palette opened with ⌘T and closed

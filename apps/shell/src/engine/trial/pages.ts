@@ -579,14 +579,25 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	if (!click) return console.log("No window on screen: ⌘-click and Web Audio were not checked")
 
 	// The overlay's view lets the page have the pointer a moment after the state says a prompt went,
-	// so a press is made again until the page has felt one.
-	const press = (keys?: { readonly command: boolean; readonly shift: boolean }) =>
-		page.run("window.barkCheckPress=false;true").pipe(
+	// so a press is made again until the page has felt one, or until what it does is `done`. Each is
+	// given a second first: a Chromium page may feel one later than a quarter of a second, and a ⌘-click
+	// pressed again opened a second tab after the first was closed, in front of the next check.
+	const press = (
+		keys?: { readonly command: boolean; readonly shift: boolean },
+		done: () => boolean = () => false,
+	) => {
+		const felt = Effect.suspend(() =>
+			done() ? Effect.succeed(true) : page.run("window.barkCheckPress===true"),
+		).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (said) => said === true }),
+			Effect.timeout("1 second"),
+			Effect.orElseSucceed(() => false),
+		)
+		return page.run("window.barkCheckPress=false;true").pipe(
 			Effect.andThen(
 				Effect.sync(() => click(page, 80, 40, keys)).pipe(
-					Effect.andThen(Effect.sleep(250)),
-					Effect.andThen(page.run("window.barkCheckPress===true")),
-					Effect.repeat({ until: (felt) => felt === true }),
+					Effect.andThen(felt),
+					Effect.repeat({ until: (said) => said === true }),
 				),
 			),
 			Effect.timeout("10 seconds"),
@@ -594,13 +605,14 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 				Effect.sync(() => console.error("Timed out waiting for the page to feel a press")),
 			),
 		)
+	}
 	const opened = new URL(CHECK_LINK.path, address).href
 	const others = () => browser.state().tabs.filter((each) => each.id !== home && each.url === opened)
 	yield* page.run(
 		`(()=>{const a=document.createElement("a");a.id="bark-check-press";a.href=${JSON.stringify(opened)};a.style.cssText=${JSON.stringify(TARGET)};a.addEventListener("click",()=>{window.barkCheckPress=true});document.body.appendChild(a);return true})()`,
 	)
 	for (const shift of [false, true]) {
-		yield* press({ command: true, shift })
+		yield* press({ command: true, shift }, () => others().length > 0)
 		yield* until(shift ? "⇧⌘-click to open a tab in front" : "⌘-click to open a tab behind", () => {
 			const front = others().some((each) => each.id === browser.activeTabId())
 			return others().length > 0 && front === shift
@@ -609,6 +621,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 		for (const other of others()) browser.run(ShellCommand.cases.CloseTab.make({ id: other.id }))
 		yield* settled
 	}
+	yield* page.run(`(()=>{document.getElementById("bark-check-press").remove();return true})()`)
 	console.log("⌘-click opened its link in a tab behind, ⇧⌘-click in a tab in front")
 
 	// Web Audio is heard by WebKit alone: CEF says a page plays only to an `AudioHandler`, which takes the
@@ -618,7 +631,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 
 	// A tone too quiet to hear, which WebKit still counts as playing.
 	yield* page.run(
-		`(()=>{document.getElementById("bark-check-press").remove();const b=document.createElement("button");b.id="bark-check-press";b.style.cssText=${JSON.stringify(TARGET)};b.onclick=()=>{window.barkCheckPress=true;const audio=new AudioContext();const tone=audio.createOscillator();const quiet=audio.createGain();quiet.gain.value=0.00002;tone.connect(quiet).connect(audio.destination);tone.start();window.barkCheckSound=audio};document.body.appendChild(b);return true})()`,
+		`(()=>{const b=document.createElement("button");b.id="bark-check-press";b.style.cssText=${JSON.stringify(TARGET)};b.onclick=()=>{window.barkCheckPress=true;const audio=new AudioContext();const tone=audio.createOscillator();const quiet=audio.createGain();quiet.gain.value=0.00002;tone.connect(quiet).connect(audio.destination);tone.start();window.barkCheckSound=audio};document.body.appendChild(b);return true})()`,
 	)
 	yield* press()
 	yield* until("the tab to be heard", () => tab()?.audible === true).pipe(

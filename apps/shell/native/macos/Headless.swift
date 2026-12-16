@@ -1,0 +1,169 @@
+import AppKit
+import ObjectiveC
+
+// A headless run (`BARK_HEADLESS=1`): a smoke run, a test, or an agent's run of Bark beside a person at
+// the same Mac. Nothing of it may be seen or take anything from them: no Dock icon, no menu bar, never
+// the active app, so never their keyboard, and no window they can see or click. Its windows are still
+// ordered in, at alpha 0, on a display: a window off every display gets no display link, so Rune would
+// stop drawing, and a window never ordered in takes no AppKit events. Rune draws each frame as for a
+// shown window, though the window server presents none of a clear one. Everything a run does to them is
+// an event made in this process (`window.sendEvent`, or the hit view's own handler while Bark is not the
+// active app, as `bark_click` does), never one posted to the system or the pointer.
+
+/// Whether this process is headless (`BARK_HEADLESS=1`).
+public let headless = ProcessInfo.processInfo.environment["BARK_HEADLESS"] == "1"
+
+/// Makes this process headless, if it is, before AppKit starts: called first in `main` (`main.rs`).
+@_cdecl("bark_headless")
+public func installHeadless() {
+  guard headless else { return }
+  let app: AnyClass = NSApplication.self
+  // Every activation, whoever asks for it: winit at launch, a window shown, Chromium, an alert.
+  swap(app, #selector(NSApplication.activate(ignoringOtherApps:)), to: { _, _ in } as ActivateWith)
+  // `activate()`, from macOS 14.
+  swap(app, NSSelectorFromString("activate"), to: { _ in } as Activate)
+  swap(
+    NSRunningApplication.self,
+    #selector(NSRunningApplication.activate(options:)),
+    to: { _, _ in false } as ActivateRunning)
+  // An accessory app has no Dock icon and no menu bar, and is not activated at launch.
+  swap(
+    app, #selector(NSApplication.setActivationPolicy(_:)),
+    to: { (_: NSApplication, _: NSApplication.ActivationPolicy) in
+      callPolicy(.accessory)
+    } as SetPolicy)
+  // Every window, as it is ordered in and whatever it is: the main window, a popup, a sheet, a panel.
+  for selector in [
+    #selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(NSWindow.orderFront(_:)),
+    #selector(NSWindow.orderBack(_:)),
+  ] {
+    swapOrder(selector)
+  }
+  swap(
+    NSWindow.self, #selector(NSWindow.orderFrontRegardless),
+    to: { (window: NSWindow) in
+      conceal(window)
+      callOriginal(window, #selector(NSWindow.orderFrontRegardless))
+    } as Order)
+  swap(
+    NSWindow.self, #selector(NSWindow.order(_:relativeTo:)),
+    to: { (window: NSWindow, place: NSWindow.OrderingMode, other: Int) in
+      conceal(window)
+      typealias Call = @convention(c) (NSWindow, Selector, NSWindow.OrderingMode, Int) -> Void
+      unsafeBitCast(original(#selector(NSWindow.order(_:relativeTo:))), to: Call.self)(
+        window, #selector(NSWindow.order(_:relativeTo:)), place, other)
+    } as OrderRelative)
+  // Nothing fades a window back in (the intro, a popup's entrance) or makes it take clicks.
+  swap(
+    NSWindow.self, #selector(setter: NSWindow.alphaValue),
+    to: { (window: NSWindow, _: CGFloat) in setAlpha(window, 0) } as SetAlpha)
+  swap(
+    NSWindow.self, #selector(setter: NSWindow.ignoresMouseEvents),
+    to: { (window: NSWindow, _: Bool) in setIgnores(window, true) } as SetFlag)
+  // A menu would be a real one, at the pointer, over the person's work: it is dismissed at once.
+  swap(
+    NSMenu.self, #selector(NSMenu.popUp(positioning:at:in:)),
+    to: { (_: NSMenu, _: NSMenuItem?, _: NSPoint, _: NSView?) in false } as PopUp)
+  // Another app opened, or Finder showing a file, would come in front of the person's work.
+  swap(
+    NSWorkspace.self, #selector(NSWorkspace.open(_:) as (NSWorkspace) -> (URL) -> Bool),
+    to: { (_: NSWorkspace, url: URL) in
+      FileHandle.standardError.write(Data("Headless: not opening \(url)\n".utf8))
+      return false
+    } as OpenURL)
+  swap(
+    NSWorkspace.self, #selector(NSWorkspace.activateFileViewerSelecting(_:)),
+    to: { (_: NSWorkspace, urls: [URL]) in
+      FileHandle.standardError.write(Data("Headless: not showing \(urls) in Finder\n".utf8))
+    } as Reveal)
+  // `NSApplication.shared` is left alone here: Chromium makes the app of its own class first.
+  // A way to the front none of the above closes (the system's own) is given back at once, and said.
+  _ = NotificationCenter.default.addObserver(
+    forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+  ) { _ in
+    FileHandle.standardError.write(
+      Data(
+        ("Headless: Bark was made the active app; giving it back\n"
+          + Thread.callStackSymbols.joined(separator: "\n") + "\n").utf8))
+    NSApp.deactivate()
+  }
+}
+
+private typealias ActivateWith = @convention(block) (NSApplication, Bool) -> Void
+private typealias Activate = @convention(block) (NSApplication) -> Void
+private typealias ActivateRunning =
+  @convention(block) (NSRunningApplication, NSApplication.ActivationOptions) -> Bool
+private typealias SetPolicy =
+  @convention(block) (NSApplication, NSApplication.ActivationPolicy) -> Bool
+private typealias Order = @convention(block) (NSWindow) -> Void
+private typealias OrderSender = @convention(block) (NSWindow, Any?) -> Void
+private typealias OrderRelative =
+  @convention(block) (NSWindow, NSWindow.OrderingMode, Int) -> Void
+private typealias SetAlpha = @convention(block) (NSWindow, CGFloat) -> Void
+private typealias SetFlag = @convention(block) (NSWindow, Bool) -> Void
+private typealias OpenURL = @convention(block) (NSWorkspace, URL) -> Bool
+private typealias Reveal = @convention(block) (NSWorkspace, [URL]) -> Void
+private typealias PopUp = @convention(block) (NSMenu, NSMenuItem?, NSPoint, NSView?) -> Bool
+
+/// The implementations replaced, by selector, which the replacements call.
+private var originals = [Selector: IMP]()
+
+private func original(_ selector: Selector) -> IMP {
+  guard let found = originals[selector] else { fatalError("No original for \(selector)") }
+  return found
+}
+
+/// Puts `block` in place of `selector` on `type`, keeping what it replaced in `originals`.
+private func swap<Block>(_ type: AnyClass, _ selector: Selector, to block: Block) {
+  guard let method = class_getInstanceMethod(type, selector) else { return }
+  let replacement = imp_implementationWithBlock(block)
+  // On the class itself, not a superclass it inherits the method from.
+  if class_addMethod(type, selector, replacement, method_getTypeEncoding(method)) {
+    originals[selector] = method_getImplementation(method)
+  } else {
+    originals[selector] = method_setImplementation(method, replacement)
+  }
+}
+
+private func swapOrder(_ selector: Selector) {
+  swap(
+    NSWindow.self, selector,
+    to: { (window: NSWindow, sender: Any?) in
+      conceal(window)
+      typealias Call = @convention(c) (NSWindow, Selector, Any?) -> Void
+      unsafeBitCast(original(selector), to: Call.self)(window, selector, sender)
+    } as OrderSender)
+}
+
+private func callOriginal(_ window: NSWindow, _ selector: Selector) {
+  typealias Call = @convention(c) (NSWindow, Selector) -> Void
+  unsafeBitCast(original(selector), to: Call.self)(window, selector)
+}
+
+private func callPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
+  let selector = #selector(NSApplication.setActivationPolicy(_:))
+  typealias Call = @convention(c) (NSApplication, Selector, NSApplication.ActivationPolicy) -> Bool
+  return unsafeBitCast(original(selector), to: Call.self)(NSApplication.shared, selector, policy)
+}
+
+private func setAlpha(_ window: NSWindow, _ alpha: CGFloat) {
+  let selector = #selector(setter: NSWindow.alphaValue)
+  typealias Call = @convention(c) (NSWindow, Selector, CGFloat) -> Void
+  unsafeBitCast(original(selector), to: Call.self)(window, selector, alpha)
+}
+
+private func setIgnores(_ window: NSWindow, _ ignores: Bool) {
+  let selector = #selector(setter: NSWindow.ignoresMouseEvents)
+  typealias Call = @convention(c) (NSWindow, Selector, Bool) -> Void
+  unsafeBitCast(original(selector), to: Call.self)(window, selector, ignores)
+}
+
+/// Makes `window` one nobody sees or reaches: clear, passing every click through to what is under it,
+/// and left out of Mission Control, the window cycle and its own shadow.
+private func conceal(_ window: NSWindow) {
+  setAlpha(window, 0)
+  setIgnores(window, true)
+  window.hasShadow = false
+  window.collectionBehavior.formUnion([.transient, .ignoresCycle])
+  window.collectionBehavior.subtract([.managed, .participatesInCycle])
+}
