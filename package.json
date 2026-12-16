@@ -30,6 +30,7 @@
 	"scripts": {
 		"dev": "bun apps/shell/scripts/desktop.ts dev",
 		"dev:rune": "cd apps/shell && bun scripts/rune.ts",
+		"lab:extensions": "bash apps/shell/scripts/extension-lab/run.sh",
 		"test:rune": "vitest run --root apps/ui/src --no-isolate --maxWorkers=6",
 		"test:play": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest run --root apps/ui --mode play --no-isolate --maxWorkers=6",
 		"test:play:watch": "NODE_COMPILE_CACHE=./node_modules/.cache/node vitest watch --root apps/ui --mode play --no-isolate --maxWorkers=6",

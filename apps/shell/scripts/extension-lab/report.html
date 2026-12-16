@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Bark · Extension compatibility lab</title>
+		<style>
+			:root {
+				color-scheme: light dark;
+				--c: var(--chart-1, light-dark(#2264bd, #80b2ff));
+				--w: var(--chart-2, light-dark(#007865, #5ddbbf));
+				--line: var(--border, light-dark(#dce2e5, #373e43));
+				--sub: color-mix(in srgb, var(--foreground, light-dark(#1c2837, #e6ebf0)) 76%, transparent);
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0 auto;
+				max-width: 970px;
+				font: 14px/1.45 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+				color: var(--foreground, light-dark(#1c2837, #e6ebf0));
+				font-variant-numeric: tabular-nums;
+			}
+			header {
+				display: flex;
+				align-items: baseline;
+				justify-content: space-between;
+				gap: 8px;
+				flex-wrap: wrap;
+			}
+			h1 {
+				font-size: 18px;
+				letter-spacing: -0.03em;
+				margin: 0;
+				font-weight: 650;
+			}
+			p {
+				font-size: 13px;
+				color: var(--sub);
+				margin: 7px 0 12px;
+			}
+			a {
+				color: inherit;
+				text-underline-offset: 3px;
+			}
+			.legend {
+				display: flex;
+				gap: 15px;
+				font-size: 12px;
+			}
+			.c {
+				color: var(--c);
+			}
+			.w {
+				color: var(--w);
+			}
+			.t {
+				color: var(--chart-3, light-dark(#855108, #f8b96c));
+			}
+			.legend span::before {
+				content: "";
+				display: inline-block;
+				width: 9px;
+				height: 9px;
+				border-radius: 2px;
+				background: currentColor;
+				margin-right: 6px;
+			}
+			.measure {
+				display: grid;
+				grid-template-columns: 145px minmax(0, 1fr) 59px;
+				gap: 4px 12px;
+				align-items: center;
+				padding: 8px 0;
+				border-top: 1px solid var(--line);
+				font-size: 13px;
+			}
+			.measure > strong {
+				grid-row: span 2;
+				font-weight: 520;
+			}
+			.track {
+				height: 8px;
+				border-radius: 2px;
+				background: color-mix(in srgb, currentColor 7%, transparent);
+				overflow: hidden;
+			}
+			.track i {
+				display: block;
+				height: 100%;
+				background: currentColor;
+				border-radius: 2px;
+			}
+			.value {
+				text-align: right;
+				font-size: 12px;
+				font-weight: 600;
+				line-height: 1.05;
+			}
+			#browser {
+				margin-top: 24px;
+				padding-bottom: 24px;
+			}
+			.controls {
+				display: flex;
+				gap: 8px;
+				flex-wrap: wrap;
+				margin: 15px 0;
+			}
+			input,
+			select {
+				font: inherit;
+				background: transparent;
+				color: inherit;
+				border: 1px solid var(--line);
+				border-radius: 8px;
+				padding: 8px 10px;
+				max-width: 100%;
+			}
+			input {
+				flex: 1;
+				min-width: 145px;
+			}
+			details {
+				border-top: 1px solid var(--line);
+			}
+			summary {
+				cursor: pointer;
+				padding: 12px 0;
+				list-style: none;
+			}
+			summary::-webkit-details-marker {
+				display: none;
+			}
+			summary:hover,
+			.controls input:focus {
+				color: var(--c);
+			}
+			.row {
+				display: grid;
+				grid-template-columns: 2em minmax(0, 1fr) repeat(4, 70px);
+				gap: 8px;
+				align-items: center;
+			}
+			.row.head {
+				color: var(--sub);
+				font-size: 12px;
+				padding: 7px 0;
+				text-align: center;
+			}
+			.row.head span:nth-child(2) {
+				text-align: left;
+			}
+			.name {
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				font-weight: 540;
+			}
+			.name::before {
+				content: "›";
+				margin-right: 8px;
+				color: var(--sub);
+			}
+			details[open] .name::before {
+				content: "⌄";
+			}
+			.pair {
+				display: flex;
+				gap: 8px;
+				justify-content: center;
+				align-items: center;
+				font-size: 14px;
+				font-weight: 600;
+			}
+			.dim {
+				color: var(--sub);
+				font-weight: 400;
+			}
+			.miss {
+				color: var(--destructive, light-dark(#a33e19, #ff9977));
+			}
+			table {
+				border-collapse: collapse;
+				font-size: 13px;
+				width: 100%;
+				margin: 12px 0;
+			}
+			td,
+			th {
+				padding: 5px 0;
+				border-bottom: 1px solid var(--line);
+				text-align: left;
+			}
+			.panel {
+				padding: 0 10px 12px 32px;
+				overflow-wrap: anywhere;
+			}
+			.panel b {
+				font-weight: 600;
+			}
+			.panel p {
+				margin: 6px 0;
+			}
+			@media (max-width: 570px) {
+				.measure {
+					grid-template-columns: 100px minmax(0, 1fr) 60px;
+					gap: 4px 7px;
+					font-size: 12px;
+				}
+				.row {
+					grid-template-columns: 1.6em minmax(0, 1fr) repeat(4, 42px);
+					gap: 3px;
+					font-size: 12px;
+				}
+				.row.head {
+					font-size: 10px;
+				}
+				.pair {
+					font-size: 11px;
+					gap: 4px;
+				}
+				.panel {
+					padding-left: 0;
+				}
+				select {
+					flex: 1 1 100%;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<h1>Top 100 Chrome extensions</h1>
+			<div class="legend">
+				<span class="c">Chromium</span><span class="w">WebKit</span
+				><span class="t">WebKit worker trial</span>
+			</div>
+		</header>
+		<p id="source"></p>
+		<div id="chart"></div>
+		<p id="trial"></p>
+		<p>
+			Counts show positive observations among extensions declaring each feature. Site-specific scripts
+			can correctly skip the local page. A rendered popup can still have a failed worker.
+		</p>
+		<section id="browser">
+			<header>
+				<h1>Individual results</h1>
+				<span id="count" class="dim" aria-live="polite"></span>
+			</header>
+			<div class="controls">
+				<input
+					type="search"
+					aria-label="Search extensions"
+					placeholder="Find an extension, API or error"
+				/>
+				<select aria-label="Filter results">
+					<option value="all">All extensions</option>
+					<option value="worker">WebKit worker issues</option>
+					<option value="gained">New starts over unmodified WebKit</option>
+					<option value="improved">New starts over previous adapter</option>
+					<option value="selfReads">Read own extension metadata</option>
+					<option value="catalog">Management catalog available</option>
+					<option value="catalogReads">Read the lab catalog</option>
+					<option value="managementEvents">Management listener received events</option>
+					<option value="downloads">Virtual downloads available</option>
+					<option value="downloadEvents">Download listener received events</option>
+					<option value="filename">Filename listener received a request</option>
+					<option value="proxy">Simulated proxy settings available</option>
+					<option value="proxyUsed">Read or changed simulated proxy settings</option>
+					<option value="offscreen">Offscreen API available</option>
+					<option value="offscreenRequested">Requested an offscreen document</option>
+					<option value="offscreenOpened">Offscreen document passed readiness check</option>
+					<option value="managed">Managed storage available</option>
+					<option value="policyReads">Read managed policies</option>
+					<option value="idleCycle">Completed simulated idle cycle</option>
+					<option value="idleEvents">Idle listener received events</option>
+					<option value="inbox">Notification inbox available</option>
+					<option value="narrowed">Request filter adapted</option>
+					<option value="trialBlock">Trial blocked the test request</option>
+					<option value="later">Started with a later exception</option>
+					<option value="failed">Still failing with the adapter</option>
+					<option value="lost">Startup regressions</option>
+					<option value="hidden">Popup visible despite worker issue</option>
+					<option value="trace">Worker exception captured</option>
+					<option value="popup">Popup seen only in Chromium</option>
+					<option value="blocked">Blocked the test request</option>
+				</select>
+			</div>
+			<p>
+				Workers show Chromium, WebKit and the trial in order. Other checks compare the original
+				packages. ✓ observed &nbsp; × absent or failed &nbsp; ? inconclusive &nbsp; – undeclared.
+				Expand a row for details.
+			</p>
+			<div class="row head">
+				<span>#</span><span>Extension</span><span>Worker</span><span>Popup</span><span>Storage</span
+				><span>Scripts</span>
+			</div>
+			<div id="rows"></div>
+		</section>
+		<script type="application/json" id="data">
+			"BARK_LAB_DATA"
+		</script>
+		<script>
+			const data = JSON.parse(document.querySelector("#data").textContent)
+			const rows = data.rows
+			const node = (tag, text, cls) => {
+				const el = document.createElement(tag)
+				if (text !== undefined) el.textContent = text
+				if (cls) el.className = cls
+				return el
+			}
+			const byId = (id) => document.getElementById(id)
+			const source = byId("source")
+			const link = node("a", "Extmap user ranking")
+			link.href = data.source
+			source.append(link, " · " + data.ranking + " · macOS " + data.macOS + " · isolated profiles")
+			const engines = ["chromium", "webkit"]
+			const series = (field) => (field === "worker" ? [...engines, "trial"] : engines)
+			const measures = [
+				["loaded", "Package loaded"],
+				["worker", "Worker started"],
+				["popup", "Popup content"],
+				["storage", "Local storage"],
+				["content_script", "Script marker"],
+				["execute_script", "Script API"],
+			]
+			for (const [field, label] of measures) {
+				const div = node("div", undefined, "measure")
+				const title = node("strong", label)
+				title.style.gridRow = "span " + series(field).length
+				div.append(title)
+				for (const engine of series(field)) {
+					const values = rows.map((r) => r[engine + "_" + field]).filter(Boolean)
+					const n = values.filter((x) => x === "yes").length
+					const bar = node("div", undefined, "track"),
+						fill = node("i", undefined, engine[0])
+					fill.style.width = (100 * n) / (values.length || 1) + "%"
+					bar.append(fill)
+					const value = node("div", n + " / " + values.length, "value " + engine[0])
+					value.setAttribute("aria-label", engine + " " + n + " of " + values.length)
+					div.append(bar, value)
+				}
+				byId("chart").append(div)
+			}
+			const extra = [
+				["tab_url", "Read fixture tab URL"],
+				["cold_block", "Test request blocked on first load"],
+				["warm_block", "Test request blocked after warmup"],
+				["dom_change", "Page DOM changed"],
+			]
+			const bad = (r) => ["error", "timeout", "no"].includes(r.webkit_worker)
+			const gained = (r) => bad(r) && r.trial_worker === "yes"
+			const later = (r) => gained(r) && /^(error|rejection):/.test(r.trial_exception)
+			const lost = (r) => r.webkit_worker === "yes" && r.trial_worker && r.trial_worker !== "yes"
+			const improved = (r) =>
+				["error", "timeout", "no"].includes(r.control_worker) && r.trial_worker === "yes"
+			const controls = rows.filter((r) => r.control_worker)
+			const trial = byId("trial")
+			if (controls.length) {
+				const before = controls.filter((r) => r.control_worker === "yes").length
+				const after = controls.filter((r) => r.trial_worker === "yes").length
+				const regressions = controls.filter(
+					(r) => r.control_worker === "yes" && r.trial_worker !== "yes",
+				).length
+				trial.append(
+					node(
+						"strong",
+						`On the same downloads, ${after} workers started with this adapter and ${before} with the previous version. `,
+					),
+				)
+				trial.append(`${rows.filter(improved).length} new starts and ${regressions} regressions. `)
+			} else {
+				document.querySelector('option[value="improved"]').remove()
+			}
+			trial.append(
+				`Compared with unmodified WebKit, ${rows.filter(gained).length} more workers started and ${rows.filter(lost).length} regressed. Separate diagnostic copies reported later errors for ${rows.filter(later).length} of those additional starts.`,
+			)
+			const filters = {
+				improved,
+				selfReads: (r) => r.trial_self_reads > 0,
+				catalog: (r) => r.trial_management === "yes",
+				catalogReads: (r) => r.trial_catalog_reads > 0,
+				managementEvents: (r) => r.trial_management_events > 0,
+				downloads: (r) => r.trial_downloads === "yes",
+				downloadEvents: (r) => r.trial_download_events > 0 || r.trial_filename_events > 0,
+				filename: (r) => r.trial_filename_events > 0,
+				proxy: (r) => r.trial_proxy === "yes",
+				proxyUsed: (r) => r.trial_proxy_reads > 0 || r.trial_proxy_writes > 0,
+				offscreen: (r) => r.trial_offscreen === "yes",
+				offscreenRequested: (r) => r.trial_offscreen_requests > 0,
+				offscreenOpened: (r) => r.trial_offscreen_opened > 0,
+				managed: (r) => r.trial_managed === "yes",
+				policyReads: (r) => r.trial_policy_reads > 0,
+				idleCycle: (r) => r.trial_idle_cycle === "yes",
+				idleEvents: (r) => r.trial_idle_events > 0,
+				inbox: (r) => r.trial_inbox === "yes",
+				narrowed: (r) => r.trial_narrowed > 0,
+				trialBlock: (r) => r.trial_warm_block === "yes" || r.trial_late_block === "yes",
+				gained,
+				later,
+				lost,
+				failed: (r) => bad(r) && r.trial_worker && r.trial_worker !== "yes",
+				all: () => true,
+				worker: bad,
+				hidden: (r) => bad(r) && r.webkit_popup === "yes",
+				trace: (r) => /^(error|rejection):/.test(r.webkit_exception),
+				popup: (r) => r.chromium_popup === "yes" && r.webkit_popup !== "yes",
+				blocked: (r) => engines.some((e) => r[e + "_warm_block"] === "yes"),
+			}
+			const labels = { yes: "✓", no: "×", error: "×", timeout: "?", unknown: "?", "": "–" }
+			function details(r) {
+				const box = node("div", undefined, "panel"),
+					a = node("a", r.name + " · " + r.version)
+				a.href = "https://chromewebstore.google.com/detail/" + r.id
+				box.append(a)
+				const table = node("table"),
+					head = node("tr")
+				for (const title of ["Probe", "Chromium", "WebKit"]) head.append(node("th", title))
+				table.append(head)
+				for (const [key, text] of [...measures, ...extra]) {
+					const tr = node("tr")
+					tr.append(node("td", text))
+					for (const engine of engines) tr.append(node("td", r[engine + "_" + key] || "–"))
+					table.append(tr)
+				}
+				box.append(table)
+				for (const [key, title] of [
+					["webkit_worker_retest", "Worker retest at 12 seconds"],
+					["webkit_exception", "Worker diagnostic on a copy"],
+					["webkit_location", "Original source location"],
+					["control_worker", "Previous adapter on the same download"],
+					["trial_worker", "WebKit worker trial"],
+					["trial_popup", "Popup showed content with the adapter"],
+					["trial_retest", "Fresh trial worker retest"],
+					["trial_exception", "Trial diagnostic on a separate copy"],
+					["trial_location", "Trial source location"],
+					["trial_page_exception", "Trial diagnostic with the fixture already open"],
+					["trial_page_location", "Source location with the fixture open"],
+					["trial_self_reads", "Own metadata reads via management.getSelf"],
+					["trial_management", "Isolated management catalog available"],
+					["trial_catalog_reads", "Catalog lookups"],
+					[
+						"trial_management_cycle",
+						"Simulated install, disable, enable and uninstall acknowledged",
+					],
+					["trial_management_events", "Management events delivered to listeners"],
+					["trial_downloads", "Virtual downloads available"],
+					["trial_download_searches", "Virtual download searches"],
+					["trial_download_calls", "Extension download requests, including rejected calls"],
+					["trial_download_cycle", "Virtual file lifecycle acknowledged"],
+					["trial_download_state", "Virtual file state before erasure"],
+					["trial_download_events", "Create, change or erase events delivered to listeners"],
+					["trial_filename_events", "Filename requests delivered to listeners"],
+					["trial_proxy", "Simulated proxy settings available (no routing)"],
+					["trial_proxy_reads", "Proxy settings reads"],
+					["trial_proxy_writes", "Simulated proxy set or clear calls"],
+					["trial_offscreen", "Offscreen API available"],
+					["trial_offscreen_requests", "Offscreen creation requests received by WebKit"],
+					["trial_offscreen_opened", "Offscreen documents ready with runtime access"],
+					["trial_offscreen_closed", "Offscreen documents closed by the extension"],
+					["trial_managed", "Read-only managed storage available"],
+					["trial_policy_reads", "Managed storage reads"],
+					["trial_idle", "Idle API available"],
+					["trial_idle_cycle", "Simulated idle, lock and return acknowledged"],
+					["trial_idle_queries", "Idle state queries"],
+					["trial_idle_events", "State transitions delivered to registered listeners"],
+					["trial_narrowed", "Listener registrations with narrower filters"],
+					["trial_inbox", "Isolated notification inbox available"],
+					["trial_posted", "Test notifications created"],
+					["trial_cold_block", "Trial blocked the first request"],
+					["trial_warm_block", "Trial blocked the request after 8 seconds"],
+					["trial_late_block", "Fresh trial blocked the request after 15 seconds"],
+					["trial_suspended", "Worker acknowledged the suspension message"],
+					["trial_error", "Trial probe failure"],
+					["permissions", "Requested permissions"],
+					["webkit_unrecognized", "Omitted from WebKit’s requested permission list"],
+					["webkit_notes", "WebKit diagnostics"],
+					["chromium_notes", "Chromium diagnostics"],
+					["chromium_retry", "First Chromium attempt"],
+					["download_error", "Download issue"],
+				]) {
+					if (r[key] || r[key] === 0) {
+						const p = node("p")
+						p.append(node("b", title + " · "), r[key])
+						box.append(p)
+					}
+				}
+				return box
+			}
+			const input = document.querySelector("input"),
+				select = document.querySelector("select")
+			function show() {
+				const q = input.value.toLowerCase().trim(),
+					list = byId("rows")
+				const hits = rows.filter(
+					(r) =>
+						filters[select.value](r) &&
+						[
+							r.name,
+							r.id,
+							r.permissions,
+							r.webkit_exception,
+							r.webkit_location,
+							r.trial_exception,
+							r.trial_location,
+							r.trial_page_exception,
+							r.trial_page_location,
+						]
+							.join(" ")
+							.toLowerCase()
+							.includes(q),
+				)
+				byId("count").textContent = hits.length + " of " + rows.length
+				list.replaceChildren()
+				for (const r of hits) {
+					const item = node("details"),
+						summary = node("summary", undefined, "row")
+					summary.append(node("span", r.rank, "dim"), node("span", r.name, "name"))
+					for (const field of ["worker", "popup", "storage", "content_script"]) {
+						const pair = node("span", undefined, "pair")
+						for (const engine of series(field)) {
+							const value = r[engine + "_" + field]
+							const tag = node(
+								"span",
+								labels[value],
+								value === "yes"
+									? engine[0]
+									: ["no", "error"].includes(value)
+										? "miss"
+										: "dim",
+							)
+							tag.title = engine + " · " + field + " · " + (value || "not declared")
+							tag.setAttribute("aria-label", tag.title)
+							pair.append(tag)
+						}
+						summary.append(pair)
+					}
+					item.append(summary)
+					item.addEventListener("toggle", () => {
+						if (item.open && item.children.length === 1) item.append(details(r))
+					})
+					list.append(item)
+				}
+				if (!hits.length) list.append(node("p", "No extensions match these filters."))
+			}
+			input.addEventListener("input", show)
+			select.addEventListener("change", show)
+			show()
+		</script>
+	</body>
+</html>
