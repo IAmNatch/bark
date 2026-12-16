@@ -19,8 +19,12 @@ type MemoryEngine = ReturnType<typeof memoryEngine>
  */
 const REQUESTS = new Set(["script", "clear", "cookies", "setCookies", "capture", "captureTop", "agent"])
 
-/** What an engine says that is about no page of its, though it may carry a number: its downloads and questions. */
+/**
+ * What an engine says that is about no page of its, though it may carry a number: its downloads, questions
+ * and cookie changes (WebKit's `engineLine` tags `CookiesChanged` as its own, `Pages.swift`).
+ */
 const ENGINE_EVENTS: ReadonlySet<Event["_tag"]> = new Set([
+	"CookiesChanged",
 	"Download",
 	"DownloadProgress",
 	"DownloadDone",

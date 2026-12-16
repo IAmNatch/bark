@@ -14,8 +14,11 @@ import type { Browser } from "../../shell/src/browser.ts"
 
 type Memory = ReturnType<typeof memoryEngine>
 
-/** Two documents, each with its own IPC state baseline and the same browser clock. */
-const mount = (memory: Memory) =>
+/**
+ * Two documents, each with its own IPC state baseline and the same browser clock. `chromium` carries
+ * Chromium's pages in `Hybrid` mode, and nothing otherwise.
+ */
+const mount = (memory: Memory, chromium: Memory) =>
 	Effect.gen(function* () {
 		const commands: Array<ShellCommand["_tag"]> = []
 		const documentBridge = (name: "overlay" | null) =>
@@ -43,7 +46,7 @@ const mount = (memory: Memory) =>
 			Effect.provideService(ShellBridge, yield* documentBridge("overlay")),
 		)
 		yield* publish
-		return { app, play, commands, memory }
+		return { app, play, commands, memory, chromium }
 	})
 
 // Let the shell publish its batched updates before settling the renderer.
@@ -78,8 +81,15 @@ type PlayOptions<E> = Pick<
 
 const runSteps =
 	<E>(steps: PlaySteps<E>) =>
-	(browser: Browser["Service"], memory: Memory) =>
-		mount(memory).pipe(
+	(
+		browser: Browser["Service"],
+		memory: Memory,
+		_engine: unknown,
+		_root: string,
+		_desktop: unknown,
+		chromium: Memory,
+	) =>
+		mount(memory, chromium).pipe(
 			Effect.flatMap((views) => steps(views, browser)),
 			Effect.scoped,
 			Effect.provide(overlayHost),
