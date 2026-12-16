@@ -5,8 +5,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from lab import RANKING, fixture, instrument, worker_copy
+from lab import RANKING, fixture, instrument, with_retry, worker_copy
 from report import background, blocked, marker, populate, trial_fields, worker_trace
 
 
@@ -229,6 +230,51 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(
                     "nativeMessaging" in (copy / "manifest.json").read_text(), required
                 )
+
+    def test_service_activity_requires_permissions_and_observed_counters(self):
+        manifest = {"background": {"service_worker": "worker.js"}}
+        trial = {
+            "worker": True,
+            "identityReads": 0,
+            "alarmCopy": True,
+            "serviceEvents": 1,
+            "localSockets": 2,
+        }
+        runs = {"webkit": {"worker": True}, "webkit-compat": trial}
+        fields = trial_fields(runs, manifest)
+        self.assertEqual(fields["trial_identity_reads"], "")
+        self.assertEqual(fields["trial_alarm_copy"], "")
+        self.assertEqual(fields["trial_service_events"], "")
+        self.assertEqual(fields["trial_local_sockets"], 2)
+        manifest["permissions"] = ["identity", "alarms", "gcm"]
+        fields = trial_fields(runs, manifest)
+        self.assertEqual(fields["trial_identity_reads"], 0)
+        self.assertEqual(fields["trial_redirects"], "")
+        self.assertEqual(fields["trial_alarm_copy"], "yes")
+        self.assertEqual(fields["trial_service_cycle"], "unknown")
+        self.assertEqual(fields["trial_service_events"], 1)
+
+    def test_retry_records_broken_probes_and_preserves_worker_failures(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("lab.run_case") as run:
+            base = Path(tmp)
+            record = base / "webkit-compat" / "sample.json"
+            record.parent.mkdir()
+            previous = base / "webkit-compat-first" / record.name
+            item = {"id": "sample"}
+            record.write_text(
+                json.dumps(
+                    {"stage": "worker", "workerError": "startup timeout", "error": "lost process"}
+                )
+            )
+            with_retry(item, "webkit", base, "compat")
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse(previous.exists())
+            record.write_text(
+                json.dumps({"stage": "popup", "worker": True, "error": "script timeout"})
+            )
+            with_retry(item, "webkit", base, "compat")
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(json.loads(previous.read_text())["error"], "script timeout")
 
     def test_self_reads_do_not_imply_catalog_access_or_download_activity(self):
         manifest = {"background": {"service_worker": "worker.js"}}

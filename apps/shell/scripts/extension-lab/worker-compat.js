@@ -1,5 +1,11 @@
 // WebKit worker trial. Never run this in the page world, a popup or Chromium.
-function installWorkerAdapter(policySnapshots, permissions, installManagement, installDownloads) {
+function installWorkerAdapter(
+	policySnapshots,
+	permissions,
+	installManagement,
+	installDownloads,
+	installServices,
+) {
 	"use strict"
 	const api = globalThis.chrome
 	if (!api?.runtime?.id || typeof document !== "undefined") return
@@ -161,6 +167,7 @@ function installWorkerAdapter(policySnapshots, permissions, installManagement, i
 	const helpers = { api, runtime, permissions, stats, define, constants, method, event }
 	const manage = installManagement(helpers)
 	const download = installDownloads(helpers)
+	const services = installServices(helpers)
 
 	// Simulate regular-profile ChromeSetting semantics in this worker only.
 	// Never read system settings, route traffic or evaluate/download PAC data.
@@ -517,13 +524,15 @@ function installWorkerAdapter(policySnapshots, permissions, installManagement, i
 	// own origin. Never accept runtime messages from content scripts as lifecycle events.
 	const update = event(runtime, "onUpdateAvailable")
 	const suspend = event(runtime, "onSuspend")
-	if (update || suspend || applyPolicy || sampleIdle || manage || download) {
+	if (update || suspend || applyPolicy || sampleIdle || manage || download || services) {
 		const channel = new BroadcastChannel("bark-worker-lifecycle")
 		channel.onmessage = async ({ data }) => {
 			if (data?.type === "update" && typeof data.version === "string")
 				update?.({ version: data.version })
 			else if (data?.type === "suspend") suspend?.()
-			else if (data?.type === "management") {
+			else if (data?.type === "services") {
+				if (!services?.()) return
+			} else if (data?.type === "management") {
 				if (!manage?.(data.action)) return
 			} else if (data?.type === "download") {
 				if (!(await download?.())) return

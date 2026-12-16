@@ -261,6 +261,13 @@
 					<option value="worker">WebKit worker issues</option>
 					<option value="gained">New starts over unmodified WebKit</option>
 					<option value="improved">New starts over previous adapter</option>
+					<option value="identity">Read signed-out identity</option>
+					<option value="redirects">Built identity redirect URL</option>
+					<option value="privacy">Read isolated privacy settings</option>
+					<option value="groups">Queried empty tab groups</option>
+					<option value="alarmCopy">Native alarm event survived copying</option>
+					<option value="services">Received synthetic service events</option>
+					<option value="localSockets">Loopback sockets refused</option>
 					<option value="selfReads">Read own extension metadata</option>
 					<option value="catalog">Management catalog available</option>
 					<option value="catalogReads">Read the lab catalog</option>
@@ -380,6 +387,13 @@
 			)
 			const filters = {
 				improved,
+				identity: (r) => r.trial_identity_reads > 0,
+				redirects: (r) => r.trial_redirects > 0,
+				privacy: (r) => r.trial_privacy_reads > 0,
+				groups: (r) => r.trial_group_queries > 0,
+				alarmCopy: (r) => r.trial_alarm_copy === "yes",
+				services: (r) => r.trial_service_events > 0,
+				localSockets: (r) => r.trial_local_sockets > 0,
 				selfReads: (r) => r.trial_self_reads > 0,
 				catalog: (r) => r.trial_management === "yes",
 				catalogReads: (r) => r.trial_catalog_reads > 0,
@@ -439,6 +453,14 @@
 					["trial_location", "Trial source location"],
 					["trial_page_exception", "Trial diagnostic with the fixture already open"],
 					["trial_page_location", "Source location with the fixture open"],
+					["trial_identity_reads", "Read signed-out identity"],
+					["trial_redirects", "Built identity redirect URL"],
+					["trial_privacy_reads", "Read isolated privacy settings"],
+					["trial_group_queries", "Queried empty tab groups"],
+					["trial_alarm_copy", "Native alarm event survived copying"],
+					["trial_service_cycle", "Service fixture acknowledged"],
+					["trial_service_events", "Received synthetic service events"],
+					["trial_local_sockets", "Loopback sockets refused"],
 					["trial_self_reads", "Own metadata reads via management.getSelf"],
 					["trial_management", "Isolated management catalog available"],
 					["trial_catalog_reads", "Catalog lookups"],
@@ -474,6 +496,7 @@
 					["trial_warm_block", "Trial blocked the request after 8 seconds"],
 					["trial_late_block", "Fresh trial blocked the request after 15 seconds"],
 					["trial_suspended", "Worker acknowledged the suspension message"],
+					["trial_retry", "First trial attempt"],
 					["trial_error", "Trial probe failure"],
 					["permissions", "Requested permissions"],
 					["webkit_unrecognized", "Omitted from WebKit’s requested permission list"],

@@ -21,7 +21,7 @@ compile() {
     -emit-module-path "$modules/$dir/$name.swiftmodule" -o "$out/$name.o" "$@"
 }
 compile host BarkHost "$mac"/{Host,Icons,Dialogs}.swift
-compile pages BarkPages "$engine"/{Pages,PageEngine,Agent,Popups,Extensions,ExtensionPolicy}.swift
+compile pages BarkPages "$engine"/{Pages,PageEngine,Agent,Popups,WebKitIdentity,Extensions,ExtensionPolicy}.swift
 compile desktop BarkDesktop "$mac"/{AppHost,Desktop,Windows,Menu}.swift
 compile renderer BarkRune "$renderer"/{Window,Intro,Toast,Surface,Frames,Reader,Pointer}.swift
 objects=("$out"/{BarkHost,BarkDesktop,BarkPages,BarkRune}.o)

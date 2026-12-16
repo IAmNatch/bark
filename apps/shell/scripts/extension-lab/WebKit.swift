@@ -219,6 +219,10 @@ final class Probe: NSObject, WKWebExtensionControllerDelegate, WKWebExtensionWin
     store.proxyConfigurations = [proxy]
     let configuration = WKWebExtensionController.Configuration.nonPersistent()
     configuration.defaultWebsiteDataStore = store
+    // Keep the unmodified WebKit control on its system defaults.
+    if CommandLine.arguments.contains("--bark-identity") {
+      ExtensionPolicy.identifyBrowser(in: configuration)
+    }
     controller = WKWebExtensionController(configuration: configuration)
     let tab = WKWebViewConfiguration()
     tab.websiteDataStore = store

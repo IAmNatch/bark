@@ -69,6 +69,8 @@ jobs:
             - name: Build Rune
               working-directory: apps/shell
               run: bun scripts/rune.ts --build-only
+            - name: Extension fixtures (no Store downloads)
+              run: bun run lab:extensions --test-only
             - name: Rust tests
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml
             - name: Gestures

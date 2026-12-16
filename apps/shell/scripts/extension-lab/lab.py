@@ -270,7 +270,16 @@ def lifecycle(proc, event, result=None):
     }})"""
     reply = proc.call({"op": "script", "target": "document", "code": code})
     if result is not None and isinstance(reply, dict):
-        for key in ("inbox", "managed", "idle", "proxy", "offscreen", "management", "downloads"):
+        for key in (
+            "inbox",
+            "managed",
+            "idle",
+            "proxy",
+            "offscreen",
+            "management",
+            "downloads",
+            "alarmCopy",
+        ):
             if type(reply.get(key)) is bool:
                 result[key] = reply[key]
         for key in (
@@ -288,6 +297,12 @@ def lifecycle(proc, event, result=None):
             "downloadCalls",
             "downloadEvents",
             "filenameEvents",
+            "identityReads",
+            "redirects",
+            "privacyReads",
+            "groupQueries",
+            "serviceEvents",
+            "localSockets",
         ):
             if type(reply.get(key)) is int and reply[key] >= 0:
                 result[key] = reply[key]
@@ -305,8 +320,13 @@ def idle_cycle(proc):
     return True
 
 
+SERVICES = {"debugger", "printerProvider", "gcm", "userScripts"}
+
+
 def exercise_events(proc, manifest, result):
     required = manifest.get("permissions", [])
+    if SERVICES.intersection(required):
+        optional(result, "serviceCycle", lambda: lifecycle(proc, {"type": "services"}, result))
     if "idle" in required:
         optional(result, "idleCycle", lambda: idle_cycle(proc))
     if "management" in required:
@@ -455,9 +475,10 @@ def worker_copy(path, manifest, home, key, *, compat=False, tracing=False, polic
         snapshots = json.dumps(json.dumps(policy_snapshots, allow_nan=False))
         management = (HERE / "worker-management.js").read_text()
         downloads = (HERE / "worker-downloads.js").read_text()
+        services = (HERE / "worker-services.js").read_text()
         original = json.dumps(manifest.get("permissions", []))
         scripts.append(
-            f"({adapter})(JSON.parse({snapshots}), {original}, {management}, {downloads})"
+            f"({adapter})(JSON.parse({snapshots}), {original}, {management}, {downloads}, {services})"
         )
     diagnostic = ";\n".join(scripts)
     source = worker.read_text(encoding="utf-8-sig")
@@ -513,7 +534,7 @@ def trace(proc, path, item, manifest, server, result, *, compat=False, with_page
     if (
         with_page
         and result.get("worker")
-        and set(manifest.get("permissions", [])) & {"idle", "management", "downloads"}
+        and set(manifest.get("permissions", [])) & (SERVICES | {"idle", "management", "downloads"})
     ):
         proc.call({"op": "document"})
         exercise_events(proc, manifest, result)
@@ -592,12 +613,10 @@ def run_case(item, engine, base, mode):
         with tempfile.TemporaryDirectory(dir=base) as home, fixture() as server:
             result["stage"] = "launch"
             binary = RUNE if engine == "chromium" else base / "webkit-probe"
-            proc = Process(
-                binary,
-                home,
-                server,
-                ["rune"] if engine == "chromium" else [str(server.server_port)],
-            )
+            args = ["rune"] if engine == "chromium" else [str(server.server_port)]
+            if mode in {"compat", "compat-confirm", "compat-trace", "page-trace", "block-confirm"}:
+                args.append("--bark-identity")
+            proc = Process(binary, home, server, args)
             try:
                 runner = PASSES.get(mode, chromium if engine == "chromium" else webkit)
                 runner(proc, path, item, manifest, server, result)
@@ -613,12 +632,17 @@ def run_case(item, engine, base, mode):
 
 def with_retry(item, engine, base, mode):
     run_case(item, engine, base, mode)
-    if mode:
+    if mode not in (None, "compat"):
         return
-    record = base / engine / (item["id"] + ".json")
+    folder = engine + "-compat" if mode else engine
+    record = base / folder / (item["id"] + ".json")
+    if not record.is_file():  # Packages without a service worker skip the adapted run.
+        return
     first = json.loads(record.read_text())
-    if first["stage"] != "package" and first.get("error"):
-        original = base / (engine + "-first")
+    # Retry a broken probe once. Worker exceptions and startup timeouts are
+    # observations, and must never be replaced with a successful retry.
+    if first["stage"] != "package" and first.get("error") and not first.get("workerError"):
+        original = base / (folder + "-first")
         original.mkdir(exist_ok=True)
         record.rename(original / record.name)
         run_case(item, engine, base, mode)

@@ -7,7 +7,10 @@ import {
 } from "@bark/engine"
 import { ProfileId } from "@bark/protocol"
 import { Effect, Fiber, Stream } from "effect"
-import { expect, it } from "vitest"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { expect, it, onTestFinished } from "vitest"
 import { chromium } from "./chromium/engine.ts"
 import { DARK_READER } from "./dark-reader.ts"
 import { nativeLine } from "./portable/native.ts"
@@ -34,6 +37,8 @@ const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
 			// SAFETY: nativeLine sends JSON objects.
 			const request = JSON.parse(message) as Record<string, unknown>
 			sent.push(request)
+			if (request.op === "cookies")
+				reply({ engine: request.engine, _tag: "Result", id: request.serial, value: [] })
 			if (request.op === "create") reply({ _tag: "Ready", id: request.id })
 			if (request.op === "script")
 				reply({ _tag: "Result", id: request.serial, value: { width: 300, height: 400 } })
@@ -44,7 +49,8 @@ const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
 		line.receive(JSON.stringify({ engine: "webkit", ...fields }))
 	let share: ExtensionRuntime["reconcile"] | undefined
 	const clicked: string[] = []
-	const root = "/bark"
+	const root = mkdtempSync(join(tmpdir(), "bark-hybrid-"))
+	onTestFinished(() => rmSync(root, { recursive: true, force: true }))
 	const primary = line.pages(chromium, root)
 	const layer = nativeLayers({
 		chrome: { ...line.chromeEvents, send: () => {}, quit: line.quit },
@@ -93,6 +99,7 @@ const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
 		const session = yield* engine.createSession(
 			{
 				profile,
+				profilePath: root,
 				storage,
 				preinstall: [],
 				extensionsPath: undefined,

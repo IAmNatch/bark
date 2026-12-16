@@ -25,7 +25,7 @@ class WebKitTests(unittest.TestCase):
             Path(os.environ["BARK_WEBKIT_PROBE"]),
             directory.name,
             self.server,
-            [str(self.server.server_port)],
+            [str(self.server.server_port), "--bark-identity"],
         )
         self.addCleanup(self.proc.close)
 
@@ -213,18 +213,25 @@ class WebKitTests(unittest.TestCase):
                 "proxy",
                 "downloads",
                 "management",
+                "identity",
+                "privacy",
+                "tabGroups",
+                "debugger",
+                "printerProvider",
             ],
         }
         (self.path / "manifest.json").write_text(json.dumps(manifest))
         (self.path / "worker.js").write_text("""
             const values = {}
-            for (const key of ["runtime", "webRequest", "declarativeNetRequest", "scripting", "notifications", "idle","proxy","offscreen","downloads","management"]) {
+            for (const key of ["runtime", "webRequest", "declarativeNetRequest", "scripting", "notifications", "idle","proxy","offscreen","downloads","management","identity","privacy","tabGroups","debugger","printerProvider"]) {
                 for (const [name, value] of Object.entries(chrome[key])) {
                     if (/^[A-Z]/.test(name) && value && typeof value === "object") {
                         values[key + "." + name] = value
                     }
                 }
             }
+            values.redirect = chrome.identity.getRedirectURL("done")
+            values.groupNone = chrome.tabGroups.TAB_GROUP_ID_NONE
             chrome.management.getSelf().then(info=>{
                 values["management.getSelf"] = info
                 chrome.storage.local.set({values})
@@ -467,6 +474,156 @@ class WebKitTests(unittest.TestCase):
         self.assertEqual(page, [True, True])
         self.assertIn("/neutral.js", self.server.hits)
         self.assertNotIn("/pogoadkit.js", self.server.hits)
+
+    def test_signed_out_identity_and_read_only_privacy(self):
+        self.adapted_worker(
+            """
+            const {identity, privacy, tabGroups} = chrome
+            ;(async()=>{
+                const info = await new Promise(resolve=>identity.getProfileUserInfo(resolve))
+                const accounts = await identity.getAccounts()
+                const policy = privacy.network.webRTCIPHandlingPolicy
+                const before = await policy.get({})
+                const failures = await Promise.allSettled([
+                    identity.getAuthToken({interactive:true}), identity.launchWebAuthFlow({}),
+                    policy.set({value:"disable_non_proxied_udp"}), policy.clear({}),
+                    tabGroups.get(1)
+                ])
+                const after = await new Promise(resolve=>policy.get({},resolve))
+                chrome.storage.local.set({info,accounts,before,after,groups:await tabGroups.query({}),
+                    url:identity.getRedirectURL("done"),errors:failures.map(x=>x.status)})
+            })()
+            """,
+            ["identity", "identity.email", "privacy", "tabGroups"],
+        )
+        result = self.state("errors")
+        self.assertEqual(result["info"], {"id": "", "email": ""})
+        self.assertEqual(result["accounts"], [])
+        self.assertEqual(result["groups"], [])
+        self.assertEqual(result["url"], "https://" + "a" * 32 + ".chromiumapp.org/done")
+        self.assertEqual(
+            result["before"], {"value": "default", "levelOfControl": "not_controllable"}
+        )
+        self.assertEqual(result["after"], result["before"])
+        self.assertEqual(result["errors"], ["rejected"] * 5)
+        stats = {}
+        self.assertTrue(lifecycle(self.proc, {"type": "suspend"}, stats))
+        self.assertEqual(
+            [stats[k] for k in ("identityReads", "redirects", "privacyReads", "groupQueries")],
+            [2, 1, 2, 1],
+        )
+
+    def test_worker_and_document_use_barks_webkit_identity(self):
+        self.adapted_worker("chrome.storage.local.set({agent:navigator.userAgent})", [])
+        agent = self.state("agent")["agent"]
+        self.assertRegex(agent, r"Version/[0-9.]+ Safari/605\.1\.15$")
+        self.assertEqual(agent, self.document("navigator.userAgent"))
+
+    def test_alarm_copy_keeps_native_event_and_methods(self):
+        self.adapted_worker(
+            """
+            const copy = {...chrome.alarms}
+            const hit = alarm => {
+                if(alarm.name === "deliver") chrome.storage.local.set({delivered:alarm.name})
+            }
+            copy.onAlarm.addListener(hit)
+            ;(async()=>{
+                if ((await chrome.storage.local.get("scheduled")).scheduled) return
+                await copy.create("remove",{when:Date.now()+60000})
+                const entry = await chrome.alarms.get("remove")
+                await copy.clear("remove")
+                await copy.create("deliver",{when:Date.now()+100})
+                const scheduled = (await chrome.alarms.getAll()).map(a=>a.name)
+                await chrome.storage.local.set({entry:entry.name,scheduled,listener:chrome.alarms.onAlarm.hasListener(hit)})
+            })()
+            """,
+            ["alarms"],
+        )
+        result = self.state("scheduled")
+        self.assertEqual(result["entry"], "remove")
+        self.assertTrue(result["listener"])
+        self.assertEqual(result["scheduled"], ["deliver"])
+        stats = {}
+        self.assertTrue(lifecycle(self.proc, {"type": "suspend"}, stats))
+        self.assertTrue(stats["alarmCopy"])
+        # Scheduling still works when delivery is broken. WebKit rounds short
+        # alarms to 30 seconds, and may restart the worker to deliver this one.
+        self.proc.deadline = time.monotonic() + 55
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if self.document('chrome.storage.local.get("delivered")').get("delivered") == "deliver":
+                return
+            time.sleep(1)
+        self.fail("Native alarm listener did not receive the scheduled alarm")
+
+    def test_required_service_listeners_and_failures(self):
+        self.adapted_worker(
+            """
+            const events=[]
+            const {printerProvider,debugger:debug,gcm,runtime} = chrome
+            const detach = (target,reason) => {events.push(reason);debug.onDetach.removeListener(detach)}
+            debug.onDetach.addListener(detach)
+            printerProvider.onGetPrintersRequested.addListener(reply=>{events.push("printers");reply([])})
+            gcm.onMessagesDeleted.addListener(()=>events.push("deleted"))
+            runtime.onUserScriptMessage.addListener((message,sender)=>{
+                chrome.storage.local.set({["round"+events.length]:[...events,message.type,sender.id]})
+            })
+            Promise.allSettled([debug.attach({tabId:1},"1.3"),debug.sendCommand({},""),
+                gcm.register([]),gcm.send({})]).then(async results=>{
+                chrome.storage.local.set({failures:results.map(r=>r.status),targets:await debug.getTargets()})
+            })
+            """,
+            ["debugger", "userScripts", "printerProvider", "gcm"],
+        )
+        result = self.state("failures")
+        self.assertEqual(result["failures"], ["rejected"] * 4)
+        self.assertEqual(result["targets"], [])
+        stats = {}
+        self.assertTrue(lifecycle(self.proc, {"type": "services"}, stats))
+        self.assertEqual(stats["serviceEvents"], 4)
+        self.assertEqual(
+            self.state("round3")["round3"],
+            ["printers", "deleted", "target_closed", "bark-lab-probe", "a" * 32],
+        )
+        self.assertTrue(lifecycle(self.proc, {"type": "services"}, stats))
+        self.assertEqual(stats["serviceEvents"], 7)
+
+    def test_optional_services_stay_unavailable(self):
+        self.adapted_worker(
+            """
+            chrome.storage.local.set({types:[typeof chrome.identity,typeof chrome.privacy,
+              typeof chrome.tabGroups,typeof chrome.printerProvider,typeof chrome.debugger,
+              typeof chrome.gcm,typeof chrome.runtime.onUserScriptMessage]})
+            """,
+            [],
+            optional_permissions=[
+                "identity",
+                "privacy",
+                "tabGroups",
+                "debugger",
+                "userScripts",
+                "printerProvider",
+                "gcm",
+            ],
+        )
+        self.assertEqual(self.state("types")["types"], ["undefined"] * 7)
+
+    def test_loopback_connection_reports_failure_without_contacting_fixture(self):
+        self.adapted_worker(
+            """
+            const socket=new WebSocket("ws://127.0.0.1:PORT/")
+            const events=[socket.readyState]
+            try {socket.send("not sent")} catch(e){events.push(e.name)}
+            socket.addEventListener("error",()=>events.push("error"))
+            socket.onclose=e=>chrome.storage.local.set({events:[...events,e.code,socket.readyState]})
+            """.replace("PORT", str(self.server.server_port)),
+            [],
+        )
+        self.assertEqual(self.state("events")["events"], [0, "InvalidStateError", "error", 1006, 3])
+        self.assertFalse(self.server.hits)
+        stats = {}
+        self.assertTrue(lifecycle(self.proc, {"type": "suspend"}, stats))
+        self.assertEqual(stats["localSockets"], 1)
 
     def test_self_metadata_without_catalog_access(self):
         self.adapted_worker(

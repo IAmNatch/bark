@@ -4,6 +4,14 @@ import WebKit
 @available(macOS 15.4, *)
 @MainActor
 enum ExtensionPolicy {
+  /// Background workers and extension documents should identify the same WebKit browser
+  /// as Bark's tabs. Otherwise a worker can fail before it registers any listeners.
+  static func identifyBrowser(in config: WKWebExtensionController.Configuration) {
+    let view = WKWebViewConfiguration()
+    view.applicationNameForUserAgent = safariToken
+    config.webViewConfiguration = view
+  }
+
   /// Bark's install prompt covers required host access and declarative scripts. WebKit's
   /// allRequestedMatchPatterns also includes external messaging origins, which aren't grants.
   static func hostGrants(for ext: WKWebExtension) -> [WKWebExtension.MatchPattern: Date] {

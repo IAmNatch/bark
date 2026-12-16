@@ -16,6 +16,66 @@ The runner writes a searchable HTML report, CSV and detailed JSON evidence to
 `apps/shell/dist/extension-lab/<timestamp>/`. Run the offline regression tests with
 `cd apps/shell/scripts/extension-lab && python3 -B -m unittest -v test_lab.py`.
 
+Run `bun run lab:extensions --test-only` for the offline checks and synthetic extensions in
+real WebKit and Chromium. This skips fetching and executing Store extensions. It includes
+a native alarm delivery check that takes at least 30 seconds.
+
+## Worker startup and service APIs, December 16
+
+The [results for all 100 packages](extension-lab-2026-12-16-services.csv) use the same
+package digests as the previous run. Chromium started all 99 workers, unmodified WebKit
+started 65, the previous adapter started 86 and this trial started 99. The remaining
+package declared no service worker. **All 34 additional starts repeated in fresh processes.**
+All 99 adapted contexts unloaded. A popup probe for NordPass timed out and succeeded on
+retry. The report retains the first failure. IE Tab's Chromium process exited during the
+warm check after its worker started.
+
+**Worker startup measures only one step.** The trial observed a popup for 49 of 63
+packages that declare one. A rendered popup doesn't establish that an extension can sign
+in, reach a companion app, filter requests or complete a user workflow. The production
+WebKit list remains Dark Reader and uBlock Origin Lite.
+
+### What changed
+
+- **Browser identity.** Bark now gives extension contexts the same WebKit version and
+  Safari product token as its tabs through the native controller configuration. In
+  isolation this resolved Bitwarden's failure to identify its browser. The unmodified
+  WebKit baseline still uses the system default. No Bitwarden account or vault was used.
+- **Native alarms.** A worker that copies `chrome.alarms` loses WebKit's inherited
+  methods and event. The adapter exposes an enumerable copy with methods bound to
+  the native scheduler. Keeping WebKit's `browser` object intact is necessary for
+  actual alarm delivery. The test schedules two alarms, cancels one and waits for
+  the other to reach the worker.
+- **Isolated services.** The trial supplies a signed-out identity, redirect URLs,
+  read-only privacy settings and an empty tab group list for declared permissions.
+  Three workers read account data, three built redirect URLs and three read privacy
+  settings. There is no OAuth login, system preference change or real tab grouping.
+- **Events.** Workers can subscribe to printer, cloud messaging, debugger and user
+  script events. Seventeen workers acknowledged the test cycle and eight received
+  a sample event. No printer jobs, remote messages, debugger sessions or user
+  scripts run through these fixtures.
+- **Companion apps.** Lightspeed Insight Agent and Госплагин stalled while opening
+  loopback WebSockets. The trial reports a connection failure to the worker without
+  contacting a local service. Both started, with no evidence of companion app support.
+
+Only the native browser identity change applies to Bark. The other changes run on
+disposable worker copies. The CSV separates missing measurements from zeros, and
+`trial_retry` records probe failures separately from worker failures.
+
+### What still fails
+
+Diagnostics caught errors after startup in AdBlock, Adblock Plus, Lightspeed Insight
+Agent, iCloud Passwords and Phantom. With a page open, Online Security also reported
+an error reading icons. Lightspeed needs a managed entitlement and Phantom tried to
+open a tab the probe doesn't implement. The two traces use independent profiles.
+
+The fixture reached the server on every cold WebKit trial and all five serial
+15-second checks. In a separate run with the original packages, Bark's native WebKit
+identity and no worker adapter, uBlock Origin Lite first blocked the script at the
+62-second sample and AdGuard at the 93-second sample. Both allowed the preceding
+sample. Those times are observations on a busy machine, not a startup deadline.
+The control script still loaded. The published CSV retains the 15-second results.
+
 ## Management and downloads, December 16
 
 The [100-extension rerun](extension-lab-2026-12-16-management-downloads.csv) used fresh downloads

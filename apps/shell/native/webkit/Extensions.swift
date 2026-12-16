@@ -22,6 +22,10 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
   static func retire(_ profile: String) {
     guard let host = hosts.removeValue(forKey: profile) else { return }
     host.revision += 1
+    if let pending = host.pending {
+      host.pending = nil
+      failed(pending.id)
+    }
     host.controller.delegate = nil
     for context in host.controller.extensionContexts { try? host.controller.unload(context) }
     host.windows.removeAll()
@@ -46,6 +50,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     self.profile = profile
     let config = WKWebExtensionController.Configuration(identifier: uuid)
     config.defaultWebsiteDataStore = store
+    ExtensionPolicy.identifyBrowser(in: config)
     controller = WKWebExtensionController(configuration: config)
     super.init()
     controller.delegate = self
@@ -205,6 +210,7 @@ final class ExtensionHost: NSObject, WKWebExtensionControllerDelegate {
     guard let tab = focused?.active, tab.id == page,
       context.action(for: tab)?.presentsPopup == true
     else { return Self.failed(id) }
+    guard pending == nil else { return Self.failed(id) }
     pending = (context, id)
     context.performAction(for: tab)
     DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in

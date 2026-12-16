@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from lab import HERE, RANKING, uses_rules
+from lab import HERE, RANKING, SERVICES, uses_rules
 
 SOURCE = "https://www.extmap.com/most-popular-chrome-extensions"
 ENGINES = ("chromium", "webkit")
@@ -132,6 +132,7 @@ def trial_fields(runs, manifest):
     downloads = worker == "yes" and "downloads" in required
     proxy = worker == "yes" and "proxy" in required
     offscreen = worker == "yes" and "offscreen" in required
+    services = worker == "yes" and SERVICES.intersection(required)
     activity = trial.get("offscreenActivity", {})
     return {
         "control_worker": background(runs["webkit-control"]) if "webkit-control" in runs else "",
@@ -143,6 +144,24 @@ def trial_fields(runs, manifest):
         "trial_location": location,
         "trial_page_exception": page_exception,
         "trial_page_location": page_location,
+        "trial_identity_reads": trial.get("identityReads", "")
+        if worker == "yes" and "identity" in required
+        else "",
+        "trial_redirects": trial.get("redirects", "")
+        if worker == "yes" and "identity" in required
+        else "",
+        "trial_privacy_reads": trial.get("privacyReads", "")
+        if worker == "yes" and "privacy" in required
+        else "",
+        "trial_group_queries": trial.get("groupQueries", "")
+        if worker == "yes" and "tabGroups" in required
+        else "",
+        "trial_alarm_copy": observed(trial.get("alarmCopy"))
+        if worker == "yes" and "alarms" in required
+        else "",
+        "trial_service_cycle": observed(trial.get("serviceCycle")) if services else "",
+        "trial_service_events": trial.get("serviceEvents", "") if services else "",
+        "trial_local_sockets": trial.get("localSockets", "") if worker == "yes" else "",
         "trial_self_reads": trial.get("selfReads", "") if worker == "yes" else "",
         "trial_management": observed(trial.get("management")) if management else "",
         "trial_catalog_reads": trial.get("catalogReads", "") if management else "",
@@ -179,6 +198,7 @@ def trial_fields(runs, manifest):
         else "",
         "trial_suspended": observed(trial.get("suspendAck")) if worker == "yes" else "",
         "trial_unloaded": observed(trial.get("unloaded")) if eligible else "",
+        "trial_retry": runs.get("webkit-compat-first", {}).get("error", ""),
         "trial_error": trial.get("error", ""),
     }
 
@@ -208,6 +228,7 @@ def collect(base, entry):
         "webkit-trace",
         "webkit-confirm",
         "webkit-compat",
+        "webkit-compat-first",
         "webkit-compat-trace",
         "webkit-compat-confirm",
         "webkit-page-trace",

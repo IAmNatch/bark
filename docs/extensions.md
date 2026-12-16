@@ -22,6 +22,7 @@ results, and instructions to rerun the probes.
   tab in one runtime and opens it in the other. A failed WebKit load leaves Chromium available.
 - **WebKit.** `native/webkit/Extensions.swift` attaches a profile’s `WKWebExtensionController`
   to its tab configurations. The context uses the store ID and the extension’s own resources.
+  Extension workers and documents use the same WebKit browser identifier as tabs.
   Site grants cover required hosts and the web matches of declared JavaScript and CSS groups
   covered by the installation prompt. WebKit applies each group's exclusions during injection.
   Site grants apply to the context, so other granted APIs can also see those sites. Optional sites
@@ -33,8 +34,9 @@ results, and instructions to rerun the probes.
   WebKit tab closes. An explicit background load failure or a five-second startup timeout
   unloads the failed context so remaining extensions can start. Chromium stays available.
   Reopening a tab reuses the loaded rules. WebKit can finish starting a
-  worker before compiling its network rules. On a cold profile, uBlock Origin Lite took about
-  five seconds to block the test request. **Early requests can get through.** The status in
+  worker before compiling its network rules. On cold profiles, uBlock Origin Lite blocked
+  a test request after about five seconds in one run. In a later offscreen test on a busy
+  machine it still let the request through at 37 seconds and blocked it at 62 seconds. **Early requests can get through.** The status in
   Settings describes the runtime, without guaranteeing that filtering is ready.
 - **Settings.** Extension storage is separate in each engine. As a convenience, Bark follows the
   global on/off switch in Dark Reader’s popup and sends that setting to its other worker via a
