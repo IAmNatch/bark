@@ -43,6 +43,9 @@ func menuKey(_ glyphs: String?) -> (key: String, modifiers: NSEvent.ModifierFlag
     default: key = String(glyph).lowercased()
     }
   }
+  // A shifted letter is AppKit's in capitals (`K` for ⇧⌘K): a lowercase one with ⇧ in its modifiers
+  // matches the key without ⇧ too, and Clear Today's ⇧⌘K took every ⌘K from the window.
+  if modifiers.contains(.shift), key.count == 1, key.first?.isLetter == true { key = key.uppercased() }
   return key.isEmpty ? nil : (key, modifiers)
 }
 
@@ -89,7 +92,7 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
     let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
     guard held.contains(.command), let typed = event.charactersIgnoringModifiers?.lowercased(),
       let item = editItems.first(where: {
-        $0.keyEquivalent == typed
+        $0.keyEquivalent.lowercased() == typed
           && $0.keyEquivalentModifierMask.intersection([.command, .option, .control, .shift]) == held
       }),
       let action = item.action

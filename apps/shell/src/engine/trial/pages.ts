@@ -1374,8 +1374,9 @@ export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
 	// The Edit menu's keys reach a field on the page: ⌘A selects its text and ⌘C copies it. Neither engine
 	// hands a ⌘ key the page left to the menu bar, and both did nothing. The copy is the page's alone: it
 	// leaves the clipboard of whoever runs the checks as it was.
-	// Chromium's view, in a window that is not key, takes a ⌘ key as typed and gives none back: a headless
-	// run's, with Bark never the active app, leaves them unchecked (`editKeysUnchecked` says why).
+	// Neither works in a window that is not key, as a headless run's never is, with Bark never the active app:
+	// Chromium's view takes a ⌘ key as typed and gives none back, and the Select All and Copy a WebKit page
+	// leaves go to the key window, of which there is none. They go unchecked there (`editKeysUnchecked` says why).
 	const unchecked = yield* editKeysUnchecked
 	if (unchecked !== undefined) console.log("⌘A and ⌘C went unchecked:", unchecked)
 	else {
@@ -1415,6 +1416,16 @@ export const checkPageKeys = Effect.fn("Trial.checkPageKeys")(function* (
 })
 
 /**
+ * What of `checkPageKeptKeys` a run cannot check, and why: `kept`, a page keeping Bark's keys; `left`, Bark
+ * acting on a key the page left. Both need a key window, which a headless run's, with Bark never the
+ * active app, is not.
+ */
+export interface KeptKeysUnchecked {
+	readonly kept?: string
+	readonly left?: string
+}
+
+/**
  * A page's own use of Bark's keys wins, as in Chrome: a page that keeps ⌘F and ⌘P (Google Docs' find, VS
  * Code's quick open) has them, and Bark's find bar stays shut. Bark only acts on a Prefer Websites key the page
  * left alone: without the page's handler, ⌘F opens Bark's find bar. The keys that manage Bark itself are
@@ -1426,7 +1437,9 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 	page: Page,
 	click: PageClick,
 	type: PageKey,
+	unchecked: Effect.Effect<KeptKeysUnchecked> = Effect.succeed({}),
 ) {
+	const skip = yield* unchecked
 	const browser = yield* Browser
 	const home = browser.activeTabId()
 	const count = browser.state().tabs.length
@@ -1469,24 +1482,33 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 			),
 		)
 
-	yield* keptUntil("⌘F", "f", () => type("f", 3, "⌘"))
-	yield* keptUntil("⌘P", "p", () => type("p", 35, "⌘"))
-	// Long enough for a key the page handed back to have reached Bark's menu.
-	yield* Effect.sleep(300)
-	if (browser.state().overlay !== null)
-		return yield* Effect.die("Bark opened its find bar for a ⌘F the page kept")
-	console.log("The page kept ⌘F and ⌘P, and Bark's find bar stayed shut")
+	if (skip.kept !== undefined) console.log("⌘F and ⌘P a page keeps went unchecked:", skip.kept)
+	else {
+		yield* keptUntil("⌘F", "f", () => type("f", 3, "⌘"))
+		yield* keptUntil("⌘P", "p", () => type("p", 35, "⌘"))
+		// Long enough for a key the page handed back to have reached Bark's menu.
+		yield* Effect.sleep(300)
+		if (browser.state().overlay !== null)
+			return yield* Effect.die("Bark opened its find bar for a ⌘F the page kept")
+		console.log("The page kept ⌘F and ⌘P, and Bark's find bar stayed shut")
+	}
 
 	// Left alone, the same key is Bark's.
-	yield* kept.run(`(()=>{window.barkKeeps=false;return true})()`)
-	type("f", 3, "⌘")
-	yield* until("⌘F the page left to open Bark's find bar", () => browser.state().overlay?._tag === "Find")
-	type("\u{1b}", 53)
-	yield* until("Escape to close the find bar", () => browser.state().overlay === null)
-	console.log("⌘F the page left opened Bark's find bar")
-	yield* kept.run(`(()=>{window.barkKeeps=true;window.barkKept=[];return true})()`)
-	click(kept, 80, 40)
-	yield* Effect.sleep(200)
+	if (skip.left !== undefined) console.log("⌘F the page left went unchecked:", skip.left)
+	else {
+		yield* kept.run(`(()=>{window.barkKeeps=false;return true})()`)
+		type("f", 3, "⌘")
+		yield* until(
+			"⌘F the page left to open Bark's find bar",
+			() => browser.state().overlay?._tag === "Find",
+		)
+		type("\u{1b}", 53)
+		yield* until("Escape to close the find bar", () => browser.state().overlay === null)
+		console.log("⌘F the page left opened Bark's find bar")
+		yield* kept.run(`(()=>{window.barkKeeps=true;window.barkKept=[];return true})()`)
+		click(kept, 80, 40)
+		yield* Effect.sleep(200)
+	}
 
 	// ⌘W, Bark's before the page, closes the tab though the page would keep it. (⌘Q goes to the menu the same
 	// way, but a smoke run has no quit to hold: it would end the run.)
@@ -1496,7 +1518,8 @@ export const checkPageKeptKeys = Effect.fn("Trial.checkPageKeptKeys")(function* 
 		browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
 	yield* until("the check site to be in front again", () => browser.activeTabId() === home)
 	console.log(
-		"A page that kept ⌘F and ⌘P had them and Bark's find bar stayed shut; left alone ⌘F was Bark's;",
+		skip.kept === undefined ? "A page that kept ⌘F and ⌘P had them and Bark's find bar stayed shut;" : "",
+		skip.left === undefined ? "left alone ⌘F was Bark's;" : "",
 		"⌘W stayed Bark's",
 	)
 })
