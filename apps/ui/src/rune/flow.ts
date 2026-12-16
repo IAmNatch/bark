@@ -60,7 +60,11 @@ function surface() {
 
 // Use each view's actual IPC identity. Ready requests a fresh baseline, then
 // the browser publishes incremental updates just as it does to the native host.
-const mount = (browser: Browser["Service"], memory: ReturnType<typeof memoryEngine>) =>
+const mount = (
+	browser: Browser["Service"],
+	memory: ReturnType<typeof memoryEngine>,
+	chromium: ReturnType<typeof memoryEngine>,
+) =>
 	Effect.gen(function* () {
 		const view = (name?: string) => {
 			const target = memory.commands.find((cmd) => cmd.op === "ui" && cmd.query.view === name)
@@ -126,6 +130,8 @@ const mount = (browser: Browser["Service"], memory: ReturnType<typeof memoryEngi
 		return {
 			browser,
 			memory,
+			/** Chromium's pages, with both engines in the window (`engines: ["Chromium", "WebKit"]`). */
+			chromium,
 			shell: { nodes: shell.nodes, input },
 			overlay: { nodes: overlay.nodes, doc },
 			capture: (name: string) => {
@@ -155,6 +161,7 @@ export const runeFlow = <E>(
 	options?: Parameters<typeof withBrowser<E>>[1],
 ) =>
 	withBrowser(
-		(browser, memory) => mount(browser, memory).pipe(Effect.flatMap(steps), Effect.scoped),
+		(browser, memory, _engine, _root, _desktop, chromium) =>
+			mount(browser, memory, chromium).pipe(Effect.flatMap(steps), Effect.scoped),
 		options,
 	)
