@@ -4,8 +4,8 @@ The Electron build had both. Its extensions came from `electron-chrome-extension
 control spoke the DevTools protocol to Chromium pages. Rune's pages are WKWebViews, so neither carries over.
 This is the plan to bring both back on WebKit. Agent control is back (below), in WebKit's tabs and, since
 Chromium came back as an engine ([Chromium in Rune](rune-chromium.md)), in Chromium's through the real
-protocol. Chrome extensions are back on Chromium pages ([Extensions](extensions.md)); on WebKit pages they
-are not yet, and the plan for them below stands.
+protocol. Chromium and WebKit share one extension installation in the hybrid browser.
+[Chrome extensions](extensions.md) lists the supported WebKit packages and limitations.
 
 ## Agent control
 
@@ -83,60 +83,7 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
 
 ## Extensions
 
-### The platform
-
-WebKit has run WebExtensions since macOS 15.4 through `WKWebExtension`, `WKWebExtensionContext` and
-`WKWebExtensionController`: the same API Safari uses. It takes Manifest V2 and V3 with service workers,
-content scripts, the `action` popup, `storage`, `tabs`, `windows`, `scripting`, `declarativeNetRequest`,
-`webNavigation`, `contextMenus`, `commands`, `alarms` and `cookies`. The host provides tabs and windows by
-adopting `WKWebExtensionTab` and `WKWebExtensionWindow`, and controls permissions through the controller's
-delegate.
-
-### Plan
-
-1. **Load an unpacked extension.** Create a `WKWebExtensionController` per profile, matching Bark's
-   per-profile data store. Give every Bark page's configuration that controller, and load an extension
-   directory through `WKWebExtension(resourceBaseURL:)` into a context. Make Bark tabs and windows adopt
-   `WKWebExtensionTab` and `WKWebExtensionWindow`: active state, URL, title, index, and open, close, select
-   and reload. Fire `didActivateTab`, `didOpenTab` and `didCloseTab` from Bark's tab model. These are the
-   same moments the `Extensions` interface's `tabAdded`, `tabSelected` and `tabRemoved` already mark.
-2. **Install from the Chrome Web Store.** The Electron build downloads a CRX
-   (`engine/electron/extension-install.ts`). Keep its download and approval flow (`approveInstall`), then
-   unpack the CRX to the profile's extensions folder and load it as in step 1. Each permission request
-   goes to `webExtensionController(_:promptForPermissions:…)` and is answered with Bark's existing install
-   prompt.
-3. **Implement the `Extensions` contract** (`packages/engine`, `Engine.ts:557`): `list`, `has`, `icon`
-   (from `WKWebExtension.icon(for:)`), `install`, `uninstall`, `changes`, `activate` (the action, with
-   `WKWebExtensionAction`'s popup web view shown in Bark's popover), and `menuItems` (`menuItems(for:)` on
-   the context).
-4. **Native messaging.** WebKit sends `runtime.sendNativeMessage` and `connectNative` to the host's
-   delegate, not to Chrome's host manifests. Implement the delegate to read Chrome's `NativeMessagingHosts`
-   manifests (`~/Library/Application Support/Google/Chrome/NativeMessagingHosts` and Chromium's), spawn
-   the named host, and frame messages with a 4-byte length. Carry over the lessons in
-   `docs/extensions.md`: frame by bytes, keep the worker alive while a port is open, and close the host
-   with its port. This is what 1Password and Bitwarden desktop pairing need.
-5. **Side panels.** `WKWebExtension` has no `sidePanel` API. Options:
-    - Inject a `chrome.sidePanel` polyfill as a main-world script in extension pages, as the Electron
-      `side-panel-preload.ts` did, talking to the host over `runtime.sendNativeMessage` to a reserved
-      Bark-internal host name.
-    - Leave side-panel extensions unsupported at launch.
-
-    Decide after step 3, by testing which of Settings' one-click extensions need it.
-
-6. **Check the extension table again.** Re-run the matrix in `docs/extensions.md`: uBlock Origin Lite,
-   1Password, Bitwarden, Dark Reader, Grammarly, React Developer Tools and Vimium. Record what WebKit
-   changes.
-
-### Risks
-
-- **macOS 15.4 or later.** On anything older, extensions are unavailable: say so in Settings, don't fail
-  silently.
-- **API gaps.** Chrome-only APIs (`chrome.debugger`, `sidePanel`, `offscreen`, parts of `identity`) aren't
-  in WebKit. Extensions that need them will break, as they do in Safari.
-- **Content blockers.** These can use `declarativeNetRequest`, or `WKContentRuleList` compiled once per
-  profile, which is faster for uBlock-style lists.
-
-## Order
-
-Do agent control first. It is self-contained, needs no new OS version, and its CLI tests already exist.
-Then extensions, steps 1 to 3 (load, install and the contract), then native messaging, then side panels.
+The [hybrid implementation](extensions.md#running-the-same-package-in-two-engines) uses
+`WKWebExtensionController` on macOS 15.4 and later. The Chromium adapter supplies installed
+packages and WebKit runs a tested subset. See [the Chromium integration](extensions.md#chromium)
+for the installation path and native messaging.

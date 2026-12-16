@@ -207,14 +207,15 @@ export const makeView = (
 					: Effect.raceFirst(transport.request(payload), Deferred.await(disposed)),
 			),
 		)
-	/** With `gesture`, as if the person had clicked, waiting for the promise the expression may give. */
-	const run = (code: string, world?: number, gesture?: boolean) =>
+	/** Both asynchronous modes take expressions. Only an explicit gesture simulates a click. */
+	const run = (code: string, world?: number, mode?: boolean | "await") =>
 		request({
 			op: "script",
 			id,
-			code: gesture === true ? code.trim().replace(/;+$/, "") : code,
+			code: mode ? code.trim().replace(/;+$/, "") : code,
 			world,
-			...(gesture === true && { gesture }),
+			...(mode === true && { gesture: true }),
+			...(mode === "await" && { awaitPromise: true }),
 		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
 	/** Bytes the host sent as base64, or none when it sent nothing (a page that shows nothing). */
 	const bytesOf = (value: unknown) =>
@@ -319,7 +320,7 @@ export const makeView = (
 		stopFinding: (selection) => send({ op: "stopFind", id, clear: selection === "Clear" }),
 		print: () => send({ op: "print", id }),
 		frames: () => (closed ? [] : [frame]),
-		run: frame.run,
+		run: (code, mode) => run(code, undefined, mode),
 		runIsolated: (world, code) => run(code, world),
 		capture: capture(),
 		snapshot: capture,

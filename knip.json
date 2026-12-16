@@ -24,6 +24,9 @@
 				"src/desktop/main.ts",
 				"src/desktop/smoke.ts",
 				"src/engine/trial/launcher.ts",
+				// The shell and Python probe load these scripts directly.
+				"scripts/extension-lab/fetch.ts",
+				"scripts/extension-lab/*.js",
 				// Built on its own into `dist/rune/shot-stage.js`, which a styled shot's page runs.
 				"src/control/shot/stage/main.ts"
 			]

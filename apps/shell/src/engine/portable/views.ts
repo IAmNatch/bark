@@ -119,6 +119,8 @@ export interface PortableViewsDefinition {
 		profile: string,
 		options?: {
 			readonly store?: string | null
+			readonly extensionTab?: boolean
+			readonly extensionPopup?: { extension: string; page: number }
 			readonly zooms?: SiteZooms
 			readonly forget?: () => void
 		},
@@ -171,7 +173,14 @@ export class PortableViews extends Context.Service<PortableViews, PortableViewsD
 					)
 					pages.set(id, entry)
 					profiles.set(id, profile)
-					pageLine.send({ op: "create", id, profile, store: options.store ?? null })
+					pageLine.send({
+						op: "create",
+						id,
+						profile,
+						store: options.store ?? null,
+						...(options.extensionTab && { extensionTab: true }),
+						...(options.extensionPopup && { extensionPopup: options.extensionPopup }),
+					})
 					return entry.view
 				},
 				entry: (id) => pages.get(id),

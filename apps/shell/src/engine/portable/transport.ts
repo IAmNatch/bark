@@ -1,7 +1,14 @@
 import { Context, Data, Effect, Queue, Schema, Stream, type Cause } from "effect"
 import { Channel } from "@bark/protocol/channels"
 import type { Rect } from "@bark/protocol"
-import type { CookieDetails, DevTools, PageMenuContext, UiRole, WindowOptions } from "@bark/engine"
+import type {
+	ExtensionPackage,
+	CookieDetails,
+	DevTools,
+	PageMenuContext,
+	UiRole,
+	WindowOptions,
+} from "@bark/engine"
 
 /**
  * What the platform says of a view, whoever draws it: a page of the engine's (`PageTransport`), or the
@@ -39,8 +46,24 @@ export type ViewCommand =
 
 /** What the platform says to the engine of its pages, their sessions and their downloads. */
 type PageCommand =
-	| { op: "create"; id: number; profile: string; store: string | null }
+	| {
+			op: "create"
+			id: number
+			profile: string
+			store: string | null
+			extensionTab?: boolean
+			extensionPopup?: { extension: string; page: number }
+	  }
 	| ViewCommand
+	| {
+			op: "extensionTab"
+			id: 0
+			profile: string
+			store: string | null
+			action: "attach" | "select" | "detach"
+			page: number
+			window: number
+	  }
 	| { op: "retire"; id: number; profile: string }
 	/**
 	 * What the profile's pages' own menus add, under a submenu named `label`, each where its `context` is
@@ -117,9 +140,9 @@ type PageAnswer =
 type Request =
 	/**
 	 * `gesture` runs `code`, an expression, as if the person had clicked, and waits for the promise it may
-	 * give: what Picture in Picture and playing media ask for.
+	 * give. `awaitPromise` waits for the result without a gesture.
 	 */
-	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean }
+	| { op: "script"; id: number; code: string; world?: number; gesture?: boolean; awaitPromise?: boolean }
 	| {
 			op: "clear"
 			id: number
@@ -143,12 +166,17 @@ type Request =
 	| AgentRequest
 
 /**
- * What is asked of a profile's Chrome extensions, on an engine that runs them (`extensions.rs` in
- * `bark-chromium`): the list, loading the unpacked extension in a folder (answered with the list),
+ * The secondary engine reconciles its contexts with the primary catalog. Chromium (`extensions.rs` in
+ * `bark-chromium`) supplies the list, loading the unpacked extension in a folder (answered with the list),
  * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
  * over a page and what the button shows there.
  */
 export type ExtensionsRequest =
+	| {
+			readonly action: "reconcile"
+			readonly packages: ReadonlyArray<ExtensionPackage>
+			readonly removed?: string
+	  }
 	| { readonly action: "list" }
 	| { readonly action: "load"; readonly path: string }
 	| { readonly action: "remove"; readonly extension: string }

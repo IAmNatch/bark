@@ -1,10 +1,54 @@
 # Chrome extensions
 
-Chrome extensions run on Bark's Chromium pages. WebKit pages run none: a site that `site-engines.ts`
-sends to WebKit gets no content scripts and no blocking, and an extension's popup cannot see it.
+Install once from the Chrome Web Store in Settings → Extensions → Chrome. Chromium runs the
+profile’s extensions and owns the installed list. On macOS 15.4 and later, Bark also runs **Dark
+Reader** and **uBlock Origin Lite** on WebKit pages of persistent profiles in the hybrid browser.
+Settings shows support for each installed extension. For a Chromium-only extension, switch the
+site to Chromium using Bark’s site engine control.
 
-Chromium in Bark is CEF 158 (Chromium 158.0.8127.108). What follows is what CEF gives, what Bark builds
-on it, and what it cannot do.
+See the [compatibility lab](extension-lab.md) for the top 100 Chrome extensions, per-feature
+results, and instructions to rerun the probes.
+
+## Running the same package in two engines
+
+- **One installation.** The Chromium adapter shares enabled folders from this profile after
+  checking their canonical path, manifest version and public key against the installed ID.
+  The store download is signature-checked at install time. The WebKit adapter takes only the
+  supported IDs. There is no second download, copied source tree or code injected into websites
+  to imitate Chrome APIs. Private WebKit pages, offscreen agent pages and standalone WebKit
+  builds don’t participate.
+- **Two runtimes.** `engine/hybrid-extensions.ts` routes tabs, toolbar actions, popups and badges
+  to the selected page’s engine. Each runtime sees only its own tabs. Changing engines closes a
+  tab in one runtime and opens it in the other. A failed WebKit load leaves Chromium available.
+- **WebKit.** `native/webkit/Extensions.swift` attaches a profile’s `WKWebExtensionController`
+  to its tab configurations. The context uses the store ID and the extension’s own resources.
+  Extension workers and documents use the same WebKit browser identifier as tabs.
+  Site grants cover required hosts and the web matches of declared JavaScript and CSS groups
+  covered by the installation prompt. WebKit applies each group's exclusions during injection.
+  Site grants apply to the context, so other granted APIs can also see those sites. Optional sites
+  and external messaging origins alone grant no access. A toolbar click
+  performs the native action on the selected tab. The host does not open extra install tabs,
+  options tabs or arbitrary windows on behalf of the secondary worker. Native messaging, side
+  panels and optional permission prompts aren’t implemented on WebKit.
+- **Startup.** Bark starts workers as the profile loads and keeps the contexts when its last
+  WebKit tab closes. An explicit background load failure or a five-second startup timeout
+  unloads the failed context so remaining extensions can start. Chromium stays available.
+  Reopening a tab reuses the loaded rules. WebKit can finish starting a
+  worker before compiling its network rules. On cold profiles, uBlock Origin Lite blocked
+  a test request after about five seconds in one run. In a later offscreen test on a busy
+  machine it still let the request through at 37 seconds and blocked it at 62 seconds. **Early requests can get through.** The status in
+  Settings describes the runtime, without guaranteeing that filtering is ready.
+- **Settings.** Extension storage is separate in each engine. As a convenience, Bark follows the
+  global on/off switch in Dark Reader’s popup and sends that setting to its other worker via a
+  short-lived extension document. It leaves an automated receiver alone. This depends on Dark
+  Reader’s popup markup and message format. Existing settings, per-site choices, account data
+  and uBlock Origin Lite rules are never copied. Removing an extension unloads it in WebKit
+  and requests deletion of its WebExtension storage before discarding the package. WebKit
+  can retain compiled rules and internal metadata on disk.
+
+## Chromium
+
+Bark uses CEF 158 (Chromium 158.0.8127.108). The sections below describe the Chromium runtime.
 
 ## What CEF 158 has
 
@@ -117,6 +161,13 @@ own menu.
 
 ## Checked
 
+In an isolated hybrid profile on macOS 26.7.3, the native Rune host loaded Dark Reader 4.9.135 and
+uBlock Origin Lite 2026.1214.1444 from the same package paths in both engines. After warmup, a local
+fixture’s `/pogoadkit.js` request was blocked in both. Switching Dark Reader off in its WebKit popup
+turned both pages white, and switching it on in Chromium darkened both. The WebKit uBlock popup
+identified the fixture host. Closing and reopening the last WebKit tab retained blocking. Fresh
+navigations in both engines after removal loaded the script and stayed white.
+
 In a dev run of the Rune app (CEF 158.0.7):
 
 - uBlock Origin Lite (`ddkjiahejlhfcafbddmgiahcphecmpfh`) installed from the store, with its store id,
@@ -128,9 +179,8 @@ In a dev run of the Rune app (CEF 158.0.7):
   `runtime.sendNativeMessage` reached a test host through a manifest in `Chromium/NativeMessagingHosts`
   and got its answer back.
 
-## What does not work
+## Limitations of stock CEF
 
-- **Extensions on WebKit pages.** None run there.
 - **A button without a popup.** `action.onClicked` is sent by Chrome's toolbar, and there is no API to
   send it; such a button says so when clicked. So do the extension's own toolbar menu and its keyboard
   shortcuts (`commands`).
