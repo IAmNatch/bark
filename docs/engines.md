@@ -20,8 +20,20 @@ an unlocked Secret Service keyring. Windows uses Windows PowerShell, WinForms an
 
 From the repository root, run `bun install --frozen-lockfile` and `bun run dev`. The first
 build downloads CEF. Use `bun run build` then `bun run start` to run a saved build.
+
+On Windows, run the build from a shell with the MSVC environment (`vcvars64.bat`), and CMake and Ninja on
+`PATH`, which build CEF's C++ wrapper. MSVC opens no path of 260 characters or more, and the wrapper's
+objects nest deep in Cargo's target folder, so on Windows that folder is a short one outside the checkout,
+`%LOCALAPPDATA%\Bark\build\<checkout hash>` (or `CARGO_TARGET_DIR`), and `apps/shell/dist/rune/release`
+is a junction to its `release` folder ([`rune.ts`](../apps/shell/scripts/rune.ts)). Text is checked out
+with LF line endings (`.gitattributes`), as oxfmt writes it. A page's sized popup (`window.open` with a
+size, a sign-in) is a window of its own the main window owns, with its opener, on Windows, and a tab on
+Linux. Chromium shows a page's JavaScript dialogs itself there. The cookie store's key (`cookie-key.ts`)
+is sealed for the user by DPAPI on Windows and the Secret Service on Linux, in `cookie-store.key` in the
+profile; with Chromium alone the store is not used, and Chromium keeps its own cookies.
 `bun run dev --smoke` uses a temporary profile, starts a widget, loads a loopback page, checks
-its title, favicon and viewport, moves it between windows and checks image decoding. It needs a graphical session, which can be Xvfb on Linux.
+its title, favicon and viewport, moves it between windows and checks image decoding. On Windows it also
+seals and opens a secret with DPAPI and checks that the cookie store's key keeps across two launches. It needs a graphical session, which can be Xvfb on Linux.
 
 Workspace profiles live under `%APPDATA%\Bark Rune` or `$XDG_CONFIG_HOME/Bark Rune`
 (default `~/.config/Bark Rune`). `BARK_PROFILE_DIR` overrides either location.
