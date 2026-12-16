@@ -54,6 +54,7 @@ import {
 	checkPages,
 	checkScrolledDraw,
 	checkWidevine,
+	type PageKey,
 } from "../engine/trial/pages.ts"
 
 /** How many times a minute the native side is sent a whole tree after losing a patch. */
@@ -573,6 +574,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					const named = shown ? browser.state().engineTrial?.current : undefined
 					return (otherPages.find((line) => line.name === named) ?? browserPages).stamp
 				}
+				/** A key typed in the window as a person types it, through AppKit (`testKey`). */
+				const typeKey: PageKey = (key, code, modifiers = "", unmodified) =>
+					write(JSON.stringify({ op: "testKey", id: windowId, key, code, modifiers, unmodified }))
 				// The fuzz mode (`--fuzz`): random steps on this host and engine, in place of the scripted checks.
 				const fuzzing = fuzzOptions(process.env)
 				if (fuzzing !== undefined) {
@@ -603,7 +607,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 								),
 							shortcut: (key, code, modifiers) =>
 								write(JSON.stringify({ op: "testShortcut", id: main, key, code, modifiers })),
-							key: (key, code) => write(JSON.stringify({ op: "testKey", id: main, key, code })),
+							key: typeKey,
 							overlayShows: (text) => surface.find(text) !== undefined,
 							size: () => browser.window.contentSize(),
 						},
@@ -638,10 +642,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					page,
 					(target, x, y) =>
 						write(JSON.stringify({ op: "testClick", id: target.id, x, y, ...pressedIn(target) })),
-					(key, code, modifiers = "", unmodified) =>
-						write(
-							JSON.stringify({ op: "testKey", id: windowId, key, code, modifiers, unmodified }),
-						),
+					typeKey,
 				)
 				yield* checkScrolledDraw(page)
 				yield* checkElectronSignIns(page)

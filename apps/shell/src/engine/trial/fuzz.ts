@@ -2,27 +2,30 @@
  * Development only: the smoke run's fuzz mode (`bun run dev --fuzz --seed N --minutes M`). After the
  * first launch, the real Rune host and the engine of this run take random but valid steps for M minutes,
  * chosen by a generator seeded with N, through the smoke run's in-process test ops only (no system events,
- * no window on screen): shortcuts, pointer moves over pages and Rune's view, keys, tabs made in front and
- * behind, the palette, scrolled pictures, engine switches and sign-in popups. After every step the host's
+ * no window on screen): shortcuts, pointer moves over pages and Rune's view, keys typed as a person types
+ * them, tabs made in front and behind, the palette, scrolled pictures, engine switches and sign-in popups. After every step the host's
  * side of the model fuzzer's invariants (`apps/ui/src/fuzz`) must hold:
  *
  * - the window draws the tab in front (`testDrawn`), whatever else was made, shown or left;
  * - Rune's view hears every pointer move and exit over it (`testHover`), with another window key;
- * - a key goes to the page that has the keyboard (`testKey`);
+ * - a key goes to the page that has the keyboard, in either engine (`testKey`);
  * - a page scrolled after two pictures at once is drawn scrolled (`scrolledDrawWrong`);
  * - a popup is a window of its own that closes from script, not a tab;
- * - the palette ⌘T opens draws its field and closes, and nothing covers the page at rest.
+ * - the palette ⌘T opens draws its field and Escape closes it, and nothing covers the page at rest.
+ *
+ * A key reaches only a window that is key, a person's as this run's: a run behind other apps, whose window
+ * is not, takes the steps that type into the page or the palette without checking where the key went.
  *
  * The native process staying up, and no crash report, is the launcher's (`launcher.ts`). A broken
  * invariant stops the run with the seed, the step and the steps before it. The same seed takes the same
  * steps (the host's timing is its own), and `--steps` stops after as many.
  */
 import { Effect, Schedule } from "effect"
-import type { Page } from "@bark/engine"
+import { type Page, WindowHost } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { CHECK_COOKIES, CHECK_LINK } from "./check.ts"
-import { scrolledDrawWrong } from "./pages.ts"
+import { scrolledDrawWrong, type PageKey } from "./pages.ts"
 
 /** What the fuzz mode does to the host, as the smoke run in `Rune.ts` does it. */
 export interface HostOps {
@@ -38,8 +41,11 @@ export interface HostOps {
 	readonly move: (page: Page, x: number, y: number) => void
 	/** A window shortcut, as AppKit hands the key to the window (`testShortcut`). */
 	readonly shortcut: (key: string, code: number, modifiers: string) => void
-	/** A key the window sends to whatever has its keyboard, as a person's (`testKey`). */
-	readonly key: (key: string, code: number) => void
+	/**
+	 * A key typed in the window as a person types it (`testKey`): Bark's shortcuts and the menu meet it
+	 * first, then whatever has the keyboard.
+	 */
+	readonly key: PageKey
 	/** Whether the overlay's document shows `text` now. */
 	readonly overlayShows: (text: string) => boolean
 	/** The window's content size. */
@@ -106,6 +112,9 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 	options: { readonly seed: number; readonly minutes: number; readonly steps?: number | undefined },
 ) {
 	const browser = yield* Browser
+	const windows = yield* WindowHost
+	/** Whether the browser's window is key (`Key`), so a key typed goes to what in it has the keyboard. */
+	const keyWindow = () => windows.focusedWindow() === browser.window
 	const random = generator(options.seed)
 	const pick = <A>(all: readonly [A, ...Array<A>]): A => all[Math.floor(random() * all.length)] ?? all[0]
 	/** `BARK_FUZZ_ONLY=KeyToPage,OpenInFront` takes those steps alone, to narrow down a failure. */
@@ -200,10 +209,9 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 			Effect.gen(function* () {
 				const page = front()
 				if (!page || browser.state().overlay !== null) return ok("no page")
-				// A key AppKit hands a hidden window never reaches a Chromium page, which takes keys only in a
-				// window that is key; a WebKit page gets it. Checked in Chromium when the window shows.
-				if (process.env.BARK_WINDOW === "hidden" && browser.state().engineTrial?.current !== "WebKit")
-					return ok("not in a hidden window's Chromium page")
+				if (!keyWindow()) return ok("window not key")
+				// Given the keyboard as Bark gives a tab it switches to (`Page.focus`): Chromium's page itself,
+				// not CEF's view around it, in a hidden window too.
 				page.focus()
 				yield* Effect.sleep("100 millis")
 				const ready = yield* page
@@ -244,9 +252,15 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 					return ok("not opened")
 				if (!(yield* until(() => ops.overlayShows("Search or enter URL"))))
 					return { said: "opened", broken: "The palette never drew its field" }
-				// Closed by the browser, not Escape: no Escape, in the overlay's document or to the window,
-				// closes the palette in a fuzz run yet, though the smoke's does (docs/fuzzing.md).
-				browser.run(ShellCommand.cases.CloseOverlay.make({}))
+				if (!keyWindow()) {
+					browser.run(ShellCommand.cases.CloseOverlay.make({}))
+					const closed = yield* until(() => browser.state().overlay === null)
+					return closed
+						? ok("opened, and closed by the browser: window not key")
+						: { said: "opened", broken: "The palette did not close" }
+				}
+				// Escape, typed as a person types it, goes to the palette, which has the keyboard.
+				ops.key("\u{1b}", 53)
 				const closed = yield* until(
 					() => browser.state().overlay === null && !ops.overlayShows("Search or enter URL"),
 				)

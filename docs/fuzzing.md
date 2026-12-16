@@ -56,8 +56,10 @@ below the button.
 `bun run dev --fuzz` builds and runs the real Rune host as the smoke run does, hidden and offscreen, and
 after the first launch takes random steps in each engine (`apps/shell/src/engine/trial/fuzz.ts`): tabs
 opened in front and behind, closed and selected by shortcut, the pointer moved over the page and the
-shell, a key typed into the page, a page scrolled and captured, the palette opened with ⌘T and closed,
-a site switched to the other engine, and a popup opened from the page.
+shell, a key typed into the page, a page scrolled and captured, the palette opened with ⌘T and closed
+with Escape, a site switched to the other engine, and a popup opened from the page. A key into the page and
+Escape in the palette are typed as a person types them (`testKey`): queued with AppKit, so Bark's
+shortcuts, the menu and the views meet each on its way to whatever has the keyboard.
 
 It checks that the host stays alive with no crash report from it or its helpers, that the window draws the
 tab in front (`testDrawn`), that a page scrolled while being captured is drawn scrolled, that a key
@@ -73,11 +75,11 @@ BARK_FUZZ_ONLY=OpenBehind,SelectByShortcut bun run dev --fuzz --seed 7   # only 
 BARK_CEF_FRAMEWORK=/path/to/Chromium\ Embedded\ Framework.framework bun run dev --fuzz
 ```
 
-It only uses the host's in-process test ops, never system events, and never shows a window. Two keys are
-not checked there yet. A key into a Chromium page in the hidden window is skipped: the page does not get
-it. Escape does not close the palette in a fuzz run, whether pressed in the overlay's document or sent to
-the window, though the scripted smoke's Escape closes it after its other steps, so the palette is closed
-by the browser instead. Whether either happens in a shown window is not yet known.
+It only uses the host's in-process test ops, never system events, and never shows a window. AppKit hands a
+queued key to the window that is key, as it does a person's. On a CI runner Bark's window is. Started from
+a terminal behind other apps it is not, and there the fuzzer takes those two steps without checking where
+the key went (`window not key` in its log), and closes the palette by the browser. The scripted smoke's
+key check (`checkPageKeys`) has no such fallback and fails there, on a build that passes it in CI.
 
 ## In CI
 
