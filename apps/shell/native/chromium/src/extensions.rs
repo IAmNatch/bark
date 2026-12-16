@@ -18,6 +18,14 @@
 use super::*;
 
 /// How often, and how many times, a keeper is asked whether `chrome://extensions` has its API yet.
+// Win32's window styles (`WinUser.h`), for the keeper's hidden window.
+#[cfg(target_os = "windows")]
+const WS_POPUP: u32 = 0x8000_0000;
+#[cfg(target_os = "windows")]
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+#[cfg(target_os = "windows")]
+const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+
 const READY_POLL_MS: i64 = 100;
 const READY_TRIES: u32 = 200;
 
@@ -107,7 +115,13 @@ fn with_keeper(profile: &str, store: Option<&str>, then: Kept) {
     );
     // A window of Chrome's own, hidden: with no view of the app's to go in, the browser is Chrome style.
     let info = WindowInfo {
+        #[cfg(target_os = "macos")]
         hidden: 1,
+        // Never shown (no `WS_VISIBLE`), and kept off the taskbar and the Alt+Tab list.
+        #[cfg(target_os = "windows")]
+        style: WS_POPUP,
+        #[cfg(target_os = "windows")]
+        ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         bounds: Rect {
             x: -10000,
             y: -10000,

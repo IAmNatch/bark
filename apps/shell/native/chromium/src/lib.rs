@@ -31,7 +31,6 @@ mod tabs;
 
 use cef::*;
 use serde_json::{Value, json};
-#[cfg(target_os = "macos")]
 use std::ffi::{CStr, CString, c_char};
 use std::{
     cell::{Cell, RefCell},
@@ -1614,6 +1613,8 @@ fn capture(id: i64, serial: i64, max_width: Option<f64>) {
 }
 
 /// A page's dialog that waits for the agent driving it, unshown (`agent_dialog`).
+// Only the macOS dialog handler (`BarkDialogs`) uses it: Chromium shows its own dialogs elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct AgentDialog {
     kind: String,
     origin: String,
@@ -1719,6 +1720,10 @@ fn watch(id: i64, on: bool) {
         ignore(),
     );
     for each in waiting {
+        // Chromium shows its own dialogs there, and none waits for an agent: one that did is dismissed.
+        #[cfg(not(target_os = "macos"))]
+        each.callback.cont(0, None);
+        #[cfg(target_os = "macos")]
         dialog(
             id,
             &each.kind,
@@ -1733,6 +1738,8 @@ fn watch(id: i64, on: bool) {
 /// Keeps the dialog of a page an agent drives from showing: Chromium tells the agent of it
 /// (`Page.javascriptDialogOpening`), which answers it (`Page.handleJavaScriptDialog`), and it shows as any
 /// other once the agent lets go first. `false` when no agent drives the page.
+// Only the macOS dialog handler (`BarkDialogs`) uses it: Chromium shows its own dialogs elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn agent_dialog(
     id: i64,
     kind: &str,
@@ -1770,6 +1777,8 @@ fn answer_agent_dialog(id: i64) -> Option<AgentDialog> {
 
 /// The dialogs that waited for the agent driving page `id` are over: Chromium took them away with the
 /// page's.
+// Only the macOS dialog handler (`BarkDialogs`) uses it: Chromium shows its own dialogs elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn forget_agent_dialogs(id: i64) {
     DRIVEN.with(|driven| {
         if let Some(waiting) = driven.borrow_mut().get_mut(&id) {

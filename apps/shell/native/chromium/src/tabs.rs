@@ -15,12 +15,57 @@ use std::{
     sync::OnceLock,
 };
 
+#[cfg(not(target_os = "windows"))]
 const RTLD_LAZY: c_int = 0x1;
+#[cfg(target_os = "macos")]
 const RTLD_NOLOAD: c_int = 0x10;
+#[cfg(target_os = "linux")]
+const RTLD_NOLOAD: c_int = 0x4;
 
+#[cfg(not(target_os = "windows"))]
 unsafe extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// The CEF library this process already loaded, which has the patch's functions if it was built with it.
+#[cfg(target_os = "macos")]
+fn library() -> Option<*mut c_void> {
+    let path = crate::framework()?.join("Chromium Embedded Framework");
+    let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    // SAFETY: the path is a C string; RTLD_NOLOAD only finds the framework already loaded.
+    let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
+    (!handle.is_null()).then_some(handle)
+}
+#[cfg(target_os = "linux")]
+fn library() -> Option<*mut c_void> {
+    // SAFETY: a C string; RTLD_NOLOAD only finds the library already loaded.
+    let handle = unsafe { dlopen(c"libcef.so".as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
+    (!handle.is_null()).then_some(handle)
+}
+#[cfg(target_os = "windows")]
+fn library() -> Option<*mut c_void> {
+    let name: Vec<u16> = "libcef.dll".encode_utf16().chain([0]).collect();
+    // SAFETY: a NUL-terminated name; the module is only looked up, never loaded.
+    let handle = unsafe { GetModuleHandleW(name.as_ptr()) };
+    (!handle.is_null()).then_some(handle)
+}
+
+/// The function `name` of the library `handle`, if it has it.
+fn symbol(handle: *mut c_void, name: &CStr) -> Option<*mut c_void> {
+    // SAFETY: a handle `library` gave, and a C string.
+    #[cfg(not(target_os = "windows"))]
+    let symbol = unsafe { dlsym(handle, name.as_ptr()) };
+    // SAFETY: a module `library` found, and a C string.
+    #[cfg(target_os = "windows")]
+    let symbol = unsafe { GetProcAddress(handle, name.as_ptr()) };
+    (!symbol.is_null()).then_some(symbol)
 }
 
 type Changed = extern "C" fn(extension: *const c_char, browser: c_int);
@@ -45,18 +90,8 @@ struct Api {
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let path = crate::framework()?.join("Chromium Embedded Framework");
-        let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
-        // SAFETY: the path is a C string; RTLD_NOLOAD only finds the framework already loaded.
-        let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY | RTLD_NOLOAD) };
-        if handle.is_null() {
-            return None;
-        }
-        let find = |name: &CStr| {
-            // SAFETY: a handle dlopen gave, and a C string.
-            let symbol = unsafe { dlsym(handle, name.as_ptr()) };
-            (!symbol.is_null()).then_some(symbol)
-        };
+        let handle = library()?;
+        let find = |name: &CStr| symbol(handle, name);
         // SAFETY: each symbol is the patch's function of the signature `bark_api.mm` gives it.
         unsafe {
             Some(Api {

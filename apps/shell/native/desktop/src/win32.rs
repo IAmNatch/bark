@@ -1,5 +1,14 @@
 use raw_window_handle::RawWindowHandle;
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::OnceLock,
+};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_WINDOW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 thread_local! {static PARENT:Cell<isize>=const {Cell::new(0)};}
 pub fn attach(handle: RawWindowHandle) {
@@ -103,5 +112,224 @@ pub fn open_link(url: &str) {
             std::ptr::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+/// A page's own window (`popups.rs` in bark-chromium): top level, owned by the main window, and filled by
+/// its one child, CEF's browser. Its close button is the page's to answer (`closed`): the window goes when
+/// the page gives it back (`popup_close`).
+struct Popup {
+    closed: Rc<dyn Fn()>,
+    /// The style and place it had before it filled the screen.
+    restore: Option<(i32, RECT)>,
+}
+thread_local! { static POPUPS: RefCell<HashMap<usize, Popup>> = RefCell::default(); }
+/// Asks a popup to fill itself once a child it was just given is whole.
+const FILL: u32 = WM_APP + 1;
+const NO_RECT: RECT = RECT {
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+};
+
+fn fill(window: HWND) {
+    let mut rect = NO_RECT;
+    // SAFETY: a popup window of this thread's, and its child, which CEF made in it.
+    unsafe {
+        GetClientRect(window, &mut rect);
+        let child = GetWindow(window, GW_CHILD);
+        if !child.is_null() {
+            SetWindowPos(
+                child,
+                std::ptr::null_mut(),
+                0,
+                0,
+                rect.right,
+                rect.bottom,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+unsafe extern "system" fn popup_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_SIZE | FILL => {
+            fill(window);
+            0
+        }
+        WM_PARENTNOTIFY if (wparam & 0xffff) as u32 == WM_CREATE => {
+            // SAFETY: a window of this thread's. The child is whole once this message is handled.
+            unsafe { PostMessageW(window, FILL, 0, 0) };
+            0
+        }
+        WM_CLOSE => {
+            // Not borrowed while it runs: the page may give the window back at once.
+            let closed = POPUPS.with_borrow(|popups| {
+                popups
+                    .get(&(window as usize))
+                    .map(|popup| popup.closed.clone())
+            });
+            match closed {
+                Some(closed) => closed(),
+                // SAFETY: a window of this thread's that no page holds any more.
+                None => unsafe {
+                    DestroyWindow(window);
+                },
+            }
+            0
+        }
+        WM_DESTROY => {
+            POPUPS.with_borrow_mut(|popups| popups.remove(&(window as usize)));
+            0
+        }
+        // SAFETY: the default handling, for a window of this thread's.
+        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+/// Makes a page's own window of `width` by `height` points beside the main one, and gives it, or 0 when
+/// Windows will not. `closed` is called when its close button is pressed.
+pub fn popup(width: f64, height: f64, closed: impl Fn() + 'static) -> usize {
+    static CLASS: OnceLock<u16> = OnceLock::new();
+    let class = windows_sys::w!("BarkPopup");
+    // SAFETY: a class of this module's own, registered once, with a procedure that lives for the program;
+    // the window is made and kept on the Rune thread, whose loop dispatches its messages.
+    unsafe {
+        let instance =
+            windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        let atom = *CLASS.get_or_init(|| {
+            RegisterClassExW(&WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(popup_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: instance,
+                hIcon: std::ptr::null_mut(),
+                hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+                hbrBackground: (COLOR_WINDOW + 1) as usize as _,
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class,
+                hIconSm: std::ptr::null_mut(),
+            })
+        });
+        if atom == 0 {
+            return 0;
+        }
+        let dpi = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(PARENT.get() as _);
+        let scale = if dpi == 0 { 1. } else { f64::from(dpi) / 96. };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: (width * scale) as i32,
+            bottom: (height * scale) as i32,
+        };
+        AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0);
+        let window = CreateWindowExW(
+            0,
+            class,
+            windows_sys::w!("Bark"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            PARENT.get() as _,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        if window.is_null() {
+            return 0;
+        }
+        POPUPS.with_borrow_mut(|popups| {
+            popups.insert(
+                window as usize,
+                Popup {
+                    closed: Rc::new(closed),
+                    restore: None,
+                },
+            )
+        });
+        ShowWindow(window, SW_SHOWNORMAL);
+        window as usize
+    }
+}
+
+/// Names a page's own window.
+pub fn popup_title(window: usize, title: &str) {
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: a popup window of this thread's, and a NUL-terminated string that lives through the call.
+    unsafe {
+        SetWindowTextW(window as _, wide.as_ptr());
+    }
+}
+
+/// A page's own window fills its screen, for an element the page shows full screen, or goes back.
+pub fn popup_fullscreen(window: usize, value: bool) {
+    let handle = window as HWND;
+    POPUPS.with_borrow_mut(|popups| {
+        let Some(popup) = popups.get_mut(&window) else {
+            return;
+        };
+        // SAFETY: a popup window of this thread's. Its procedure borrows nothing of `POPUPS` on these calls.
+        unsafe {
+            if value && popup.restore.is_none() {
+                let mut placed = NO_RECT;
+                GetWindowRect(handle, &mut placed);
+                let style = GetWindowLongW(handle, GWL_STYLE);
+                popup.restore = Some((style, placed));
+                let mut monitor = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    rcMonitor: placed,
+                    rcWork: placed,
+                    dwFlags: 0,
+                };
+                GetMonitorInfoW(
+                    MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST),
+                    &mut monitor,
+                );
+                let area = monitor.rcMonitor;
+                let style = (style as u32 & !WS_OVERLAPPEDWINDOW) | WS_POPUP;
+                SetWindowLongW(handle, GWL_STYLE, style as i32);
+                SetWindowPos(
+                    handle,
+                    HWND_TOP,
+                    area.left,
+                    area.top,
+                    area.right - area.left,
+                    area.bottom - area.top,
+                    SWP_FRAMECHANGED,
+                );
+            } else if !value && let Some((style, placed)) = popup.restore.take() {
+                SetWindowLongW(handle, GWL_STYLE, style);
+                SetWindowPos(
+                    handle,
+                    std::ptr::null_mut(),
+                    placed.left,
+                    placed.top,
+                    placed.right - placed.left,
+                    placed.bottom - placed.top,
+                    SWP_NOZORDER | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    });
+}
+
+/// Closes a page's own window, which its page gave back.
+pub fn popup_close(window: usize) {
+    // SAFETY: a window of this thread's, destroyed once: its entry goes with it (`WM_DESTROY`).
+    unsafe {
+        if IsWindow(window as _) != 0 {
+            DestroyWindow(window as _);
+        }
     }
 }

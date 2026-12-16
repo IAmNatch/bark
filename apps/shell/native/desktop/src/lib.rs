@@ -8,6 +8,8 @@ mod native;
 #[path = "win32.rs"]
 mod native;
 pub use native::{adopt, attach, container, hide, open_link};
+#[cfg(target_os = "windows")]
+pub use native::{popup, popup_close, popup_fullscreen, popup_title};
 #[derive(Default)]
 struct Layout {
     pages: HashMap<i64, Placement>,

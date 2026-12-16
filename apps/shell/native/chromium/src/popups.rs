@@ -11,6 +11,8 @@
 
 use super::*;
 
+// On Windows and Linux, the same four are the desktop's (`desktop.rs`).
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     /// Makes a window of `width` by `height` points beside the browser's, with a container for a popup's
     /// browser, which Swift lends (`passRetained`) until `bark_chromium_popup_release`. `closed` is called
@@ -58,6 +60,8 @@ fn with_popups<R>(f: impl FnOnce(&mut Popups) -> R) -> R {
 }
 
 /// Swift's id for the popup `token`'s container and its dialogs: below every page's, which count up from 1.
+// Only the macOS dialog handler (`BarkDialogs`) uses it: Chromium shows its own dialogs elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn swift_id(token: i64) -> i64 {
     -token
 }
@@ -78,6 +82,8 @@ pub(crate) fn asker_of(browser: Option<&mut Browser>) -> Option<i64> {
 }
 
 /// Who shows `browser`'s dialogs: its page, or the popup window it is, by Swift's id for it.
+// Only the macOS dialog handler (`BarkDialogs`) uses it: Chromium shows its own dialogs elsewhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn dialog_owner(browser: Option<&mut Browser>) -> Option<i64> {
     let browser = browser?;
     let key = browser.identifier();
@@ -98,6 +104,10 @@ pub(crate) fn any() -> bool {
 /// Whether a page asks for a window of its own (`popup`, a size, no toolbar), which Chromium names a
 /// popup, rather than a tab.
 fn wants_window(disposition: WindowOpenDisposition, features: Option<&PopupFeatures>) -> bool {
+    // Linux makes no windows for popups yet (`desktop.rs`): each is a tab.
+    if cfg!(target_os = "linux") {
+        return false;
+    }
     use sys::cef_window_open_disposition_t as D;
     sys::cef_window_open_disposition_t::from(disposition) == D::CEF_WOD_NEW_POPUP
         || features.is_some_and(|features| features.is_popup == 1)
@@ -151,7 +161,7 @@ fn make(opener: i64, width: f64, height: f64) -> Option<(i64, Container)> {
 /// Where a popup's browser goes: filling its container, the window's whole content.
 fn child_of(container: Container, width: f64, height: f64) -> WindowInfo {
     WindowInfo::default().set_as_child(
-        container.0.cast(),
+        container.handle(),
         &Rect {
             x: 0,
             y: 0,
@@ -233,6 +243,11 @@ pub(crate) fn open(opener: i64, browser: &Browser, url: &str) {
     if !["https", "http", "about"].contains(&scheme.as_str()) {
         return;
     }
+    if cfg!(target_os = "linux") {
+        // No window for it there (`wants_window`): a tab in front.
+        emit("Open", opener, json!({ "url": url, "disposition": "ForegroundTab" }));
+        return;
+    }
     let Some(mut context) = browser.host().and_then(|host| host.request_context()) else {
         return;
     };
@@ -310,6 +325,7 @@ fn tear(token: i64, container: Container) {
 
 /// Gives Swift back the popup's container, which closes its window, and drops its dialogs.
 fn give_back(token: i64, container: Container) {
+    #[cfg(target_os = "macos")]
     forget_dialogs(swift_id(token));
     // SAFETY: on the main thread; each container Swift lent is given back once, here.
     unsafe { bark_chromium_popup_release(token, container.0) }
@@ -333,6 +349,7 @@ fn client_of(token: i64, opener: i64) -> Client {
         requests: BarkRequests::new(),
         downloads: BarkDownloads::new(),
         permissions: BarkPermissions::new(),
+        #[cfg(target_os = "macos")]
         dialogs: BarkDialogs::new(),
     })
 }

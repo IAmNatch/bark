@@ -132,6 +132,55 @@ pub(super) fn created(id: i64, browser: &Browser) {
     bark_desktop::created(id, handle as usize);
 }
 
+// A page's own windows (`popups.rs`), which Swift makes on macOS (`Popups.swift`): on Windows, top-level
+// windows the main window owns (`bark_desktop::popup`). Linux has none yet: there they open as tabs
+// (`popups::wants_window`). Each is named by its token here, as Swift names them.
+#[cfg(target_os = "windows")]
+thread_local! { static POPUP_WINDOWS: RefCell<HashMap<i64, usize>> = RefCell::default(); }
+
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn bark_chromium_popup(
+    token: i64,
+    width: f64,
+    height: f64,
+    closed: extern "C" fn(i64),
+) -> *mut c_void {
+    let window = bark_desktop::popup(width, height, move || closed(token));
+    if window != 0 {
+        POPUP_WINDOWS.with_borrow_mut(|windows| windows.insert(token, window));
+    }
+    window as *mut c_void
+}
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn bark_chromium_popup_release(token: i64, view: *mut c_void) {
+    POPUP_WINDOWS.with_borrow_mut(|windows| windows.remove(&token));
+    bark_desktop::popup_close(view as usize)
+}
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn bark_chromium_popup_title(token: i64, title: *const c_char) {
+    // SAFETY: the caller's NUL-terminated string, which lives through the call.
+    let title = unsafe { CStr::from_ptr(title) }.to_string_lossy();
+    if let Some(window) = POPUP_WINDOWS.with_borrow(|windows| windows.get(&token).copied()) {
+        bark_desktop::popup_title(window, &title)
+    }
+}
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn bark_chromium_popup_fullscreen(token: i64, value: bool) {
+    if let Some(window) = POPUP_WINDOWS.with_borrow(|windows| windows.get(&token).copied()) {
+        bark_desktop::popup_fullscreen(window, value)
+    }
+}
+#[cfg(target_os = "linux")]
+pub(super) unsafe fn bark_chromium_popup(_: i64, _: f64, _: f64, _: extern "C" fn(i64)) -> *mut c_void {
+    std::ptr::null_mut()
+}
+#[cfg(target_os = "linux")]
+pub(super) unsafe fn bark_chromium_popup_release(_: i64, _: *mut c_void) {}
+#[cfg(target_os = "linux")]
+pub(super) unsafe fn bark_chromium_popup_title(_: i64, _: *const c_char) {}
+#[cfg(target_os = "linux")]
+pub(super) unsafe fn bark_chromium_popup_fullscreen(_: i64, _: bool) {}
+
 /// Only tagged page traffic can reach CEF. Window and UI commands stay with Rune.
 pub fn command(cmd: &Value) {
     if cmd["engine"] != "chromium" {
