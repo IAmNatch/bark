@@ -1134,6 +1134,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		let syncStatus: SyncStatus | undefined
+		/** The profile a tab being dragged in the sidebar came from, from `BeganTabDrag` to `EndedTabDrag`. */
+		let draggedFrom: Profile | null = null
+		/** The tab being dragged in the sidebar, which ends the drag's hold on `draggedFrom` when it goes. */
+		let draggedTab: TabId | null = null
+		const forgetDrag = () => {
+			draggedFrom = null
+			draggedTab = null
+		}
 		const state = (): BrowserState => ({
 			...trialState(),
 			sync: profile.private ? undefined : syncStatus,
@@ -1143,9 +1151,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				themeId: each.themeId,
 				icon: each.icon,
 				// Only the profiles next to the active one can be swiped into view; the rest skip the work. The
-				// active one's tabs are `tabs`.
+				// active one's tabs are `tabs`. A dragged tab's own profile keeps its rows however far the drag
+				// pages, or the row carrying the drag would go and the drag with it.
 				tabs:
-					each !== profile && Math.abs(index - profiles.indexOf(profile)) <= 1 ? tabsOf(each) : [],
+					each !== profile &&
+					(Math.abs(index - profiles.indexOf(profile)) <= 1 || each === draggedFrom)
+						? tabsOf(each)
+						: [],
 				activeTabId: each.activeTabId,
 				private: each.private,
 			})),
@@ -1457,13 +1469,87 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const placeOf = (id: TabId) => tabs.get(id)?.profile.order.find((placed) => placed.id === id)
 		/**
+		 * Moves the tabs to `target`, another profile, once the person says so. A tab cannot change sessions,
+		 * and each profile keeps its own sign-ins, so its page opens in `target` and is closed here, signed in
+		 * as `target` is or not at all. Bark asks first, every time, since its spaces are its profiles.
+		 * Nothing goes into or out of the Private profile, whose pages are kept nowhere.
+		 * The tabs open at the top of `target`'s Today; `land` follows, and `placed` says it puts them
+		 * somewhere of its own.
+		 */
+		const moveAcross = (
+			ids: ReadonlyArray<TabId>,
+			target: Profile,
+			land: (moved: ReadonlyArray<TabId>) => void = () => {},
+			placed = false,
+		) => {
+			const leaving = ids.flatMap((id) => {
+				const open = tabs.get(id)
+				return open === undefined || open.profile === target ? [] : [open]
+			})
+			const first = leaving[0]
+			const source = first?.profile
+			// Every one checked: none goes out of the Private profile, whichever asks.
+			if (first === undefined || source === undefined || target.private) return
+			if (leaving.some((open) => open.profile.private)) return
+			const what = leaving.length === 1 ? `“${titleOf(first)}”` : `${leaving.length} tabs`
+			const pages = leaving.length === 1 ? "Its page loads" : "Their pages load"
+			// What stays behind, said only where it applies: a split's other tabs, a name or a folder.
+			const going = new Set(leaving.map((open) => open.id))
+			const splitLeft = leaving.some((open) =>
+				splitWith(open.id)?.tabs.some((each) => !going.has(each)),
+			)
+			const placeLeft = leaving.some(
+				(open) => open.name !== null || (parentOf(open.profile.pinnedTree, open.id) ?? null) !== null,
+			)
+			// A Pinned tab or a Favorite moved by a menu or onto an icon goes into Today there.
+			const unpinned = !placed && leaving.some((open) => placeOf(open.id)?.zone !== "Today")
+			const left = [
+				splitLeft &&
+					(leaving.length === 1
+						? " The tabs beside it in Split View stay here."
+						: " The tabs beside them in Split View stay here."),
+				placeLeft && " Names given in Bark and folders stay behind.",
+				unpinned && " Pinned tabs and Favorites go into Today there.",
+			]
+				.filter((each) => each !== false)
+				.join("")
+			void runFork(
+				desktop
+					.ask(window, {
+						kind: "Question",
+						message: `Move ${what} to ${target.name}?`,
+						detail: `${pages} again with ${target.name}’s sign-ins and site data, and may ask you to sign in. Nothing of ${source.name}’s comes along.${left}`,
+						buttons: ["Move", "Cancel"],
+						defaultButton: 0,
+						cancelButton: 1,
+					})
+					.pipe(
+						Effect.map((answer) => {
+							// A profile removed while the question was up takes nothing: the tabs stay where they are.
+							if (answer !== 0 || tearingDown() || !profiles.includes(target)) return
+							// A tab closed while the question was up stays closed.
+							const still = leaving.filter((open) => tabs.get(open.id) === open)
+							// Today opens newest first: the last opened lands on top, so they open in reverse.
+							const moved = still
+								.toReversed()
+								.map((open) => openTab(target, urlOf(open), false, "Today").id)
+								.toReversed()
+							// Moved, not closed: ⇧⌘T would bring them back twice.
+							closeAll(
+								still.map((open) => open.id),
+								false,
+							)
+							if (moved.length > 0) land(moved)
+						}),
+					),
+			)
+		}
+
+		/**
 		 * Moves the tab to `zone` before the tab at `index` there; a tab in a split takes the split with it.
 		 * Within Pinned it lands beside the tab before it, in that tab's folder. A Favorite is never in a
-		 * split, so a tab made one leaves its split instead.
-		 */
-		/**
-		 * Moves `id` into `zone` before the tab now at `index` there. With `picks` (the tabs picked with it in
-		 * the sidebar, in their order), every one of them in the tab's profile goes along, next to each other.
+		 * split, so a tab made one leaves its split instead. With `picks` (the tabs picked with it in the
+		 * sidebar, in their order), every one of them in the tab's profile goes along, next to each other.
 		 */
 		const move = (id: TabId, zone: TabZone, index: number, picks: ReadonlyArray<TabId> = [id]) => {
 			const open = tabs.get(id)
@@ -1472,6 +1558,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const moving = picks.includes(id)
 				? picks.filter((each) => tabs.get(each)?.profile === owner)
 				: [id]
+			// Dropped in the profile on screen after the drag went over to it (held at the sidebar's edge).
+			if (owner !== profile)
+				return moveAcross(
+					moving,
+					profile,
+					(moved) => {
+						const target = tabs.get(moved[0] ?? id)?.profile
+						if (target === undefined) return
+						target.dispatch({ _tag: "Move", ids: moved, zone, index })
+						if (target === profile) showTabs()
+						publish()
+					},
+					true,
+				)
 			for (const each of moving) {
 				// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen,
 				// and goes back to its page's title.
@@ -1513,11 +1613,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		) => {
 			const owner = tabs.get(id)?.profile
 			if (owner === undefined) return
-			if (folder !== null && findFolder(owner.pinnedTree, folder) === undefined) return
-			// Each tab takes its split, as one, its tabs one after another; picked tabs go in their order.
 			const chosen = picks.includes(id)
 				? picks.filter((each) => tabs.get(each)?.profile === owner)
 				: [id]
+			// Dropped in Pinned of the profile on screen after the drag went over to it: there once it has moved,
+			// in that profile even if another is on screen by the time the question is answered.
+			if (owner !== profile) {
+				const target = profile
+				if (folder !== null && findFolder(target.pinnedTree, folder) === undefined) return
+				return moveAcross(chosen, target, (moved) => pinInto(target, moved, folder, index), true)
+			}
+			pinInto(owner, chosen, folder, index)
+		}
+
+		/** Pins `chosen`, `owner`'s, into `folder` before the child at `index`, each with its split. */
+		const pinInto = (
+			owner: Profile,
+			chosen: ReadonlyArray<TabId>,
+			folder: FolderId | null,
+			index: number,
+		) => {
+			if (folder !== null && findFolder(owner.pinnedTree, folder) === undefined) return
+			// Each tab takes its split, as one, its tabs one after another; picked tabs go in their order.
 			const together = [...new Set(chosen.flatMap((each) => splitWith(each)?.tabs ?? [each]))]
 			changePinned(
 				owner,
@@ -1569,6 +1686,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Favorites, another profile's tabs and a fifth tab are refused.
 		 */
 		const splitWithTab = (id: TabId, side: SplitSide) => {
+			// Dropped on the page's edge: the drag is over, and its `dragend` may never come.
+			forgetDrag()
 			endTabDrag()
 			if (profile.dispatch({ _tag: "Split", id, side, splitId: SplitId.make(randomUUID()) })) select(id)
 		}
@@ -1606,6 +1725,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * ends. Favorites stay out of splits, and a page in its own full screen is left alone.
 		 */
 		const beginTabDrag = (id: TabId) => {
+			draggedFrom = tabs.get(id)?.profile ?? null
+			draggedTab = id
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
 			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
@@ -2203,6 +2324,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			closeIfShowing("Peek")
 			dismissExtensionPopup()
 			showProfile(next)
+			// A tab dragged over to another profile can't be split with its pages: the page's edges go, once
+			// the state says whose they were.
+			endTabDrag()
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
 			showTabs()
@@ -3106,6 +3230,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
 			if (Overlay.guards.SplitDrop(overlay) && overlay.tab === id) endTabDrag()
+			if (draggedTab === id) forgetDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
 			if (peek?.opener === id) closeIfShowing("Peek")
@@ -3624,11 +3749,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								items: others.map((other) =>
 									MenuItem.Action({
 										label: other.name,
-										run: () => {
-											openTab(other, urlOf(open), true, "Today")
-											// Moved, not closed: ⇧⌘T would bring it back twice.
-											close(id, false)
-										},
+										// It shows there once moved, as it did when it moved without asking.
+										run: () =>
+											moveAcross(
+												[id],
+												other,
+												([moved]) => moved !== undefined && select(moved),
+											),
 									}),
 								),
 							}),
@@ -3814,13 +3941,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									items: others.map((other) =>
 										MenuItem.Action({
 											label: other.name,
-											run: () => {
-												// Each goes to the top of Today there, so the last goes first and they keep their order.
-												for (const open of picked.toReversed())
-													openTab(other, urlOf(open), false, "Today")
-												// Moved, not closed: ⇧⌘T would bring them back twice.
-												closeAll(ids, false)
-											},
+											run: () => moveAcross(ids, other),
 										}),
 									),
 								}),
@@ -5609,6 +5730,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
 				},
+				MoveTabsToProfile: ({ ids, profile: to }) => {
+					const target = profileOf(to)
+					if (target !== undefined)
+						moveAcross(ids, target, ([moved]) => moved !== undefined && select(moved))
+				},
 				ShowProfileMenu: ({ id, x, y }) => profileMenu(id, x, y),
 				SetProfileIcon: ({ id, icon }) => setProfileIcon(id, icon),
 				RenameProfile: ({ id, name }) => renameProfile(id, name),
@@ -5745,7 +5871,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				},
 				OpenLittleArcInWindow: ({ id }) => openLittleArcInWindow(id),
 				BeganTabDrag: ({ id }) => beginTabDrag(id),
-				EndedTabDrag: endTabDrag,
+				EndedTabDrag: () => {
+					forgetDrag()
+					endTabDrag()
+				},
 				SplitWithTab: ({ id, side }) => splitWithTab(id, side),
 				SplitWithNewTab: ({ input }) => splitWithNewTab(input),
 				ResizeSplit: ({ id, sizes }) => resizeSplit(id, sizes),
