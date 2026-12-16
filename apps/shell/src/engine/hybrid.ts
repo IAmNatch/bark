@@ -25,8 +25,6 @@ import {
 import type { HostFeature } from "@bark/protocol"
 import { Context, Effect, Exit, FiberSet, Layer, Stream } from "effect"
 import { join } from "node:path"
-import { profileDir } from "../profiles.ts"
-import { webAddress } from "../web-address.ts"
 import { CookieStore } from "./cookie-store.ts"
 import { type CookieSync, type Jar, makeCookieSync } from "./cookie-sync.ts"
 import { PortableHost } from "./portable/views.ts"
@@ -44,6 +42,13 @@ const both = <E>(first: Effect.Effect<void, E>, second: Effect.Effect<void, E>) 
 		const then = yield* Effect.exit(second)
 		return yield* Exit.isFailure(ran) ? ran : then
 	})
+
+/** The host of an HTTP or HTTPS address: the only addresses whose cookies the engines share. */
+const webHostOf = (url: string) => {
+	if (!URL.canParse(url)) return undefined
+	const { protocol, hostname } = new URL(url)
+	return protocol === "https:" || protocol === "http:" ? hostname : undefined
+}
 
 /** How many cookies go to an engine in one request. */
 const COOKIES_AT_ONCE = 500
@@ -139,7 +144,7 @@ const syncing = Effect.fnUntraced(function* (cookies: CookieSync) {
 		 * asks, a redirect's too.
 		 */
 		forSite: (url: string, last: EngineName, again: "Always" | "OnChange") => {
-			const host = webAddress(url)?.hostname
+			const host = webHostOf(url)
 			if (host === undefined) return Effect.void
 			const heard = changes
 			const previous = synced.get(host)
@@ -223,7 +228,7 @@ const hybridEngine = Layer.effectContext(
 					// A private profile's, and every one on a host that keeps nothing on disk, is in memory.
 					const kept = host.persistent && options.storage === "Persistent"
 					const store = yield* cookieStore.open(
-						kept ? join(profileDir(host.root, options.profile), "cookies.sqlite") : undefined,
+						kept ? join(options.profilePath, "cookies.sqlite") : undefined,
 					)
 					// WebKit's pages wait on the store before each navigation, once there is a store to wait on.
 					let sync: Syncing | undefined
@@ -248,7 +253,7 @@ const hybridEngine = Layer.effectContext(
 							)
 					/** Clearing a site's data, or all of it: the store's copy goes first, so no sync brings it back. */
 					const forgetting = (origin?: string) =>
-						syncs.cookies.forget(origin === undefined ? undefined : webAddress(origin)?.hostname)
+						syncs.cookies.forget(origin === undefined ? undefined : webHostOf(origin))
 					const views = new Set<View>()
 					const session: Session = {
 						...own,

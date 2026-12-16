@@ -706,6 +706,8 @@ export interface ScriptHost {
 export interface SessionOptions {
 	readonly profile: ProfileId
 	readonly storage: "Persistent" | "Memory"
+	/** The profile's folder, where the session keeps files of Bark's own, such as its cookie store. */
+	readonly profilePath: string
 	/** Where its extensions live; the engine's own place when undefined. */
 	readonly extensionsPath: string | undefined
 	/** Extensions installed when it starts, from the store, if it has not got them. */

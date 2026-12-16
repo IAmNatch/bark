@@ -5507,6 +5507,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					{
 						profile: id,
 						storage: isPrivate ? "Memory" : "Persistent",
+						profilePath: dir,
 						extensionsPath: isPrivate
 							? join(privateExtensionsRoot(userData), id)
 							: extensionsPathOf({ id, dir }),
