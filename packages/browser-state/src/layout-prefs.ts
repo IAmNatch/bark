@@ -20,6 +20,10 @@ export interface LayoutPrefs {
 	readonly windowOpacity: number
 	/** Whether ⌘Q asks before quitting (Settings ▸ General). */
 	readonly confirmQuit: boolean
+	/** Whether every regular profile shows the others' Favorites too (Settings ▸ General). */
+	readonly shareFavorites: boolean
+	/** The shared grid's order, as `favoriteKey`s. Kept while sharing is off, for when it is on again. */
+	readonly favoriteOrder?: ReadonlyArray<string>
 	/** How eagerly background tabs sleep to free memory (Settings ▸ General). */
 	readonly memorySaver: MemorySaver
 	/** Include beta releases in automatic and manual updates (Settings ▸ About). */
@@ -52,6 +56,8 @@ const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.addressBar === b.addressBar &&
 	a.windowOpacity === b.windowOpacity &&
 	a.confirmQuit === b.confirmQuit &&
+	a.shareFavorites === b.shareFavorites &&
+	a.favoriteOrder === b.favoriteOrder &&
 	a.memorySaver === b.memorySaver &&
 	a.betaUpdates === b.betaUpdates &&
 	sameSearchEngine(a.searchEngine, b.searchEngine) &&

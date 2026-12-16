@@ -95,6 +95,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
+	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Google" },
@@ -325,6 +326,14 @@ describe("actionAvailable", () => {
 	it("cycles tabs only when there is another tab to go to", () => {
 		expect(actionAvailable("NextTab", browser([tab("a", {})], {}))).toBe(false)
 		expect(actionAvailable("NextTab", browser([tab("a", {}), tab("b", {})], {}))).toBe(true)
+		const shared = { shareFavorites: true, sharedFavoriteOrder: [TabId.make("other")] }
+		expect(actionAvailable("NextTab", browser([tab("a", {})], shared))).toBe(true)
+	})
+
+	it("leaves another profile's Favorite to that profile to remove", () => {
+		const own = tab("a", { zone: "Favorite" })
+		expect(actionAvailable("ToggleFavorite", browser([own], {}))).toBe(true)
+		expect(actionAvailable("ToggleFavorite", browser([{ ...own, sharedFrom: "key" }], {}))).toBe(false)
 	})
 })
 

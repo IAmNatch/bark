@@ -41,6 +41,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	OpenTab: { input: Schema.String },
 	/** Selects the tab, and its profile when that is not the active one. */
 	SelectTab: { id: TabId },
+	/** Shows another profile's Favorite in the active profile, with that profile's own sign-in. */
+	OpenSharedFavorite: { id: TabId },
+	/** Moves any profile's Favorite, or adds a tab, before the one at `index` in the shared grid. */
+	MoveSharedFavorite: { id: TabId, index: Schema.Int },
 	CloseTab: { id: TabId },
 	/** Takes the tab away for good, a Favorite or Pinned one too, as Arc's minus on a closed Pinned tab does. */
 	RemoveTab: { id: TabId },
@@ -299,6 +303,8 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetWindowOpacity: { opacity: Schema.Finite },
 	/** Whether ⌘Q asks before Bark quits. */
 	SetConfirmQuit: { confirm: Schema.Boolean },
+	/** Whether every regular profile shows the others' Favorites too. */
+	SetShareFavorites: { enabled: Schema.Boolean },
 	/** How eagerly background tabs sleep to free memory. */
 	SetMemorySaver: { mode: MemorySaver },
 	/** Whether to include beta releases in update checks. */

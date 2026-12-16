@@ -1,10 +1,11 @@
 import { checkSecurityKey } from "./security-key-smoke.ts"
+import { ShellCommand } from "@bark/protocol"
 import type { ExtensionPopup } from "@bark/engine"
 import { join } from "node:path"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { profilePartition, privatePartition } from "./partition.ts"
 import { app, session } from "electron"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schedule } from "effect"
 import { developmentBrowser } from "../../runtime.ts"
 import { Browser } from "../../browser.ts"
 import { verifyBrowser } from "../smoke.ts"
@@ -125,6 +126,47 @@ const verify = Effect.gen(function* () {
 	extensions.removeExtension(panel.id)
 	while (panelView() || browser.state().sidePanel !== null) yield* Effect.sleep(20)
 	console.log("Electron side panel smoke passed: toggle, API, profile switch and unload")
+
+	// Exercise the renderer's dragstart and target acceptance, which a direct TestHost drop skips.
+	const first = browser.state().activeProfileId
+	const a = browser.openTab("about:blank", true, "Favorite")
+	const b = browser.openTab("about:blank", true, "Favorite")
+	browser.runUserAction("NewProfile", "Ui")
+	while (browser.state().activeProfileId === first) yield* Effect.sleep(15)
+	const c = browser.openTab("about:blank", true, "Favorite")
+	browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+	const waitForLocal = (index: number) =>
+		ui
+			.run(`(() => {
+		const tiles = document.querySelectorAll(".profile-pane.active .favorite-select")
+		return tiles.length === 3 && tiles[${index}].dataset.selectTab === ${JSON.stringify(c)}
+	})()`)
+			.pipe(Effect.repeat({ schedule: Schedule.spaced(20), until: (ready) => ready === true }))
+	const drag = (from: number, to: number, after: boolean) =>
+		ui.run(`(() => {
+		const tiles = document.querySelectorAll(".profile-pane.active .favorite")
+		const source = tiles[${from}], target = tiles[${to}]
+		const rect = target.getBoundingClientRect()
+		const dataTransfer = new DataTransfer()
+		for (const type of ["dragstart", "dragenter", "dragover", "drop", "dragend"]) {
+			const element = type === "dragstart" || type === "dragend" ? source : target
+			element.dispatchEvent(new DragEvent(type, {
+				bubbles: true, cancelable: true, dataTransfer,
+				clientX: ${after} ? rect.right - 4 : rect.left + 4, clientY: rect.top + 5
+			}))
+		}
+		return true
+	})()`)
+	yield* waitForLocal(0)
+	yield* drag(2, 0, false)
+	yield* waitForLocal(1)
+	if (browser.state().sharedFavoriteOrder?.join() !== [b, c, a].join())
+		return yield* Effect.die("Shared Favorite did not move before the local tile")
+	yield* drag(1, 2, true)
+	yield* waitForLocal(2)
+	if (browser.state().sharedFavoriteOrder?.join() !== [b, a, c].join())
+		return yield* Effect.die("Local Favorite did not move after the shared tile")
+	console.log("Electron shared Favorites smoke passed: local and remote drag sources and targets")
 })
 Effect.runPromise(verify.pipe(Effect.provide(runtime), Effect.timeout("40 seconds"))).then(
 	() => app.exit(0),

@@ -77,6 +77,7 @@ import {
 	FavoriteTile,
 	orbLookOf,
 	type Pane,
+	SharedFavoriteTile,
 	TabNameField,
 	TodayRows,
 } from "./app/TabRows.ts"
@@ -145,6 +146,7 @@ class WaitForHoverIntent extends Command.Service<WaitForHoverIntent>()("bucket/W
  */
 const arrangementOf = (browser: BrowserState) =>
 	[
+		...(browser.sharedFavoriteOrder ?? []),
 		...browser.tabs.map((tab) => `${tab.zone}:${tab.folder ?? ""}:${tab.id}`),
 		// A folder collapsing or expanding is not a change of arrangement: its rows fold away in place
 		// (`.pinned-folder-body`), with the rows below following them down or up, rather than gliding.
@@ -177,6 +179,13 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 	return Match.valueTags(slot, {
 		Zone: ({ zone, index }) => {
 			if (item._tag === "Folder") return cleared
+			const browser = $.model.browser
+			if (
+				zone === "Favorite" &&
+				browser?.shareFavorites &&
+				browser.profiles.some((owner) => owner.id === browser.activeProfileId && !owner.private)
+			)
+				return cleared.run(send(ShellCommand.cases.MoveSharedFavorite.make({ id: item.id, index })))
 			const tabs = inZone($.model.browser, zone)
 			// A tab in a split takes the split along, except into Favorites, where it goes alone. The shell
 			// counts the index among the zone's tabs that are not moving.
@@ -247,15 +256,45 @@ const NewButton = (h: H, open: boolean) =>
 		.on("click", AppMessage.ClickedNew())
 		.children(Icon(h, "plus"))
 
+/** Local and remote tiles use the same positions, including drop targets. */
+const sharedFavorites = (
+	h: H,
+	browser: BrowserState,
+	profile: Profile,
+	favorites: ReadonlyArray<Tab>,
+	pane: Pane,
+) => {
+	const sources = new Map<TabId, { tab: Tab; owner: Profile }>()
+	for (const owner of browser.profiles) {
+		if (owner.private) continue
+		const rows = owner.id === browser.activeProfileId ? browser.tabs : owner.tabs
+		for (const tab of rows)
+			if (tab.zone === "Favorite" && !tab.sharedFrom) sources.set(tab.id, { tab, owner })
+	}
+	const order = browser.sharedFavoriteOrder ?? [...sources.keys()]
+	return order.flatMap((id, index) => {
+		const source = sources.get(id)
+		if (!source) return []
+		const { tab, owner } = source
+		if (owner.id === profile.id) return [FavoriteTile(h, tab, index, order.length, pane)]
+		const active =
+			!!tab.favoriteKey &&
+			favorites.some((each) => each.sharedFrom === tab.favoriteKey && each.id === profile.activeTabId)
+		return [SharedFavoriteTile(h, tab, index, order.length, pane, owner.name, active)]
+	})
+}
+
 /**
  * One profile's tabs: Favorites, the profile's name, Pinned, the divider, New Tab and Today. Only the
  * active profile's pane takes the pointer and drops; its neighbours are drawn so a swipe shows them coming in.
  */
-const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) => {
+const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) => {
+	const active = offset === 0
 	// The active profile's tabs are the state's own.
 	const tabs = active && model.browser !== null ? model.browser.tabs : profile.tabs
 	const inPane = (zone: TabZone) => tabs.filter((tab) => tab.zone === zone)
-	const favorites = inPane("Favorite")
+	const allFavorites = inPane("Favorite")
+	const favorites = allFavorites.filter((tab) => !tab.sharedFrom)
 	const pinned = inPane("Pinned")
 	const today = inPane("Today")
 	const mods = active ? (model.browser?.mods ?? []) : []
@@ -280,6 +319,12 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		orb: orbLookOf(model.browser),
 		splits: model.browser?.splits ?? [],
 	}
+
+	const tiles =
+		Math.abs(offset) <= 1 && model.browser?.shareFavorites && !profile.private
+			? sharedFavorites(h, model.browser, profile, allFavorites, pane)
+			: favorites.map((each, index) => FavoriteTile(h, each, index, favorites.length, pane))
+	const hasFavorites = tiles.length > 0
 	const palette = active && model.browser !== null ? paletteModeOf(model.browser) : null
 	// The profile's name, just above Pinned, takes a drop as the top of Pinned: a tab carried up past the
 	// first row, a folder's header above all, still lands first.
@@ -301,20 +346,18 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		.attr("aria-label", profile.name)
 		.prop("inert", !active)
 		.children(
-			(favorites.length > 0 || dragging) &&
+			(hasFavorites || dragging) &&
 				DropZone(
-					h.div.class("favorites-zone", favorites.length === 0 && "empty"),
-					DropSlot.cases.Zone.make({ zone: "Favorite", index: favorites.length }),
+					h.div.class(
+						"favorites-zone",
+						!hasFavorites && "empty",
+						tiles.length > favorites.length && "shared",
+					),
+					DropSlot.cases.Zone.make({ zone: "Favorite", index: tiles.length }),
 				).children(
-					favorites.length === 0
+					!hasFavorites
 						? h.span.class("zone-hint").children("Drop here to add to Favorites")
-						: h.ul
-								.class("favorites")
-								.children(
-									favorites.map((each, index) =>
-										FavoriteTile(h, each, index, favorites.length, pane),
-									),
-								),
+						: h.ul.class("favorites").children(tiles),
 				),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.
 			favorites
@@ -517,7 +560,7 @@ const Sidebar = (h: H, model: AppModel) => {
 							)
 							.children(
 								profiles.map((each, index) =>
-									ProfilePane(h, model, each, index === activeIndex),
+									ProfilePane(h, model, each, index - activeIndex),
 								),
 							),
 					),
@@ -723,6 +766,7 @@ const AppNoDeps = AppDef.make({
 		ClickedCloseTab: ($, { id }) => $.run(send(ShellCommand.cases.CloseTab.make({ id }))),
 		ClickedRemoveTab: ($, { id }) => $.run(send(ShellCommand.cases.RemoveTab.make({ id }))),
 		ClickedTabSound: ($, { id }) => $.run(send(ShellCommand.cases.ToggleTabMuted.make({ id }))),
+		ClickedSharedFavorite: ($, { id }) => $.run(send(ShellCommand.cases.OpenSharedFavorite.make({ id }))),
 		ClickedMediaPlayer: ($, { id }) => $.run(send(ShellCommand.cases.SelectTab.make({ id }))),
 		ClickedMediaPlay: ($, { id }) => $.run(controlMedia(id, "Play")),
 		ClickedMediaPause: ($, { id }) => $.run(controlMedia(id, "Pause")),

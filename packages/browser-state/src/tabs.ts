@@ -148,6 +148,12 @@ const SavedGroup = Schema.Struct({
  * Archive. The tab a profile showed is marked `active`, and is the one it shows again.
  */
 export const SavedTab = Schema.Struct({
+	/** What a Favorite's place in the shared grid is saved under. */
+	favoriteKey: Schema.optionalKey(Schema.String),
+	/** The `favoriteKey` of another profile's Favorite, on the page this profile opened it in. */
+	sharedFrom: Schema.optionalKey(Schema.String),
+	/** Whether that page was a Today tab first, and is one again when sharing ends. */
+	returnToToday: Schema.optionalKey(Schema.Boolean),
 	syncId: Schema.optionalKey(Schema.String),
 	url: Schema.String,
 	zone: TabZone,

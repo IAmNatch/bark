@@ -62,6 +62,7 @@ describe("addressAnchor", () => {
 		windowOpacity: 1,
 		windowTranslucency: "Live",
 		confirmQuit: true,
+		shareFavorites: false,
 		memorySaver: "Balanced",
 		searchEngine: { _tag: "Google" },
 		appIcon: "Default",

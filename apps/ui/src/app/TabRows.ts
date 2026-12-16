@@ -24,11 +24,12 @@ import { makeRowCache } from "../row-cache.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
 import { accentOf, iconTone, shownTheme, tintStyle } from "../theme.ts"
-import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
+import { AppMessage, FOLDER_DRAG, SHARED_DRAG, type H, TabNameInput } from "./def.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
-	const tab = data[TAB_DRAG]
+	const tab =
+		data[TAB_DRAG] ?? (slot._tag === "Zone" && slot.zone === "Favorite" ? data[SHARED_DRAG] : undefined)
 	const folder = data[FOLDER_DRAG]
 	if (tab !== undefined)
 		return AppMessage.Dropped({ item: Dragged.cases.Tab.make({ id: TabId.make(tab) }), slot })
@@ -79,7 +80,12 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 ) =>
 	TabDragSource(builder, tab)
 		.dropTarget({
-			accepts: tab.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
+			accepts:
+				tab.zone === "Pinned"
+					? [TAB_DRAG, FOLDER_DRAG]
+					: tab.zone === "Favorite"
+						? [TAB_DRAG, SHARED_DRAG]
+						: [TAB_DRAG],
 			dropEffect: "move",
 		})
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
@@ -124,7 +130,12 @@ export const fractionOf = (box: Box) => (box.height <= 0 ? 0.5 : box.y / box.hei
 export const DropZone = <B extends ReturnType<H["div"]["class"]>>(builder: B, slot: DropSlot) =>
 	builder
 		.dropTarget({
-			accepts: slot._tag === "Zone" ? [TAB_DRAG] : [TAB_DRAG, FOLDER_DRAG],
+			accepts:
+				slot._tag !== "Zone"
+					? [TAB_DRAG, FOLDER_DRAG]
+					: slot.zone === "Favorite"
+						? [TAB_DRAG, SHARED_DRAG]
+						: [TAB_DRAG],
 			dropEffect: "move",
 		})
 		.on("dragover", () => AppMessage.DraggedOver({ slot }))
@@ -218,6 +229,48 @@ export const FavoriteTile = (h: H, tab: Tab, index: number, count: number, pane:
 	return keptFavorites(tab.id, tab, [...rowDeps(tab, pane, drop), index], () =>
 		FavoriteTileOf(h, tab, index, pane, drop),
 	)
+}
+
+/** A remote tile can only move within Favorites. Its source tab stays in its own profile. */
+export const SharedFavoriteTile = (
+	h: H,
+	tab: Tab,
+	index: number,
+	count: number,
+	pane: Pane,
+	owner: string,
+	active: boolean,
+) => {
+	const tone = iconTone(tab.tint)
+	const label = `${titleOf(tab)} — Shared from ${owner}`
+	const slot = (box: Box) =>
+		DropSlot.cases.Zone.make({ zone: "Favorite", index: slotIndex(box, index, "x") })
+	return h.li
+		.key(tab.id)
+		.class(
+			"favorite",
+			active && "active",
+			tab.tint !== null && "tinted",
+			tone === "Light" && "icon-light",
+			tone === "Dark" && "icon-dark",
+			dropClass(pane.dropSlot, "Favorite", index, index === count - 1),
+		)
+		.style({
+			...(tab.tint === null ? undefined : tintStyle(tab.tint)),
+			viewTransitionName: pane.named(tab.id) ? `tab-${tab.id}` : "none",
+		})
+		.draggable({ [SHARED_DRAG]: tab.id }, { effectAllowed: "move" })
+		.on("dragend", AppMessage.EndedDragging())
+		.dropTarget({ accepts: [TAB_DRAG, SHARED_DRAG], dropEffect: "move" })
+		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slot(box) }))
+		.on("drop", (box) => droppedOn(box.data, slot(box)))
+		.children(
+			h.button
+				.class("favorite-select")
+				.attrs({ title: label, "aria-label": label, "aria-current": active ? "page" : undefined })
+				.on("click", AppMessage.ClickedSharedFavorite({ id: tab.id }))
+				.children(Favicon(h, tab)),
+		)
 }
 
 const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string | false) => {

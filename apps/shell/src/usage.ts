@@ -24,6 +24,8 @@ export interface Usage {
 const COUNTED = {
 	OpenTab: true,
 	SelectTab: false,
+	OpenSharedFavorite: false,
+	MoveSharedFavorite: false,
 	CloseTab: false,
 	RemoveTab: true,
 	ReloadTab: false,
@@ -134,6 +136,7 @@ const COUNTED = {
 	// Sent at each step of the slider as it is dragged.
 	SetWindowOpacity: false,
 	SetConfirmQuit: true,
+	SetShareFavorites: true,
 	SetMemorySaver: true,
 	SetBetaUpdates: false,
 	SetWindowButtonsShown: true,
@@ -196,7 +199,7 @@ export const processGoneUsage = (process: string, reason: string): Usage => ({
 
 /** What the browser is like as it opens: how much is in it and how it is set up, in counts and words. */
 export const launchUsage = (state: BrowserState): Usage => {
-	const inZone = (zone: TabZone) => state.tabs.filter((tab) => tab.zone === zone).length
+	const inZone = (zone: TabZone) => state.tabs.filter((tab) => tab.zone === zone && !tab.sharedFrom).length
 	return {
 		name: "app_launched",
 		attributes: {

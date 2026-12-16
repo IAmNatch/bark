@@ -62,6 +62,8 @@ export const withBrowser = <E>(
 		root: string,
 	) => Effect.Effect<void, E>,
 	options: {
+		/** Reuse a test-owned directory to exercise startup after a previous window closed. */
+		root?: string
 		pins?: number
 		trial?: "Hybrid" | ((url: string) => void)
 		runtime?: ReturnType<typeof developmentBrowser>
@@ -71,7 +73,7 @@ export const withBrowser = <E>(
 		const { pins, trial, runtime = memoryBrowser() } = options
 		const memory = memoryEngine()
 		const fs = yield* FileSystem.FileSystem
-		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
+		const root = options.root ?? (yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" }))
 		yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
 		if (pins)
 			yield* fs.writeFileString(

@@ -21,6 +21,8 @@ import { Dragged, DropSlot } from "../pinned.ts"
 
 /** The drag type a Pinned folder carries while it is dragged. */
 export const FOLDER_DRAG = "application/x-bark-folder"
+/** The drag type another profile's Favorite carries: only the Favorites grid takes it. */
+export const SHARED_DRAG = "application/x-bark-shared-favorite"
 
 export const AppMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -30,6 +32,7 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedSiteControls: {},
 	CompletedMeasureSiteControls: { anchor: Schema.NullOr(Rect) },
 	ClickedTab: { id: TabId },
+	ClickedSharedFavorite: { id: TabId },
 	ExpiredSelecting: {},
 	ClickedCloseTab: { id: TabId },
 	ClickedRemoveTab: { id: TabId },

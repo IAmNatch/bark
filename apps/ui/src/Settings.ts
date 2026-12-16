@@ -217,6 +217,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedBetaUpdates: { enabled: Schema.Boolean },
 	ClickedPrivacyPolicy: {},
 	ClickedConfirmQuit: { confirm: Schema.Boolean },
+	ClickedShareFavorites: { enabled: Schema.Boolean },
 	ClickedWindowButtonsShown: { shown: Schema.Boolean },
 	ChangedSearchEngine: { name: Schema.String },
 	UpdatedSearchTemplate: { value: Schema.String },
@@ -578,6 +579,17 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					SettingsMessage.ClickedAction({ id: "ToggleSidebar" }),
 				),
 			]),
+			Row(
+				h,
+				"Share Favorites across profiles",
+				"Shared Favorites open in the current profile. Private profiles stay separate.",
+				Switch(
+					h,
+					"Share Favorites across profiles",
+					browser.shareFavorites,
+					SettingsMessage.ClickedShareFavorites({ enabled: !browser.shareFavorites }),
+				),
+			),
 			Row(h, "Sidebar width", "Drag the edge of the sidebar to resize it.", [
 				h.span.class("settings-measure").children(`${browser.sidebarWidth} px`),
 				ActionButton(h, browser, "ResetSidebarWidth", "Reset"),
@@ -2010,6 +2022,8 @@ export const SettingsNoDeps = SettingsDef.make({
 		ClickedUsageSharing: ($, { enabled }) =>
 			$.run(send(ShellCommand.cases.SetUsageSharing.make({ enabled }))),
 		ClickedPrivacyPolicy: ($) => $.run(send(ShellCommand.cases.ShowPrivacyPolicy.make({}))),
+		ClickedShareFavorites: ($, { enabled }) =>
+			$.run(send(ShellCommand.cases.SetShareFavorites.make({ enabled }))),
 		ClickedConfirmQuit: ($, { confirm }) =>
 			$.run(send(ShellCommand.cases.SetConfirmQuit.make({ confirm }))),
 		ClickedWindowButtonsShown: ($, { shown }) =>

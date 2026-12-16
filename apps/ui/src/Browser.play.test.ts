@@ -1,4 +1,4 @@
-import type { ShellCommand } from "@bark/protocol"
+import { ShellCommand } from "@bark/protocol"
 import { Channel } from "@bark/protocol/channels"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -7,6 +7,7 @@ import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
 import { Locator, TestHost } from "@effect/ui/testing"
 import { overlayHost } from "./test-overlay.ts"
 import { App } from "./App.ts"
+import { SHARED_DRAG } from "./app/def.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
 import { Overlay } from "./Overlay.ts"
 import { bridgeFrom, ShellBridge } from "./ShellBridge.ts"
@@ -223,3 +224,232 @@ it.each([
 		}),
 	),
 )
+
+it("opens a shared Favorite once per profile and stays in the current profile", () =>
+	withBrowserPlay(({ app, play }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const id = browser.openTab("https://work.example/", true, "Favorite")
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			yield* publish
+			const second = browser.state().activeProfileId
+			const shared = HtmlLocator.role("button", { name: /Shared from / })
+			yield* app.expect(shared).toBeAbsent()
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			const toggle = HtmlLocator.role("switch", { name: "Share Favorites across profiles" })
+			yield* play.click(toggle)
+			yield* publish
+			expect(browser.state().shareFavorites).toBe(true)
+			expect(browser.state().tabs.some((tab) => tab.id === id)).toBe(false)
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			yield* app.click(shared)
+			yield* publish
+			expect(browser.state().activeProfileId).toBe(second)
+			const local = browser.state().activeTabId
+			expect(local).not.toBe(id)
+			expect(browser.state().tabs.find((tab) => tab.id === local)).toMatchObject({
+				url: "https://work.example/",
+				zone: "Favorite",
+			})
+			yield* app.expect(shared).toHaveAttribute("aria-current", "page")
+			expect(browser.state().tabs.filter((tab) => tab.zone === "Today")).toHaveLength(0)
+			browser.openTab("https://other.example/", true, "Today")
+			yield* publish
+			yield* app.click(shared)
+			yield* publish
+			expect(browser.state().activeProfileId).toBe(second)
+			expect(browser.state().activeTabId).toBe(local)
+			expect(browser.state().tabs.filter((tab) => tab.url === "https://work.example/")).toHaveLength(1)
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			yield* play.click(toggle)
+			yield* publish
+			yield* app.expect(shared).toBeAbsent()
+			expect(browser.state().tabs.some((tab) => tab.id === local)).toBe(false)
+			expect(
+				browser
+					.state()
+					.profiles.find((owner) => owner.id === first)
+					?.tabs.find((tab) => tab.id === id)?.zone,
+			).toBe("Favorite")
+		}),
+	))
+
+it("keeps Private Favorites separate in both directions", () =>
+	withBrowserPlay(({ app }, browser) =>
+		Effect.gen(function* () {
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+			browser.openTab("https://work.example/", true, "Favorite")
+			browser.runUserAction("NewPrivateProfile", "Ui")
+			while (!browser.privateOnScreen()) yield* publish
+			browser.openTab("https://private.example/", true, "Favorite")
+			yield* publish
+			yield* app.expect(HtmlLocator.role("button", { name: /Shared from / })).toBeAbsent()
+		}),
+	))
+
+it("adopts a matching Today page and releases it when the source Favorite is removed", () =>
+	withBrowserPlay(({ app }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const url = "https://work.example/"
+			const id = browser.openTab(url, true, "Favorite")
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			const local = browser.openTab(url, true, "Today")
+			yield* publish
+			const shared = HtmlLocator.role("button", { name: /Shared from / })
+			yield* app.click(shared)
+			yield* publish
+			yield* app.expect(shared).toHaveAttribute("aria-current", "page")
+			expect(browser.state().tabs).toMatchObject([{ id: local, zone: "Favorite" }])
+			browser.run(
+				ShellCommand.cases.NavigateTab.make({ id: local, input: "https://work.example/next" }),
+			)
+			yield* publish
+			yield* app.click(shared)
+			yield* publish
+			expect(browser.state().tabs).toMatchObject([
+				{ id: local, zone: "Favorite", url: "https://work.example/next" },
+			])
+			browser.run(ShellCommand.cases.RemoveTab.make({ id }))
+			yield* publish
+			yield* app.expect(shared).toBeAbsent()
+			expect(browser.state().tabs).toMatchObject([{ id: local, zone: "Today" }])
+		}),
+	))
+
+it("keeps the same Favorite order across profiles after sharing is re-enabled", () =>
+	withBrowserPlay(({ app }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const share = (enabled: boolean) =>
+				browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled }))
+			share(true)
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			const second = browser.state().activeProfileId
+			browser.openTab("https://google.example/", true, "Favorite")
+			browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+			share(false)
+			browser.openTab("https://youtube.example/", true, "Favorite")
+			yield* publish
+			const order = () =>
+				app.root
+					.all(
+						Locator.inside(
+							Locator.attr("class", "profile-pane active"),
+							Locator.attr("class", "favorite-select"),
+						),
+					)
+					.map((node) => node.attrs?.["aria-label"]?.split(" — ")[0])
+			expect(order()).toEqual(["youtube.example"])
+			share(true)
+			yield* publish
+			expect(order()).toEqual(["youtube.example", "google.example"])
+			browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+			yield* publish
+			expect(order()).toEqual(["youtube.example", "google.example"])
+		}),
+	))
+
+it("interleaves Favorites from different profiles and remembers the grid after toggling", () =>
+	withBrowserPlay(({ app }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const a = browser.openTab("https://a.example/", true, "Favorite")
+			const b = browser.openTab("https://b.example/", true, "Favorite")
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			const second = browser.state().activeProfileId
+			const c = browser.openTab("https://c.example/", true, "Favorite")
+			const share = (enabled: boolean) =>
+				browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled }))
+			const tile = (name: RegExp) =>
+				Locator.inside(
+					Locator.attr("class", "profile-pane active"),
+					HtmlLocator.role("button", { name }),
+				)
+			share(true)
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([c, a, b])
+			yield* app.drop(tile(/^b\.example/), { data: { [TAB_DRAG]: c }, width: 52, x: 5 })
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([a, c, b])
+			browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+			yield* publish
+			yield* app.drop(tile(/^b\.example/), { data: { [SHARED_DRAG]: c }, width: 52, x: 48 })
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([a, b, c])
+			yield* app.drop(tile(/^a\.example/), { data: { [SHARED_DRAG]: c }, width: 52, x: 48 })
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([a, c, b])
+			share(false)
+			yield* publish
+			yield* app.expect(tile(/^c\.example/)).toBeAbsent()
+			expect(
+				browser
+					.state()
+					.tabs.filter((tab) => tab.zone === "Favorite")
+					.map((tab) => tab.id),
+			).toEqual([a, b])
+			const d = browser.openTab("https://d.example/", true, "Favorite")
+			share(true)
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([a, c, b, d])
+			browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([a, c, b, d])
+			expect(
+				browser
+					.state()
+					.tabs.filter((tab) => tab.zone === "Favorite")
+					.map((tab) => tab.id),
+			).toEqual([c])
+		}),
+	))
+
+it("returns a borrowed Today tab on disable and ignores stale drops from other profiles", () =>
+	withBrowserPlay(({ app }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const url = "https://borrowed.example/"
+			const source = browser.openTab(url, true, "Favorite")
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			const second = browser.state().activeProfileId
+			const own = browser.openTab("https://local.example/", true, "Favorite")
+			const borrowed = browser.openTab(url, true, "Today")
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+			yield* publish
+			const shared = Locator.inside(
+				Locator.attr("class", "profile-pane active"),
+				HtmlLocator.role("button", { name: /Shared from / }),
+			)
+			yield* app.click(shared)
+			yield* publish
+			yield* app.expect(shared).toHaveAttribute("aria-current", "page")
+			expect(browser.state().sharedFavoriteOrder).toEqual([own, source])
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: false }))
+			browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: source, index: 0 }))
+			yield* publish
+			yield* app.expect(shared).toBeAbsent()
+			expect(browser.state().activeProfileId).toBe(second)
+			expect(browser.state().activeTabId).toBe(borrowed)
+			expect(browser.state().tabs).toMatchObject([
+				{ id: own, zone: "Favorite" },
+				{ id: borrowed, zone: "Today", url },
+			])
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+			yield* publish
+			expect(browser.state().sharedFavoriteOrder).toEqual([own, source])
+			yield* app.click(shared)
+			yield* publish
+			expect(browser.state().activeTabId).toBe(borrowed)
+			expect(browser.state().tabs).toHaveLength(2)
+		}),
+	))

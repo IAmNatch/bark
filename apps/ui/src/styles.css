@@ -1342,6 +1342,15 @@ ul {
 	margin-bottom: 10px;
 }
 
+/* Leave room for the rest of the sidebar when several profiles contribute tiles. */
+.favorites-zone.shared {
+	max-height: 40%;
+	overflow-y: auto;
+	scrollbar-width: none;
+	margin: -4px -4px 6px;
+	padding: 4px;
+}
+
 .favorites {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));

@@ -118,6 +118,13 @@ export type History = PageHistory
 export interface OpenTab {
 	/** Stable across restores, unlike the window-local tab id. Assigned on first sync. */
 	syncId?: string
+	/** What its place in the shared grid is saved under, once it has been a Favorite there. */
+	favoriteKey?: string
+	/**
+	 * Set on the page a profile opened another profile's Favorite in: the original's `favoriteKey`, and
+	 * whether the page was a Today tab first. It is in the Favorite zone, but not one of the profile's own.
+	 */
+	shared?: { readonly from: string; readonly returnToToday: boolean }
 	readonly id: TabId
 	readonly profile: Profile
 	/** Its view, or `null` while it sleeps. */

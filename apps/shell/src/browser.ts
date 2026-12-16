@@ -182,6 +182,7 @@ import { installWarnings } from "./extension-manifest.ts"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
 import { Feedback } from "./feedback.ts"
+import { arrangeFavorites } from "@bark/browser-state/favorites"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
@@ -760,6 +761,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				url: urlOf(open),
 				title: titleOf(open),
 				zone,
+				...(open.favoriteKey && { favoriteKey: open.favoriteKey }),
+				...(open.shared && { sharedFrom: open.shared.from }),
 				folder,
 				favicon: iconUrl(open.favicon, open.profile.session),
 				tint: zone === "Favorite" ? tintOf(open) : null,
@@ -882,11 +885,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return contents === undefined ? null : siteOf(contents)
 		}
 
-		const tabsOf = (owner: Profile) => {
-			const { folderOf } = describePinned(owner.pinnedTree, owner.id)
+		const tabsOf = (owner: Profile, favoritesOnly = false) => {
+			const folderOf = favoritesOnly ? undefined : describePinned(owner.pinnedTree, owner.id).folderOf
 			return owner.order.flatMap((placed) => {
+				if (favoritesOnly && placed.zone !== "Favorite") return []
 				const open = tabs.get(placed.id)
-				return open === undefined ? [] : [tabOf(placed, open, folderOf.get(placed.id) ?? null)]
+				return open === undefined ? [] : [tabOf(placed, open, folderOf?.get(placed.id) ?? null)]
 			})
 		}
 
@@ -954,6 +958,41 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 
+		/**
+		 * The shared grid: every regular profile's own Favorites, not the pages opened from another's. `first`
+		 * is the profile whose Favorites lead until an order is saved.
+		 */
+		const sharedGrid = (first?: Profile) => {
+			const owners = first ? [first, ...profiles.filter((owner) => owner !== first)] : profiles
+			const favorites = owners.flatMap((owner) =>
+				owner.private
+					? []
+					: owner.order.flatMap(({ id, zone }) => {
+							const open = zone === "Favorite" ? tabs.get(id) : undefined
+							return open && !open.shared ? [open] : []
+						}),
+			)
+			return arrangeFavorites(favorites, prefs.favoriteOrder)
+		}
+
+		/** The key the Favorite's place in the shared grid is saved under, given to it the first time. */
+		const favoriteKeyOf = (open: OpenTab) => {
+			if (open.favoriteKey === undefined) {
+				open.favoriteKey = randomUUID()
+				tabPersistence.changed(open.profile)
+			}
+			return open.favoriteKey
+		}
+
+		/** The active profile's tabs as its sidebar shows them, other profiles' shared Favorites included. */
+		const tabsShown = (): ReadonlyArray<TabId> =>
+			prefs.shareFavorites && !profile.private
+				? [
+						...sharedGrid().map((open) => open.id),
+						...profile.order.flatMap(({ id, zone }) => (zone === "Favorite" ? [] : [id])),
+					]
+				: profile.order.map(({ id }) => id)
+
 		let syncStatus: SyncStatus | undefined
 		const state = (): BrowserState => ({
 			...trialState(),
@@ -963,10 +1002,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name: each.name,
 				themeId: each.themeId,
 				icon: each.icon,
-				// Only the profiles next to the active one can be swiped into view; the rest skip the work. The
-				// active one's tabs are `tabs`.
+				// Neighbours need full rows for swiping. Distant profiles only supply shared Favorites.
 				tabs:
-					each !== profile && Math.abs(index - profiles.indexOf(profile)) <= 1 ? tabsOf(each) : [],
+					each === profile
+						? []
+						: Math.abs(index - profiles.indexOf(profile)) <= 1
+							? tabsOf(each)
+							: prefs.shareFavorites && !each.private
+								? tabsOf(each, true)
+								: [],
 				activeTabId: each.activeTabId,
 				private: each.private,
 			})),
@@ -1022,6 +1066,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			windowOpacity: prefs.windowOpacity,
 			windowTranslucency: window.translucency(),
 			confirmQuit: prefs.confirmQuit,
+			shareFavorites: prefs.shareFavorites,
+			...(prefs.shareFavorites && { sharedFavoriteOrder: sharedGrid().map((open) => open.id) }),
 			memorySaver: prefs.memorySaver,
 			searchEngine: prefs.searchEngine,
 			appIcon: prefs.appIcon,
@@ -1280,6 +1326,67 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (owner === profile) showTabs()
 			publish()
 		}
+
+		/**
+		 * Ends the pages opened from other profiles' Favorites: one that was a Today tab goes back there, and
+		 * one opened only for sharing closes.
+		 */
+		const stopSharing = () => {
+			for (const open of tabs.values()) {
+				if (!open.shared) continue
+				const { returnToToday } = open.shared
+				move(open.id, "Today", 0)
+				if (!returnToToday) closeAsking(open.id, true)
+			}
+		}
+
+		/** Keeps the pages opened from a Favorite that is gone, as Today tabs: they may be in use. */
+		const releaseShared = (from: string) => {
+			for (const open of tabs.values()) if (open.shared?.from === from) move(open.id, "Today", 0)
+		}
+
+		/**
+		 * Shows another profile's Favorite in the active one, in a page of its own with that profile's session:
+		 * the page it opened before, else a Today tab already there, else a new one.
+		 */
+		const openSharedFavorite = (id: TabId) => {
+			const source = tabs.get(id)
+			if (
+				!prefs.shareFavorites ||
+				profile.private ||
+				!source ||
+				source.profile.private ||
+				source.profile === profile ||
+				source.shared ||
+				placeOf(id)?.zone !== "Favorite"
+			)
+				return
+			const from = favoriteKeyOf(source)
+			const existing = profile.order.find((row) => tabs.get(row.id)?.shared?.from === from)
+			if (existing) return select(existing.id)
+			const url = urlOf(source)
+			// Reuse a standalone Today page without disturbing groups, splits or pins.
+			const match = profile.order.find((row) => {
+				const open = tabs.get(row.id)
+				return (
+					row.zone === "Today" &&
+					open &&
+					urlOf(open) === url &&
+					!groupOf(row.id) &&
+					!splitWith(row.id)
+				)
+			})
+			const local =
+				(match && tabs.get(match.id)) ??
+				addTab(profile, "Favorite", { url, title: titleOf(source), favicon: source.favicon })
+			local.shared = { from, returnToToday: match !== undefined }
+			if (match) move(local.id, "Favorite", Infinity)
+			select(local.id)
+		}
+
+		/** Selects a tab of `tabsShown`, which may be another profile's Favorite. */
+		const selectShown = (id: TabId) =>
+			tabs.get(id)?.profile === profile ? select(id) : openSharedFavorite(id)
 
 		/** The profile a Pinned folder is in. */
 		const folderOwner = (id: FolderId) =>
@@ -2716,7 +2823,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			unloading.delete(id)
 			resting.delete(id)
 			const owner = open.profile
-			const place = placeInZone(owner.order, id)
+			// Another profile's Favorite comes back as a page of this one's, not as a Favorite of its own.
+			const place = open.shared ? { zone: "Today" as const, index: 0 } : placeInZone(owner.order, id)
 			const wasActive = owner.activeTabId === id
 			owner.dispatch({
 				_tag: "Close",
@@ -4767,7 +4875,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const known = taken.get(owner)
 					if (known !== undefined) return known
 					const urls = new Set(
-						[...tabs.values()].filter((open) => open.profile === owner).map(urlOf),
+						[...tabs.values()]
+							.filter((open) => open.profile === owner && !open.shared)
+							.map(urlOf),
 					)
 					taken.set(owner, urls)
 					return urls
@@ -4824,6 +4934,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (!routeToChromium(url)) openTab(profile, url, true, "Today")
 				},
 				SelectTab: ({ id }) => select(id),
+				MoveSharedFavorite: ({ id, index }) => {
+					if (!prefs.shareFavorites || profile.private) return
+					const open = tabs.get(id)
+					if (!open || open.profile.private || open.shared) return
+					const grid = sharedGrid()
+					const from = grid.indexOf(open)
+					if (from < 0 && open.profile !== profile) return
+					if (from >= 0) grid.splice(from, 1)
+					const at = Math.max(0, Math.min(grid.length, index - (from >= 0 && from < index ? 1 : 0)))
+					if (at === from) return
+					// In its own profile it goes before the Favorite of that profile's that follows it here.
+					const next = grid.slice(at).find((tab) => tab.profile === open.profile)
+					const place = open.profile.order
+						.filter((row) => row.zone === "Favorite" && row.id !== id)
+						.findIndex((row) => row.id === next?.id)
+					move(id, "Favorite", place < 0 ? Infinity : place)
+					grid.splice(at, 0, open)
+					changeLayout({ favoriteOrder: grid.map(favoriteKeyOf) })
+				},
+				OpenSharedFavorite: ({ id }) => openSharedFavorite(id),
 				CloseTab: ({ id }) => closeAsking(id, true),
 				RemoveTab: ({ id }) => close(id, true),
 				ReloadTab: ({ id }) => {
@@ -5067,6 +5197,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						window.setTranslucent(prefs.windowOpacity < 1)
 				},
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
+				SetShareFavorites: ({ enabled }) => {
+					if (enabled === prefs.shareFavorites) return
+					if (enabled)
+						changeLayout({
+							shareFavorites: true,
+							favoriteOrder: sharedGrid(profile).map(favoriteKeyOf),
+						})
+					else {
+						changeLayout({ shareFavorites: false })
+						stopSharing()
+					}
+				},
 				SetMemorySaver: ({ mode }) => {
 					// A stricter mode applies now rather than at the next check.
 					if (changeLayout({ memorySaver: mode })) manageTabs()
@@ -5270,7 +5412,21 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publish()
 			})
 			owner = {
-				dispatch: store.dispatch,
+				// A Favorite leaves its zone in many ways (moved, closed, grouped, synced), and all of them pass
+				// here. Adding and restoring tabs take none out.
+				dispatch: (action) => {
+					const before = store.state.order
+					const changed = store.dispatch(action)
+					if (before === store.state.order || action._tag === "Insert" || action._tag === "Restore")
+						return changed
+					for (const row of before) {
+						const open = row.zone === "Favorite" ? tabs.get(row.id) : undefined
+						if (!open || placeOf(row.id)?.zone === "Favorite") continue
+						if (open.shared) delete open.shared
+						else if (open.favoriteKey) releaseShared(open.favoriteKey)
+					}
+					return changed
+				},
 				get order() {
 					return store.state.order
 				},
@@ -5836,6 +5992,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		// The files are written apart, so a crash can leave pages whose sharing or original is gone.
+		if (prefs.shareFavorites) {
+			const originals = new Set(sharedGrid().map((open) => open.favoriteKey))
+			for (const { shared } of tabs.values())
+				if (shared && !originals.has(shared.from)) releaseShared(shared.from)
+		} else stopSharing()
 		const whenSettingsOpen = (run: () => void) =>
 			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
 		const sync = yield* makeSync({
@@ -5942,11 +6104,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		incomingLinks.take(openLittleArc)
 
 		const cycle = (step: number) => {
-			const { order, activeTabId } = profile
-			if (activeTabId === null || order.length === 0) return
-			const at = order.findIndex((placed) => placed.id === activeTabId)
-			const next = order[(at + step + order.length) % order.length]
-			if (next !== undefined) select(next.id)
+			const shown = tabsShown()
+			const active = profile.activeTabId === null ? undefined : tabs.get(profile.activeTabId)
+			if (active === undefined || shown.length === 0) return
+			// A page opened from another profile's Favorite is at the original's place.
+			const at = shown.findIndex((id) =>
+				active.shared ? tabs.get(id)?.favoriteKey === active.shared.from : id === active.id,
+			)
+			const next = shown[(at + step + shown.length) % shown.length]
+			if (next !== undefined) selectShown(next)
 		}
 
 		/**
@@ -6245,8 +6411,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			select,
 			/** Selects the tab at `index` in the sidebar's order, or from its end when negative (⌘1 to ⌘9). */
 			selectTabAt: (index: number) => {
-				const placed = profile.order.at(index)
-				if (placed !== undefined) select(placed.id)
+				const id = tabsShown().at(index)
+				if (id !== undefined) selectShown(id)
 			},
 			/** Shows the profile at `index` in the sidebar's order (⌃1 to ⌃9). */
 			selectProfileAt: (index: number) => {
