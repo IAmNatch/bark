@@ -17,6 +17,8 @@ import {
 	grainOpacity,
 	averageColor,
 	windowVeil,
+	menuSurfaceOf,
+	sidebarColors,
 } from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
@@ -454,8 +456,12 @@ export const themePaint = ({ backdrop, page, opacity = 1 }: ThemePaintInputs) =>
 	attrs["cedar-deep"] = turn("#78280a")
 	attrs.focus = ink.accent
 	// `--new-menu-surface` and `--new-menu-hover`: the plus menu's dark card, tinted by the accent,
-	// and a row of it under the pointer and pressed (`.new-menu-row:active`).
-	attrs["new-menu"] = mixOklab(ink.accent, 0.16, "#120707")
+	// and a row of it under the pointer and pressed (`.new-menu-row:active`). The card is always
+	// `MENU_STEP` darker than the sidebar it opens over, however deep the theme is.
+	attrs["new-menu"] = menuSurfaceOf(
+		mixOklab(ink.accent, 0.16, "#120707"),
+		sidebarColors(tokens.colors, backdrop.scheme, opacity),
+	)
 	attrs["new-menu-hover"] = mixSrgb(ink.accent, 0.18, "#392c28")
 	attrs["new-menu-press"] = mixSrgb(attrs["new-menu-hover"], 0.92, "#ffffff")
 	Object.assign(attrs, tabPaint(tokens.accent, tokens.light))
@@ -689,7 +695,8 @@ export const compileStyles = ({
 		)
 			attrs.confirm = "1"
 		if (has("icon-reload") && inside("turned")) attrs.reload = "1"
-		// `.reload-button:hover .icon`: the arrow leans the way it turns.
+		// `.reload-button:hover .icon`: the arrow leans the way it turns, easing there and back.
+		if (has("reload-button")) attrs.leans = "1"
 		if (has("icon-reload") && inside("reload-button")) attrs.hoverTurn = "40"
 		// The plus turns into a cross while its menu is open.
 		if (has("icon") && inside("new-button")) attrs.turn = inside("open") ? "135" : "0"

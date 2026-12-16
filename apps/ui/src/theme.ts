@@ -17,6 +17,7 @@ import {
 	MIN_WINDOW_OPACITY,
 } from "@bark/protocol"
 import { luminanceOf } from "./contrast.ts"
+import { fromOklab, toOklab } from "./oklab.ts"
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
@@ -178,6 +179,54 @@ export const themeTokens = (backdrop: Backdrop) => {
 	const text: Hsl = light ? { h: base.h, s: tint, l: 0.12 } : { h: base.h, s: Math.min(tint, 0.3), l: 0.95 }
 	const accent = accentFor(colors, backdrop.scheme)
 	return { colors, light, text, accent, palette: paletteOf(colors, backdrop.scheme) }
+}
+
+/** A colour's OKLCH lightness, from 0 for black to 1 for white. */
+export const lightnessOf = (color: ThemeColor) => {
+	const { r, g, b } = rgbOf(color)
+	return toOklab([r / 255, g / 255, b / 255])[0]
+}
+
+/**
+ * How much darker in OKLCH lightness a menu card is than the darkest of the sidebar it opens over, so it
+ * stands off a sidebar of any colour on its own, before its border and shadow.
+ */
+export const MENU_STEP = 0.08
+
+/**
+ * The colours the sidebar is drawn in under a menu: each of the theme's stops, which its gradient runs
+ * between, and when the window lets the desktop through, each over a black desktop under the veil.
+ */
+export const sidebarColors = (
+	colors: ReadonlyArray<ThemeColor>,
+	scheme: Scheme,
+	opacity: number,
+): ReadonlyArray<ThemeColor> =>
+	opacity >= 1
+		? colors
+		: colors.flatMap((stop) => [
+				stop,
+				over(
+					scheme === "Light" ? "#ffffff" : "#000000",
+					windowVeil(scheme, opacity),
+					over(stop, opacity, "#000000"),
+				),
+			])
+
+/**
+ * `card` taken down to `MENU_STEP` below the darkest of `sidebar` in OKLCH lightness when it is not that
+ * dark already, keeping its hue; its chroma shrinks with its lightness so it stays a colour sRGB holds.
+ * A sidebar within `MENU_STEP` of black leaves the card black.
+ */
+export const menuSurfaceOf = (card: ThemeColor, sidebar: ReadonlyArray<ThemeColor>): ThemeColor => {
+	const { r, g, b } = rgbOf(card)
+	const [L, A, B] = toOklab([r / 255, g / 255, b / 255])
+	const most = Math.max(0, Math.min(...sidebar.map(lightnessOf)) - MENU_STEP)
+	if (L <= most) return card
+	const keep = L > 0 ? most / L : 0
+	// Rounded down, as lightness only falls with each channel, so the byte it lands on keeps the bound.
+	const [x, y, z] = fromOklab([most, A * keep, B * keep]).map((channel) => Math.floor(channel * 255))
+	return hexOf({ r: x ?? 0, g: y ?? 0, b: z ?? 0 })
 }
 
 /** The theme the window shows, and the backdrop it shows in the system's current appearance. */

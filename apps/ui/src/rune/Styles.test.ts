@@ -111,6 +111,9 @@ it("turns the plus into a cross while its menu is open, and the reload arrow onl
 	expect(within("icon-button reload-button", "icon icon-reload").hoverTurn).toBe("40")
 	expect(within("address-button reload-button turned", "icon icon-reload").hoverTurn).toBe("40")
 	expect(within("update-bar busy", "icon icon-reload").hoverTurn).toBeUndefined()
+	// The button tracks the pointer for it, so the arrow leans from anywhere on the button.
+	expect(compute(part("icon-button reload-button", "button")).attrs.leans).toBe("1")
+	expect(compute(part("icon-button", "button")).attrs.leans).toBeUndefined()
 	// A shut folder's open tab lands at once under its header. The rows inside it fold.
 	expect(within("pinned-folder collapsed", "tabs pinned-folder-children").still).toBe("1")
 	expect(within("pinned-folder-clip", "tabs pinned-folder-children").still).toBeUndefined()

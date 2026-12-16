@@ -231,6 +231,8 @@ struct Tree {
     turned: usize,
     // The `hot` row the pointer is on.
     hot: Option<Id>,
+    // The `leans` part the pointer is on, whose `hoverTurn` glyph is turned.
+    leaning: Option<Id>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -659,16 +661,16 @@ impl Tree {
             let width = number("width").unwrap_or(16.);
             let drawn = self.glyph(cache, svg, width, rest, line);
             // `:hover { color }` reaches a glyph as its other ink, shown while its group is hovered.
-            // `hoverTurn`: that one is drawn turned so many degrees (`a:hover b { rotate }`).
-            let turn = number("hoverTurn")
-                .filter(|_| !env.reduced_motion)
-                .unwrap_or(0.);
-            match ink("hoverColor").filter(|over| *over != rest || turn != 0.) {
-                Some(over) => {
-                    let hovered = self.glyph(cache, svg, width, over, line);
-                    shell::crossfade(&drawn, &hovered, turn)
-                }
+            let inked = match ink("hoverColor").filter(|over| *over != rest) {
+                Some(over) => shell::crossfade(&drawn, &self.glyph(cache, svg, width, over, line)),
                 None => col().pixels(&drawn),
+            };
+            // `hoverTurn`: it leans so many degrees while the pointer is on the `leans` part it
+            // is in (`a:hover b { rotate; transition }`). An inner layer leans, so a turn the
+            // part itself takes (`reload`) goes round on top of it.
+            match number("hoverTurn").filter(|_| !env.reduced_motion) {
+                Some(turn) => col().child(motion::lean(inked, self.leans(id).then_some(turn))),
+                None => inked,
             }
         } else if attr("line").is_some() {
             self.line(item, env)
