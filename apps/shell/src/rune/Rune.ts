@@ -88,6 +88,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		let overlayId: number | undefined
 		let toolbarId: number | undefined
 		let secondaryWindow: number | undefined
+		/** The views each window last stacked, back to front, for a smoke run (`stack`). */
+		const stacks = new Map<number, ReadonlyArray<number>>()
 		let toastProbe = ""
 		/** What Rune's view heard of the smoke run's pointer moves (`testHover` in `Window.swift`). */
 		const hovered: Array<string> = []
@@ -336,6 +338,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				}
 				// The main Rune layer is the window background. The host composites the remaining
 				// native panels and website views in their requested order above it.
+				if (smoke && cmd.op === "stack") stacks.set(cmd.id, cmd.pages)
 				if (cmd.op === "stack" && main !== undefined) {
 					const pages = cmd.pages.slice(cmd.pages.indexOf(main) + 1)
 					return write(JSON.stringify({ ...cmd, pages }))
@@ -1109,6 +1112,51 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				)
 					return yield* Effect.die("Expected a JPEG tab snapshot and PNG page capture")
 				console.log("Native JPEG snapshot and PNG page capture passed")
+				// A link another app opens while Bark is the default browser: the Apple event macOS sends, met by
+				// whatever handles it in the native process (`testOpenUrl`). It opens in a Little Arc that draws
+				// its toolbar with the page in front of it, and Open in Bark makes that page the front tab.
+				const linked = promoted.url().split("#")[0] + "#from-another-app"
+				const toolbarBefore = toolbarId
+				write(JSON.stringify({ op: "testOpenUrl", id: windowId, url: linked }))
+				yield* wait(
+					() =>
+						toolbarId !== toolbarBefore &&
+						browser.state().littleArcs.some((a) => a.url === linked && !a.loading),
+				)
+				const linkedWindow = secondaryWindow
+				const linkedToolbar = toolbarId
+				const linkedBar = linkedToolbar === undefined ? undefined : documents.get(linkedToolbar)
+				if (linkedWindow === undefined || linkedToolbar === undefined || linkedBar === undefined)
+					return yield* Effect.die("A link from another app opened no Little Arc")
+				yield* wait(() => linkedBar.find("little-arc-open") !== undefined)
+				const linkedPage = stacks.get(linkedWindow)?.find((view) => view !== linkedToolbar)
+				if (linkedPage === undefined) return yield* Effect.die("The Little Arc stacked no page")
+				yield* ask({
+					op: "testWindowDrawn",
+					id: linkedWindow,
+					surface: linkedToolbar,
+					page: linkedPage,
+				}).pipe(
+					Effect.repeat({ schedule: Schedule.spaced(50), until: (shown) => shown === true }),
+					Effect.timeout("10 seconds"),
+					Effect.tapError(() =>
+						Effect.sync(() => console.error("The Little Arc does not draw its toolbar and page")),
+					),
+				)
+				console.log("A link from another app opened in a Little Arc that drew its toolbar and page")
+				linkedBar.click("little-arc-open")
+				const front = () => {
+					const tab = browser.activeTabId()
+					return tab === null ? undefined : browser.contentsOf(tab)
+				}
+				yield* wait(
+					() =>
+						browser.state().littleArcs.length === 0 &&
+						front()?.id === linkedPage &&
+						front()?.url() === linked,
+				)
+				yield* drawn(front())
+				console.log("Open in Bark made the linked Little Arc's page the front tab")
 				browser.run({ _tag: "OpenModCommand", ...focus, command: "sessions", detach: true })
 				const detached = () =>
 					[...documents.values()].find(

@@ -249,8 +249,10 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - Picture in Picture is WebKit's own player, from the menu, ⌥⌘P, and as a tab playing a video is left.
   Protected media plays through FairPlay, with WebKit's own defaults.
 - A link another app opens while Bark is the default browser, and a web page on disk opened with Bark,
-  arrive as Apple events and open in a Little Arc (`Links` in
-  [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift)). Make Default Browser asks the system from
+  arrive as Apple events and open in a Little Arc. Rune hears the link (`open_url` in
+  [`main.rs`](../apps/ui/native/rune/src/main.rs)): it takes away any other handler of links once its
+  windows have started. The web page is `Links` in [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift).
+  Make Default Browser asks the system from
   an app bundle, and opens the settings from the bare executable.
 - The app icon chosen in Settings shows in the Dock (`dock-icons`, rendered beside the bundle).
 - The top bar takes its colour from the page's top strip, a snapshot of it (`captureTop`), and a

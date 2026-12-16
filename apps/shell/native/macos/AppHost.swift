@@ -315,6 +315,33 @@ public func command(_ json: UnsafePointer<CChar>) {
     reply(cmd["serial"] as? Int ?? 0, drawn(pageHost.view(cmd["page"] as? Int ?? 0)))
     return
   }
+  // A smoke run's link from another app: the get-URL Apple event macOS sends while Bark is the default
+  // browser, sent to this process, so whatever handles it here is the handler a person's link meets.
+  if op == "testOpenUrl" && smokeRun, let link = cmd["url"] as? String {
+    let event = NSAppleEventDescriptor(
+      eventClass: AEEventClass(kInternetEventClass), eventID: AEEventID(kAEGetURL),
+      targetDescriptor: NSAppleEventDescriptor(
+        processIdentifier: ProcessInfo.processInfo.processIdentifier),
+      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    event.setParam(NSAppleEventDescriptor(string: link), forKeyword: keyDirectObject)
+    _ = try? event.sendEvent(options: .noReply, timeout: 5)
+    return
+  }
+  // Whether the secondary window `id` draws the Rune surface `surface` (a Little Arc's toolbar) and, in
+  // front of it, a page of an engine's.
+  if op == "testWindowDrawn" && smokeRun {
+    let views = secondaryWindow(id)?.contentView?.subviews ?? []
+    let toolbar = renderer.surface(cmd["surface"] as? Int ?? 0)
+    let page = pageHost.view(cmd["page"] as? Int ?? 0)
+    var shown = false
+    if drawn(toolbar), drawn(page), let under = views.firstIndex(where: { $0 === toolbar }),
+      let over = views.firstIndex(where: { $0 === page })
+    {
+      shown = over > under
+    }
+    reply(cmd["serial"] as? Int ?? 0, shown)
+    return
+  }
   if op == "appMenu" {
     AppMenu.shared.install(cmd)
     return

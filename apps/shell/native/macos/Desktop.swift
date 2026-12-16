@@ -440,10 +440,11 @@ private func makeDefaultBrowser(_ serial: Int) {
 
 // MARK: - Links from other apps
 //
-// A link another app opens while Bark is the default browser comes as an Apple event (`kAEGetURL`), and
-// a web page on disk the Finder opens with Bark as one to open documents. macOS sends the one that
-// launched Bark as it finishes launching, before the window and well before the browser: each goes to
-// the shell as it comes (`open-url`, `open-file`), which keeps it until the browser takes it.
+// A web page on disk the Finder opens with Bark comes as an Apple event to open documents. macOS sends the
+// one that launched Bark as it finishes launching, before the window and well before the browser: each
+// goes to the shell as it comes (`open-file`), which keeps it until the browser takes it. A link another
+// app opens while Bark is the default browser (`kAEGetURL`) is Rune's to hear (`open_url` in `main.rs`):
+// Rune takes away any other handler of it once its windows have started.
 
 /// The pages on disk Bark opens as a browser: what its bundle says it views (`CFBundleDocumentTypes`).
 private let webPageExtensions: Set<String> = ["html", "htm", "xhtml", "xht", "shtml"]
@@ -452,16 +453,9 @@ private final class Links: NSObject {
   static let shared = Links()
 
   private func say(_ kind: String, _ value: String) {
-    // One line each: a link or a path that would break it is no link.
+    // One line each: a path that would break it is no page.
     guard !value.isEmpty, !value.contains(where: { $0 == "\n" || $0 == "\r" }) else { return }
     FileHandle.standardOutput.write(Data("\(kind) \(value)\n".utf8))
-  }
-
-  @objc func openLink(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor)
-  {
-    if let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue {
-      say("open-url", link)
-    }
   }
 
   @objc func openDocuments(
@@ -479,19 +473,15 @@ private final class Links: NSObject {
   }
 }
 
-/// Listens for links from other apps from the moment AppKit can deliver them. Called before the app
-/// runs: AppKit puts its own handlers in place as it starts to finish launching, and these replace them
-/// then, before the event that launched Bark is read.
+/// Listens for web pages on disk opened with Bark from the moment AppKit can deliver them. Called before
+/// the app runs: AppKit puts its own handlers in place as it starts to finish launching, and this replaces
+/// its one then, before the event that launched Bark is read.
 @_cdecl("bark_listen_links")
 public func listenForLinks() {
   _ = NotificationCenter.default.addObserver(
     forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
   ) { _ in
-    let events = NSAppleEventManager.shared()
-    events.setEventHandler(
-      Links.shared, andSelector: #selector(Links.openLink(_:withReplyEvent:)),
-      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
-    events.setEventHandler(
+    NSAppleEventManager.shared().setEventHandler(
       Links.shared, andSelector: #selector(Links.openDocuments(_:withReplyEvent:)),
       forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments))
   }
