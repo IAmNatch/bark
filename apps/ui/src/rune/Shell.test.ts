@@ -1,5 +1,5 @@
 import { waitFor } from "./wait-for.ts"
-import { backdropOf, ProfileId, SplitId } from "@bark/protocol"
+import { backdropOf, FolderId, ProfileId, SplitId } from "@bark/protocol"
 import { Effect, Queue } from "effect"
 import { expect, it, vi } from "vitest"
 import { TestShell, testShell } from "../test-shell.ts"
@@ -369,4 +369,132 @@ it("falls back to a tab's first character whole, an emoji or a flag included", (
 		yield* shell.state({ ...state, tabs })
 		const patch = yield* Queue.take(patches)
 		expect(patch.put.flatMap((item) => item.attrs.monogram ?? [])).toEqual(["🇩🇪", "👩‍💻", "É"])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("lays Favorites out as Arc does: even rows of tiles at least 47 wide", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const favorites = (count: number, width: number) => {
+			const state = sidebar(count + 1)
+			return withSelection(
+				{
+					...state,
+					sidebarWidth: width,
+					tabs: state.tabs.map((tab, i) =>
+						i < count ? { ...tab, zone: "Favorite" as const } : tab,
+					),
+				},
+				String(count),
+			)
+		}
+		const columns = (put: Patch["put"]) => put.find((i) => i.attrs.class === "favorites")?.attrs.columns
+		yield* shell.state(favorites(5, 347))
+		// Five go 3 + 2, not 4 + 1.
+		expect(columns((yield* Queue.take(patches)).put)).toBe("3")
+		yield* shell.state(favorites(7, 347))
+		expect(columns((yield* Queue.take(patches)).put)).toBe("4")
+		yield* shell.state(favorites(4, 200))
+		expect(columns((yield* Queue.take(patches)).put)).toBe("2")
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("marks one open row when a shut folder holds the open tab, and keeps its row while ⌘T's bar is open", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const nodes = new Map<number, Patch["put"][number]>()
+		const take = Effect.map(Queue.take(patches), (patch) => {
+			for (const id of patch.drop) nodes.delete(id)
+			for (const item of patch.put) nodes.set(item.id, item)
+		})
+		const followed = () =>
+			[...nodes.values()]
+				.filter((i) => i.attrs.follow !== undefined)
+				.map((i) => [i.attrs.class, i.attrs.follow])
+		const base = sidebar(4)
+		const folder = FolderId.make("f")
+		const state = withSelection(
+			{
+				...base,
+				tabs: base.tabs.map((tab, i) =>
+					i === 1 ? { ...tab, zone: "Pinned" as const, folder } : tab,
+				),
+				folders: [
+					{
+						id: folder,
+						profile: base.activeProfileId,
+						name: "Shut",
+						collapsed: true,
+						parent: null,
+						at: 0,
+					},
+				],
+			},
+			"1",
+		)
+		yield* shell.state(state)
+		yield* take
+		// The row under the shut folder's header, not the copy folded away inside it. The mark names the
+		// tab, so the host knows the same tab's row in the opened folder for the same open row.
+		const open = state.tabs[1]!.id
+		expect(followed()).toEqual([["tab active", open]])
+		const under = [...nodes.values()].filter((i) => i.attrs.label === "Document 1")
+		expect(under).toHaveLength(2)
+		const unfolded = { ...state, folders: state.folders.map((f) => ({ ...f, collapsed: false })) }
+		yield* shell.state(unfolded)
+		yield* take
+		expect(followed()).toEqual([["tab active", open]])
+		yield* shell.state(state)
+		yield* take
+		expect(followed()).toEqual([["tab active", open]])
+		yield* shell.state({ ...state, overlay: { _tag: "Palette", mode: "NewTab" } })
+		yield* take
+		expect(followed()).toEqual([["new-tab opening", "new-tab"]])
+		expect([...nodes.values()].filter((i) => i.attrs.label === "Document 1")).toHaveLength(2)
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("marks the open row for the list to bring into view, and New Tab while ⌘T's bar is open", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		const nodes = new Map<number, Patch["put"][number]>()
+		const take = Effect.map(Queue.take(patches), (patch) => {
+			for (const id of patch.drop) nodes.delete(id)
+			for (const item of patch.put) nodes.set(item.id, item)
+		})
+		const followed = () =>
+			[...nodes.values()]
+				.filter((i) => i.attrs.follow !== undefined)
+				.map((i) => [i.attrs.class, i.attrs.follow])
+		const state = sidebar(60)
+		yield* shell.state(state)
+		yield* take
+		expect([...nodes.values()].filter((i) => i.attrs.followList === "1")).toHaveLength(1)
+		expect(followed()).toEqual([["tab active", state.tabs[0]!.id]])
+		const row = (title: string) =>
+			[...nodes.values()].find(
+				(i) => i.tag === "li" && nodes.get(i.children[0]!)?.attrs.label === title,
+			)
+		yield* shell.state(withSelection(state, "45"))
+		yield* take
+		expect(row("Document 45")?.attrs.follow).toBe(state.tabs[45]!.id)
+		expect(row("Document 0")?.attrs.follow).toBeUndefined()
+		// A tab opened behind the page is brought into view too, and the open row stays open.
+		yield* shell.state({ ...withSelection(state, "45"), openedBehind: state.tabs[50]!.id })
+		yield* take
+		expect(row("Document 50")?.attrs.followBehind).toBe("1")
+		expect(row("Document 45")?.attrs.follow).toBe(state.tabs[45]!.id)
+		yield* shell.state({
+			...withSelection(state, "45"),
+			openedBehind: state.tabs[50]!.id,
+			overlay: { _tag: "Palette", mode: "NewTab" },
+		})
+		yield* take
+		expect(followed()).toEqual([["new-tab opening", "new-tab"]])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))

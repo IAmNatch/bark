@@ -430,6 +430,8 @@ impl Tree {
 // still everything in it, so the patches a frame draws decide together whether it moves. A
 // headless fixture schedules its later patches on the same clock, to show what a live one starts.
 pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
+    // A new open row whose place this patch did not change is where it was laid out last.
+    let revealed = tree.reveal_open_row(tx);
     while tree.replay.front().is_some_and(|(at, _)| *at <= now) {
         let (_, patch) = tree.replay.pop_front().unwrap();
         tree.receive(patch);
@@ -460,15 +462,22 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
             tx.motion(Spring::NONE);
             tx.color_motion(TINT)
         }
-        // An instant frame would land the turn at once. Its layout still snaps.
-        Some(Pace::Still) if turns => {
+        // An instant frame would land the turn, or the list's glide to the open row, at once. Its
+        // layout and colours still snap.
+        Some(Pace::Still) if turns || revealed => {
             tx.animated();
-            tx.motion(Spring::NONE)
+            tx.motion(Spring::NONE);
+            tx.color_motion(Spring::NONE)
         }
         Some(Pace::Still) => tx.instant(),
         None if turns => tx.animated(),
+        None if keyed && revealed => {
+            tx.animated();
+            tx.motion(Spring::NONE);
+            tx.color_motion(Spring::NONE)
+        }
         None if keyed => tx.instant(),
-        None => return false,
+        None => return revealed,
     }
     // What is left was drawn anew this frame, turned back: it goes round on the next.
     tree.turned = tree.turning.len();

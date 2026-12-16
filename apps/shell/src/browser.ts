@@ -842,6 +842,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const overlayView = uiHost.createUiView("overlay")
 		window.addView(overlayView, 0)
 
+		/**
+		 * The last tab a link opened behind the page in the profile on screen, and the tab open then
+		 * (`BrowserState.openedBehind`). It is news only until another tab or profile is opened, or it closes.
+		 */
+		let openedBehind: {
+			readonly id: TabId
+			readonly under: Profile
+			readonly from: TabId | null
+		} | null = null
 		/** Every profile's tabs. */
 		const tabs = new Map<TabId, OpenTab>()
 		/** The tab each page is, by its id. */
@@ -1486,6 +1495,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			draggedFrom = null
 			draggedTab = null
 		}
+
+		/**
+		 * The tab opened behind the page, while it is still news: once another tab or profile is opened, or
+		 * it closes or moves to another profile, it is forgotten, and coming back to the tab it was opened
+		 * from does not bring it back.
+		 */
+		const forgetStaleBehind = () => {
+			if (
+				openedBehind !== null &&
+				(openedBehind.under !== profile ||
+					openedBehind.from !== profile.activeTabId ||
+					!profile.order.some((placed) => placed.id === openedBehind?.id))
+			)
+				openedBehind = null
+		}
+
 		const state = (): BrowserState => ({
 			...trialState(),
 			sync: profile.private ? undefined : syncStatus,
@@ -1514,6 +1539,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			),
 			tabs: tabsOf(profile),
 			activeTabId: profile.activeTabId,
+			openedBehind: openedBehind?.id ?? null,
 			sidebarVisible: prefs.sidebarVisible,
 			sidebarFloating: floatingSidebar.floating(),
 			sidebarFloats: desktop.floatsSidebar,
@@ -1745,6 +1771,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const updates = makeUiUpdates()
 		const sendState = () => {
 			if (tearingDown()) return
+			// A send that did not come through `publish` (the archive's) says no stale tab behind either.
+			forgetStaleBehind()
 			publishedAt = performance.now()
 			sendPageMenus()
 			settleFolderPreview()
@@ -1797,11 +1825,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const publishState = Effect.sync(sendState)
 
 		/** Sends the state to the UI once whatever else is changing now has changed too. */
-		const publish = () =>
-			publishing.startIfIdle(
+		const publish = () => {
+			// At each change, not only each send: a tab chosen and left again before the next send
+			// has still moved on from the one opened behind.
+			forgetStaleBehind()
+			return publishing.startIfIdle(
 				Math.max(0, PUBLISH_INTERVAL_MS - (performance.now() - publishedAt)),
 				publishState,
 			)
+		}
 
 		/** The groups as the sidebar shows them: with the tabs still open, in its order, none empty. */
 		const groupsShown = (): Array<TabGroup> =>
@@ -3988,7 +4020,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				items.push(
 					MenuItem.Action({
 						label: "Open Link in New Tab",
-						run: () => void openTab(owner, params.linkUrl, false, "Today"),
+						run: () => void openLink(owner, params.linkUrl, false),
 					}),
 					MenuItem.Separator(),
 				)
@@ -4848,6 +4880,21 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
+		 * Opens a link the person pressed for in a tab (⌘-click, a middle click, Open Link in New Tab). One
+		 * opened behind the page the sidebar brings into view, as Arc's does; one an agent or an extension
+		 * opens behind is not news, so the list stays where the person left it.
+		 */
+		const openLink = (owner: Profile, url: string, activate: boolean): OpenTab => {
+			const open = openTab(owner, url, activate, "Today")
+			const from = owner.activeTabId
+			if (!activate && owner === profile && from !== null && from !== open.id) {
+				openedBehind = { id: open.id, under: owner, from }
+				publish()
+			}
+			return open
+		}
+
+		/**
 		 * Adds a saved or imported Favorite or Pinned tab asleep, with the title and icon it came with, until
 		 * it is selected. The first tab of a profile with none is the one it shows, and wakes if it is on screen.
 		 */
@@ -5022,7 +5069,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						openPeek(owner, target, open.id)
 						return "Deny"
 					}
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					const opened = openLink(owner, target, disposition !== "BackgroundTab")
 					openers.set(opened.id, open.id)
 					return "Deny"
 				},
@@ -5261,7 +5308,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					const opened = openLink(owner, target, disposition !== "BackgroundTab")
 					openers.set(opened.id, opener)
 					return "Deny"
 				},
@@ -5356,7 +5403,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					openLink(owner, target, disposition !== "BackgroundTab")
 					return "Deny"
 				},
 			})
@@ -5543,7 +5590,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
 					const activate = disposition !== "BackgroundTab"
-					openTab(owner, target, activate, "Today")
+					openLink(owner, target, activate)
 					if (activate) window.focus()
 					return "Deny"
 				},

@@ -162,7 +162,11 @@ function project(
 		// `.mod-list .mod-row + .mod-row`.
 		if (index > 0) attrs["margin-top"] = "3"
 	}
-	if (sidebarGeometry(node.style?.classes ?? [], attrs, width) || node.has("split-pane")) geometry.add(node)
+	if (
+		sidebarGeometry(node.style?.classes ?? [], attrs, width, node.children.length) ||
+		node.has("split-pane")
+	)
+		geometry.add(node)
 	else geometry.delete(node)
 	if (node.has("split-pane") && node.parent && shares) {
 		const index = node.parent.children.filter((c) => c.has("split-pane")).indexOf(node)
@@ -204,6 +208,9 @@ function project(
 	node.live = said.live
 	Object.assign(attrs, said.attrs)
 	if (node.attrs.has("inert")) attrs.inert = "1"
+	// The open row names its tab (New Tab's row, while ⌘T's bar is open, has none), so the same tab
+	// moving to another row, as its folder opens or shuts, is no new row for the list to show.
+	if (attrs.follow !== undefined) attrs.follow = node.attrs.get("data-tab") ?? "new-tab"
 	if (
 		node.parent?.events?.handlers.dragstart &&
 		(node.has("tab-select") ||
