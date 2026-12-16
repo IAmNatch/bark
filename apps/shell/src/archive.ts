@@ -71,6 +71,29 @@ export const withArchived = (
 	return [...fresh, ...tabs.filter(({ url }) => !urls.has(url))].slice(0, ARCHIVE_LIMIT)
 }
 
+/**
+ * Which of the tabs archived elsewhere (another browser's) an Archive of `tabs` takes: the newest of each
+ * address it does not have, newest first, only as many as it has room for. It never lets one of its own
+ * go for them.
+ */
+export const importable = <T extends { readonly url: string; readonly archivedAt: number }>(
+	tabs: ReadonlyArray<{ readonly url: string }>,
+	imported: ReadonlyArray<T>,
+): Array<T> => {
+	const seen = new Set(tabs.map(({ url }) => url))
+	return imported
+		.toSorted((a, b) => b.archivedAt - a.archivedAt)
+		.filter(({ url }) => !seen.has(url) && (seen.add(url), true))
+		.slice(0, Math.max(0, ARCHIVE_LIMIT - tabs.length))
+}
+
+/** The Archive with what it takes of tabs archived elsewhere (`importable`) among its own, newest first. */
+export const withImported = (
+	tabs: ReadonlyArray<ArchivedTab>,
+	imported: ReadonlyArray<ArchivedTab>,
+): Array<ArchivedTab> =>
+	[...tabs, ...importable(tabs, imported)].toSorted((a, b) => b.archivedAt - a.archivedAt)
+
 /** A page with no icon of its own can report the empty `data:,`, which would draw as a broken image. */
 export const iconWorthKeeping = (favicon: string | null) =>
 	favicon === null || favicon === "data:," ? null : favicon
@@ -167,6 +190,31 @@ export class ArchiveStore extends Context.Service<ArchiveStore>()("bark/ArchiveS
 					tabs: withArchived(archive.tabs, added),
 				}))
 			}),
+			/**
+			 * Puts tabs archived in another browser among the profile's, by when each was archived, and says
+			 * how many of them it kept: none at an address it has, nor past the room it has left.
+			 */
+			bring: (
+				profile: ProfileId,
+				tabs: ReadonlyArray<
+					ArchivingTab & { readonly archivedAt: number; readonly reason: ArchiveReason }
+				>,
+			) =>
+				Effect.suspend(() => {
+					const imported = tabs.filter(worthKeeping).map((tab): ArchivedTab => ({
+						...tab,
+						favicon: iconWorthKeeping(tab.favicon),
+						id: ArchivedTabId.make(randomUUID()),
+					}))
+					if (imported.length === 0 || !archives.has(profile)) return Effect.succeed(0)
+					const ids = new Set(imported.map(({ id }) => id))
+					let kept = 0
+					return change(profile, (archive) => {
+						const next = withImported(archive.tabs, imported)
+						kept = next.filter(({ id }) => ids.has(id)).length
+						return { ...archive, tabs: next }
+					}).pipe(Effect.map(() => kept))
+				}),
 			/** Takes the tab out of the Archive to be restored, if it is there. */
 			take: (profile: ProfileId, id: ArchivedTabId) =>
 				Effect.suspend(() => {

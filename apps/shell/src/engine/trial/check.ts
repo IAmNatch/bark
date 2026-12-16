@@ -36,6 +36,47 @@ export const CHECK_COOKIES = {
 	redirect: "/cookie/redirect",
 } as const
 
+/**
+ * A player whose licence is refused, for the smoke test of a site whose Widevine fails
+ * (`checkWidevineHandoff`): a page of the check site, without network or media file, that plays Clear Key,
+ * which every Chromium has and the smoke run watches as Widevine (`BARK_WIDEVINE_KEY_SYSTEMS`). `play('good')`
+ * answers the licence request with a working key, `play('bad')` with one the CDM refuses, as a streaming
+ * service's licence server refuses a Chromium without Verified Media Path, `play('none')` never answers and
+ * `play('close')` gives up as SoundCloud's player does; each says what happened. `engine()` says which engine
+ * shows the page. After Cra's `clearkey.html`.
+ */
+export const CHECK_WIDEVINE = {
+	path: "/widevine",
+	heading: "Clear Key player",
+	page: `<!doctype html><meta charset="utf-8"><title>Clear Key player</title><h1>Clear Key player</h1>
+<video id="v" muted playsinline width="320"></video>
+<script>
+const v = document.getElementById("v")
+const config = [{ initDataTypes: ["keyids"], videoCapabilities: [{ contentType: 'video/webm; codecs="vp8"' }] }]
+const kid = "AAECAwQFBgcICQoLDA0ODw"
+const licences = {
+	good: JSON.stringify({ keys: [{ kty: "oct", kid, k: "EBESExQVFhcYGRobHB0eHw" }], type: "temporary" }),
+	bad: "not a licence",
+}
+function play(answer) {
+	return navigator.requestMediaKeySystemAccess("org.w3.clearkey", config)
+		.then((access) => access.createMediaKeys())
+		.then((keys) => v.setMediaKeys(keys).then(() => keys))
+		.then((keys) => new Promise((done) => {
+			const session = keys.createSession()
+			session.addEventListener("message", () => {
+				if (answer === "close") return v.setMediaKeys(null).then(() => session.close()).then(() => done("closed"))
+				if (!(answer in licences)) return done("asked")
+				session.update(new TextEncoder().encode(licences[answer])).then(() => done("licensed"), () => done("refused"))
+			})
+			session.generateRequest("keyids", new TextEncoder().encode(JSON.stringify({ kids: [kid] })))
+				.catch((error) => done("no request " + error.name))
+		}), (error) => "no keys " + error.name)
+}
+function engine() { return "userAgentData" in navigator ? "Chromium" : "WebKit" }
+</script>`,
+} as const
+
 const html = (text: string) => text.replace(/[&<>"]/g, (each) => `&#${each.charCodeAt(0)};`)
 
 /** Answers one of the cookie pages, or says it is none. */
@@ -103,6 +144,14 @@ export const serveCheck = (smoke: boolean) => {
 				"Cache-Control": "no-store",
 			})
 			response.end(`<title>${heading}</title><h1>${heading}</h1>`)
+			return
+		}
+		if (request.url === CHECK_WIDEVINE.path) {
+			response.writeHead(200, {
+				"Content-Type": "text/html; charset=utf-8",
+				"Cache-Control": "no-store",
+			})
+			response.end(CHECK_WIDEVINE.page)
 			return
 		}
 		if (request.url === CHECK_LINK.path) {

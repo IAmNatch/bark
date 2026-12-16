@@ -17,9 +17,12 @@ import { switchedHistory, webAddress } from "./web-address.ts"
 import {
 	bothEngines,
 	engineOf,
+	movedToWebKit,
 	savedSiteEngines,
 	type SiteEngineChoices,
+	siteOf as engineSiteOf,
 	toggledEngine,
+	widevineFailureMove,
 } from "./site-engines.ts"
 import {
 	ACTIONS,
@@ -52,6 +55,7 @@ import {
 	NEW_FOLDER_NAME,
 	type MediaAction,
 	MediaReport,
+	WidevineFailure,
 	type NowPlaying,
 	type LittleArc,
 	LITTLE_ARC_TOOLBAR_HEIGHT,
@@ -157,13 +161,20 @@ import { popupBounds } from "./extension-popup.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
-import { importPlan, spaceHomes, splitSizes } from "./arc.ts"
+import { type ArcArchived, archiveHomes, importPlan, latestArchived, spaceHomes, splitSizes } from "./arc.ts"
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
-import { ARCHIVE_CHECK_MS, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
+import {
+	ARCHIVE_CHECK_MS,
+	ARCHIVE_LIMIT,
+	archivable,
+	ArchiveStore,
+	type ArchivingTab,
+	importable,
+} from "./archive.ts"
 import { buildMenu } from "./bark-menus.ts"
 import { atPin, historyGoingTo, pinIn, pinOf, pinOnPage, previousTab } from "./pinned-page.ts"
 import {
@@ -375,6 +386,8 @@ const CLEAR_BACKGROUND = "#00000000"
 
 /** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
 const TOAST_MS = 2000
+/** How long a toast that explains a move the person did not ask for shows (`MovedToWebKit`). */
+const EXPLAINING_TOAST_MS = 6000
 const TOAST_EXIT_MS = 200
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
@@ -449,6 +462,7 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"SetModState",
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
+const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
@@ -779,21 +793,60 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
 		let lastPublic: ProfileId = savedProfiles.active
+		/**
+		 * How many of Arc's archived tabs an import of every space it offers would file: each profile they go
+		 * to (`spaceHomes`, `archiveHomes`; a new one for a space no profile is named after) takes only the
+		 * addresses it lacks, and only into the room its Archive has left (`importable`).
+		 */
+		const arcArchiveLanding = (library: ArcLibrary, archived: ReadonlyArray<ArcArchived>) => {
+			const offered = library.spaces.filter((space) => space.pinned.length + space.today.length > 0)
+			const homes = spaceHomes(
+				offered,
+				profiles.filter((each) => !each.private),
+				profile,
+			)
+			const byHome = new Map<Profile | string, Array<ArcArchived>>()
+			for (const [spaceId, entries] of archiveHomes(
+				archived,
+				offered,
+				offered.map(({ id }) => id),
+			)) {
+				const home = spaceId === null ? profile : (homes.get(spaceId) ?? spaceId)
+				const bucket = byHome.get(home)
+				if (bucket === undefined) byHome.set(home, [...entries])
+				else bucket.push(...entries)
+			}
+			let landing = 0
+			for (const [home, entries] of byHome)
+				landing += importable(
+					typeof home === "string" ? [] : archiveStore.of(home.id).tabs,
+					entries,
+				).length
+			return landing
+		}
 		/** The import from Arc, its sheet and the onboarding's step (`imports.ts`). */
 		const arcImport = yield* makeImportSheet<ArcImport>({
 			tag: "ArcImport",
 			scanning: ArcImport.cases.Scanning.make({}),
 			// What the profile on screen has installed is not offered again, nor is any of them by an engine
 			// that cannot install one.
-			scan: Effect.suspend(() =>
-				arc.readLibrary(new Set(profile.session.extensions.list().map(({ id }) => id))),
-			).pipe(
-				Effect.map((found) =>
-					!engine.capabilities.extensions && Predicate.isTagged(found, "Ready")
-						? ArcImport.cases.Ready.make({ library: { ...found.library, extensions: [] } })
-						: found,
-				),
-			),
+			scan: Effect.gen(function* () {
+				const found = yield* arc.readLibrary(
+					new Set(profile.session.extensions.list().map(({ id }) => id)),
+				)
+				if (!Predicate.isTagged(found, "Ready")) return found
+				const { library } = found
+				return ArcImport.cases.Ready.make({
+					library: {
+						...library,
+						extensions: engine.capabilities.extensions ? library.extensions : [],
+						archived:
+							library.archived === 0
+								? 0
+								: arcArchiveLanding(library, (yield* arc.readArchive).tabs),
+					},
+				})
+			}),
 			overlay: () => overlay,
 			overlayExiting: () => overlayExiting,
 			publish: () => publish(),
@@ -1015,29 +1068,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const canHandoff = () =>
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
 		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
-		/** The engine the origin's pages open in: by the site's rule in one window, by the toggle otherwise. */
-		const siteEngine = (origin: string): EngineName =>
+		/** The engine the page's site opens in: by the site's rule in one window, by the toggle otherwise. */
+		const siteEngine = (page: URL): EngineName =>
 			hybrid
-				? engineOf(siteEngines, origin, bothEngines)
-				: chromiumSites.has(origin)
+				? engineOf(siteEngines, page.href, bothEngines)
+				: chromiumSites.has(page.origin)
 					? "Chromium"
 					: "WebKit"
 		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
 		const engineForAddress = (input: string): EngineName => {
 			const url = webAddress(input)
-			return url ? engineOf(siteEngines, url.origin, bothEngines) : "Chromium"
+			return url ? engineOf(siteEngines, url.href, bothEngines) : "Chromium"
 		}
 		const engineOfTab = (open: OpenTab): EngineName => (usesChromium(open) ? "Chromium" : "WebKit")
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
 			if (!trial) return {}
-			const origin = trialPage()?.origin ?? null
+			const page = trialPage()
 			const shown = shownTab()
 			return {
 				engineTrial: {
 					current: handoff?.current ?? (shown ? engineOfTab(shown) : "Chromium"),
 					sameWindow: hybrid !== undefined,
-					origin,
-					siteEngine: origin === null ? null : siteEngine(origin),
+					origin: page?.origin ?? null,
+					siteEngine: page === undefined ? null : siteEngine(page),
 				},
 			}
 		}
@@ -1069,11 +1122,39 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
 				return publish()
 			}
-			siteEngines = toggledEngine(siteEngines, page.origin)
+			siteEngines = toggledEngine(siteEngines, page.href)
 			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
 			const open = shownTab()
-			if (open && engineOfTab(open) !== siteEngine(page.origin)) switchPage(open, page.href)
+			if (open && engineOfTab(open) !== siteEngine(page)) switchPage(open, page.href)
 			else publish()
+		}
+		/**
+		 * A Chromium tab's Widevine failed (`widevine-page.ts`): the tab's page opens again in WebKit at its
+		 * address, signed in, and its site plays there from now on unless the person keeps it in Chromium
+		 * (`widevineFailureMove`). The site is kept, and a toast says why where it can be seen, only once the
+		 * page has gone: a tab closing, or a page that keeps itself with "Leave this site?", moves nothing.
+		 * Site Controls takes the site back.
+		 */
+		const widevineFailed = (open: OpenTab) => {
+			if (!hybrid || !usesChromium(open) || unloading.has(open.id)) return
+			const url = urlOf(open)
+			Match.value(widevineFailureMove(siteEngines, url, open.profile)).pipe(
+				Match.when("Stay", () => {}),
+				Match.when("Switch", () => switchPage(open, url)),
+				Match.when("Move", () =>
+					switchPage(open, url, () => {
+						// Another tab of the site may have moved it while this one was asked to unload, or the
+						// person chosen Chromium for it.
+						if (widevineFailureMove(siteEngines, url, open.profile) !== "Move") return
+						siteEngines = movedToWebKit(siteEngines, url)
+						write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+						// Once a site: moved, it fails in Chromium no more, and taken back it stays there.
+						// A toast publishes the new choice; with none, Site Controls of another of its tabs hears it.
+						if (!(isShown(open.id) && showToast("MovedToWebKit", engineSiteOf(url)))) publish()
+					}),
+				),
+				Match.exhaustive,
+			)
 		}
 
 		let syncStatus: SyncStatus | undefined
@@ -1241,7 +1322,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return {
 				...library,
 				favorites: library.favorites.map(item),
-				spaces: library.spaces.map((space) => ({ ...space, pinned: space.pinned.map(item) })),
+				spaces: library.spaces.map((space) => ({
+					...space,
+					pinned: space.pinned.map(item),
+					today: space.today.map(item),
+				})),
 				extensions: library.extensions.map((each) => ({
 					...each,
 					icon: iconUrl(each.icon, profile.session),
@@ -2211,13 +2296,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
-		const showToast = (kind: ToastKind) => {
+		/** Shows a toast, and says whether it shows: an overlay over the page takes its place. */
+		const showToast = (kind: ToastKind, site?: string) => {
 			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return
+			if (overlay !== null) return false
 			lastToastId += 1
-			toast = { id: lastToastId, kind }
-			placeToast(false)
+			toast = { id: lastToastId, kind, ...(site !== undefined && { site }) }
+			placeToast(false, kind === "MovedToWebKit" ? EXPLAINING_TOAST_MS : TOAST_MS)
+			return true
 		}
 
 		/**
@@ -2228,13 +2314,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (overlay !== null) return
 			if (toast?.kind !== "Zoomed") lastToastId += 1
 			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true)
+			placeToast(true, TOAST_MS)
 		}
 
-		const placeToast = (inCorner: boolean) => {
+		const placeToast = (inCorner: boolean, showFor: number) => {
 			const moved = toastInCorner !== inCorner
 			toastInCorner = inCorner
-			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
+			toastTimer.restart(showFor, Effect.sync(hideToast))
 			fitToast()
 			// Already fitted to a toast in the other place, the view moves to this one's.
 			if (moved && overlayFits === "Toast") layout()
@@ -3799,8 +3885,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Adds a saved or imported Favorite or Pinned tab asleep, with the title and icon it came with, until
 		 * it is selected. The first tab of a profile with none is the one it shows, and wakes if it is on screen.
 		 */
-		const addSleepingTab = (owner: Profile, zone: TabZone, page: SleepingTab): TabId => {
-			const open = addTab(owner, zone, page)
+		const addSleepingTab = (owner: Profile, zone: TabZone, page: SleepingTab, index?: number): TabId => {
+			const open = addTab(owner, zone, page, index)
 			if (owner.activeTabId === null && owner === profile) select(open.id)
 			else {
 				if (owner.activeTabId === null) owner.dispatch({ _tag: "Select", id: open.id })
@@ -4688,8 +4774,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!contents.isDestroyed()) contents.close()
 		}
 
-		/** Swap only the page. Opaque frame state belongs to the old engine. */
-		const switchPage = (open: OpenTab, url: string) => {
+		/**
+		 * Opens the tab's page again in the other engine at `url`, swapping only the page: opaque frame state
+		 * belongs to the old engine. `swapped` runs once the new page is the tab's.
+		 */
+		const switchPage = (open: OpenTab, url: string, swapped?: () => void) => {
 			if (unloading.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
@@ -4704,6 +4793,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				open.history = history
 				if (isShown(open.id)) select(open.id)
 				else wake(open)
+				swapped?.()
 			}
 			// Give Chromium pages their usual chance to cancel navigation with beforeunload.
 			if (usesChromium(open) && live(open)) {
@@ -5051,13 +5141,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * Brings over what the user chose from Arc, in this order: a profile for each chosen space that has
-		 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies, into each profile a space goes
-		 * to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
-		 * Favorites as Favorites of the profile on screen and each space's pinned tabs as Pinned of its own
-		 * profile, in the background, skipping what each already has. Each part that fails is a problem the
-		 * sheet lists; the rest still comes over.
+		 * Makes Arc's split views of the tabs an import added for them, in Arc's order, at most
+		 * `MAX_SPLIT_TABS` each; a split whose first pane is on screen (in a profile that had no tab) comes on
+		 * screen whole.
 		 */
+		const joinArcSplits = (owner: Profile, added: ReadonlyArray<{ tab: TabId; item: ArcItem }>) => {
+			const panes = new Map<string, Array<{ tab: TabId; share: number | null }>>()
+			for (const { tab, item } of added)
+				if (item.split !== undefined)
+					panes.set(item.split.id, [
+						...(panes.get(item.split.id) ?? []),
+						{ tab, share: item.split.share },
+					])
+			for (const each of panes.values()) {
+				const shown = each.slice(0, MAX_SPLIT_TABS)
+				owner.dispatch({
+					_tag: "Join",
+					split: {
+						id: SplitId.make(randomUUID()),
+						tabs: shown.map(({ tab }) => tab),
+						sizes: splitSizes(shown.map(({ share }) => share)),
+					},
+				})
+			}
+			if (panes.size > 0 && owner === profile) showTabs()
+		}
+
 		/** An Arc tab as it sleeps here: pinned to Arc's pinned page for it, with that page's title. */
 		const pinnedFromArc = (item: ArcItem): SleepingTab => ({
 			...item,
@@ -5069,6 +5178,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 		})
 
+		/**
+		 * Brings over what the user chose from Arc, in this order: a profile for each chosen space that has
+		 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies, into each profile a space goes
+		 * to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
+		 * Favorites as Favorites of the profile on screen, and each space's pinned tabs as Pinned and Today
+		 * tabs as Today of its own profile, in the background, skipping what each already has; last, Arc's
+		 * Archive into each profile's (`archiveHomes`). Each part that fails is a problem the sheet lists;
+		 * the rest still comes over.
+		 */
 		const importFromArc = (selection: ArcSelection) => {
 			const scanned = arcImport.progress()
 			if (!Predicate.isTagged(scanned, "Ready") || arcImport.importing() || profile.private) return
@@ -5077,7 +5195,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// another is switched to meanwhile.
 			const target = profile
 			const chosen = library.spaces.filter(
-				(space) => selection.spaceIds.includes(space.id) && space.pinned.length > 0,
+				(space) =>
+					selection.spaceIds.includes(space.id) &&
+					(space.pinned.length > 0 || space.today.length > 0),
 			)
 			const homes = spaceHomes(
 				chosen,
@@ -5106,7 +5226,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					0,
 				) +
 				newSpaces.length * extensionsChosen.length +
-				1
+				1 +
+				(selection.archive ? 1 : 0)
 			let finished = 0
 			const progress = (step: ArcImportStep) =>
 				arcImport.setProgress(ArcImport.cases.Importing.make({ step, finished, total }))
@@ -5196,11 +5317,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					taken.set(owner, urls)
 					return urls
 				}
-				const plan = importPlan(library, selection, (spaceId) =>
-					takenOf(spaceId === null ? target : homeOf(spaceId)),
+				const plan = importPlan(
+					library,
+					selection,
+					(spaceId) => takenOf(spaceId === null ? target : homeOf(spaceId)),
+					(spaceId) => new Set(archiveStore.of(homeOf(spaceId).id).tabs.map(({ url }) => url)),
 				)
 				let favorites = 0
 				let pinned = 0
+				let today = 0
 				// The window closing, or a profile deleted, while the cookies and extensions came over leaves
 				// nowhere to add its tabs.
 				if (!tearingDown()) {
@@ -5211,12 +5336,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					}
 					// Arc's folders come over as folders, each made when its first tab comes.
 					const folders = new Map<string, FolderId>()
-					for (const { space, pinned: items } of plan.spaces) {
+					for (const { space, pinned: items, today: todayItems } of plan.spaces) {
 						const owner = homeOf(space.id)
 						if (!profiles.includes(owner)) continue
-						// Arc's split views come over as splits of the panes that came, in Arc's order.
-						const panes = new Map<string, Array<{ tab: TabId; share: number | null }>>()
-						for (const item of items) {
+						const added = items.map((item) => {
 							const tab = addSleepingTab(owner, "Pinned", pinnedFromArc(item))
 							owner.dispatch({
 								_tag: "SetPinned",
@@ -5224,33 +5347,47 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									FolderId.make(randomUUID()),
 								),
 							})
-							if (item.split !== undefined)
-								panes.set(item.split.id, [
-									...(panes.get(item.split.id) ?? []),
-									{ tab, share: item.split.share },
-								])
-						}
-						for (const each of panes.values()) {
-							const shown = each.slice(0, MAX_SPLIT_TABS)
-							owner.dispatch({
-								_tag: "Join",
-								split: {
-									id: SplitId.make(randomUUID()),
-									tabs: shown.map(({ tab }) => tab),
-									sizes: splitSizes(shown.map(({ share }) => share)),
-								},
-							})
-						}
-						// A split's first pane may be on screen already (a profile that had no tab): the rest
-						// of the split comes on screen with it.
-						if (panes.size > 0 && owner === profile) showTabs()
+							return { tab, item }
+						})
+						// Today's come after the profile's own, in Arc's order.
+						const todays = todayItems.map((item) => ({
+							tab: addSleepingTab(owner, "Today", item, Infinity),
+							item,
+						}))
+						joinArcSplits(owner, [...added, ...todays])
 						pinned += items.length
+						today += todayItems.length
 					}
+				}
+				let archived = 0
+				if (selection.archive && !tearingDown()) {
+					finished += 1
+					progress("Archive")
+					const { tabs: arcArchived, faviconFor } = yield* arc.readArchive
+					const chosenIds = chosen.map(({ id }) => id)
+					// Two spaces can go to one profile, and those of no space go to the profile on screen with
+					// the first: each profile takes its newest, once each, in one go.
+					const byOwner = new Map<Profile, Array<ArcArchived>>()
+					for (const [spaceId, entries] of archiveHomes(arcArchived, library.spaces, chosenIds)) {
+						const owner = spaceId === null ? target : homeOf(spaceId)
+						if (profiles.includes(owner))
+							byOwner.set(owner, [...(byOwner.get(owner) ?? []), ...entries])
+					}
+					for (const [owner, entries] of byOwner)
+						archived += yield* archiveStore.bring(
+							owner.id,
+							latestArchived(entries, ARCHIVE_LIMIT).map((entry) => ({
+								...entry,
+								favicon: faviconFor(entry.id),
+							})),
+						)
 				}
 				arcImport.setProgress(
 					ArcImport.cases.Done.make({
 						favorites,
 						pinned,
+						today,
+						archived,
 						profiles: made.size,
 						skipped: plan.skipped,
 						cookies,
@@ -6142,6 +6279,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
 			publish()
+		})
+		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
+		// (`widevine-page.ts`), decoded before use.
+		yield* onMessages(Channel.widevine, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open === undefined || open.contents !== page || tearingDown()) return
+			if (Option.isSome(decodeWidevineFailure(payload))) widevineFailed(open)
 		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.

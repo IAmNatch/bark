@@ -9,6 +9,13 @@
  *
  * Run one engine at a time. Visible windows need focus, and hidden windows still share
  * the GPU when replaying each input in a separate Rune process.
+ *
+ * A smoke run is headless unless `--visible` asks to watch it (`scripts/headless.ts`, which sets
+ * `BARK_HEADLESS`): its windows are ordered in but clear and out of reach, and it never becomes the active
+ * app (`native/macos/Headless.swift`), so several runs, each with a profile and a check site of its own,
+ * can run beside a person's work. Its input is replayed against a copy of the Rune tree
+ * (`BARK_RUNE_INPUT=offscreen`, the default); `BARK_RUNE_INPUT=appkit` sends it through AppKit instead,
+ * as events made in the process, which a headless window takes too.
  */
 import { spawn } from "node:child_process"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
@@ -35,7 +42,8 @@ if (missing.length > 0)
 const engines = built.filter((engine) => asked === undefined || asked.includes(engine))
 if (engines.length === 0)
 	throw new Error("No engine to run: BARK_SMOKE_ENGINES is " + process.env.BARK_SMOKE_ENGINES)
-const offscreen = process.env.BARK_RUNE_INPUT === "offscreen"
+/** How the run's input reaches Rune: replayed offscreen unless `BARK_RUNE_INPUT=appkit`. */
+const input = process.env.BARK_RUNE_INPUT === "appkit" ? "appkit" : "offscreen"
 const children = new Set<ReturnType<typeof spawn>>()
 /** Whether the trial is stopping (a signal, or its time ran out): it fails, and starts no other run. */
 let stopping = false
@@ -121,8 +129,12 @@ const run = async (engine: Engine) => {
 			BARK_CONTROL: "0",
 			BARK_EXTENSIONS: "",
 			BARK_TRIAL_SMOKE: "1",
-			// Native mouse events require a visible AppKit window.
-			BARK_WINDOW: offscreen ? "hidden" : undefined,
+			BARK_RUNE_INPUT: input,
+			// Headless unless the build script was asked to show it (`scripts/rune.ts`).
+			BARK_HEADLESS: process.env.BARK_HEADLESS === "0" ? "0" : "1",
+			// Clear Key, which every Chromium has, watched as Widevine is, so the check site's player can fail
+			// on purpose and move its site to WebKit (`checkWidevineHandoff`).
+			BARK_WIDEVINE_KEY_SYSTEMS: "org.w3.clearkey",
 		},
 	})
 	children.add(child)

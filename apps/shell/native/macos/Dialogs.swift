@@ -5,14 +5,10 @@ import AppKit
 
 /// Whether this is a smoke run (`BARK_TRIAL_SMOKE`), which has nobody to answer a page.
 public let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
-/// Whether nobody is at this process's windows: a smoke run with its windows hidden (`BARK_WINDOW`), which
-/// runs beside a person's own work. It never makes itself the active app, which would take their typing.
-public let unattended =
-  smokeRun && ProcessInfo.processInfo.environment["BARK_WINDOW"] == "hidden"
-
-/// Brings Bark in front of the other apps, as showing a window of its own does, unless nobody is there.
+/// Brings Bark in front of the other apps, as showing a window of its own does, unless the run is headless
+/// (`Headless.swift`): it runs beside a person's own work, and the active app would take their typing.
 public func activateApp() {
-  if !unattended { NSApp.activate(ignoringOtherApps: true) }
+  if !headless { NSApp.activate(ignoringOtherApps: true) }
 }
 
 /// A site as a certificate, a sign-in or a dialog names it: the port only when it is not the scheme's own.

@@ -4,6 +4,7 @@
  * from a queue, so playing one never waits. On a Mac without the helper, or off macOS, nothing plays.
  */
 import { appDirectory } from "./app-directory.ts"
+import { headless } from "./env.ts"
 import type { HapticPattern } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Queue, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -33,7 +34,8 @@ export class Haptics extends Context.Service<Haptics>()("bark/Haptics", {
 		const queue = yield* Queue.sliding<HapticPattern>(BACKLOG)
 		const encoder = new TextEncoder()
 
-		if (process.platform === "darwin") {
+		// A headless run is beside a person's work, whose trackpad it leaves alone.
+		if (process.platform === "darwin" && !headless) {
 			yield* spawner
 				.exitCode(
 					ChildProcess.make(HELPER, [], {

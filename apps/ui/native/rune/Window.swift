@@ -139,13 +139,24 @@ public func click(_ id: Int32, _ x: Float, _ y: Float) {
       return
     }
     let location = view.convert(NSPoint(x: CGFloat(x), y: CGFloat(y)), to: nil)
+    // Bark not the active app (a headless run is never): AppKit takes a press on its window only to bring
+    // it in front, unless the view under it takes a first one. The view AppKit's hit test finds there has
+    // the press then, so a web surface covering the sidebar still takes it and fails the test.
+    let root = window.contentView
+    let hit =
+      NSApp.isActive
+      ? nil : root.flatMap { $0.hitTest($0.superview?.convert(location, from: nil) ?? location) }
     for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
       if let event = NSEvent.mouseEvent(
         with: type, location: location, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
       {
-        window.sendEvent(event)
+        guard let hit else {
+          window.sendEvent(event)
+          continue
+        }
+        if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
       }
     }
   }

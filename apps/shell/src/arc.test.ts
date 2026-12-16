@@ -2,7 +2,18 @@ import { describe, expect, it } from "vitest"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { FolderId, TabId } from "@bark/protocol"
-import { importPlan, keepsImportedAddress, parseArcSidebar, spaceHomes, splitSizes } from "./arc.ts"
+import {
+	archiveHomes,
+	importPlan,
+	latestArchived,
+	MAX_IMPORTED_TITLE,
+	MAX_IMPORTED_URL,
+	keepsImportedAddress,
+	parseArcArchive,
+	parseArcSidebar,
+	spaceHomes,
+	splitSizes,
+} from "./arc.ts"
 import { type PinnedTree, placeInPath } from "@bark/browser-state/pinned"
 
 const tab = (id: string, url: string, title: string | null = null) => [
@@ -129,7 +140,7 @@ describe("importPlan", () => {
 		const taken = new Set(["https://draft.example"])
 		const plan = importPlan(
 			library,
-			{ favorites: true, spaceIds: ["work"], cookies: false, extensionIds: [] },
+			{ favorites: true, spaceIds: ["work"], archive: false, cookies: false, extensionIds: [] },
 			() => taken,
 		)
 		expect({
@@ -148,7 +159,13 @@ describe("importPlan", () => {
 		const perSpace = new Map<string | null, Set<string>>()
 		const plan = importPlan(
 			library,
-			{ favorites: false, spaceIds: ["work", "home"], cookies: false, extensionIds: [] },
+			{
+				favorites: false,
+				spaceIds: ["work", "home"],
+				archive: false,
+				cookies: false,
+				extensionIds: [],
+			},
 			(spaceId) => {
 				const known = perSpace.get(spaceId) ?? new Set<string>()
 				perSpace.set(spaceId, known)
@@ -167,7 +184,7 @@ describe("importPlan", () => {
 		expect(
 			importPlan(
 				library,
-				{ favorites: false, spaceIds: [], cookies: false, extensionIds: [] },
+				{ favorites: false, spaceIds: [], archive: false, cookies: false, extensionIds: [] },
 				() => new Set(),
 			),
 		).toEqual({
@@ -179,7 +196,14 @@ describe("importPlan", () => {
 })
 
 describe("spaceHomes", () => {
-	const space = (id: string, title: string) => ({ id, title, icon: null, colors: [], pinned: [] })
+	const space = (id: string, title: string) => ({
+		id,
+		title,
+		icon: null,
+		colors: [],
+		pinned: [],
+		today: [],
+	})
 	const main = { name: "Main" }
 	const work = { name: "work" }
 
@@ -210,7 +234,7 @@ describe("importing Arc's folders", () => {
 		if (library === null) throw new Error("the fixture did not parse")
 		const plan = importPlan(
 			library,
-			{ favorites: false, spaceIds: ["work"], cookies: false, extensionIds: [] },
+			{ favorites: false, spaceIds: ["work"], archive: false, cookies: false, extensionIds: [] },
 			() => new Set(),
 		)
 		const made = new Map<string, FolderId>()
@@ -279,6 +303,7 @@ describe("Arc's split views", () => {
 		expect(rounded(splitSizes([0.999, null]))).toEqual([0.9, 0.1])
 		expect(rounded(splitSizes([0.02, 0.18, 0.8]))).toEqual([0.1, 0.1653, 0.7347])
 		expect(rounded(splitSizes([0.01, 0.01, 0.98]))).toEqual([0.1, 0.1, 0.8])
+		expect(splitSizes([1e308, 1e308])).toEqual([0.5, 0.5])
 	})
 
 	it("bring a URL open in two panes of one split twice, and still once elsewhere", () => {
@@ -304,10 +329,11 @@ describe("Arc's split views", () => {
 							pane("b", "https://same.example"),
 							{ id: "c", url: "https://same.example", title: "", favicon: null, folders: [] },
 						],
+						today: [],
 					},
 				],
 			},
-			{ favorites: false, spaceIds: ["work"], cookies: false, extensionIds: [] },
+			{ favorites: false, spaceIds: ["work"], archive: false, cookies: false, extensionIds: [] },
 			() => new Set(),
 		)
 		expect(plan.spaces[0]?.pinned.map(({ id }) => id)).toEqual(["a", "b"])
@@ -388,4 +414,218 @@ describe("keepsImportedAddress", () => {
 		"mailto:someone@example.com",
 		"foo",
 	])("leaves out %j", (url) => expect(keepsImportedAddress(url)).toBe(false))
+})
+
+describe("Arc's Today tabs and Archive", () => {
+	const folder = join(import.meta.dirname, "fixtures", "arc-today")
+	const sidebar = parseArcSidebar(readFileSync(join(folder, "StorableSidebar.json"), "utf8"), () => null)
+	const now = Date.UTC(2026, 11, 16)
+	const archive = parseArcArchive(readFileSync(join(folder, "StorableArchiveItems.json"), "utf8"), now)
+
+	it("reads each space's Today tabs in Arc's order, a split among them, and leaves out what can't open", () => {
+		expect(
+			sidebar?.spaces.map(({ title, today }) => [
+				title,
+				today.map(({ url, split }) => [url, split?.id]),
+			]),
+		).toEqual([
+			[
+				"Work",
+				[
+					["https://example.com/standup", undefined],
+					["https://example.com/review/42", undefined],
+					["https://example.com/design", "work-tsplit"],
+					["https://example.com/spec", "work-tsplit"],
+					["https://example.com/board", undefined],
+				],
+			],
+			["Home", [["https://example.com/recipes", undefined]]],
+		])
+	})
+
+	it("brings a folder of Today's tabs as the tabs in it, Today having no folders", () => {
+		const text = readFileSync(join(folder, "StorableSidebar.json"), "utf8")
+		const record = (id: string, parentID: string, childrenIds: Array<string>, data: unknown) => ({
+			id,
+			title: id === "home-tf" ? "Reading" : null,
+			parentID,
+			childrenIds,
+			data,
+		})
+		// BOUNDARY: the fixture is Arc's own JSON, given one more record the way Arc writes a folder.
+		const json: { sidebar: { containers: Array<{ items?: Array<unknown> }> } } = JSON.parse(text)
+		const items = json.sidebar.containers[1]?.items ?? []
+		const homeToday = items.find(
+			(each): each is { id: string; childrenIds: Array<string> } =>
+				typeof each === "object" && each !== null && "id" in each && each.id === "home-today",
+		)
+		homeToday?.childrenIds.push("home-tf")
+		items.push(
+			"home-tf",
+			record("home-tf", "home-today", ["home-tf1"], { list: {} }),
+			"home-tf1",
+			record("home-tf1", "home-tf", [], {
+				tab: { savedURL: "https://example.com/article", savedTitle: "Article" },
+			}),
+		)
+		const home = parseArcSidebar(JSON.stringify(json), () => null)?.spaces.find(({ id }) => id === "home")
+		expect(home?.today.map(({ url, folders }) => [url, folders])).toEqual([
+			["https://example.com/recipes", []],
+			["https://example.com/article", []],
+		])
+	})
+
+	it("skips a Today tab whose address the profile has, its own pinned tabs included", () => {
+		if (sidebar === null) throw new Error("the fixture did not parse")
+		const taken = new Set<string>()
+		const plan = importPlan(
+			sidebar,
+			{ favorites: false, spaceIds: ["work"], archive: false, cookies: false, extensionIds: [] },
+			() => taken,
+		)
+		expect(plan.spaces[0]?.today.map(({ url }) => url)).not.toContain("https://example.com/board")
+		expect(plan.skipped).toBe(1)
+	})
+
+	it("leaves out a Today tab the profile has archived since, but not a pinned tab", () => {
+		if (sidebar === null) throw new Error("the fixture did not parse")
+		const archived = new Set(["https://example.com/standup", "https://example.com/board"])
+		const plan = importPlan(
+			sidebar,
+			{ favorites: false, spaceIds: ["work"], archive: false, cookies: false, extensionIds: [] },
+			() => new Set(),
+			() => archived,
+		)
+		expect(plan.spaces[0]?.pinned.map(({ url }) => url)).toEqual(["https://example.com/board"])
+		expect(plan.spaces[0]?.today.map(({ url }) => url)).not.toContain("https://example.com/standup")
+		expect(plan.skipped).toBe(2)
+	})
+
+	it("reads the Archive newest first, with when, why and from which space, leaving out what can't open", () => {
+		expect(archive).toEqual([
+			{
+				id: "a2",
+				url: "https://example.com/old/home",
+				title: "Old home page",
+				archivedAt: Date.UTC(2001, 0, 1) + 799995000 * 1000,
+				// Archived by hand, not swept away by Clear.
+				reason: "Archived",
+				spaceId: "home",
+			},
+			{
+				id: "a1",
+				url: "https://example.com/old/work",
+				title: "Old work page",
+				archivedAt: Date.UTC(2001, 0, 1) + 799990000 * 1000,
+				reason: "Archived",
+				spaceId: "work",
+			},
+			expect.objectContaining({ id: "a3", spaceId: "gone" }),
+			expect.objectContaining({ id: "a4", spaceId: null }),
+			// Arc's Clear button swept it from a Little Arc window, which is no space.
+			expect.objectContaining({ id: "a7", reason: "Cleared", spaceId: null }),
+			expect.objectContaining({ id: "a8", reason: "Archived", spaceId: null }),
+		])
+	})
+
+	it("reads the newest 10,000 of a bigger Archive", () => {
+		const items = Array.from({ length: 10_050 }, (_, at) => ({
+			sidebarItem: { id: `i${at}`, data: { tab: { savedURL: `https://example.com/${at}` } } },
+			reason: "auto",
+			archivedAt: at,
+		}))
+		const read = parseArcArchive(JSON.stringify({ items }), now) ?? []
+		expect(read).toHaveLength(10_000)
+		expect(read[0]?.id).toBe("i10049")
+		expect(read.at(-1)?.id).toBe("i50")
+	})
+
+	it("leaves out an archived tab from before Arc or after now, and one whose address is too long", () => {
+		const entry = (id: string, archivedAt: number, url = `https://example.com/${id}`) => ({
+			sidebarItem: { id, data: { tab: { savedURL: url } } },
+			reason: "auto",
+			archivedAt,
+		})
+		const nowInArc = (now - Date.UTC(2001, 0, 1)) / 1000
+		const read = parseArcArchive(
+			JSON.stringify({
+				items: [
+					entry("ok", 1),
+					entry("skewed", nowInArc + 60 * 60),
+					entry("far", 1e20),
+					entry("huge", 1e308),
+					entry("before", -1),
+					entry("tomorrow+", nowInArc + 2 * 24 * 60 * 60),
+					entry("long", 2, `https://example.com/${"a".repeat(MAX_IMPORTED_URL)}`),
+				],
+			}),
+			now,
+		)
+		expect(read?.map(({ id }) => id)).toEqual(["skewed", "ok"])
+	})
+
+	it("cuts a title past the longest an import keeps", () => {
+		const read = parseArcArchive(
+			JSON.stringify({
+				items: [
+					{
+						sidebarItem: {
+							id: "t",
+							title: "x".repeat(MAX_IMPORTED_TITLE * 2),
+							data: { tab: { savedURL: "https://example.com/t" } },
+						},
+						reason: "auto",
+						archivedAt: 1,
+					},
+				],
+			}),
+			now,
+		)
+		expect(read?.[0]?.title).toHaveLength(MAX_IMPORTED_TITLE)
+	})
+
+	it("reads text that is not Arc's Archive as none", () => {
+		expect(parseArcArchive("{", now)).toBeNull()
+		expect(parseArcArchive(JSON.stringify({ version: 1 }), now)).toBeNull()
+	})
+
+	it("sends each archived tab where its space goes, one of no known space to the profile on screen", () => {
+		if (sidebar === null || archive === null) throw new Error("the fixtures did not parse")
+		const homes = archiveHomes(archive, sidebar.spaces, ["work"])
+		expect([...homes].map(([home, tabs]) => [home, tabs.map(({ id }) => id)])).toEqual([
+			["work", ["a1"]],
+			[null, ["a3", "a4", "a7", "a8"]],
+		])
+	})
+
+	it("sends the archived tabs of a space the sheet could not offer, having no tabs left, to the profile on screen", () => {
+		if (sidebar === null || archive === null) throw new Error("the fixtures did not parse")
+		const spaces = sidebar.spaces.map((space) => (space.id === "home" ? { ...space, today: [] } : space))
+		const homes = archiveHomes(archive, spaces, ["work"])
+		expect([...homes].map(([home, tabs]) => [home, tabs.map(({ id }) => id)])).toEqual([
+			[null, ["a2", "a3", "a4", "a7", "a8"]],
+			["work", ["a1"]],
+		])
+	})
+
+	it("keeps the newest of each address, up to the limit, newest first", () => {
+		const tab = (id: string, url: string, archivedAt: number) => ({
+			id,
+			url,
+			title: id,
+			archivedAt,
+			reason: "Archived" as const,
+			spaceId: null,
+		})
+		const kept = latestArchived(
+			[
+				tab("old", "https://a.example/", 1),
+				tab("b", "https://b.example/", 2),
+				tab("new", "https://a.example/", 3),
+				tab("c", "https://c.example/", 0),
+			],
+			2,
+		)
+		expect(kept.map(({ id }) => id)).toEqual(["new", "b"])
+	})
 })

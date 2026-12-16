@@ -1,9 +1,21 @@
 import { tablerLicense } from "@bark/mod-ui/icons"
-import { copyFileSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs"
+import {
+	copyFileSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs"
 import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
+import { announce, launchMode } from "./headless.ts"
 import { fuzzEnvironment } from "../src/engine/trial/fuzz-options.ts"
 import shell from "../package.json" with { type: "json" }
 
@@ -16,7 +28,83 @@ if (!Bun.semver.satisfies(Bun.version, ">=1.5.0"))
 	throw new Error(
 		`Bark's shell compiles with Bun 1.5 or later (bun upgrade --canary); this is ${Bun.version}`,
 	)
+/**
+ * Headless or visible (`headless.ts`): a smoke run and a run from no terminal, an agent's, show nothing.
+ * The native process reads `BARK_HEADLESS` (`native/macos/Headless.swift`), and so do the shell and the
+ * smoke run they start. Only macOS has a headless host.
+ */
+const mode = mac
+	? launchMode(process.argv.slice(2), process.env, process.stdin.isTTY === true)
+	: { headless: false, reason: "not macOS", args: process.argv.slice(2) }
+process.env.BARK_HEADLESS = mode.headless ? "1" : "0"
+const buildOnly = process.argv.includes("--build-only")
+if (mac && !buildOnly) console.log(announce(mode))
 mkdirSync("dist/rune", { recursive: true })
+
+/**
+ * One build at a time in a checkout: runs started together (agents' smoke runs, say) each build into
+ * `dist/rune`, and one's build must not take apart what another's is writing. The lock is a file only one
+ * process can make, holding its process id; one whose process is gone is taken over. It is given back
+ * before Bark runs, so runs overlap, and what a build replaces under a run is renamed into place (`put`),
+ * which leaves the run the file it opened.
+ */
+const lock = "dist/rune/.build-lock"
+/** What the lock file says, empty when it is gone. */
+const lockText = () => {
+	try {
+		return readFileSync(lock, "utf8")
+	} catch {
+		return ""
+	}
+}
+/** Who holds the lock: its process, `undefined` while its maker is writing its id, or none (`false`). */
+const holder = (text: string): number | undefined | false => {
+	if (text === "")
+		return Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10_000 && undefined
+	const pid = Number.parseInt(text, 10)
+	try {
+		process.kill(pid, 0)
+		return pid
+	} catch (error) {
+		// SAFETY: `process.kill` throws Node's system errors, which carry their `code`.
+		return (error as NodeJS.ErrnoException).code === "EPERM" && pid
+	}
+}
+const unlock = () => {
+	if (lockText() === String(process.pid)) rmSync(lock, { force: true })
+}
+for (let waited = false; ;) {
+	try {
+		writeFileSync(lock, String(process.pid), { flag: "wx" })
+		break
+	} catch (error) {
+		// SAFETY: `writeFileSync` throws Node's system errors, which carry their `code`.
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+	}
+	const text = lockText()
+	const by = holder(text)
+	if (by === false) {
+		// Unless another process took it over first, and holds it now.
+		if (lockText() === text) rmSync(lock, { force: true })
+		continue
+	}
+	if (!waited) console.log(`Waiting for another build of Bark in this checkout (${by ?? "starting"})`)
+	waited = true
+	await Bun.sleep(250)
+}
+process.on("exit", unlock)
+/** Writes `file` whole, renamed into place, so nothing reads it half written or loses the one it opened. */
+const put = async (file: string, data: Blob | string) => {
+	const temporary = join(dirname(file), `.${process.pid}.${basename(file)}`)
+	await Bun.write(temporary, data)
+	renameSync(temporary, file)
+}
+/** The script a build made of its one entry point. */
+const entryOf = (built: Bun.BuildOutput) => {
+	const [output] = built.outputs.filter((each) => each.kind === "entry-point")
+	if (output === undefined) throw new Error("The build made no script")
+	return output
+}
 /**
  * Cargo's target folder. On Windows it is a short one outside the checkout, one per checkout: MSVC opens no
  * path of 260 characters or more, and cef-dll-sys builds CEF's C++ wrapper with CMake deep inside it, past
@@ -51,13 +139,14 @@ if (mac) process.env.MACOSX_DEPLOYMENT_TARGET ??= MINIMUM_MACOS
 // Bark for Mac is for Apple Silicon only, and is built on it.
 if (mac && process.arch !== "arm64") throw new Error("Bark for Mac builds on Apple Silicon only")
 const time = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+// The environment is passed as it is now: Bun gives a child the one it started with otherwise, without
+// what this script set since (`BARK_HEADLESS`, the fuzz mode's options from `fuzzEnvironment`).
 const run = (cmd: string[]) => {
-	// The environment as it is now, the fuzz mode's options among it (`fuzzEnvironment`), not as Bun started.
 	const result = Bun.spawnSync(cmd, {
-		env: process.env,
 		stdout: "inherit",
 		stderr: "inherit",
 		stdin: "inherit",
+		env: process.env,
 	})
 	if (!result.success) process.exit(result.exitCode || 1)
 }
@@ -75,10 +164,10 @@ if (!mac) {
 	const helper = process.platform === "win32" ? "desktop.ps1" : "desktop.py"
 	await Bun.write(join("dist/rune", helper), Bun.file(join("native/desktop", helper)))
 }
-await Bun.write("dist/rune/intro.mp3", Bun.file("../ui/public/intro.mp3"))
+await put("dist/rune/intro.mp3", Bun.file("../ui/public/intro.mp3"))
 for (const n of [1, 2, 3]) {
 	const file = "intro-specks-" + n + ".png"
-	await Bun.write("dist/rune/" + file, Bun.file("../ui/src/grain/" + file))
+	await put("dist/rune/" + file, Bun.file("../ui/src/grain/" + file))
 }
 /** Builds a Swift helper, once its source changes. */
 const swiftHelper = (source: string, out: string, flags: ReadonlyArray<string> = []) => {
@@ -107,8 +196,6 @@ const widgetPlatform = mac ? "MacIntel" : process.platform === "win32" ? "Win32"
 const runtime = await Bun.build({
 	plugins: [nativeOnly],
 	entrypoints: ["../../packages/mod-ui/src/rune.ts"],
-	outdir: "dist/rune",
-	naming: "widget.js",
 	banner: prelude.replace("__platform", JSON.stringify(widgetPlatform)) + ";",
 	target: "browser",
 	format: "iife",
@@ -116,17 +203,17 @@ const runtime = await Bun.build({
 	define: { "process.env.NODE_ENV": '"production"' },
 })
 if (!runtime.success) throw new AggregateError(runtime.logs)
+await put("dist/rune/widget.js", entryOf(runtime))
 // The script a styled shot's page draws its thing in space with (`control/shot/stage`), beside `main.js`:
 // the shell reads it and runs it in the page, which loads no script of its own.
 const stage = await Bun.build({
 	entrypoints: ["src/control/shot/stage/main.ts"],
-	outdir: "dist/rune",
-	naming: "shot-stage.js",
 	target: "browser",
 	format: "iife",
 	minify: true,
 })
 if (!stage.success) throw new AggregateError(stage.logs)
+await put("dist/rune/shot-stage.js", entryOf(stage))
 
 // The Dock's pictures of the app icons, beside the bundle that shows them (`dockIconsIn` in `browser.ts`).
 if (mac && !renderDockIcons("dist/rune"))
@@ -146,8 +233,8 @@ if (fuzz) {
 	Object.assign(process.env, fuzz)
 	console.log("Fuzzing with seed", fuzz.BARK_FUZZ_SEED, "for", fuzz.BARK_FUZZ_MINUTES, "minutes")
 }
-const smoke = mac && (process.argv.includes("--smoke") || fuzz !== undefined)
-const desktopSmoke = !mac && process.argv.includes("--smoke")
+const smoke = mac && (mode.args.includes("--smoke") || fuzz !== undefined)
+const desktopSmoke = !mac && mode.args.includes("--smoke")
 const chromium = process.env.BARK_CHROMIUM !== "0"
 const frameworks = "dist/rune/Frameworks"
 const framework = "Chromium Embedded Framework.framework"
@@ -191,14 +278,19 @@ if (windows) {
 		if (time(join(release, from)) > time(join(release, to)))
 			copyFileSync(join(release, from), join(release, to))
 }
-if (mac) rmSync(frameworks, { recursive: true, force: true })
+if (mac && !chromium) rmSync(frameworks, { recursive: true, force: true })
 if (mac && chromium) {
 	const [found] = [
 		...new Bun.Glob(`*/cef_macos_aarch64/${framework}/Resources/Info.plist`).scanSync("dist/rune/cef"),
 	]
 	if (found === undefined) throw new Error("Cargo left no Chromium Embedded Framework in dist/rune/cef")
 	mkdirSync(frameworks, { recursive: true })
-	symlinkSync(cefFramework(resolve("dist/rune/cef", dirname(dirname(found)))), join(frameworks, framework))
+	// Renamed over the last build's link, which a run may be loading the framework through.
+	const link = join(frameworks, framework)
+	const temporary = join(frameworks, `.${process.pid}.link`)
+	rmSync(temporary, { force: true })
+	symlinkSync(cefFramework(resolve("dist/rune/cef", dirname(dirname(found)))), temporary)
+	renameSync(temporary, link)
 }
 
 /** An executable's file name on this platform. */
@@ -209,12 +301,14 @@ const executable = (name: string) => join("dist/rune", windows ? name + ".exe" :
  * what the build puts beside it in its own folder (`src/app-directory.ts`).
  */
 const compile = async (entry: string, name: string, trial: boolean) => {
+	// Built beside it and renamed into place: a run of the last one keeps the file it started from.
+	const building = executable(`.${process.pid}.${name}`)
 	const built = await Bun.build({
 		plugins: [nativeOnly],
 		entrypoints: [entry],
 		// SAFETY: `aot` is Bun's ahead-of-time compiler (Bun 1.5, checked above), which @types/bun does not
 		// describe yet; the rest is CompileBuildOptions as typed.
-		compile: { outfile: executable(name), aot: true } as Bun.CompileBuildOptions,
+		compile: { outfile: building, aot: true } as Bun.CompileBuildOptions,
 		minify: { syntax: true },
 		// The icons a mod's widget names are drawn from Tabler's artwork, which the executable carries.
 		banner: `/*! Tabler Icons\n${tablerLicense}*/`,
@@ -226,30 +320,30 @@ const compile = async (entry: string, name: string, trial: boolean) => {
 		},
 	})
 	if (!built.success) throw new AggregateError(built.logs)
+	renameSync(building, executable(name))
 }
 if (desktopSmoke) {
 	await compile("src/desktop/smoke.ts", "smoke", false)
+	unlock()
 	run([executable("smoke")])
 } else if (smoke) {
 	await compile("src/macos/main.ts", "smoke-main", true)
 	// The launcher is the trial's, not Bark's: Bun runs it as it is, and it starts the compiled shell.
-	const launcher = await Bun.build({
-		entrypoints: ["src/engine/trial/launcher.ts"],
-		outdir: "dist/rune",
-		naming: "smoke-launcher.js",
-		target: "bun",
-	})
+	const launcher = await Bun.build({ entrypoints: ["src/engine/trial/launcher.ts"], target: "bun" })
 	if (!launcher.success) throw new AggregateError(launcher.logs)
+	await put("dist/rune/smoke-launcher.js", entryOf(launcher))
 	const mark = await Bun.file("../../assets/brand/mark.svg").text()
 	const check = await Bun.file("src/engine/trial/check.html").text()
-	await Bun.write(
+	await put(
 		"dist/rune/check.html",
 		check
 			.replace('document.querySelector("footer").hidden = false', "")
 			.replace("<!-- bark-mark -->", mark),
 	)
+	unlock()
 	run([process.execPath, "dist/rune/smoke-launcher.js", ...(chromium ? ["chromium"] : []), "webkit"])
 } else {
 	await compile(mac ? "src/macos/main.ts" : "src/desktop/main.ts", "bark-shell", false)
-	if (!process.argv.includes("--build-only")) run([executable("bark-shell"), ...process.argv.slice(2)])
+	unlock()
+	if (!buildOnly) run([executable("bark-shell"), ...mode.args])
 }

@@ -826,6 +826,13 @@ extension Tab {
     var keys: NSEvent.ModifierFlags = []
     if cmd["command"] as? Bool == true { keys.insert(.command) }
     if cmd["shift"] as? Bool == true { keys.insert(.shift) }
+    // Bark not the active app (a headless run is never): AppKit takes a press on its window only to bring
+    // it in front, unless the view under the press takes a first one, which WebKit's does not. The view
+    // AppKit's hit test finds there has the press then, so what covers the page still takes it from it.
+    let root = window.contentView
+    let hit =
+      NSApp.isActive
+      ? nil : root.flatMap { $0.hitTest($0.superview?.convert(location, from: nil) ?? location) }
     let right = cmd["right"] as? Bool == true
     for type: NSEvent.EventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
       if let event = NSEvent.mouseEvent(
@@ -833,7 +840,16 @@ extension Tab {
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
       {
-        window.sendEvent(event)
+        guard let hit else {
+          window.sendEvent(event)
+          continue
+        }
+        switch type {
+        case .leftMouseDown: hit.mouseDown(with: event)
+        case .rightMouseDown: hit.rightMouseDown(with: event)
+        case .rightMouseUp: hit.rightMouseUp(with: event)
+        default: hit.mouseUp(with: event)
+        }
       }
     }
   }

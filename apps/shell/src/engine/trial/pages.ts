@@ -5,7 +5,7 @@ import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@b
 import { Browser } from "../../browser.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
-import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN, CHECK_WIDEVINE } from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
@@ -222,6 +222,61 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
 	if (made !== "com.widevine.alpha") return yield* Effect.die("Widevine made no MediaKeys: " + String(made))
 	console.log("Widevine's CDM was installed and made MediaKeys in a Chromium page")
+})
+
+/**
+ * A site whose Widevine fails moves to WebKit (`widevine-page.ts`), with both engines in the window: a tab of
+ * the check site's player (`CHECK_WIDEVINE`), in Chromium, plays Clear Key, which the run watches as
+ * Widevine, and its licence is refused. The tab's page opens again in WebKit at its address and says so once,
+ * and the site is taken back to Chromium with its engine's switch, as from Site Controls. The tabs are left
+ * as they were.
+ */
+export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(function* (address: string) {
+	const browser = yield* Browser
+	const url = new URL(CHECK_WIDEVINE.path, address).href
+	const front = browser.activeTabId()
+	const tab = browser.openTab(url, true, "Today")
+	const loaded = (engine: "Chromium" | "WebKit") =>
+		Effect.sync(() => {
+			const page = browser.contentsOf(tab)
+			return page !== undefined &&
+				page.url() === url &&
+				!page.isLoading() &&
+				browser.state().engineTrial?.current === engine
+				? page
+				: undefined
+		}).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (page) => page !== undefined }),
+			Effect.timeout("15 seconds"),
+			Effect.tapError(() =>
+				Effect.sync(() => console.error(`The player's tab did not load in ${engine}`)),
+			),
+		)
+	const inChromium = yield* loaded("Chromium")
+	if (inChromium === undefined) return yield* Effect.die("The player's tab has no page")
+	// The tab was made at the player, whose first document has the media script once it is in.
+	yield* inChromium.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The player's page has no media script"))),
+	)
+	// Not waited on: the page reports the refusal, and may be gone, before the player hears it.
+	yield* inChromium.run(`play("bad"); "playing"`, true)
+	// Told as the page goes, before WebKit's page has loaded.
+	yield* Effect.sync(() => browser.state().toast?.kind === "MovedToWebKit").pipe(
+		Effect.repeat({ schedule: Schedule.spaced(25), until: Boolean }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The move to WebKit was not told"))),
+	)
+	const inWebKit = yield* loaded("WebKit")
+	if (inWebKit === undefined) return yield* Effect.die("The player's tab has no page in WebKit")
+	const engine = yield* inWebKit.run("engine()")
+	if (engine !== "WebKit") return yield* Effect.die("The moved page runs in " + String(engine))
+	browser.runUserAction("ToggleSiteEngine", "Ui")
+	yield* loaded("Chromium")
+	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
+	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
+	console.log("A site whose Widevine failed in Chromium moved to WebKit, said so, and was taken back")
 })
 
 /**
@@ -524,14 +579,25 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 	if (!click) return console.log("No window on screen: ⌘-click and Web Audio were not checked")
 
 	// The overlay's view lets the page have the pointer a moment after the state says a prompt went,
-	// so a press is made again until the page has felt one.
-	const press = (keys?: { readonly command: boolean; readonly shift: boolean }) =>
-		page.run("window.barkCheckPress=false;true").pipe(
+	// so a press is made again until the page has felt one, or until what it does is `done`. Each is
+	// given a second first: a Chromium page may feel one later than a quarter of a second, and a ⌘-click
+	// pressed again opened a second tab after the first was closed, in front of the next check.
+	const press = (
+		keys?: { readonly command: boolean; readonly shift: boolean },
+		done: () => boolean = () => false,
+	) => {
+		const felt = Effect.suspend(() =>
+			done() ? Effect.succeed(true) : page.run("window.barkCheckPress===true"),
+		).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (said) => said === true }),
+			Effect.timeout("1 second"),
+			Effect.orElseSucceed(() => false),
+		)
+		return page.run("window.barkCheckPress=false;true").pipe(
 			Effect.andThen(
 				Effect.sync(() => click(page, 80, 40, keys)).pipe(
-					Effect.andThen(Effect.sleep(250)),
-					Effect.andThen(page.run("window.barkCheckPress===true")),
-					Effect.repeat({ until: (felt) => felt === true }),
+					Effect.andThen(felt),
+					Effect.repeat({ until: (said) => said === true }),
 				),
 			),
 			Effect.timeout("10 seconds"),
@@ -539,13 +605,14 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 				Effect.sync(() => console.error("Timed out waiting for the page to feel a press")),
 			),
 		)
+	}
 	const opened = new URL(CHECK_LINK.path, address).href
 	const others = () => browser.state().tabs.filter((each) => each.id !== home && each.url === opened)
 	yield* page.run(
 		`(()=>{const a=document.createElement("a");a.id="bark-check-press";a.href=${JSON.stringify(opened)};a.style.cssText=${JSON.stringify(TARGET)};a.addEventListener("click",()=>{window.barkCheckPress=true});document.body.appendChild(a);return true})()`,
 	)
 	for (const shift of [false, true]) {
-		yield* press({ command: true, shift })
+		yield* press({ command: true, shift }, () => others().length > 0)
 		yield* until(shift ? "⇧⌘-click to open a tab in front" : "⌘-click to open a tab behind", () => {
 			const front = others().some((each) => each.id === browser.activeTabId())
 			return others().length > 0 && front === shift
@@ -554,6 +621,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 		for (const other of others()) browser.run(ShellCommand.cases.CloseTab.make({ id: other.id }))
 		yield* settled
 	}
+	yield* page.run(`(()=>{document.getElementById("bark-check-press").remove();return true})()`)
 	console.log("⌘-click opened its link in a tab behind, ⇧⌘-click in a tab in front")
 
 	// Web Audio is heard by WebKit alone: CEF says a page plays only to an `AudioHandler`, which takes the
@@ -563,7 +631,7 @@ export const checkPages = Effect.fn("Trial.checkPages")(function* (
 
 	// A tone too quiet to hear, which WebKit still counts as playing.
 	yield* page.run(
-		`(()=>{document.getElementById("bark-check-press").remove();const b=document.createElement("button");b.id="bark-check-press";b.style.cssText=${JSON.stringify(TARGET)};b.onclick=()=>{window.barkCheckPress=true;const audio=new AudioContext();const tone=audio.createOscillator();const quiet=audio.createGain();quiet.gain.value=0.00002;tone.connect(quiet).connect(audio.destination);tone.start();window.barkCheckSound=audio};document.body.appendChild(b);return true})()`,
+		`(()=>{const b=document.createElement("button");b.id="bark-check-press";b.style.cssText=${JSON.stringify(TARGET)};b.onclick=()=>{window.barkCheckPress=true;const audio=new AudioContext();const tone=audio.createOscillator();const quiet=audio.createGain();quiet.gain.value=0.00002;tone.connect(quiet).connect(audio.destination);tone.start();window.barkCheckSound=audio};document.body.appendChild(b);return true})()`,
 	)
 	yield* press()
 	yield* until("the tab to be heard", () => tab()?.audible === true).pipe(

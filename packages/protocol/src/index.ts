@@ -58,6 +58,7 @@ export {
 	DEFAULT_ARCHIVE_AFTER,
 } from "./archive.ts"
 export {
+	ARC_ARCHIVE_LIMIT,
 	ArcCookies,
 	ArcExtension,
 	ArcFolder,
@@ -107,7 +108,7 @@ export {
 	MAX_RUNTIME_VERSIONS,
 } from "./feedback.ts"
 export { UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
-export { MediaAction, MediaReport } from "./media.ts"
+export { MediaAction, MediaReport, WidevineFailure, WidevineFailureReason } from "./media.ts"
 export {
 	LITTLE_ARC_TOOLBAR_HEIGHT,
 	LittleArc,

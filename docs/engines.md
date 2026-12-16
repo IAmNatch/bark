@@ -249,8 +249,10 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
 - Picture in Picture is WebKit's own player, from the menu, ⌥⌘P, and as a tab playing a video is left.
   Protected media plays through FairPlay, with WebKit's own defaults.
 - A link another app opens while Bark is the default browser, and a web page on disk opened with Bark,
-  arrive as Apple events and open in a Little Arc (`Links` in
-  [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift)). Make Default Browser asks the system from
+  arrive as Apple events and open in a Little Arc. Rune hears the link (`open_url` in
+  [`main.rs`](../apps/ui/native/rune/src/main.rs)): it takes away any other handler of links once its
+  windows have started. The web page is `Links` in [`Desktop.swift`](../apps/shell/native/macos/Desktop.swift).
+  Make Default Browser asks the system from
   an app bundle, and opens the settings from the bare executable.
 - The app icon chosen in Settings shows in the Dock (`dock-icons`, rendered beside the bundle).
 - The top bar takes its colour from the page's top strip, a snapshot of it (`captureTop`), and a
@@ -310,7 +312,8 @@ engine is an engine layer over its own channel of the line, made by the same `po
 composes the two (`hybridEngine`, which knows no line). Chromium is the browser's `Engine`, and WebKit the
 other engine of `EngineTrial`, so each site opens in the engine its rule names
 ([`site-engines.ts`](../apps/shell/src/site-engines.ts)). Streaming sites whose DRM plays at full quality
-only through FairPlay open in WebKit. Moving a site to the other engine moves its tab with it, and carries
+only through FairPlay open in WebKit, and a site whose Widevine fails in a Chromium page moves there by
+itself ([Protected media in WebKit](media.md#protected-media-in-webkit)). Moving a site to the other engine moves its tab with it, and carries
 the site's cookies along. What concerns a profile's data (clearing it, its certificates, a mod's page menu)
 reaches both, and a site's zoom is the profile's in either: both engines' sessions of a profile share one map
 of sizes (`SiteZoomStore`), which goes once the last of them closes. With one engine there is no
@@ -484,7 +487,8 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
 
 #### Native integration
 
-- `bun run test:rune:native` needs a visible window for AppKit mouse delivery. The test switches tabs,
+- `bun run test:rune:native` runs headless (see [Headless runs](../README.md#headless-runs)): its window is
+  ordered in but clear and out of reach, and every press is an event made in the process. The test switches tabs,
   checks toast animation keys and interruption, opens the palette and popovers, edits grain and theme,
   and exercises Little Arc, Peek and a script-opened window against a local site. It also replays
   [native input](../apps/ui/src/rune/gestures.ts) for drag and drop, resizing, menus and swipes.
@@ -494,19 +498,21 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
   Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
   state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
   rectangles and opacity at 144 Hz, including reversals and Reduce Motion.
-- `BARK_RUNE_INPUT=offscreen bun run test:rune:native` replays pointer input against a copy of the current
-  Rune tree when macOS suspends drawing of a covered window. It still runs the AppKit and WebKit
-  surfaces. This misses AppKit's routing of the mouse to Metal.
+- The smoke run replays pointer input against a copy of the current Rune tree (`BARK_RUNE_INPUT=offscreen`,
+  the default). It still runs the AppKit and WebKit surfaces, and presses on pages, but misses AppKit's
+  routing of the mouse to Metal: `BARK_RUNE_INPUT=appkit bun run dev --smoke` sends the sidebar's presses
+  through AppKit too, headless as well. `bun run dev --smoke --visible` shows the window to watch a run.
 - `bun run dev --smoke` checks each engine the build has on a profile and check site of its own
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts), from `macos/engines.ts`): each run
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
-  the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so the visible window has focus
-  and offscreen replays have the GPU to themselves. Each line says which engine it is of (`[chromium]`, `[webkit]`).
+  the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so offscreen replays have
+  the GPU to themselves. Runs started together in one checkout build one at a time (`dist/rune/.build-lock`)
+  and then run side by side. Each line says which engine it is of (`[chromium]`, `[webkit]`).
   `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener and a page's media sound are
   checked in both; Find selecting its match and Web Audio heard in WebKit alone, and an element's full
   screen filling the window in Chromium alone, when Chromium grants it to the window (see [Chromium in Rune](rune-chromium.md)); clearing a search
   is checked in Chromium by a search for the same words starting again where the first did. A page's
-  dialogs are checked offscreen too, since a hidden window takes a sheet. A press on a page
+  dialogs are checked headless too, since a clear window takes a sheet. A press on a page
   (`testClick`) names the engine of the page pressed. On screen, a run that is stopped or times out ends
   the trial, failed, without starting the next engine's.
 - `BARK_RUNE_MOTION_RUNS=4 bun run dev --smoke` alternates keyboard skips and full playback

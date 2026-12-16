@@ -1,12 +1,21 @@
 /**
  * Reads Arc's sidebar (`~/Library/Application Support/Arc/StorableSidebar.json`) into an `ArcLibrary`:
- * its Favorites (the "top apps" container) and each space's pinned tabs, each with the folders it is in.
+ * its Favorites (the "top apps" container) and each space's pinned tabs, each with the folders it is in,
+ * and its Today tabs; and Arc's Archive (`StorableArchiveItems.json`).
  * Pure but for the favicon lookup it is handed, so it is tested without Arc or Electron.
  *
  * Arc's file is a CloudKit-shaped dump: `items` and `spaces` alternate an id string with the record, and a
  * space's `containerIDs` alternate a kind (`"pinned"`, `"unpinned"`) with that container's item id.
  */
-import type { ArcFolder, ArcItem, ArcLibrary, ArcSelection, ArcSpace } from "@bark/protocol"
+import {
+	ARC_ARCHIVE_LIMIT,
+	type ArchiveReason,
+	type ArcFolder,
+	type ArcItem,
+	type ArcLibrary,
+	type ArcSelection,
+	type ArcSpace,
+} from "@bark/protocol"
 
 /** What Arc's sidebar file holds; the profile adds the cookies and extensions (`arc-import.ts`). */
 export type ArcSidebar = Pick<ArcLibrary, "favorites" | "spaces">
@@ -131,6 +140,8 @@ export const keepsImportedAddress = (url: string): boolean => {
 	// `javascript:`.
 	// oxlint-disable-next-line eslint/no-control-regex -- WHATWG URL trimming strips C0 controls (U+0000..U+0020).
 	const address = url.replace(/^[\u0000- ]+|[\u0000- ]+$/g, "").replace(/[\t\n\r]/g, "")
+	// A scheme, `//` and something after it: `https:a.example`, which a browser would read as
+	// `https://a.example/`, stays behind too, as no browser saves an address that way.
 	const page = /^([a-z][a-z0-9+.-]*):\/\/[^\s]/i.exec(address)
 	return page !== null && IMPORTED_SCHEMES.has(page[1]?.toLowerCase() ?? "")
 }
@@ -181,6 +192,8 @@ export const splitSizes = (shares: ReadonlyArray<number | null>): Array<number> 
 	const rest = missing === 0 ? 0 : (1 - total) / missing
 	const filled = usable.map((share) => share ?? rest)
 	const sum = filled.reduce((acc, share) => acc + share, 0)
+	// Shares too big to add up (1e308 twice) say nothing of the widths.
+	if (!Number.isFinite(sum) || sum <= 0) return even
 	const sizes = filled.map((share) => share / sum)
 	if (MIN_IMPORTED_SHARE * sizes.length > 1) return even
 	// Each pane under the least takes the least, and the rest share what is left in their proportions,
@@ -279,6 +292,7 @@ export const parseArcSidebar = (
 		const space = decodeSpace(each)
 		if (Option.isNone(space)) return []
 		const pinnedId = containerOf(space.value, "pinned")
+		const todayId = containerOf(space.value, "unpinned")
 		const icon = decodeIcon(space.value.customInfo)
 		return [
 			{
@@ -287,6 +301,11 @@ export const parseArcSidebar = (
 				icon: Option.isSome(icon) ? icon.value.iconType.emoji_v2 : null,
 				colors: colorsOf(space.value.customInfo),
 				pinned: pinnedId === undefined ? [] : tabsUnder(pinnedId, [], new Set()),
+				// Today has no folders in Bark: a tab Arc kept in one there comes over without it.
+				today:
+					todayId === undefined
+						? []
+						: tabsUnder(todayId, [], new Set()).map((item) => ({ ...item, folders: [] })),
 			},
 		]
 	})
@@ -326,30 +345,37 @@ export const spaceHomes = <P extends { readonly name: string }>(
 }
 
 /**
- * The tabs to open for what the user chose, Favorites first and then each chosen space's pinned tabs, in
- * Arc's order of spaces. A URL comes once to each place it goes (twice only as two panes of one split), and
+ * The tabs to open for what the user chose, Favorites first and then each chosen space's pinned tabs and
+ * Today tabs, in Arc's order of spaces. A URL comes once to each place it goes (twice only as two panes of one split), and
  * not at all where Bark has it:
  * `takenIn` gives the URLs already in the place Favorites (`null`) or a space (its id) go to, the same set
  * for two that go to one profile. They keep Arc's titles and icons, which the sidebar shows until each is
- * first visited. `skipped` is how many were left out for being there.
+ * first visited. `skipped` is how many were left out for being there. A Today tab is left out too where
+ * the profile has archived its address (`archivedIn`, by space): a page archived since an earlier import
+ * stays in the Archive rather than coming back to Today.
  */
 export const importPlan = (
 	library: ArcSidebar,
 	selection: ArcSelection,
 	takenIn: (spaceId: string | null) => Set<string>,
+	archivedIn: (spaceId: string) => ReadonlySet<string> = () => new Set(),
 ): {
 	readonly favorites: ReadonlyArray<ArcItem>
-	readonly spaces: ReadonlyArray<{ readonly space: ArcSpace; readonly pinned: ReadonlyArray<ArcItem> }>
+	readonly spaces: ReadonlyArray<{
+		readonly space: ArcSpace
+		readonly pinned: ReadonlyArray<ArcItem>
+		readonly today: ReadonlyArray<ArcItem>
+	}>
 	readonly skipped: number
 } => {
 	let skipped = 0
 	// A URL in two panes of one split comes twice, as Arc shows it: the panes are one row.
 	const paneOf = new Map<string, string>()
-	const take = (items: ReadonlyArray<ArcItem>, taken: Set<string>) =>
+	const take = (items: ReadonlyArray<ArcItem>, taken: Set<string>, gone: ReadonlySet<string> = new Set()) =>
 		items.flatMap((item) => {
 			const split = item.split?.id
 			if (split !== undefined && paneOf.get(item.url) === split) return [item]
-			if (taken.has(item.url)) {
+			if (taken.has(item.url) || gone.has(item.url)) {
 				skipped += 1
 				return []
 			}
@@ -361,6 +387,129 @@ export const importPlan = (
 	const chosen = new Set(selection.spaceIds)
 	const spaces = library.spaces
 		.filter(({ id }) => chosen.has(id))
-		.map((space) => ({ space, pinned: take(space.pinned, takenIn(space.id)) }))
+		.map((space) => ({
+			space,
+			pinned: take(space.pinned, takenIn(space.id)),
+			today: take(space.today, takenIn(space.id), archivedIn(space.id)),
+		}))
 	return { favorites, spaces, skipped }
+}
+
+/** A tab in Arc's Archive (`StorableArchiveItems.json`), as an import brings it to a profile's Archive. */
+export interface ArcArchived {
+	/** Arc's id for it, which names its icon in `ArchiveItemsFaviconCache`. */
+	readonly id: string
+	readonly url: string
+	readonly title: string
+	/** When Arc archived it, in milliseconds since the epoch. */
+	readonly archivedAt: number
+	/** `Archived` when Arc archived it for going unseen, `Cleared` when the user did. */
+	readonly reason: ArchiveReason
+	/** The space it was archived from, or `null` when Arc did not say. */
+	readonly spaceId: string | null
+}
+
+/** Arc keeps its times in seconds since 2001 began (Apple's reference date). */
+const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1)
+/** How far past now an archived time may be, for a clock that was a little ahead. */
+const ARCHIVED_SKEW_MS = 24 * 60 * 60 * 1000
+/** The longest title an import keeps; past it, it is cut. */
+export const MAX_IMPORTED_TITLE = 1_000
+/** The longest address an import keeps; one past it is left out, as cutting it would make it another. */
+export const MAX_IMPORTED_URL = 8_192
+
+const decodeArchive = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Struct({ items: Schema.Array(Schema.Unknown) })),
+)
+const ArchiveEntry = Schema.Struct({
+	sidebarItem: Schema.Struct({
+		id: Schema.String,
+		title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		data: Schema.Struct({
+			tab: Schema.Struct({
+				savedURL: Schema.String,
+				savedTitle: Schema.optionalKey(Schema.NullOr(Schema.String)),
+			}),
+		}),
+	}),
+	reason: Schema.optionalKey(Schema.Unknown),
+	archivedAt: Schema.Finite,
+	source: Schema.optionalKey(Schema.Unknown),
+})
+const decodeArchiveEntry = Schema.decodeUnknownOption(ArchiveEntry)
+const decodeSource = Schema.decodeUnknownOption(
+	Schema.Struct({ space: Schema.Struct({ _0: Schema.String }) }),
+)
+
+/**
+ * Arc's archived tabs, newest first, the newest `ARC_ARCHIVE_LIMIT` of those that can come over
+ * (`keepsImportedAddress`, no longer than `MAX_IMPORTED_URL`), archived between 2001 and `now` (give or
+ * take a day); an entry this cannot read is passed over. Only those Arc's Clear button swept away read as
+ * Cleared. `null` when the text is not Arc's Archive.
+ *
+ * BOUNDARY: `text` is Arc's `StorableArchiveItems.json` as read from disk.
+ */
+export const parseArcArchive = (text: string, now: number): ReadonlyArray<ArcArchived> | null => {
+	const archive = decodeArchive(text)
+	if (Option.isNone(archive)) return null
+	return archive.value.items
+		.flatMap((each): Array<ArcArchived> => {
+			const entry = decodeArchiveEntry(each)
+			if (Option.isNone(entry)) return []
+			const { sidebarItem, reason, archivedAt, source } = entry.value
+			const { savedURL: url, savedTitle } = sidebarItem.data.tab
+			if (!keepsImportedAddress(url) || url.length > MAX_IMPORTED_URL) return []
+			const title = sidebarItem.title ?? savedTitle ?? ""
+			const at = APPLE_EPOCH_MS + archivedAt * 1000
+			// A time before Arc, or after now, says nothing of when: it would sort as "Just now" for ever.
+			if (!(at >= APPLE_EPOCH_MS && at <= now + ARCHIVED_SKEW_MS)) return []
+			return [
+				{
+					id: sidebarItem.id,
+					url,
+					title: (title === "" ? url : title).slice(0, MAX_IMPORTED_TITLE),
+					archivedAt: at,
+					reason: reason === "clearButton" ? "Cleared" : "Archived",
+					spaceId: Option.getOrNull(decodeSource(source).pipe(Option.map(({ space }) => space._0))),
+				},
+			]
+		})
+		.toSorted((a, b) => b.archivedAt - a.archivedAt)
+		.slice(0, ARC_ARCHIVE_LIMIT)
+}
+
+/**
+ * Where Arc's archived tabs go: each into the Archive of the profile its space goes to, when that space
+ * was chosen (by its id), and one Arc did not say the space of, or of a space the sheet could not offer
+ * (one Arc no longer has, or one with no tabs left, all of them archived), into the profile on screen
+ * (`null`). A tab of a space left unticked stays behind with it.
+ */
+export const archiveHomes = (
+	archived: ReadonlyArray<ArcArchived>,
+	spaces: ReadonlyArray<Pick<ArcSpace, "id" | "pinned" | "today">>,
+	chosen: ReadonlyArray<string>,
+): ReadonlyMap<string | null, ReadonlyArray<ArcArchived>> => {
+	const offered = new Set(
+		spaces.filter((space) => space.pinned.length + space.today.length > 0).map(({ id }) => id),
+	)
+	const picked = new Set(chosen)
+	const homes = new Map<string | null, Array<ArcArchived>>()
+	for (const tab of archived) {
+		const home = tab.spaceId !== null && offered.has(tab.spaceId) ? tab.spaceId : null
+		if (home !== null && !picked.has(home)) continue
+		// Pushed in place: copying a bucket per tab is quadratic over 10,000 of them.
+		const bucket = homes.get(home)
+		if (bucket === undefined) homes.set(home, [tab])
+		else bucket.push(tab)
+	}
+	return homes
+}
+
+/** The newest `limit` archived tabs of different addresses, newest first: Arc's log keeps one page many times. */
+export const latestArchived = (archived: ReadonlyArray<ArcArchived>, limit: number): Array<ArcArchived> => {
+	const seen = new Set<string>()
+	return archived
+		.toSorted((a, b) => b.archivedAt - a.archivedAt)
+		.filter(({ url }) => !seen.has(url) && (seen.add(url), true))
+		.slice(0, limit)
 }

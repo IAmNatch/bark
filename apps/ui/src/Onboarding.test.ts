@@ -27,9 +27,10 @@ const item = (id: string, title: string): ArcItem => ({
 
 const library: ArcLibrary = {
 	favorites: [item("f1", "Mail")],
-	spaces: [{ id: "work", title: "Work", icon: null, colors: [], pinned: [item("p1", "Docs")] }],
+	spaces: [{ id: "work", title: "Work", icon: null, colors: [], pinned: [item("p1", "Docs")], today: [] }],
 	cookies: { count: 40, sites: 7 },
 	extensions: [{ id: "reader", name: "Dark Reader", icon: null, installed: false }],
+	archived: 0,
 }
 
 const browser = (arcImport: ArcImport | null, defaultBrowser: boolean): BrowserState => ({
@@ -123,6 +124,7 @@ describe("Onboarding", () => {
 						selection: {
 							favorites: true,
 							spaceIds: ["work"],
+							archive: false,
 							cookies: false,
 							extensionIds: ["reader"],
 						},
@@ -132,6 +134,34 @@ describe("Onboarding", () => {
 				yield* says(browser({ _tag: "Importing", step: "Tabs", finished: 1, total: 2 }, true))
 				yield* press("Continue")
 				expect(root.model()?.step).toBe("Theme")
+			}),
+		))
+
+	it("offers Arc's Archive when it is all Arc has left", () =>
+		onboarding(({ root, says, press, sent }) =>
+			Effect.gen(function* () {
+				const archiveOnly: ArcLibrary = {
+					favorites: [],
+					spaces: [],
+					cookies: { count: 0, sites: 0 },
+					extensions: [],
+					archived: 12,
+				}
+				yield* says(browser({ _tag: "Ready", library: archiveOnly }, true))
+				yield* press("Get Started")
+				expect(root.model()?.step).toBe("Arc")
+				expect(root.text()).toContain("12 archived tabs")
+				yield* press("Import the Archive")
+				expect(sent.at(-1)).toEqual({
+					_tag: "ImportFromArc",
+					selection: {
+						favorites: false,
+						spaceIds: [],
+						archive: true,
+						cookies: false,
+						extensionIds: [],
+					},
+				})
 			}),
 		))
 

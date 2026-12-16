@@ -18,6 +18,11 @@ export const Channel = {
 	 * the shell to bring the tab and the window forward. Electron does nothing with the button itself.
 	 */
 	backToTab: "bark:back-to-tab",
+	/**
+	 * A frame of a Chromium tab saying its Widevine failed once a media element had its keys
+	 * (`WidevineFailure`), for the shell to move the site to WebKit.
+	 */
+	widevine: "bark:widevine",
 	/** The active profile's browsing history, to the command palette's view while it is open. */
 	history: "bark:history",
 	/**

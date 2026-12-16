@@ -54,6 +54,18 @@ unsafe extern "C" {
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_listen_links();
+    fn bark_headless();
+}
+
+/// Whether this run is headless (`BARK_HEADLESS=1`, `Headless.swift`): a smoke run, a test or an agent's,
+/// beside a person's own work. It shows nothing and never becomes the active app. The offscreen tools
+/// (`--fixture`, `--stream`: the gesture replays and the benchmark) always are.
+fn headless() -> bool {
+    std::env::var_os("BARK_HEADLESS").is_some_and(|v| v == "1")
+        || matches!(
+            std::env::args().nth(1).as_deref(),
+            Some("--fixture" | "--stream")
+        )
 }
 
 /// What a line from the host asks of the window.
@@ -1543,6 +1555,15 @@ impl Item {
     }
 }
 
+/// Hands the shell a link another app opened with Bark, as an `open-url` line, which it opens in a
+/// Little Arc (`linkFromOtherApp` in `links.ts`). One line each: a link that would break it is no link.
+#[cfg(target_os = "macos")]
+fn open_url(_: &mut Tree, url: &str, _: &mut rune::Tx) {
+    if !url.is_empty() && !url.contains(['\n', '\r']) {
+        println!("open-url {url}");
+    }
+}
+
 // A DOM keydown bubbles to the document whatever has focus. Report the keys nothing
 // in the tree took and leave them unconsumed, so Rune still scrolls and moves focus.
 fn unhandled_key(tree: &mut Tree, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
@@ -1611,6 +1632,15 @@ fn main() {
     if let Some(code) = bark_chromium::child() {
         std::process::exit(code);
     }
+    // Before AppKit starts, so nothing of it shows or activates (`Headless.swift`, which reads the
+    // variable).
+    #[cfg(target_os = "macos")]
+    if headless() {
+        // SAFETY: first in `main`, before this process starts any thread that reads the environment.
+        unsafe { std::env::set_var("BARK_HEADLESS", "1") };
+        // SAFETY: on the main thread, before any other AppKit call.
+        unsafe { bark_headless() };
+    }
     // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
     // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.
     #[cfg(target_os = "macos")]
@@ -1637,7 +1667,8 @@ fn main() {
         });
         #[cfg(target_os = "macos")]
         rune::embed::prewarm();
-        // Before the app runs, so the link or web page that launched Bark reaches the browser.
+        // Before the app runs, so the web page on disk that launched Bark reaches the browser.
+        // Links are Rune's to hear (`open_url`).
         // SAFETY: it only registers an observer, on the main thread, before AppKit starts.
         #[cfg(target_os = "macos")]
         unsafe {
@@ -1707,6 +1738,13 @@ fn main() {
             drag_regions: true,
             ..Chrome::DEFAULT
         });
+    // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
+    let app = if headless() { app.accessory() } else { app };
+    // A link another app opens while Bark is the default browser, the one that launched it among
+    // them, comes as a get-URL Apple event, which Rune listens for itself: an app with no hook for
+    // it has its handler taken away once its windows have started, whoever installed it.
+    #[cfg(target_os = "macos")]
+    let app = app.on_open_url(open_url);
     #[cfg(not(target_os = "macos"))]
     let app = app
         .keep_running()

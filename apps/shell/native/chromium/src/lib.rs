@@ -1016,9 +1016,9 @@ fn submit(id: i64) {
 
 /// What became of a page Chromium made.
 enum Made {
-    /// The shell's from now on, with where it was sent while Chromium made it, and the media player's
-    /// script it runs in every document, when the shell gave it one.
-    Live(Option<String>, Option<String>),
+    /// The shell's from now on, with where it was sent while Chromium made it, the media player's script
+    /// it runs in every document, when the shell gave it one, and whether it is an extension's popup.
+    Live(Option<String>, Option<String>, bool),
     Close(Option<Container>),
 }
 
@@ -1056,7 +1056,8 @@ fn made(id: i64, browser: Browser) {
                     _observer: observer,
                 },
             );
-            Made::Live(making.url, string(&making.cmd, "mediaScript"))
+            let popup = string(&making.cmd, "popup").as_deref() == Some("1");
+            Made::Live(making.url, string(&making.cmd, "mediaScript"), popup)
         }
         making => {
             let container = making.map(|making| making.container);
@@ -1065,7 +1066,7 @@ fn made(id: i64, browser: Browser) {
         }
     });
     match outcome {
-        Some(Made::Live(url, media)) => {
+        Some(Made::Live(url, media, popup)) => {
             #[cfg(not(target_os = "macos"))]
             desktop::created(id, &browser);
             emit("Ready", id, json!({}));
@@ -1076,17 +1077,34 @@ fn made(id: i64, browser: Browser) {
                 }
             };
             match media {
-                // Its first page runs the script too: it loads once the script is in.
+                // Its first page runs the script too: it loads once the script is in. A page made at its
+                // address has its first document before then, as Chromium puts a page's agent in only with
+                // a document: the script runs in that document too, so a tab opened at a site reports its
+                // media and says when its Widevine fails. The script runs once a document, so one that ran
+                // it already is left be. A popup's own script, before the media player's, is not run again.
                 Some(script) => install_media(
                     id,
-                    script,
+                    script.clone(),
                     Box::new(move |id| {
-                        let browser =
-                            with(|state| state.pages.get(&id).map(|page| page.browser.clone()))
-                                .flatten();
-                        if let Some(browser) = browser {
-                            load(&browser)
+                        let found = with(|state| {
+                            state
+                                .pages
+                                .get(&id)
+                                .map(|page| (page.browser.clone(), page.commits > 0))
+                        })
+                        .flatten();
+                        let Some((browser, committed)) = found else {
+                            return;
+                        };
+                        if committed && !popup {
+                            devtools(
+                                id,
+                                "Runtime.evaluate",
+                                json!({ "expression": script }),
+                                Box::new(|_, _| {}),
+                            );
                         }
+                        load(&browser)
                     }),
                 ),
                 None => load(&browser),
@@ -1382,6 +1400,16 @@ fn media_said(id: i64, said: &str) {
         ),
         // Whether a frame is heard (`sound.rs`).
         Some("sound") => sound::said(id, said.get("payload")),
+        // Widevine failing in a frame (`widevine-page.ts`), for the shell to move the site to WebKit.
+        Some("widevine") => {
+            if let Some(failure) = said.get("payload").filter(|failure| failure.is_object()) {
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:widevine", "payload": failure }),
+                )
+            }
+        }
         _ => {}
     }
 }
@@ -3144,11 +3172,12 @@ wrap_app! {
             ] {
                 line.append_switch(Some(&CefString::from(switch)));
             }
-            // A smoke run's hidden window is never on screen, so Chromium counts its pages as covered
-            // and holds back what they load and play, as it does for a window behind another. It is told
-            // not to, as Chrome's own tests tell it.
-            if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1")
-                && std::env::var("BARK_WINDOW").as_deref() == Ok("hidden")
+            // A smoke run's hidden window is never on screen, and a headless run's is clear, so Chromium
+            // may count its pages as covered and hold back what they load and play, as it does for a
+            // window behind another. It is told not to, as Chrome's own tests tell it.
+            if std::env::var("BARK_HEADLESS").as_deref() == Ok("1")
+                || (std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1")
+                    && std::env::var("BARK_WINDOW").as_deref() == Ok("hidden"))
             {
                 line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",

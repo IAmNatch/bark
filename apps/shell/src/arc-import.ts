@@ -6,7 +6,7 @@ import type { CookieDetails } from "@bark/engine"
  * Its cookies come over on macOS alone, where the Keychain has their key.
  */
 import { type ArcCookies, ArcImport } from "@bark/protocol"
-import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
+import { Clock, Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { createHash } from "node:crypto"
@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { parseArcSidebar } from "./arc.ts"
+import { type ArcArchived, parseArcArchive, parseArcSidebar } from "./arc.ts"
 import { arcDirectoriesOf, placesFrom } from "./places.ts"
 import {
 	arcExtensions,
@@ -28,6 +28,8 @@ import {
 
 /** Arc's sidebar file in the folder where Arc keeps its sidebar, the icons of what is in it, and its profile. */
 const sidebarFileIn = (arcDir: string) => join(arcDir, "StorableSidebar.json")
+/** Arc's Archive, beside its sidebar, with its tabs' icons in `ArchiveItemsFaviconCache`. */
+const archiveFileIn = (arcDir: string) => join(arcDir, "StorableArchiveItems.json")
 const profileDirIn = (arcDir: string) => join(arcDir, "User Data", "Default")
 
 /**
@@ -43,14 +45,20 @@ const readBytes = (file: string): Buffer | null => {
 	}
 }
 
-/** An Arc item's cached icon (named by the MD5 of its id) as a data URL, or `null` when Arc has none. */
+/** The biggest icon an import keeps: a tab's icon is a few hundred bytes, and each is kept in the profile. */
+const MAX_IMPORTED_ICON_BYTES = 8 * 1024
+
+/**
+ * An Arc item's cached icon (named by the MD5 of its id) as a data URL, or `null` when Arc has none or
+ * keeps one bigger than `MAX_IMPORTED_ICON_BYTES`.
+ */
 const arcFavicon =
-	(arcDir: string) =>
+	(arcDir: string, cache = "SidebarItemsFaviconCache") =>
 	(id: string): string | null => {
-		const bytes = readBytes(
-			join(arcDir, "SidebarItemsFaviconCache", createHash("md5").update(id).digest("hex")),
-		)
-		return bytes === null ? null : `data:image/png;base64,${bytes.toString("base64")}`
+		const bytes = readBytes(join(arcDir, cache, createHash("md5").update(id).digest("hex")))
+		return bytes === null || bytes.length > MAX_IMPORTED_ICON_BYTES
+			? null
+			: `data:image/png;base64,${bytes.toString("base64")}`
 	}
 
 /** Arc's sidebar file could not be read: `missing` when Arc is not on this Mac. */
@@ -153,6 +161,25 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 				),
 			)
 
+		/**
+		 * Arc's archived tabs that can come over, newest first, and the icon Arc keeps of each by its id; none
+		 * when Arc has no Archive or it cannot be read.
+		 */
+		const readArchive: Effect.Effect<{
+			readonly tabs: ReadonlyArray<ArcArchived>
+			readonly faviconFor: (id: string) => string | null
+		}> = Effect.gen(function* () {
+			const arcDir = yield* directory
+			if (Option.isNone(arcDir)) return { tabs: [], faviconFor: () => null }
+			const text = yield* fs
+				.readFileString(archiveFileIn(arcDir.value))
+				.pipe(Effect.orElseSucceed(() => ""))
+			return {
+				tabs: parseArcArchive(text, yield* Clock.currentTimeMillis) ?? [],
+				faviconFor: arcFavicon(arcDir.value, "ArchiveItemsFaviconCache"),
+			}
+		}).pipe(Effect.withSpan("Arc.readArchive"))
+
 		/** What the import sheet shows once Arc is read: the library, or why there is none. */
 		const readLibrary = Effect.fn("Arc.readLibrary")(
 			function* (installedExtensions: ReadonlySet<string>) {
@@ -164,6 +191,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 						reason: "Arc's sidebar is in a format Bark doesn't know.",
 					})
 				const cookies = yield* countCookies
+				const archived = (yield* readArchive).tabs.length
 				const profileDir = profileDirIn(arcDir.value)
 				const preferences = readBytes(join(profileDir, "Secure Preferences"))
 				const extensions =
@@ -174,7 +202,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 								(path) => readBytes(join(profileDir, "Extensions", path)),
 								installedExtensions,
 							)
-				return ArcImport.cases.Ready.make({ library: { ...sidebar, cookies, extensions } })
+				return ArcImport.cases.Ready.make({ library: { ...sidebar, cookies, extensions, archived } })
 			},
 			Effect.catchTag("ArcUnreadable", ({ missing, reason }) =>
 				Effect.succeed(
@@ -255,7 +283,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 			return Math.max(0, ...counts)
 		})
 
-		return { directory, sidebarFile, readLibrary, importCookies }
+		return { directory, sidebarFile, readLibrary, readArchive, importCookies }
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(NodeServices.layer))
