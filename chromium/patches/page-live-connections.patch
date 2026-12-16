@@ -1,0 +1,133 @@
+Bark: a page holding a WebSocket or WebTransport connection is never frozen.
+
+Bark freezes background tabs past the five used last (InfiniteTabsFreezing).
+Freezing a page fails its open WebSockets
+(DOMWebSocket::ContextLifecycleStateChanged), so a chat or mail tab out of
+sight lost its connection. Chromium's freezer already spares a page that plays
+audio, captures, holds a Web Lock, uses WebRTC or a device, or may notify; this
+adds live connections, read from Blink's sticky back/forward cache features,
+which are reported whether or not the cache is on.
+
+diff --git a/components/performance_manager/freezing/freezer.cc b/components/performance_manager/freezing/freezer.cc
+index 14d785b..9ebea72 100644
+--- a/components/performance_manager/freezing/freezer.cc
++++ b/components/performance_manager/freezing/freezer.cc
+@@ -8,6 +8,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "base/task/task_traits.h"
+ #include "components/performance_manager/public/graph/page_node.h"
++#include "content/public/browser/bark_live_connection.h"
+ #include "content/public/browser/visibility.h"
+ #include "content/public/browser/web_contents.h"
+ 
+@@ -24,6 +25,12 @@ void Freezer::MaybeFreezePageNode(const PageNode* page_node) {
+     return;
+   }
+ 
++  // Bark: nor one holding a WebSocket or WebTransport connection, which the
++  // freeze would close (content::BarkPageHasOpenedLiveConnection).
++  if (content::BarkPageHasOpenedLiveConnection(contents.get())) {
++    return;
++  }
++
+   contents->SetPageFrozen(true);
+ }
+ 
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index a9144aa..930677f 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -112,6 +112,7 @@
+ #include "content/browser/renderer_host/navigation_request.h"
+ #include "content/browser/renderer_host/page_impl.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
++#include "content/public/browser/bark_live_connection.h"
+ #include "content/browser/renderer_host/render_frame_host_manager.h"
+ #include "content/browser/renderer_host/render_frame_proxy_host.h"
+ #include "content/browser/renderer_host/render_process_host_impl.h"
+@@ -4445,6 +4446,32 @@ void WebContentsImpl::Stop() {
+   observers_.NotifyObservers(&WebContentsObserver::NavigationStopped);
+ }
+ 
++bool BarkPageHasOpenedLiveConnection(WebContents* contents) {
++  using Feature = blink::scheduler::WebSchedulerTrackedFeature;
++  if (!contents) {
++    return false;
++  }
++  RenderFrameHostImpl* main_frame =
++      static_cast<WebContentsImpl*>(contents)->GetPrimaryMainFrame();
++  if (!main_frame) {
++    return false;
++  }
++  bool found = false;
++  main_frame->ForEachRenderFrameHostImplWithAction(
++      [&found](RenderFrameHostImpl* rfh) {
++        const auto features = rfh->GetBackForwardCacheDisablingFeatures();
++        if (features.Has(Feature::kWebSocket) ||
++            features.Has(Feature::kWebSocketSticky) ||
++            features.Has(Feature::kWebTransport) ||
++            features.Has(Feature::kWebTransportSticky)) {
++          found = true;
++          return RenderFrameHost::FrameIterationAction::kStop;
++        }
++        return RenderFrameHost::FrameIterationAction::kContinue;
++      });
++  return found;
++}
++
+ void WebContentsImpl::SetPageFrozen(bool frozen) {
+   TRACE_EVENT1("content", "WebContentsImpl::SetPageFrozen", "frozen", frozen);
+ 
+@@ -13518,3 +13545,11 @@ void WebContentsImpl::EmitTracingSlice(const std::string& title) {
+ }
+ 
+ }  // namespace content
++
++// Bark: a build that spares a page with a live connection from freezing says
++// so. bark-chromium turns on InfiniteTabsFreezing only when it finds this, so a
++// CEF built before this patch never freezes a chat page out of its connection.
++extern "C" __attribute__((visibility("default"))) int
++bark_cef_freezing_spares_live_connections() {
++  return 1;
++}
+diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
+index 12b5c5e..a82c6fb 100644
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -125,6 +125,7 @@ source_set("browser_sources") {
+     "context_menu_params.h",
+     "cookie_access_details.cc",
+     "cookie_access_details.h",
++    "bark_live_connection.h",
+     "cookie_store_factory.h",
+     "cors_origin_pattern_setter.cc",
+     "cors_origin_pattern_setter.h",
+diff --git a/content/public/browser/bark_live_connection.h b/content/public/browser/bark_live_connection.h
+new file mode 100644
+index 0000000..0c06e89
+--- /dev/null
++++ b/content/public/browser/bark_live_connection.h
+@@ -0,0 +1,23 @@
++// Bark: a page's live connections, for tab freezing (InfiniteTabsFreezing).
++
++#ifndef CONTENT_PUBLIC_BROWSER_BARK_LIVE_CONNECTION_H_
++#define CONTENT_PUBLIC_BROWSER_BARK_LIVE_CONNECTION_H_
++
++#include "content/common/content_export.h"
++
++namespace content {
++
++class WebContents;
++
++// Whether a frame of the page, or a dedicated worker of one, has opened a
++// WebSocket or WebTransport connection (Blink's sticky back/forward cache
++// features, reported whether or not the cache is on). Freezing a page fails its
++// open WebSockets (DOMWebSocket::ContextLifecycleStateChanged), so a chat or
++// mail page frozen in the background would lose its connection; Bark's freezing
++// leaves such a page running.
++CONTENT_EXPORT bool BarkPageHasOpenedLiveConnection(WebContents* contents);
++
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_BARK_LIVE_CONNECTION_H_

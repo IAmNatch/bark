@@ -3251,6 +3251,13 @@ wrap_app! {
                 Some(&CefString::from("disable-features")),
                 Some(&CefString::from(DISABLED_FEATURES.join(",").as_str())),
             );
+            let enabled = enabled_features(tabs::freezing_spares_live_connections());
+            if !enabled.is_empty() {
+                line.append_switch_with_value(
+                    Some(&CefString::from("enable-features")),
+                    Some(&CefString::from(enabled.join(",").as_str())),
+                );
+            }
             // The Chromium smoke run lists the switches Chromium starts with, as chrome://version does.
             if browser && std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
                 eprintln!(
@@ -3352,6 +3359,21 @@ const DISABLED_FEATURES: &[&str] = &[
     // "Memory").
     "ScalableFrameEviction",
 ];
+
+/// Chromium's features Bark turns on (`--enable-features`). `spares_live_connections`: the framework
+/// leaves a page with a live connection running (`tabs::freezing_spares_live_connections`).
+fn enabled_features(spares_live_connections: bool) -> Vec<&'static str> {
+    let mut enabled = vec![];
+    // Background pages past the five used last are frozen (their timers and scripts stop), and thawed for
+    // a few seconds each minute: Chromium's own policy behind this feature. A page that plays sound,
+    // captures, holds a Web Lock, uses WebRTC or a device, may notify, or (with Bark's patch) has opened a
+    // WebSocket or WebTransport connection keeps running. Without the patch freezing would close a chat
+    // tab's socket, so a CEF built before it freezes nothing.
+    if spares_live_connections {
+        enabled.push("InfiniteTabsFreezing");
+    }
+    enabled
+}
 
 /// How the component updater runs (`--component-updater`): its periodic check, which would fetch every
 /// component Chromium registers (19 in CEF 158: models, Privacy Sandbox lists and the like), waits a year,
@@ -4726,8 +4748,8 @@ wrap_dev_tools_message_observer! {
 mod tests {
     use super::{
         DISABLED_FEATURES, Flow, ON_REQUEST, PROFILE_PREFS, SECURITY_COMPONENTS, SWITCHES, Step,
-        Trail, certificate_error, host_of, level, main_frame_site, origin_of, same_site, sent_to,
-        step,
+        Trail, certificate_error, enabled_features, host_of, level, main_frame_site, origin_of,
+        same_site, sent_to, step,
     };
     use serde_json::json;
 
@@ -4766,6 +4788,12 @@ mod tests {
     #[test]
     fn hidden_tabs_keep_five_frames() {
         assert!(DISABLED_FEATURES.contains(&"ScalableFrameEviction"));
+    }
+
+    #[test]
+    fn background_tabs_freeze_only_where_live_connections_are_spared() {
+        assert_eq!(enabled_features(true), ["InfiniteTabsFreezing"]);
+        assert!(enabled_features(false).is_empty());
     }
 
     #[test]

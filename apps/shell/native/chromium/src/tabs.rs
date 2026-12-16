@@ -118,6 +118,14 @@ pub(crate) fn available() -> bool {
     api().is_some()
 }
 
+/// Whether the framework spares a page with a live connection (a WebSocket, WebTransport) from freezing:
+/// a build with `chromium/patches/page-live-connections.patch`, which says so.
+pub(crate) fn freezing_spares_live_connections() -> bool {
+    library().is_some_and(|handle| {
+        symbol(handle, c"bark_cef_freezing_spares_live_connections").is_some()
+    })
+}
+
 /// The string the patch gave, freed.
 fn take(api: &Api, value: *mut c_char) -> Option<String> {
     if value.is_null() {

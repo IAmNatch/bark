@@ -183,10 +183,16 @@ Of Chromium's memory policies, Bark has one so far:
   instant switch back: about 21 MB for a 1440×900 window on a Retina display, up to 59 MB for a full-screen 5K
   one. Chromium keeps five such frames in total per browser and doubles that when memory is plentiful
   (`ScalableFrameEviction`); Bark turns the doubling off.
-- **Freezing background tabs: not yet** ([#113](https://github.com/Makisuo/bark/issues/113)). Chromium's
-  `InfiniteTabsFreezing` is off in Chrome itself, freezes a tab with no grace period once five are more recent,
-  and knows nothing of what Bark keeps running (a tab an agent drives, media playing muted, an outstanding
-  `fetch` or upload). Bark's own sleep (Memory Saver, [Settings](settings.md)) is what frees background tabs.
+- **Freezing background tabs: work in progress** ([#113](https://github.com/Makisuo/bark/issues/113), not
+  ready to ship). Background tabs past the five used last are frozen (`InfiniteTabsFreezing`): their timers
+  and scripts stop, and they thaw for a few seconds each minute. A page that plays sound, captures, holds a
+  Web Lock, uses WebRTC or a device, or may notify keeps running, as in Chrome, and so does one that has
+  opened a WebSocket or WebTransport connection (`chromium/patches/page-live-connections.patch`): a freeze
+  would close its socket. Chromium marks such a page for good once it opens one, so it keeps running until it
+  navigates, even after the socket closes. The feature is on only in a CEF built with that patch, which says
+  so (`bark_cef_freezing_spares_live_connections`), so a framework built before it freezes nothing. What it
+  still lacks before it ships (Bark's in-use pages, outstanding requests, Chrome's grace period) is listed
+  in #113. Bark's own sleep (Memory Saver, [Settings](settings.md)) still applies on top.
 - **Aperitif helpers: not yet.** Chrome's newer helper apps ("… Helper (Aperitif …)") link the framework at
   launch instead of loading it with `dlopen`, so its 12 MB `__DATA_CONST` stays clean and shared in every page,
   GPU and utility process. CEF turns the feature off on purpose
