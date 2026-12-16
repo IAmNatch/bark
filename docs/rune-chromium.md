@@ -236,6 +236,20 @@ Fixes Bark carries in Chromium (`chromium/patches/series`), each explained in it
 All three take a CEF built with them: until `chromium/cef-build.json` names one, Bark's Chromium behaves as
 before.
 
+## Next engine
+
+CEF 158.0.7 rebuilt on Chromium 158.0.8127.137 (`cef-158.0.7-bark.5`, see
+[Build CEF](chromium-embedder.md)) closes most of the gap, but not all of it: CEF has no branch for Chromium
+159, and 158's last tags still lack Critical and High fixes Chrome stable has shipped. So the engine check
+stays red on it, and the old-engine override (`allow_old_engine`, `BARK_ALLOW_OLD_ENGINE`) stays on by
+default.
+
+The next engine is CEF's 8195 branch on Chromium 160, tagged `cef-160.x.y-bark.1` once built. Bark's patches
+move to it then, and the override's default flips to off in `scripts/release.sh` and
+`.github/workflows/release.yaml`, so a release without Chrome stable's Critical and High fixes stops again.
+The engine updates issue (opened and kept current every hour by `engine-updates.yaml`) tracks when CEF's
+8195 branch is ready.
+
 ## Stage 5: extensions and agents
 
 Extensions are back on Chromium pages (done, with limits). CEF 158 has no extension API of its own, and

@@ -107,9 +107,11 @@ only older than stable, or a newer build on an early rollout opens the issue bel
 before it tags; `scripts/release.sh` runs it first on `origin/<ref>`'s engine, so it says so before the workflow
 starts. Both always print the report. With `allow_old_engine` (`BARK_ALLOW_OLD_ENGINE=1` for `scripts/release.sh`,
 which passes it on) a failure lets the release through, and the release notes get a line saying it was made past
-the check. **That is the default for now**: Bark's CEF lacks Critical and High fixes until it is rebuilt on a newer
-Chromium. The change that moves `chromium/cef-build.json` to that build turns the default off again (`default:
-false` in `.github/workflows/release.yaml`, `BARK_ALLOW_OLD_ENGINE:-0` in `scripts/release.sh`), so a failure
+the check. **That is the default for now**: Bark's CEF lacks Critical and High fixes, and still will on
+158.0.8127.137 (`cef-158.0.7-bark.5`), until it is built on Chromium 160 (CEF's 8195 branch,
+[Next engine](rune-chromium.md#next-engine)). The change that moves `chromium/cef-build.json` to that build turns
+the default off again (`default: false` in `.github/workflows/release.yaml`, `BARK_ALLOW_OLD_ENGINE:-0` in
+`scripts/release.sh`), so a failure
 stops the release unless `BARK_ALLOW_OLD_ENGINE=1` is given (`true` and `yes` count too; anything else is off).
 `BARK_ENGINE_SECURITY_DATA=<dir>` reads saved copies of Google's data and Chromium's tags and logs instead
 (`apps/shell/src/fixtures/engine-security`, which the script's test runs on). Every hour the Engine updates workflow (`.github/workflows/engine-updates.yaml`) runs it with `--issue`,
