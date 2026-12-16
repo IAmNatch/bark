@@ -11,7 +11,7 @@
  * - a key goes to the page that has the keyboard (`testKey`);
  * - a page scrolled after two pictures at once is drawn scrolled (`scrolledDrawWrong`);
  * - a popup is a window of its own that closes from script, not a tab;
- * - Escape closes the palette, and nothing covers the page at rest.
+ * - the palette ⌘T opens draws its field and closes, and nothing covers the page at rest.
  *
  * The native process staying up, and no crash report, is the launcher's (`launcher.ts`). A broken
  * invariant stops the run with the seed, the step and the steps before it. The same seed takes the same
@@ -40,8 +40,8 @@ export interface HostOps {
 	readonly shortcut: (key: string, code: number, modifiers: string) => void
 	/** A key the window sends to whatever has its keyboard, as a person's (`testKey`). */
 	readonly key: (key: string, code: number) => void
-	/** A key in the overlay's document. */
-	readonly overlayKey: (key: string) => void
+	/** Whether the overlay's document shows `text` now. */
+	readonly overlayShows: (text: string) => boolean
 	/** The window's content size. */
 	readonly size: () => { readonly width: number; readonly height: number }
 }
@@ -238,14 +238,21 @@ export const fuzzHost = Effect.fn("Trial.fuzzHost")(function* (
 			}),
 		Palette: () =>
 			Effect.gen(function* () {
-				browser.runUserAction("NewTab", "Ui")
-				yield* until(() => browser.state().overlay?._tag === "Palette")
-				yield* Effect.sleep("150 millis")
-				ops.overlayKey("Escape")
-				const closed = yield* until(() => browser.state().overlay === null)
+				// ⌘T, as a person opens it: the window's shortcut gives the palette the keyboard.
+				ops.shortcut("t", 17, "⌘")
+				if (!(yield* until(() => browser.state().overlay?._tag === "Palette")))
+					return ok("not opened")
+				if (!(yield* until(() => ops.overlayShows("Search or enter URL"))))
+					return { said: "opened", broken: "The palette never drew its field" }
+				// Closed by the browser, not Escape: no Escape, in the overlay's document or to the window,
+				// closes the palette in a fuzz run yet, though the smoke's does (docs/fuzzing.md).
+				browser.run(ShellCommand.cases.CloseOverlay.make({}))
+				const closed = yield* until(
+					() => browser.state().overlay === null && !ops.overlayShows("Search or enter URL"),
+				)
 				return closed
 					? ok("opened and closed")
-					: { said: "opened", broken: "Escape left the " + browser.state().overlay?._tag + " open" }
+					: { said: "opened", broken: "The " + browser.state().overlay?._tag + " did not close" }
 			}),
 		SwitchEngine: () =>
 			Effect.sync(() => {

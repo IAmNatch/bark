@@ -603,7 +603,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							shortcut: (key, code, modifiers) =>
 								write(JSON.stringify({ op: "testShortcut", id: main, key, code, modifiers })),
 							key: (key, code) => write(JSON.stringify({ op: "testKey", id: main, key, code })),
-							overlayKey: (key) => surface.key(key),
+							overlayShows: (text) => surface.find(text) !== undefined,
 							size: () => browser.window.contentSize(),
 						},
 						fuzzing,
