@@ -116,8 +116,85 @@ const colorsOf = (info: unknown): ReadonlyArray<string> => {
 	return Option.toArray(midTone).map(hexOf)
 }
 
-/** What a web page can be opened from; Arc also saves notes, easels and its own pages, which Bark cannot. */
-const isWebUrl = (url: string) => /^https?:\/\//i.test(url)
+/** The schemes of the pages a pinned tab comes over at: the web, files, and extensions' own pages. */
+const IMPORTED_SCHEMES = new Set(["http", "https", "file", "chrome-extension"])
+
+/**
+ * Whether a tab saved at `url` comes over: a web page, a `file:` page or an extension's page, which open
+ * again in Bark as they did in Arc. Everything else stays behind: what was never a page to keep (a blank
+ * or new tab page), what went with Arc (`blob:`, `filesystem:`, Arc's own `arc:` pages, which open as
+ * nothing in Bark), and whatever would run as a page Bark never chose to load (`data:`, `javascript:`,
+ * `view-source:`, `chrome:` and `devtools:` pages, Bark's own `bark:` ones).
+ */
+export const keepsImportedAddress = (url: string): boolean => {
+	// As the URL parser reads it (`parsedText` in `packages/protocol/src/address.ts`): `java\nscript:` is
+	// `javascript:`.
+	// oxlint-disable-next-line eslint/no-control-regex -- WHATWG URL trimming strips C0 controls (U+0000..U+0020).
+	const address = url.replace(/^[\u0000- ]+|[\u0000- ]+$/g, "").replace(/[\t\n\r]/g, "")
+	const page = /^([a-z][a-z0-9+.-]*):\/\/[^\s]/i.exec(address)
+	return page !== null && IMPORTED_SCHEMES.has(page[1]?.toLowerCase() ?? "")
+}
+
+/**
+ * The shares Arc keeps of a split's panes (`itemWidthFactors`), alternating a pane's id with its share;
+ * none when what it kept is not that.
+ *
+ * BOUNDARY: `view` is a split's `splitView` from Arc's file.
+ */
+const sharesOf = (view: unknown): ReadonlyMap<string, number> => {
+	const shares = new Map<string, number>()
+	const factors = decodeJson(view).pipe(
+		Option.map((each) => each["itemWidthFactors"]),
+		Option.filter(Array.isArray),
+		Option.getOrElse((): ReadonlyArray<unknown> => []),
+	)
+	for (let at = 0; at + 1 < factors.length; at += 2) {
+		const id = factors[at]
+		const share = factors[at + 1]
+		if (typeof id === "string" && typeof share === "number" && Number.isFinite(share) && share > 0)
+			shares.set(id, share)
+	}
+	return shares
+}
+
+/**
+ * The least share of the width an imported pane gets: Bark keeps a dragged pane at `MIN_PANE_WIDTH`
+ * (240 points), about a tenth of a page on a laptop, and a pane Arc left thinner would be a sliver.
+ */
+const MIN_IMPORTED_SHARE = 0.1
+
+/**
+ * A split's panes' shares of the width, adding up to 1, from what Arc kept of each (`null` for none):
+ * the panes Arc kept no share for split what the others leave evenly, with nothing sensible kept, even,
+ * and no pane under `MIN_IMPORTED_SHARE`, the others giving it the room in proportion.
+ */
+export const splitSizes = (shares: ReadonlyArray<number | null>): Array<number> => {
+	if (shares.length === 0) return []
+	const even = shares.map(() => 1 / shares.length)
+	const usable = shares.map((share) =>
+		share !== null && Number.isFinite(share) && share > 0 ? share : null,
+	)
+	const known = usable.filter((share): share is number => share !== null)
+	const missing = shares.length - known.length
+	const total = known.reduce((sum, share) => sum + share, 0)
+	if (known.length === 0 || (missing > 0 && total >= 1)) return even
+	const rest = missing === 0 ? 0 : (1 - total) / missing
+	const filled = usable.map((share) => share ?? rest)
+	const sum = filled.reduce((acc, share) => acc + share, 0)
+	const sizes = filled.map((share) => share / sum)
+	if (MIN_IMPORTED_SHARE * sizes.length > 1) return even
+	// Each pane under the least takes the least, and the rest share what is left in their proportions,
+	// which can take another under it in turn.
+	const least = new Set<number>()
+	for (;;) {
+		const free = 1 - MIN_IMPORTED_SHARE * least.size
+		const others = sizes.reduce((acc, size, at) => (least.has(at) ? acc : acc + size), 0)
+		const next = sizes.map((size, at) => (least.has(at) ? MIN_IMPORTED_SHARE : (size / others) * free))
+		const under = next.findIndex((size, at) => !least.has(at) && size < MIN_IMPORTED_SHARE)
+		if (under === -1) return next
+		least.add(under)
+	}
+}
 
 /**
  * The library in Arc's sidebar file, or `null` when the text is not one. `faviconFor` gives an item's
@@ -159,7 +236,7 @@ export const parseArcSidebar = (
 			const tab = decodeTab(child.data["tab"])
 			if (Option.isSome(tab)) {
 				const url = tab.value.savedURL ?? ""
-				if (!isWebUrl(url)) return []
+				if (!keepsImportedAddress(url)) return []
 				const title = child.title ?? tab.value.savedTitle ?? ""
 				return [
 					{
@@ -170,6 +247,18 @@ export const parseArcSidebar = (
 						folders,
 					},
 				]
+			}
+			// A split view is a row of its tabs, its panes in Arc's order; a split left with one tab is that
+			// tab, and one Arc kept with none is nothing.
+			const splitView = child.data["splitView"] ?? null
+			if (splitView !== null || (child.data["tabGroup"] ?? null) !== null) {
+				const panes = tabsUnder(child.id, folders, seen)
+				if (splitView === null || panes.length < 2) return panes
+				const shares = sharesOf(splitView)
+				return panes.map((pane) => ({
+					...pane,
+					split: { id: child.id, share: shares.get(pane.id) ?? null },
+				}))
 			}
 			const list = decodeList(child.data["list"])
 			// A live folder (GitHub pull requests, issues) is filled by Arc from a feed, not saved by the user.
@@ -235,7 +324,8 @@ export const spaceHomes = <P extends { readonly name: string }>(
 
 /**
  * The tabs to open for what the user chose, Favorites first and then each chosen space's pinned tabs, in
- * Arc's order of spaces. A URL comes once to each place it goes, and not at all where Bark has it:
+ * Arc's order of spaces. A URL comes once to each place it goes (twice only as two panes of one split), and
+ * not at all where Bark has it:
  * `takenIn` gives the URLs already in the place Favorites (`null`) or a space (its id) go to, the same set
  * for two that go to one profile. They keep Arc's titles and icons, which the sidebar shows until each is
  * first visited. `skipped` is how many were left out for being there.
@@ -250,13 +340,18 @@ export const importPlan = (
 	readonly skipped: number
 } => {
 	let skipped = 0
+	// A URL in two panes of one split comes twice, as Arc shows it: the panes are one row.
+	const paneOf = new Map<string, string>()
 	const take = (items: ReadonlyArray<ArcItem>, taken: Set<string>) =>
 		items.flatMap((item) => {
+			const split = item.split?.id
+			if (split !== undefined && paneOf.get(item.url) === split) return [item]
 			if (taken.has(item.url)) {
 				skipped += 1
 				return []
 			}
 			taken.add(item.url)
+			if (split !== undefined) paneOf.set(item.url, split)
 			return [item]
 		})
 	const favorites = selection.favorites ? take(library.favorites, takenIn(null)) : []

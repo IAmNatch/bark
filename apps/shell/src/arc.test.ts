@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { FolderId, TabId } from "@bark/protocol"
-import { importPlan, parseArcSidebar, spaceHomes } from "./arc.ts"
+import { importPlan, keepsImportedAddress, parseArcSidebar, spaceHomes, splitSizes } from "./arc.ts"
 import { type PinnedTree, placeInPath } from "@bark/browser-state/pinned"
 
 const tab = (id: string, url: string, title: string | null = null) => [
@@ -57,7 +57,7 @@ const file = JSON.stringify({
 					...tab("spec", "https://spec.example", "The spec"),
 					...list("inner", "Drafts", ["draft"]),
 					...tab("draft", "https://draft.example"),
-					...tab("note", "arc://note/1"),
+					...tab("note", "about:blank"),
 					...tab("loose", "https://mail.example"),
 					...container("home-pinned", []),
 				],
@@ -81,7 +81,7 @@ describe("parseArcSidebar", () => {
 		])
 	})
 
-	it("gives each tab the folders it is in, keeps renamed titles, and drops live folders and pages not on the web", () => {
+	it("gives each tab the folders it is in, keeps renamed titles, and drops live folders and blank pages", () => {
 		const work = library?.spaces[0]
 		expect(work?.pinned.map(({ url, title, folders }) => ({ url, title, folders }))).toEqual([
 			{ url: "https://spec.example", title: "The spec", folders: [{ id: "docs", name: "Docs" }] },
@@ -233,4 +233,149 @@ describe("Arc for Windows' sidebar", () => {
 			["Saved news", []],
 		])
 	})
+})
+
+describe("Arc's split views", () => {
+	const text = readFileSync(join(import.meta.dirname, "fixtures", "StorableSidebar.splits.json"), "utf8")
+	const pinned = parseArcSidebar(text, () => null)?.spaces[0]?.pinned ?? []
+
+	it("come over as their panes in Arc's order, each marked with its split and its share", () => {
+		expect(
+			pinned.map(({ url, split, folders }) => [url, split, folders.map(({ name }) => name)]),
+		).toEqual([
+			["https://example.com/docs", { id: "work-split", share: 0.3835 }, []],
+			["https://example.com/tracker", { id: "work-split", share: 0.6165 }, []],
+			["https://example.com/board", { id: "work-vsplit", share: 0.5 }, ["Projects"]],
+			["https://example.com/specs", { id: "work-vsplit", share: null }, ["Projects"]],
+			["https://example.com/chat", { id: "work-vsplit", share: null }, ["Projects"]],
+			["https://example.com/alone", undefined, []],
+			["file:///Users/fixture/notes.html", undefined, []],
+			["chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html", undefined, []],
+		])
+	})
+
+	it("give the panes Arc kept no share for what the others leave, evenly", () => {
+		expect(splitSizes([0.3835, 0.6165])).toEqual([0.3835, 0.6165])
+		expect(splitSizes([0.5, null, null])).toEqual([0.5, 0.25, 0.25])
+		expect(splitSizes([null, null])).toEqual([0.5, 0.5])
+		expect(splitSizes([1.2, null])).toEqual([0.5, 0.5])
+		expect(splitSizes([2, 6])).toEqual([0.25, 0.75])
+		expect(splitSizes([0, 0.5])).toEqual([0.5, 0.5])
+		expect(splitSizes([-0.5, 1.5])).toEqual([0.5, 0.5])
+	})
+
+	it("give no pane less than a tenth of the width, the others making room in proportion", () => {
+		const rounded = (sizes: ReadonlyArray<number>) => sizes.map((size) => Number(size.toFixed(4)))
+		expect(rounded(splitSizes([0.999, null]))).toEqual([0.9, 0.1])
+		expect(rounded(splitSizes([0.02, 0.18, 0.8]))).toEqual([0.1, 0.1653, 0.7347])
+		expect(rounded(splitSizes([0.01, 0.01, 0.98]))).toEqual([0.1, 0.1, 0.8])
+	})
+
+	it("bring a URL open in two panes of one split twice, and still once elsewhere", () => {
+		const pane = (id: string, url: string) => ({
+			id,
+			url,
+			title: url,
+			favicon: null,
+			folders: [],
+			split: { id: "split", share: null },
+		})
+		const plan = importPlan(
+			{
+				favorites: [],
+				spaces: [
+					{
+						id: "work",
+						title: "Work",
+						icon: null,
+						colors: [],
+						pinned: [
+							pane("a", "https://same.example"),
+							pane("b", "https://same.example"),
+							{ id: "c", url: "https://same.example", title: "", favicon: null, folders: [] },
+						],
+					},
+				],
+			},
+			{ favorites: false, spaceIds: ["work"], cookies: false, extensionIds: [] },
+			() => new Set(),
+		)
+		expect(plan.spaces[0]?.pinned.map(({ id }) => id)).toEqual(["a", "b"])
+		expect(plan.skipped).toBe(1)
+	})
+
+	it("read a split Arc kept no widths for at even widths, and flatten a tab group into its tabs", () => {
+		const sidebar = (data: Readonly<Record<string, unknown>>) =>
+			JSON.stringify({
+				sidebar: {
+					containers: [
+						{
+							spaces: ["s", { id: "s", containerIDs: ["pinned", "p"] }],
+							items: [
+								...container("p", ["group"]),
+								"group",
+								{ id: "group", title: null, childrenIds: ["a", "b"], data },
+								...tab("a", "https://a.example"),
+								...tab("b", "https://b.example"),
+							],
+						},
+					],
+				},
+			})
+		const panes = (data: Readonly<Record<string, unknown>>) =>
+			parseArcSidebar(sidebar(data), () => null)?.spaces[0]?.pinned.map(({ url, split }) => [
+				url,
+				split,
+			])
+		expect(panes({ splitView: { itemWidthFactors: null, focusItemID: null } })).toEqual([
+			["https://a.example", { id: "group", share: null }],
+			["https://b.example", { id: "group", share: null }],
+		])
+		for (const splitView of [{ itemWidthFactors: {} }, { itemWidthFactors: "0.5" }, "kept oddly"])
+			expect(panes({ splitView })).toEqual([
+				["https://a.example", { id: "group", share: null }],
+				["https://b.example", { id: "group", share: null }],
+			])
+		expect(panes({ tabGroup: {} })).toEqual([
+			["https://a.example", undefined],
+			["https://b.example", undefined],
+		])
+	})
+})
+
+describe("keepsImportedAddress", () => {
+	it.each([
+		"https://example.com/",
+		"file:///Users/fixture/notes.html",
+		"chrome-extension://abcdefghijklmnopabcdefghijklmnop/options.html",
+		"HTTPS://EXAMPLE.COM/",
+		"http://newtab/",
+	])("keeps %s", (url) => expect(keepsImportedAddress(url)).toBe(true))
+
+	it.each([
+		"",
+		" about:blank ",
+		"about:newtab",
+		"chrome://newtab/",
+		"blob:https://example.com/5b1e",
+		"arc://boosts",
+		"javascript:alert(1)",
+		"bark://settings",
+		"bark-widget://runtime/",
+		"bark-mod-ui://panel/",
+		"\u0001bark://settings",
+		"java\nscript:alert(1)",
+		"chrome://new-tab-page/",
+		"about:blank#top",
+		"data:text/html,<script>alert(1)</script>",
+		"DATA:text/html;base64,PHNjcmlwdD4=",
+		"vbscript:msgbox(1)",
+		"filesystem:https://example.com/temporary/a",
+		"view-source:https://example.com/",
+		"chrome://crash",
+		"chrome://gpucrash",
+		"devtools://devtools/bundled/inspector.html",
+		"mailto:someone@example.com",
+		"foo",
+	])("leaves out %j", (url) => expect(keepsImportedAddress(url)).toBe(false))
 })

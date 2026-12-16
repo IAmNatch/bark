@@ -157,7 +157,7 @@ import { popupBounds } from "./extension-popup.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
-import { importPlan, spaceHomes } from "./arc.ts"
+import { importPlan, spaceHomes, splitSizes } from "./arc.ts"
 import { Arc } from "./arc-import.ts"
 import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
@@ -5067,6 +5067,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					for (const { space, pinned: items } of plan.spaces) {
 						const owner = homeOf(space.id)
 						if (!profiles.includes(owner)) continue
+						// Arc's split views come over as splits of the panes that came, in Arc's order.
+						const panes = new Map<string, Array<{ tab: TabId; share: number | null }>>()
 						for (const item of items) {
 							const tab = addSleepingTab(owner, "Pinned", item)
 							owner.dispatch({
@@ -5075,7 +5077,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									FolderId.make(randomUUID()),
 								),
 							})
+							if (item.split !== undefined)
+								panes.set(item.split.id, [
+									...(panes.get(item.split.id) ?? []),
+									{ tab, share: item.split.share },
+								])
 						}
+						for (const each of panes.values()) {
+							const shown = each.slice(0, MAX_SPLIT_TABS)
+							owner.dispatch({
+								_tag: "Join",
+								split: {
+									id: SplitId.make(randomUUID()),
+									tabs: shown.map(({ tab }) => tab),
+									sizes: splitSizes(shown.map(({ share }) => share)),
+								},
+							})
+						}
+						// A split's first pane may be on screen already (a profile that had no tab): the rest
+						// of the split comes on screen with it.
+						if (panes.size > 0 && owner === profile) showTabs()
 						pinned += items.length
 					}
 				}
