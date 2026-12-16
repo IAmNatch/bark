@@ -95,7 +95,7 @@ const browser: BrowserState = {
 	groups: [],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 0,
 	folders: [],
 	renamingFolder: null,
@@ -104,6 +104,7 @@ const browser: BrowserState = {
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [],
@@ -111,6 +112,7 @@ const browser: BrowserState = {
 	defaultBrowserRoute: "Direct",
 	usageSharing: true,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
 	platform: "darwin",
@@ -325,6 +327,7 @@ describe("archived tabs in the palette", () => {
 		...browser,
 		archive: {
 			after: "12Hours",
+			littleAfter: "6Hours",
 			tabs: [
 				archived("a", "Effect Docs", "https://effect.website/docs"),
 				archived("b", "Arc Browser", "https://arc.net/"),

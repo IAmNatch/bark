@@ -11,6 +11,9 @@ the engine and zoom. The engine's row, where Chromium and WebKit share the windo
 page is WebKit's, and a press moves the site and the tab to the other engine; a site kept in WebKit after its
 Widevine failed is taken back to Chromium here, and stays there ([Protected media in
 WebKit](media.md#protected-media-in-webkit)).
+While [ad and tracker blocking](content-blocking.md) is on, **Block trackers** comes first in its Settings:
+it counts what a Chromium page blocked (a WebKit page shows only that it is on), and turning it off pauses
+blocking on the site and loads the page again.
 Its "…" opens the rest (clearing the site's data, resetting its permissions, actual size, reloading
 without the cache, the page's source) as a menu over the popover. Like a tab's and a folder's menu in the
 sidebar, it is Bark's own (`Menu.ts`), not the system's: the arrow keys, Home, End, Enter and Space move
@@ -26,7 +29,9 @@ three states, and a press on the row moves it to the next:
   appearance and light in Light appearance, so the web follows the system as Bark's own theme can. Settings ▸
   Appearance ▸ **Darken sites in Dark appearance** (on by default, `darkenInDarkAppearance` in `layout.json`)
   turns that off, and then Auto is always light. Every page set to Auto is told again as the appearance or the
-  switch changes.
+  switch changes, a page on its way somewhere for where it is going. At launch the tabs Bark restores wait
+  (two seconds at most) for the window to say how the system looks, so an Auto site in Dark appearance does
+  not start light.
 - **On**: dark in both appearances.
 - **Off**: light in both appearances.
 

@@ -17,6 +17,7 @@ import {
 	APP_ICONS,
 	AppIcon,
 	AddressBarPlace,
+	type BlockingSubscription,
 	ARCHIVE_AFTER,
 	MEMORY_SAVER,
 	MemorySaver,
@@ -24,6 +25,9 @@ import {
 	memorySaverLabel,
 	ArchiveAfter,
 	archiveAfterLabel,
+	LITTLE_ARC_ARCHIVE_AFTER,
+	LittleArcArchiveAfter,
+	littleArcArchiveAfterLabel,
 	BrowserState,
 	hasOverlay,
 	BrowsingData,
@@ -208,6 +212,7 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
 	ClickedAddressBar: { place: AddressBarPlace },
 	ClickedArchiveAfter: { after: ArchiveAfter },
+	ClickedLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
 	ClickedMemorySaver: { mode: MemorySaver },
 	ClickedTheme: { id: ThemeId },
 	ClickedDeleteTheme: { id: ThemeId },
@@ -240,6 +245,9 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedCancelRemove: {},
 	ClickedStopAgents: {},
 	ClickedUsageSharing: { enabled: Schema.Boolean },
+	ClickedContentBlocking: { enabled: Schema.Boolean },
+	ClickedBlockingList: { id: Schema.String, enabled: Schema.Boolean },
+	ClickedUpdateBlockingLists: {},
 	ClickedBetaUpdates: { enabled: Schema.Boolean },
 	ClickedPrivacyPolicy: {},
 	ClickedConfirmQuit: { confirm: Schema.Boolean },
@@ -730,6 +738,24 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 					(after) => SettingsMessage.ClickedArchiveAfter({ after }),
 				),
 			),
+			// Not in a Private profile, which keeps nothing of its pages once they close.
+			activeProfileOf(browser)?.private === true
+				? null
+				: Row(
+						h,
+						"Archive Little Arcs after",
+						"A Little Arc left alone this long closes, its page kept in the Archive.",
+						Segmented(
+							h,
+							"Archive Little Arcs after",
+							LITTLE_ARC_ARCHIVE_AFTER.map((after) => ({
+								value: after,
+								label: littleArcArchiveAfterLabel(after),
+							})),
+							browser.archive.littleAfter,
+							(after) => SettingsMessage.ClickedLittleArcArchiveAfter({ after }),
+						),
+					),
 			Row(
 				h,
 				"Archive",
@@ -927,7 +953,7 @@ const Appearance = (h: H, browser: BrowserState) => {
 				Row(
 					h,
 					"Darken sites in Dark appearance",
-					"While your Mac is in Dark appearance, draws dark the sites you have not set in their site controls.",
+					`While your ${isMac(browser) ? "Mac" : "system"} is in Dark appearance, draws dark the sites you have not set in their site controls.`,
 					Switch(
 						h,
 						"Darken sites in Dark appearance",
@@ -1776,6 +1802,74 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: SettingsModel) =>
 	)
 }
 
+const numberFormat = new Intl.NumberFormat("en-US")
+
+/** What a downloaded list's row says of it. */
+const blockingListDetail = (list: BlockingSubscription, updating: boolean): string =>
+	!list.enabled
+		? "Off. Downloaded from its publisher when turned on."
+		: list.failed
+			? list.rules === null
+				? "Could not be downloaded. Bark tries again later."
+				: `${numberFormat.format(list.rules)} rules. The last update failed, so Bark uses the copy it has.`
+			: list.rules === null
+				? updating
+					? "Downloading…"
+					: "Waiting to download."
+				: `${numberFormat.format(list.rules)} rules.`
+
+/**
+ * Bark's own ad and tracker blocking: on or off for every site, and the larger lists it downloads, which
+ * are on only when chosen here.
+ */
+const BlockingGroup = (h: H, browser: BrowserState) => {
+	const { contentBlocking: blocking } = browser
+	const anyList = blocking.subscriptions.some((list) => list.enabled)
+	return Group(h, "Ads and trackers", [
+		Row(
+			h,
+			"Block ads and trackers",
+			blocking.enabled
+				? `Blocks requests to ad and tracker domains on every site, with ${numberFormat.format(blocking.rules)} rules. Pause it for a site in its site controls.`
+				: "Pages load everything they ask for.",
+			Switch(
+				h,
+				"Block ads and trackers",
+				blocking.enabled,
+				SettingsMessage.ClickedContentBlocking({ enabled: !blocking.enabled }),
+			),
+		),
+		...(blocking.enabled
+			? [
+					...blocking.subscriptions.map((list) =>
+						Row(
+							h,
+							list.name,
+							blockingListDetail(list, blocking.updating),
+							Switch(
+								h,
+								list.name,
+								list.enabled,
+								SettingsMessage.ClickedBlockingList({ id: list.id, enabled: !list.enabled }),
+							),
+						),
+					),
+					Row(
+						h,
+						"Update lists",
+						"Bark downloads the lists you turn on again when they are a day old at launch, or a week old while it runs.",
+						h.button
+							.class("settings-button")
+							.attr("type", "button")
+							.disabled(!anyList || blocking.updating)
+							.on("click", SettingsMessage.ClickedUpdateBlockingLists())
+							.children(blocking.updating ? "Updating…" : "Update Now"),
+					),
+				]
+			: []),
+	])
+}
+
 /** Whether usage is shared, and the policy that says what that means. */
 const UsageGroup = (h: H, browser: BrowserState) =>
 	Group(h, "Usage data", [
@@ -1803,6 +1897,7 @@ const UsageGroup = (h: H, browser: BrowserState) =>
 	])
 
 const Privacy = (h: H, browser: BrowserState, model: SettingsModel) => [
+	BlockingGroup(h, browser),
 	UsageGroup(h, browser),
 	BrowsingDataGroup(h, browser, model),
 ]
@@ -2229,6 +2324,8 @@ export const SettingsNoDeps = SettingsDef.make({
 				: $.run(send(ShellCommand.cases.SetAddressBar.make({ place }))),
 		ClickedArchiveAfter: ($, { after }) =>
 			$.run(send(ShellCommand.cases.SetArchiveAfter.make({ after }))),
+		ClickedLittleArcArchiveAfter: ($, { after }) =>
+			$.run(send(ShellCommand.cases.SetLittleArcArchiveAfter.make({ after }))),
 		ClickedMemorySaver: ($, { mode }) =>
 			$.model.browser?.memorySaver === mode
 				? $.model
@@ -2346,6 +2443,11 @@ export const SettingsNoDeps = SettingsDef.make({
 				? $.run(send(ShellCommand.cases.SetShortcutPriority.make({ id, priority })))
 				: $.model,
 		ClickedResetShortcut: ($, { id }) => $.run(send(ShellCommand.cases.ResetShortcut.make({ id }))),
+		ClickedContentBlocking: ($, { enabled }) =>
+			$.run(send(ShellCommand.cases.SetContentBlocking.make({ enabled }))),
+		ClickedBlockingList: ($, { id, enabled }) =>
+			$.run(send(ShellCommand.cases.SetBlockingList.make({ id, enabled }))),
+		ClickedUpdateBlockingLists: ($) => $.run(send(ShellCommand.cases.UpdateBlockingLists.make({}))),
 		ClickedConfirmQuit: ($, { confirm }) =>
 			$.run(send(ShellCommand.cases.SetConfirmQuit.make({ confirm }))),
 		ClickedDarkenInDarkAppearance: ($, { enabled }) =>

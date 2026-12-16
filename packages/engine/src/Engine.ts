@@ -139,6 +139,14 @@ export interface ContextMenuRequest {
 	readonly selection: string
 }
 
+/** The modifier keys held as a mouse button went down, named as a Mac's are. */
+export interface PressKeys {
+	readonly shift: boolean
+	readonly alt: boolean
+	readonly meta: boolean
+	readonly ctrl: boolean
+}
+
 export type PageEvent = Data.TaggedEnum<{
 	StartedLoading: {}
 	StoppedLoading: {}
@@ -183,8 +191,13 @@ export type PageEvent = Data.TaggedEnum<{
 	ContextMenu: { readonly request: ContextMenuRequest }
 	/** A link the page opened as a real window (`OpenDisposition` "NewWindow") has its page. */
 	OpenedWindow: { readonly popup: Page }
-	/** A mouse button went down in the page. */
-	MouseDown: {}
+	/**
+	 * A mouse button went down in the page. `keys` are the modifier keys held, where the host says: a
+	 * person's press, which no script of the page can make (`Pressed`).
+	 */
+	MouseDown: { readonly keys?: PressKeys }
+	/** The engine blocked a request of the page's to `url` (`ContentRules`). */
+	RequestBlocked: { readonly url: string }
 	Focused: {}
 	EnteredFullScreen: {}
 	LeftFullScreen: {}
@@ -963,6 +976,40 @@ export interface ProcessGone {
 	readonly reason: string
 }
 
+/**
+ * An exception that lets a request through by its address, on the pages of the sites it names: `pattern`
+ * as filter lists write it (`||` a host and its subdomains, `|` an end, `*`, `^`), "" for every address.
+ */
+export interface ContentException {
+	readonly pattern: string
+	/** The sites, with their subdomains, whose pages it holds on; none for every site. */
+	readonly domains: ReadonlyArray<string>
+	readonly notDomains: ReadonlyArray<string>
+}
+
+/**
+ * What Bark's ad and tracker blocking asks of an engine's pages, every session's (`docs/content-blocking.md`):
+ * the domains whose requests are blocked, those let through whatever blocks them and the addresses
+ * exceptions let through; each profile's paused sites (with their subdomains), whose pages the engine
+ * neither blocks nor gives the scripts; and the two scripts every frame runs before the page's own, or ""
+ * for none: the scriptlets, in the page's world, and hiding, in a world of the engine's own. Off, all are
+ * empty.
+ */
+export interface ContentRules {
+	readonly blocked: ReadonlyArray<string>
+	readonly allowed: ReadonlyArray<string>
+	readonly exceptions: ReadonlyArray<ContentException>
+	/** Paused sites, by profile id. */
+	readonly paused: Readonly<Record<string, ReadonlyArray<string>>>
+	readonly pageScript: string
+	readonly isolatedScript: string
+	/**
+	 * Rules given while others are being read (the downloaded lists' copies at launch), which follow soon:
+	 * the engine keeps what it made for other rules, so the ones that follow need not be made again.
+	 */
+	readonly provisional?: boolean
+}
+
 export interface EngineDefinition {
 	/** The engine's name and version, for the About panel. */
 	readonly version: string
@@ -981,6 +1028,11 @@ export interface EngineDefinition {
 	) => Effect.Effect<Session, never, Scope.Scope>
 	/** Answers certificate questions until the scope closes. */
 	readonly handleCertificates: (handlers: CertificateHandlers) => Effect.Effect<void, never, Scope.Scope>
+	/**
+	 * Blocks what `rules` say in every page from now on: requests at once, and the script from each page's
+	 * next document. Whether the engine counts what it blocks (`PageEvent.RequestBlocked`) is `countsBlocked`.
+	 */
+	readonly setContentRules?: (rules: ContentRules) => void
 }
 
 export interface EngineCapabilities {
@@ -988,6 +1040,8 @@ export interface EngineCapabilities {
 	readonly isolatedWorlds: boolean
 	readonly pictureInPicture: boolean
 	readonly widevine: "Unsupported" | "Pending" | "Ready"
+	/** Whether its pages say each request it blocks (`PageEvent.RequestBlocked`). */
+	readonly countsBlocked?: boolean
 	/** What else the UI offers of a page that this engine cannot do; the browser then leaves it out. */
 	readonly unsupported?: ReadonlyArray<HostFeature>
 }
@@ -1020,7 +1074,7 @@ export interface WindowHostDefinition {
 	readonly focusedWindow: () => HostWindow | undefined
 }
 export class WindowHost extends Context.Service<WindowHost, WindowHostDefinition>()("bark/WindowHost") {}
-export type UiRole = "main" | "overlay" | "little" | "mod"
+export type UiRole = "main" | "overlay" | "little" | "littleMenu" | "mod"
 export interface UiHostDefinition {
 	/**
 	 * A view for the browser's own UI: transparent, with the UI's bridge, in the UI's own session. It stays

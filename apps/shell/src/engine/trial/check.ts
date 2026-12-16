@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { createServer, type ServerResponse } from "node:http"
 import { join } from "node:path"
+import { TRIAL_SITE, TRIAL_TRACKER } from "../../blocking/content-blocking.ts"
 
 /** A small file the check site sends to be kept, not shown, for the smoke tests to find in Downloads. */
 export const CHECK_FILE = {
@@ -97,6 +98,116 @@ const formFile = (body: string) => {
 	const match = /filename="([^"]*)"\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(body)
 	return match ? `${match[1]}\n${match[2]}` : ""
 }
+/**
+ * The check site's page for Bark's ad and tracker blocking (`checkContentBlocking`): it loads a script from
+ * `tracker`, a host on the list a smoke run blocks (`TRIAL_TRACKER`), served by the check site itself, and
+ * another through `redirect`, an address on its own site that sends it on to the tracker. Its Service
+ * Worker (`worker`) fetches the tracker too, a request no page makes. Each says whether it loaded.
+ */
+export const CHECK_BLOCKING = {
+	page: "/blocking",
+	host: TRIAL_SITE,
+	tracker: "/tracker.js",
+	redirect: "/blocking-redirect.js",
+	redirected: "/tracker-redirected.js",
+	worker: "/blocking-worker.js",
+	/** An address on the check site's own host that redirects the page to the blocking page's site. */
+	hop: "/blocking-hop",
+	heading: "Blocking",
+} as const
+
+/**
+ * What the blocking page's elements and scripts came to, as it reports it in `window.barkPage` (JSON): what
+ * the trial's rules (`TRIAL_RULES`) do with blocking on, and what the page does with it paused.
+ */
+export const BLOCKING_PAGE_RESULTS = {
+	On: {
+		ad: false,
+		kept: true,
+		everywhere: true,
+		sponsored: false,
+		news: true,
+		next: false,
+		inner: false,
+		width: "7px",
+		height: "6px",
+		siteKept: true,
+		root: "false,false",
+		xpath: false,
+		firefox: true,
+		else: false,
+		flag: false,
+		parsed: "keep",
+		other: false,
+		keptTimer: true,
+	},
+	Paused: {
+		ad: true,
+		kept: true,
+		everywhere: true,
+		sponsored: true,
+		news: true,
+		next: true,
+		inner: true,
+		width: "auto",
+		height: "auto",
+		siteKept: true,
+		root: "true,true",
+		xpath: true,
+		firefox: true,
+		else: true,
+		flag: true,
+		parsed: "ad,tracker,keep",
+		other: true,
+		keptTimer: true,
+	},
+} as const
+
+const blockingPage = (
+	tracker: string,
+) => `<title>${CHECK_BLOCKING.heading}</title><h1>${CHECK_BLOCKING.heading}</h1>
+<script>window.barkTracker="waiting";window.barkFlag={on:true}</script>
+<script src="${tracker}" onerror="window.barkTracker='failed'"></script>
+<script>window.barkRedirect="waiting"</script>
+<script src="${CHECK_BLOCKING.redirect}" onerror="window.barkRedirect='failed'"></script>
+<script>
+window.barkWorker = "waiting"
+if (!("serviceWorker" in navigator)) window.barkWorker = "none"
+else navigator.serviceWorker.register("${CHECK_BLOCKING.worker}").then(() => navigator.serviceWorker.ready)
+	.then((registration) => new Promise((done) => {
+		const channel = new MessageChannel()
+		channel.port1.onmessage = (event) => done(event.data)
+		registration.active.postMessage("${tracker}", [channel.port2])
+	}))
+	.then((said) => { window.barkWorker = said }, (error) => { window.barkWorker = "none " + error.name })
+</script>
+<div class="bark-ad">ad</div><div class="bark-kept">kept</div><div class="bark-everywhere">everywhere</div>
+<div class="bark-card" id="bark-sponsored">Sponsored</div><div class="bark-card" id="bark-news">News</div>
+<div class="bark-next">next</div><div class="bark-later"><span class="bark-inner">inner</span></div>
+<div class="bark-wide">wide</div><p id="bark-x">x</p><div class="bark-site-kept">kept on the site</div>
+<div><span class="bark-up">up</span></div>
+<div class="bark-firefox">firefox</div><div class="bark-else">else</div>
+<script>
+const parsed = JSON.parse('{"ad":1,"tracker":2,"keep":3}')
+window.barkRoot = { a: true, b: true }
+setTimeout(function other() { window.barkOther = true }, 0)
+setTimeout(function keepTimer() { window.barkKeptTimer = true }, 0)
+setTimeout(function keepChecking() {
+	const shown = (selector) => getComputedStyle(document.querySelector(selector)).display !== "none"
+	const style = document.querySelector(".bark-wide").style
+	const wide = style.width
+	const high = style.height
+	window.barkPage = JSON.stringify({
+		ad: shown(".bark-ad"), kept: shown(".bark-kept"), everywhere: shown(".bark-everywhere"),
+		sponsored: shown("#bark-sponsored"), news: shown("#bark-news"), next: shown(".bark-next"), inner: shown(".bark-inner"), width: wide === "" ? "auto" : wide,
+		height: high === "" ? "auto" : high, siteKept: shown(".bark-site-kept"),
+		root: window.barkRoot.a + "," + window.barkRoot.b,
+		xpath: shown("#bark-x"), firefox: shown(".bark-firefox"), else: shown(".bark-else"),
+		flag: window.barkFlag.on, parsed: Object.keys(parsed).join(","), other: window.barkOther === true,
+		keptTimer: window.barkKeptTimer === true,
+	})
+}, 400)
+</script>`
 
 const html = (text: string) => text.replace(/[&<>"]/g, (each) => `&#${each.charCodeAt(0)};`)
 
@@ -196,6 +307,58 @@ export const serveCheck = (smoke: boolean) => {
 				"Cache-Control": "no-store",
 			})
 			response.end(CHECK_WIDEVINE.page)
+			return
+		}
+		const port = (request.socket.localPort ?? 0).toString()
+		if (request.url === CHECK_BLOCKING.page) {
+			response.writeHead(200, {
+				"Content-Type": "text/html; charset=utf-8",
+				"Cache-Control": "no-store",
+			})
+			response.end(blockingPage(`http://${TRIAL_TRACKER}:${port}${CHECK_BLOCKING.tracker}`))
+			return
+		}
+		if (request.url === CHECK_BLOCKING.tracker) {
+			response.writeHead(200, {
+				"Content-Type": "text/javascript",
+				"Cache-Control": "no-store",
+				"Access-Control-Allow-Origin": "*",
+			})
+			response.end(`window.barkTracker="loaded"`)
+			return
+		}
+		if (request.url === CHECK_BLOCKING.hop) {
+			response.writeHead(302, {
+				Location: `http://${CHECK_BLOCKING.host}:${port}${CHECK_BLOCKING.page}`,
+				"Cache-Control": "no-store",
+			})
+			response.end()
+			return
+		}
+		if (request.url === CHECK_BLOCKING.redirect) {
+			response.writeHead(302, {
+				Location: `http://${TRIAL_TRACKER}:${port}${CHECK_BLOCKING.redirected}`,
+				"Cache-Control": "no-store",
+			})
+			response.end()
+			return
+		}
+		if (request.url === CHECK_BLOCKING.redirected) {
+			response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" })
+			response.end(`window.barkRedirect="loaded"`)
+			return
+		}
+		if (request.url === CHECK_BLOCKING.worker) {
+			response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" })
+			// Asked for an address, it says whether a fetch of it came back.
+			response.end(`self.addEventListener("install", () => self.skipWaiting())
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()))
+self.addEventListener("message", (event) => {
+	fetch(event.data, { cache: "no-store" }).then(
+		() => event.ports[0].postMessage("loaded"),
+		() => event.ports[0].postMessage("failed"),
+	)
+})`)
 			return
 		}
 		if (request.url === CHECK_LINK.path) {

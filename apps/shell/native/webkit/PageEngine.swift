@@ -944,6 +944,11 @@ extension Tab {
       NSApp.isActive
       ? nil : root.flatMap { $0.hitTest($0.superview?.convert(location, from: nil) ?? location) }
     let right = cmd["right"] as? Bool == true
+    // The window takes the press itself, past the app's monitor that hears a person's (`AppHost.swift`):
+    // it is said as the monitor says it, of the page only where nothing covers it. The monitor hears no
+    // right press, so a right-click is not said.
+    let under = root.flatMap { $0.hitTest($0.superview?.convert(location, from: nil) ?? location) }
+    if !right, under?.isDescendant(of: view) == true { engineLine.emit("Pressed", id, pressKeys(keys)) }
     for type: NSEvent.EventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
       if let event = NSEvent.mouseEvent(
         with: type, location: location, modifierFlags: keys,

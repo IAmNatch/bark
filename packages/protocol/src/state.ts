@@ -11,7 +11,9 @@ import { ActionId } from "./action-id.ts"
 import { ProfileId } from "./profile.ts"
 import { ArcImport } from "./arc.ts"
 import { ChromiumImport } from "./chromium.ts"
+import { ContentBlocking } from "./content-blocking.ts"
 import { Download } from "./downloads.ts"
+import { LinkPreview } from "./link-preview.ts"
 import { LittleArc, Peek } from "./links.ts"
 import { SidePanel } from "./side-panel.ts"
 import { FolderId, PinnedFolder } from "./folders.ts"
@@ -247,6 +249,8 @@ export const BrowserState = Schema.Struct({
 	nowPlaying: Schema.Array(NowPlaying),
 	/** The page in Peek while `overlay` is `Peek`, or `null`. */
 	peek: Schema.NullOr(Peek),
+	/** The link under the pointer in a page on screen, for the capsule at the page's bottom left, or `null`. */
+	linkPreview: Schema.NullOr(LinkPreview),
 	/** The extension's side panel docked beside the page, while the profile on screen has one open. */
 	sidePanel: Schema.NullOr(SidePanel),
 	/** The browser's own menu that is open (`menu.ts`), drawn in the overlay's view, or `null`. */
@@ -268,6 +272,8 @@ export const BrowserState = Schema.Struct({
 	usageSharing: Schema.Boolean,
 	/** Whether the user has chosen whether to share usage, on the onboarding's welcome or in Settings. */
 	usageAsked: Schema.Boolean,
+	/** Bark's own ad and tracker blocking (Settings ▸ Privacy). */
+	contentBlocking: ContentBlocking,
 	/**
 	 * The toast over the bottom of the page, or `null`. It is only set while the overlay's view is fitted
 	 * to it (`toastBounds` in the shell), so an overlay that covers the window takes its place.

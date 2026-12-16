@@ -55,7 +55,7 @@ it("patches only the changed rows and keeps presses bound across moves and remov
 		expect(removed.drop).toContain(button.id)
 		expect(press({ id: button.id, kind: "click" })).toBe(false)
 		expect(shell.sent).toEqual([
-			{ _tag: "SelectTab", id: first.id },
+			{ _tag: "SelectTab", id: first.id, pressed: true },
 			{ _tag: "CloseTab", id: first.id },
 		])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
@@ -117,6 +117,73 @@ it("routes measured anchors, secondary clicks, middle clicks and resizes through
 		)
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("snaps a slow drag of the sidebar's edge to 228 with a tick, and hides it below 82 keeping the width", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		const edge = (yield* Queue.take(patches)).put.find((n) => n.attrs.class === "sidebar-edge")!
+		yield* shell.state({ ...sidebar(2), sidebarWidth: 260 })
+		yield* Queue.take(patches)
+		input({ kind: "resizeStart", id: edge.id, at: 0 })
+		// 30 points in a second: slow, and 2 from 228.
+		input({ kind: "resize", id: edge.id, x: -30, at: 1000 })
+		input({ kind: "resize", id: edge.id, x: -200, at: 2000 })
+		input({ kind: "resizeEnd", id: edge.id })
+		yield* Effect.sleep(30)
+		const sized = shell.sent.filter((c) =>
+			["ResizeSidebar", "PlayHaptic", "HideSidebarByDrag"].includes(c._tag),
+		)
+		expect(sized).toEqual([
+			{ _tag: "ResizeSidebar", width: 228 },
+			{ _tag: "PlayHaptic", pattern: "Alignment" },
+			{ _tag: "HideSidebarByDrag", width: 260 },
+		])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+/** The sidebar's labels at `sidebarWidth`, and a way to press one. */
+const sidebarLabels = (sidebarWidth: number) =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		yield* shell.state({ ...sidebar(2), sidebarWidth })
+		const { put } = yield* Queue.take(patches)
+		return { put, input, shell }
+	})
+
+it('drops the sidebar toggle and Reload into a "…" below 212 points', () =>
+	Effect.gen(function* () {
+		const wide = yield* sidebarLabels(212)
+		expect(wide.put.map((i) => i.attrs.label)).toEqual(
+			expect.arrayContaining(["Hide Sidebar", "Back", "Forward", "Reload"]),
+		)
+		expect(wide.put.some((i) => i.attrs.label === "More Navigation")).toBe(false)
+		const narrow = yield* sidebarLabels(211)
+		const labels = narrow.put.map((i) => i.attrs.label)
+		expect(labels).toEqual(expect.arrayContaining(["Back", "Forward", "More Navigation"]))
+		expect(labels).not.toContain("Reload")
+		expect(labels).not.toContain("Hide Sidebar")
+		const more = narrow.put.find((i) => i.attrs.label === "More Navigation")!
+		// Rune says where a part with an anchor was clicked by its rect, as it does for this one.
+		expect(more.attrs.anchor).toBe("1")
+		narrow.input({ kind: "click", id: more.id, rect: [150, 16, 28, 28] })
+		yield* Effect.sleep(30)
+		expect(narrow.shell.sent).toContainEqual({ _tag: "ShowNavigationMenu", x: 164, y: 30 })
+		// Its buttons stay 28 point boxes however narrow: the lights' room gives instead.
+		const back = narrow.put.find((i) => i.attrs.label === "Back")!
+		expect(back.attrs.shrink).toBeUndefined()
+		expect(wide.put.find((i) => i.attrs.label === "Back")!.attrs.shrink).toBe("1")
+		// The lights keep their whole room, which the system's or the drawn ones fill to 64 points in, and
+		// the row's gaps go: at 164, 148 points inside, the lights and three buttons just fit.
+		const row = narrow.put.find((i) => i.attrs.class?.split(" ").includes("titlebar"))!
+		expect(row.attrs.gap).toBe("0")
+		const lights = narrow.put.find((i) => i.attrs.class === "traffic-lights")!
+		expect(lights.attrs).toMatchObject({ width: "64" })
+		expect(lights.attrs.shrink).toBeUndefined()
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
 it("uses the source payload and the lower half of a tab as a drop after that tab", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell
@@ -135,6 +202,30 @@ it("uses the source payload and the lower half of a tab as a drop after that tab
 		input({ kind: "dragend", id: ids[0]! })
 		yield* Effect.sleep(30)
 		expect(shell.sent).toContainEqual({ _tag: "MoveTab", id: state.tabs[0]!.id, zone: "Today", index: 1 })
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
+
+it("ticks each time a drag in the sidebar would drop somewhere new, and not where it began", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches = yield* Queue.unbounded<Patch>()
+		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
+		yield* Queue.take(patches)
+		yield* shell.state(sidebar(4))
+		const { put } = yield* Queue.take(patches)
+		const ids = put.find((i) => i.attrs.virtual)!.children
+		const over = (row: number, y: number) =>
+			input({ kind: "dragover", id: ids[row]!, rect: [8, 195 + row * 36, 244, 36] as const, x: 60, y })
+		input({ kind: "dragstart", id: ids[0]! })
+		over(1, 5)
+		over(1, 30)
+		over(1, 31)
+		over(2, 30)
+		input({ kind: "dragend", id: ids[0]! })
+		yield* Effect.sleep(30)
+		expect(shell.sent.filter((c) => c._tag === "PlayHaptic")).toEqual([
+			{ _tag: "PlayHaptic", pattern: "Generic" },
+			{ _tag: "PlayHaptic", pattern: "Generic" },
+		])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
 it("keeps theme paint, glyphs and geometry native when the address bar moves", () =>
@@ -227,7 +318,7 @@ it("keeps paint changes at the root and rejects late presses inside a hidden sid
 		yield* shell.state(dark)
 		yield* Queue.take(patches)
 		expect(press({ id: button.id, kind: "click" })).toBe(true)
-		expect(shell.sent).toEqual([{ _tag: "SelectTab", id: state.tabs[1]!.id }])
+		expect(shell.sent).toEqual([{ _tag: "SelectTab", id: state.tabs[1]!.id, pressed: true }])
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
 it("only changes grain during a drag and refreshes the ink when the scheme changes with it", () =>

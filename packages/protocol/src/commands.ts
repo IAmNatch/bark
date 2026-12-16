@@ -4,7 +4,7 @@ import { ActionId } from "./actions.ts"
 import { SearchEngine } from "./address.ts"
 import { SearchSuggestions } from "./search-suggestions.ts"
 import { SiteSearch } from "./site-search.ts"
-import { ArchiveAfter, ArchivedTabId } from "./archive.ts"
+import { ArchiveAfter, ArchivedTabId, LittleArcArchiveAfter } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
 import { ShortcutPriority } from "./key-bindings.ts"
 import { ThemeMode } from "./color.ts"
@@ -47,8 +47,12 @@ export const ShellCommand = Schema.TaggedUnion({
 	OpenTab: { input: Schema.String },
 	/** Opens the typed address or search in a new Little Arc (⌥⌘N's palette). */
 	OpenLittleArc: { input: Schema.String },
-	/** Selects the tab, and its profile when that is not the active one. */
-	SelectTab: { id: TabId },
+	/**
+	 * Selects the tab, and its profile when that is not the active one. `pressed`: the sidebar chose it as
+	 * the button went down, so a drag of it that starts from the press takes the choice back
+	 * (`BeganTabDrag`).
+	 */
+	SelectTab: { id: TabId, pressed: Schema.optionalKey(Schema.Boolean) },
 	/**
 	 * Closes the tab. A Favorite or Pinned one keeps its place, as Arc's Close and Keep Pinned does: it
 	 * unloads and goes back to its pinned page.
@@ -211,6 +215,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	ShowFloatingSidebar: {},
 	/** The pointer went well past the floating sidebar: it slides away again. */
 	HideFloatingSidebar: {},
+	/**
+	 * The drag of the sidebar's edge went under 82: the sidebar hides, keeping `width`, the one it had when
+	 * the drag began. A `ResizeSidebar` in the same drag brings it back.
+	 */
+	HideSidebarByDrag: { width: Schema.Int },
 	/** Makes the profile the active one: the sidebar swiped or its dot was clicked. */
 	SelectProfile: { id: ProfileId },
 	/** Opens the profile's native menu (icon, colour, delete) at `x`, `y`, where it was right-clicked. */
@@ -240,6 +249,11 @@ export const ShellCommand = Schema.TaggedUnion({
 	},
 	/** Opens the rest of the active tab's site controls (site data, actual size) as a menu at `x`, `y`. */
 	ShowSiteMenu: { x: Schema.Int, y: Schema.Int },
+	/**
+	 * Opens what a narrow sidebar's top row has no room for (Reload, Hide Sidebar) as a menu at `x`, `y`,
+	 * from its "…".
+	 */
+	ShowNavigationMenu: { x: Schema.Int, y: Schema.Int },
 	SelectTheme: { id: ThemeId },
 	/**
 	 * Replaces the backdrop the active theme shows in the current appearance. A preset is never changed:
@@ -333,6 +347,7 @@ export const ShellCommand = Schema.TaggedUnion({
 	ForgetArchivedTab: { id: ArchivedTabId },
 	/** Sets how long the active profile's Today tabs may go unseen before they are archived. */
 	SetArchiveAfter: { after: ArchiveAfter },
+	SetLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
 	/** Keeps the page in Peek as a Today tab, selected, and closes Peek. */
 	OpenPeekInTab: {},
 	/** Closes the side panel on screen (its header's close button). */
@@ -342,9 +357,16 @@ export const ShellCommand = Schema.TaggedUnion({
 	CopyLittleArcUrl: { id: LittleArcId },
 	/** Moves a Little Arc's page into the main window as a Today tab, selected, and closes the Little Arc. */
 	OpenLittleArcInWindow: { id: LittleArcId },
+	/** Opens or closes a Little Arc's "Open in" menu (its ⌄, ⇧⌘O). */
+	ShowLittleArcMove: { id: LittleArcId, shown: Schema.Boolean },
+	/** What is typed in the menu's search, which picks the rows and so the menu's height. */
+	SearchLittleArcMove: { id: LittleArcId, search: Schema.String },
+	/** Moves the Little Arc's page into the profile's Today tabs in the main window. */
+	MoveLittleArc: { id: LittleArcId, profile: ProfileId },
 	/**
 	 * A tab started being dragged in the sidebar: while it is, the page takes it at its edges to show it
-	 * in Split View beside what is there (`Overlay.SplitDrop`).
+	 * in Split View beside what is there (`Overlay.SplitDrop`). A press that chose the tab as it went down
+	 * is taken back first, so the page that showed before the press shows again.
 	 */
 	BeganTabDrag: { id: TabId },
 	/** The drag ended, dropped or not; the page's edges stop taking it. */
@@ -372,6 +394,14 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetUsageSharing: { enabled: Schema.Boolean },
 	/** Opens the privacy policy (`PRIVACY_URL`) in a Little Arc, over whatever is in front. */
 	ShowPrivacyPolicy: {},
+	/** Settings ▸ Privacy ▸ Block ads and trackers, for every profile and site. */
+	SetContentBlocking: { enabled: Schema.Boolean },
+	/** Turns one of the optional lists on, which downloads it, or off, which forgets its copy. */
+	SetBlockingList: { id: Schema.String, enabled: Schema.Boolean },
+	/** Downloads every optional list that is on again now. */
+	UpdateBlockingLists: {},
+	/** Pauses blocking on the active tab's site, or resumes it, and reloads the page. */
+	ToggleSiteBlocking: {},
 	/** Moves navigation and the address to `place` (`Unified` is ignored on macOS). */
 	SetAddressBar: { place: AddressBarPlace },
 	/** Makes the window's backdrop this solid; the shell clamps it (`clampWindowOpacity`). */

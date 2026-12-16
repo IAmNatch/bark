@@ -60,6 +60,15 @@ export const wordsOf = (
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
 		Match.when("PausedMedia", () => ({ glyph: "pause-solid" as const, text: pausedText(count ?? 0) })),
+		Match.when("HidSidebar", () => ({
+			glyph: "sidebar" as const,
+			// Arc says "You can use ⌘S to easily show and hide your Sidebar!", which overflows the toast. The
+			// keys are Toggle Sidebar's as bound (`keys`); with none bound, its menu still has it.
+			text:
+				keys === undefined
+					? "The View menu shows the Sidebar"
+					: `${shortcutText(keys, mac)} shows and hides the Sidebar`,
+		})),
 		Match.when("Zoomed", () => ({ glyph: "zoom" as const, text: `${zoom ?? 100}%` })),
 		// A Use Both shortcut the page kept: its next press is Bark's while this shows.
 		Match.when("PressAgain", () => ({

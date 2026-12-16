@@ -109,7 +109,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 2,
 	folders: [
 		{
@@ -135,6 +135,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [
@@ -148,12 +149,14 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 			canGoBack: false,
 			canGoForward: false,
 			toast: null,
+			move: null,
 		},
 	],
 	defaultBrowser: true,
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false } as never,
 	usageSharing: false,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,

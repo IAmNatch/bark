@@ -11,6 +11,7 @@ import { constVoid } from "effect/Function"
 import { createHash, randomBytes } from "node:crypto"
 import {
 	type CertificateHandlers,
+	type ContentRules,
 	type CookieDetails,
 	Engine,
 	type EngineCapabilities,
@@ -103,6 +104,13 @@ export interface EngineHooks {
 	 * default, the renderer of each page whose host says it crashed (`Crash`).
 	 */
 	readonly processesGone?: EngineDefinition["processesGone"]
+	/**
+	 * The fields of the `blocking` command that gives the engine's pages Bark's ad and tracker blocking, in
+	 * the form its native side reads, made from the browser's folder (`root`); by default the rules as they
+	 * are. The engine counts what it blocks when it says so (`countsBlocked`).
+	 */
+	readonly contentRules?: (rules: ContentRules, root: string) => Readonly<Record<string, unknown>>
+	readonly countsBlocked?: boolean
 }
 
 /** What an engine's extensions have of the profile's session they run in (`EngineHooks.extensions`). */
@@ -208,12 +216,48 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 				},
 				() => certificates,
 			)
+			/** The rules the native side last heard in full. */
+			let sent: ContentRules | undefined
+			/**
+			 * The rules for every page; only the paused sites when they alone changed (`ContentBlocking` keeps
+			 * the same lists and scripts), so a pause sends no list or script again.
+			 */
+			const sendRules = (rules: ContentRules) => {
+				const pausedAlone =
+					sent !== undefined &&
+					sent.blocked === rules.blocked &&
+					sent.allowed === rules.allowed &&
+					sent.exceptions === rules.exceptions &&
+					sent.pageScript === rules.pageScript &&
+					sent.isolatedScript === rules.isolatedScript
+				if (pausedAlone) {
+					transport.send({ op: "blockingPaused", id: 0, paused: rules.paused })
+					return
+				}
+				sent = rules
+				transport.send({ op: "blocking", id: 0, ...(hooks.contentRules?.(rules, root) ?? rules) })
+			}
+			/**
+			 * The blocking rules given before the engine made a page, sent again in full with its first: a native
+			 * side that starts its engine with its first window may not have heard them, so the pause-only
+			 * update would not do.
+			 */
+			let rulesBeforePages: ContentRules | undefined
+			let madePage = false
 			/** A page in the profile's session, which the session closes with it. */
 			const create = (
 				profile: string,
 				extensionPopup?: { extension: string; page: number },
 				extensionTab = false,
 			) => {
+				if (!madePage) {
+					madePage = true
+					if (rulesBeforePages !== undefined) {
+						sent = undefined
+						sendRules(rulesBeforePages)
+					}
+					rulesBeforePages = undefined
+				}
 				const view: View = views.create(profile, {
 					store: stores.get(profile) ?? null,
 					extensionTab,
@@ -260,6 +304,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 					get widevine() {
 						return hooks.widevine ?? "Unsupported"
 					},
+					countsBlocked: hooks.countsBlocked ?? false,
 					unsupported: [
 						...PAGE_FEATURES.filter((feature) => !features.includes(feature)),
 						...(transport.drive ? [] : (["AgentControl"] as const)),
@@ -277,6 +322,10 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 								Effect.fail(new RequestFailed({ cause: "The page closed" })),
 						),
 					}),
+				setContentRules: (rules) => {
+					if (!madePage) rulesBeforePages = rules
+					sendRules(rules)
+				},
 				handleCertificates: (handlers) =>
 					Effect.acquireRelease(
 						Effect.sync(() => {

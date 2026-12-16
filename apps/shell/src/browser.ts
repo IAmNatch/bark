@@ -34,6 +34,7 @@ import {
 	boundShortcuts,
 	NO_KEY_BINDINGS,
 	resetShortcut,
+	shortcutOf,
 	unbindableReason,
 	withPriority,
 	withShortcut,
@@ -41,6 +42,15 @@ import {
 	updateBusy,
 	modCommand,
 	type ArchiveAfter,
+	type LittleArcArchiveAfter,
+	littleLoadsInPlace,
+	LITTLE_MOVE_MENU_HEADER,
+	LITTLE_MOVE_MENU_INSET,
+	LITTLE_MOVE_MENU_WIDTH,
+	littleMoveAddress,
+	littleMoveListHeight,
+	littleMoveRows,
+	littleArcExpired,
 	type ArchivedTabId,
 	type ArchiveReason,
 	ArcImport,
@@ -72,6 +82,13 @@ import {
 	LITTLE_ARC_TOOLBAR_HEIGHT,
 	LittleArcId,
 	type LittleArcNavigation,
+	answeredKeys,
+	linkClickOf,
+	linkDefaultOf,
+	type LinkKeys,
+	type LinkPlaces,
+	type LinkPreview,
+	LinkReport,
 	type Peek,
 	type SidePanel,
 	type TabGroup,
@@ -281,6 +298,7 @@ import {
 	peekBounds,
 	sidebarEasing,
 	squarePage,
+	splitBounds,
 	windowButtonsOf,
 } from "./layout.ts"
 import { makeBoostPages } from "./boost-pages.ts"
@@ -381,6 +399,7 @@ import { Telemetry } from "./telemetry.ts"
 import { type ActionSource, actionUsage, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
 import type { Credentials } from "@bark/protocol"
 import { Desktop, MenuItem } from "@bark/engine/desktop"
+import { blockingHostOf, ContentBlocking } from "./blocking/content-blocking.ts"
 import {
 	type ContextMenuRequest,
 	type DeviceRequest,
@@ -404,6 +423,7 @@ import {
 	PageEvent,
 	type PageId,
 	type PageMessage,
+	type PressKeys,
 	type SignInRequest,
 	type Session,
 	type SidePanelRequest,
@@ -449,9 +469,24 @@ const UNLOAD_DEADLINE_MS = 3_000
  * server, so the snapshot stays.
  */
 const WAKING_DEADLINE_MS = 4_000
+/** At most one modified click a second from a page (`bark:link`), however many presses it has. */
+const MODIFIED_CLICK_GAP_MS = 1_000
+/**
+ * How long after a person's press on a page (`PageEvent.MouseDown`) its link script's click still counts: the
+ * script takes a click only within a second of its press (`link-page.ts`), and the click takes a moment
+ * more to cross.
+ */
+const PRESS_TO_CLICK_MS = 2_000
+/** As long an address as the page's link script sends (`link-page.ts`). */
+const MAX_HOVERED_ADDRESS = 2_048
 const WAKING_AFTER_DOM_READY_MS = 250
 /** How long a tab left on screen waits after it loads to have its snapshot taken (`snapshots.ts`). */
 const SNAPSHOT_AFTER_LOAD_MS = 1_500
+/**
+ * The longest the tabs restored at launch wait for the window to say how the system looks
+ * (`Desktop.appearanceKnown`), which it does as it attaches: a window that is slower restores them anyway.
+ */
+const APPEARANCE_WAIT_MS = 2_000
 /** How long after a page loads or moves within itself its top edge is looked at, so what changed has drawn. */
 const EDGE_SAMPLE_DELAY_MS = 120
 /** How often the top edge of the pages on screen is looked at again, for changes no event tells of. */
@@ -511,6 +546,7 @@ const isPageAction = Schema.is(PageAction)
 // Menu actions may target a Little Arc even when its page keeps the corresponding keystroke.
 const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
 	"OpenInTab",
+	"OpenLittleArcIn",
 	"CloseTab",
 	"Reload",
 	"CopyUrl",
@@ -550,6 +586,7 @@ const keepsPaletteOpen = ShellCommand.isAnyOf([
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
 const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
 const decodeFrameMedia = Schema.decodeUnknownOption(FrameMedia)
+const decodeLinkReport = Schema.decodeUnknownOption(LinkReport)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
@@ -609,6 +646,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const incomingLinks = yield* IncomingLinks
 		const updater = yield* Updater
 		const telemetry = yield* Telemetry
+		const blocking = yield* ContentBlocking
 		/** Runs what the engine's callbacks start, which are not Effects, with the layer's services. */
 		const runFork = yield* FiberSet.makeRuntime()
 		/** The layer's scope: what listens for as long as the browser runs. */
@@ -951,7 +989,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * (`findBounds`), so the page keeps the pointer. It stays fitted to the bar while the bar animates
 		 * away, and covers the window again once that is over.
 		 */
-		let overlayFits: "Window" | "FindBar" | "Toast" = "Window"
+		let overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview" = "Window"
 		/** Whether the overlay's view took the keyboard as it opened: a peek, or the prompt, leaves it. */
 		let overlayKeyboard = false
 		/**
@@ -959,6 +997,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * waits while an overlay animates away (Copy URL picked in the palette), and shows once that is over.
 		 */
 		let toast: Toast | null = null
+		/** The toast is animating away in the overlay view (`hideToast`), which stays fitted around it. */
+		let toastExiting = false
 		let lastToastId = 0
 		/** Whether the last toast was the zoom readout, which sits in the tab's top right corner, not its foot. */
 		let toastInCorner = false
@@ -1104,6 +1144,40 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let groups: Array<TabGroup> = []
 		/** The page in Peek while the overlay is `Peek`. */
 		let peek: PeekPage | null = null
+		/** The link under the pointer in a tab's page, and the keys held, as the page said (`Channel.link`). */
+		let linkHover: { readonly tab: TabId; readonly url: string; readonly keys: LinkKeys } | null = null
+		/** Whether a page that is no tab's (a Little Arc's) plays media, as its media report last said. */
+		const pagePlaying = new WeakMap<Page, boolean>()
+		/**
+		 * The link under the pointer in the top frame of a page that is no tab's (a Little Arc's), as Bark's
+		 * link script last said: "" over anything else, an iframe's link too.
+		 */
+		const pagePointed = new WeakMap<Page, string>()
+		/**
+		 * Where a ⇧, ⌥ or ⌥⌘ click opens from a page that is no tab's (Peek's, a Little Arc's, a side panel's):
+		 * a tab of `owner`, in front or behind, while that page is the one shown (a Little Arc loads a ⇧-click's
+		 * link itself, as Arc's does).
+		 */
+		const linkOpeners = new WeakMap<
+			Page,
+			{
+				readonly owner: Profile
+				/** `top`: clicked in the page's top frame, not an iframe. */
+				readonly open: (url: string, activate: boolean, keys: LinkKeys, top: boolean) => void
+			}
+		>()
+		/** When each page last had a modified click answered, which spaces them (`MODIFIED_CLICK_GAP_MS`). */
+		const lastModifiedClick = new WeakMap<Page, number>()
+		/**
+		 * When a person last pressed on each page and the keys they held, as its host says
+		 * (`PageEvent.MouseDown`), until a click of its link script uses the press: one press answers one
+		 * click, held as it was.
+		 */
+		const pressedAt = new WeakMap<Page, { readonly at: number; readonly keys: PressKeys }>()
+		const pressed = (page: Page, keys: PressKeys | undefined) => {
+			if (keys === undefined) pressedAt.delete(page)
+			else pressedAt.set(page, { at: clock.currentTimeMillisUnsafe(), keys })
+		}
 		/** The side panel each profile has open: the profile on screen's docks beside its tabs. */
 		const sidePanels = new Map<Profile, OpenSidePanel>()
 		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
@@ -1257,10 +1331,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					}
 		}
 
+		/** How many requests each tab's page had blocked since it last loaded a document. */
+		const blockedCounts = new Map<TabId, number>()
+
+		/** Blocking on the page's site, while it is on and the page is a tab on the web. */
+		const siteBlockingOf = (contents: Page, url: string) => {
+			const host = blockingHostOf(url)
+			const tab = tabIdOf(contents)
+			if (!blocking.isOn() || host === null || tab === undefined) return undefined
+			const view = tabs.get(tab)?.view
+			const counted =
+				hybrid !== undefined
+					? view !== null && view !== undefined && hybrid.isChromium(view)
+					: engine.capabilities.countsBlocked === true
+			const on = !blocking.isPaused(ownerOf(contents), url)
+			return { host, on, blocked: blockedCounts.get(tab) ?? 0, counted }
+		}
+
 		const siteOf = (contents: Page): Site => {
 			const url = contents.url()
 			const origin = originOf(url)
+			const siteBlocking = siteBlockingOf(contents, url)
 			return {
+				...(siteBlocking !== undefined && { blocking: siteBlocking }),
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
@@ -1627,6 +1720,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			agent,
 			nowPlaying: nowPlaying(),
 			peek: peekShown(),
+			linkPreview: linkPreviewShown(),
 			sidePanel: sidePanelShown(),
 			menu,
 			littleArcs: [...littleArcs.values()].map(littleArcOf),
@@ -1636,6 +1730,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			betaUpdates: prefs.betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
+			contentBlocking: blocking.state(),
 			windowOpacity: prefs.windowOpacity,
 			windowTranslucency: window.translucency(),
 			confirmQuit: prefs.confirmQuit,
@@ -1662,10 +1757,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * to the two overlays that show them, the Archive and the palette, and not on every other change.
 		 */
 		const archiveShown = () => {
-			const { after, tabs: archived } = archiveStore.of(profile.id)
+			const { after, littleAfter, tabs: archived } = archiveStore.of(profile.id)
 			const showing = overlay !== null && showsArchive(overlay)
 			return {
 				after,
+				littleAfter,
 				tabs: showing
 					? archived.map((tab) => ({ ...tab, favicon: iconUrl(tab.favicon, profile.session) }))
 					: [],
@@ -1684,6 +1780,101 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				loading: contents.isLoading(),
 				frame: peekBounds(views.geometry(width, height).page).card,
 			}
+		}
+
+		/**
+		 * A hovered address as the preview may show it: one the URL parser reads, as it writes it, and no
+		 * longer than the page script sends. Anything else, and nothing at all, is no link.
+		 */
+		const hoveredAddress = (said: string) =>
+			said !== "" && said.length <= MAX_HOVERED_ADDRESS && URL.canParse(said)
+				? new URL(said).href
+				: null
+
+		/**
+		 * Where a link from the tab can open: neither Peek nor Little Arc in Private, and no Split View from a
+		 * Favorite or a split that has all its tabs.
+		 */
+		const linkPlacesOf = (id: TabId): LinkPlaces => {
+			const owner = tabs.get(id)?.profile
+			const kept = owner === undefined || owner.private
+			const split =
+				placeOf(id)?.zone !== "Favorite" && (splitWith(id)?.tabs.length ?? 1) < MAX_SPLIT_TABS
+			return { peek: !kept, littleArc: !kept, split }
+		}
+
+		/**
+		 * The link under the pointer in a tab on screen, at the bottom left of its pane, while nothing is over
+		 * the page.
+		 */
+		const linkHoverShown = () => linkHover !== null && linkFromShown(linkHover.tab) && linkPreviewRoom()
+		/**
+		 * Whether the preview has its place: on macOS the host draws it beside its toasts; elsewhere the
+		 * overlay view draws it, which a toast has while it shows and while it goes.
+		 */
+		const linkPreviewRoom = () => desktop.nativeToasts || (toast === null && overlayFits !== "Toast")
+		/** Whether the pointer can be over a link in the tab: the tab on screen, showing its page. */
+		const linkTabShown = (id: TabId) => {
+			const open = tabs.get(id)
+			return (
+				open !== undefined &&
+				open.problem === null &&
+				open.profile === profile &&
+				shownIdsOf(profile).includes(id)
+			)
+		}
+		/** Whether the preview of a link in the tab can show: nothing over the page. */
+		const linkFromShown = (id: TabId) => linkTabShown(id) && overlay === null && !overlayExiting
+		const linkPreviewShown = (): LinkPreview | null => {
+			if (linkHover === null || !linkHoverShown()) return null
+			const { tab, url, keys } = linkHover
+			const at = shownIdsOf(profile).indexOf(tab)
+			const { width, height } = window.contentSize()
+			const page = views.geometry(width, height).page
+			const split = profile.activeTabId === null ? undefined : splitWith(profile.activeTabId)
+			const frame =
+				tab === fullScreenTab
+					? { x: 0, y: 0, width, height }
+					: ((split === undefined ? [page] : splitBounds(page, split.sizes))[at] ?? page)
+			return { url, click: modifiedClickOf(tab, url, keys), frame }
+		}
+		/**
+		 * What a modified click on the link in the tab does. ⇧⌘ is the engine's, and a tab in front unless the
+		 * tab's new tabs float in Peek (`peeks`): the preview says what the click will do.
+		 */
+		const modifiedClickOf = (id: TabId, url: string, keys: LinkKeys) => {
+			const click = linkClickOf(url, keys, linkPlacesOf(id))
+			if (click !== "NewTabFocused" || !keys.shift || !keys.meta || keys.alt) return click
+			const open = tabs.get(id)
+			// The page as it is: asking what a click does must not wake it.
+			const contents = open === undefined ? undefined : live(open)
+			return open !== undefined && contents !== undefined && peeks(open, contents, url) ? "Peek" : click
+		}
+
+		/**
+		 * A link the tab's page clicked with keys Bark answers itself (`link-page.ts`): ⇧ floats it in Peek over
+		 * the tab, ⌥ opens it beside the tab in Split View, and ⌥⌘ in a Little Arc. Where the profile has no such
+		 * place (Private), it is a new tab in front, as the engine's own click would have made it.
+		 */
+		const openModifiedLink = (id: TabId, address: string, keys: LinkKeys) => {
+			const open = tabs.get(id)
+			const url = webAddress(address)?.href
+			// A tab off screen has no pointer over it, nor one under an overlay: the click is not the person's.
+			if (open === undefined || url === undefined || tearingDown() || !linkTabShown(id)) return
+			if (overlay !== null || overlayExiting) return
+			const owner = open.profile
+			linkHover = null
+			Match.value(linkClickOf(url, keys, linkPlacesOf(id))).pipe(
+				Match.when("Peek", () => openPeek(owner, url, id)),
+				Match.when("LittleArc", () => openLittleArc(url)),
+				Match.when("SplitView", () => {
+					if (profile.activeTabId !== id) select(id)
+					splitWithNewTab(url)
+				}),
+				Match.orElse(() => void openTab(owner, url, true, "Today")),
+			)
+			fitToast()
+			publish()
 		}
 
 		/** The side panel the profile on screen has open, as the UI draws its card and header. */
@@ -1712,6 +1903,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				canGoBack: alive && contents.canGoBack(),
 				canGoForward: alive && contents.canGoForward(),
 				toast: little.toast,
+				move: little.move,
 			}
 		}
 
@@ -2161,9 +2353,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * there is a page to split it with: the overlay's view lays drop targets over the page until the drag
 		 * ends. Favorites stay out of splits, and a page in its own full screen is left alone.
 		 */
+		/**
+		 * The tab a press in the sidebar chose as it went down, and the tab it replaced: until the next choice
+		 * of any tab, however it is made (`select` forgets it), a drag of it from that press is a drag of a tab
+		 * in the background, so it takes the choice back.
+		 */
+		let pressedChoice: { readonly id: TabId; readonly replaced: TabId } | null = null
+
+		const selectTab = (id: TabId, pressed: boolean) => {
+			const replaced = profile.activeTabId
+			const same = tabs.get(id)?.profile === profile
+			select(id)
+			pressedChoice = pressed && same && replaced !== null && replaced !== id ? { id, replaced } : null
+		}
+
 		const beginTabDrag = (id: TabId) => {
 			draggedFrom = tabs.get(id)?.profile ?? null
 			draggedTab = id
+			const choice = pressedChoice
+			pressedChoice = null
+			// Only while the pressed tab is still the one shown: left for another since, by the keyboard or a
+			// link, there is nothing of the press's to take back.
+			if (choice?.id === id && profile.activeTabId === id && tabs.has(choice.replaced))
+				select(choice.replaced)
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
 			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
@@ -2382,25 +2594,33 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			window,
 			ui,
 			overlayView,
-			() => ({
-				shown: shownTabs(),
-				active: profile.activeTabId,
-				split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
-				fullScreen: fullScreenTab,
-				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
-				sidePanel: sidePanels.get(profile)?.view,
-				peek: peek?.view,
-				popup: extensionPopup?.view,
-				overlayShown:
-					overlay !== null || overlayExiting || (overlayFits === "Toast" && !desktop.nativeToasts),
-				overlayFits,
-				splitDrop: Overlay.guards.SplitDrop(overlay),
-				findTab: finding?.tab ?? null,
-				cornerToast: toastInCorner,
-				left: tabLeft,
-				addressBar: prefs.addressBar,
-				square: squarePage(window.isFullScreen(), prefs.sidebarVisible),
-			}),
+			() => {
+				const preview = linkHoverShown()
+				return {
+					shown: shownTabs(),
+					active: profile.activeTabId,
+					split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
+					fullScreen: fullScreenTab,
+					driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
+					sidePanel: sidePanels.get(profile)?.view,
+					peek: peek?.view,
+					popup: extensionPopup?.view,
+					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
+					overlayShown:
+						overlay !== null ||
+						overlayExiting ||
+						(!desktop.nativeToasts &&
+							(overlayFits === "Toast" || (overlayFits === "LinkPreview" && preview))),
+					overlayFits,
+					linkPreview: linkPreviewShown,
+					splitDrop: Overlay.guards.SplitDrop(overlay),
+					findTab: finding?.tab ?? null,
+					cornerToast: toastInCorner,
+					left: tabLeft,
+					addressBar: prefs.addressBar,
+					square: squarePage(window.isFullScreen(), prefs.sidebarVisible),
+				}
+			},
 			{
 				hide: (tab) => hide(tab),
 				show: (tab) => {
@@ -2482,6 +2702,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					stopAnimation()
 					// Settled, the pages take their corners too: square in full screen with the sidebar hidden.
 					layout()
+					// The preview sits in the page's corner, which the sidebar moved.
+					if (linkHover !== null) fitToast()
 				} else views.slide()
 				return tabLeft
 			}
@@ -2537,14 +2759,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen()))
 		}
 
+		/** Whether this drag of the sidebar's edge hid the sidebar, which a drag back out shows again. */
+		let hiddenByDrag = false
+
 		/**
 		 * A drag of the sidebar's edge stops a show or hide in progress. The page stays where it is in the
 		 * window's views: macOS sends the whole drag to the view it started in, the UI's, even over the page.
+		 * It starts afresh, though the last drag's end never came.
 		 */
-		const beginResize = () => stopAnimation()
+		const beginResize = () => {
+			hiddenByDrag = false
+			stopAnimation()
+		}
 
 		const resize = (width: number) => {
+			if (!prefs.sidebarVisible && hiddenByDrag) {
+				hiddenByDrag = false
+				prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
+				toggleSidebar()
+				return
+			}
 			if (!prefs.sidebarVisible) return
+			// The edge goes where the pointer is, not where a show it brought back would take it.
+			stopAnimation()
 			// Saved once the drag ends (`endResize`).
 			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
 			tabLeft = prefs.sidebarWidth
@@ -2552,7 +2789,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		const endResize = () => saveLayout()
+		/** A drag under 82 hides the sidebar, keeping the width it had when the drag began, as Arc's does. */
+		const hideByDrag = (width: number) => {
+			if (!prefs.sidebarVisible) return
+			hiddenByDrag = true
+			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
+			toggleSidebar()
+		}
+
+		const endResize = () => {
+			// The first time a drag hides the sidebar, a tip says how to get it back; an overlay holds the
+			// toast back, and the tip with it till a drag it can show for.
+			if (hiddenByDrag && !prefs.sidebarVisible && !prefs.sidebarTipShown && overlay === null) {
+				// It names Toggle Sidebar's keys as the person bound them, or none if they took them away.
+				const keys = shortcutOf("ToggleSidebar", keyBindings)
+				showToast("HidSidebar", keys === null ? {} : { keys })
+				prefs = { ...prefs, sidebarTipShown: true }
+			}
+			hiddenByDrag = false
+			saveLayout()
+		}
 
 		/**
 		 * Selects the tab, switching to its profile first when it is another's. A tab in a split brings the
@@ -2561,11 +2817,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const select = (id: TabId) => {
 			const next = tabs.get(id)
 			if (next === undefined) return
+			pressedChoice = null
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
 			if (finding?.tab !== id) closeIfShowing("Find")
 			if (profile.activeTabId !== id) dismissExtensionPopup()
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
+			// The pointer is over the tab it moves to, which says so when it moves.
+			if (linkHover !== null && linkHover.tab !== id) linkHover = null
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
 			const full = fullScreenTab === null || fullScreenTab === id ? undefined : tabs.get(fullScreenTab)
 			const fullContents = full === undefined ? undefined : live(full)
@@ -2690,6 +2949,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const hide = (shown: OpenTab) => {
 			shown.lastShown = shown.shownAt = clock.currentTimeMillisUnsafe()
 			shown.unseen = false
+			// Out of sight, its page has no pointer over it.
+			if (linkHover?.tab === shown.id) linkHover = null
 			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
 			if (contents !== undefined) {
@@ -2858,6 +3119,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		const showOtherProfile = (next: Profile) => {
+			// The pointer was over a link of the profile that goes.
+			linkHover = null
 			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it,
 			// as does the tab switcher's list.
 			closeIfShowing("Peek", "FolderPreview")
@@ -2925,6 +3188,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayFits = find ? "FindBar" : "Window"
 			// A toast showing gives the view up to the overlay, and goes.
 			toast = null
+			toastExiting = false
 
 			layout()
 			if (focus) overlayView.page.focus()
@@ -2941,18 +3205,25 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Lowered under the UI's view, it covers the window again, ready for the next overlay.
 			if (overlayFits === "FindBar") overlayFits = "Window"
 			layout()
-			// A toast that waited for the overlay shows now.
-			if (toast !== null) fitToast()
+			// A toast, or the link preview, that waited for the overlay shows now.
+			fitToast()
 		}
 
 		/**
 		 * Fits the overlay's view around the toast while there is one and nothing else is over the page, and
-		 * lowers it again once there is not. An overlay that opens takes the view, and with it the toast.
+		 * lowers it again once there is not. An overlay that opens takes the view, and with it the toast. On a
+		 * host that draws neither itself, the link preview has the view while there is no toast.
 		 */
 		const fitToast = () => {
-			if (tearingDown() || overlay !== null || overlayExiting) return
-			const fits = toast === null ? "Window" : "Toast"
-			if (fits === overlayFits) return publish()
+			if (tearingDown() || overlay !== null || overlayExiting || toastExiting) return
+			const fits =
+				toast !== null
+					? "Toast"
+					: !desktop.nativeToasts && linkHover !== null && linkFromShown(linkHover.tab)
+						? "LinkPreview"
+						: "Window"
+			// The preview's view follows its words from one link to the next.
+			if (fits === overlayFits && fits !== "LinkPreview") return publish()
 			overlayFits = fits
 
 			layout()
@@ -2983,6 +3254,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		const placeToast = (inCorner: boolean) => {
+			toastExiting = false
 			const moved = toastInCorner !== inCorner
 			toastInCorner = inCorner
 			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
@@ -2995,8 +3267,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const hideToast = () => {
 			toast = null
 			if (overlayFits !== "Toast") return
+			// Until it has gone, the view is the toast's: a link hovered meanwhile waits for it.
+			toastExiting = true
 			publish()
-			toastTimer.restart(TOAST_EXIT_MS, Effect.sync(fitToast))
+			toastTimer.restart(
+				TOAST_EXIT_MS,
+				Effect.sync(() => {
+					toastExiting = false
+					fitToast()
+				}),
+			)
 		}
 
 		/**
@@ -3980,6 +4260,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const setProblem = (open: OpenTab, problem: PageProblem | null) => {
 			if (open.problem === null && problem === null) return
 			open.problem = problem
+			// The page the pointer was over is not shown any more.
+			if (problem !== null && linkHover?.tab === open.id) linkHover = null
 			layout()
 			publish()
 		}
@@ -4017,6 +4299,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			engineAsks.delete(id)
 			sessionTabs.delete(id)
 			resumeAt.delete(id)
+			blockedCounts.delete(id)
 			if (groupOf(id))
 				groups = groups.flatMap((group) => {
 					if (!group.tabs.includes(id)) return [group]
@@ -4038,7 +4321,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (nextActive !== null && owner === profile) select(nextActive)
 
 				// With no tab left there is no site to control, and no page to find in.
-				else if (owner === profile) closeIfShowing("SiteControls", "Find")
+				else if (owner === profile) {
+					closeIfShowing("SiteControls", "Find")
+					// The overlay view may have been fitted to a link in the page that went.
+					fitToast()
+				}
 			} else if (owner === profile) layout()
 			syncPrompt()
 			publish()
@@ -4309,6 +4596,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
+		/** Pauses blocking on the active tab's site, or resumes it, and loads the page again with it. */
+		const toggleSiteBlocking = () => {
+			const contents = active()
+			const host = contents === undefined ? null : blockingHostOf(contents.url())
+			if (contents === undefined || host === null) return
+			runFork(
+				blocking.togglePaused(ownerOf(contents), contents.url()).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (!contents.isDestroyed()) contents.reload()
+							publish()
+						}),
+					),
+				),
+			)
+		}
+
 		const toggleSiteMuted = () => {
 			const contents = active()
 			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
@@ -4344,10 +4648,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (contents?.setAutoDarkMode === undefined || site === null) return
 			const owner = ownerOf(contents)
 			const against: DarkSiteSetting = autoIsDark() ? "Light" : "Dark"
-			const setting = Match.value(darkModeSettingOf(owner, site)).pipe(
+			// Auto, then `against`, then the other one, then Auto again.
+			const setting: SiteDarkMode = Match.value(darkModeSettingOf(owner, site)).pipe(
 				Match.when("Auto", () => against),
-				Match.when(against, () => (against === "Dark" ? "Light" : "Dark")),
-				Match.orElse(() => "Auto" as const),
+				Match.when("Dark", () => (against === "Dark" ? "Light" : "Auto")),
+				Match.when("Light", () => (against === "Light" ? "Dark" : "Auto")),
+				Match.exhaustive,
 			)
 			const next = new Map(owner.darkSites)
 			if (setting === "Auto") next.delete(site)
@@ -4612,6 +4918,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									openTab(profile, `view-source:${url}`, true, "Today")
 								}),
 							]),
+				],
+				x,
+				y,
+			)
+		}
+
+		/** A narrow sidebar's "…" (`ShowNavigationMenu`): Reload and Hide Sidebar, which its top row drops. */
+		const navigationMenu = (x: number, y: number) => {
+			const contents = active()
+			showMenu(
+				"Navigation",
+				[
+					MenuItem.Action({
+						label: "Reload",
+						enabled: contents !== undefined,
+						run: () => contents?.reload(),
+					}),
+					MenuItem.Action({ label: "Hide Sidebar", enabled: true, run: toggleSidebar }),
 				],
 				x,
 				y,
@@ -5186,6 +5510,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const watch = (contents: Page, handle: (event: PageEvent) => Effect.Effect<void>) =>
 			runFork(forEachEvent(contents.events, handle, "A page's event"))
+		/** Hears a person's presses on a page that is no tab's, whose link clicks they answer (`pressedAt`). */
+		const hearPresses = (contents: Page) =>
+			watch(contents, (event) =>
+				Effect.sync(() => {
+					if (event._tag === "MouseDown") pressed(contents, event.keys)
+				}),
+			)
 
 		/**
 		 * Makes `view` the tab's page: the extensions learn of it, and the browser hears what it does. A
@@ -5327,6 +5658,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							remember(open, url, "", false)
 							// Media to go on with is for the page it was playing on.
 							if (resumeAt.get(open.id)?.url !== url) resumeAt.delete(open.id)
+							// The link the pointer was over was the document's it left.
+							if (linkHover?.tab === open.id) {
+								linkHover = null
+								fitToast()
+							}
+							// A new document has blocked nothing yet.
+							blockedCounts.delete(open.id)
 							// A new document: the last one's requests and its Allow Once go with it.
 							prompts.forget(open.id)
 							syncPrompt()
@@ -5397,6 +5735,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							open.heardAt = null
 							if (crashed && !contents.isDestroyed())
 								setProblem(open, PageProblem.cases.Crashed.make({}))
+							if (linkHover?.tab === open.id) {
+								linkHover = null
+								fitToast()
+							}
 						}),
 					AudioChanged: ({ audible }) =>
 						Effect.sync(() => {
@@ -5421,13 +5763,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// A press in a pane focuses it, and so does the keyboard arriving there another way (Tab, an
 					// extension's `focus()`), which only `Focused` hears. An agent's clicks in a tab it drives
 					// come this way too, and must not move the user's focus.
-					MouseDown: () =>
+					MouseDown: ({ keys }) =>
 						Effect.sync(() => {
+							pressed(contents, keys)
 							if (isDriven(open.id)) return
 							dismissExtensionPopup()
 							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
+					RequestBlocked: () =>
+						Effect.sync(() => {
+							blockedCounts.set(open.id, (blockedCounts.get(open.id) ?? 0) + 1)
+							// Only the site controls of the tab on screen show the count.
+							if (shownTab() === open) publish()
+						}),
 					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open)),
 					LeftFullScreen: () => Effect.sync(() => leavePageFullScreen(open.id)),
 					Destroyed: () =>
@@ -5465,13 +5814,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			view.setBorderRadius(10)
 			const contents = view.page
 			const current = () => peek?.view === view
+			const openFromPeek = (target: string, activate: boolean) => {
+				const opened = openLink(owner, target, activate)
+				openers.set(opened.id, opener)
+			}
+			hearPresses(contents)
+			linkOpeners.set(contents, {
+				owner,
+				open: (target, activate) => {
+					if (current()) openFromPeek(target, activate)
+				},
+			})
 			contents.handle({
 				// A link in Peek that opens a tab opens a real one, and that tab takes Peek's place on screen.
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					const opened = openLink(owner, target, disposition !== "BackgroundTab")
-					openers.set(opened.id, opener)
+					openFromPeek(target, disposition !== "BackgroundTab")
 					return "Deny"
 				},
 				keyDown: (key) => {
@@ -5567,6 +5926,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (disposition === "NewWindow") return "Allow"
 					openLink(owner, target, disposition !== "BackgroundTab")
 					return "Deny"
+				},
+			})
+			// Only the panel on screen: another profile's stays alive out of sight.
+			hearPresses(contents)
+			linkOpeners.set(contents, {
+				owner,
+				open: (target, activate) => {
+					if (current() && owner === profile) openLink(owner, target, activate)
 				},
 			})
 			const watcher = watch(contents, (event) =>
@@ -5699,6 +6066,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				favicon: null,
 				toast: null,
 				toastWait: undefined,
+				lastUsed: clock.currentTimeMillisUnsafe(),
+				opened: url,
+				move: null,
 			}
 			littleArcs.set(id, little)
 			const current = () => littleArcs.get(id) === little
@@ -5709,6 +6079,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				// Growing into it, the page is laid out by the growth.
 				if (current() && little.growth === undefined)
 					view.setBounds(littleArcPageBounds(width, height, LITTLE_ARC_TOOLBAR_HEIGHT))
+				placeLittleMove(little)
 			}
 			place()
 			littleWindow.onResize(place)
@@ -5719,6 +6090,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						Effect.sync(() =>
 							Match.value(event).pipe(
 								Match.tags({
+									Focused: () => void (little.lastUsed = clock.currentTimeMillisUnsafe()),
+									// The "Open in" menu closes as a menu does once its window goes behind another.
+									Blurred: () => {
+										little.lastUsed = clock.currentTimeMillisUnsafe()
+										if (little.move !== null) showLittleMove(id, false)
+									},
 									// As in Arc, a Little Arc made big (the green button, or a double-click on its title
 									// bar) is wanted as a tab: its page moves into the main window. macOS says so from
 									// inside the resize, so the window is closed once that has returned.
@@ -5729,6 +6106,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									Closed: () => {
 										little.toastWait?.interruptUnsafe()
 										clearInterval(little.growth)
+										little.menu?.page.close()
 										// Moved into the main window, the page lives on as a tab; only the toolbar goes.
 										if (current()) {
 											littleArcs.delete(id)
@@ -5746,14 +6124,61 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 
 			const contents = view.page
-			// A link that opens a tab opens it in the main window, as Arc's Little Arc does.
+			// A ⌘-clicked link opens a tab behind, in the main window, as Arc's Little Arc does.
+			const openFromLittle = (target: string, activate: boolean) => {
+				openLink(owner, target, activate)
+				if (activate) window.focus()
+			}
+			hearPresses(contents)
+			// A click on the page closes the "Open in" menu over it, as a click outside any menu does.
+			watch(contents, (event) =>
+				Effect.sync(() => {
+					if (event._tag === "MouseDown" && current() && little.move !== null)
+						showLittleMove(id, false)
+				}),
+			)
+			linkOpeners.set(contents, {
+				owner,
+				// ⇧ loads the link here, as Arc does; ⌥ and ⌥⌘ open a tab, the main window's to split.
+				open: (target, activate, keys, top) => {
+					if (!current()) return
+					if (keys.shift && top) contents.load(target)
+					else openFromLittle(target, activate)
+				},
+			})
+			/**
+			 * Whether `target` is the link a person just clicked in the Little Arc's top frame: the link the
+			 * pointer is over there (`pagePointed`), with a plain press on the page a moment before, which the
+			 * host says and no script can (`Pressed`). Linux's Chromium says every popup asks for a tab in
+			 * front, so the disposition alone can't say it was a link.
+			 */
+			const clickedThere = (target: string) => {
+				const press = pressedAt.get(contents)
+				const pointed = pagePointed.get(contents)
+				if (press === undefined || pointed === undefined || pointed === "") return false
+				if (clock.currentTimeMillisUnsafe() - press.at > PRESS_TO_CLICK_MS) return false
+				if (press.keys.shift || press.keys.alt || press.keys.meta || press.keys.ctrl) return false
+				if (webAddress(target)?.href !== pointed) return false
+				pressedAt.delete(contents)
+				return true
+			}
 			contents.handle({
 				openWindow: (target, disposition) => {
 					if (!opensFromPage(target)) return "Deny"
 					if (disposition === "NewWindow") return "Allow"
-					const activate = disposition !== "BackgroundTab"
-					openLink(owner, target, activate)
-					if (activate) window.focus()
+					// A person's click on a link in the top frame that asks for a tab in front (target=_blank)
+					// stays in the Little Arc, which has no tabs: one more window for each would pile up. What a
+					// script opens (a sign-in, a payment's 3-D Secure, "continue in a new tab") and anything from
+					// an iframe opens in the main window, as before, and the page that waits on it stays.
+					if (
+						disposition !== "BackgroundTab" &&
+						littleLoadsInPlace(target, true) &&
+						clickedThere(target)
+					) {
+						contents.load(target)
+						return "Deny"
+					}
+					openFromLittle(target, disposition !== "BackgroundTab")
 					return "Deny"
 				},
 			})
@@ -5766,7 +6191,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							StartedLoading: publish,
 							StoppedLoading: publish,
 							TitleChanged: publish,
-							Navigated: publish,
+							Navigated: () => {
+								little.lastUsed = clock.currentTimeMillisUnsafe()
+								publish()
+							},
 							NavigatedInPage: publish,
 							FaviconsChanged: ({ favicons }) => {
 								little.favicon = favicons[0] ?? null
@@ -5791,6 +6219,86 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
+		/** The profiles a Little Arc's page can move to: any but Private, as the sidebar orders them. */
+		const littleMoveProfiles = () =>
+			profiles.filter((each) => !each.private).map((each) => ({ id: each.id, name: each.name }))
+
+		/**
+		 * Lays the "Open in" menu's view over the Little Arc's page at its top right corner, as Arc does,
+		 * as tall as its rows: 46 for the search, then 46 a row up to 350, or 64 for No results. In a Little Arc
+		 * shorter than that, it is as tall as the window lets it be, and its rows scroll.
+		 */
+		const placeLittleMove = (little: LittleArcWindow) => {
+			const { menu, move } = little
+			if (menu === undefined || move === null) return
+			const rows = littleMoveRows(littleMoveProfiles(), little.owner.id, move.search).length
+			const { width, height } = little.window.contentSize()
+			const room = Math.max(LITTLE_MOVE_MENU_HEADER, height - 2 * LITTLE_MOVE_MENU_INSET)
+			menu.setBounds({
+				x: Math.max(0, width - LITTLE_MOVE_MENU_INSET - LITTLE_MOVE_MENU_WIDTH),
+				y: LITTLE_MOVE_MENU_INSET,
+				width: LITTLE_MOVE_MENU_WIDTH,
+				height: Math.min(room, LITTLE_MOVE_MENU_HEADER + littleMoveListHeight(rows)),
+			})
+		}
+
+		/** Opens the Little Arc's "Open in" menu (⇧⌘O, its ⌄) over its page, or closes it. */
+		const showLittleMove = (id: LittleArcId, shown: boolean) => {
+			const little = littleArcs.get(id)
+			if (little === undefined || little.growth !== undefined) return
+			if (!shown) {
+				if (little.move === null) return
+				little.move = null
+				if (little.menu !== undefined) little.window.removeView(little.menu)
+				little.view.page.focus()
+				return publish()
+			}
+			if (little.move !== null) return
+			little.move = { search: "" }
+			if (little.menu === undefined) {
+				little.menu = uiHost.createUiView("littleMenu")
+				uiHost.loadUi(little.menu, { view: "little-menu", id })
+			}
+			// Over the page, which it covers in part.
+			little.window.addView(little.menu)
+			placeLittleMove(little)
+			little.menu.page.focus()
+			publish()
+		}
+
+		const searchLittleMove = (id: LittleArcId, search: string) => {
+			const little = littleArcs.get(id)
+			if (little?.move == null) return
+			little.move = { search }
+			placeLittleMove(little)
+			publish()
+		}
+
+		/**
+		 * Moves a Little Arc's page to a profile from its "Open in" menu. To its own profile, the page moves
+		 * as it is (Open in Bark). Another profile cannot take the page, which holds its own profile's
+		 * cookies: it loads the link anew (`littleMoveAddress`) in a Today tab there, and the Little Arc goes.
+		 */
+		const moveLittleArc = (id: LittleArcId, to: ProfileId) => {
+			const little = littleArcs.get(id)
+			const target = profiles.find((each) => each.id === to && !each.private)
+			if (little === undefined || target === undefined || little.growth !== undefined) return
+			showLittleMove(id, false)
+			if (target === little.owner) return openLittleArcInWindow(id)
+			const contents = little.view.page
+			const alive = !contents.isDestroyed()
+			const shown = alive ? contents.url() : ""
+			const address = littleMoveAddress({
+				opened: little.opened,
+				shown,
+				elsewhere: little.opened !== null && !sameSite(little.opened, shown),
+				wentOn: alive && contents.canGoBack(),
+			})
+			openTab(target, address, true, "Today")
+			window.focus()
+			if (!little.window.isDestroyed()) little.window.close()
+		}
+
 		/**
 		 * Moves a Little Arc's page into the main window as a Today tab, as it is. As in Arc, the Little Arc
 		 * first grows over the main window, its page into the place the tab takes there, so the page shows
@@ -5801,6 +6309,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const openLittleArcInWindow = (id: LittleArcId) => {
 			const little = littleArcs.get(id)
 			if (little === undefined || little.growth !== undefined || little.view.page.isDestroyed()) return
+			// The page moves as it is; the menu that would have moved it goes.
+			showLittleMove(id, false)
 			if (
 				desktop.prefersReducedMotion() ||
 				!window.isVisible() ||
@@ -5974,6 +6484,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				leaving.deadline?.interruptUnsafe()
 				Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
 			}
+			if (linkHover?.tab === open.id) linkHover = null
 			open.view = null
 			open.contents = null
 			open.watcher = null
@@ -6258,7 +6769,65 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						)
 				}
 			}
+			archiveIdleLittleArcs(now)
 		}
+
+		/**
+		 * Closes each Little Arc left alone longer than its profile allows (Settings ▸ Archive Little Arcs
+		 * after), as Arc does, its page kept at the top of the Archive. The one with the keyboard stays, and so
+		 * does one whose page plays sound or media (a call), or that says it is in the middle of something
+		 * when asked, as a Today tab's is (`askToLetGo`): typed text, its own `onbeforeunload`, a device.
+		 */
+		const archiveIdleLittleArcs = (now: number) => {
+			const focused = windowHost.focusedWindow()
+			for (const little of Array.from(littleArcs.values())) {
+				const { littleAfter } = archiveStore.of(little.owner.id)
+				const alone = { lastUsed: little.lastUsed, focused: little.window === focused }
+				if (little.growth !== undefined || little.asking === true) continue
+				if (!littleArcExpired(alone, littleAfter, now)) continue
+				if (little.refusedAt !== undefined && now - little.refusedAt < REFUSAL_BACKOFF) continue
+				const contents = little.view.page
+				if (contents.isDestroyed() || littleArcBusy(contents)) continue
+				const archiveIt = () => {
+					// Gone, or back in use, while its page answered.
+					if (
+						littleArcs.get(little.id) !== little ||
+						contents.isDestroyed() ||
+						littleArcBusy(contents)
+					)
+						return
+					if (!littleArcExpired(alone, littleAfter, clock.currentTimeMillisUnsafe())) return
+					const page = { url: contents.url(), title: contents.title(), favicon: little.favicon }
+					runFork(
+						archiveStore
+							.add(little.owner.id, [page], "Archived")
+							.pipe(Effect.andThen(publishState)),
+					)
+					if (!little.window.isDestroyed()) little.window.close()
+				}
+				if (contents.inUse === undefined) {
+					archiveIt()
+					continue
+				}
+				little.asking = true
+				void runFork(
+					contents.inUse.pipe(
+						// A page that cannot be asked (its renderer went, or its script failed) holds nothing to lose.
+						Effect.catchTag("ScriptFailed", () => Effect.succeed<ReadonlyArray<PageUse>>([])),
+						Effect.option,
+						Effect.map((answer) => {
+							if (refusal(Option.getOrUndefined(answer)).length === 0) return archiveIt()
+							little.refusedAt = clock.currentTimeMillisUnsafe()
+						}),
+						Effect.ensuring(Effect.sync(() => (little.asking = false))),
+						Effect.withSpan("Browser.askLittleArcToLetGo"),
+					),
+				)
+			}
+		}
+
+		/** A Little Arc's page that is heard, or plays media (a call), which the archive leaves open. */
+		const littleArcBusy = (contents: Page) => contents.isAudible() || pagePlaying.get(contents) === true
 
 		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
 		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
@@ -6351,6 +6920,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const setArchiveAfter = (after: ArchiveAfter) =>
 			void runFork(archiveStore.setAfter(profile.id, after).pipe(Effect.andThen(publishState)))
+		const setLittleArcArchiveAfter = (after: LittleArcArchiveAfter) =>
+			void runFork(archiveStore.setLittleAfter(profile.id, after).pipe(Effect.andThen(publishState)))
 
 		/** Opens the sheet that imports from Arc and reads Arc into it, or shows the import that is running. */
 		const openArcImport = () => {
@@ -6743,7 +7314,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				RecordShortcut: ({ id }) => recordShortcut(id),
 				PointTabSwitcher: ({ index }) => pointSwitcher(index),
 				EndTabSwitcher: ({ go }) => endSwitcher(go),
-				SelectTab: ({ id }) => select(id),
+				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),
 				CloseTab: ({ id }) => closeAsking(id, true),
 				RemoveTab: ({ id }) => removeTab(id),
 				GoToPinnedPage: ({ id }) => goToPinnedPage(id),
@@ -6849,6 +7420,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					floatingSidebar.show()
 				},
 				HideFloatingSidebar: floatingSidebar.hide,
+				HideSidebarByDrag: ({ width }) => hideByDrag(width),
 				SelectProfile: ({ id }) => {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
@@ -6876,6 +7448,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						? pickedTabsMenu(id, picks, x, y)
 						: tabMenu(id, x, y),
 				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
+				ShowNavigationMenu: ({ x, y }) => navigationMenu(x, y),
 				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
 				EditTheme: ({ backdrop }) => changeThemes(editActiveTheme(themes, backdrop, newThemeId())),
 				PlayHaptic: ({ pattern }) => haptics.play(pattern),
@@ -6995,6 +7568,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ForgetArchivedTab: ({ id }) =>
 					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
 				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
+				SetLittleArcArchiveAfter: ({ after }) => setLittleArcArchiveAfter(after),
 				OpenPeekInTab: openPeekInTab,
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
@@ -7003,6 +7577,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (little !== undefined) copyLittleArcUrl(little, "CopiedUrl")
 				},
 				OpenLittleArcInWindow: ({ id }) => openLittleArcInWindow(id),
+				ShowLittleArcMove: ({ id, shown }) => showLittleMove(id, shown),
+				SearchLittleArcMove: ({ id, search }) => searchLittleMove(id, search),
+				MoveLittleArc: ({ id, profile }) => moveLittleArc(id, profile),
 				BeganTabDrag: ({ id }) => beginTabDrag(id),
 				EndedTabDrag: () => {
 					forgetDrag()
@@ -7029,6 +7606,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					telemetry.setEnabled(enabled)
 					publish()
 				},
+				SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
+				SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
+				UpdateBlockingLists: () => void runFork(blocking.update),
+				ToggleSiteBlocking: toggleSiteBlocking,
 				// Its own window, so it shows over the onboarding as well as over the browser.
 				ShowPrivacyPolicy: () => openLittleArc(PRIVACY_URL),
 				SetAddressBar: ({ place }) => setAddressBar(place),
@@ -7536,6 +8117,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const target = privateProfile()
 			if (target === undefined || tearingDown()) return
 			downloads.forgetPrivate(target.id)
+			blocking.forgetPrivate(target.id)
 			// What it did is not the user's to bring back with ⇧⌘T.
 			yield* retireProfile(target, publicProfile(), false)
 			yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
@@ -7643,6 +8225,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publish()
 			}),
 		).pipe(Effect.forkScoped)
+		// Settings ▸ Privacy shows blocking's lists as they download, and the site controls whether it is on.
+		yield* Stream.runForEach(blocking.changes, () => Effect.sync(publish)).pipe(Effect.forkScoped)
 		// The update's progress shows at the sidebar's foot.
 		const stopUpdates = updater.onChange(publish)
 		yield* Effect.addFinalizer(() => Effect.sync(stopUpdates))
@@ -7734,9 +8318,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
-			if (open === undefined || !fromMainFrame) return
+			if (!fromMainFrame) return
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
+			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy`).
+			if (open === undefined) return void pagePlaying.set(page, report.value.playing)
 			const floatedBefore = floatingNow(open)
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
@@ -7786,6 +8372,106 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			keepOneFloating(open, floatedBefore)
 			publish()
 		})
+		// BOUNDARY: the link under the pointer in any frame of a tab, or a ⇧, ⌥ or ⌥⌘ click on one
+		// (`link-page.ts`), decoded before use. Only Bark's isolated world in the page says these
+		// (`isolated-page.ts`): the page's own scripts cannot reach its line, nor make the trusted events it
+		// takes a click from. Behind that, a click counts only after a person's press on that page, which the
+		// host says and no script can (`PageEvent.MouseDown`, `PRESS_TO_CLICK_MS`), held as the click is, and
+		// it uses the press up. It opens only a web page, only for the keys Bark answers, with nothing over
+		// the page, and at most one a second from a page (`MODIFIED_CLICK_GAP_MS`); a person's click past
+		// those is opened as the engine would have (`linkDefaultOf`). A hover shows only a parsed address, as
+		// the URL parser writes it (an international host in punycode, unprintable and bidi marks escaped).
+		yield* onMessages(Channel.link, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const report = decodeLinkReport(payload)
+			if (Option.isNone(report) || tearingDown()) return
+			/**
+			 * Whether the shell answers the click (`Answer`), leaves it to be opened as the engine would have,
+			 * the script having taken it from the engine (`AsEngine`: too long after the press, or another
+			 * answered just before), or drops it, with no press of a person's behind it held as it is.
+			 */
+			const clicked = (keys: LinkKeys): "Answer" | "AsEngine" | "Drop" => {
+				const now = clock.currentTimeMillisUnsafe()
+				const last = lastModifiedClick.get(page)
+				const press = pressedAt.get(page)
+				if (
+					!answeredKeys(keys) ||
+					press === undefined ||
+					(["shift", "alt", "meta", "ctrl"] as const).some((key) => press.keys[key] !== keys[key])
+				)
+					return "Drop"
+				pressedAt.delete(page)
+				if (now - press.at > PRESS_TO_CLICK_MS) return "AsEngine"
+				if (last !== undefined && now - last < MODIFIED_CLICK_GAP_MS) return "AsEngine"
+				lastModifiedClick.set(page, now)
+				return "Answer"
+			}
+			/** A click the shell does not answer, opened as the engine would have opened it (`linkDefaultOf`). */
+			const asEngine = (
+				owner: Profile,
+				url: string,
+				keys: LinkKeys,
+				open: (url: string, activate: boolean) => void,
+			) =>
+				Match.value(linkDefaultOf(keys)).pipe(
+					Match.when("Download", () => owner.session.download(url)),
+					Match.when("TabBehind", () => open(url, false)),
+					Match.when("TabInFront", () => open(url, true)),
+					Match.exhaustive,
+				)
+			// Peek, a Little Arc and a side panel are no tab's: a click there opens a tab, as their links do,
+			// a web page only, as from a tab.
+			if (id === undefined) {
+				LinkReport.match(report.value, {
+					Hover: ({ url, top }) =>
+						void pagePointed.set(page, top === true ? (webAddress(url)?.href ?? "") : ""),
+					Click: ({ url, keys, top }) => {
+						const address = webAddress(url)?.href
+						const opener = linkOpeners.get(page)
+						if (address === undefined || opener === undefined) return
+						Match.value(clicked(keys)).pipe(
+							Match.when("Answer", () => opener.open(address, true, keys, top === true)),
+							Match.when("AsEngine", () =>
+								asEngine(opener.owner, address, keys, (target, activate) =>
+									opener.open(target, activate, keys, top === true),
+								),
+							),
+							Match.when("Drop", () => undefined),
+							Match.exhaustive,
+						)
+					},
+				})
+				return
+			}
+			LinkReport.match(report.value, {
+				Hover: ({ url: said, keys }) => {
+					const before = linkHover
+					const url = hoveredAddress(said)
+					// Only a tab on screen has the pointer; another can only end its own.
+					if (url !== null && linkTabShown(id)) linkHover = { tab: id, url, keys }
+					else if (before?.tab === id) linkHover = null
+					if (linkHover === before) return
+					// While an overlay goes, the view is its own: the state still says what is under the pointer.
+					fitToast()
+					publish()
+				},
+				Click: ({ url, keys }) => {
+					const open = tabs.get(id)
+					const address = webAddress(url)?.href
+					Match.value(clicked(keys)).pipe(
+						Match.when("Answer", () => openModifiedLink(id, url, keys)),
+						Match.when("AsEngine", () => {
+							if (open === undefined || address === undefined) return
+							asEngine(open.profile, address, keys, (target, activate) => {
+								openers.set(openLink(open.profile, target, activate).id, id)
+							})
+						}),
+						Match.when("Drop", () => undefined),
+						Match.exhaustive,
+					)
+				},
+			})
+		})
 		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
 		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
 		yield* onMessages(Channel.backToTab, ({ page }) => {
@@ -7811,6 +8497,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		window.onResize(() => {
 			layout()
 			floatingSidebar.resized()
+			// The preview sits in the page's corner, which moved with the window's size.
+			if (linkHover !== null) fitToast()
 		})
 		yield* forEachEvent(
 			window.events,
@@ -7966,6 +8654,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			desktop.nativeToasts ? { ...OVERLAY_QUERY, nativeToasts: "1" } : OVERLAY_QUERY,
 		)
 
+		// A site set to Auto is drawn dark in Dark appearance from its first frame, rather than starting light
+		// until the window's first report re-tells it.
+		yield* Effect.timeoutOption(desktop.appearanceKnown, APPEARANCE_WAIT_MS)
 		const incomplete = new Set<ProfileId>()
 		for (const each of profiles) {
 			if (!(yield* tabPersistence.restore(each))) incomplete.add(each.id)
@@ -8253,6 +8944,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (little !== undefined) {
 				// ⌘O, as in Arc: the page moves into the main window as a tab.
 				if (id === "OpenInTab") return openLittleArcInWindow(little.id)
+				if (id === "OpenLittleArcIn") return showLittleMove(little.id, little.move === null)
 				if (id === "CopyUrl") return copyLittleArcUrl(little, "CopiedUrl")
 				if (id === "CopyMarkdownUrl") return copyLittleArcUrl(little, "CopiedMarkdownUrl")
 				if (isPageAction(id))
@@ -8277,6 +8969,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			},
 			ReopenClosedTab: reopenClosedTab,
 			OpenInTab: openPeekInTab,
+			// A Little Arc's alone (above): the main window has no page to move.
+			OpenLittleArcIn: () => undefined,
 			OpenInOtherEngine: () => {
 				const page = trialPage()
 				if (page) openInOtherEngine(page)

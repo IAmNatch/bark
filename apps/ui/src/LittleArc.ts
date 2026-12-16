@@ -39,6 +39,7 @@ const LittleArcMessage = UiSchema.TaggedEnum({
 	ClickedReload: {},
 	ClickedCopyLink: {},
 	ClickedOpenInBark: {},
+	ClickedOpenIn: {},
 })
 
 const LittleArcModel = Schema.Struct({
@@ -67,8 +68,8 @@ const Favicon = (h: H, page: LittleArcPage) =>
 				.children(firstGlyph(page.title || displayAddress(page.url)))
 		: h.img.class("favicon").attrs({ src: page.favicon, alt: "" })
 
-const Said = (h: H, toast: Toast) => {
-	const { glyph, text } = wordsOf(toast)
+const Said = (h: H, toast: Toast, mac: boolean) => {
+	const { glyph, text } = wordsOf(toast, mac)
 	// Keyed by the toast, so the same words again rise again.
 	return h.div
 		.key(String(toast.id))
@@ -80,7 +81,7 @@ const Said = (h: H, toast: Toast) => {
  * The page's title and site, and over them what the toolbar says. The two share the place and fade across
  * each other (`.little-arc-site.saying` in `styles.css`); the one out of sight is hidden from readers too.
  */
-const Site = (h: H, page: LittleArcPage, said: Toast | null) =>
+const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
 	h.div.class("little-arc-site", page.toast !== null && "saying").children(
 		h.div
 			.class("little-arc-page")
@@ -93,7 +94,7 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null) =>
 		h.div
 			.class("little-arc-said")
 			.attrs({ role: "status", "aria-live": "polite" })
-			.children(said !== null && Said(h, said)),
+			.children(said !== null && Said(h, said, mac)),
 	)
 
 const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null) => {
@@ -118,7 +119,7 @@ const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast |
 			.attrs({ title: "Reload", "aria-label": "Reload" })
 			.on("click", LittleArcMessage.ClickedReload())
 			.children(Icon(h, "reload")),
-		Site(h, page, said),
+		Site(h, page, said, mac),
 		ModStrip(h, browser, "littleArc", (id, command) => LittleArcMessage.ClickedMod({ id, command })),
 		h.button
 			.class("icon-button")
@@ -128,6 +129,18 @@ const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast |
 				Icon(h, page.toast?.kind === "CopiedUrl" ? "check" : "link"),
 				page.toast?.kind === "CopiedUrl" && Spark(h),
 			),
+		// Arc's "Open in ▸": another space, chosen from a menu over the page (`LittleMoveMenu.ts`).
+		h.button
+			.class("icon-button", page.move !== null && "active")
+			.attrs({
+				title: "Open in…",
+				"aria-label": "Open in…",
+				"aria-haspopup": "menu",
+				"aria-expanded": page.move !== null ? "true" : "false",
+				"aria-keyshortcuts": mac ? "Shift+Meta+O" : "Shift+Control+O",
+			})
+			.on("click", LittleArcMessage.ClickedOpenIn())
+			.children(Icon(h, "chevron-down")),
 		h.button
 			.class("little-arc-open")
 			.attrs({
@@ -176,6 +189,15 @@ export const LittleArc = LittleArcDef.make({
 		ClickedCopyLink: ($) => $.run(send(ShellCommand.cases.CopyLittleArcUrl.make({ id: $.props.id }))),
 		ClickedOpenInBark: ($) =>
 			$.run(send(ShellCommand.cases.OpenLittleArcInWindow.make({ id: $.props.id }))),
+		ClickedOpenIn: ($) => {
+			const page = $.model.browser?.littleArcs.find((each) => each.id === $.props.id)
+			if (page === undefined) return $.model
+			return $.run(
+				send(
+					ShellCommand.cases.ShowLittleArcMove.make({ id: $.props.id, shown: page.move === null }),
+				),
+			)
+		},
 	},
 	subscriptions: () => [
 		Subscription.make(

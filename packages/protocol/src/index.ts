@@ -9,6 +9,7 @@ export * from "./tab.ts"
 export * from "./state.ts"
 export * from "./browser-update.ts"
 export * from "./commands.ts"
+export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-blocking.ts"
 
 export {
 	DEFAULT_SEARCH_ENGINE,
@@ -73,6 +74,12 @@ export {
 	ArchivedTabId,
 	ArchiveReason,
 	DEFAULT_ARCHIVE_AFTER,
+	DEFAULT_LITTLE_ARC_ARCHIVE_AFTER,
+	LITTLE_ARC_ARCHIVE_AFTER,
+	LittleArcArchiveAfter,
+	littleArcArchiveAfterLabel,
+	littleArcArchiveAfterMs,
+	littleArcExpired,
 } from "./archive.ts"
 export {
 	ARC_ARCHIVE_LIMIT,
@@ -158,6 +165,29 @@ export {
 	Peek,
 	PEEK_HEADER_HEIGHT,
 } from "./links.ts"
+export {
+	fullAddress,
+	LINK_PREVIEW_BRIGHT,
+	LINK_PREVIEW_DIM,
+	LINK_PREVIEW_FONT_SIZE,
+	LINK_PREVIEW_HEIGHT,
+	LINK_PREVIEW_INSET,
+	LINK_PREVIEW_PADDING,
+	LinkClick,
+	LinkKeys,
+	type LinkPlaces,
+	LinkPreview,
+	answeredKeys,
+	linkClickOf,
+	type LinkDefault,
+	linkDefaultOf,
+	linkPreviewFill,
+	linkPreviewWords,
+	type LinkPreviewWords,
+	LinkReport,
+	NO_LINK_KEYS,
+	shortAddress,
+} from "./link-preview.ts"
 export { SIDE_PANEL_HEADER_HEIGHT, SIDE_PANEL_WIDTH, SidePanel } from "./side-panel.ts"
 export {
 	describeVisit,
@@ -317,6 +347,8 @@ export {
 	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_MAX_WIDTH,
 	SIDEBAR_MIN_WIDTH,
+	SIDEBAR_NARROW_BELOW,
+	SIDEBAR_SNAP_WIDTH,
 	SIDEBAR_WIDTH,
 } from "./sidebar.ts"
 export {
@@ -362,3 +394,15 @@ export {
 	parseMod,
 } from "./mod.ts"
 export { SyncRequest, SyncStatus, SyncPassphrase } from "./sync.ts"
+export {
+	LITTLE_MOVE_MENU_EMPTY,
+	LITTLE_MOVE_MENU_HEADER,
+	LITTLE_MOVE_MENU_INSET,
+	LITTLE_MOVE_MENU_LIST_MAX,
+	LITTLE_MOVE_MENU_ROW,
+	LITTLE_MOVE_MENU_WIDTH,
+	littleLoadsInPlace,
+	littleMoveAddress,
+	littleMoveListHeight,
+	littleMoveRows,
+} from "./little-arc.ts"

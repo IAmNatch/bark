@@ -5,6 +5,7 @@
 import { Schema } from "effect"
 import { Boost } from "./boost.ts"
 import { FolderId } from "./folders.ts"
+import { SiteBlocking } from "./content-blocking.ts"
 import { ProfileId } from "./profile.ts"
 import { TabId } from "./tab-id.ts"
 
@@ -332,8 +333,10 @@ export const Site = Schema.Struct({
 	permissions: SitePermissions,
 	muted: Schema.Boolean,
 	/**
-	 * Whether the engine draws the site's pages dark (`AutoDarkMode`), kept for its `boostHostOf` site, or
-	 * `null` for a page that cannot be: one with no site, or a page of an engine that cannot (WebKit's).
+	 * Whether the engine draws the page dark now (`AutoDarkMode`): its `boostHostOf` site set to Dark, or
+	 * set to Auto while the system is in Dark appearance and Settings darkens sites then
+	 * (`darkenInDarkAppearance`). `null` for a page that cannot be: one with no site, or a page of an engine
+	 * that cannot (WebKit's).
 	 */
 	darkMode: Schema.NullOr(Schema.Boolean),
 	/** What the site is set to (`SiteDarkMode`), or `null` where `darkMode` is. */
@@ -344,6 +347,8 @@ export const Site = Schema.Struct({
 	boostHost: Schema.NullOr(Schema.String),
 	/** The boost the page has, on or off, or `null` for none. */
 	boost: Schema.NullOr(Boost),
+	/** Ad and tracker blocking on the site, while it is on in Settings and the page is on the web. */
+	blocking: Schema.optionalKey(SiteBlocking),
 })
 export type Site = typeof Site.Type
 

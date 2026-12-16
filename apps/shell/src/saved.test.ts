@@ -32,6 +32,7 @@ describe("savedLayout", () => {
 			windowButtonsShown: true,
 			appIcon: "Default",
 			darkenInDarkAppearance: true,
+			sidebarTipShown: false,
 		}
 		expect(savedLayout.read(undefined)).toEqual(first)
 		expect(savedLayout.read(undefined, "Unified").addressBar).toBe("Unified")
@@ -56,6 +57,7 @@ describe("savedLayout", () => {
 			windowButtonsShown: false,
 			appIcon: "GoldOnyx",
 			darkenInDarkAppearance: false,
+			sidebarTipShown: true,
 		} as const
 		expect(savedLayout.read(savedLayout.write(layout))).toEqual(layout)
 		const unified = { ...layout, addressBar: "Unified" } as const
@@ -342,6 +344,17 @@ describe("savedDarkSites", () => {
 	it("reads a file saved before a site could be set to Light as its sites set to Dark", () => {
 		expect(savedDarkSites.read('{"sites":["reader.example"]}')).toEqual(
 			new Map([["reader.example", "Dark"]]),
+		)
+	})
+
+	it("reads a site found in both lists, as only a hand-edited file has it, as set to Dark", () => {
+		expect(
+			savedDarkSites.read('{"sites":["reader.example"],"light":["reader.example","news.example"]}'),
+		).toEqual(
+			new Map([
+				["reader.example", "Dark"],
+				["news.example", "Light"],
+			]),
 		)
 	})
 })

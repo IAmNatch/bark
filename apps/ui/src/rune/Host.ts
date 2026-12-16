@@ -58,6 +58,8 @@ export const Input = Schema.Struct({
 		"swipe",
 	]),
 	width: Schema.optional(Schema.Finite),
+	/** When the host read the input, in milliseconds on its own clock: a drag's speed. */
+	at: Schema.optional(Schema.Finite),
 	x: Schema.optional(Schema.Finite),
 	y: Schema.optional(Schema.Finite),
 	rect: Schema.optional(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
@@ -708,9 +710,10 @@ export const runeHost = (
 		if (kind === "click") {
 			const tab = target.attrs.get("data-select-tab")
 			const profile = target.attrs.get("data-select-profile")
-			// A ⌘- or ⇧-click picks the tab rather than going to it (`picks.ts`): the UI decides.
+			// A ⌘- or ⇧-click picks the tab rather than going to it (`picks.ts`): the UI decides. A plain one comes
+			// as the button goes down (`press_on_down`): a drag that starts from the press takes it back.
 			if (tab !== undefined && !(meta || shift)) {
-				send(ShellCommand.cases.SelectTab.make({ id: TabId.make(tab) }))
+				send(ShellCommand.cases.SelectTab.make({ id: TabId.make(tab), pressed: true }))
 				handled = true
 			} else if (profile !== undefined) {
 				send(ShellCommand.cases.SelectProfile.make({ id: ProfileId.make(profile) }))
