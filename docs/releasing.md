@@ -133,7 +133,13 @@ from one helper. `bark-chromium` turns off Chromium's `AperitifHelpers`, which w
 loads the framework (`libcef_sandbox.dylib`), and is `LSUIElement`, so none shows in the Dock. In Bark.app
 Chromium keeps its cookie key in the login keychain as "Bark Chromium Safe Storage". An item the signed app
 made it reads without asking, also after an update (the item trusts the Developer ID and `bark-rune`'s
-identifier); an item something else made, such as an older workspace build, asks the person once. The bare
+identifier); an item something else made, such as an older workspace build, asks the person once.
+`bark-rune` is signed with the app's identifier, `dev.bark.browser`, not its own: it is Chromium's browser
+process, which starts the extensions' native messaging hosts, and 1Password's host trusts the browser that
+started it by that identifier, matched against the app the person allowed in 1Password's Settings ›
+Browser. Signed as `bark-rune`, the host waits for a sign-off that never comes and 1Password's popup stays
+on its splash screen. (Bark 0.1.40 and earlier signed it as `bark-rune`, so the first update past them may ask
+once for the keychain item.) The bare
 executable of a workspace run uses a stand-in key instead. The Rune app keeps no passkeys of its own (WebKit's are Safari's, and USB security keys
 go through `bark-security-key`), so it needs no keychain group, and with it no provisioning profile;
 `apps/shell/macos/Bark.provisionprofile` is what one would embed if that changes.

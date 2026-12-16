@@ -20,7 +20,10 @@ interface Scene {
 	readonly driving: readonly OpenTab[]
 	readonly sidePanel: View | undefined
 	readonly peek: View | undefined
-	/** An extension's toolbar popup, over everything, where the browser placed it. */
+	/**
+	 * An extension's toolbar popup, where the browser placed it: over the pages, and under the overlay when
+	 * that is shown, so the command palette or a menu is not hidden behind it.
+	 */
 	readonly popup: View | undefined
 	readonly overlayShown: boolean
 	readonly overlayFits: "Window" | "FindBar" | "Toast"
@@ -32,7 +35,7 @@ interface Scene {
 }
 
 /** All layers of the main window, back to front. A view is present at most once. */
-const layerOrder = <A>(layers: {
+export const layerOrder = <A>(layers: {
 	ui: A
 	overlay: A
 	overlayShown: boolean
@@ -50,9 +53,9 @@ const layerOrder = <A>(layers: {
 	order.push(...capturing, ui, ...background, ...shown.filter((view) => view !== full))
 	if (panel !== undefined) order.push(panel)
 	if (full !== undefined) order.push(full)
+	if (popup !== undefined) order.push(popup)
 	if (overlayShown) order.push(overlay)
 	if (peek !== undefined) order.push(peek)
-	if (popup !== undefined) order.push(popup)
 	return order
 }
 

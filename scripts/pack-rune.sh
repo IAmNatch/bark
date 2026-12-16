@@ -315,7 +315,12 @@ done
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
 sign apps/shell/macos/shell.entitlements $C/Resources/app/bark-shell
-sign $ENTITLEMENTS $C/MacOS/bark-rune
+# Chromium's browser process is bark-rune, which starts the extensions' native messaging hosts, and some
+# hosts trust the browser by the signing identifier of the process that started them: 1Password's checks it
+# against the app the person allowed (Settings > Browser), which is dev.bark.browser, and with any other it
+# waits for a partner browser's sign-off that never comes, so its popup never gets past its splash. So
+# bark-rune is signed as the app, as Chrome's browser process is Chrome.
+sign $ENTITLEMENTS --identifier dev.bark.browser $C/MacOS/bark-rune
 sign $ENTITLEMENTS $APP
 codesign --verify --deep --strict $APP
 for code in $CEF $C/Frameworks/*.app; do codesign --verify --deep --strict $code; done
@@ -324,6 +329,8 @@ for code in $APP $C/MacOS/* $C/Frameworks/*.dylib $CEF $CEF/Libraries/*.dylib $C
 	# Notarizing needs the hardened runtime on every executable.
 	[[ $(codesign -dv $code 2>&1) == *'flags='*'(runtime)'* ]] || { echo "${code:t} is not signed with the hardened runtime" >&2; exit 1; }
 done
+[[ $(codesign -dv $C/MacOS/bark-rune 2>&1) == *$'\nIdentifier=dev.bark.browser\n'* ]] ||
+	{ echo "bark-rune is not signed as dev.bark.browser, so 1Password will not trust it" >&2; exit 1; }
 # Nothing in the app points outside it, which notarizing refuses.
 for link in ${(f)"$(find $APP -type l)"}; do
 	[[ ${link:A} == $APP/* ]] || { echo "${link#$APP/} points outside the app" >&2; exit 1; }
