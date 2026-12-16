@@ -966,7 +966,7 @@ describe("A portable view's page events", () => {
 })
 
 describe("A portable view's messages", () => {
-	it("delivers the UI's sync request, and only a web page's media and back-to-tab", () => {
+	it("delivers the UI's sync request, and only a web page's media, back-to-tab and Widevine", () => {
 		const { transport } = memoryEngine()
 		const delivered: Array<readonly [string, unknown, boolean]> = []
 		const view = (id: number, profile: string | null) =>
@@ -982,12 +982,19 @@ describe("A portable view's messages", () => {
 			each.receive({ _tag: "Message", id: 0, channel: Channel.command, payload: {} })
 			each.receive({ _tag: "Message", id: 0, channel: Channel.media, payload: { title: "Song" } })
 			each.receive({ _tag: "Message", id: 0, channel: Channel.backToTab, payload: null })
+			each.receive({
+				_tag: "Message",
+				id: 0,
+				channel: Channel.widevine,
+				payload: { reason: "Refused" },
+			})
 		}
 		expect(delivered).toEqual([
 			[Channel.sync, { _tag: "Now" }, true],
 			[Channel.command, {}, true],
 			[Channel.media, { title: "Song" }, false],
 			[Channel.backToTab, null, false],
+			[Channel.widevine, { reason: "Refused" }, false],
 		])
 	})
 

@@ -121,6 +121,9 @@ const run = async (engine: Engine) => {
 			BARK_CONTROL: "0",
 			BARK_EXTENSIONS: "",
 			BARK_TRIAL_SMOKE: "1",
+			// Clear Key, which every Chromium has, watched as Widevine is, so the check site's player can fail
+			// on purpose and move its site to WebKit (`checkWidevineHandoff`).
+			BARK_WIDEVINE_KEY_SYSTEMS: "org.w3.clearkey",
 			// Native mouse events require a visible AppKit window.
 			BARK_WINDOW: offscreen ? "hidden" : undefined,
 		},

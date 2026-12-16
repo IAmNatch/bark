@@ -5,7 +5,7 @@ import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@b
 import { Browser } from "../../browser.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
-import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
+import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN, CHECK_WIDEVINE } from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
 /**
@@ -222,6 +222,61 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
 	if (made !== "com.widevine.alpha") return yield* Effect.die("Widevine made no MediaKeys: " + String(made))
 	console.log("Widevine's CDM was installed and made MediaKeys in a Chromium page")
+})
+
+/**
+ * A site whose Widevine fails moves to WebKit (`widevine-page.ts`), with both engines in the window: a tab of
+ * the check site's player (`CHECK_WIDEVINE`), in Chromium, plays Clear Key, which the run watches as
+ * Widevine, and its licence is refused. The tab's page opens again in WebKit at its address and says so once,
+ * and the site is taken back to Chromium with its engine's switch, as from Site Controls. The tabs are left
+ * as they were.
+ */
+export const checkWidevineHandoff = Effect.fn("Trial.checkWidevineHandoff")(function* (address: string) {
+	const browser = yield* Browser
+	const url = new URL(CHECK_WIDEVINE.path, address).href
+	const front = browser.activeTabId()
+	const tab = browser.openTab(url, true, "Today")
+	const loaded = (engine: "Chromium" | "WebKit") =>
+		Effect.sync(() => {
+			const page = browser.contentsOf(tab)
+			return page !== undefined &&
+				page.url() === url &&
+				!page.isLoading() &&
+				browser.state().engineTrial?.current === engine
+				? page
+				: undefined
+		}).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (page) => page !== undefined }),
+			Effect.timeout("15 seconds"),
+			Effect.tapError(() =>
+				Effect.sync(() => console.error(`The player's tab did not load in ${engine}`)),
+			),
+		)
+	const inChromium = yield* loaded("Chromium")
+	if (inChromium === undefined) return yield* Effect.die("The player's tab has no page")
+	// The tab was made at the player, whose first document has the media script once it is in.
+	yield* inChromium.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The player's page has no media script"))),
+	)
+	// Not waited on: the page reports the refusal, and may be gone, before the player hears it.
+	yield* inChromium.run(`play("bad"); "playing"`, true)
+	// Told as the page goes, before WebKit's page has loaded.
+	yield* Effect.sync(() => browser.state().toast?.kind === "MovedToWebKit").pipe(
+		Effect.repeat({ schedule: Schedule.spaced(25), until: Boolean }),
+		Effect.timeout("15 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The move to WebKit was not told"))),
+	)
+	const inWebKit = yield* loaded("WebKit")
+	if (inWebKit === undefined) return yield* Effect.die("The player's tab has no page in WebKit")
+	const engine = yield* inWebKit.run("engine()")
+	if (engine !== "WebKit") return yield* Effect.die("The moved page runs in " + String(engine))
+	browser.runUserAction("ToggleSiteEngine", "Ui")
+	yield* loaded("Chromium")
+	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
+	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
+	console.log("A site whose Widevine failed in Chromium moved to WebKit, said so, and was taken back")
 })
 
 /**
