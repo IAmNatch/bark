@@ -17,26 +17,31 @@ import {
 	BrowserState,
 	hasOverlay,
 	History,
+	MAX_SPLIT_TABS,
 	paletteModeOf,
 	modCommand,
 	privateOnScreen,
 	searchEngineLabel,
 	ShellCommand,
+	splitOf,
 } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
+import { Component, type Renderer, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import { Layer, Match, Schema, Stream } from "effect"
+import { Clock, Effect, Layer, Match, Option, Schema, Stream } from "effect"
 import { ModFrame } from "./app/Widget.ts"
 import { Favicon, type Glyph, Icon } from "./Icon.ts"
 import { isMac } from "./keys.ts"
+import { selectionStep } from "./palette-keys.ts"
 import { Shortcut } from "./SheetControls.ts"
 import {
 	type Completion,
+	extensionTitle,
 	inlineCompletion,
 	PaletteItem,
 	type PaletteSection,
 	paletteSections,
 } from "./results.ts"
+import { hostOf, offeredScope, PaletteScope, scopeHint, scopeName } from "./palette-scope.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab, displayAddress, titleOf } from "./tabs.ts"
@@ -51,12 +56,26 @@ import {
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
+const Anchor = Schema.Struct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	width: Schema.Finite,
+	height: Schema.Finite,
+})
+
 const PaletteMessage = UiSchema.TaggedEnum({
-	ChangedBrowserState: { state: BrowserState },
+	ChangedBrowserState: { state: BrowserState, now: Schema.Finite },
 	ChangedHistory: { history: History },
 	UpdatedQuery: { value: Schema.String, inputType: Schema.String },
 	AcceptedCompletion: {},
-	PressedKey: { key: Schema.String },
+	/** `alt`: ⌥Return, which opens the result beside the page in Split View. */
+	PressedKey: { key: Schema.String, alt: Schema.Boolean },
+	/** ⌃J and ⌃N (down) or ⌃K and ⌃P (up), as Arc's command bar takes them. */
+	MovedSelection: { by: Schema.Int },
+	EnteredScope: { scope: PaletteScope },
+	/** Backspace on the empty field, which gives back `text`, or Escape, which gives back nothing. */
+	LeftScope: { text: Schema.String },
+	CompletedMeasureExtension: { id: Schema.String, anchor: Schema.NullOr(Anchor) },
 	HoveredResult: { index: Schema.Int, at: Point },
 	ClickedResult: { index: Schema.Int },
 	PressedOutside: {},
@@ -71,7 +90,13 @@ const PaletteModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** The profile's history, which the shell sends while the palette is open. */
 	history: History,
+	/** When the browser last changed, in ms since the epoch: pages seen lately rank higher. */
+	now: Schema.Finite,
 	query: Schema.String,
+	/** What the palette is narrowed to (`%` Tab, Tab, or a site's keyword and Tab), or `null`. */
+	scope: Schema.NullOr(PaletteScope),
+	/** What was typed when the scope was entered (`%`, `you`), which Backspace on its empty field gives back. */
+	typedBeforeScope: Schema.String,
 	/**
 	 * Whether the query may complete inline: after typing, not after deleting, as in Chrome, so a
 	 * completion can be backed out of.
@@ -180,6 +205,8 @@ const shownOf = (model: PaletteModel): BrowserState | null =>
 const EXITED = {
 	leaving: null,
 	query: "",
+	scope: null,
+	typedBeforeScope: "",
 	completing: false,
 	highlighted: 0,
 	pointer: null,
@@ -194,8 +221,10 @@ const sectionsCache = new WeakMap<
 	BrowserState,
 	{
 		query: string
+		now: number
 		completing: boolean
 		history: History
+		scope: PaletteScope | null
 		completion: Completion | null
 		sections: Array<PaletteSection>
 	}
@@ -207,18 +236,30 @@ const resultsOf = (model: PaletteModel) => {
 	const cached = sectionsCache.get(shown)
 	if (
 		cached?.query === model.query &&
+		cached.now === model.now &&
 		cached.completing === model.completing &&
-		cached.history === model.history
+		cached.history === model.history &&
+		cached.scope === model.scope
 	) {
 		return cached
 	}
 	// Opening beside the page, the typed text opens there too, so it completes just the same.
-	const completion = model.completing ? inlineCompletion(model.history, shown.tabs, model.query) : null
-	const sections = paletteSections(shown, model.history, model.query, completion)
+	// A scope searches only what it is narrowed to: nothing there completes to an address.
+	const completion =
+		model.completing && model.scope === null
+			? inlineCompletion(model.history, shown.tabs, model.query)
+			: null
+	const sections = paletteSections(shown, model.history, model.query, completion, {
+		now: model.now,
+		scope: model.scope,
+		keywords: [],
+	})
 	const results = {
 		query: model.query,
+		now: model.now,
 		completing: model.completing,
 		history: model.history,
+		scope: model.scope,
 		completion,
 		sections,
 	}
@@ -235,11 +276,19 @@ const itemsOf = (model: PaletteModel) => sectionsOf(model).flatMap((section) => 
 
 /**
  * What picking the item asks the shell for: typed text opens a tab or navigates the active one, and in
- * Split View (⌃⇧=) both it and a picked tab go beside the active tab.
+ * Split View (⌃⇧=) both it and a picked tab go beside the active tab. `split` (⌥Return) puts a page or a
+ * tab beside the active tab whatever the palette opened for. An extension's row is left to `pick`, which
+ * must find where its popup hangs first.
  */
-const commandFor = (item: PaletteItem, browser: BrowserState): ShellCommand => {
+const commandFor = (item: PaletteItem, browser: BrowserState, split: boolean): ShellCommand | null => {
 	const tab = activeTab(browser)
-	const mode = paletteModeOf(browser)
+	// The shell opens a page in a tab of its own where there is nothing to split or no room, as a picked tab
+	// cannot join one: beside a Favorite, a Favorite itself, or a full split, ⌥Return switches instead.
+	const room =
+		tab !== undefined &&
+		tab.zone !== "Favorite" &&
+		(splitOf(browser.splits, tab.id)?.tabs.length ?? 1) < MAX_SPLIT_TABS
+	const mode = split && room ? "Split" : paletteModeOf(browser)
 	const open = (input: string) =>
 		Match.value(mode).pipe(
 			Match.when("Split", () => ShellCommand.cases.SplitWithNewTab.make({ input })),
@@ -254,8 +303,10 @@ const commandFor = (item: PaletteItem, browser: BrowserState): ShellCommand => {
 	return PaletteItem.$match(item, {
 		Go: ({ input }) => open(input),
 		Search: ({ input }) => open(input),
+		Shortcut: ({ url }) => open(url),
+		SiteSearch: ({ url }) => open(url),
 		SwitchTab: ({ tab: target }) =>
-			Match.value(mode).pipe(
+			Match.value(target.zone === "Favorite" ? "NewTab" : mode).pipe(
 				Match.when("Split", () =>
 					ShellCommand.cases.SplitWithTab.make({ id: target.id, side: "Right" }),
 				),
@@ -277,22 +328,23 @@ const commandFor = (item: PaletteItem, browser: BrowserState): ShellCommand => {
 		ModCommand: ({ url }) => open(url),
 		OpenHistory: ({ entry }) => open(entry.url),
 		RunAction: ({ action }) => ShellCommand.cases.RunAction.make({ id: action.id }),
+		RunExtension: () => null,
 	})
 }
 
-const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state }) => {
+const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state, now }) => {
 	const before = $.model.browser === null ? null : paletteModeOf($.model.browser)
 	const mode = paletteModeOf(state)
 	if (mode === null) {
 		return before === null
-			? $.evolve({ browser: state })
-			: $.evolve({ browser: state, leaving: $.model.browser }).run(
+			? $.evolve({ browser: state, now })
+			: $.evolve({ browser: state, now, leaving: $.model.browser }).run(
 					waitForExit(PALETTE_EXIT_MS, PaletteMessage.CompletedWaitForExit()),
 				)
 	}
 	if (mode === before) {
 		const previous = $.model.browser
-		const next = $.evolve({ browser: state })
+		const next = $.evolve({ browser: state, now })
 		return hasOverlay(previous, "Palette") &&
 			previous.overlay.mod &&
 			hasOverlay(state, "Palette") &&
@@ -304,8 +356,11 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 	// Opened again mid-fade, the fade turns around from wherever it got to.
 	return $.evolve({
 		browser: state,
+		now,
 		leaving: null,
 		query: mode === "CurrentTab" ? (activeTab(state)?.url ?? "") : "",
+		scope: null,
+		typedBeforeScope: "",
 		completing: false,
 		highlighted: 0,
 		pointer: null,
@@ -314,29 +369,52 @@ const changedBrowserState = PaletteDef.update("ChangedBrowserState", ($, { state
 		.run(HtmlCommand.select(QueryInput, silent))
 })
 
-/** The command that picks the result at `index`, if there is one. */
-const pick = (model: PaletteModel, index: number) => {
+/**
+ * An extension's popup hangs from where its row was picked: the field it was picked from with Return, or
+ * the row it was clicked on.
+ */
+const measureExtension = <N extends globalThis.Element>(id: string, from: Renderer.Ref<N>) =>
+	HtmlCommand.measure(from, (rect) =>
+		PaletteMessage.CompletedMeasureExtension({
+			id,
+			anchor: Option.match(rect, {
+				onNone: () => null,
+				onSome: ({ x, y, width, height }) => ({ x, y, width, height }),
+			}),
+		}),
+	)
+
+/**
+ * The command that picks the result at `index`, if there is one; `split` for ⌥Return, and `clicked` for
+ * a pick by pointer rather than Return.
+ */
+const pick = (model: PaletteModel, index: number, split = false, clicked = false) => {
 	const item = itemsOf(model)[index]
-	return item === undefined || model.browser === null ? undefined : send(commandFor(item, model.browser))
+	if (item === undefined || model.browser === null) return undefined
+	if (item._tag === "RunExtension")
+		return clicked
+			? measureExtension(item.extension.id, ResultRow.at(String(index)))
+			: measureExtension(item.extension.id, QueryInput)
+	const command = commandFor(item, model.browser, split)
+	return command === null ? undefined : send(command)
 }
 
-const pressedKey = PaletteDef.update("PressedKey", ($, { key }) => {
+const moveSelection = PaletteDef.update("MovedSelection", ($, { by }) => {
 	const count = itemsOf($.model).length
-	const step = (by: number) => {
-		if (count === 0) return $.model
-		const highlighted = ($.model.highlighted + by + count) % count
-		return $.evolve({ highlighted }).run(
-			HtmlCommand.scrollIntoView(ResultRow.at(String(highlighted)), silent, { block: "nearest" }),
-		)
-	}
-	if (key === "ArrowDown") return step(1)
-	if (key === "ArrowUp") return step(-1)
+	if (count === 0) return $.model
+	const highlighted = ($.model.highlighted + by + count) % count
+	return $.evolve({ highlighted }).run(
+		HtmlCommand.scrollIntoView(ResultRow.at(String(highlighted)), silent, { block: "nearest" }),
+	)
+})
+
+const pressedKey = PaletteDef.update("PressedKey", ($, { key, alt }) => {
 	if (key === "Escape") return $.run(closeOverlay)
-	const command = pick($.model, $.model.highlighted)
+	const command = pick($.model, $.model.highlighted, alt)
 	return command === undefined ? $.model : $.run(command)
 })
 
-const HANDLED_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Escape"])
+const HANDLED_KEYS = new Set(["Enter", "Escape"])
 
 const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 	const mode = paletteModeOf(browser)
@@ -357,6 +435,18 @@ const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 			Icon(h, "search"),
 			h.span.class("palette-title").children(input),
 			h.span.class("palette-detail").children(`Search ${searchEngineLabel(browser.searchEngine)}`),
+			h.span.class("palette-hint").children(destination),
+		],
+		Shortcut: ({ site, url }) => [
+			Icon(h, "globe"),
+			h.span.class("palette-title").children(site.name),
+			h.span.class("palette-detail").children(displayAddress(url)),
+			h.span.class("palette-hint").children(destination),
+		],
+		SiteSearch: ({ site, input }) => [
+			Icon(h, "search"),
+			h.span.class("palette-title").children(input),
+			h.span.class("palette-detail").children(`Search ${site.name}`),
 			h.span.class("palette-hint").children(destination),
 		],
 		SwitchTab: ({ tab }) => [
@@ -400,6 +490,12 @@ const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 			h.span.class("palette-title").children(title),
 			h.span.class("palette-detail"),
 			action.shortcut !== null && Shortcut(h, action.shortcut, isMac(browser)),
+		],
+		RunExtension: ({ extension }) => [
+			Icon(h, "puzzle"),
+			h.span.class("palette-title").children(extensionTitle(extension)),
+			h.span.class("palette-detail"),
+			h.span.class("palette-hint").children("Extension"),
 		],
 	})
 }
@@ -500,13 +596,134 @@ const CommandView = (h: H, browser: BrowserState, route: { id: string; command: 
 	]
 }
 
+/** What a key in the field asks for, or `undefined` to leave it to the field. */
+const fieldKey = (
+	model: PaletteModel,
+	completion: Completion | null,
+	offered: PaletteScope | null,
+	event: {
+		readonly key: string
+		readonly ctrl: boolean
+		readonly alt: boolean
+		readonly meta: boolean
+		readonly shift: boolean
+		readonly composing: boolean
+		readonly selectionStart: number | null
+		readonly selectionEnd: number | null
+	},
+) => {
+	const { key, composing, selectionStart, selectionEnd } = event
+	if (composing) return undefined
+	const by = selectionStep(key, event, isMac(model.browser))
+	if (by !== undefined) return PaletteMessage.MovedSelection({ by })
+	if (model.scope !== null) {
+		// Backspace on the empty field leaves the scope, giving back what entered it; Escape leaves it too.
+		if (key === "Backspace" && model.query === "" && selectionEnd === 0)
+			return PaletteMessage.LeftScope({ text: model.typedBeforeScope })
+		if (key === "Escape") return PaletteMessage.LeftScope({ text: "" })
+	}
+	const plain = !event.shift && !event.ctrl && !event.alt && !event.meta
+	// Tab narrows to the scope the text offers before it takes a completion, as in Arc.
+	if (model.scope === null && key === "Tab" && plain && offered !== null)
+		return PaletteMessage.EnteredScope({ scope: offered })
+	const atEnd = selectionStart === model.query.length && selectionEnd === model.query.length
+	if (completion !== null && plain && (key === "Tab" || (key === "ArrowRight" && atEnd))) {
+		return PaletteMessage.AcceptedCompletion()
+	}
+	return HANDLED_KEYS.has(key) ? PaletteMessage.PressedKey({ key, alt: event.alt }) : undefined
+}
+
+/**
+ * The field: the search glyph, the scope's pill when narrowed, the query with its inline completion, and
+ * at its end what Tab would narrow to ("Search Tabs", "Search YouTube").
+ */
+const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Completion | null) => {
+	const offered =
+		model.scope === null
+			? offeredScope(
+					model.query,
+					completion === null ? null : hostOf(completion.url),
+					[],
+					paletteModeOf(browser) === "Split",
+				)
+			: null
+	const hint = offered === null ? null : scopeHint(offered)
+	const scope = model.scope
+	return h.label.class("palette-field").children(
+		Icon(h, "search"),
+		// Keyed, as the field's parts appear and go before it: unkeyed, the field would be made anew.
+		scope !== null &&
+			h.span
+				.key("pill")
+				.class("palette-scope-pill")
+				.attrs({
+					"data-color": scope._tag === "Site" ? (scope.site.color ?? undefined) : undefined,
+					"aria-label": `Searching ${scopeName(scope)}`,
+				})
+				.children(scopeName(scope)),
+		h.span
+			.key("input")
+			.class("palette-input")
+			.children(
+				completion !== null &&
+					h.span
+						.class("palette-completion")
+						.attr("aria-hidden", "true")
+						.children(
+							h.span.class("palette-typed").children(model.query),
+							h.span.class("palette-rest").children(completion.text.slice(model.query.length)),
+						),
+				// Keyed: unkeyed siblings are matched by position, so the completion appearing before it would
+				// take its place and a new, unfocused input would be made mid-typing.
+				h.input
+					.key("query")
+					.ref(QueryInput)
+					.attrs({
+						type: "text",
+						role: "combobox",
+						"data-completion": completion?.text.slice(model.query.length),
+						// Tab narrows to it; with no scope to narrow to, Tab moves focus as in any field.
+						"data-scope": offered === null ? undefined : offered._tag,
+						"aria-label": "Search or enter URL",
+						"aria-autocomplete": "list",
+						"aria-expanded": "true",
+						"aria-controls": "palette-results",
+						"aria-activedescendant": `palette-result-${model.highlighted}`,
+						// A scope searches only what it names; the Private profile says so where its pages open.
+						placeholder:
+							scope !== null
+								? "Search…"
+								: privateOnScreen(browser)
+									? "Search Privately or Enter URL…"
+									: "Search or Enter URL…",
+						spellcheck: "false",
+						autocomplete: "off",
+					})
+					.value(model.query)
+					.on("input", ({ value, inputType }) => PaletteMessage.UpdatedQuery({ value, inputType }))
+					.on("keydown", (event) => fieldKey(model, completion, offered, event), {
+						preventDefault: true,
+					}),
+			),
+		hint !== null &&
+			h.span
+				.key("hint")
+				.class("palette-scope-hint")
+				.attr("aria-hidden", "true")
+				.children(hint, h.kbd.children("Tab")),
+	)
+}
+
 /** The palette without its services, which a test provides. */
 export const PaletteNoDeps = PaletteDef.make({
 	init: () => ({
 		browser: null,
 		leaving: null,
 		history: [],
+		now: 0,
 		query: "",
+		scope: null,
+		typedBeforeScope: "",
 		completing: false,
 		highlighted: 0,
 		pointer: null,
@@ -523,12 +740,38 @@ export const PaletteNoDeps = PaletteDef.make({
 				: $.evolve({ query: completion.text, completing: false, highlighted: 0 })
 		},
 		PressedKey: pressedKey,
+		MovedSelection: moveSelection,
+		EnteredScope: ($, { scope }) =>
+			$.evolve({
+				scope,
+				typedBeforeScope: $.model.query,
+				query: "",
+				completing: false,
+				highlighted: 0,
+				pointer: null,
+			}),
+		LeftScope: ($, { text }) =>
+			$.evolve({ scope: null, query: text, completing: false, highlighted: 0, pointer: null }),
+		CompletedMeasureExtension: ($, { id, anchor }) =>
+			anchor === null || $.model.browser === null
+				? $.model
+				: $.run(
+						send(
+							ShellCommand.cases.ActivateExtension.make({
+								id,
+								profile: $.model.browser.activeProfileId,
+								menu: false,
+								anchor,
+								alignment: "bottom left",
+							}),
+						),
+					),
 		HoveredResult: ($, { index, at }) =>
 			$.model.pointer?.x === at.x && $.model.pointer.y === at.y
 				? $.model
 				: $.evolve({ highlighted: index, pointer: at }),
 		ClickedResult: ($, { index }) => {
-			const command = pick($.model, index)
+			const command = pick($.model, index, false, true)
 			return command === undefined ? $.model : $.run(command)
 		},
 		BackMod: ($) => $.run(send(ShellCommand.cases.BackModCommand.make({}))),
@@ -560,13 +803,17 @@ export const PaletteNoDeps = PaletteDef.make({
 			!(hasOverlay(model.browser, "Palette") && model.browser.overlay.mod) &&
 			HtmlSubscription.onDocument("keydown", ({ key, composing, defaultPrevented }) =>
 				key === "Escape" && !composing && !defaultPrevented
-					? PaletteMessage.PressedKey({ key })
+					? PaletteMessage.PressedKey({ key, alt: false })
 					: undefined,
 			),
 		Subscription.make(
 			"browserState",
 			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => PaletteMessage.ChangedBrowserState({ state })),
+				Stream.mapEffect((state) =>
+					Effect.map(Clock.currentTimeMillis, (now) =>
+						PaletteMessage.ChangedBrowserState({ state, now }),
+					),
+				),
 			),
 		),
 		Subscription.make(
@@ -592,72 +839,10 @@ export const PaletteNoDeps = PaletteDef.make({
 						route
 							? CommandView(h, browser, route, open)
 							: [
-									h.label.class("palette-field").children(
-										Icon(h, "search"),
-										h.span.class("palette-input").children(
-											completion !== null &&
-												h.span
-													.class("palette-completion")
-													.attr("aria-hidden", "true")
-													.children(
-														h.span.class("palette-typed").children(model.query),
-														h.span
-															.class("palette-rest")
-															.children(
-																completion.text.slice(model.query.length),
-															),
-													),
-											// Keyed: unkeyed siblings are matched by position, so the completion
-											// appearing before it would take its place and a new, unfocused input
-											// would be made mid-typing.
-											h.input
-												.key("query")
-												.ref(QueryInput)
-												.attrs({
-													type: "text",
-													role: "combobox",
-													"data-completion": completion?.text.slice(
-														model.query.length,
-													),
-													"aria-label": "Search or enter URL",
-													"aria-autocomplete": "list",
-													"aria-expanded": "true",
-													"aria-controls": "palette-results",
-													"aria-activedescendant": `palette-result-${model.highlighted}`,
-													// The Private profile says so where its pages are opened.
-													placeholder: privateOnScreen(browser)
-														? "Search Privately or Enter URL…"
-														: "Search or Enter URL…",
-													spellcheck: "false",
-													autocomplete: "off",
-												})
-												.value(model.query)
-												.on("input", ({ value, inputType }) =>
-													PaletteMessage.UpdatedQuery({ value, inputType }),
-												)
-												.on(
-													"keydown",
-													({ key, composing, selectionStart, selectionEnd }) => {
-														if (composing) return undefined
-														const atEnd =
-															selectionStart === model.query.length &&
-															selectionEnd === model.query.length
-														if (
-															completion !== null &&
-															(key === "Tab" || (key === "ArrowRight" && atEnd))
-														) {
-															return PaletteMessage.AcceptedCompletion()
-														}
-														return HANDLED_KEYS.has(key)
-															? PaletteMessage.PressedKey({ key })
-															: undefined
-													},
-													{ preventDefault: true },
-												),
-										),
-									),
+									Field(h, model, browser, completion),
 									open &&
 										!model.query &&
+										model.scope === null &&
 										paletteModeOf(browser) === "NewTab" &&
 										NewTabViews(h, browser),
 									Results(h, model, browser),

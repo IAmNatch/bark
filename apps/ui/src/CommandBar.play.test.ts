@@ -1,0 +1,316 @@
+/**
+ * The command bar's Arc parity: scopes (`%` Tab, Tab, a site's keyword and Tab), the keys that move its
+ * highlight, ⌥Return into Split View, one row per page, and installed extensions as rows.
+ */
+import { type BrowserState, type Tab, TabId } from "@bark/protocol"
+import { HtmlLocator } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { Effect } from "effect"
+import { expect, it } from "vitest"
+import { mountOverlay as mount, runPlay as run } from "./test-play.ts"
+import { testBrowser } from "./test-shell.ts"
+
+const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+const pill = (name: string) => Locator.attr("aria-label", `Searching ${name}`)
+const highlighted = (name: string) =>
+	Locator.inside(Locator.attr("aria-selected", "true"), Locator.text(name))
+
+const tab = (id: string, title: string, url: string, lastShown?: number): Tab => {
+	const made: Tab = {
+		id: TabId.make(id),
+		url,
+		title,
+		zone: "Today",
+		folder: null,
+		favicon: null,
+		tint: null,
+		color: null,
+		loading: false,
+		canGoBack: false,
+		canGoForward: false,
+		audible: false,
+		muted: false,
+		problem: null,
+		waking: false,
+		asleep: false,
+		snapshot: null,
+		certificateError: false,
+		name: null,
+		pin: null,
+		away: false,
+	}
+	return lastShown === undefined ? made : { ...made, lastShown }
+}
+
+const tabs = [
+	tab("0", "Home", "https://home.example/", 50),
+	tab("1", "Old notes", "https://notes.example/", 10),
+	tab("2", "Never seen", "https://unseen.example/"),
+	tab("3", "Recent mail", "https://mail.example/", 40),
+]
+
+const browser = (overrides: Partial<BrowserState> = {}): BrowserState => ({
+	...testBrowser,
+	tabs,
+	activeTabId: TabId.make("0"),
+	overlay: { _tag: "Palette", mode: "NewTab" },
+	...overrides,
+})
+
+/** The titles in the order the page lists them. */
+const order = (text: string, titles: ReadonlyArray<string>) =>
+	titles.toSorted((a, b) => text.indexOf(a) - text.indexOf(b))
+
+it("narrows to this profile's tabs with % and Tab, the one seen last first, and switches with Enter", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "%")
+			yield* play.expect(Locator.text("Search Tabs")).toExist()
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("Tabs")).toExist()
+			yield* play.expect(field).toHaveValue("")
+			const titles = ["Recent mail", "Old notes", "Never seen"]
+			expect(order(play.root.text(), titles)).toEqual(titles)
+			// Typed, the tabs that match, best first; the history and actions stay out.
+			yield* play.type(field, "notes")
+			yield* play.expect(highlighted("Old notes")).toExist()
+			yield* play.expect(Locator.text("Recent mail")).toBeAbsent()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([{ _tag: "SelectTab", id: "1" }])
+		}),
+	))
+
+it("narrows to the actions with Tab on the empty field and runs one with Enter", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("Actions")).toExist()
+			yield* play.expect(field).toHaveAttribute("placeholder", "Search…")
+			yield* play.type(field, "reload")
+			yield* play.expect(highlighted("Reload")).toExist()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "Reload" }])
+		}),
+	))
+
+it("searches a site in its own colour after its keyword and Tab, and gives the keyword back on Backspace", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "you")
+			yield* play.expect(Locator.text("Search YouTube")).toExist()
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("YouTube")).toHaveAttribute("data-color", "#FF0000")
+			// Backspace on the empty field leaves the scope with its keyword typed again.
+			yield* play.keydown(field, "Backspace", { selectionStart: 0, selectionEnd: 0 })
+			yield* play.expect(pill("YouTube")).toBeAbsent()
+			yield* play.expect(field).toHaveValue("you")
+			yield* play.keydown(field, "Tab")
+			yield* play.type(field, "lofi beats")
+			yield* play.expect(Locator.text("Search YouTube")).toExist()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([
+				{ _tag: "OpenTab", input: "https://www.youtube.com/results?search_query=lofi%20beats" },
+			])
+		}),
+	))
+
+it("leaves a scope on Escape without closing, and closes on the next Escape", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.keydown(field, "Escape")
+			yield* play.expect(pill("Tabs")).toBeAbsent()
+			expect(shell.sent).toEqual([])
+			yield* play.keydown(field, "Escape")
+			expect(shell.sent).toEqual([{ _tag: "CloseOverlay" }])
+		}),
+	))
+
+it("moves the highlight with ⌃J and ⌃K and with ⌃N and ⌃P", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(highlighted("Recent mail")).toExist()
+			yield* play.keydown(field, "j", { ctrl: true })
+			yield* play.expect(highlighted("Old notes")).toExist()
+			yield* play.keydown(field, "n", { ctrl: true })
+			yield* play.expect(highlighted("Never seen")).toExist()
+			yield* play.keydown(field, "p", { ctrl: true })
+			yield* play.expect(highlighted("Old notes")).toExist()
+			yield* play.keydown(field, "k", { ctrl: true })
+			yield* play.expect(highlighted("Recent mail")).toExist()
+		}),
+	))
+
+it("opens the result beside the page in Split View with ⌥Return", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "https://example.org/")
+			yield* play.keydown(field, "Enter", { alt: true })
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.keydown(field, "Enter", { alt: true })
+			expect(shell.sent).toEqual([
+				{ _tag: "SplitWithNewTab", input: "https://example.org/" },
+				{ _tag: "SplitWithTab", id: "3", side: "Right" },
+			])
+		}),
+	))
+
+it("keeps the open tab's row over the history's www and trailing-slash copies of its page", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const docs = tab("4", "Bark docs", "https://bark.example/docs", 5)
+			yield* shell.state(browser({ tabs: [...tabs, docs] }))
+			yield* play.type(field, "bark docs")
+			yield* shell.history([
+				{
+					url: "https://www.bark.example/docs/",
+					title: "Bark docs",
+					favicon: null,
+					lastVisit: 9,
+					visits: 30,
+				},
+				{
+					url: "https://bark.example/docs/",
+					title: "Bark docs",
+					favicon: null,
+					lastVisit: 8,
+					visits: 4,
+				},
+			])
+			yield* play.expect(Locator.text("History")).toBeAbsent()
+			yield* play.expect(Locator.text("Switch to Tab")).toExist()
+			yield* play.keydown(field, "ArrowDown")
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([{ _tag: "SelectTab", id: "4" }])
+		}),
+	))
+
+it("lists an installed extension as Extension: <name> and opens its popup with Enter", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const reader = { id: "reader", name: "Dark Reader", version: "1", pinned: false }
+			yield* shell.state(browser({ extensions: [reader] }))
+			yield* play.keydown(field, "Tab")
+			yield* play.type(field, "dark")
+			yield* play.expect(highlighted("Extension: Dark Reader")).toExist()
+			yield* play.keydown(field, "Enter")
+			expect(shell.sent).toEqual([
+				{
+					_tag: "ActivateExtension",
+					id: "reader",
+					profile: testBrowser.activeProfileId,
+					menu: false,
+					anchor: { x: 0, y: 0, width: 0, height: 0 },
+					alignment: "bottom left",
+				},
+			])
+		}),
+	))
+
+it("keeps the one field through entering a scope, Backspace out of it and Escape", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.expect(field).toExist()
+			const opened = play.root.get(field)
+			yield* play.type(field, "you")
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("YouTube")).toExist()
+			expect(play.root.get(field)).toBe(opened)
+			yield* play.keydown(field, "Backspace", { selectionStart: 0, selectionEnd: 0 })
+			yield* play.expect(pill("YouTube")).toBeAbsent()
+			expect(play.root.get(field)).toBe(opened)
+			yield* play.keydown(field, "Tab")
+			yield* play.keydown(field, "Escape")
+			yield* play.expect(pill("YouTube")).toBeAbsent()
+			expect(play.root.get(field)).toBe(opened)
+		}),
+	))
+
+it("offers no actions scope in Split View, where the palette only adds pages", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser({ overlay: { _tag: "Palette", mode: "Split" } }))
+			// Tab is left to the page: there are no actions to narrow to beside a split.
+			yield* play.keydown(field, "Tab")
+			yield* play.expectIgnored()
+			yield* play.expect(pill("Actions")).toBeAbsent()
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("Tabs")).toExist()
+		}),
+	))
+
+it("switches with ⌥Return where a Favorite can't hold a split", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const favorite: Tab = {
+				...tab("5", "Calendar", "https://calendar.example/", 60),
+				zone: "Favorite",
+			}
+			yield* shell.state(browser({ tabs: [...tabs, favorite], activeTabId: TabId.make("5") }))
+			yield* play.type(field, "https://example.org/")
+			yield* play.keydown(field, "Enter", { alt: true })
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.keydown(field, "Enter", { alt: true })
+			expect(shell.sent).toEqual([
+				{ _tag: "OpenTab", input: "https://example.org/" },
+				{ _tag: "SelectTab", id: "0" },
+			])
+		}),
+	))
+
+it("takes Tab for the history's completion when it completes to a site that isn't the one its letters start", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* shell.history([
+				{ url: "https://yogaworks.example/", title: "Yoga", favicon: null, lastVisit: 9, visits: 30 },
+			])
+			yield* play.type(field, "yo")
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("YouTube")).toBeAbsent()
+			yield* play.expect(field).toHaveValue("yogaworks.example")
+		}),
+	))
+
+it("leaves Shift-Tab to the page: it neither narrows nor takes the completion", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* shell.history([
+				{ url: "https://youtube.com/", title: "YouTube", favicon: null, lastVisit: 9, visits: 30 },
+			])
+			// "yo" both completes to youtube.com and offers YouTube's search: Tab would take either.
+			yield* play.type(field, "yo")
+			yield* play.expect(Locator.text("Search YouTube")).toExist()
+			yield* play.keydown(field, "Tab", { shift: true })
+			yield* play.expectIgnored()
+			yield* play.expect(pill("YouTube")).toBeAbsent()
+			yield* play.expect(field).toHaveValue("yo")
+		}),
+	))
