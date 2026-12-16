@@ -1,8 +1,10 @@
 import { inflateSync } from "node:zlib"
-import { Effect, Option, Schedule } from "effect"
+import { type Duration, Effect, Option, Schedule } from "effect"
 import { Engine, type Page } from "@bark/engine"
-import { ShellCommand } from "@bark/protocol"
+import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
+import { POPUP_GAP } from "../../extension-popup.ts"
+import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
 import { CHECK_COOKIES, CHECK_LINK, CHECK_SIGN_IN } from "./check.ts"
 import { SMOKE_SIGN_IN } from "./electron-fixture.ts"
 
@@ -728,4 +730,110 @@ export const checkScrolledDraw = Effect.fn("Trial.checkScrolledDraw")(function* 
 		() => browser.activeTabId() === home && browser.contentsOf(behind) === undefined,
 	)
 	console.log("A page made behind, pictured twice at once and scrolled, was drawn scrolled")
+})
+
+/**
+ * The extension's popup hangs just below its pinned button, in each address bar that has the button, and
+ * stays in the window (`extension-fixture.ts`). `button` is the button's part in the shell's document as it
+ * is now (0 when there is none), and `press` presses a part as a person does, so the UI measures the button
+ * as it does for a person's click: a button Rune had no box for put the popup in the window's corner.
+ */
+export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(function* (
+	button: () => number,
+	press: (part: number) => void,
+) {
+	const engine = yield* Engine
+	if (!engine.capabilities.extensions) {
+		console.log("Extension popup placement skipped: the browser's engine runs no extensions")
+		return
+	}
+	const browser = yield* Browser
+	const until = (what: string, ready: () => boolean, timeout: Duration.Input = "10 seconds") =>
+		Effect.sync(ready).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
+			Effect.timeout(timeout),
+			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
+		)
+	const extension = () => browser.state().extensions.find((each) => each.name === POPUP_CHECK_EXTENSION)
+	// Chrome loads the extension (`ChromiumExtensions.ready`) but, in a smoke run's throwaway profile, has kept
+	// every extension off, Bark's own among them: with none on, there is no button to press.
+	const shown = yield* Effect.sync(() => extension() !== undefined).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(100), until: Boolean }),
+		Effect.timeout("20 seconds"),
+		Effect.orElseSucceed(() => false),
+	)
+	const id = extension()?.id
+	if (!shown || id === undefined) {
+		console.log(
+			`Extension popup placement was not checked: Chrome did not turn ${POPUP_CHECK_EXTENSION} on`,
+		)
+		return
+	}
+	if (extension()?.pinned !== true) browser.run(ShellCommand.cases.ToggleExtensionPinned.make({ id }))
+	yield* until("the extension's button", () => extension()?.pinned === true && button() !== 0)
+	// What each popup shown since the last press hung from.
+	const anchors: Array<Rect> = []
+	const stop = browser.onPopup((_session, popup) => {
+		if (popup.shown !== undefined) anchors.push(popup.shown.anchor)
+	})
+	const was = browser.state().addressBar
+	const places: ReadonlyArray<AddressBarPlace> = [
+		was,
+		...(["TopBar", "Sidebar"] as const).filter((p) => p !== was),
+	]
+	for (const place of places) {
+		if (browser.state().addressBar !== place) {
+			const before = button()
+			browser.run(ShellCommand.cases.SetAddressBar.make({ place }))
+			yield* until(`the button in the ${place} address bar`, () => {
+				const now = button()
+				return browser.state().addressBar === place && now !== 0 && now !== before
+			})
+			// The bars settle before the button is where a person would press it.
+			yield* Effect.sleep(400)
+		}
+		anchors.length = 0
+		press(button())
+		yield* until(
+			`the popup from the ${place} button`,
+			() => browser.extensionPopupBounds() !== undefined,
+			"20 seconds",
+		)
+		const bounds = browser.extensionPopupBounds()
+		const anchor = anchors.at(-1)
+		const content = browser.window.contentSize()
+		console.log(
+			`Extension popup in the ${place} address bar: button ${JSON.stringify(anchor)}, popup ${JSON.stringify(bounds)}, window ${content.width}x${content.height}`,
+		)
+		if (bounds === undefined || anchor === undefined)
+			return yield* Effect.die(`The ${place} button's popup did not say where it hangs from`)
+		if (anchor.width <= 0 || anchor.height <= 0)
+			return yield* Effect.die(
+				`The ${place} button was not measured: its popup hung from the window's corner`,
+			)
+		if (Math.abs(bounds.y - (anchor.y + anchor.height + POPUP_GAP)) > 0.5)
+			return yield* Effect.die(`The ${place} button's popup is not just below it`)
+		if (bounds.x > anchor.x + anchor.width || bounds.x + bounds.width < anchor.x)
+			return yield* Effect.die(`The ${place} button's popup is not under it`)
+		if (
+			bounds.x < CONTENT_INSET ||
+			bounds.y < CONTENT_INSET ||
+			bounds.x + bounds.width > content.width - CONTENT_INSET ||
+			bounds.y + bounds.height > content.height - CONTENT_INSET
+		)
+			return yield* Effect.die(`The ${place} button's popup runs out of the window`)
+		if (
+			content.width - 2 * CONTENT_INSET >= POPUP_CHECK_SIZE.width &&
+			bounds.width !== POPUP_CHECK_SIZE.width
+		)
+			return yield* Effect.die(`The ${place} button's popup is not as wide as its page asks`)
+		// Its button again closes it.
+		press(button())
+		yield* until(`the ${place} popup to close`, () => browser.extensionPopupBounds() === undefined)
+	}
+	stop()
+	if (browser.state().addressBar !== was) browser.run(ShellCommand.cases.SetAddressBar.make({ place: was }))
+	browser.run(ShellCommand.cases.ToggleExtensionPinned.make({ id }))
+	yield* until("the button to go", () => extension()?.pinned === false)
+	console.log("An extension's popup hung below its button, inside the window, in each address bar")
 })

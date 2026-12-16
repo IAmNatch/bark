@@ -47,6 +47,7 @@ import { checkDownloads } from "../engine/trial/downloads.ts"
 import {
 	checkCookieSync,
 	checkElectronSignIns,
+	checkExtensionPopup,
 	checkPages,
 	checkScrolledDraw,
 	checkWidevine,
@@ -433,6 +434,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			let button = 0
 			let plus = 0
 			let controls = 0
+			// The pinned extension's button, in whichever address bar shows it (`checkExtensionPopup`).
+			let extensionButton = 0
 			let grain = ""
 			let scheme = ""
 			let rows = 0
@@ -451,6 +454,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 						if (item.attrs.label === "Open Track focus sessions") openFocus = item.id
 						if (item.attrs.label === "Log session") logSession = item.id
 						if (item.attrs.label === "Site Controls") controls = item.id
+						if (item.attrs.class?.split(" ").includes("extension-action"))
+							extensionButton = item.id
 						if (item.attrs.grain) grain = item.attrs.grain
 						if (item.attrs.scheme) scheme = item.attrs.scheme
 					}
@@ -817,6 +822,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				yield* wait(() => browser.state().overlay === null)
 				yield* meets((now) => now.closed(surface))
 				console.log("Nested menu, site controls and Settings passed, for a screen reader too")
+				yield* checkExtensionPopup(() => extensionButton, click)
 				browser.runUserAction("EditTheme", "Ui")
 				yield* check("te-popover")
 				const previous = grain

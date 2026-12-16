@@ -610,6 +610,9 @@ export const compileStyles = ({
 		// `.extension-action img`: the extension's picture, and over its corner what its button says over the
 		// tab, on the colour the extension gave it (`action.setBadgeBackgroundColor`).
 		if (el.tag === "img" && inside("extension-action")) attrs.width = attrs.height = "16"
+		// `anchor`: its click says where it is, so the extension's popup hangs from it (`HtmlCommand.measure`
+		// has nothing else to read, and an unmeasured button would put the popup in the window's corner).
+		if (has("extension-action")) attrs.anchor = "1"
 		if (has("extension-badge"))
 			Object.assign(attrs, {
 				absolute: "1",

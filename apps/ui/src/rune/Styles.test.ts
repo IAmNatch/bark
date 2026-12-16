@@ -547,3 +547,12 @@ it("shows the window's opacity only where the host lets the desktop through", ()
 	expect(shownWindowOpacity(browser("Unsupported"))).toBe(1)
 	expect(shownWindowOpacity(null)).toBe(1)
 })
+
+it("marks a pinned extension's button as an anchor, so its popup hangs from where it is", () => {
+	const compute = compileStyles(styleEnvironment(null))
+	const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
+	// Rune sends a part's box with its click only when it is an anchor: without one, `measure` reads an
+	// empty box and the popup opens in the window's corner.
+	expect(compute(part("extension-action", "button")).attrs.anchor).toBe("1")
+	expect(compute(part("icon-button", "button")).attrs.anchor).toBeUndefined()
+})
