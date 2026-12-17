@@ -389,8 +389,7 @@ private let rendererCommands: Set<String> = [
   "surface", "sidebarClock", "floatingSidebar", "toast", "linkPreview", "focusShell", "axRead", "axAct", "testHover",
 ]
 private let profileCommands =
-  ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
-  && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil
+  smokeRun && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil
 
 private func stack(_ id: Int, _ cmd: Object) {
   let ids = cmd["pages"] as? [Int] ?? []
@@ -454,7 +453,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     if symbols.contains("⇧") { flags.insert(.shift) }
     return flags
   }
-  if op == "testShortcut" && ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1",
+  if op == "testShortcut" && smokeRun,
     let key = cmd["key"] as? String, let code = cmd["code"] as? UInt16,
     let event = NSEvent.keyEvent(
       with: .keyDown, location: .zero,

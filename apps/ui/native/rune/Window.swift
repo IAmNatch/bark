@@ -267,7 +267,7 @@ private struct RuneRenderer: RendererHost {
     case "surface": surfaces[id] = SurfaceView(id)
     case "toast":
       toast.update(cmd)
-      if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+      if smokeRun {
         FileHandle.standardOutput.write(Data("toast \(toast.probe())\n".utf8))
       }
     case "linkPreview":
@@ -284,7 +284,7 @@ private struct RuneRenderer: RendererHost {
 // Deliver the smoke test through AppKit so a web surface covering the sidebar fails the test.
 @_cdecl("bark_click")
 public func click(_ id: Int32, _ x: Float, _ y: Float) {
-  guard ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" else { return }
+  guard smokeRun else { return }
   DispatchQueue.main.async {
     guard let view: NSView = id == 0 ? content : surfaces[Int(id)], let window = view.window else {
       return
@@ -319,7 +319,7 @@ public func click(_ id: Int32, _ x: Float, _ y: Float) {
 /// for one that is not key, as whenever a popup, a panel or another app is in front. Says whether Rune's
 /// view heard it, so that what it draws under the pointer follows the pointer.
 private func testHover(_ cmd: Object, _ window: NSWindow) {
-  guard ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1", let relay = pointerRelay,
+  guard smokeRun, let relay = pointerRelay,
     let shell = content.superview
   else { return }
   let out = cmd["out"] as? Bool ?? false

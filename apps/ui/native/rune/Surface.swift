@@ -29,7 +29,8 @@ private protocol SurfaceClock: AnyObject {
 extension CAMetalDisplayLink: SurfaceClock {}
 
 final class SurfaceView: NSView {
-  private static let smoke = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
+  /// A smoke run's (`smokeRun` in `Headless.swift`).
+  private static let smoke = smokeRun
   let id: Int
   private let metal = SurfaceLayer()
   private var pending = false
