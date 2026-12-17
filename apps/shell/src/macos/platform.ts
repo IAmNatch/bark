@@ -2,7 +2,7 @@
 import { nativeDesktop, nativeSync, webPicture } from "../rune/Desktop.ts"
 import { installAppMenu } from "./app-menu.ts"
 import { spawnSync } from "node:child_process"
-import { MacUpdater } from "./Updater.ts"
+import { HANDOFF_DIR, MacUpdater } from "./Updater.ts"
 import { revealLabel } from "../download-files.ts"
 import { macProfile, checkProfile } from "./profile.ts"
 import { RunePlatform } from "../rune/Platform.ts"
@@ -69,6 +69,8 @@ export const macPlatform = Layer.effect(
 			sidebarClock: true,
 			packaged,
 			profile: macProfile(packaged !== undefined),
+			// Only the installed app updates, so only it opens behind an update's last frame.
+			...(packaged && { handoff: HANDOFF_DIR }),
 			checkProfile,
 			updater: MacUpdater,
 			alert: askAtOnce,
@@ -118,6 +120,15 @@ export const macPlatform = Layer.effect(
 						Effect.map((text) => (typeof text === "string" ? Option.some(text) : Option.none())),
 						Effect.orElseSucceed(() => Option.none<string>()),
 					),
+					// The window's last frame for Restart to Update (`Handoff.swift`); a window that does not answer
+					// soon has none, and the update restarts as it did before.
+					holdFrame: (dir) =>
+						askedYes({ op: "holdFrame", id: 0, value: dir }).pipe(
+							Effect.timeoutOrElse({
+								duration: "2 seconds",
+								orElse: () => Effect.succeed(false),
+							}),
+						),
 					setDockIcon: (path) => {
 						if (!existsSync(path)) return false
 						write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))

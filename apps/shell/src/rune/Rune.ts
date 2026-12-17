@@ -1,5 +1,6 @@
 import { appDirectory } from "../app-directory.ts"
 import { ProfileFailed, ProfileLock } from "./profile.ts"
+import { RuneHandoff, revealAccent, selectedTabDrawn } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
 import { runeDocument } from "@bark/ui/rune/Document"
 import { pictureResources } from "@bark/ui/rune/Pictures"
@@ -484,6 +485,25 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				else browser.openTab(start.href, true, "Today")
 			}
 			if (browser.state().overlay?._tag !== "Intro") browser.window.activate()
+			// After Restart to Update: the old window's last frame ripples away once this one has drawn.
+			if (native.handedOff)
+				yield* selectedTabDrawn(() => {
+					const id = browser.activeTabId()
+					return id ? browser.contentsOf(id) : undefined
+				}).pipe(
+					Effect.andThen(
+						Effect.sync(() =>
+							write(
+								JSON.stringify({
+									op: "handoffReveal",
+									id: 0,
+									value: revealAccent(browser.state()),
+								}),
+							),
+						),
+					),
+					Effect.forkScoped,
+				)
 			return yield* Effect.never
 		}).pipe(
 			// What fails once the browser is up is reported as its own errors are (`telemetry.ts`).
@@ -578,6 +598,7 @@ export const runRune = (layer: Layer.Layer<RunePlatform>, checks?: Layer.Layer<S
 						Layer.mergeAll(
 							RuneSupervisor.layer,
 							ProfileLock.layer(smoke),
+							RuneHandoff.layer,
 							checks ?? Layer.empty,
 						).pipe(Layer.provideMerge(CrashReports.layer(smoke))),
 					),
