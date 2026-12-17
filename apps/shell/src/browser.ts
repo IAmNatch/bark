@@ -414,7 +414,8 @@ import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
 import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
-import { recentTabs, stepCard, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
+import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
+import { makeSwitcher } from "./browser/switcher.ts"
 import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
@@ -790,18 +791,41 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const next = profiles[index]
 			if (next !== undefined) selectProfile(next)
 		}
-		/**
-		 * The tab switcher (⌃⇥) while ⌃ is held: the tabs it goes through (`recent-tabs.ts`), the card selected,
-		 * and whether its panel shows yet. A tap switches before it does.
-		 */
-		let switcher: { tabs: ReadonlyArray<TabId>; index: number; shown: boolean } | null = null
-		const switcherTimer = yield* makeTimer
-		/** Forgets the switcher without going anywhere: another overlay or profile took its place. */
-		const dropSwitcher = () => {
-			switcher = null
-			switcherTimer.cancel()
-			switcherKeys()
-		}
+		/** The tab switcher, ⌃⇥ (`browser/switcher.ts`). */
+		const switcher = makeSwitcher({
+			timer: yield* makeTimer,
+			showAfterMs: TAB_SWITCHER_SHOW_MS,
+			held: () => pressing?.startsWith("⌃") === true,
+			cards: () =>
+				recentTabs(
+					profile.order.map((placed) => {
+						const split = splitWith(placed.id)?.id
+						return {
+							id: placed.id,
+							lastShown: sessionTabs.has(placed.id)
+								? tabs.get(placed.id)?.lastShown
+								: undefined,
+							...(split !== undefined && { split }),
+						}
+					}),
+					profile.activeTabId,
+					launchedAt,
+				),
+			select: (id) => select(id),
+			hasTab: (id) => tabs.has(id),
+			overlay: () => overlay,
+			setOverlay: (next) => {
+				overlay = next
+				publish()
+			},
+			openOverlay: (next) => openOverlay(next),
+			closeOverlay: () => closeOverlay(),
+			keysChanged: () => switcherKeys(),
+		})
+		const dropSwitcher = switcher.drop
+		const stepSwitcher = switcher.step
+		const pointSwitcher = switcher.point
+		const endSwitcher = switcher.end
 		/** The keys of the shortcut running now, while it runs: the tab switcher stays only while ⌃ is held. */
 		let pressing: string | null = null
 		/**
@@ -852,7 +876,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			// While the switcher is open, the key above Tab steps it back, as in macOS's ⌘⇥ switcher and Arc's.
 			// Otherwise it stays the page's: ⌃` opens VS Code for the Web's terminal.
-			if (role === "main" && switcher !== null)
+			if (role === "main" && switcher.isOpen())
 				bind("⌃`", "Always", () => runUserAction("RecentTabBackward", "Ui", true))
 			return keys
 		}
@@ -9023,69 +9047,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		// Links from other apps, the one that launched Bark first, each where Air Traffic Control sends it.
 		incomingLinks.take(openIncomingLink)
-
-		const switcherOverlay = () =>
-			switcher === null
-				? null
-				: Overlay.cases.TabSwitcher.make({ tabs: [...switcher.tabs], index: switcher.index })
-		const showSwitcher = () => {
-			const next = switcherOverlay()
-			if (switcher === null || next === null) return
-			switcher = { ...switcher, shown: true }
-			openOverlay(next)
-		}
-		/**
-		 * ⌃⇥ (`by` 1) or ⌃⇧⇥ (-1): opens the switcher on the next card, or moves it on. Only keys with ⌃ hold it
-		 * open (the window says when ⌃ is let go); the menu, the palette or keys without ⌃ go to the card at once.
-		 */
-		const stepSwitcher = (by: number) => {
-			const held = pressing?.startsWith("⌃") === true
-			if (switcher === null) {
-				const current = profile.activeTabId
-				const cards = recentTabs(
-					profile.order.map((placed) => {
-						const split = splitWith(placed.id)?.id
-						return {
-							id: placed.id,
-							lastShown: sessionTabs.has(placed.id)
-								? tabs.get(placed.id)?.lastShown
-								: undefined,
-							...(split !== undefined && { split }),
-						}
-					}),
-					current,
-					launchedAt,
-				)
-				if (cards.length < 2) return
-				const index = stepCard(0, by, cards.length)
-				const target = cards[index]
-				if (!held) return target === undefined ? undefined : select(target)
-				switcher = { tabs: cards, index, shown: false }
-				switcherKeys()
-				switcherTimer.restart(TAB_SWITCHER_SHOW_MS, Effect.sync(showSwitcher))
-				return
-			}
-			pointSwitcher(stepCard(switcher.index, by, switcher.tabs.length))
-		}
-		const pointSwitcher = (index: number) => {
-			if (switcher === null || index < 0 || index >= switcher.tabs.length) return
-			switcher = { ...switcher, index }
-			const next = switcherOverlay()
-			if (switcher.shown && next !== null && Overlay.guards.TabSwitcher(overlay)) {
-				overlay = next
-				publish()
-			}
-		}
-		/** Lets go of the switcher: on the card selected with `go` (⌃ released), where it began without (Escape). */
-		const endSwitcher = (go: boolean) => {
-			if (switcher === null) return
-			const target = switcher.tabs[switcher.index]
-			switcher = null
-			switcherTimer.cancel()
-			switcherKeys()
-			if (Overlay.guards.TabSwitcher(overlay)) closeOverlay()
-			if (go && target !== undefined && tabs.has(target)) select(target)
-		}
 
 		const cycle = (step: number) => {
 			const { order, activeTabId } = profile
