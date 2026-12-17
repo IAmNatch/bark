@@ -101,7 +101,7 @@ private let webSchemes: Set<String> = ["https", "http", "about", "data", "blob"]
 /// name is WebKit's own (`docs/engines.md`), asked for first so a system without it costs only
 /// this check.
 func userInitiated(_ action: WKNavigationAction) -> Bool? {
-  guard action.responds(to: NSSelectorFromString("_isUserInitiated")) else { return nil }
+  guard WebKitPrivate.answers(action, "_isUserInitiated") else { return nil }
   return action.value(forKey: "_isUserInitiated") as? Bool
 }
 
@@ -433,7 +433,7 @@ func askPermission(
 /// Sets a switch of WebKit's preferences that it names no public property for, where it still has it.
 private func setPreference(_ preferences: WKPreferences, _ setter: String, _ on: Bool) {
   let selector = NSSelectorFromString(setter)
-  guard preferences.responds(to: selector), let method = preferences.method(for: selector) else {
+  guard WebKitPrivate.answers(preferences, setter), let method = preferences.method(for: selector) else {
     return
   }
   typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
@@ -455,8 +455,8 @@ extension Tab {
   /// public way to, so where its own (`_inspector`) is gone the person is told where Safari has it.
   func openInspector() {
     let show = NSSelectorFromString("show")
-    if view.responds(to: NSSelectorFromString("_inspector")),
-      let inspector = view.value(forKey: "_inspector") as? NSObject, inspector.responds(to: show)
+    if WebKitPrivate.answers(view, "_inspector"),
+      let inspector = view.value(forKey: "_inspector") as? NSObject, WebKitPrivate.answers(inspector, "show")
     {
       inspector.perform(show)
       return
@@ -735,7 +735,8 @@ private let presentationsClosed: @convention(block) () -> Void = {}
 /// wrapping it in a new one.
 func closeMediaPresentations(_ view: WKWebView) {
   let selector = NSSelectorFromString("closeAllMediaPresentationsWithCompletionHandler:")
-  guard let method = class_getInstanceMethod(type(of: view), selector) else { return }
+  guard let method = WebKitPrivate.method(type(of: view), "closeAllMediaPresentationsWithCompletionHandler:")
+  else { return }
   typealias Close = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
   // SAFETY: the method's implementation has this C signature (`self`, `_cmd`, a block), and the block
   // passed is an Objective-C object that lives as long as the app.
