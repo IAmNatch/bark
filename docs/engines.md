@@ -31,7 +31,7 @@ with LF line endings (`.gitattributes`), as oxfmt writes it. A page's sized popu
 size, a sign-in) is a window of its own the main window owns, with its opener, on Windows, and a tab on
 Linux. Chromium shows a page's JavaScript dialogs itself there. The cookie store's key (`cookie-key.ts`)
 is sealed for the user by DPAPI on Windows and the Secret Service on Linux, in `cookie-store.key` in the
-profile; with Chromium alone the store is not used, and Chromium keeps its own cookies.
+profile. Bark uses the same store with one engine or several.
 `bun run dev --smoke` uses a temporary profile, starts a widget, loads a loopback page, checks
 its title, favicon and viewport, moves it between windows and checks image decoding. On Windows it also
 seals and opens a secret with DPAPI and checks that the cookie store's key keeps across two launches. It needs a graphical session, which can be Xvfb on Linux.
@@ -54,9 +54,13 @@ flows, the system default association or installer upgrades.
 
 ## Platform boundary
 
-The [shared host](../apps/shell/src/rune/Rune.ts) consumes a
-[RunePlatform](../apps/shell/src/rune/Platform.ts) Effect service. The entry points supply
-its layer. The profile lock spans native process restarts. Each run gets a fresh native bridge
+The [shared host](../apps/shell/src/rune/Rune.ts) consumes two independent
+[Effect services](../apps/shell/src/rune/Platform.ts). `RunePlatform` supplies the OS facilities,
+including the profile directory, incoming links, dialogs, secret storage and updates.
+`RuneEngines` lists the page adapters linked into this build. The
+[macOS composition](../apps/shell/src/macos/application.ts) and
+[desktop entry point](../apps/shell/src/desktop/main.ts) merge those layers.
+The profile lock spans native process restarts. Each run gets a fresh native bridge
 and engine transports. The [desktop entry point](../apps/shell/src/desktop/main.ts) selects
 Chromium. Native child window placement, stacking and focus live in
 [bark-desktop](../apps/shell/native/desktop/src/lib.rs). Both Rune and Chromium use that
@@ -70,17 +74,17 @@ library without importing each other's window implementations.
 - The [Effect UI components](../apps/ui/src/App.ts) consume that state. [Rune](../apps/ui/src/rune)
   draws them and returns input. Each UI surface has an explicit role, independent of creation order.
   Only in-process UI documents can send UI messages and request profile resources.
-- An engine's identity is data: `EngineName` (`"Chromium" | "WebKit"`, in
-  [`@bark/engine`](../packages/engine/src/Engine.ts)) names it in site rules, in `EngineTrial` and, in
-  lower case, as its tag on the native line (`"engine": "webkit"`).
-- Every engine is the same kind of thing. Its adapter is a
+- A stable `EngineName` identifies an adapter in site rules, cookie checkpoints and page routing.
+  Native tags use its lowercase spelling. Registration rejects empty lists, invalid names and
+  case-insensitive collisions.
+- An engine using the native transport supplies a
   [`NativeEngine`](../apps/shell/src/engine/portable/native.ts) that carries its name, its page
   capabilities, its `EngineHooks` and the fields it adds to everything sent to it, and knows nothing of
   any other engine. The [WebKit adapter](../apps/shell/src/engine/webkit/bridge.ts) translates errors and
   manages its credential helper; the [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) adds
   the folder Chromium keeps its data in (`root`).
 - The platform declares its engines, in one place and in order: the first is the browser's engine. The
-  [macOS entry point](../apps/shell/src/macos/main.ts) provides `[chromium, webKit]`,
+  [macOS composition](../apps/shell/src/macos/application.ts) provides `[chromium, webKit]`,
   or `[webKit]` with `BARK_ENGINE=webkit` or without the framework in `Frameworks` beside the native
   binary's folder ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)). [`Rune.ts`](../apps/shell/src/rune/Rune.ts)
   imports no adapter.
@@ -90,15 +94,127 @@ library without importing each other's window implementations.
   the untagged lines (`ChromeTransport`). Nothing is routed by an id.
 - The [portable host](../apps/shell/src/engine/portable/platform.ts) handles view lifetimes, readiness and
   sessions. `portableEngine` makes every engine's layer over its own line, with pages of its own and ids
-  from the host's one count (`views.ts`), and `engines(list)` composes them: one engine is the browser's
-  `Engine`, with no `EngineTrial`; two are Chromium then WebKit, composed by
-  [`hybrid.ts`](../apps/shell/src/engine/hybrid.ts). Any other list fails as the browser starts.
+  from the host's one count (`views.ts`). [Content services](../apps/shell/src/content/compose.ts)
+  turn one or more `PageEngine` layers into the browser's `Engine`. An adapter can also supply
+  a `PageEngine` layer directly when it has its own transport. Both forms can be passed
+  to `RuneEngines.layer` in the same list. A direct registration has a name and a scoped
+  layer. It can use `PortableHost` for the profile root and `HostViews.nextId` for shared
+  view IDs. Rune builds and releases the layer on each launch without opening a native line
+  for it. See the [mixed registration test](../apps/shell/src/rune/Platform.test.ts).
 - [Swift composition](../apps/shell/native/macos/Compose.swift) builds an `EnginePages` router from the
   engines the build has (`#if CHROMIUM`), each a [page host](../apps/shell/native/macos/Host.swift) under
   its tag, given an `EngineLine` that tags everything its pages say. The build compiles the desktop, Rune,
   WebKit and Chromium as separate Swift modules. The desktop routes commands and stacks opaque views.
   [Rune](../apps/ui/native/rune/Window.swift) implements `RendererHost`. It receives a predicate
   for accessibility traversal and has no access to the page engines' commands or the desktop module.
+
+## Profile ownership and replication
+
+| Concern                                      | Owner                                                                                               | Adapter responsibility                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Tabs, profiles, site choices and permissions | [Browser](../apps/shell/src/browser.ts) and [browser state](../packages/browser-state/src/store.ts) | Emit page events and carry out decisions                  |
+| Which adapter owns a page                    | [Content composition](../apps/shell/src/content/compose.ts)                                         | Create a view in the supplied adapter session             |
+| Sign-ins and cookie-backed fetch             | [Profile cookies](../apps/shell/src/content/profile-cookies.ts)                                     | Offer a snapshot and writes, optionally incremental reads |
+| Origin storage and pending clears            | [Profile site data](../apps/shell/src/content/site-data.ts)                                         | Read and conditionally apply values, acknowledge clears   |
+| Site zoom                                    | [Profile zoom store](../apps/shell/src/content/zoom.ts)                                             | Apply the shared value to a view                          |
+| Extensions                                   | [Profile routing](../apps/shell/src/content/profile-extensions.ts)                                  | Load supported packages and handle actions on owned pages |
+| Windows, input, menus and credentials        | Rune and the OS platform                                                                            | Supply native surfaces, dialogs and secure storage        |
+
+Each profile has one scoped session per adapter. The browser receives a single `Session`.
+Content rules, certificate handling and clearing data reach every adapter. Clear operations
+attempt every adapter before reporting a failure. The default engine, extension runtime and
+offscreen automation provider can be three different adapters.
+
+The [profile database](../apps/shell/src/content/profile-store.ts) commits encrypted cookie records,
+fingerprints and an ordered change log together. Each log entry points to the latest record
+for its key, including a deletion. Updating a key replaces its previous entry. Existing databases
+backfill missing entries on open. The log supports replay of current state and retains no
+historical cookie values of its own.
+
+[Replication](../apps/shell/src/content/cookie-sync.ts) compares snapshots with each adapter's
+last observations. Initial seeding waits for all participating jars and prefers the first jar
+on conflicts. Later passes give precedence to the engine a tab is leaving for the same site,
+or the destination for a fresh navigation. Each live replica advances its cursor after a full
+pass. Failed reads and site-only passes leave it in place. Reopening starts replay at zero
+so dropped session cookies can be restored. Private profiles and runs without a persistent
+key use memory. This log stays inside one profile on one device.
+
+A jar can implement `changes(after)` alongside `read` and `write`. A null base supplies the
+complete snapshot. Each subsequent batch names its base and next cursor and marks removals
+with expired cookies. Bark falls back to a complete read on gaps and failures. The cursor is
+local to the session and independent of Bark’s durable replay log. WebKit invalidates its
+snapshot on observer notifications and page completion. It reuses a clean result for at most 250 ms.
+CEF enumerates its cookies on each read and diffs them in Rust. Both send only changes when
+the shell supplies a valid cursor.
+
+### Website data
+
+[Site data](../apps/shell/src/content/site-data.ts) keeps top-level HTTP and HTTPS
+`localStorage` by exact scheme, host and port. It encrypts the values and the last observations
+for each adapter in the profile database. A new replica contributes missing keys. Once an
+adapter has participated, a changed key wins and deleting a key removes its last observed
+value. A stale deletion cannot remove a newer value from another engine.
+
+The [portable implementation](../apps/shell/src/engine/portable/local-storage.ts) uses an
+isolated main-frame world. It checks the live origin on both operations, and only writes
+when the previous value still matches. It skips opaque origins and subframes. Bark reconciles
+on load completion and takes a final snapshot before switching engines, with a 350 ms limit
+on that final read. Page startup code can run before local storage replay. A site may need a reload to see
+changes. A write after the last snapshot can remain native until the next visit.
+
+For a same-tab engine switch, [website storage](../apps/shell/src/content/website-storage.ts)
+also reads the current top-level origin’s `sessionStorage` before leaving. A one-use transfer
+belongs to that tab and profile. The target registers an isolated document-start script before
+navigating. Chromium uses a private blank document to initialize its script agent. Both adapters
+remove the script on the first main-frame commit. A different origin, opaque document or
+nonempty destination receives nothing. The snapshot lives in memory. A site data clear
+invalidates transfers still waiting in Bark. Capture is best effort. A failure, an oversized snapshot or a timeout still lets
+the page load. Subframes, earlier origins in the tab’s history and closed tabs are excluded.
+
+The profile’s `websiteStorage.inventory()` lists last observed storage by engine, origin and
+partition. The Privacy section in Settings shows these records and the size of Bark’s mirrors.
+Opening the list refreshes reachable documents, including child frames. An embedding is
+recorded under the top-level origin where it was observed. It does not identify a native
+partition key. Adapters may supply additional opaque buckets through `storageInventory`.
+Current engines cannot provide an exhaustive list of offline origins and partitions this way.
+
+The portable adapter checks for local storage, IndexedDB databases, service worker registrations,
+Cache Storage and file system usage where reported. Usage, quota and persistence are engine
+estimates. Failed reads leave previous observations intact. No database names, worker scripts,
+cache entries or file contents are stored in the inventory. See the
+[IndexedDB integration assessment](indexeddb.md) for native integration options.
+
+Bark budgets its encrypted local storage mirrors, including replica checkpoints, at 32 MiB per
+origin and 256 MiB per profile. [The profile database](../apps/shell/src/content/site-database.ts)
+trims the least recently used mirrors only after every participating replica agrees. If the
+remaining copies still exceed the budget, the transaction rolls back and the native data stays
+in place. Native engines control their own quotas. The inventory and pending clears are outside
+the mirror budget.
+
+A clear records outstanding work for each engine that has opened the profile. Acknowledgements
+remove work individually. Failed or absent engines retry when the profile opens, before
+the initial cookie sync. Clearing the HTTP cache leaves the shared origin data alone.
+The journal, inventory and origin values use memory in private sessions and when the
+profile key is unavailable.
+
+Native clear operations have different scopes. [Chromium](../apps/shell/native/chromium/src/sessions.rs)
+clears an origin through DevTools. A whole-profile sweep uses its existing list of known
+origins, which persistent Chromium profiles keep separately in `Bark Origins.json`.
+[WebKit](../apps/shell/native/webkit/Pages.swift) deletes matching website records, which
+can cover other subdomains or ports. An acknowledgement means the adapter completed that
+operation. It cannot certify coverage of an undiscovered partition.
+
+### Remaining native responsibilities
+
+- IndexedDB, service workers, HTTP caches, partitioned data and opaque back/forward state
+  stay native. Bark coordinates their applicable clear operations. It does not copy their
+  files or run another engine’s worker code.
+- Bark owns [extension packages](../apps/shell/src/content/extension-packages.ts). Each
+  engine reports availability per package. The current download source is the Chrome Web Store.
+  Extension workers and their private settings remain runtime-specific.
+- Native builds still have to link, launch and embed each implementation. A direct layer
+  must provide its own renderer and integrate its views with the host. Windows and Linux
+  ship development builds with a Chromium host.
 
 ## From a tab action to the window
 
@@ -252,7 +368,7 @@ stopped load) is ended from `isLoading`, so no tab spins for ever.
   of this is written to disk: after a restart a tab reloads its address.
 - Zoom belongs to the site, as in Chromium: every page of a host in a profile has the size the last one
   was given, in each tab, and a profile that is not private keeps the sizes in `site-zoom.json`
-  ([`zoom.ts`](../apps/shell/src/engine/portable/zoom.ts)). Pinch to zoom and smart magnify are on.
+  ([`zoom.ts`](../apps/shell/src/content/zoom.ts)). Pinch to zoom and smart magnify are on.
 - Two-finger swipes go back and forward.
 - The user agent is Safari's, with the installed Safari's version, since sites turn features off for a
   WebKit that names no browser.
@@ -320,24 +436,18 @@ Chromium is an engine as WebKit is ([Add an engine](#add-an-engine)), in pieces 
   importing the other.
 - The [Chromium adapter](../apps/shell/src/engine/chromium/engine.ts) is its `NativeEngine` and
   `EngineHooks`, and stamps the folder its data is in (`root`). The
-  [macOS entry point](../apps/shell/src/macos/main.ts) lists Chromium first when the framework is in
+  [macOS composition](../apps/shell/src/macos/application.ts) lists Chromium first when the framework is in
   `Frameworks` beside the native binary's folder (`dist/rune/Frameworks` in the workspace,
   `Contents/Frameworks` in the app), unless `BARK_ENGINE=webkit`.
 
-The browser does not know which engine a page is in. The host (windows, UI, desktop) is one, and each
-engine is an engine layer over its own channel of the line, made by the same `portableEngine`
-([`platform.ts`](../apps/shell/src/engine/portable/platform.ts)). With both engines, `engines` gives them to
-[`hybrid.ts`](../apps/shell/src/engine/hybrid.ts), which names them `ChromiumEngine` and `WebKitEngine` and
-composes the two (`hybridEngine`, which knows no line). Chromium is the browser's `Engine`, and WebKit the
-other engine of `EngineTrial`, so each site opens in the engine its rule names
-([`site-engines.ts`](../apps/shell/src/site-engines.ts)). Streaming sites whose DRM plays at full quality
-only through FairPlay open in WebKit, and a tab whose Widevine fails in a Chromium page asks whether to
-open it there ([Protected media in WebKit](media.md#protected-media-in-webkit)). Moving a site to the other engine moves its tab with it, and carries
-the site's cookies along. What concerns a profile's data (clearing it, its certificates, a mod's page menu)
-reaches both, and a site's zoom is the profile's in either: both engines' sessions of a profile share one map
-of sizes (`SiteZoomStore`), which goes once the last of them closes. With one engine there is no
-`EngineTrial`: site rules have nothing to choose between, and every site opens in that engine. A rule that
-names an engine the platform lacks resolves to the browser's engine (`engineOf`).
+[Site rules](../apps/shell/src/site-engines.ts) select an installed adapter by name.
+Missing choices fall back to the first adapter without rewriting the saved preference.
+The tab action cycles from the tab's current engine. The site action cycles from the site's
+saved or default choice and opens that exact destination. With only one adapter the switching
+actions are hidden. The standalone trial's separate-window URL handoff remains independent.
+When Chromium is the default and WebKit is available, streaming sites can open in WebKit
+for FairPlay. A Chromium tab whose Widevine fails can offer to open in WebKit
+([Protected media in WebKit](media.md#protected-media-in-webkit)).
 
 `nativeLayers` is the one factory: it takes the chrome, where the host keeps things and the engines in
 order, and puts them under the browser. The Rune host and the tests both use it. The tests run memory
@@ -619,18 +729,13 @@ Start with [the contracts](../packages/engine/src/Engine.ts) and
 Compose them with `developmentBrowser(url).pipe(Layer.provideMerge(platform))`, as
 [the shared Rune host](../apps/shell/src/rune/Rune.ts) does. Supply updates and incoming links at launch.
 
-A host declares which engines it has, in one place and in order: the first is the browser's engine, and
-the only other list is Chromium then WebKit, the pair `EngineTrial` is made for. Its entry point passes
-the adapters, as [`macos/main.ts`](../apps/shell/src/macos/main.ts) passes `[chromium, webKit]` or
-`[webKit]`, and nothing past the entry point knows one engine from another. A Windows host with Chromium
-alone would pass `[chromium]`: its entry point hands its host `{ engines: [chromium] }`, as macOS's hands
-`runRune` its list, and the host gives each engine a channel of its line and puts them under the browser
-with `nativeLayers`. Its native side routes the one engine it has, under `"chromium"`. The browser has no
-`EngineTrial`, so every site opens in Chromium whatever its rule says.
+Compose the platform with `RuneEngines.layer(first, ...others)`. Registration order sets
+the default and cycling order. The platform layer itself imports no page adapters.
+`bun run check:engine` checks the import boundaries among content, the host, platforms and adapters.
 
 `nativeLayers` takes the host's `ChromeTransport`, its `PortableHost` (profile folder, persistence and
-view ID step) and the engines, each a `PlatformEngine` (its name, its hooks and its `PageTransport`). On a
-native process the line gives each engine its channel (`nativeLine().pages(engine, root)`); the
+view ID step) and a list of adapters. Each adapter supplies a scoped `PageEngine` layer or
+a `PlatformEngine` with its name, hooks and `PageTransport`. For a native process the line gives each engine its channel (`nativeLine().pages(engine, root)`); the
 `ChromeTransport` carries UI, window and desktop commands, untagged. UI messages and requests for profile
 resources stay in process and go only to chrome subscribers. The
 [isolation test](../apps/shell/src/engine/portable/views.test.ts) uses two independent transports and
@@ -650,13 +755,15 @@ until readiness and discards queued work on close.
 
 ### Add an engine
 
-Use [WebKit](../apps/shell/src/engine/webkit/) and [Chromium](#pages-in-chromium) as working examples. An
-engine is self-contained: it knows nothing of the other engines a platform has, or of hybrid. Keep the
-existing browser, UI and desktop services.
+Start with [the service contracts](../packages/engine/src/Engine.ts). If the engine uses
+its own transport, implement `PageEngine` and supply the layer to `composeEngines`.
+[This test](../apps/shell/src/content/compose.test.ts) exercises independent providers with
+no native bridge. The [Rune integration test](../apps/shell/src/rune/Platform.test.ts)
+registers a direct layer alongside a native adapter and checks profile startup and teardown.
+For a Rune native engine, follow these steps.
 
-1. **Name it.** Add its name to `EngineName` in [`@bark/engine`](../packages/engine/src/Engine.ts); its tag
-   on the line is the name in lower case. If it is to pair with another in one window, `EngineTrial` and
-   `engines` must learn that pair: today the only pair is Chromium then WebKit.
+1. **Name it.** Pick a stable name starting with an ASCII letter, up to 64 characters using
+   letters, digits, dot, underscore and hyphen. The native tag is its lowercase spelling.
 2. **Connect the pages.** Implement [`NativeEngine`](../apps/shell/src/engine/portable/native.ts) in a new
    adapter folder: its `name`, the page features it supports, whether it keeps hidden pages alive, and the
    `fields` it adds to everything sent to it. Its `connect` hears its own extra lines and sends through a
@@ -664,7 +771,11 @@ existing browser, UI and desktop services.
    the child process, matches requests to replies and reports its exit. Deliver events in order.
 3. **Describe the engine.** Provide [`EngineHooks`](../apps/shell/src/engine/portable/platform.ts)
    for profile storage IDs, runtime versions, extensions, Widevine and process reports.
-   Omit unsupported hooks. See [WebKit's hooks](../apps/shell/src/engine/webkit/engine.ts).
+   Set `cookies: false` for an engine with no jar or `cookies: "changes"` for incremental reads.
+   The default uses snapshots. A participating jar must fail partial reads and support deletion by
+   expired cookie. Enable `localStorage` only with isolated main-frame execution. Implement
+   `extensionRuntime` to receive packages and report availability per ID.
+   See [WebKit's hooks](../apps/shell/src/engine/webkit/bridge.ts).
 4. **Connect the window.** On macOS, implement [`PageHost`](../apps/shell/native/macos/Host.swift)
    in a separate Swift module, as [`WebKitPages`](../apps/shell/native/webkit/Pages.swift) does, taking the
    `EngineLine` it says everything on. [The macOS host](../apps/shell/native/macos/AppHost.swift) stacks the
@@ -672,7 +783,7 @@ existing browser, UI and desktop services.
    [native build](../apps/shell/native/macos/build.sh) and add it under its tag to the engines
    [Compose.swift](../apps/shell/native/macos/Compose.swift) gives `EnginePages`.
 5. **List it.** Add the adapter to the platform's list in its entry point
-   ([`macos/main.ts`](../apps/shell/src/macos/main.ts)), and to the engines the build has
+   ([`macos/application.ts`](../apps/shell/src/macos/application.ts)), and to the engines the build has
    ([`macos/engines.ts`](../apps/shell/src/macos/engines.ts)), which the smoke launcher runs. Test it with
    `withBrowser`'s `engines`, through the same `nativeLayers` over memory engines (`memoryNative`).
 

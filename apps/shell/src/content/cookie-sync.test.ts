@@ -1,3 +1,4 @@
+import { replicaReader } from "./profile-cookies.ts"
 import { type CookieDetails, type EngineName, SessionFailed } from "@bark/engine"
 import { Effect } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -5,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { cookieKey } from "./cookies.ts"
-import { openStore } from "./cookie-store.ts"
+import { openStore } from "./profile-store.ts"
 import { type Jar, makeCookieSync } from "./cookie-sync.ts"
 
 const DAY = 86_400
@@ -80,7 +81,11 @@ const setup = (options: { readonly file?: string; readonly refuses?: EngineName 
 			options.refuses === engine && each.name.startsWith("refused")
 		const chromium = memoryJar(() => now, refusing("Chromium"))
 		const webKit = memoryJar(() => now, refusing("WebKit"))
-		const sync = yield* makeCookieSync(store, { Chromium: chromium.jar, WebKit: webKit.jar }, () => now)
+		const sync = yield* makeCookieSync(
+			store.cookies,
+			{ Chromium: chromium.jar, WebKit: webKit.jar },
+			() => now,
+		)
 		return {
 			store,
 			chromium,
@@ -102,7 +107,7 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				chromium.set(cookie("SID", "imported"), cookie("locale", "en"))
 				webKit.set(cookie("SID", "logged-out"), cookie("theme", "dark"))
 				yield* sync.sync({ last: "WebKit" })
-				expect(store.seeded()).toBe(true)
+				expect(store.cookies.seeded()).toBe(true)
 				expect(webKit.value("SID")).toBe("imported")
 				expect(chromium.names()).toEqual(["SID", "locale", "theme"])
 				expect(webKit.names()).toEqual(["SID", "locale", "theme"])
@@ -116,7 +121,7 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				chromium.set(cookie("SID", "imported"))
 				webKit.unreadable(true)
 				yield* sync.sync()
-				expect(store.seeded()).toBe(false)
+				expect(store.cookies.seeded()).toBe(false)
 				webKit.unreadable(false)
 				yield* sync.sync()
 				expect(webKit.value("SID")).toBe("imported")
@@ -165,7 +170,7 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				webKit.remove("SID")
 				yield* sync.sync({ url: "https://www.example.com/", last: "WebKit" })
 				expect(chromium.value("SID")).toBeUndefined()
-				expect(store.records().get(cookieKey(cookie("SID", "1")))?.deleted).toBe(true)
+				expect(store.cookies.records().get(cookieKey(cookie("SID", "1")))?.deleted).toBe(true)
 				later()
 				yield* sync.sync()
 				expect(chromium.value("SID")).toBeUndefined()
@@ -231,7 +236,7 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				later()
 				yield* sync.sync()
 				expect(chromium.value("refused")).toBe("1")
-				expect(store.records().get(cookieKey(cookie("refused", "1")))?.deleted).toBe(false)
+				expect(store.cookies.records().get(cookieKey(cookie("refused", "1")))?.deleted).toBe(false)
 			}),
 		))
 
@@ -244,7 +249,7 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				expect(webKit.value("short")).toBe("1")
 				later(1000)
 				yield* sync.sync()
-				expect(store.records().get(cookieKey(cookie("short", "1")))?.deleted).toBe(true)
+				expect(store.cookies.records().get(cookieKey(cookie("short", "1")))?.deleted).toBe(true)
 				expect(webKit.value("short")).toBeUndefined()
 				expect(chromium.value("short")).toBeUndefined()
 			}),
@@ -306,4 +311,94 @@ describe("Both engines as copies of Bark's cookie store", () => {
 				second.store.close()
 			}),
 		))
+})
+
+it("replays a compacted log to a returning third replica across site-only sync and restart", () =>
+	run(
+		Effect.gen(function* () {
+			const dir = mkdtempSync(join(tmpdir(), "bark-replay-"))
+			folders.push(dir)
+			const file = join(dir, "cookies.sqlite")
+			const key = new Uint8Array(32).fill(4)
+			const clock = () => 1_800_000_000
+			const local = memoryJar(clock, () => false)
+			const remote = memoryJar(clock, () => false)
+			const offline = memoryJar(clock, () => false)
+			const jars = { Gecko: local.jar, Servo: remote.jar, Third: offline.jar }
+			const store = openStore(file, key, clock())
+			const sync = yield* makeCookieSync(store.cookies, jars, clock)
+			local.set(cookie("SID", "first"))
+			remote.set(cookie("SID", "second"))
+			offline.unreadable(true)
+			yield* sync.sync()
+			expect(store.cookies.seeded()).toBe(false)
+			offline.unreadable(false)
+			yield* sync.sync()
+			expect(offline.value("SID")).toBe("first")
+			const start = store.cookies.changesSince(0).revision
+			offline.unreadable(true)
+			local.set(cookie("SID", "superseded"))
+			yield* sync.sync()
+			remote.set(cookie("SID", "newest"))
+			yield* sync.sync({ url: "https://another.test/" })
+			expect(local.value("SID")).toBe("superseded")
+			const latest = store.cookies.changesSince(start)
+			expect(latest.revision).toBeGreaterThan(start)
+			expect([...latest.records.values()].map((record) => record.cookie.value)).toEqual(["newest"])
+			yield* sync.sync()
+			expect(local.value("SID")).toBe("newest")
+			yield* sync.forget()
+			yield* sync.sync()
+			store.close()
+			const reopened = openStore(file, key, clock())
+			expect(reopened.cookies.seen("Third").size).toBe(1)
+			expect(reopened.cookies.seen("Chromium").size).toBe(0)
+			expect(
+				[...reopened.cookies.changesSince(latest.revision).records.values()].map(
+					(record) => record.deleted,
+				),
+			).toEqual([true])
+			offline.unreadable(false)
+			const resumed = yield* makeCookieSync(reopened.cookies, jars, clock)
+			yield* resumed.sync()
+			expect(offline.names()).toEqual([])
+			expect(yield* resumed.cookies).toEqual([])
+			reopened.close()
+		}),
+	))
+
+it("applies incremental cookie changes and resets after a missed cursor without losing unrelated keys", () => {
+	const a = cookie("a", "1"),
+		b = cookie("b", "2")
+	const reads: Array<string | null> = []
+	const reader = replicaReader({
+		read: Effect.succeed([b]),
+		write: () => Effect.void,
+		changes: (after) =>
+			Effect.sync(() => {
+				reads.push(after)
+				switch (reads.length) {
+					case 1:
+						return { base: null, cursor: "1", cookies: [a, b] }
+					case 2:
+						return { base: "1", cursor: "2", cookies: [{ ...a, value: "3" }] }
+					case 3:
+						return { base: "2", cursor: "3", cookies: [{ ...a, expirationDate: 1 }] }
+					case 4:
+						return { base: "unknown", cursor: "5", cookies: [a] }
+					default:
+						return { base: null, cursor: "6", cookies: [a] }
+				}
+			}),
+	})
+	return Effect.runPromise(
+		Effect.gen(function* () {
+			expect(yield* reader).toEqual([a, b])
+			expect(yield* reader).toEqual([{ ...a, value: "3" }, b])
+			expect(yield* reader).toEqual([b])
+			expect(yield* reader).toEqual([b])
+			expect(yield* reader).toEqual([a])
+			expect(reads).toEqual([null, "1", "2", "3", null])
+		}),
+	)
 })

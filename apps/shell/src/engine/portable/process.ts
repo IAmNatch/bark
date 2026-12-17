@@ -10,8 +10,14 @@ const KEPT_STDERR = 20
  * One local child, one ordered command pipe (`nativeLine`), with the pages of every engine the platform
  * has on it. Request ids are separate from page identities. The child is the scope's: as the scope closes
  * its stdin ends, which the native run loop exits on, the scope waits for it to go, and its readers close.
+ * `env` is what it has besides this process's environment.
  */
-export const nativeProcess = (executable: string, assets: string, handleLine?: (line: string) => boolean) =>
+export const nativeProcess = (
+	executable: string,
+	assets: string,
+	handleLine?: (line: string) => boolean,
+	env?: Readonly<Record<string, string>>,
+) =>
 	Effect.gen(function* () {
 		const gone = yield* Deferred.make<ProcessExit>()
 		// Let the parent handle terminal signals and close stdin. The native run loop exits on EOF.
@@ -21,6 +27,7 @@ export const nativeProcess = (executable: string, assets: string, handleLine?: (
 					detached: process.platform !== "win32",
 					windowsHide: true,
 					stdio: ["pipe", "pipe", "pipe"],
+					...(env && { env: { ...process.env, ...env } }),
 				}),
 			),
 			(child) =>

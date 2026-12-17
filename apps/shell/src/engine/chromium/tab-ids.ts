@@ -13,7 +13,7 @@
  * Store's, `chrome://`), or one that loaded before the extension did, has no id until it loads again.
  */
 import { randomBytes } from "node:crypto"
-import { extensionIdOf } from "./crx.ts"
+import { extensionIdOf } from "../../content/crx.ts"
 
 /** The public half of the key its id comes from; nothing is signed with the private half. */
 const KEY =

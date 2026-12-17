@@ -5,8 +5,9 @@ import type { ExtensionPackage, Page } from "@bark/engine"
 import { Effect } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import type { ExtensionsRequest } from "../portable/transport.ts"
+import { extensionPackages } from "../../content/extension-packages.ts"
 import { chromiumExtensions, declaresActiveTab, hexColor, popupOf } from "./extensions.ts"
-import { extensionIdOf } from "./crx.ts"
+import { extensionIdOf } from "../../content/crx.ts"
 import { TAB_IDS_ID, TAB_IDS_VERSION } from "./tab-ids.ts"
 
 const folders: Array<string> = []
@@ -25,9 +26,12 @@ const unpacked = (
 	id: string,
 	manifest: { readonly name: string; readonly version: string },
 ) => {
-	const path = join(root, id, "1.0_0")
+	const path = join(root, id, "1_0")
 	mkdirSync(path, { recursive: true })
-	writeFileSync(join(path, "manifest.json"), JSON.stringify(manifest))
+	writeFileSync(
+		join(path, "manifest.json"),
+		JSON.stringify({ ...manifest, key: Buffer.from("ublock").toString("base64") }),
+	)
 	return path
 }
 
@@ -83,7 +87,6 @@ const hostOf = (
 	chrome: ReturnType<typeof fakeChrome>,
 	nativeFrom: ReadonlyArray<string> = [],
 ) => ({
-	profile: "work",
 	folder: join(root, "Extensions"),
 	borrowed: undefined,
 	preinstall: [],
@@ -92,8 +95,6 @@ const hostOf = (
 		throw new Error("No popup in this test")
 	},
 	approveInstall: () => Effect.succeed(true),
-	chromeVersion: "158.0.8127.108",
-	locale: "en-US",
 	nativeHosts: { folder: join(root, "Chromium", "NativeMessagingHosts"), from: nativeFrom },
 	runFork: Effect.runFork,
 	watchActions: (watch: (extension: string, page: number) => void) => {
@@ -101,7 +102,7 @@ const hostOf = (
 	},
 })
 
-const ublock = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+const ublock = extensionIdOf("ublock")
 
 /** A tab's page as the badges and clicks read it: by its id alone. */
 // SAFETY: the extensions read a selected tab's id, and nothing else of it, when Chrome runs its tabs.
@@ -113,21 +114,26 @@ const button = {
 	menu: false,
 } as const
 // Wait for the operations this host actually launched, including disk cleanup.
-const trackedExtensions = (host: ReturnType<typeof hostOf>) => {
+const trackedExtensions = (
+	host: ReturnType<typeof hostOf>,
+	receive?: (packages: ReadonlyArray<ExtensionPackage>, removed?: string) => Effect.Effect<void>,
+) => {
 	const jobs: Array<Promise<unknown>> = []
-	const adapter = chromiumExtensions({
-		...host,
-		runFork: (effect) => {
-			jobs.push(Effect.runPromise(effect))
-		},
-	})
-	return { ...adapter, settled: () => Promise.all(jobs.splice(0)) }
+	const runFork = (effect: Effect.Effect<unknown, unknown>) => {
+		jobs.push(Effect.runPromise(effect))
+	}
+	const runtime = chromiumExtensions({ ...host, runFork })
+	const { catalog, ready } = extensionPackages({ ...host, runFork }, [
+		runtime,
+		...(receive ? [{ ...runtime, disabled: Effect.succeed([]), reconcile: receive }] : []),
+	])
+	return { ready, extensions: { ...runtime, ...catalog }, settled: () => Promise.all(jobs.splice(0)) }
 }
 
 describe("chromiumExtensions", () => {
 	it("asks nothing of Chrome for a profile without extensions", async () => {
 		const chrome = fakeChrome()
-		const { ready } = chromiumExtensions(hostOf(folder(), chrome))
+		const { ready } = trackedExtensions(hostOf(folder(), chrome))
 		await Effect.runPromise(ready)
 		expect(chrome.asked).toEqual([])
 	})
@@ -136,13 +142,13 @@ describe("chromiumExtensions", () => {
 		const root = folder()
 		const chrome = fakeChrome()
 		const path = unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		const { extensions, ready } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		expect(chrome.asked.map((each) => each.action)).toEqual(["list", "load", "load"])
 		// Bark's own extension, which finds its tabs' ids, is written beside the person's.
 		const tabIds = join(root, "Extensions", TAB_IDS_ID, TAB_IDS_VERSION)
 		expect(readdirSync(tabIds).toSorted()).toEqual(["content.js", "manifest.json", "worker.js"])
-		expect(chrome.asked).toContainEqual({ action: "load", path })
+		expect(chrome.asked).toContainEqual({ action: "load", path: realpathSync(path) })
 		expect(extensions.list().map((each) => each.id)).toEqual([ublock])
 		expect(extensions.has(TAB_IDS_ID)).toBe(false)
 	})
@@ -166,8 +172,7 @@ describe("chromiumExtensions", () => {
 		install("disabled", host.folder, false)
 		install("mismatch", host.folder, true, "wrong key")
 		const shared: Array<ReadonlyArray<ExtensionPackage>> = []
-		const { extensions, ready, settled } = trackedExtensions(host)
-		extensions.sharePackages?.((packages, removed) =>
+		const { extensions, ready, settled } = trackedExtensions(host, (packages, removed) =>
 			Effect.sync(() => {
 				shared.push(packages)
 				if (removed) expect(readdirSync(own.path)).toContain("manifest.json")
@@ -202,7 +207,7 @@ describe("chromiumExtensions", () => {
 		// A copy taken when an extension it names was installed, which has since gone.
 		writeFileSync(join(own, "com.example.other.json"), forAnother)
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { ready } = chromiumExtensions(hostOf(root, chrome, [other, join(root, "Missing")]))
+		const { ready } = trackedExtensions(hostOf(root, chrome, [other, join(root, "Missing")]))
 		await Effect.runPromise(ready)
 		expect(readdirSync(own).toSorted()).toEqual(["com.bark.own.json", "com.example.app.json"])
 	})
@@ -214,7 +219,7 @@ describe("chromiumExtensions", () => {
 		mkdirSync(old, { recursive: true })
 		chrome.loaded.set(old, { id: TAB_IDS_ID, enabled: true })
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { ready } = chromiumExtensions(hostOf(root, chrome))
+		const { ready } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		expect(chrome.asked).toContainEqual({
 			action: "load",
@@ -241,7 +246,7 @@ describe("chromiumExtensions with Bark's build of Chromium", () => {
 		const root = folder()
 		const chrome = fakeChrome(() => ({}))
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		const { extensions, ready } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		extensions.tabSelected(tab(7))
 		await Effect.runPromise(extensions.activate(tab(7), button))
@@ -252,7 +257,7 @@ describe("chromiumExtensions with Bark's build of Chromium", () => {
 		const root = folder()
 		const chrome = fakeChrome(() => ({ sidePanel: true }))
 		unpacked(join(root, "Extensions"), ublock, { name: "uBlock Origin Lite", version: "1" })
-		const { extensions, ready } = chromiumExtensions(hostOf(root, chrome))
+		const { extensions, ready } = trackedExtensions(hostOf(root, chrome))
 		await Effect.runPromise(ready)
 		extensions.tabSelected(tab(7))
 		const failed = await Effect.runPromise(Effect.flip(extensions.activate(tab(7), button)))

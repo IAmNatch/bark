@@ -333,8 +333,8 @@ export const Command = Schema.Union([...pageCommands, ...chromeCommands])
 export type Command = typeof Command.Type
 
 /**
- * The secondary engine reconciles its contexts with the primary catalog. Chromium (`extensions.rs` in
- * `bark-chromium`) supplies the list, loading the unpacked extension in a folder (answered with the list),
+ * Each runtime reconciles with the profile catalog. Chromium (`extensions.rs` in
+ * `bark-chromium`) reports its loaded packages, loading the unpacked extension in a folder (answered with the list),
  * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
  * over a page (`run`) and what the button shows there (`state`).
  */
@@ -388,6 +388,7 @@ export const Request = Schema.Union([
 		world: Schema.optional(Schema.Int),
 		gesture: Schema.optional(Schema.Boolean),
 		awaitPromise: Schema.optional(Schema.Boolean),
+		nextDocument: Schema.optional(Schema.Boolean),
 		frames: Schema.optional(Schema.Boolean),
 	}),
 	Schema.Struct({
@@ -398,7 +399,13 @@ export const Request = Schema.Union([
 		origin: Schema.optional(Schema.String),
 		cache: Schema.Boolean,
 	}),
-	Schema.Struct({ op: Schema.Literal("cookies"), id, profile: Schema.String, store }),
+	Schema.Struct({
+		op: Schema.Literal("cookies"),
+		id,
+		profile: Schema.String,
+		store,
+		after: Schema.optionalKey(Schema.NullOr(Schema.String)),
+	}),
 	Schema.Struct({
 		op: Schema.Literal("setCookies"),
 		id,
@@ -700,6 +707,8 @@ export interface PageTransportDefinition {
 	 * `unload` as it lets it go (`dispose` with `unload`). Without it a page closes at once.
 	 */
 	readonly asksToLeave?: boolean
+	/** Can start a profile download without a live page. */
+	readonly downloadsWithoutPage?: boolean
 	/**
 	 * What the host's pages do of what a portable host otherwise lacks (`PAGE_FEATURES`):
 	 * its developer tools, `view-source:` pages, asking before a page uses the camera or the location, and

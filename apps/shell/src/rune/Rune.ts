@@ -1,5 +1,6 @@
 import { appDirectory } from "../app-directory.ts"
 import { ProfileFailed, ProfileLock } from "./profile.ts"
+import { RuneHandoff, revealAccent, selectedTabDrawn } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
 import { runeDocument } from "@bark/ui/rune/Document"
 import { pictureResources } from "@bark/ui/rune/Pictures"
@@ -36,6 +37,7 @@ import { encodeLine } from "@bark/ui/rune/Wire"
 import { mountShell } from "@bark/ui/rune/Shell"
 import { Browser } from "../browser.ts"
 import { serveControl } from "../control/Control.ts"
+import { BlockingLists } from "../blocking/content-blocking.ts"
 import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { SyncHost } from "../sync/host.ts"
@@ -43,7 +45,7 @@ import { nativeLayers } from "../engine/portable/platform.ts"
 import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
-import { RunePlatform } from "./Platform.ts"
+import { connectEngine, RuneEngines, RunePlatform } from "./Platform.ts"
 import { smoke } from "../engine/trial/window.ts"
 import { headless } from "../env.ts"
 import { SmokeSeam, type SmokeProbe } from "./SmokeSeam.ts"
@@ -59,7 +61,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		/** A smoke run's checks, which only its entry point provides (`SmokeSeam`). */
 		const seam = yield* Effect.serviceOption(SmokeSeam)
 		const platform = yield* RunePlatform
-		const { engines, binary, incoming } = platform
+		const { binary, incoming } = platform
+		const engines = yield* RuneEngines
 		const reports = yield* CrashReports
 		const supervisor = yield* RuneSupervisor
 		const profile = yield* ProfileLock
@@ -156,10 +159,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			probe?.heard(said)
 		}
 		const { exit, write, dispatch, listen, ask } = native
-		/** Each engine's pages, on a channel of the native line of its own, the browser's engine first. */
+		/** Resolve each registration for this launch, with the default engine first. */
 		const [browserEngine, ...otherEngines] = engines
-		const browserPages = native.pages(browserEngine, profile.directory)
-		const otherPages = otherEngines.map((engine) => native.pages(engine, profile.directory))
+		const browserPages = connectEngine(browserEngine, native, profile.directory)
+		const otherPages = otherEngines.map((engine) => connectEngine(engine, native, profile.directory))
 		/** The smoke run's checks of this run, when it is one. */
 		const probe: SmokeProbe | undefined = Option.getOrUndefined(seam)?.attach({
 			binary,
@@ -386,7 +389,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		}
 		const runtime = developmentBrowser(
 			"about:blank",
-			smoke ? emptyImports : undefined,
+			smoke ? { ...emptyImports, blockingLists: BlockingLists.offline } : undefined,
 			incoming,
 			platform.updater,
 		).pipe(
@@ -484,6 +487,25 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				else browser.openTab(start.href, true, "Today")
 			}
 			if (browser.state().overlay?._tag !== "Intro") browser.window.activate()
+			// After Restart to Update: the old window's last frame ripples away once this one has drawn.
+			if (native.handedOff)
+				yield* selectedTabDrawn(() => {
+					const id = browser.activeTabId()
+					return id ? browser.contentsOf(id) : undefined
+				}).pipe(
+					Effect.andThen(
+						Effect.sync(() =>
+							write(
+								JSON.stringify({
+									op: "handoffReveal",
+									id: 0,
+									value: revealAccent(browser.state()),
+								}),
+							),
+						),
+					),
+					Effect.forkScoped,
+				)
 			return yield* Effect.never
 		}).pipe(
 			// What fails once the browser is up is reported as its own errors are (`telemetry.ts`).
@@ -557,10 +579,10 @@ interface Running {
 
 /**
  * Bark on Rune, with the pages of each engine the platform has on the native process's line. The platform
- * entry point provides the engine list through RunePlatform. A smoke run's entry point also gives its
+ * entry point provides the engine list through RuneEngines. A smoke run's entry point also gives its
  * checks (`SmokeSeam`), which run in place of the browser's own start.
  */
-export const runRune = (layer: Layer.Layer<RunePlatform>, checks?: Layer.Layer<SmokeSeam>) =>
+export const runRune = (layer: Layer.Layer<RunePlatform | RuneEngines>, checks?: Layer.Layer<SmokeSeam>) =>
 	Effect.runPromise(
 		Effect.gen(function* () {
 			const platform = yield* RunePlatform
@@ -578,6 +600,7 @@ export const runRune = (layer: Layer.Layer<RunePlatform>, checks?: Layer.Layer<S
 						Layer.mergeAll(
 							RuneSupervisor.layer,
 							ProfileLock.layer(smoke),
+							RuneHandoff.layer,
 							checks ?? Layer.empty,
 						).pipe(Layer.provideMerge(CrashReports.layer(smoke))),
 					),

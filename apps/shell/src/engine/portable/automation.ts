@@ -4,7 +4,7 @@
  * (`run_code`). Only on a host whose pages can be driven (`PageTransport.drive`).
  */
 import { Effect, FiberSet, Schema } from "effect"
-import { type Automation, type Page, type View, ViewFailed } from "@bark/engine"
+import { type Automation, type EngineSession, type Page, type View, ViewFailed } from "@bark/engine"
 import type { AgentFields, Event, PageTransportDefinition, RequestFailed } from "./transport.ts"
 
 /** A picture in what a script and Bark send each other, which JSON has no bytes for. */
@@ -34,7 +34,7 @@ export const portableAutomation = (
 	create: (profile: string) => View,
 	/** A request of agent control's to the page (`Agent.swift`). */
 	agent: (page: Page, fields: AgentFields) => Effect.Effect<unknown, RequestFailed>,
-): Automation => {
+): Automation<Pick<EngineSession, "profile">> => {
 	const opened = (profile: string) =>
 		Effect.acquireRelease(
 			Effect.sync(() => create(profile).page),

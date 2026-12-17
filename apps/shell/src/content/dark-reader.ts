@@ -50,24 +50,29 @@ export const applyToggle = (enabled: boolean) => `(async () => {
 
 export const followDarkReader = (
 	popup: ExtensionPopup,
-	other: Pick<Extensions, "popupDocument">,
+	others: ReadonlyArray<Pick<Extensions, "popupDocument">>,
 	scope: Scope.Scope,
 ) => {
-	if (popup.extension !== DARK_READER || Option.isNone(other.popupDocument)) return Effect.void
-	const document = other.popupDocument.value
+	const documents = others.flatMap((other) => Option.toArray(other.popupDocument))
+	if (popup.extension !== DARK_READER || !documents.length) return Effect.void
 	return Effect.gen(function* () {
 		while (popup.isOpen()) {
 			const value = yield* popup.page.run(nextToggle, "await")
 			if (value === "waiting") continue
 			if (typeof value !== "boolean") return
-			yield* Effect.scoped(
-				Effect.gen(function* () {
-					const page = yield* document(DARK_READER)
-					yield* page.run(applyToggle(value), "await")
-				}),
-			).pipe(
-				Effect.timeout("5 seconds"),
-				Effect.ignore({ log: "Debug", message: "Dark Reader did not accept the setting" }),
+			yield* Effect.forEach(
+				documents,
+				(document) =>
+					Effect.scoped(
+						Effect.gen(function* () {
+							const page = yield* document(DARK_READER)
+							yield* page.run(applyToggle(value), "await")
+						}),
+					).pipe(
+						Effect.timeout("5 seconds"),
+						Effect.ignore({ log: "Debug", message: "Dark Reader did not accept the setting" }),
+					),
+				{ concurrency: "unbounded", discard: true },
 			)
 		}
 	}).pipe(Effect.ignore, Effect.forkIn(scope), Effect.asVoid)

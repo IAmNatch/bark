@@ -144,11 +144,18 @@ export const NowPlaying = Schema.Struct({
 export type NowPlaying = typeof NowPlaying.Type
 
 export const Extension = Schema.Struct({
-	webKit: Schema.optionalKey(Schema.Literals(["Available", "Unavailable", "Loading", "Failed"])),
+	runtimes: Schema.optionalKey(
+		Schema.Array(
+			Schema.Struct({
+				engine: Schema.String,
+				status: Schema.Literals(["Available", "Unavailable", "Loading", "Failed"]),
+			}),
+		),
+	),
 	id: Schema.String,
 	name: Schema.String,
 	version: Schema.String,
-	/** Whether its button also shows in the address bar; every extension is in the site controls. */
+	/** Show its button in the address bar when the active engine can run it. */
 	pinned: Schema.Boolean,
 	/** What its button shows over the tab on screen (`action.setBadgeText`), when it shows anything. */
 	badge: Schema.optionalKey(Schema.Struct({ text: Schema.String, color: Schema.String })),

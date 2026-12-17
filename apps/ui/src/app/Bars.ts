@@ -4,6 +4,7 @@
  * menu's menus, or the sidebar as Arc has it.
  */
 import {
+	runnableExtensions,
 	type AddressBarPlace,
 	APP_MENUS,
 	BrowserState,
@@ -229,7 +230,7 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 		.key("pinned-extensions")
 		.class("extensions")
 		.children(
-			browser.extensions
+			runnableExtensions(browser)
 				.filter((e) => e.pinned)
 				.map((e) =>
 					h.button

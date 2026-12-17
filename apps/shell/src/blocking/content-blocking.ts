@@ -18,10 +18,7 @@ import { EMPTY_LIST, type FilterList, listedIn, mergeLists, parseFilterList, rul
 import { blockingScripts } from "./page-script.ts"
 import { BLOCKING_SUBSCRIPTIONS, CHECK_EVERY, dueSubscriptions } from "./subscriptions.ts"
 
-/**
- * Whether blocking is on for an install that never chose: on, with the bundled domain list alone, which
- * rarely gets in a page's way. Flip this to make it start off.
- */
+/** Whether blocking is on until the person chooses. */
 const BLOCKING_ON_BY_DEFAULT = true
 
 /**
@@ -86,12 +83,14 @@ const SettingsJson = Schema.fromJsonString(
 type Settings = typeof SettingsJson.Type
 const decodeSettings = Schema.decodeUnknownOption(SettingsJson)
 const encodeSettings = Schema.encodeSync(SettingsJson)
-const NO_SETTINGS: Settings = { paused: {}, lists: [], fetched: {} }
+/** A saved selection, including an empty one, always takes precedence. */
+const DEFAULT_SETTINGS: Settings = { paused: {}, lists: ["easylist", "easyprivacy"], fetched: {} }
 
 /** `content-blocking.json`, in the browser's folder: one for every profile, with each one's pauses. */
 const savedContentBlocking = {
 	name: "content-blocking.json",
-	read: (text: string | undefined): Settings => Option.getOrElse(decodeSettings(text), () => NO_SETTINGS),
+	read: (text: string | undefined): Settings =>
+		Option.getOrElse(decodeSettings(text), () => DEFAULT_SETTINGS),
 	readable: wholly(decodeSettings),
 	write: encodeSettings,
 }
@@ -210,7 +209,7 @@ const bundledList = () => {
 	}
 	bundledRead =
 		process.env.BARK_TRIAL_SMOKE === "1"
-			? mergeLists([domains, parseFilterList(`${TRIAL_TRACKER}\n${TRIAL_RULES}`)])
+			? mergeLists([domains, parseFilterList(`${TRIAL_TRACKER}\n${TRIAL_RULES}\n/ads/cbr.js$script`)])
 			: domains
 	return bundledRead
 }
@@ -230,6 +229,7 @@ export class ContentBlocking extends Context.Service<ContentBlocking>()("bark/Co
 		const bundled = bundledList()
 		/** Each optional list's copy, read, by id: read after launch (`readCopies`), off its way. */
 		const copies = new Map<string, FilterList>()
+		const bundledHosts = [...bundled.blocked]
 		/** Whether the copies are still to be read: the rules until then are provisional. */
 		let reading = settings.lists.length > 0
 		/** A Private profile's pauses, by profile, which go when its window closes (`forgetPrivate`). */
@@ -251,6 +251,13 @@ export class ContentBlocking extends Context.Service<ContentBlocking>()("bark/Co
 			merged = mergeLists([bundled, ...settings.lists.flatMap((id) => copies.get(id) ?? [])])
 			const scripts = blockingScripts(merged)
 			made = {
+				network: {
+					bundled: bundledHosts,
+					filters: merged.network,
+					documents: [...merged.pageExceptions]
+						.filter(([, kinds]) => kinds.has("Document"))
+						.map(([site]) => site),
+				},
 				blocked: [...merged.blocked],
 				allowed: [...merged.allowed],
 				exceptions: merged.exceptions,

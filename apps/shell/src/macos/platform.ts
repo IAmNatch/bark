@@ -2,7 +2,7 @@
 import { nativeDesktop, nativeSync, webPicture } from "../rune/Desktop.ts"
 import { installAppMenu } from "./app-menu.ts"
 import { spawnSync } from "node:child_process"
-import { MacUpdater } from "./Updater.ts"
+import { HANDOFF_DIR, MacUpdater } from "./Updater.ts"
 import { revealLabel } from "../download-files.ts"
 import { macProfile, checkProfile } from "./profile.ts"
 import { RunePlatform } from "../rune/Platform.ts"
@@ -11,9 +11,6 @@ import { Effect, Layer, Option, Ref } from "effect"
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 
-import { chromium } from "../engine/chromium/engine.ts"
-import { webKit } from "../engine/webkit/bridge.ts"
-import { builtEngines } from "./engines.ts"
 import { followLaunchLinks, linkFromOtherApp, linkInbox } from "../links.ts"
 import { appBundle, nativeBinary as binary } from "./bundle.ts"
 
@@ -41,8 +38,6 @@ function askAtOnce(alert: string) {
 	return asked.status === 0 ? asked.stdout : undefined
 }
 
-// The engines macOS has: Chromium, with WebKit for the sites whose rule says so, where the native process
-// was built with Chromium (`engines.ts`); WebKit alone without it, or where `BARK_ENGINE=webkit` asks.
 export const macPlatform = Layer.effect(
 	RunePlatform,
 	Effect.gen(function* () {
@@ -69,6 +64,8 @@ export const macPlatform = Layer.effect(
 			sidebarClock: true,
 			packaged,
 			profile: macProfile(packaged !== undefined),
+			// Only the installed app updates, so only it opens behind an update's last frame.
+			...(packaged && { handoff: HANDOFF_DIR }),
 			checkProfile,
 			updater: MacUpdater,
 			alert: askAtOnce,
@@ -118,6 +115,15 @@ export const macPlatform = Layer.effect(
 						Effect.map((text) => (typeof text === "string" ? Option.some(text) : Option.none())),
 						Effect.orElseSucceed(() => Option.none<string>()),
 					),
+					// The window's last frame for Restart to Update (`Handoff.swift`); a window that does not answer
+					// soon has none, and the update restarts as it did before.
+					holdFrame: (dir) =>
+						askedYes({ op: "holdFrame", id: 0, value: dir }).pipe(
+							Effect.timeoutOrElse({
+								duration: "2 seconds",
+								orElse: () => Effect.succeed(false),
+							}),
+						),
 					setDockIcon: (path) => {
 						if (!existsSync(path)) return false
 						write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
@@ -125,10 +131,6 @@ export const macPlatform = Layer.effect(
 					},
 				}
 			},
-			engines:
-				builtEngines.includes("Chromium") && process.env.BARK_ENGINE !== "webkit"
-					? [chromium, webKit]
-					: [webKit],
 		})
 	}),
 )

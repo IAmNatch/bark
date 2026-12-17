@@ -58,7 +58,7 @@ script (`control/page-script.ts`: the snapshot, refs, filling, waiting). It reac
    `watch` brings the page's events back on the line (`Protocol`, with their sessions) and holds its
    dialogs for the agent. CEF parses only answers from the page's own session, so `bark-chromium` reads a
    frame's answers whole (`on_dev_tools_message`). Agent control's own pages (devices, styled shots,
-   `run_code`) stay WebKit's (`hybrid.ts`). The smoke run drives the check page in each engine through its
+   `run_code`) stay WebKit's (`content/compose.ts`). The smoke run drives the check page in each engine through its
    `DevTools` (`engine/trial/agent.ts`): a script in an isolated world, a trusted press, a dialog answered,
    a picture, letting go. Verified with the CLI against a Chromium tab: `snapshot -i` into a cross-origin
    out-of-process iframe, `click` there and on the page (`isTrusted` true), `fill`, `type`, `press`,

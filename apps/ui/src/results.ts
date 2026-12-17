@@ -7,6 +7,7 @@
  * without a browser.
  */
 import {
+	runnableExtensions,
 	type Action,
 	ACTIONS,
 	actionAvailable,
@@ -405,7 +406,7 @@ export const paletteSections = (
 	// Extensions run as actions do, so they too have no place beside the page.
 	const extensions = splitting
 		? []
-		: browser.extensions.map((extension) => PaletteItem.RunExtension({ extension }))
+		: runnableExtensions(browser).map((extension) => PaletteItem.RunExtension({ extension }))
 	if (context.scope !== null) {
 		return scopedSections(text, context.scope, others, actions, extensions, context.memory)
 	}

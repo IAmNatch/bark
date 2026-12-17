@@ -258,15 +258,26 @@ describe("actionAvailable", () => {
 		const open = actionOf("OpenInOtherEngine")
 		const trial = {
 			current: "WebKit",
+			next: "Chromium",
+			nextSite: "Chromium",
 			origin: "https://a.example",
 			sameWindow: false,
 			siteEngine: "WebKit",
 		} as const
 		const webKit = browser(tabs, { engineTrial: trial })
-		const chromium = browser(tabs, { engineTrial: { ...trial, current: "Chromium" } })
-		const hybrid = browser(tabs, { engineTrial: { ...trial, current: "Chromium", sameWindow: true } })
+		const chromium = browser(tabs, {
+			engineTrial: { ...trial, current: "Chromium", next: "WebKit", nextSite: null },
+		})
+		const hybrid = browser(tabs, {
+			engineTrial: { ...trial, current: "Chromium", next: "WebKit", sameWindow: true },
+		})
 		expect(actionTitle(open, webKit)).toBe("Open in Chromium")
 		expect(actionTitle(open, hybrid)).toBe("Open in WebKit")
+		const custom = browser(tabs, {
+			engineTrial: { ...trial, current: "Reader", next: "Text", nextSite: "Canvas", sameWindow: true },
+		})
+		expect(actionTitle(open, custom)).toBe("Open in Text")
+		expect(actionTitle(actionOf("ToggleSiteEngine"), custom)).toBe("Use Canvas for This Site")
 		expect(actionAvailable("ToggleSiteEngine", webKit)).toBe(true)
 		expect(actionAvailable("ToggleSiteEngine", chromium)).toBe(false)
 		expect(actionAvailable("ToggleSiteEngine", hybrid)).toBe(true)

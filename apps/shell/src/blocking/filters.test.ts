@@ -6,6 +6,23 @@ import { blockingScripts } from "./page-script.ts"
 const page = "https://news.example/article"
 
 describe("filter lists", () => {
+	it("passes native matchers network patterns from Chromium branches only, separate from hiding rules", () => {
+		const rules = mergeLists([
+			parseFilterList(
+				"!#if env_chromium\n/ads/cbr.js$script\n!#else\n/safari.js$script\n!#endif\n##.ad",
+			),
+			parseFilterList("0.0.0.0 tracker.test\n@@||tracker.test^$image\n||cdn.test^$third-party"),
+		])
+		expect(rules.network.split("\n")).toEqual([
+			"/ads/cbr.js$script",
+			"||tracker.test^$domain=~tracker.test",
+			"@@||tracker.test^$image",
+			"||cdn.test^$third-party",
+		])
+		expect([...rules.blocked]).toEqual(["tracker.test", "cdn.test"])
+		expect(rules.hidden).toEqual([".ad"])
+	})
+
 	it("reads hosts files, plain domains and domain rules, leaving out the machine's own names", () => {
 		const list = parseFilterList(
 			[

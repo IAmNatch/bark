@@ -12,6 +12,7 @@ import type { EngineLine, NativeEngine } from "../engine/portable/native.ts"
 import { linkFromOtherApp } from "../links.ts"
 import { parseLine, type RuneLine } from "@bark/ui/rune/Lines"
 import { CrashReports } from "./Supervisor.ts"
+import { RuneHandoff } from "./Handoff.ts"
 
 export interface NativeBridgeDefinition {
 	/**
@@ -30,6 +31,8 @@ export interface NativeBridgeDefinition {
 	readonly dispatch: (event: Event) => void
 	/** How the native process went, once it has. */
 	readonly exit: Effect.Effect<ProcessExit>
+	/** This process opened behind an update's last frame, which waits for the reveal (`RuneHandoff`). */
+	readonly handedOff: boolean
 	/** Hands `listener` each of the shell's lines until the scope closes. */
 	readonly hear: (listener: (line: RuneLine) => void) => Effect.Effect<void, never, Scope.Scope>
 }
@@ -43,6 +46,7 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 		Effect.gen(function* () {
 			const { binary, incoming } = yield* RunePlatform
 			const reports = yield* CrashReports
+			const handoff = (yield* RuneHandoff).take()
 			let listener: ((line: RuneLine) => void) | undefined
 			const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
 				binary,
@@ -71,8 +75,10 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 						}),
 					})
 				},
+				handoff === undefined ? undefined : { BARK_HANDOFF: handoff },
 			)
 			return NativeBridge.of({
+				handedOff: handoff !== undefined,
 				pages,
 				quit,
 				write,

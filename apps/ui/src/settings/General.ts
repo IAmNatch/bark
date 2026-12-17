@@ -495,7 +495,7 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 							? "Open a web page outside the private profile to change its engine."
 							: "Open a web page in the default profile to try another engine."
 						: browser.engineTrial.sameWindow
-							? "Reload this tab in the other engine. It brings this site's cookies with it."
+							? "Reload this tab in the next engine with this site's cookies."
 							: "Open this page in a separate window. Sign-ins stay with each engine.",
 					ActionButton(h, browser, "OpenInOtherEngine"),
 				),
@@ -504,14 +504,9 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 				(browser.engineTrial.sameWindow
 					? Row(
 							h,
-							"Open this site in WebKit",
-							`Pages from ${browser.engineTrial.origin} open in WebKit, which plays protected video in full quality.`,
-							Switch(
-								h,
-								"Open this site in WebKit",
-								browser.engineTrial.siteEngine === "WebKit",
-								GeneralMessage.ClickedAction({ id: "ToggleSiteEngine" }),
-							),
+							`Site engine · ${browser.engineTrial.siteEngine}`,
+							`Choose which engine opens pages from ${browser.engineTrial.origin}.`,
+							ActionButton(h, browser, "ToggleSiteEngine"),
 						)
 					: Row(
 							h,

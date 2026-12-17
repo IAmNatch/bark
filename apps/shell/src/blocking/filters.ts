@@ -13,9 +13,9 @@
  *   `example.org#?#selector:has-text(Ad)` hides by Bark's procedural operators (also `page-script.ts`). Neither runs
  *   for every site.
  *
- * Anything else (block rules with paths, regular expressions, redirects, options Bark does not know) is
- * counted as skipped. Rules in an `!#if` block for one engine (`env_chromium`, `env_safari`) hide and run
- * scriptlets on that engine alone; a network rule is read as Chromium reads it, on both.
+ * Network filters are also retained in their original syntax for engines with a native matcher. Rules
+ * outside the shared parser are counted as skipped here. Hiding rules and scriptlets in an `!#if`
+ * block for one engine run on that engine alone. Network rules use the Chromium branch for both.
  */
 
 /** A scriptlet a list calls: its name without `.js`, and its arguments. */
@@ -41,6 +41,8 @@ export type PageException = "Document" | "Hiding" | "GenericHiding"
 type BlockingEngine = "chromium" | "webkit"
 
 export interface FilterList {
+	/** Network lines after conditional selection, including patterns outside the shared domain subset. */
+	readonly network: string
 	/** Domains whose requests are blocked. */
 	readonly blocked: ReadonlySet<string>
 	/** Domains whose requests are let through, whatever list blocks them. */
@@ -62,11 +64,12 @@ export interface FilterList {
 	readonly scriptlets: ReadonlyMap<string, ReadonlyArray<ScriptletCall>>
 	/** The procedural selectors each site runs. */
 	readonly procedural: ReadonlyMap<string, ReadonlyArray<string>>
-	/** Lines that are rules Bark does not apply. */
+	/** Rule lines outside the shared parser’s supported subset. */
 	readonly skipped: number
 }
 
 export const EMPTY_LIST: FilterList = {
+	network: "",
 	blocked: new Set(),
 	allowed: new Set(),
 	exceptions: [],
@@ -322,6 +325,7 @@ const exceptionOf = (rule: string): ExceptionRule | null => {
  * browsers than Chromium and WebKit's kind are left out.
  */
 export const parseFilterList = (text: string): FilterList => {
+	const network: string[] = []
 	const blocked = new Set<string>()
 	const allowed = new Set<string>()
 	const exceptions: NetworkException[] = []
@@ -413,6 +417,7 @@ export const parseFilterList = (text: string): FilterList => {
 		// A network rule is read as Chromium reads it, for both engines.
 		if (!onChromium) continue
 		if (line.startsWith("@@")) {
+			network.push(line)
 			const rule = exceptionOf(line.slice(2))
 			if (rule === null) skipped++
 			else if (rule._tag === "Domain") allowed.add(rule.domain)
@@ -429,6 +434,7 @@ export const parseFilterList = (text: string): FilterList => {
 		}
 		const rule = DOMAIN_RULE.exec(line)
 		if (rule !== null) {
+			network.push(line)
 			const domain = domainOf(rule[1] ?? "")
 			if (domain === null) skipped++
 			else blocked.add(domain)
@@ -441,12 +447,19 @@ export const parseFilterList = (text: string): FilterList => {
 			first !== undefined && HOSTS_ADDRESSES.has(first) ? rest : words.length === 1 ? words : []
 		const domains = names.filter((name) => !LOCAL_NAMES.has(name.toLowerCase())).map(domainOf)
 		if (domains.length === 0 || domains.some((domain) => domain === null)) {
+			// A path, regex, or rule with options needs the original line, including its type restrictions.
+			if (!HOSTS_ADDRESSES.has(first ?? "") && !LOCAL_NAMES.has(line.toLowerCase())) network.push(line)
 			if (names.length === 0 || !names.every((name) => LOCAL_NAMES.has(name.toLowerCase()))) skipped++
 			continue
 		}
-		for (const domain of domains) if (domain !== null) blocked.add(domain)
+		for (const domain of domains) {
+			if (domain === null) continue
+			blocked.add(domain)
+			network.push(`||${domain}^$domain=~${domain}`)
+		}
 	}
 	return {
+		network: network.join("\n"),
 		blocked,
 		allowed,
 		exceptions,
@@ -490,6 +503,10 @@ export const mergeLists = (lists: ReadonlyArray<FilterList>): FilterList => {
 		skipped += list.skipped
 	}
 	return {
+		network: lists
+			.map((list) => list.network)
+			.filter(Boolean)
+			.join("\n"),
 		blocked,
 		allowed,
 		exceptions,
@@ -503,7 +520,7 @@ export const mergeLists = (lists: ReadonlyArray<FilterList>): FilterList => {
 	}
 }
 
-/** How many rules the list applies, each counted once. */
+/** How many rules the shared parser recognizes, each counted once. */
 export const ruleCount = (list: FilterList): number => {
 	let count = list.blocked.size + list.allowed.size + list.exceptions.length + list.hidden.length
 	for (const each of list.pageExceptions.values()) count += each.size
@@ -563,8 +580,8 @@ const exceptionHolds = (exception: NetworkException, requestUrl: string, page: s
 export type Verdict = "Blocked" | "Allowed" | "Excepted" | "Paused" | "FirstParty" | "Unlisted"
 
 /**
- * Whether a page at `pageUrl` loads `requestUrl`, by the lists' domains: as the Chromium host decides it
- * (`bark-chromium`'s `blocking.rs`) and WebKit's compiled rules do (`engine/webkit/content-rules.ts`).
+ * Whether a page at `pageUrl` loads `requestUrl`, by the lists' domains: a reference for the shared
+ * domain subset. Chromium also evaluates the original network filters with adblock-rust.
  *
  * - A request to a domain the lists let through, or that an exception names on the page's site, loads.
  * - A request from a page on a site the person paused, or under it, loads.

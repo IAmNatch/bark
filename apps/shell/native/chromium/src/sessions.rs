@@ -57,7 +57,19 @@ pub(crate) fn session(envelope: &Envelope, serial: i64) {
     let cmd = &envelope.raw;
     match &envelope.command {
         Command::Cookies { .. } => {
+            let feed = cmd.get("after").and_then(|after| {
+                let feed = with(|state| {
+                    state
+                        .cookie_feeds
+                        .entry(profile.clone())
+                        .or_default()
+                        .clone()
+                })?;
+                Some((feed, after.as_str().map(str::to_owned)))
+            });
             let visit = Rc::new(Visit {
+                feed,
+                expected: Cell::new(0),
                 pending: Pending::new(serial),
                 found: RefCell::new(Vec::new()),
             });
