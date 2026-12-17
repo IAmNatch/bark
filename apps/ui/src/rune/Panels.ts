@@ -14,6 +14,7 @@ import { linkPreviewStyle } from "./LinkPreview.ts"
 import { littleMoveStyle } from "./LittleMove.ts"
 import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
+import { always, cascade, type Part, rule, type Rule } from "./rules.ts"
 
 type Size = { width: number; height: number }
 export interface Surface {
@@ -100,18 +101,10 @@ export function panelStyle(n: Node, a: Record<string, string>, size: Size, state
 	}
 }
 
-function partStyle(
-	n: Node,
-	a: Record<string, string>,
-	{ width: w, height: h }: Size,
-	state: BrowserState | null,
-) {
+function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | null) {
+	const { width: w, height: h } = size
 	const classes = n.style?.classes ?? []
 	const has = (name: string) => classes.includes(name)
-	const get = (name: string) => n.attrs.get(name)
-	const style = (s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
-	const at = (x: number, y: number) => Object.assign(a, { absolute: "1", left: String(x), top: String(y) })
-	const full = () => Object.assign(a, { width: "100%", height: "100%" })
 	if (n.tag === "text") {
 		if (
 			n.parent?.tag === "p" ||
@@ -122,33 +115,20 @@ function partStyle(
 		if (n.parent?.has("palette-typed") || n.parent?.has("palette-rest")) a.pre = "1"
 		return
 	}
-	const fraction = get("data-fraction")
+	const fraction = n.attrs.get("data-fraction")
 	if (fraction !== undefined) {
-		style({ height: 5, radius: 3, background: "line" })
+		style(a, { height: 5, radius: 3, background: "line" })
 		a.progress = String(Number(fraction) * 100)
 	}
-	const overlay = state?.overlay
-	const anchor = overlay && "anchor" in overlay ? overlay.anchor : null
-	function panel(width: number, height: number, x = (w - width) / 2, y = (h - height) / 2, look = card) {
-		const cw = Math.min(width, Math.max(1, w - 16)),
-			ch = Math.min(height, Math.max(1, h - 16))
-		style({ ...look, width: cw, height: ch })
-		a.panel = "1"
-		at(8 + clamp(x - 8, w - cw - 16), 8 + clamp(y - 8, h - ch - 16))
-	}
-	// The window point a placed panel hangs from, in units of its own box: it opens about it.
-	const pivot = (x: number, y: number) => {
-		a.pivot = (x - Number(a.left)) / Number(a.width) + " " + (y - Number(a.top)) / Number(a.height)
-	}
 	if (has("overlay") || has("little-arc") || has("mod-window")) {
-		full()
+		full(a)
 		if (has("overlay")) delete a.fill
 		return
 	}
 	if (n.parent?.has("overlay")) {
 		a.layer = "1"
-		at(0, 0)
-		full()
+		at(a, 0, 0)
+		full(a)
 		if (!n.children.length || has("leaving") || (has("palette-layer") && !has("open"))) a.hidden = "1"
 		return
 	}
@@ -157,19 +137,89 @@ function partStyle(
 		a.hidden = "1"
 		return
 	}
-	if (n.tag === "button" && !has("icon-button") && !has("mod-expand")) Object.assign(a, buttonAttrs)
-	for (const name of classes) {
-		const recipe = recipes.get(name)
-		if (recipe) Object.assign(a, recipe)
+	cascade(PARTS, partOf(n, size, state, true), a)
+	const plain = partOf(n, size, state, false)
+	cascade(PALETTE, plain, a)
+	cascade(NEW_MENU, plain, a)
+}
+
+type Attributes = Record<string, string>
+/** A part of a surface as its rules see it (`Part` in `rules.ts`), with the surface's size and the state. */
+interface PanelPart extends Part {
+	readonly n: Node
+	readonly classes: ReadonlyArray<string>
+	readonly w: number
+	readonly h: number
+	readonly state: BrowserState | null
+}
+/**
+ * `n` as the rules see it. The surface's own rules read the classes the main window's styles gave it (`styled`),
+ * the palette's and the plus menu's its class attribute; either reads its parent's class attribute.
+ */
+const partOf = (
+	n: Node,
+	{ width: w, height: h }: Size,
+	state: BrowserState | null,
+	styled: boolean,
+): PanelPart => {
+	const classes = styled ? (n.style?.classes ?? []) : (n.attrs.get("class")?.split(" ") ?? [])
+	return {
+		tag: n.tag,
+		has: (name) => classes.includes(name),
+		attr: (name) => n.attrs.get(name),
+		inside: (name) => n.parent?.has(name) === true,
+		parentTag: n.parent?.tag,
+		n,
+		classes,
+		w,
+		h,
+		state,
 	}
-	if (has("toast-text")) a.shrink = "1"
-	if (n.tag === "hr") {
+}
+const part = rule<PanelPart, Attributes>
+const every = always<PanelPart, Attributes>
+const style = (a: Attributes, s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
+const at = (a: Attributes, x: number, y: number) =>
+	Object.assign(a, { absolute: "1", left: String(x), top: String(y) })
+const full = (a: Attributes) => Object.assign(a, { width: "100%", height: "100%" })
+/** A panel `width` by `height` at `x`, `y`, kept 8 inside the surface. */
+const panel = (
+	a: Attributes,
+	{ w, h }: PanelPart,
+	width: number,
+	height: number,
+	x = (w - width) / 2,
+	y = (h - height) / 2,
+	look = card,
+) => {
+	const cw = Math.min(width, Math.max(1, w - 16)),
+		ch = Math.min(height, Math.max(1, h - 16))
+	style(a, { ...look, width: cw, height: ch })
+	a.panel = "1"
+	at(a, 8 + clamp(x - 8, w - cw - 16), 8 + clamp(y - 8, h - ch - 16))
+}
+// The window point a placed panel hangs from, in units of its own box: it opens about it.
+const pivot = (a: Attributes, x: number, y: number) => {
+	a.pivot = (x - Number(a.left)) / Number(a.width) + " " + (y - Number(a.top)) / Number(a.height)
+}
+
+/** The surfaces' own rules, from the web's: buttons, key caps, rows picked, the palette's box and fields. */
+const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
+	part("button:not(.icon-button):not(.mod-expand)", buttonAttrs),
+	every(({ classes }, a) => {
+		for (const name of classes) {
+			const recipe = recipes.get(name)
+			if (recipe) Object.assign(a, recipe)
+		}
+	}),
+	part(".toast-text", { shrink: "1" }),
+	part("hr", (_, a) => {
 		delete a.grow
-		style({ height: 1, margin: [3, 0, 3, 0] })
-	}
+		style(a, { height: 1, margin: [3, 0, 3, 0] })
+	}),
 	// One key cap for every surface: the web's are 11px, 20 tall and at least 18 wide.
-	if (n.tag === "kbd" && !has("new-menu-shortcut")) {
-		style({
+	part("kbd:not(.new-menu-shortcut)", (_, a) => {
+		style(a, {
 			layout: "row",
 			justify: "center",
 			height: 20,
@@ -182,36 +232,25 @@ function partStyle(
 			numeric: "tabular",
 		})
 		a.minWidth = "18"
-	}
-	if (
-		has("highlighted") ||
-		has("selected") ||
-		get("aria-pressed") === "true" ||
-		get("aria-selected") === "true"
-	)
-		a.fill = "ink-line"
+	}),
+	part(".highlighted, .selected, [aria-pressed=true], [aria-selected=true]", { fill: "ink-line" }),
 	// The web keeps a selected segment or row in the text colour and marks it with its fill.
 	// Only a picked icon takes the accent, and a primary button inverts.
-	if (has("chosen")) a.color = "ink-accent"
-	if (n.tag === "button" && has("primary")) style({ background: "text", foreground: "palette" })
-	if (
-		has("palette-backdrop") ||
-		has("site-backdrop") ||
-		has("te-outside") ||
-		has("dl-outside") ||
-		has("bark-menu-backdrop")
-	) {
-		at(0, 0)
-		full()
-		if (has("palette-backdrop")) a.fill = "scrim"
-	}
-	if (has("palette")) {
-		// `Settings.ts` sizes and places the Settings sheet.
-		if (has("settings")) a.panel = "1"
-		else if (n.children.some((c) => c.has("mod-command-header"))) {
+	part(".chosen", { color: "ink-accent" }),
+	part("button.primary", (_, a) => style(a, { background: "text", foreground: "palette" })),
+	part(".palette-backdrop, .site-backdrop, .te-outside, .dl-outside, .bark-menu-backdrop", (_, a) => {
+		at(a, 0, 0)
+		full(a)
+	}),
+	part(".palette-backdrop", { fill: "scrim" }),
+	// `Settings.ts` sizes and places the Settings sheet.
+	part(".palette.settings", { panel: "1" }),
+	part(".palette:not(.settings)", (p, a) => {
+		const { n, w, h } = p
+		if (n.children.some((c) => c.has("mod-command-header"))) {
 			// A mod's command: its header over the box the manifest asked for, edge to edge as on the web.
 			const box = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
-			panel(600, 48 + (Number.isFinite(box) ? box : 0), (w - 600) / 2, h * 0.15, {
+			panel(a, p, 600, 48 + (Number.isFinite(box) ? box : 0), (w - 600) / 2, h * 0.15, {
 				...card,
 				padding: 0,
 				gap: 0,
@@ -220,78 +259,71 @@ function partStyle(
 		} else {
 			// `.palette`: 18vh down and as tall as what it lists, up to a limit its borrowers raise.
 			const width = Math.max(1, Math.min(640, w - 48))
-			const limit = has("archive") ? 600 : has("shortcuts") ? 640 : 520
-			style({ ...card, padding: 0, gap: 0, radius: 18, width })
+			const limit = p.has("archive") ? 600 : p.has("shortcuts") ? 640 : 520
+			style(a, { ...card, padding: 0, gap: 0, radius: 18, width })
 			a.panel = "1"
-			at((w - width) / 2, h * 0.18)
+			at(a, (w - width) / 2, h * 0.18)
 			a.maxHeight = String(Math.max(1, Math.min(limit, h * 0.82 - 24)))
 			a.clip = "1"
 		}
-	}
-	if (has("new-menu")) {
-		// `.new-menu`: its right edge 22 past the plus's middle, kept 8 inside the window, and its
-		// arrow's tip 4 above the plus. The web never moves it down, so neither does this.
+	}),
+	// `.new-menu`: its right edge 22 past the plus's middle, kept 8 inside the window, and its
+	// arrow's tip 4 above the plus. The web never moves it down, so neither does this.
+	part(".new-menu", ({ n, w, h, state }, a) => {
+		const overlay = state?.overlay
+		const anchor = overlay && "anchor" in overlay ? overlay.anchor : null
 		const middle = anchor ? anchor.x + anchor.width / 2 : 0
 		const height = 12 + n.children.reduce((sum, c) => sum + (c.tag === "hr" ? 11 : 38), 0)
 		const left = Math.max(8, Math.min(middle + 22 - NEW_MENU_WIDTH, w - NEW_MENU_WIDTH - 8))
 		const top = (anchor?.y ?? h) - 12 - height
-		style({ width: NEW_MENU_WIDTH, height, radius: 14, padding: 6, gap: 0, shadow: "new-menu" })
+		style(a, { width: NEW_MENU_WIDTH, height, radius: 14, padding: 6, gap: 0, shadow: "new-menu" })
 		Object.assign(a, { panel: "1", fill: "new-menu", color: NEW_MENU_TEXT })
-		at(left, top)
+		at(a, left, top)
 		// A 12 point square on its corner, 5 below the card, over the plus.
 		a.arrow = middle - left - 6 + " " + (height - 7)
-		pivot(middle, top + height + 8)
-	}
-	if (n.tag === "input" && get("role") === "combobox") {
-		a.navigate = "1"
-		// The palette's own field takes ⌃J/K/N/P (`fields.rs`), and Tab while it offers a scope to narrow to,
-		// and reports where it is with its keys, where an extension's popup hangs from; the Archive's search
-		// keeps Tab for moving focus.
-		if (n.parent?.has("palette-input")) Object.assign(a, { palette: "1", anchor: "1" })
-		if (get("data-scope")) a.scope = "1"
-		const suffix = get("data-completion")
+		pivot(a, middle, top + height + 8)
+	}),
+	part("input[role=combobox]", { navigate: "1" }),
+	// The palette's own field takes ⌃J/K/N/P (`fields.rs`), and Tab while it offers a scope to narrow to,
+	// and reports where it is with its keys, where an extension's popup hangs from; the Archive's search
+	// keeps Tab for moving focus.
+	part(".palette-input > input[role=combobox]", { palette: "1", anchor: "1" }),
+	part("input[role=combobox]", ({ attr }, a) => {
+		if (attr("data-scope")) a.scope = "1"
+		const suffix = attr("data-completion")
 		if (suffix) a.completion = suffix
-	}
-	if (has("icon") && n.parent?.has("selected")) a.color = "ink-accent"
-	if (n.tag === "input" || n.tag === "textarea") {
-		const type = get("type") ?? "text"
+	}),
+	part(".selected > .icon", { color: "ink-accent" }),
+	part("input, textarea", ({ n, tag, attr }, a) => {
+		const type = attr("type") ?? "text"
 		a.type = type
-		a.placeholder = get("placeholder") ?? ""
+		a.placeholder = attr("placeholder") ?? ""
 		if (type === "checkbox") {
 			a.toggle = "1"
-			style({
+			style(a, {
 				width: 18,
 				height: 18,
 				radius: 5,
 				background: n.attrs.has("checked") ? "accent" : "field",
 			})
-		} else {
-			style({
-				height: n.tag === "textarea" ? 105 : 32,
-				justify: "center",
-				radius: 6,
-				foreground: "text",
-			})
-			if (n.parent?.has("palette-input")) a.width = "100%"
-			else if (n.parent?.item?.attrs.axis === "row") a.grow = "1"
-			if (type === "range") {
-				a.range = get("value") ?? "0"
-				a.min = get("min") ?? "0"
-				a.step = get("step") ?? "1"
-			} else {
-				const palette = n.parent?.has("palette-input")
-				const plain = palette || n.parent?.has("find-bar")
-				if (plain || n.parent?.has("palette-field") || get("autocomplete") === "username")
-					a.autofocus = "1"
-				if (n.tag === "textarea") style({ background: "key", padding: 8 })
-				else if (!plain) style({ background: "key", inset: [8, 7, 8, 7] })
-				else style({ inset: [8, 0, 8, 0] })
-			}
+			return
 		}
-	}
-	paletteStyle(n, a, w)
-	newMenuStyle(n, a)
-}
+		style(a, { height: tag === "textarea" ? 105 : 32, justify: "center", radius: 6, foreground: "text" })
+		if (n.parent?.has("palette-input")) a.width = "100%"
+		else if (n.parent?.item?.attrs.axis === "row") a.grow = "1"
+		if (type === "range") {
+			a.range = attr("value") ?? "0"
+			a.min = attr("min") ?? "0"
+			a.step = attr("step") ?? "1"
+			return
+		}
+		const plain = n.parent?.has("palette-input") || n.parent?.has("find-bar")
+		if (plain || n.parent?.has("palette-field") || attr("autocomplete") === "username") a.autofocus = "1"
+		if (tag === "textarea") style(a, { background: "key", padding: 8 })
+		else if (!plain) style(a, { background: "key", inset: [8, 7, 8, 7] })
+		else style(a, { inset: [8, 0, 8, 0] })
+	}),
+]
 
 /** The plus menu's own colours (`.new-menu`): light text on a dark card in every theme. */
 const NEW_MENU_WIDTH = 248
@@ -301,17 +333,14 @@ const NEW_MENU_TEXT = "#fbf3ee"
  * The command palette's parts, from the `.palette-*` rules: the query in its own larger type, the
  * results under a rule, and rows whose title, detail and hint share the line as the web's do.
  */
-function paletteStyle(n: Node, a: Record<string, string>, w: number) {
-	const has = (name: string) => n.has(name)
-	const style = (s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
-	const row = n.parent
-	if (has("palette-input")) Object.assign(a, { height: "100%", justify: "center", clip: "1" })
+const PALETTE: ReadonlyArray<Rule<PanelPart, Attributes>> = [
+	part(".palette-input", { height: "100%", justify: "center", clip: "1" }),
 	// `.palette-field input`: the field's full height, with no box of its own.
-	if (n.tag === "input" && (row?.has("palette-input") || row?.has("palette-field"))) {
+	part(".palette-input > input, .palette-field > input", (_, a) => {
 		// Rune sets a field's line at the top of its box, so the padding centres it.
 		const pad = (PALETTE_FIELD - 17 * 1.3) / 2
 		for (const side of ["right", "left"]) delete a["padding-" + side]
-		style({ height: PALETTE_FIELD, size: 17, weight: 400, tracking: -0.17, inset: [pad, 0, pad, 0] })
+		style(a, { height: PALETTE_FIELD, size: 17, weight: 400, tracking: -0.17, inset: [pad, 0, pad, 0] })
 		delete a.fill
 		Object.assign(a, {
 			caret: "ink-accent",
@@ -319,47 +348,48 @@ function paletteStyle(n: Node, a: Record<string, string>, w: number) {
 			selectionInk: "ink-palette",
 			placeholderInk: "ink-muted",
 		})
-	}
+	}),
 	// The completion lies over the query in the same type: the typed part, unseen, holds its place.
-	if (has("palette-completion")) {
-		style({ layout: "row", gap: 0, size: 17, weight: 400, tracking: -0.17 })
+	part(".palette-completion", (_, a) => {
+		style(a, { layout: "row", gap: 0, size: 17, weight: 400, tracking: -0.17 })
 		Object.assign(a, { absolute: "1", left: "0", top: "0", width: "100%", height: "100%", inert: "1" })
-	}
-	if (has("palette-typed")) a.opacity = "0"
+	}),
+	part(".palette-typed", { opacity: "0" }),
 	// A site's pill in the site's colour, as Arc's; the Tabs and Actions pills in the accent.
-	if (has("palette-scope-pill")) {
-		const color = n.attrs.get("data-color")
-		Object.assign(a, { fill: color ?? "ink-accent", color: "#ffffff" })
-	}
-	if (has("palette-rest")) Object.assign(a, { fill: "ink-accent@0.3", shrink: "1" })
-	if (has("palette-results")) {
-		// `scroll-padding: 8px` under a rule. Empty, it and its rule are not drawn.
+	part(".palette-scope-pill", ({ attr }, a) =>
+		Object.assign(a, { fill: attr("data-color") ?? "ink-accent", color: "#ffffff" }),
+	),
+	part(".palette-rest", { fill: "ink-accent@0.3", shrink: "1" }),
+	// `scroll-padding: 8px` under a rule. Empty, it and its rule are not drawn.
+	part(".palette-results", ({ n }, a) => {
 		Object.assign(a, { scroll: "1", scrollMargin: "8", ruleTop: "ink-line", shrink: "1" })
 		if (!n.children.length) a.hidden = "1"
-	}
-	const lit = row?.has("highlighted")
+	}),
 	// A row reports where it is with its click, where a picked extension's popup hangs from.
-	if (has("palette-row")) a.anchor = "1"
-	if (has("palette-row") && has("highlighted"))
-		Object.assign(a, { fill: "ink-accent+ink-palette@0.16", ring: "ink-accent@0.15", ringWidth: "1" })
+	part(".palette-row", { anchor: "1" }),
+	part(".palette-row.highlighted", {
+		fill: "ink-accent+ink-palette@0.16",
+		ring: "ink-accent@0.15",
+		ringWidth: "1",
+	}),
 	// `.palette-field` is muted and its input is not: only the glyph takes the field's colour.
-	if (has("icon") && row?.has("palette-field")) a.color = "ink-muted"
-	if (row?.has("palette-row")) {
-		if (has("icon")) a.color = lit ? "ink-text" : "ink-muted"
-		if (has("palette-hint") && lit) a.color = "ink-text"
-		// `flex-shrink: 0; max-width: 62%` of the row inside its padding and the list's.
-		if (has("palette-title"))
-			Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" })
-	}
-	if (
-		(has("icon") || has("favicon")) &&
-		(row?.has("palette-row") || row?.has("palette-field") || row?.has("new-menu-row"))
-	)
-		a.width = a.height = "18"
+	part(".palette-field > .icon", { color: "ink-muted" }),
+	part(".palette-row.highlighted > .icon, .palette-row.highlighted > .palette-hint", { color: "ink-text" }),
+	part(".palette-row:not(.highlighted) > .icon", { color: "ink-muted" }),
+	// `flex-shrink: 0; max-width: 62%` of the row inside its padding and the list's.
+	part(".palette-row > .palette-title", ({ w }, a) =>
+		Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" }),
+	),
+	part(
+		[".palette-row", ".palette-field", ".new-menu-row"]
+			.flatMap((row) => [row + " > .icon", row + " > .favicon"])
+			.join(),
+		{ width: "18", height: "18" },
+	),
 	// `.palette-keys kbd`: a size up from the other surfaces' caps, with an edge and a lip.
-	if (n.tag === "kbd" && row?.has("palette-keys")) {
-		style({ height: 22, inset: [0, 5, 0, 5], radius: 6, size: 12 })
-		const on = row.parent?.has("highlighted")
+	part(".palette-keys > kbd", ({ n }, a) => {
+		style(a, { height: 22, inset: [0, 5, 0, 5], radius: 6, size: 12 })
+		const on = n.parent?.parent?.has("highlighted")
 		Object.assign(a, {
 			minWidth: "22",
 			fill: on ? "ink-card" : "ink-text@0.04",
@@ -368,19 +398,26 @@ function paletteStyle(n: Node, a: Record<string, string>, w: number) {
 			ringWidth: "1",
 			lip: "ink-line",
 		})
-	}
-}
+	}),
+]
 
-function newMenuStyle(n: Node, a: Record<string, string>) {
-	if (n.has("new-menu-rule"))
-		Object.assign(a, nativeStyle({ height: 1, margin: [5, 10, 5, 10] }, false), { fill: "#ffffff1f" })
-	if (n.has("new-menu-shortcut")) a.color = NEW_MENU_TEXT + "e6"
-	if (!n.has("new-menu-row")) return
-	// The pointer and the arrow keys both move `highlighted`: there is no hover of its own.
-	delete a.hover
-	a.press = "new-menu-press"
-	if (n.attrs.has("disabled")) {
+/** The plus menu's rows (`.new-menu-*`). The pointer and the arrow keys both move `highlighted`: no hover of its own. */
+const NEW_MENU: ReadonlyArray<Rule<PanelPart, Attributes>> = [
+	part(".new-menu-rule", (_, a) =>
+		Object.assign(a, nativeStyle({ height: 1, margin: [5, 10, 5, 10] }, false), { fill: "#ffffff1f" }),
+	),
+	part(".new-menu-shortcut", { color: NEW_MENU_TEXT + "e6" }),
+	part(".new-menu-row", (_, a) => {
+		delete a.hover
+		a.press = "new-menu-press"
+	}),
+	part(".new-menu-row[disabled]", (_, a) => {
 		a.opacity = "0.4"
 		delete a.press
-	} else if (n.has("highlighted")) a.fill = "new-menu-hover"
-}
+	}),
+	part(
+		".new-menu-row.highlighted",
+		{ fill: "new-menu-hover" },
+		({ attr }) => attr("disabled") === undefined,
+	),
+]
