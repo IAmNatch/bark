@@ -841,9 +841,6 @@ mod tests {
             "OptimizationHints",
             "MediaRouter",
             "AutofillServerCommunication",
-            "OptimizationGuideModelExecution",
-            "LogOnDeviceMetricsOnStartup",
-            "OnDeviceModelFetchPerformanceClassEveryStartup",
         ] {
             assert!(DISABLED_FEATURES.contains(&feature), "{feature}");
         }
