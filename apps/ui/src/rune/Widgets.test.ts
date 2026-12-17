@@ -186,7 +186,7 @@ it("keeps a toggle's state and element when the feed updates under it", () => {
 	const mod = view()
 	const toggle = (checked: boolean): Part => ({
 		id: 1,
-		tag: "hz:toggle",
+		tag: "ts:toggle",
 		attrs: checked ? { label: "Fahrenheit", checked: "true" } : { label: "Fahrenheit" },
 		events: ["change"],
 	})
@@ -209,7 +209,7 @@ it("swallows presses on disabled and loading controls", () => {
 	last().say(
 		tree(...button(1, "Off", { attrs: { class: "bk-button", disabled: "" } }), {
 			id: 3,
-			tag: "hz:button",
+			tag: "ts:button",
 			attrs: { label: "Busy", loading: "true" },
 			events: ["press"],
 		}),
@@ -224,7 +224,7 @@ it("raises remove from a removable button's mark and from Delete, and press from
 	last().say(
 		tree({
 			id: 1,
-			tag: "hz:button",
+			tag: "ts:button",
 			attrs: { label: "Urgent", variant: "tag", removable: "true" },
 			events: ["press", "remove"],
 		}),
@@ -307,7 +307,7 @@ it("cuts text, names and tooltips that are longer than the limit", () => {
 			{ id: 1, tag: "#text", text: long },
 			{ id: 2, tag: "button", attrs: { "aria-label": long, title: long } },
 			{ id: 3, tag: "input", attrs: { value: long, placeholder: long } },
-			{ id: 4, tag: "hz:badge", attrs: { label: long } },
+			{ id: 4, tag: "ts:badge", attrs: { label: long } },
 		),
 	)
 	const longest = Math.max(
@@ -564,7 +564,7 @@ it("draws a button's icon from the artwork of its name, and its label where the 
 	const { last, find, nodes } = mount()
 	const square = (id: number, label: string, icon: string) => ({
 		id,
-		tag: "hz:button",
+		tag: "ts:button",
 		attrs: { label, icon, iconOnly: "true" },
 		events: ["press"],
 	})
