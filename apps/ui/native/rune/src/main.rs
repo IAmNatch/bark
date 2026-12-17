@@ -57,7 +57,13 @@ use std::{
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn bark_click(surface: i32, x: f32, y: f32);
-    fn bark_attach(view: *mut c_void, driver: surface::Driver, reader: reader::Read);
+    fn bark_attach(
+        view: *mut c_void,
+        driver: surface::Driver,
+        wheel: surface::WheelFn,
+        text_state: surface::TextStateFn,
+        reader: reader::Read,
+    );
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
     fn bark_hold(dir: *const c_char) -> i32;
@@ -65,6 +71,25 @@ unsafe extern "C" {
     fn bark_headless();
     fn bark_own_app() -> i32;
     fn bark_launch() -> !;
+    #[cfg(not(test))]
+    fn bark_stdout_write_line(bytes: *const u8, len: usize);
+}
+
+/// Writes one line atomically to stdout using the lock shared with Swift and Chromium on macOS.
+pub(crate) fn write_line(line: &str) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        // SAFETY: `line` is a valid byte slice for the duration of the synchronous write.
+        unsafe { bark_stdout_write_line(line.as_ptr(), line.len()) };
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        use std::io::Write;
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.write_all(b"\n");
+        let _ = out.flush();
+    }
 }
 
 /// Whether this run is headless (`BARK_HEADLESS=1`, `Headless.swift`): a smoke run, a test or an agent's,
@@ -91,6 +116,8 @@ enum Line {
     /// Where the floating sidebar's left edge is while it slides (`floating <x>`).
     Floating(f32),
     Click(Id),
+    #[cfg(all(feature = "chromium", target_os = "macos"))]
+    Chromium(bark_chromium::DirectCommand),
     Command(CString),
     Skip,
 }
@@ -146,6 +173,10 @@ fn read(line: String, gradients: &mut Gradients) -> Line {
     if let Some(id) = line.strip_prefix("click ").and_then(|v| v.parse().ok()) {
         return Line::Click(id);
     }
+    #[cfg(all(feature = "chromium", target_os = "macos"))]
+    if let Some(direct) = bark_chromium::parse_direct(&line) {
+        return Line::Chromium(direct);
+    }
     CString::new(line).map_or(Line::Skip, Line::Command)
 }
 
@@ -173,6 +204,43 @@ fn utf16_end(edit: &TextEdit) -> usize {
 const VIRTUAL_AFTER: usize = 40;
 const ROW_ESTIMATE: f32 = 36.;
 
+/// Pre-parsed layout, typography, and structured attributes computed once on patch decode/apply
+/// instead of re-parsing strings out of `Item.attrs` on every frame in `Tree::element()`.
+struct Parsed {
+    font: TextStyle,
+    corner: Option<paint::Corner>,
+    radii: Option<[f32; 4]>,
+    width: Option<f32>,
+    height: Option<f32>,
+    min_width: Option<f32>,
+    max_width: Option<f32>,
+    min_height: Option<f32>,
+    max_height: Option<f32>,
+    gap: f32,
+    grow: Option<f32>,
+    opacity: Option<f32>,
+    hover_opacity: Option<f32>,
+    blur: Option<f32>,
+    order: Option<i16>,
+    ring_width: f32,
+    casts: bool,
+    words: Option<Vec<(String, Option<Id>, bool)>>,
+}
+
+pub(crate) fn parse_words(raw: &str) -> Option<Vec<(String, Option<Id>, bool)>> {
+    let parsed = serde_json::from_str::<Vec<(String, serde_json::Value)>>(raw).ok()?;
+    Some(
+        parsed
+            .into_iter()
+            .map(|(word, kind)| {
+                let link = kind.as_u64().and_then(|id| Id::try_from(id).ok());
+                let bold = kind == serde_json::Value::Bool(true);
+                (word, link, bold)
+            })
+            .collect(),
+    )
+}
+
 #[derive(Deserialize)]
 struct Item {
     id: Id,
@@ -184,6 +252,55 @@ struct Item {
     version: usize,
     #[serde(skip)]
     gradient: Option<backdrop::Picture>,
+    #[serde(skip)]
+    key: String,
+    #[serde(skip)]
+    parsed: Option<Box<Parsed>>,
+}
+
+impl Item {
+    /// Pre-parses hot-path attributes and caches the node's string key once per patch.
+    pub(crate) fn prepare(&mut self) {
+        if self.key.is_empty() {
+            self.key = self.id.to_string();
+        }
+        let number = |key: &str| self.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
+        let width = number("width");
+        let height = number("height");
+        let side = match (width, height) {
+            (Some(w), Some(h)) => Some(w.min(h)),
+            (w, h) => w.or(h),
+        };
+        let corner = number("radius").map(|r| paint::Corner::of(r, side, self.round()));
+        let radii = rows::attr::<f32, 4>(
+            contract::rows::RADII,
+            self.attrs.get("radii").map(String::as_str),
+        )
+        .map(|row| row.all());
+        let outer = |layers: &String| layers.split(';').any(|layer| !layer.ends_with(" inset"));
+        let casts = self.attrs.contains_key("shadow") || self.attrs.get("shadows").is_some_and(outer);
+        let words = self.attrs.get("words").and_then(|raw| parse_words(raw));
+        self.parsed = Some(Box::new(Parsed {
+            font: paint::compute_font(self),
+            corner,
+            radii,
+            width,
+            height,
+            min_width: number("minWidth"),
+            max_width: number("maxWidth"),
+            min_height: number("minHeight"),
+            max_height: number("maxHeight"),
+            gap: number("gap").unwrap_or_default(),
+            grow: number("grow"),
+            opacity: number("opacity"),
+            hover_opacity: number("hoverOpacity"),
+            blur: number("blur"),
+            order: number("order").map(|v| v as i16),
+            ring_width: number("ringWidth").unwrap_or(0.5),
+            casts,
+            words,
+        }));
+    }
 }
 
 #[derive(Deserialize)]
@@ -227,6 +344,7 @@ struct Tree {
     caret_of: std::cell::Cell<fields::Caret>,
     glyphs: RefCell<HashMap<String, Vec<Glyph>>>,
     palette: HashMap<String, String>,
+    palette_colors: HashMap<String, rune::Color>,
     ink_version: usize,
     grain: Option<Pixels>,
     pad: Option<(bool, Pixels)>,
@@ -395,6 +513,12 @@ impl Tree {
                     self.ink_version = self.revision;
                 }
                 self.palette.clone_from(&item.attrs);
+                self.palette_colors.clear();
+                for (name, value) in &self.palette {
+                    if let Some(color) = hex(value) {
+                        self.palette_colors.insert(name.clone(), color);
+                    }
+                }
             }
             if item.class(cls::TE_PAD) {
                 let dark = item.class(cls::DARK);
@@ -535,6 +659,9 @@ impl Tree {
                 behind_opened = Some(item.id);
             }
             item.version = self.revision;
+            if item.parsed.is_none() {
+                item.prepare();
+            }
             self.nodes.insert(item.id, item);
         }
         if let Some(hidden) = sidebar_change {
@@ -706,11 +833,11 @@ impl Tree {
         };
         let kind = fields::input_type(self.removal.take(), edit.text.len());
         self.echoes.entry(id).or_default().record(&edit.text);
-        println!(
+        write_line(&format!(
             "event {}",
             json!({"surface":self.surface,"id":id,"kind":"input","value":edit.text,"inputType":kind,
                 "start":utf16_start(edit),"end":utf16_end(edit)})
-        );
+        ));
     }
     // A handler can outlive its node by one patch, so look the node up again.
     fn activate(&self, id: Id) {
@@ -758,7 +885,7 @@ impl Tree {
         if let Some(rect) = self.anchors.get(&id) {
             event["rect"] = json!(rect.get())
         }
-        println!("event {event}");
+        write_line(&format!("event {event}"));
     }
 
     fn event_value(&self, id: Id, kind: &str, value: &str) {
@@ -766,10 +893,10 @@ impl Tree {
         self.values
             .borrow_mut()
             .push(format!("{kind} {id} {value}"));
-        println!(
+        write_line(&format!(
             "event {}",
             json!({"surface":self.surface,"id":id,"kind":kind,"value":value})
-        );
+        ));
     }
     fn event(&self, id: Id, kind: &str) {
         self.event_with(id, kind, None);
@@ -799,7 +926,7 @@ impl Tree {
             let shift = if held.shift { " shift" } else { "" };
             self.sent.borrow_mut().push(format!("{kind} {id}{meta}{shift}"));
         }
-        println!("event {event}");
+        write_line(&format!("event {event}"));
     }
 
     // Effect can patch a title, favicon or close button without patching
@@ -983,7 +1110,10 @@ impl Tree {
                 .virtual_rows(
                     item.children.len(),
                     number("rowEstimate").unwrap_or(ROW_ESTIMATE),
-                    move |tree: &Tree, i| tree.nodes[&id].children[i].to_string().into(),
+                    move |tree: &Tree, i| {
+                        let row = tree.nodes[&id].children[i];
+                        tree.nodes[&row].key.as_str().into()
+                    },
                     move |tree: &Tree, i| {
                         let row = tree.nodes[&id].children[i];
                         let build = || tree.element(row, env);
@@ -1082,7 +1212,10 @@ impl Tree {
             } else {
                 wrap = wrap.children(veil);
             }
-            let gap = number("gap").unwrap_or_default();
+            let gap = item
+                .parsed
+                .as_ref()
+                .map_or_else(|| number("gap").unwrap_or_default(), |p| p.gap);
             wrap = wrap.children(children()).gap(gap);
             // CSS scrolls a viewport's bottom padding into view after its last child. Rune's
             // viewport ends at that child, so the room follows it as a child of its own.
@@ -1102,7 +1235,7 @@ impl Tree {
         // A field's editor keeps the part's key, for focus and for a reader: its box has its own.
         let fielded = fielded.get();
         if !fielded {
-            el = el.key(id.to_string());
+            el = el.key(item.key.as_str());
         }
         if let Some(bounds) = target.as_ref().or_else(|| self.anchors.get(&id)) {
             el = el.drawn_rect_into(bounds);
@@ -1179,12 +1312,7 @@ impl Tree {
                     )),
             );
         }
-        let token = |name: &str| {
-            self.palette
-                .get(name)
-                .and_then(|v| hex(v))
-                .unwrap_or(rune::Color::BLACK)
-        };
+        let token = |name: &str| self.palette_color(name).unwrap_or(rune::Color::BLACK);
         if let Some(progress) = number("progress") {
             let waiting = attr("waiting").is_some();
             let mut fill = col()
@@ -1216,10 +1344,11 @@ impl Tree {
             }
             el = el.child(item.switch_track(self, mode == "on"));
         }
-        if let Some(w) = number("width") {
+        let p = item.parsed.as_deref();
+        if let Some(w) = p.map_or_else(|| number("width"), |p| p.width) {
             el = el.w(w)
         }
-        if let Some(h) = number("height") {
+        if let Some(h) = p.map_or_else(|| number("height"), |p| p.height) {
             el = el.h(h)
         }
         if attr("width") == Some("100%") {
@@ -1231,19 +1360,19 @@ impl Tree {
         if attr("absolute").is_some() {
             el = el.absolute(number("left").unwrap_or(0.), number("top").unwrap_or(0.))
         }
-        if let Some(h) = number("maxHeight") {
+        if let Some(h) = p.map_or_else(|| number("maxHeight"), |p| p.max_height) {
             el = el.max_h(h)
         }
-        if let Some(h) = number("minHeight") {
+        if let Some(h) = p.map_or_else(|| number("minHeight"), |p| p.min_height) {
             el = el.min_h(h)
         }
-        if let Some(w) = number("maxWidth") {
+        if let Some(w) = p.map_or_else(|| number("maxWidth"), |p| p.max_width) {
             el = el.max_w(w)
         }
         if item.tag == "root" || class(cls::APP) {
             el = el.w_full().h_full()
         }
-        if let Some(g) = number("grow") {
+        if let Some(g) = p.map_or_else(|| number("grow"), |p| p.grow) {
             el = el.grow(g);
             // `rigid`: it takes the room left over and is never smaller than what is in it
             // (`flex: 1 0 auto`), where a grown part otherwise gives way (`flex: 1`).
@@ -1251,7 +1380,7 @@ impl Tree {
                 el = el.min_w(0.).min_h(0.)
             }
         }
-        if let Some(w) = number("minWidth") {
+        if let Some(w) = p.map_or_else(|| number("minWidth"), |p| p.min_width) {
             el = el.min_w(w)
         }
         if attr("shrink").is_some()
@@ -1270,24 +1399,27 @@ impl Tree {
             };
             el = el.pin(left, number("top"), number("right"), None);
         }
-        if let Some(opacity) = number("opacity") {
+        if let Some(opacity) = p.map_or_else(|| number("opacity"), |p| p.opacity) {
             // `hoverOpacity`: what it is drawn at while the pointer is on the hover group it
             // is in (`a:hover b { opacity }`).
-            el = match number("hoverOpacity") {
+            el = match p.map_or_else(|| number("hoverOpacity"), |p| p.hover_opacity) {
                 Some(over) => el.group_opacity(opacity, over),
                 None => el.opacity(opacity),
             }
         }
         // CSS `filter: blur()`, by its standard deviation in points.
-        if let Some(sigma) = number("blur") {
+        if let Some(sigma) = p.map_or_else(|| number("blur"), |p| p.blur) {
             el = el.blur(sigma)
         }
         // One rule for every part: a squircle as the web draws it, a circle or a pill round.
         if let Some(corner) = item.corner() {
             el = corner.on(el);
         }
-        if let Some(radii) = rows::attr::<f32, 4>(contract::rows::RADII, attr("radii")) {
-            el = paint::corners(el, radii.all(), item.round());
+        if let Some(radii) = p.map_or_else(
+            || rows::attr::<f32, 4>(contract::rows::RADII, attr("radii")).map(|r| r.all()),
+            |p| p.radii,
+        ) {
+            el = paint::corners(el, radii, item.round());
         }
         el = item.outlined(self, el);
         if let Some(token) = attr("shadow") {
@@ -1301,7 +1433,7 @@ impl Tree {
             el = el.fill(paint::CLEAR);
         }
         if let Some(c) = color("ring") {
-            el = paint::hairline(el, number("ringWidth").unwrap_or(0.5), c);
+            el = paint::hairline(el, p.map_or_else(|| number("ringWidth").unwrap_or(0.5), |p| p.ring_width), c);
         }
         if let Some(c) = color("lip") {
             el = paint::lip(el, c);
@@ -1337,13 +1469,13 @@ impl Tree {
             el = pseudo::pointer_group(el, hover)
         }
         // CSS `z-index` among siblings: a key's label shows over the section under its row.
-        if let Some(order) = number("order") {
-            el = el.paint_order(order as i16)
+        if let Some(order) = p.map_or_else(|| number("order").map(|v| v as i16), |p| p.order) {
+            el = el.paint_order(order)
         }
         // "width offset" of a ring while the keyboard is in the part, as `:focus` draws a field's.
         if let Some(ring) = rows::attr::<f32, 2>(contract::rows::FOCUS_RING, attr("focusRing"))
             && ring.words.is_empty()
-            && let Some(focus) = self.palette.get("focus").and_then(|v| hex(v))
+            && let Some(focus) = self.palette_color("focus")
         {
             let [width, offset] = ring.all();
             el = el.focus_within_ring(width, offset, focus)
@@ -1500,10 +1632,10 @@ impl Tree {
             el = el.on_secondary_press(move |s: &mut Tree, p, tx| {
                 #[cfg(test)]
                 s.sent.borrow_mut().push(format!("contextmenu {id}"));
-                println!(
+                write_line(&format!(
                     "event {}",
                     json!({"surface":s.surface,"id":id,"kind":"contextmenu","x":p.x,"y":p.y})
-                );
+                ));
                 tx.live_only()
             })
         }
@@ -1572,11 +1704,12 @@ impl Tree {
         {
             let percent = ((value - minimum) * 100. / (100. - minimum)).clamp(0., 100.);
             let ink = self
-                .palette
-                .get("ink-accent")
-                .and_then(|v| hex(v))
+                .palette_color("ink-accent")
                 .unwrap_or(rune::Color::BLACK);
-            let text = hex(ink_text()).unwrap_or(rune::Color::BLACK);
+            let text = self
+                .palette_color("ink-text")
+                .or_else(|| hex("#222222"))
+                .unwrap_or(rune::Color::BLACK);
             let track = if let Some(scheme) = attr("dial") {
                 cards::dial(
                     percent / 100.,
@@ -1638,10 +1771,10 @@ impl Tree {
                     s.wheeled = Some(tx.clock());
                     return false;
                 };
-                println!(
+                write_line(&format!(
                     "event {}",
                     json!({"id":id,"kind":"swipe","x":x,"y":y,"precise":w.precise})
-                );
+                ));
                 true
             });
         }
@@ -1663,10 +1796,10 @@ impl Tree {
                     };
                     if let Some(bounds) = tree.anchors.get(&panes) {
                         let [_, _, width, height] = bounds.get();
-                        println!(
+                        write_line(&format!(
                             "event {}",
                             json!({"id":id,"kind":kind,"x":d.dx,"y":d.dy,"width":width,"height":height})
-                        )
+                        ))
                     }
                     tx.live_only()
                 },
@@ -1720,10 +1853,10 @@ impl Tree {
                         Phase::Move => "padMove",
                         Phase::Up => "padEnd",
                     };
-                    println!(
+                    write_line(&format!(
                         "event {}",
                         json!({"surface":s.surface,"id":id,"kind":kind,"x":a,"y":b})
-                    );
+                    ));
                 } else {
                     let value = minimum + (((100. - minimum) * a) / step).round() * step;
                     s.event_value(id, "input", &value.min(100.).to_string())
@@ -1747,7 +1880,10 @@ impl Tree {
                     let at = read.saturating_duration_since(epoch).as_secs_f64() * 1000.;
                     #[cfg(test)]
                     s.sent.borrow_mut().push(format!("{kind} {id}"));
-                    println!("event {}", json!({"id":id,"kind":kind,"x":d.dx,"at":at}));
+                    write_line(&format!(
+                        "event {}",
+                        json!({"id":id,"kind":kind,"x":d.dx,"at":at})
+                    ));
                     // Let go, an edge the drag kept drawn while hidden is taken away.
                     if matches!(d.phase, Phase::Up) {
                         tx.instant()
@@ -1947,7 +2083,7 @@ impl Item {
 #[cfg(target_os = "macos")]
 fn open_url(_: &mut Tree, url: &str, _: &mut rune::Tx) {
     if !url.is_empty() && !url.contains(['\n', '\r']) {
-        println!("open-url {url}");
+        write_line(&format!("open-url {url}"));
     }
 }
 
@@ -2362,7 +2498,15 @@ fn main() {
                     unreachable!()
                 };
                 // SAFETY: Rune lends its live AppKit content view on the main thread.
-                unsafe { bark_attach(mac.ns_view.as_ptr(), surface::drive, reader::read) };
+                unsafe {
+                    bark_attach(
+                        mac.ns_view.as_ptr(),
+                        surface::drive,
+                        surface::wheel_input,
+                        surface::text_state,
+                        reader::read,
+                    )
+                };
             })
             .unwrap();
         #[cfg(all(feature = "chromium", target_os = "macos"))]
@@ -2400,7 +2544,7 @@ fn main() {
                         desktop::patch(id, patch, snapshot);
                         false
                     }),
-                    Line::Lost(report) => println!("{report}"),
+                    Line::Lost(report) => write_line(&report),
                     Line::Sidebar(left) => handle.update(move |tree, tx| {
                         tx.instant();
                         tree.sidebar_left = left;
@@ -2410,6 +2554,11 @@ fn main() {
                         tree.floating_left = Some(left);
                     }),
                     Line::Click(id) => handle.update(move |tree, _| tree.click.set(Some(id))),
+                    #[cfg(all(feature = "chromium", target_os = "macos"))]
+                    Line::Chromium(cmd) => handle.update_if(move |_, _| {
+                        bark_chromium::run_direct(cmd);
+                        false
+                    }),
                     Line::Command(cmd) => handle.update_if(move |_, _tx| {
                         // SAFETY: AppHandle runs on the main thread. Swift reads this string synchronously.
                         #[cfg(target_os = "macos")]
@@ -2584,6 +2733,8 @@ mod tests {
                 Line::Floating(left) => format!("floating {left}"),
                 Line::Click(id) => format!("click {id}"),
                 Line::Lost(report) => format!("lost {report}"),
+                #[cfg(all(feature = "chromium", target_os = "macos"))]
+                Line::Chromium(_) => "chromium".into(),
                 Line::Command(_) => "command".into(),
                 Line::Skip => "skip".into(),
             };

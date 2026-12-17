@@ -455,7 +455,7 @@ private final class Links: NSObject {
   private func say(_ kind: String, _ value: String) {
     // One line each: a path that would break it is no page.
     guard !value.isEmpty, !value.contains(where: { $0 == "\n" || $0 == "\r" }) else { return }
-    FileHandle.standardOutput.write(Data("\(kind) \(value)\n".utf8))
+    writeLine("\(kind) \(value)")
   }
 
   @objc func openDocuments(

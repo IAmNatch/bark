@@ -9,31 +9,9 @@ import { engineTag } from "@bark/engine"
 import { Effect } from "effect"
 import type { memoryEngine } from "./memory.ts"
 import { type NativeEngine, nativeLine } from "./native.ts"
-import type { Command, Event, Transport } from "./transport.ts"
+import { ENGINE_EVENTS, REQUEST_OPS, type Command, type Event, type Transport } from "./transport.ts"
 
 type MemoryEngine = ReturnType<typeof memoryEngine>
-
-/**
- * What crosses the line as a request, answered under the serial it carries; everything else is a command,
- * as is any of these sent without a serial.
- */
-const REQUESTS = new Set(["script", "clear", "cookies", "setCookies", "capture", "captureTop", "agent"])
-
-/**
- * What an engine says that is about no page of its, though it may carry a number: its downloads, questions
- * and cookie changes (WebKit's `engineLine` tags `CookiesChanged` as its own, `Pages.swift`).
- */
-const ENGINE_EVENTS: ReadonlySet<Event["_tag"]> = new Set([
-	"CookiesChanged",
-	"Download",
-	"DownloadProgress",
-	"DownloadDone",
-	"SignIn",
-	"Certificate",
-	"External",
-	"Permission",
-	"MenuItem",
-])
 
 /**
  * The line over `host`, which draws the windows and the UI, and each of `engines`, which draws that
@@ -60,7 +38,7 @@ export const memoryNative = (
 		const target = pages ?? host
 		const named = pages === undefined ? {} : { engine: tag }
 		// Letting go of a driven page is an agent's command, with no answer (`watch` in `transport.ts`).
-		if (!REQUESTS.has(String(command.op)) || command.serial === undefined) {
+		if (!REQUEST_OPS.has(String(command.op)) || command.serial === undefined) {
 			if (pages !== undefined && command.op === "create" && typeof command.id === "number")
 				pagesOf.get(pages)?.add(command.id)
 			// SAFETY: a command the shell wrote, less the tag and folder the native side reads first.

@@ -325,8 +325,8 @@ const chromeCommands = [
 	/** Asks the window server what of window `id` is in sight, answered by `Sight`. */
 	Schema.Struct({ op: Schema.Literal("sight"), id }),
 ] as const
-const ChromeCommand = Schema.Union(chromeCommands)
-type ChromeCommand = typeof ChromeCommand.Type
+export const ChromeCommand = Schema.Union(chromeCommands)
+export type ChromeCommand = typeof ChromeCommand.Type
 
 /** Everything said down a host's line, on a host that carries pages and chrome on one. */
 export const Command = Schema.Union([...pageCommands, ...chromeCommands])
@@ -426,6 +426,19 @@ export const Request = Schema.Union([
 	]),
 ])
 export type Request = typeof Request.Type
+
+/** Every `op` that expects a `Result` reply under its `serial`, exhaustively checked against `Request`. */
+const REQUEST_OP_MAP = {
+	script: true,
+	clear: true,
+	cookies: true,
+	setCookies: true,
+	capture: true,
+	captureTop: true,
+	extensions: true,
+	agent: true,
+} as const satisfies Record<Request["op"], true>
+export const REQUEST_OPS: ReadonlySet<string> = new Set(Object.keys(REQUEST_OP_MAP))
 
 /**
  * How the page got to an address among its own Back and Forward, from a host whose engine moves along them
@@ -665,6 +678,23 @@ export const Event = Schema.TaggedUnion({
 	},
 })
 export type Event = typeof Event.Type
+
+/**
+ * Engine-scoped events that are not keyed by a live page id (or arrive on an engine's line regardless):
+ * downloads, site questions, cookie changes, and page menu clicks. Kept beside `Event` so `memoryNative`
+ * cannot drift from the wire schema.
+ */
+export const ENGINE_EVENTS: ReadonlySet<Event["_tag"]> = new Set<Event["_tag"]>([
+	"CookiesChanged",
+	"Download",
+	"DownloadProgress",
+	"DownloadDone",
+	"SignIn",
+	"Certificate",
+	"External",
+	"Permission",
+	"MenuItem",
+])
 
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{ readonly cause: unknown }> {}
 

@@ -9,6 +9,24 @@
 import { Match, Schema } from "effect"
 import { NumberRow, type RowFormat } from "../native-contract.ts"
 
+/** Control actions a widget helper may ask its host surface to perform. */
+export const WIDGET_CONTROL_ACTIONS = ["focus", "blur", "select", "scroll"] as const
+export type WidgetControlAction = (typeof WIDGET_CONTROL_ACTIONS)[number]
+
+/** Control actions a Rune surface host may send to AppKit / Rust (`Surface.swift` `SurfaceOp`). */
+export type SurfaceControlAction = WidgetControlAction | "announce" | "alert"
+
+/** Control actions a Rune document may send to its native surface (`Surface.swift` `receive("control")`). */
+export type DocumentControlAction =
+	| SurfaceControlAction
+	| "hitTest"
+	| "introPhase"
+	| "introSound"
+	| "measure"
+	| "click"
+	| "step"
+	| "key"
+
 /** A part of the tree, as the native host draws it: its tag, its text, its attributes and its children's ids. */
 export const Item = Schema.Struct({
 	id: Schema.Int,

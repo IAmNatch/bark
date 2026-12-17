@@ -16,13 +16,15 @@ import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
 import { isPalettePart, type PalettePart, type PaletteRecipes, sheetOf } from "../palette-part.ts"
-import { numberRow } from "./Wire.ts"
+import { numberRow, type SurfaceControlAction } from "./Wire.ts"
 import { tesseraLayer, tesseraStyle, tesseraText } from "./TesseraStyles.ts"
 
 type Size = { width: number; height: number }
+export type { SurfaceControlAction }
 export interface Surface {
 	size: () => Size
-	control: (action: string, data: string) => void
+	control: (action: SurfaceControlAction, data: string) => void
+	view?: () => string | undefined
 }
 
 const row: ShellStyle = { layout: "row", gap: 6 }
@@ -66,9 +68,17 @@ group("new-menu-row", { ...row, gap: 12, height: 38, inset: [0, 10, 0, 10], radi
 group("new-menu-shortcut", { ...row, gap: 3, weight: 500 })
 group("mod-titlebar", row)
 
-export function panelStyle(n: Node, a: Record<string, string>, size: Size, state: BrowserState | null) {
-	if (welcomeStyle(n, a, size.width, size.height, state)) return
-	if (importStyle(n, a, size.width, size.height, state)) return
+export function panelStyle(
+	n: Node,
+	a: Record<string, string>,
+	size: Size,
+	state: BrowserState | null,
+	view?: string,
+) {
+	if ((view === undefined || view === "overlay") && welcomeStyle(n, a, size.width, size.height, state))
+		return
+	if ((view === undefined || view === "overlay") && importStyle(n, a, size.width, size.height, state))
+		return
 	// What the main window's rules handed down is not the part's own. It is set aside, so that what a
 	// recipe sets is its own whatever the value: the same ink as the one handed down is still a choice.
 	const handed = new Map<string, string | undefined>()
@@ -77,16 +87,23 @@ export function panelStyle(n: Node, a: Record<string, string>, size: Size, state
 		delete a[k]
 	}
 	partStyle(n, a, size, state)
-	settingsStyle(n, a, size, state)
-	sheetStyle(n, a, size)
-	popoverStyle(n, a, size, state)
-	cardStyle(n, a, size, state)
-	folderPreviewStyle(n, a, size, state)
-	peekLittleStyle(n, a, size, state)
-	switcherStyle(n, a, size)
-	linkPreviewStyle(n, a, size, state)
-	littleMoveStyle(n, a, size, state)
-	pageStyle(n, a, size)
+	if (view === "little") {
+		peekLittleStyle(n, a, size, state)
+	} else if (view === "little-menu") {
+		littleMoveStyle(n, a, size, state)
+	} else if (view !== "mod") {
+		if (!switcherStyle(n, a, size)) {
+			settingsStyle(n, a, size, state)
+			sheetStyle(n, a, size)
+			popoverStyle(n, a, size, state)
+			cardStyle(n, a, size, state)
+			folderPreviewStyle(n, a, size, state)
+			peekLittleStyle(n, a, size, state)
+			linkPreviewStyle(n, a, size, state)
+			if (view === undefined) littleMoveStyle(n, a, size, state)
+			pageStyle(n, a, size)
+		}
+	}
 	// CSS hands colour and font down the tree. A part keeps what a recipe of its own set and
 	// takes the rest from its parent as drawn, so a row's recipe reaches the labels inside it.
 	const from = n.parent?.item?.attrs

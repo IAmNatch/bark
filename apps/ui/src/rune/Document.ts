@@ -11,7 +11,7 @@ import { ModWindow } from "../ModWindow.ts"
 import { Overlay } from "../Overlay.ts"
 import { bridgeFrom, ShellBridge, type DocumentChannels } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
-import { encodeLine } from "./Wire.ts"
+import { encodeLine, type DocumentControlAction } from "./Wire.ts"
 import type { PictureStream } from "./Pictures.ts"
 import type { Launch } from "./Widgets.ts"
 
@@ -62,6 +62,7 @@ export function runeDocument(
 	failed?: (view: string, error: unknown) => void,
 ) {
 	let size = { width: 1, height: 1 }
+	let currentView: string | undefined
 	let state: BrowserState | null = null
 	let receiveState: Parameters<DocumentChannels["onState"]>[0] | undefined
 	let receiveHistory: Parameters<DocumentChannels["onHistory"]>[0] | undefined
@@ -109,7 +110,7 @@ export function runeDocument(
 		(next) => syncState?.(next),
 	)
 	const control = (
-		action: string,
+		action: DocumentControlAction,
 		data: string,
 		motion?: { duration?: number; replay?: boolean; hole?: ReadonlyArray<number> },
 	) => write(JSON.stringify({ op: "control", id, action, data, ...motion }))
@@ -150,7 +151,13 @@ export function runeDocument(
 		write(encodeLine({ _tag: "Surface", id, patch }))
 		pictures?.patch(patch)
 	}
-	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)
+	const host = runeHost(
+		() => state,
+		patch,
+		bridge.sendNow,
+		{ size: () => size, control, view: () => currentView },
+		widgetDir,
+	)
 	/**
 	 * The document's own scope, closed as it is disposed: its mount runs in it, one at a time, and a new
 	 * mount takes the place of the one before.
@@ -204,6 +211,7 @@ export function runeDocument(
 		},
 		mount(query: Readonly<Record<string, string>>) {
 			const view = query.view
+			currentView = view
 			const name = query.id ?? ""
 			const measure = process.env.BARK_TRIAL_SMOKE === "1" && process.env.BARK_RUNE_MOTION_RUNS
 			const start = () => {

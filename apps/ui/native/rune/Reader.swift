@@ -252,7 +252,7 @@ func smokeReader(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   if let json = try? JSONSerialization.data(withJSONObject: answer),
     let line = String(data: json, encoding: .utf8)
   {
-    FileHandle.standardOutput.write(Data("ax \(serial) \(line)\n".utf8))
+    writeLine("ax \(serial) \(line)")
   }
   return true
 }

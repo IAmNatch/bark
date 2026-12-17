@@ -939,6 +939,8 @@ mod tests {
             text: None,
             version: 0,
             gradient: None,
+            key: String::new(),
+            parsed: None,
             children: vec![],
             attrs: [
                 ("phase", "Building"),

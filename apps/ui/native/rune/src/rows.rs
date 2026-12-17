@@ -51,11 +51,33 @@ impl fmt::Display for RowError {
     }
 }
 
+/// Up to four trailing words stored inline on the stack (matching `contract::rows::ALL`).
+const MAX_WORDS: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Words<'a> {
+    items: [&'a str; MAX_WORDS],
+    len: usize,
+}
+
+impl<'a> std::ops::Deref for Words<'a> {
+    type Target = [&'a str];
+    fn deref(&self) -> &[&'a str] {
+        &self.items[..self.len]
+    }
+}
+
+impl<'a> PartialEq<Vec<&'a str>> for Words<'a> {
+    fn eq(&self, other: &Vec<&'a str>) -> bool {
+        &**self == other.as_slice()
+    }
+}
+
 /// A row as read: its numbers, `None` where one is left out, and the words after them.
 #[derive(Debug, PartialEq)]
 pub(super) struct Row<'a, T, const N: usize> {
     pub numbers: [Option<T>; N],
-    pub words: Vec<&'a str>,
+    pub words: Words<'a>,
 }
 
 impl<T: Number + Default, const N: usize> Row<'_, T, N> {
@@ -65,20 +87,46 @@ impl<T: Number + Default, const N: usize> Row<'_, T, N> {
     }
 }
 
-/// `value` read as `form` says.
+/// `value` read as `form` says, with zero heap allocations.
 pub(super) fn read<T: Number, const N: usize>(
     form: Format<N>,
     value: &str,
 ) -> Result<Row<'_, T, N>, RowError> {
-    let (read, words) = numbers(N, form.free, form.words, value)?;
+    let mut tokens = value.split(' ');
     let mut numbers = [None; N];
-    for (slot, number) in numbers.iter_mut().zip(read) {
-        *slot = number;
+    for (at, slot) in numbers.iter_mut().enumerate() {
+        *slot = match tokens.next() {
+            None if form.free => break,
+            None => return Err(RowError::Short { wanted: N, got: at }),
+            Some("-") if form.free => None,
+            Some("-") => return Err(RowError::LeftOut(at)),
+            Some(token) => match token.parse::<T>() {
+                Ok(number) if number.finite() => Some(number),
+                _ => return Err(RowError::NotANumber(token.into())),
+            },
+        };
     }
-    Ok(Row { numbers, words })
+    let mut items = [""; MAX_WORDS];
+    let mut len = 0;
+    while let Some(token) = tokens.next() {
+        if len >= form.words || len >= MAX_WORDS {
+            let extra = 1 + tokens.count();
+            return Err(RowError::Long {
+                words: form.words,
+                got: len + extra,
+            });
+        }
+        items[len] = token;
+        len += 1;
+    }
+    Ok(Row {
+        numbers,
+        words: Words { items, len },
+    })
 }
 
 /// `value` read as a row of `count` numbers, which may be left out where `free`, and `words` words.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn numbers<T: Number>(
     count: usize,
     free: bool,
@@ -136,7 +184,7 @@ mod tests {
         let short = read::<f32, 7>(rows::BEFORE, "-2").unwrap();
         assert_eq!(short.numbers[..2], [Some(-2.), None]);
         let ring = read::<f32, 2>(rows::FOCUS_RING, "2 -2 bar-accent").unwrap();
-        assert_eq!((ring.all(), ring.words), ([2., -2.], vec!["bar-accent"]));
+        assert_eq!((ring.all(), &*ring.words), ([2., -2.], &["bar-accent"][..]));
     }
 
     #[test]

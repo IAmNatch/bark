@@ -19,7 +19,7 @@ import {
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
 import { DECLARED, NativeClass } from "../native-contract.ts"
-import { PART, STATES, statesOf } from "../part.ts"
+import { PART, STATES } from "../part.ts"
 import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
@@ -86,6 +86,21 @@ const PRESSED_BY_RETURN = new Set(["button", "a", "summary", "option"])
 const REFERENCES = new Set(["aria-labelledby", "aria-describedby", "aria-activedescendant"])
 /** Attributes of a part that change the name of the control it is inside. */
 const NAMING = new Set(["aria-label", "aria-hidden", "alt", "hidden", "inert"])
+/** Checks whether space-delimited `list` contains exact `token` without allocating a split array. */
+const hasToken = (list: string | undefined, token: string): boolean => {
+	if (list === undefined || list.length < token.length) return false
+	if (list === token) return true
+	let from = 0
+	while (true) {
+		const at = list.indexOf(token, from)
+		if (at < 0) return false
+		const before = at === 0 || list.charCodeAt(at - 1) === 32
+		const after = at + token.length === list.length || list.charCodeAt(at + token.length) === 32
+		if (before && after) return true
+		from = at + 1
+	}
+}
+
 export class Node {
 	widget?: WidgetNode
 	parent?: Node
@@ -103,6 +118,8 @@ export class Node {
 	spoke?: string
 	/** The DOM id this part is indexed by, so the index forgets it when the id changes or the part goes. */
 	indexed?: string
+	/** The DOM ids this part references via `aria-labelledby`, `aria-describedby`, or `aria-activedescendant`. */
+	refs?: ReadonlyArray<string>
 	/** Requests the main window answers from the patch itself: each ask is a new number. */
 	asks?: { takeFocus?: string; takeSelection?: string }
 	rect = empty
@@ -113,7 +130,7 @@ export class Node {
 	) {}
 	/** Whether it has the class `name`, or is in the state `name` (`part.ts`), which the shared rules read alike. */
 	has(name: string) {
-		return this.attrs.get("class")?.split(" ").includes(name) === true || this.in(name)
+		return hasToken(this.attrs.get("class"), name) || this.in(name)
 	}
 	/** The part it is (`part.ts`), if a component declared one. */
 	get part(): string | undefined {
@@ -121,7 +138,7 @@ export class Node {
 	}
 	/** Whether its part is in the state `name`. */
 	in(name: string) {
-		return statesOf(this.attrs).includes(name)
+		return hasToken(this.attrs.get(STATES), name)
 	}
 	label(): string {
 		return this.text ?? this.children.map((child) => child.label()).join("")
@@ -214,12 +231,20 @@ function project(
 	return { id: node.id, tag: node.tag, text: node.text, attrs, children: node.children.map((c) => c.id) }
 }
 
-const same = (a: Item, b: Item) =>
-	a.text === b.text &&
-	a.children.length === b.children.length &&
-	a.children.every((id, i) => b.children[i] === id) &&
-	Object.keys(a.attrs).length === Object.keys(b.attrs).length &&
-	Object.entries(a.attrs).every(([k, v]) => v === b.attrs[k])
+const same = (a: Item, b: Item) => {
+	if (a.text !== b.text || a.children.length !== b.children.length) return false
+	for (let i = 0; i < a.children.length; i++) if (a.children[i] !== b.children[i]) return false
+	const aAttrs = a.attrs
+	const bAttrs = b.attrs
+	let aCount = 0
+	for (const k in aAttrs) {
+		if (aAttrs[k] !== bAttrs[k]) return false
+		aCount++
+	}
+	let bCount = 0
+	for (const _ in bAttrs) bCount++
+	return aCount === bCount
+}
 
 /** Keep the renderer's keyed identity and handlers here. Only changed native elements cross the pipe. */
 export const runeHost = (
@@ -246,9 +271,46 @@ export const runeHost = (
 	let width: number | undefined
 	const live = new Map<number, Node>()
 	// The parts ARIA names by DOM id (`aria-labelledby`, `aria-activedescendant`), and those that
-	// name one: when an id moves to another part, what they say is worked out again.
+	// reference each id: when an id or its referenced subtree changes, only its referrers are dirtied.
 	const ids = new Map<string, Node>()
-	const referrers = new Set<Node>()
+	const referrersById = new Map<string, Set<Node>>()
+	const dirtyReferrers = (id: string | undefined) => {
+		if (id === undefined) return
+		referrersById.get(id)?.forEach((n) => dirty.add(n))
+	}
+	const dirtySubtreeReferrers = (node: Node) => {
+		dirtyReferrers(node.indexed)
+		node.children.forEach(dirtySubtreeReferrers)
+	}
+	const unref = (node: Node) => {
+		if (node.refs === undefined) return
+		for (const id of node.refs) {
+			const group = referrersById.get(id)
+			if (!group) continue
+			group.delete(node)
+			if (group.size === 0) referrersById.delete(id)
+		}
+		node.refs = undefined
+	}
+	const indexRefs = (node: Node) => {
+		unref(node)
+		const next: string[] = []
+		for (const attr of REFERENCES) {
+			const raw = node.attrs.get(attr)
+			if (!raw) continue
+			for (const token of raw.split(/\s+/)) if (token !== "") next.push(token)
+		}
+		if (next.length === 0) return
+		node.refs = next
+		for (const id of next) {
+			let group = referrersById.get(id)
+			if (!group) {
+				group = new Set()
+				referrersById.set(id, group)
+			}
+			group.add(node)
+		}
+	}
 	const unindex = (node: Node) => {
 		// Another part may have taken the id since: the index is then its.
 		if (node.indexed !== undefined && ids.get(node.indexed) === node) ids.delete(node.indexed)
@@ -260,24 +322,28 @@ export const runeHost = (
 		for (let n: Node | undefined = node; n; n = n.parent) if (n === root) return node
 		return undefined
 	}
-	// A change inside a part named by its content changes its name, however deep the change is.
+	// A change inside a part named by its content, or inside an id referenced by ARIA, dirties only
+	// the ancestors named by content and the specific referrers of any ancestor id.
 	const renamed = (from: Node | undefined) => {
-		for (let n = from; n; n = n.parent) if (n.named) dirty.add(n)
-		referrers.forEach((n) => dirty.add(n))
+		for (let n = from; n; n = n.parent) {
+			if (n.named) dirty.add(n)
+			if (n.indexed !== undefined) dirtyReferrers(n.indexed)
+		}
 	}
 	const noted = (node: Node, name: string) => {
 		if (name === "id") {
+			const previous = node.indexed
 			unindex(node)
 			const id = node.attrs.get("id")
 			if (id !== undefined) {
 				ids.set(id, node)
 				node.indexed = id
 			}
-			referrers.forEach((n) => dirty.add(n))
+			dirtyReferrers(previous)
+			dirtyReferrers(id)
 		} else if (REFERENCES.has(name)) {
-			if ([...REFERENCES].some((each) => node.attrs.has(each))) referrers.add(node)
-			else referrers.delete(node)
-		} else if (NAMING.has(name)) renamed(node.parent)
+			indexRefs(node)
+		} else if (NAMING.has(name)) renamed(node)
 	}
 	// A kept child's parts wait out of the tree in a container of their own (`createContainer`): the native
 	// side forgets them while they wait, and they are drawn afresh when the child is written again.
@@ -303,6 +369,7 @@ export const runeHost = (
 		node.parent = undefined
 		dirty.add(parent)
 		detached.add(node)
+		dirtySubtreeReferrers(node)
 		renamed(parent)
 	}
 	let anchor: BrowserState["overlay"] = null
@@ -367,7 +434,8 @@ export const runeHost = (
 			}
 			widgets.get(node)?.close()
 			widgets.delete(node)
-			referrers.delete(node)
+			unref(node)
+			dirtyReferrers(node.indexed)
 			unindex(node)
 			if (expanded === node) expanded = undefined
 			if (floating === node) floating = undefined
@@ -444,7 +512,7 @@ export const runeHost = (
 				Object.assign(item.attrs, backdropPaint(colors.backdrop))
 				floating = node
 			} else if (node === floating) floating = undefined
-			if (surface && !node.widget) panelStyle(node, item.attrs, surface.size(), state)
+			if (surface && !node.widget) panelStyle(node, item.attrs, surface.size(), state, surface.view?.())
 			// A select is named for its setting and says its choice as its value, whatever its
 			// recipe draws from: the name a reader hears is this module's to give.
 			if (node.tag === "select" || node.tag === "option") Object.assign(item.attrs, node.said)
@@ -522,7 +590,8 @@ export const runeHost = (
 			const waited = node.parent !== undefined && parked(node.parent)
 			remove(node)
 			// Into a container, it leaves the native tree as a part taken away does.
-			if (!parked(parent)) detached.delete(node)
+			if (parked(parent)) detached.add(node)
+			else detached.delete(node)
 			node.parent = parent
 			if (ref) parent.children.splice(parent.children.indexOf(ref), 0, node)
 			else parent.children.push(node)

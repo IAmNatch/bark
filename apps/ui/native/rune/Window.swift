@@ -12,7 +12,7 @@ private final class Pages: NSView {
 
   func publishAppearance() {
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    FileHandle.standardOutput.write(Data((dark ? "appearance Dark\n" : "appearance Light\n").utf8))
+    writeLine(dark ? "appearance Dark" : "appearance Light")
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -196,7 +196,7 @@ private final class SidebarClock: NSObject {
 
   @objc private func frame() {
     let fraction = min(1, (CACurrentMediaTime() - start) / duration)
-    FileHandle.standardOutput.write(Data("sidebar-frame \(generation) \(fraction)\n".utf8))
+    writeLine("sidebar-frame \(generation) \(fraction)")
     if fraction >= 1 {
       stop?()
       stop = nil
@@ -214,11 +214,14 @@ private let linkPreview = LinkPreviewSurface(frame: .zero)
 var isPageView: (NSView) -> Bool = { _ in false }
 
 public func attach(
-  _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ read: RuneReader,
+  _ pointer: UnsafeMutableRawPointer, _ render: RuneDriver, _ wheel: RuneWheel,
+  _ textState: RuneTextState, _ read: RuneReader,
   isPage: @escaping (NSView) -> Bool
 ) -> any RendererHost {
   isPageView = isPage
   driver = render
+  wheelDriver = wheel
+  textStateDriver = textState
   reader = read
   let parent = Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue()
   content.frame = parent.bounds
@@ -238,7 +241,7 @@ public func attach(
     toast.updateMotion()
     surfaces.values.forEach { $0.updateMotion() }
     let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    FileHandle.standardOutput.write(Data("motion \(reduced ? "reduce" : "full")\n".utf8))
+    writeLine("motion \(reduced ? "reduce" : "full")")
   }
   publishMotion()
   _ = NSWorkspace.shared.notificationCenter.addObserver(
@@ -268,7 +271,7 @@ private struct RuneRenderer: RendererHost {
     case "toast":
       toast.update(cmd)
       if smokeRun {
-        FileHandle.standardOutput.write(Data("toast \(toast.probe())\n".utf8))
+        writeLine("toast \(toast.probe())")
       }
     case "linkPreview":
       linkPreview.update(cmd)
@@ -342,7 +345,7 @@ private func testHover(_ cmd: Object, _ window: NSWindow) {
   relay.isKey = { $0.isKeyWindow }
   let heard = relay.relayed === event
   if held !== shell { window.makeFirstResponder(held) }
-  FileHandle.standardOutput.write(Data("hovered \(heard ? "heard" : "missed")\n".utf8))
+  writeLine("hovered \(heard ? "heard" : "missed")")
 }
 
 /// For `cargo test`: where the floating sidebar covers a stack of pages, a press goes past the pages cut for

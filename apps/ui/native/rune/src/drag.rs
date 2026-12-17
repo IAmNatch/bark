@@ -99,7 +99,7 @@ impl Tree {
 
     pub(super) fn drop_at(&self, kind: &str, point: [f32; 2]) {
         if let Some(event) = self.drop_event(kind, point) {
-            println!("event {event}");
+            super::write_line(&format!("event {event}"));
         }
     }
 

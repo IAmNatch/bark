@@ -842,3 +842,22 @@ it("opens a clicked extension's popup from its row", async () => {
 		doc.dispose()
 	}
 })
+
+it("sends a key control action on the native wire for doc.key", () => {
+	const lines: Array<string> = []
+	const doc = runeDocument(
+		7,
+		(line) => lines.push(line),
+		() => {},
+	)
+	try {
+		doc.key("Escape")
+		doc.key("Enter")
+		expect(lines.map((line) => JSON.parse(line))).toEqual([
+			{ op: "control", id: 7, action: "key", data: "Escape" },
+			{ op: "control", id: 7, action: "key", data: "Enter" },
+		])
+	} finally {
+		doc.dispose()
+	}
+})

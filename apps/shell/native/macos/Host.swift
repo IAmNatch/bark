@@ -51,14 +51,79 @@ public protocol RendererHost {
 }
 
 // Only the parent owns stdin. Web pages never receive this transport.
+// One lock serializes every stdout line written by Swift, Rust Rune, and Rust Chromium so
+// multi-kilobyte payloads (base64 captures, cookie lists) can never interleave past PIPE_BUF.
+private let stdoutLock = NSLock()
+
+private func writeLineStdout(_ bytes: UnsafePointer<UInt8>?, _ count: Int) {
+  var nl: UInt8 = 10
+  withUnsafeMutablePointer(to: &nl) { nlPtr in
+    let hasPayload = bytes != nil && count > 0
+    var iov: (iovec, iovec) = (
+      hasPayload
+        ? iovec(iov_base: UnsafeMutableRawPointer(mutating: bytes!), iov_len: count)
+        : iovec(iov_base: UnsafeMutableRawPointer(nlPtr), iov_len: 1),
+      iovec(iov_base: UnsafeMutableRawPointer(nlPtr), iov_len: 1)
+    )
+    let total = hasPayload ? 2 : 1
+    withUnsafeMutablePointer(to: &iov) { tuplePtr in
+      tuplePtr.withMemoryRebound(to: iovec.self, capacity: 2) { vec in
+        var idx = 0
+        while idx < total {
+          let n = Darwin.writev(STDOUT_FILENO, vec.advanced(by: idx), Int32(total - idx))
+          if n > 0 {
+            var remaining = n
+            while idx < total && remaining > 0 {
+              if remaining >= vec[idx].iov_len {
+                remaining -= vec[idx].iov_len
+                idx += 1
+              } else {
+                vec[idx].iov_base = vec[idx].iov_base.advanced(by: remaining)
+                vec[idx].iov_len -= remaining
+                remaining = 0
+              }
+            }
+          } else if n < 0 && errno == EINTR {
+            continue
+          } else {
+            break
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Writes `bytes` followed by a newline to stdout under the shared host lock.
+@_cdecl("bark_stdout_write_line")
+public func barkStdoutWriteLine(_ bytes: UnsafePointer<UInt8>?, _ count: Int) {
+  stdoutLock.lock()
+  defer { stdoutLock.unlock() }
+  writeLineStdout(bytes, count)
+}
+
+/// Writes one complete line (without trailing newline) atomically to stdout.
+public func writeLine(_ line: String) {
+  var text = line
+  text.withUTF8 { buffer in
+    barkStdoutWriteLine(buffer.baseAddress, buffer.count)
+  }
+}
+
+/// Writes raw UTF-8 line bytes (without trailing newline) atomically to stdout.
+public func writeLine(_ data: Data) {
+  data.withUnsafeBytes { raw in
+    barkStdoutWriteLine(raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+  }
+}
+
 public typealias Object = [String: Any]
 public func emit(_ tag: String, _ id: Int, _ fields: Object = [:]) {
   var event = fields
   event["_tag"] = tag
   event["id"] = id
-  guard var line = try? JSONSerialization.data(withJSONObject: event) else { return }
-  line.append(10)
-  FileHandle.standardOutput.write(line)
+  guard let line = try? JSONSerialization.data(withJSONObject: event) else { return }
+  writeLine(line)
 }
 /// The answer to request `serial` as the shell reads it: its value, or why there is none.
 private func result(_ value: Any?, _ error: Error?) -> Object {

@@ -198,9 +198,9 @@ public final class AppMenu: NSObject, NSMenuItemValidation {
   @objc private func choose(_ sender: NSMenuItem) {
     guard let choice = sender.representedObject as? Choice else { return }
     switch choice.picked {
-    case .action(let action): FileHandle.standardOutput.write(Data("app-action \(action)\n".utf8))
+    case .action(let action): writeLine("app-action \(action)")
     case .select(let target, let index):
-      FileHandle.standardOutput.write(Data("select-at \(target) \(index)\n".utf8))
+      writeLine("select-at \(target) \(index)")
     }
   }
 }

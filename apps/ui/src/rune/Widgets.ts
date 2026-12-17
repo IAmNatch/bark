@@ -6,7 +6,7 @@ import { Style } from "@bark/mod-ui/style"
 import { Equal, Option, Schema } from "effect"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import type { Node, Input } from "./Host.ts"
-import { numberRow } from "./Wire.ts"
+import { numberRow, WIDGET_CONTROL_ACTIONS } from "./Wire.ts"
 
 /**
  * What a widget whose own code failed says in its box: the words the web's runtime leaves there
@@ -61,7 +61,7 @@ const decode = Schema.decodeUnknownOption(
 			}),
 			Schema.Struct({
 				type: Schema.Literal("control"),
-				action: Schema.Literals(["focus", "blur", "select", "scroll"]),
+				action: Schema.Literals(WIDGET_CONTROL_ACTIONS),
 				id,
 			}),
 			Schema.Struct({ type: Schema.Literal("failed") }),
@@ -760,7 +760,7 @@ export interface WidgetHooks {
 	remove: (node: Node) => void
 	mark: (node: Node) => void
 	commit: () => void
-	control?: (action: string, id: string) => void
+	control?: (action: "focus" | "blur" | "select" | "scroll", id: string) => void
 	send: (command: ShellCommand) => void
 }
 export function attachWidget(from: string | Launch, owner: Node, browser: BrowserState, hooks: WidgetHooks) {

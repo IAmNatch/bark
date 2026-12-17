@@ -730,6 +730,8 @@ mod tests {
             children: children.to_vec(),
             version: 0,
             gradient: None,
+            key: String::new(),
+            parsed: None,
         }
     }
     fn scene(put: Vec<Item>, reduced: bool) -> Runtime<Tree> {
