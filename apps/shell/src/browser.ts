@@ -491,9 +491,10 @@ const UNLOAD_DEADLINE_MS = 3_000
 /**
  * A woken tab's page is drawn over its snapshot with a clear background, so the snapshot shows until the
  * page paints its own. It turns opaque (a page that paints no background of its own is white) once the
- * page has had a moment to draw what it parsed, when it stops loading, or at the latest this long after
- * its document commits. Until it commits there is nothing of the new page to draw, however slow the
- * server, so the snapshot stays.
+ * page has had a moment to draw what it parsed (`WAKING_AFTER_DOM_READY_MS`), when it finishes or stops
+ * loading (`PageEvent.FinishedLoad`, `StoppedLoading`), or at the latest this long after its document
+ * commits, for a page that never says it loaded. Until it commits there is nothing of the new page to draw,
+ * however slow the server, so the snapshot stays.
  */
 const WAKING_DEADLINE_MS = 4_000
 /** At most one modified click a second from a page (`bark:link`), however many presses it has. */
@@ -506,15 +507,25 @@ const MODIFIED_CLICK_GAP_MS = 1_000
 const PRESS_TO_CLICK_MS = 2_000
 /** As long an address as the page's link script sends (`link-page.ts`). */
 const MAX_HOVERED_ADDRESS = 2_048
+/**
+ * How long after its document is parsed (`PageEvent.DomReady`) a woken page is taken to have drawn it. No
+ * engine says when a page has painted, so this stays a guess; loading's end is heard as it comes.
+ */
 const WAKING_AFTER_DOM_READY_MS = 250
-/** How long a tab left on screen waits after it loads to have its snapshot taken (`snapshots.ts`). */
+/**
+ * How long a tab left on screen waits after it loads to have its snapshot taken (`snapshots.ts`): what a page
+ * draws after its load (late images, a client's first render) has no event of its own, so this stays a wait.
+ */
 const SNAPSHOT_AFTER_LOAD_MS = 1_500
 /**
  * The longest the tabs restored at launch wait for the window to say how the system looks
  * (`Desktop.appearanceKnown`), which it does as it attaches: a window that is slower restores them anyway.
  */
 const APPEARANCE_WAIT_MS = 2_000
-/** How long after a page loads or moves within itself its top edge is looked at, so what changed has drawn. */
+/**
+ * How long after a page loads or moves within itself its top edge is looked at, so what changed has drawn.
+ * No engine says when a page has painted, so this stays a wait.
+ */
 const EDGE_SAMPLE_DELAY_MS = 120
 /** How often the top edge of the pages on screen is looked at again, for changes no event tells of. */
 const EDGE_CHECK_MS = 1_000
@@ -3263,6 +3274,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
+		/** Waits for the page to finish or stop loading, as it next does; at once for a page already gone. */
+		const loadEnded = (contents: Page) =>
+			contents.events.pipe(
+				Stream.filter((event) => event._tag === "FinishedLoad" || event._tag === "StoppedLoading"),
+				Stream.runHead,
+				Effect.asVoid,
+			)
+
 		/** `sampleEdge` a moment from now, once what changed in the page has drawn. */
 		const sampleEdgeSoon = (open: OpenTab) =>
 			Effect.forkChild(
@@ -5981,10 +6000,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// Until the page names itself, a visit keeps the title and icon its URL had.
 					Navigated: ({ url, traversal }) =>
 						Effect.gen(function* () {
-							// A woken page that has committed draws soon; one that never says so shows anyway.
+							// A woken page that has committed draws once it has loaded; one that never says so shows
+							// anyway by the deadline.
 							if (open.waking !== null)
 								yield* Effect.forkChild(
-									Effect.sleep(WAKING_DEADLINE_MS).pipe(
+									loadEnded(contents).pipe(
+										Effect.timeoutOption(WAKING_DEADLINE_MS),
 										Effect.andThen(Effect.sync(() => woke(open, view))),
 									),
 								)
