@@ -255,9 +255,15 @@ export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page:
 		return console.log(
 			"A page that asks before it is left ran its handler and was asked about: Stay kept its tab, and it closed once the page let it go",
 		)
+	const heading = yield* page.run("document.querySelector('h1').textContent")
+	// The Mac's Chromium asks (`asksToLeave` in `engine/chromium/engine.ts`): a tab gone without Stay was
+	// never asked about.
+	if (heading === "Chromium" && process.platform === "darwin")
+		return yield* Effect.die(
+			"A Chromium page that asks before it is left closed without Leave this site?",
+		)
 	if (asked) return console.log("A page that asks before it is left ran its handler, and its tab closed")
 	// Known gap (`docs/testing.md`): WebKit has no public delegate for beforeunload, and closes the tab.
-	const heading = yield* page.run("document.querySelector('h1').textContent")
 	if (heading !== "WebKit") return yield* Effect.die("The page was closed without its beforeunload")
 	console.log("WebKit closed a tab whose page asks before it is left, without asking: not checked")
 })
