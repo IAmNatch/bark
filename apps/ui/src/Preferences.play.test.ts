@@ -36,7 +36,7 @@ const work: Profile = {
 const twoProfiles: BrowserState = { ...testBrowser, profiles: [...testBrowser.profiles, work] }
 
 const settingsOn = (
-	section: "Profiles" | "Appearance" | "General" | "Privacy",
+	section: "Profiles" | "Appearance" | "General" | "Privacy" | "Extensions",
 	state = twoProfiles,
 ): BrowserState => ({
 	...state,
@@ -412,6 +412,23 @@ it("puts a custom template being typed back on Escape from another section, then
 			expect(shell.sent).toEqual([])
 			yield* play.click(HtmlLocator.role("tab", { name: "General" }))
 			yield* play.expect(field("Custom search address")).toBeAbsent()
+			yield* play.keydown("document", "Escape")
+			expect(tags(shell.sent)).toEqual(["CloseOverlay"])
+		}),
+	))
+
+it("clears a store search on Escape only while Extensions shows, and closes from another section", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state(settingsOn("Extensions"))
+			const search = field("Search Bark Store")
+			yield* play.type(search, "weather")
+			yield* play.keydown("document", "Escape")
+			yield* play.expect(search).toHaveValue("")
+			expect(shell.sent).toEqual([])
+			yield* play.type(search, "weather")
+			yield* play.click(HtmlLocator.role("tab", { name: "Privacy" }))
 			yield* play.keydown("document", "Escape")
 			expect(tags(shell.sent)).toEqual(["CloseOverlay"])
 		}),
