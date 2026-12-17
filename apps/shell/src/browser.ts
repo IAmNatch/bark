@@ -273,6 +273,10 @@ import {
 	type SleepingTab,
 	titleOf,
 	urlOf,
+	thaw,
+	thawTab,
+	freezeTab,
+	isFrozen,
 } from "./browser-model.ts"
 import { makeDownloads } from "./downloads.ts"
 import { makeFloatingSidebar } from "./floating-sidebar.ts"
@@ -686,7 +690,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** What this host cannot do of what the UI offers. It does not change while Bark runs. */
 		const unsupported: ReadonlyArray<HostFeature> = [
 			...new Set<HostFeature>([
-				...(engine.capabilities.unsupported ?? []),
+				...engine.capabilities.unsupported,
 				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
 				...(engine.capabilities.extensions ? [] : ["Extensions" as const]),
 				...(desktop.unsupported ?? []),
@@ -1360,8 +1364,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Gives the page `owner`'s sites drawn dark, which it is told of before each load it is sent on (so a
 		 * dark site's first frame is dark) and at each commit, and is told again of where it is now.
 		 */
-		const darken = (owner: Profile, contents: Page) =>
-			contents.setAutoDarkMode?.((address) => isDark(owner, address))
+		const darken = (owner: Profile, contents: Page) => {
+			if (Option.isSome(contents.setAutoDarkMode))
+				contents.setAutoDarkMode.value((address) => isDark(owner, address))
+		}
 
 		/**
 		 * Whether the page is drawn dark, and what its site is set to, or `null` for both when it cannot be: it
@@ -1369,7 +1375,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const darkModeOf = (contents: Page) => {
 			const site = boostHostOf(contents.url())
-			return contents.setAutoDarkMode === undefined || site === null
+			return Option.isNone(contents.setAutoDarkMode) || site === null
 				? { darkMode: null, darkModeSetting: null }
 				: {
 						darkMode: isDark(ownerOf(contents), contents.url()),
@@ -1389,7 +1395,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const counted =
 				hybrid !== undefined
 					? view !== null && view !== undefined && hybrid.isChromium(view)
-					: engine.capabilities.countsBlocked === true
+					: engine.capabilities.countsBlocked
 			const on = !blocking.isPaused(ownerOf(contents), url)
 			return { host, on, blocked: blockedCounts.get(tab) ?? 0, counted }
 		}
@@ -2883,7 +2889,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				hide: (tab) => hide(tab),
 				show: (tab) => {
 					const view = tab.view ?? wake(tab)
-					view.page.freezing?.resume()
+					thaw(view.page)
 					tab.lastShown = tab.shownAt = clock.currentTimeMillisUnsafe()
 					tab.unseen = false
 					tab.refusedAt = null
@@ -3163,8 +3169,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * that cannot be asked floats it as soon as Bark is left.
 		 */
 		const lookAfterResigning = () => {
-			const sight = window.sight
-			if (sight === undefined) return floatShownVideos()
+			if (Option.isNone(window.sight)) return floatShownVideos()
+			const sight = window.sight.value
 			looks?.interruptUnsafe()
 			looks = runFork(
 				Effect.gen(function* () {
@@ -3392,7 +3398,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined) return
 			const view = open.view ?? (rendering ? wake(open) : null)
 			if (view === null) return
-			if (rendering) view.page.freezing?.resume()
+			if (rendering) thaw(view.page)
 			view.page.setBackgroundThrottling(!rendering)
 		}
 
@@ -4231,7 +4237,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
-			contents.freezing?.resume()
+			thaw(contents)
 			if (keeps) {
 				// Kept now, while the page can still say where it is: it is gone by the time it rests.
 				open.url = urlOf(open)
@@ -4456,7 +4462,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						open.title = titleOf(open)
 						open.history = historyOf(open)
 						leavingForQuit.set(open.id, { went, deadline: quitDeadline(open) })
-						contents.freezing?.resume()
+						thaw(contents)
 						contents.close("Ask")
 						return Deferred.await(went)
 					}),
@@ -4542,24 +4548,21 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const askAboutHang = (open: OpenTab, contents: Page) => {
 			if (hangQuestions.has(open.id) || tearingDown()) return
 			// Gone from screen as it hung: Chromium is told to wait, and asks again if input finds it still stuck.
-			if (!isShown(open.id)) return contents.answerHang?.("Wait")
+			if (!isShown(open.id)) return contents.answerHang("Wait")
 			const title = titleOf(open)
-			const kills = contents.answerHang !== undefined
 			const question = desktop
 				.ask(window, {
 					kind: "Warning",
 					message: "This page isn't responding",
-					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or ${kills ? "kill it" : "reload it"}.`,
-					buttons: ["Wait", kills ? "Kill Page" : "Reload"],
+					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or kill it.`,
+					buttons: ["Wait", "Kill Page"],
 					defaultButton: 0,
 					cancelButton: 0,
 				})
 				.pipe(
 					Effect.map((button) => {
 						if (open.contents !== contents) return
-						const kill = button === 1
-						if (contents.answerHang !== undefined) contents.answerHang(kill ? "Kill" : "Wait")
-						else if (kill) contents.forceReload()
+						contents.answerHang(button === 1 ? "Kill" : "Wait")
 					}),
 					Effect.ensuring(Effect.sync(() => hangQuestions.delete(open.id))),
 				)
@@ -4700,7 +4703,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const sendPageMenus = () => {
 			for (const owner of profiles) {
-				const setPageMenu = owner.session.setPageMenu
+				const setPageMenu = Option.getOrUndefined(owner.session.setPageMenu)
 				if (setPageMenu === undefined) continue
 				const menu = modMenuOf(owner)
 				const key = JSON.stringify([
@@ -4880,7 +4883,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			if (open === undefined) return undefined
 			const page = live(open) ?? wake(open).page
-			page.freezing?.resume()
+			thaw(page)
 			return page
 		}
 		/** The profile a tab's page belongs to: its permissions and data are that profile's. */
@@ -4970,7 +4973,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const toggleSiteDarkMode = () => {
 			const contents = active()
 			const site = contents === undefined ? null : boostHostOf(contents.url())
-			if (contents?.setAutoDarkMode === undefined || site === null) return
+			if (contents === undefined || Option.isNone(contents.setAutoDarkMode) || site === null) return
 			const owner = ownerOf(contents)
 			const against: DarkSiteSetting = autoIsDark() ? "Light" : "Dark"
 			// Auto, then `against`, then the other one, then Auto again.
@@ -5005,7 +5008,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
-			contents.freezing?.resume()
+			thaw(contents)
 			const media = open.media
 			const handled = Match.value(action).pipe(
 				Match.when("Play", () => media?.canPlay === true),
@@ -5057,7 +5060,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Effect.forEach(
 					[...reported, ...loose],
 					({ contents, media }) => {
-						contents.freezing?.resume()
+						thaw(contents)
 						// Each frame's media first, so what the main frame plays is counted before the page's own
 						// pause stops it; then that pause, or its script's, which reaches media out of the document
 						// too. A page whose frames never answer (it hangs) paused nothing the toast can count.
@@ -5080,7 +5083,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open?.media == null || contents === undefined) return
-			contents.freezing?.resume()
+			thaw(contents)
 			const { duration } = open.media
 			contents.send(
 				Channel.mediaSeek,
@@ -5093,7 +5096,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (!engine.capabilities.pictureInPicture || contents === undefined) return
-			contents.freezing?.resume()
+			thaw(contents)
 			autoPictured.delete(id)
 			void runFork(togglePictureInPicture(contents))
 		}
@@ -6972,7 +6975,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					return
 				then()
 			}
-			if (contents.inUse === undefined) return letGo()
 			askingToLetGo.add(open.id)
 			void runFork(
 				contents.inUse.pipe(
@@ -6995,7 +6997,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const current = new Set(profiles.flatMap(shownIdsOf))
 			const pages = [...tabs.values()].flatMap((open) => {
 				const page = live(open)
-				return page ? [{ open, page, pid: page.processId?.() }] : []
+				return page ? [{ open, page, pid: page.processId() }] : []
 			})
 			// Pages of one site can share a renderer: each is given an even share of its process's memory.
 			const held = desktop.processMemory?.() ?? new Map<number, number>()
@@ -7009,11 +7011,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const active = current.has(open.id) || isDriven(open.id)
 				return {
 					id: open.id,
-					state: active ? "Active" : page.freezing?.isFrozen() ? "Frozen" : "Background",
+					state: active ? "Active" : isFrozen(page) ? "Frozen" : "Background",
 					lastShown: open.lastShown,
 					awake: active ? [] : awakeOf(open, page),
 					refusedAt: open.refusedAt ?? undefined,
-					canFreeze: page.freezing !== undefined,
+					canFreeze: Option.isSome(page.freezing),
 					memory: shareOf(pid),
 				}
 			})
@@ -7023,8 +7025,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				desktop.memory?.(),
 				prefs.memorySaver,
 			)
-			for (const id of plan.resume) tabs.get(id)?.contents?.freezing?.resume()
-			for (const id of plan.freeze) tabs.get(id)?.contents?.freezing?.freeze()
+			for (const id of plan.resume) thawTab(tabs.get(id))
+			for (const id of plan.freeze) freezeTab(tabs.get(id))
 			for (const id of plan.sleep) {
 				const open = tabs.get(id)
 				if (open)
@@ -7174,10 +7176,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					)
 					if (!little.window.isDestroyed()) little.window.close()
 				}
-				if (contents.inUse === undefined) {
-					archiveIt()
-					continue
-				}
 				little.asking = true
 				void runFork(
 					contents.inUse.pipe(
@@ -7206,7 +7204,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			osVersion: release(),
 			engine: engine.version,
 			runtime: Object.fromEntries(
-				Object.entries(engine.runtimeVersions ?? {}).slice(0, MAX_RUNTIME_VERSIONS),
+				Object.entries(engine.runtimeVersions).slice(0, MAX_RUNTIME_VERSIONS),
 			),
 			extensions: profile.session.extensions.list().length,
 			profiles: profiles.filter((each) => !each.private).length,
@@ -8316,6 +8314,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								: (extensionsPathOf(lender) ?? join(userData, "Extensions")),
 					},
 					{
+						// Only the hybrid engine syncs cookies around a navigation (`hybrid.ts`), and gives its own.
+						beforeNavigation: () => Effect.void,
+						cookiesChanged: () => {},
 						requestPermission: (request) => requestPermission(owner, request),
 						/**
 						 * A check only reads a permission, and can be answered only yes or no, not "would ask": so a

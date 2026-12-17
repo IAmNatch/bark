@@ -135,7 +135,7 @@ describe("A profile's items in its pages' own menus", () => {
 			Effect.sync(() => {
 				const session = browser.session()
 				let ran = 0
-				session.setPageMenu?.({
+				Option.getOrThrow(session.setPageMenu)({
 					label: "Bark mods",
 					items: [{ label: "A · B", context: "page", run: () => void ran++ }],
 				})

@@ -13,7 +13,7 @@ export const hybridExtensions = (
 	isWebKit: (page: Page) => boolean,
 ): Extensions => {
 	let selected: Page | undefined
-	if (runtime) primary.sharePackages?.(runtime.reconcile)
+	if (runtime) primary.sharePackages(runtime.reconcile)
 	const owner = (page: Page) => (isWebKit(page) ? runtime : primary)
 	const current = () => (selected ? owner(selected) : primary)
 	const popupsOf = (source: Extensions | ExtensionRuntime, other?: Extensions | ExtensionRuntime) =>
@@ -48,7 +48,7 @@ export const hybridExtensions = (
 			owner(page)?.tabSelected(page)
 		},
 		menuItems: (page, request) => owner(page)?.menuItems(page, request) ?? [],
-		badge: (id) => current()?.badge?.(id),
+		badge: (id) => current()?.badge(id),
 		activate: (ui, action) => {
 			const target = current()
 			if (!target || (target === runtime && runtime?.support(action.id) !== "Available")) {

@@ -6,7 +6,7 @@
  * `portableEngine` makes over its own line, with what it does that another does not in its `EngineHooks`;
  * `engines` composes those the platform has into the browser's.
  */
-import { Context, Effect, FiberSet, Layer, Stream } from "effect"
+import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { constVoid } from "effect/Function"
 import { createHash, randomBytes } from "node:crypto"
 import {
@@ -20,6 +20,7 @@ import {
 	ExtensionInstallFailed,
 	type Extensions,
 	type ExtensionRuntime,
+	type PageMenu,
 	ScriptFailed,
 	type Session,
 	type SessionHandlers,
@@ -69,6 +70,9 @@ const noExtensions: Extensions = {
 	tabRemoved: () => {},
 	menuItems: () => [],
 	logs: () => [],
+	popupDocument: Option.none(),
+	sharePackages: () => {},
+	badge: () => undefined,
 }
 
 /**
@@ -279,7 +283,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 						External: questions.external,
 						Permission: questions.permission,
 						Navigating: questions.navigating,
-						CookiesChanged: ({ profile }) => sessions.get(profile)?.cookiesChanged?.(),
+						CookiesChanged: ({ profile }) => sessions.get(profile)?.cookiesChanged(),
 						MenuItem: pageMenus.chosen,
 						// A page's own renderer, which crash recovery reloads.
 						Crash: ({ id, reason }) => {
@@ -295,7 +299,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 			const storeIdOf = hooks.storeIdOf ?? hashedStore
 			return Engine.of({
 				version: transport.name,
-				...(hooks.runtimeVersions && { runtimeVersions: hooks.runtimeVersions }),
+				runtimeVersions: hooks.runtimeVersions ?? {},
 				capabilities: {
 					extensions: hooks.extensions !== undefined,
 					isolatedWorlds: transport.isolatedWorlds,
@@ -312,16 +316,16 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 				},
 				processesGone: hooks.processesGone ?? renderersGone.stream,
 				// Agent control's offscreen pages and scripts, on a host that makes them for it.
-				...(transport.drive !== undefined &&
-					transport.automates === true && {
-						automation: portableAutomation(
-							transport,
-							create,
-							(page, fields) =>
-								views.entry(page.id)?.agent(fields) ??
-								Effect.fail(new RequestFailed({ cause: "The page closed" })),
-						),
-					}),
+				automation:
+					transport.drive !== undefined && transport.automates === true
+						? portableAutomation(
+								transport,
+								create,
+								(page, fields) =>
+									views.entry(page.id)?.agent(fields) ??
+									Effect.fail(new RequestFailed({ cause: "The page closed" })),
+							)
+						: undefined,
 				setContentRules: (rules) => {
 					if (!madePage) rulesBeforePages = rules
 					sendRules(rules)
@@ -337,7 +341,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 							}),
 					),
 				createPageView: (session) =>
-					create(session.profile, undefined, session.extensionRuntime !== undefined),
+					create(session.profile, undefined, Option.isSome(session.extensionRuntime)),
 				createSession: (options, handlers) => {
 					const { profile, storage } = options
 					return Effect.acquireRelease(
@@ -395,12 +399,12 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 							const extensions = hooks.extensions?.(extensionContext)
 							const runtime =
 								secondary && store !== null
-									? hooks.extensionRuntime?.(extensionContext)
-									: undefined
+									? Option.fromNullishOr(hooks.extensionRuntime?.(extensionContext))
+									: Option.none()
 							const session: Session = {
 								profile,
 								extensions: extensions?.extensions ?? noExtensions,
-								...(runtime && { extensionRuntime: runtime }),
+								extensionRuntime: runtime,
 								ready: extensions?.ready ?? Effect.void,
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
@@ -413,13 +417,14 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 									transport.send({ op: "download", id: 0, profile, store, url }),
 								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
 								fetch: sessionFetch(cookiesFor),
-								setPageMenu: (menu) => pageMenus.set(profile, menu),
+								setPageMenu: Option.some((menu: PageMenu) => pageMenus.set(profile, menu)),
 							}
 							return session
 						}),
 						(session) =>
 							Effect.sync(() => {
-								session.extensionRuntime?.retire()
+								if (Option.isSome(session.extensionRuntime))
+									session.extensionRuntime.value.retire()
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
 								stores.delete(profile)

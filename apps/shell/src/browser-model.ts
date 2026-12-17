@@ -240,6 +240,23 @@ export const urlOf = (open: OpenTab) => {
 	return url === "" ? open.url : url
 }
 
+/** Resumes a page frozen in place (`Page.freezing`), on a host that freezes pages; does nothing elsewhere. */
+export const thaw = (page: Page) => {
+	if (Option.isSome(page.freezing)) page.freezing.value.resume()
+}
+
+export const isFrozen = (page: Page) => Option.isSome(page.freezing) && page.freezing.value.isFrozen()
+
+/** Resumes the tab's page, if it has one that was frozen. */
+export const thawTab = (open: OpenTab | undefined) => {
+	if (open?.contents) thaw(open.contents)
+}
+
+/** Freezes the tab's page in place, on a host that can. */
+export const freezeTab = (open: OpenTab | undefined) => {
+	if (open?.contents && Option.isSome(open.contents.freezing)) open.contents.freezing.value.freeze()
+}
+
 /** The tab's page while it has one that is not destroyed. */
 export const live = (open: OpenTab) =>
 	open.contents === null || open.contents.isDestroyed() ? undefined : open.contents

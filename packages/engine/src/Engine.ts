@@ -277,6 +277,13 @@ export type DevToolsEvent = Data.TaggedEnum<{
 }>
 export const DevToolsEvent = Data.taggedEnum<DevToolsEvent>()
 
+/** Suspending a page in place and resuming it (`Page.freezing`). */
+export interface PageFreezing {
+	readonly isFrozen: () => boolean
+	readonly freeze: () => void
+	readonly resume: () => void
+}
+
 /** A page: what a view shows, or a window an extension or a page opened. */
 export interface Page {
 	readonly id: PageId
@@ -291,36 +298,32 @@ export interface Page {
 	readonly isLoading: () => boolean
 	readonly isAudible: () => boolean
 	/**
-	 * Asks the page what it is in the middle of that sleeping it would lose (`PageUse`), on hosts that run
-	 * the page's activity script (`activity-page.ts`). It fails with `PageSilent` when the page does not answer
-	 * in time, and with `ScriptFailed` when it cannot be asked (its renderer is gone, or its script failed).
+	 * Asks the page what it is in the middle of that sleeping it would lose (`PageUse`), through the page's
+	 * activity script (`activity-page.ts`). It fails with `PageSilent` when the page does not answer in time,
+	 * and with `ScriptFailed` when it cannot be asked (its renderer is gone, or its script failed).
 	 */
-	readonly inUse?: Effect.Effect<ReadonlyArray<PageUse>, ScriptFailed | PageSilent>
+	readonly inUse: Effect.Effect<ReadonlyArray<PageUse>, ScriptFailed | PageSilent>
 	/**
-	 * Answers the page's `Unresponsive`, on hosts that can: `Wait` gives it longer (and it is reported again
-	 * if it still hangs), `Kill` ends its renderer, which then goes as a crash does (`RendererGone`).
+	 * Answers the page's `Unresponsive`: `Wait` gives it longer (and it is reported again if it still hangs),
+	 * `Kill` ends its renderer, which then goes as a crash does (`RendererGone`).
 	 */
-	readonly answerHang?: (answer: "Wait" | "Kill") => void
-	/** The OS process its page renders in, on hosts that can say, to weigh its memory (`Desktop.processMemory`). */
-	readonly processId?: () => number | undefined
+	readonly answerHang: (answer: "Wait" | "Kill") => void
+	/** The OS process its page renders in, or none where the host cannot say, to weigh its memory (`Desktop.processMemory`). */
+	readonly processId: () => number | undefined
 	/**
-	 * Only on hosts that can suspend a page in place and resume it synchronously before use, without
-	 * taking over its debugger. Ordinary background throttling leaves the page running.
+	 * Suspending the page in place, on hosts that can and resume it synchronously before use, without taking
+	 * over its debugger; none elsewhere. Ordinary background throttling leaves the page running.
 	 */
-	readonly freezing?: {
-		readonly isFrozen: () => boolean
-		readonly freeze: () => void
-		readonly resume: () => void
-	}
+	readonly freezing: Option.Option<PageFreezing>
 	readonly isMuted: () => boolean
 	readonly setMuted: (muted: boolean) => void
 	/**
-	 * Only on engines that can (`AutoDarkMode`): draws the page dark wherever `rule` says, as Chrome's dark
-	 * mode for web contents does, and as it draws itself elsewhere. The page asks `rule` of where it is now,
-	 * before each load it is sent on, so a dark site's first frame is dark, and as each load commits. Given
-	 * again when what `rule` says has changed.
+	 * On engines that can (`AutoDarkMode`), none elsewhere: draws the page dark wherever `rule` says, as
+	 * Chrome's dark mode for web contents does, and as it draws itself elsewhere. The page asks `rule` of where
+	 * it is now, before each load it is sent on, so a dark site's first frame is dark, and as each load
+	 * commits. Given again when what `rule` says has changed.
 	 */
-	readonly setAutoDarkMode?: (rule: (address: string) => boolean) => void
+	readonly setAutoDarkMode: Option.Option<(rule: (address: string) => boolean) => void>
 	/** Its zoom, 1 at actual size. */
 	readonly zoom: () => number
 	readonly setZoom: (factor: number) => void
@@ -574,10 +577,10 @@ export interface HostWindow {
 	/** While on, every key with ⌘ or ⌃, and Escape, is `KeysRecorded` and does nothing else. */
 	readonly recordKeys: (on: boolean) => void
 	/**
-	 * What the window server says of the window now, on a host that can ask it (macOS): none when it could
-	 * not say in time, or the host has no such thing to ask.
+	 * Asking the window server what it says of the window now, on a host that can (macOS), none elsewhere.
+	 * The answer is none when it could not say in time.
 	 */
-	readonly sight?: () => Effect.Effect<Option.Option<WindowSight>>
+	readonly sight: Option.Option<() => Effect.Effect<Option.Option<WindowSight>>>
 }
 
 /** A message a page's preload sent the browser: the UI's commands, a page's media report. */
@@ -684,11 +687,11 @@ export interface SessionHandlers {
 	/**
 	 * What is done before a page of the session goes to `url` in its main frame, a redirect's address too,
 	 * on an engine whose pages wait for it (WebKit's, for a short while at most): Bark's cookies for the
-	 * site, given to the engine (`cookie-sync.ts`).
+	 * site, given to the engine (`cookie-sync.ts`). `Effect.void` where there is nothing to do.
 	 */
-	readonly beforeNavigation?: (url: string) => Effect.Effect<void>
-	/** The session's cookies changed in its engine, on an engine that says so (WebKit's). */
-	readonly cookiesChanged?: () => void
+	readonly beforeNavigation: (url: string) => Effect.Effect<void>
+	/** The session's cookies changed in its engine, on an engine that says so (WebKit's); never called elsewhere. */
+	readonly cookiesChanged: () => void
 }
 
 /** What extensions ask the browser for (`chrome.tabs`, `chrome.windows`). */
@@ -761,10 +764,13 @@ export interface ExtensionRuntime extends Pick<
 }
 
 export interface Extensions {
-	/** The extension's own popup document, offscreen, with no tab grant. */
-	readonly popupDocument?: (id: string) => Effect.Effect<Page, ScriptFailed, Scope.Scope>
-	/** Connect the profile's other runtime before loading the first package. */
-	readonly sharePackages?: (receive: ExtensionRuntime["reconcile"]) => void
+	/** The extension's own popup document, offscreen, with no tab grant, on an engine that can make one. */
+	readonly popupDocument: Option.Option<(id: string) => Effect.Effect<Page, ScriptFailed, Scope.Scope>>
+	/**
+	 * Connects the profile's other runtime before loading the first package; does nothing on an engine whose
+	 * packages are not shared.
+	 */
+	readonly sharePackages: (receive: ExtensionRuntime["reconcile"]) => void
 	/** The extension implementing a Bark provider on this engine, or none if unsupported. */
 	readonly provider: (provider: ModProvider) =>
 		| {
@@ -777,10 +783,10 @@ export interface Extensions {
 
 	readonly list: () => ReadonlyArray<ExtensionInfo>
 	/**
-	 * What its button shows over the selected tab (`action.setBadgeText`), on an engine that can say; none
-	 * when it shows nothing. A change comes with `changes`.
+	 * What its button shows over the selected tab (`action.setBadgeText`); none when it shows nothing, or the
+	 * engine cannot say. A change comes with `changes`.
 	 */
-	readonly badge?: (id: string) => ExtensionBadge | undefined
+	readonly badge: (id: string) => ExtensionBadge | undefined
 	readonly has: (id: string) => boolean
 	/** Its icon as a PNG of at least `size` pixels square, for a menu; none when it has none. */
 	readonly icon: (id: string, size: number) => Uint8Array | undefined
@@ -898,7 +904,8 @@ export interface SessionOptions {
 export interface Session {
 	readonly profile: ProfileId
 	readonly extensions: Extensions
-	readonly extensionRuntime?: ExtensionRuntime
+	/** The part of its extensions that runs on this engine's pages, for a profile whose packages are shared. */
+	readonly extensionRuntime: Option.Option<ExtensionRuntime>
 	/** Gets it ready: its extensions store, the extensions it starts with, and those it has loaded. */
 	readonly ready: Effect.Effect<void>
 	/** Clears the origin's cookies and storage, or everything without one. */
@@ -931,7 +938,7 @@ export interface Session {
 	 * it adds to each of the session's pages' menus, in place of what was there. Each item shows where its
 	 * `context` is under the pointer.
 	 */
-	readonly setPageMenu?: (menu: PageMenu) => void
+	readonly setPageMenu: Option.Option<(menu: PageMenu) => void>
 }
 
 /** Where in a page an item of its menu shows: anywhere, or over a link, a selection or an image. */
@@ -1016,12 +1023,13 @@ export interface ContentRules {
 export interface EngineDefinition {
 	/** The engine's name and version, for the About panel. */
 	readonly version: string
-	/** Version fields supplied by the host for release diagnostics. */
-	readonly runtimeVersions?: Readonly<Record<string, string>>
+	/** Version fields supplied by the host for release diagnostics; empty when it supplies none. */
+	readonly runtimeVersions: Readonly<Record<string, string>>
 	/** The engine's processes that crashed or were killed, a page's renderer among them. */
 	readonly processesGone: Stream.Stream<ProcessGone>
 	readonly capabilities: EngineCapabilities
-	readonly automation?: Automation
+	/** The pages agent control makes for itself, or `undefined` on an engine that cannot make them. */
+	readonly automation: Automation | undefined
 	/** A view for a web page of the session's. */
 	readonly createPageView: (session: Session) => View
 	/** Starts a profile's session; `handlers` answer what it asks. */
@@ -1035,7 +1043,7 @@ export interface EngineDefinition {
 	 * Blocks what `rules` say in every page from now on: requests at once, and the script from each page's
 	 * next document. Whether the engine counts what it blocks (`PageEvent.RequestBlocked`) is `countsBlocked`.
 	 */
-	readonly setContentRules?: (rules: ContentRules) => void
+	readonly setContentRules: (rules: ContentRules) => void
 }
 
 export interface EngineCapabilities {
@@ -1044,9 +1052,9 @@ export interface EngineCapabilities {
 	readonly pictureInPicture: boolean
 	readonly widevine: "Unsupported" | "Pending" | "Ready"
 	/** Whether its pages say each request it blocks (`PageEvent.RequestBlocked`). */
-	readonly countsBlocked?: boolean
+	readonly countsBlocked: boolean
 	/** What else the UI offers of a page that this engine cannot do; the browser then leaves it out. */
-	readonly unsupported?: ReadonlyArray<HostFeature>
+	readonly unsupported: ReadonlyArray<HostFeature>
 }
 
 export interface Automation {
