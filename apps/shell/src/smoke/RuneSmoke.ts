@@ -37,6 +37,7 @@ import {
 	checkPageKeys,
 	checkPageMenu,
 	checkPages,
+	checkPasskeys,
 	checkRendererGone,
 	checkScrolledDraw,
 	checkWidevine,
@@ -351,6 +352,8 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		if (pagesName === "Chromium") {
 			const tabs = browser.state().tabs.length
 			yield* checkWidevine(page.url())
+			yield* until(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
+			yield* checkPasskeys(page.url())
 			yield* until(() => browser.activeTabId() === id && browser.state().tabs.length === tabs)
 			if (browser.state().engineTrial?.sameWindow === true) {
 				yield* checkWidevineHandoff(page.url())
