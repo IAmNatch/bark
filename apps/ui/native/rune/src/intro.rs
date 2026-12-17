@@ -907,6 +907,8 @@ fn preview(mut el: El, item: &Item) -> El {
 // requested instant without sleeping or depending on shader compilation time:
 // `build` seconds after the first frame of the build, `phase` into the phase.
 impl Scene {
+    // The offscreen tools' alone (`--fixture`, `--stream`), and the tests'.
+    #[cfg_attr(not(feature = "offscreen"), allow(dead_code))]
     pub fn sample_at(&mut self, build: f32, phase: f32) {
         let now = Instant::now();
         let ago = |seconds: f32| {

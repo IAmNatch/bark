@@ -3,8 +3,6 @@ import AppKit
 // A page's `alert`, `confirm` and `prompt`, as either engine's pages show them: WebKit's and Chromium's
 // each import this module, never each other.
 
-/// Whether this is a smoke run (`BARK_TRIAL_SMOKE`), which has nobody to answer a page.
-public let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
 /// Brings Bark in front of the other apps, as showing a window of its own does, unless the run is headless
 /// (`Headless.swift`): it runs beside a person's own work, and the active app would take their typing.
 /// Only the window just made key (and main) comes forward, never all of Bark's: a Little Arc opened from

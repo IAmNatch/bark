@@ -38,8 +38,11 @@ const RAMP: f32 = 1.4;
 // What a shut `collapse` part keeps of its width. Tab skips a part with none, and on the web
 // it stops on a button no wider than this: the row opens around it.
 const SLIVER: f32 = 0.01;
-// `BARK_RUNE_TRACE_FOCUS` prints where the keyboard goes, for the headless input harness.
-static TRACED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("BARK_RUNE_TRACE_FOCUS").is_some());
+// `BARK_RUNE_TRACE_FOCUS` prints where the keyboard goes, for the headless input harness: in a
+// build with the offscreen tools only (the `offscreen` feature), never in the app Bark ships.
+static TRACED: LazyLock<bool> = LazyLock::new(|| {
+    cfg!(feature = "offscreen") && std::env::var_os("BARK_RUNE_TRACE_FOCUS").is_some()
+});
 
 /// Where the keyboard is, and what of the tree is drawn for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

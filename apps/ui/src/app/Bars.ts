@@ -313,7 +313,8 @@ const CopyLinkButton = (h: H, copied: boolean, extra: string | false = false) =>
 const SiteControlsOpener = (h: H, controlling: boolean) =>
 	h.button
 		.ref(SiteControlsButton)
-		.class(NativeClass.addressButton, controlling && "active")
+		// `site-controls-button` names it for the smoke run's checks (`smoke/RuneSmoke.ts`).
+		.class(NativeClass.addressButton, "site-controls-button", controlling && "active")
 		.attrs({
 			"aria-label": "Site Controls",
 			"aria-expanded": String(controlling),
