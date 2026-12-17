@@ -208,8 +208,6 @@ const boostDetail = (boost: Boost) => {
 	const lines = [
 		`For ${boost.host} and its subdomains${boost.enabled ? "" : ", turned off"}.`,
 		boost.font === "Original" ? "" : `Font: ${boost.font}.`,
-		boost.colors === "Original" ? "" : `Colours: ${boost.colors}.`,
-		boost.tint === "None" ? "" : `Tint: ${boost.tint}.`,
 		boost.zaps.length === 0 ? "" : `Hides: ${boost.zaps.join(", ")}`,
 		css === "" ? "" : `CSS:\n${css}`,
 		js === "" ? "" : `JavaScript it runs in every page of the site:\n${js}`,

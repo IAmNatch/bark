@@ -97,18 +97,14 @@ export {
 	ArcSplitPane,
 } from "./arc.ts"
 export {
-	BOOST_COLORS,
 	BOOST_FONTS,
-	BOOST_TINTS,
 	Boost,
 	BoostChange,
 	changedBoost,
-	BoostColors,
 	boostFor,
 	BoostFont,
 	boostHostOf,
 	BoostId,
-	BoostTint,
 	emptyBoost,
 	isBoostableHost,
 } from "./boost.ts"

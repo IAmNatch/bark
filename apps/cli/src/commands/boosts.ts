@@ -1,5 +1,5 @@
 /** Boosts, a site changed for its user. */
-import { BoostColors, BoostFont, BoostTint } from "@bark/protocol"
+import { BoostFont } from "@bark/protocol"
 import { Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { run, print, optional } from "./shared.ts"
@@ -14,7 +14,7 @@ export const boostCommands = {
 						boosts
 							.map(
 								(boost) =>
-									`${boost.enabled ? " " : "-"} ${boost.host.padEnd(28)} ${boost.zaps.length} zapped · font ${boost.font} · colours ${boost.colors} · tint ${boost.tint}${boost.css.trim() === "" ? "" : " · CSS"}${boost.js.trim() === "" ? "" : " · JS"}`,
+									`${boost.enabled ? " " : "-"} ${boost.host.padEnd(28)} ${boost.zaps.length} zapped · font ${boost.font}${boost.css.trim() === "" ? "" : " · CSS"}${boost.js.trim() === "" ? "" : " · JS"}`,
 							)
 							.join("\n") || "No boosts",
 				),
@@ -36,15 +36,13 @@ export const boostCommands = {
 				Flag.atLeast(0),
 			),
 			font: Flag.Literals("font", BoostFont.literals).pipe(Flag.optional),
-			colors: Flag.Literals("colors", BoostColors.literals).pipe(Flag.optional),
-			tint: Flag.Literals("tint", BoostTint.literals).pipe(Flag.optional),
 			off: Flag.Boolean("off").pipe(
 				Flag.withDescription("Keep it, turned off"),
 				Flag.withDefault(false),
 			),
 			on: Flag.Boolean("on").pipe(Flag.withDescription("Turn it back on"), Flag.withDefault(false)),
 		},
-		({ site, css, js, zap, font, colors, tint, off, on }) =>
+		({ site, css, js, zap, font, off, on }) =>
 			run((client) =>
 				client("boost_save", {
 					site,
@@ -53,8 +51,6 @@ export const boostCommands = {
 					js: optional(js),
 					zaps: zap.length === 0 ? undefined : zap,
 					font: optional(font),
-					colors: optional(colors),
-					tint: optional(tint),
 				}),
 			).pipe(Effect.flatMap((boost) => print(boost, () => `Boosted ${boost.host}`))),
 	).pipe(Command.withDescription("Make or change a site's boost (asks the user)")),

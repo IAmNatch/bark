@@ -147,18 +147,18 @@ it("keeps a site dark in the browser once its row is pressed, and not another si
 		{ features: ["AutoDarkMode"] },
 	))
 
-it("turns a disabled boost back on when picking a colour and reflects the browser reply", () =>
+it("turns a disabled boost back on when picking a font and reflects the browser reply", () =>
 	runPlay(
 		Effect.gen(function* () {
 			const { play, shell } = yield* mountOverlay
 			yield* shell.state({ ...controls, site: { ...site, boost: { ...boost, enabled: false } } })
 			const toggle = HtmlLocator.role("switch", { name: "Boost example.org" })
 			yield* play.expect(toggle).toHaveAttribute("aria-checked", "false")
-			yield* play.click(button("Sepia"))
-			const change = { colors: "Sepia", enabled: true } as const
+			yield* play.click(button("Serif"))
+			const change = { font: "Serif", enabled: true } as const
 			expect(shell.sent).toEqual([{ _tag: "ChangeBoost", id: boost.id, change }])
 			yield* shell.state({ ...controls, site: { ...site, boost: { ...boost, ...change } } })
-			yield* play.expect(button("Sepia")).toHaveAttribute("aria-pressed", "true")
+			yield* play.expect(button("Serif")).toHaveAttribute("aria-pressed", "true")
 			yield* play.expect(toggle).toHaveAttribute("aria-checked", "true")
 			yield* play.click(toggle)
 			expect(shell.sent.at(-1)).toEqual({

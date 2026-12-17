@@ -7,8 +7,7 @@ As in Arc, a boost is what you change about a site for yourself. Each profile ke
 match, the closer one wins. The site controls' **Boost** section makes one (Boost example.com) and
 edits it:
 
-- **Font**, **Colours** (Original, Dark, Grey, Sepia) and **Tint** (a colour washed over the page) are
-  chips that apply at once. Dark inverts the page and turns pictures and video back.
+- **Font** chips apply at once, replacing the page's text family while leaving code and icons alone.
 - **Zap** closes the popover and lets you click elements on the page to hide them for good, one after
   another, until Escape or the page navigates. Each one is saved as a CSS selector, and turns the boost on
   (the first zap on a site makes one).

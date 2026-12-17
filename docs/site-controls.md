@@ -46,9 +46,7 @@ moved from WebKit), so a dark site's first frame is dark; where the page goes by
 is known only as it commits, so a light site after a dark one can flash dark for a frame, and the other way
 round. The row is the site's setting: a page the call failed for (its renderer gone) is told again at its next
 load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is no site's
-have no Dark Mode row; a boost's Dark colours (a filter over the page) work in both engines. A boost's Dark
-colours on a site also drawn dark undo each other more or less (a dark page inverted is light again), so use
-one or the other.
+have no Dark Mode row.
 
 What stays light:
 

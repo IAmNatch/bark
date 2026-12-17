@@ -398,7 +398,7 @@ const FEATURES: ReadonlyArray<readonly [Glyph, string, string]> = [
 	[
 		"zap",
 		"Boosts",
-		"Change a site for yourself: its font, its colours, your own CSS and JavaScript. Zap what you never want to see.",
+		"Change a site for yourself: its font, your own CSS and JavaScript. Zap what you never want to see.",
 	],
 	[
 		"search",

@@ -8,16 +8,7 @@
  * Content Security Policy does not refuse as it does a `<style>` element, and is replaced in place when
  * the boost changes. The JavaScript runs once per document, in the page's own world.
  */
-import {
-	boostFor,
-	boostHostOf,
-	type InstalledMod,
-	Boost,
-	type BoostColors,
-	type BoostFont,
-	type BoostId,
-	type BoostTint,
-} from "@bark/protocol"
+import { boostFor, boostHostOf, type InstalledMod, Boost, type BoostFont, type BoostId } from "@bark/protocol"
 import { boostJsOf } from "@bark/protocol/boost"
 import { Match, Option, Schema } from "effect"
 import { entryWise } from "./recovery.ts"
@@ -73,45 +64,6 @@ const fontCss = (font: BoostFont) =>
 		? ""
 		: `:where(body, body *:not(${KEEPS_FONT})) { font-family: ${fontFamily(font)} !important; }`
 
-/** Turns the page dark by inverting it, and turns pictures and video back so they look as they are. */
-const INVERT = "invert(1) hue-rotate(180deg)"
-
-const colorsCss = (colors: BoostColors) =>
-	Match.value(colors).pipe(
-		Match.when("Original", () => ""),
-		Match.when(
-			"Dark",
-			() =>
-				`html { filter: ${INVERT} contrast(0.92) !important; }\n` +
-				`img, video, canvas, iframe, embed, object { filter: ${INVERT} !important; }`,
-		),
-		Match.when("Grayscale", () => "html { filter: grayscale(1) !important; }"),
-		Match.when("Sepia", () => "html { filter: sepia(0.65) !important; }"),
-		Match.exhaustive,
-	)
-
-/** Each tint is a light colour multiplied over the page, so white takes it and black stays black. */
-export const tintColor = (tint: Exclude<BoostTint, "None">) =>
-	Match.value(tint).pipe(
-		Match.when("Rose", () => "#ffc2cf"),
-		Match.when("Amber", () => "#ffd99a"),
-		Match.when("Lime", () => "#d4f5a3"),
-		Match.when("Sky", () => "#b8dcff"),
-		Match.when("Violet", () => "#d8c8ff"),
-		Match.exhaustive,
-	)
-
-/**
- * A layer over the whole page that lets the pointer through. On a page turned dark it is inverted too,
- * so that once the page's filter inverts it again the tint lightens the dark page instead of darkening it.
- */
-const tintCss = (tint: BoostTint, colors: BoostColors) =>
-	tint === "None"
-		? ""
-		: `html::after { content: ""; position: fixed; inset: 0; pointer-events: none; ` +
-			`z-index: 2147483647; background: ${tintColor(tint)}; mix-blend-mode: multiply;` +
-			`${colors === "Dark" ? ` filter: ${INVERT};` : ""} }`
-
 /** One rule per zap, so a selector the page cannot read does not take the others with it. */
 const zapsCss = (zaps: ReadonlyArray<string>) =>
 	zaps.map((selector) => `${selector} { display: none !important; }`).join("\n")
@@ -120,15 +72,7 @@ const zapsCss = (zaps: ReadonlyArray<string>) =>
 export const boostCss = (boost: Boost | undefined): string =>
 	boost === undefined || !boost.enabled
 		? ""
-		: [
-				fontCss(boost.font),
-				colorsCss(boost.colors),
-				tintCss(boost.tint, boost.colors),
-				zapsCss(boost.zaps),
-				boost.css,
-			]
-				.filter((part) => part !== "")
-				.join("\n")
+		: [fontCss(boost.font), zapsCss(boost.zaps), boost.css].filter((part) => part !== "").join("\n")
 
 /** Site boosts keep their closest-match rule. Every enabled mod for the site contributes independently. */
 export const pageMods = (mods: ReadonlyArray<InstalledMod>, url: string) => {

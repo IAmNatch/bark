@@ -33,7 +33,7 @@ it("saves a Boost for its host, restores hidden elements and deletes it without 
 			yield* publish
 			const boost = browser.state().site?.boost
 			if (!boost) return yield* Effect.die(new Error("Missing newly created Boost"))
-			yield* play.click(button("Sepia"))
+			yield* play.click(button("Monospace"))
 			yield* publish
 			yield* play.click(button(/^Code/))
 			const css = "body { color: teal }"
@@ -41,7 +41,7 @@ it("saves a Boost for its host, restores hidden elements and deletes it without 
 			yield* play.type(field, css)
 			yield* play.click(button("Save"))
 			yield* publish
-			expect(browser.state().site?.boost).toMatchObject({ id: boost.id, colors: "Sepia", css })
+			expect(browser.state().site?.boost).toMatchObject({ id: boost.id, font: "Mono", css })
 
 			yield* visit("https://second.example/")
 			expect(browser.state().site?.boost).toBeNull()
@@ -53,7 +53,7 @@ it("saves a Boost for its host, restores hidden elements and deletes it without 
 			expect(second).toMatchObject({ host: "second.example", font: "Serif" })
 
 			yield* visit("https://first.example/article")
-			yield* play.expect(button("Sepia")).toHaveAttribute("aria-pressed", "true")
+			yield* play.expect(button("Monospace")).toHaveAttribute("aria-pressed", "true")
 			// The page picker normally supplies these selectors from a live document.
 			browser.run({ _tag: "ChangeBoost", id: boost.id, change: { zaps: [".ad", ".banner"] } })
 			yield* publish

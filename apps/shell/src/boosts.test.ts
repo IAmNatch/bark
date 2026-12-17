@@ -7,7 +7,6 @@ import {
 	boostCss,
 	runJsScript,
 	savedBoosts,
-	tintColor,
 	withBoost,
 	withoutBoost,
 	withZap,
@@ -23,8 +22,16 @@ const savedFields = (each: Boost) => ({ ...each, zaps: [...each.zaps] })
 
 describe("savedBoosts", () => {
 	it("reads back what was saved", () => {
-		const saved = [boost({ css: "body { color: red }", zaps: [".ad"], font: "Serif", tint: "Sky" })]
+		const saved = [boost({ css: "body { color: red }", zaps: [".ad"], font: "Serif" })]
 		expect(savedBoosts.read(savedBoosts.write(saved))).toEqual(saved)
+	})
+
+	it("ignores removed colors and tint fields from older saved boosts", () => {
+		const saved = boost({ css: "body { color: red }", font: "Serif" })
+		const text = JSON.stringify({
+			boosts: [{ ...savedFields(saved), colors: "Sepia", tint: "Sky" }],
+		})
+		expect(savedBoosts.read(text)).toEqual([saved])
 	})
 
 	it.each([
@@ -80,19 +87,9 @@ describe("boostCss", () => {
 	})
 
 	it("puts the user's own CSS last, so it wins over the settings", () => {
-		const css = boostCss(boost({ font: "Mono", colors: "Sepia", css: "p { color: red }" }))
+		const css = boostCss(boost({ font: "Mono", css: "p { color: red }" }))
 		expect(css.endsWith("p { color: red }")).toBe(true)
 		expect(css).toContain("SF Mono")
-		expect(css).toContain("sepia(")
-	})
-
-	it("inverts the tint on a page turned dark, so the page's own inversion turns it back", () => {
-		const light = boostCss(boost({ tint: "Rose" }))
-		const dark = boostCss(boost({ tint: "Rose", colors: "Dark" }))
-		const overlay = (css: string) => css.split("\n").find((line) => line.startsWith("html::after")) ?? ""
-		expect(overlay(light)).toContain(tintColor("Rose"))
-		expect(overlay(light)).not.toContain("invert")
-		expect(overlay(dark)).toContain("invert")
 	})
 })
 
