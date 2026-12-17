@@ -299,6 +299,8 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     blocking_busy: false,
                     blocking_again: false,
                     blocking_reload: None,
+                    dark: false,
+                    frames: HashSet::new(),
                     _observer: observer,
                 },
             );
@@ -617,22 +619,24 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
         // The site controls' Dark Mode: Chrome's own dark mode for web contents, which darkens a light page's
         // colours and images, for this page alone. Set through its DevTools session, which keeps it for every
         // document the page loads after, in this renderer or another; turned off, the override is cleared.
+        // The override reaches only the page's own renderer: a frame in another process (an extension's,
+        // such as 1Password's inline menu, or another site's) is told in its own session (`dark_frame`).
         Command::AutoDark { dark } => {
             let dark = *dark;
-            devtools(
-                id,
-                "Emulation.setAutoDarkModeOverride",
-                if dark {
-                    json!({ "enabled": true })
-                } else {
-                    json!({})
-                },
-                Box::new(|id, answer| {
-                    if let Err(error) = answer {
-                        eprintln!("Page {id} could not be drawn dark: {error}");
-                    }
-                }),
-            );
+            let frames = with(|state| {
+                let page = state.pages.get_mut(&id)?;
+                page.dark = dark;
+                Some(page.frames.iter().cloned().collect::<Vec<_>>())
+            })
+            .flatten()
+            .unwrap_or_default();
+            darken(id, None, dark);
+            if dark {
+                devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored());
+            }
+            for session in frames {
+                darken(id, Some(&session), dark);
+            }
         }
         Command::Mute { muted } => {
             if let Some(host) = host {

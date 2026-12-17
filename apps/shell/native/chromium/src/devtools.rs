@@ -76,6 +76,91 @@ pub(crate) fn take_answers(key: i32) -> Vec<(i64, Answer)> {
     .unwrap_or_default()
 }
 
+/// An answer nothing waits for.
+pub(crate) fn ignored() -> Answer {
+    Box::new(|_, _| {})
+}
+
+/// `Target.setAutoAttach` for a page's frames in other processes, each in a session of its own, as agent
+/// control attaches them (`AUTO_ATTACH` in `control/pages.ts`). Nothing waits for the debugger: a frame
+/// that missed its override for a moment is drawn as it would be in Chrome until told.
+pub(crate) fn frames_auto_attach() -> Value {
+    json!({
+        "autoAttach": true,
+        "waitForDebuggerOnStart": false,
+        "flatten": true,
+        "filter": [{ "type": "iframe", "exclude": false }],
+    })
+}
+
+/// Draws the page `id`, or its frame in `session`, dark or not (`Emulation.setAutoDarkModeOverride`).
+pub(crate) fn darken(id: i64, session: Option<&str>, dark: bool) {
+    let params = if dark { json!({ "enabled": true }) } else { json!({}) };
+    // A frame that went meanwhile needs nothing.
+    let then: Answer = if session.is_some() {
+        ignored()
+    } else {
+        Box::new(|id, answer| {
+            if let Err(error) = answer {
+                eprintln!("Page {id} could not be drawn dark: {error}");
+            }
+        })
+    };
+    devtools_in(id, session, "Emulation.setAutoDarkModeOverride", params, then)
+}
+
+/// Whether the page `id` hears its frames' sessions come and go: it is drawn dark, or has frames attached
+/// that must be told when it is drawn light again.
+pub(crate) fn hears_frames(id: i64) -> bool {
+    with(|state| {
+        state
+            .pages
+            .get(&id)
+            .is_some_and(|page| page.dark || !page.frames.is_empty())
+    })
+    .unwrap_or(false)
+}
+
+/// A frame of the page `id` in another process was attached in a session of its own, or detached. A page
+/// drawn dark has the frame drawn dark too: Chromium gives an embedded document whose color scheme is not
+/// its frame element's an opaque backdrop of its own scheme, so a light extension frame over a page drawn
+/// dark (1Password's inline menu and notifications) sat on a white box.
+pub(crate) fn frame_event(id: i64, event: &Value) {
+    let method = event.get("method").and_then(Value::as_str);
+    let params = event.get("params");
+    let session = params
+        .and_then(|params| params.get("sessionId"))
+        .and_then(Value::as_str);
+    let Some(session) = session.map(str::to_owned) else { return };
+    match method {
+        Some("Target.attachedToTarget") => {
+            let kind = params.and_then(|params| params.pointer("/targetInfo/type"));
+            if kind.and_then(Value::as_str) != Some("iframe") {
+                return;
+            }
+            let dark = with(|state| {
+                let page = state.pages.get_mut(&id)?;
+                page.frames.insert(session.clone());
+                Some(page.dark)
+            })
+            .flatten();
+            if dark == Some(true) {
+                darken(id, Some(&session), true);
+                // Its own frames in other processes are attached through it.
+                devtools_in(id, Some(&session), "Target.setAutoAttach", frames_auto_attach(), ignored());
+            }
+        }
+        Some("Target.detachedFromTarget") => {
+            with(|state| {
+                if let Some(page) = state.pages.get_mut(&id) {
+                    page.frames.remove(&session);
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
 /// What `Runtime.evaluate` gave: the value, or the exception the script threw.
 pub(crate) fn evaluated(result: Result<Value, String>) -> Result<Value, String> {
     let result = result?;
