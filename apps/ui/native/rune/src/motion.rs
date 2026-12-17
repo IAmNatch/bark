@@ -95,6 +95,16 @@ pub(super) fn turned(el: El, waiting: bool) -> El {
         .rotate_motion(Curve::tween(0.62, EASE_OUT))
 }
 
+// `tilt`: a part drawn anew is drawn turned that many degrees for a frame, and then settles upright
+// on the spring Arc's updated card pops in on (stiffness 220, damping 16).
+pub(super) fn tilted(el: El, degrees: f32, waiting: bool) -> El {
+    el.rotate(if waiting { degrees.to_radians() } else { 0. })
+        .rotate_motion(Spring::from_stiffness_damping(220., 16., 1.))
+}
+
+// `bob`: how long a part drawn anew plays, its quarter second's wait and one 2 second round.
+pub(super) const BOB_PLAY: f64 = 2.25;
+
 // `.reload-button .icon`: `transform 240ms var(--ease-out)`, there and back. A tween takes up
 // from where the glyph is drawn, so a pointer that leaves mid-turn turns it back from there.
 const LEAN: Curve = Curve::tween(0.24, EASE_OUT);
@@ -351,10 +361,17 @@ impl Tree {
             self.pace(&patch).max(self.moving.unwrap_or(Pace::Still))
         };
         self.moving = Some(pace);
-        // A reload arrow drawn anew turns once round.
+        // A reload arrow drawn anew turns once round; a part that tilts in is drawn turned for a
+        // frame as well; a heart's arrow drawn anew plays once.
         for item in &patch.put {
-            if item.attrs.contains_key("reload") && !self.nodes.contains_key(&item.id) {
+            if self.nodes.contains_key(&item.id) {
+                continue;
+            }
+            if item.attrs.contains_key("reload") || item.attrs.contains_key("tilt") {
                 self.turning.push(item.id);
+            }
+            if item.attrs.contains_key("bob") {
+                self.bobs.push(item.id);
             }
         }
         self.apply(patch);
@@ -442,7 +459,18 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     // host that patches every frame would otherwise hold them back for good.
     let due = std::mem::take(&mut tree.turned);
     tree.turning.drain(..due.min(tree.turning.len()));
-    let turns = due > 0;
+    // A heart's arrow plays once from when it is first drawn; one whose play is over is drawn
+    // still, and the window wakes for the next to end.
+    for id in std::mem::take(&mut tree.bobs) {
+        tree.bobbing.insert(id, now + BOB_PLAY);
+    }
+    let playing = tree.bobbing.len();
+    tree.bobbing.retain(|_, until| *until > now);
+    let ended = tree.bobbing.len() < playing;
+    if let Some(next) = tree.bobbing.values().copied().reduce(f64::min) {
+        tx.wake_after(std::time::Duration::from_secs_f64((next - now).max(0.)));
+    }
+    let turns = due > 0 || ended;
     match tree.moving.take() {
         Some(Pace::Glides) => {
             tx.animated();
@@ -1224,6 +1252,65 @@ mod tests {
             advance(&mut rt, frames(520.));
             assert_eq!(turn(&rt), 0.);
             assert!(rt.state.turning.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_card_drawn_anew_tilts_in_and_settles_upright() {
+        let card = |id| item(id, &[("tilt", "-3"), ("width", "200"), ("height", "100")], &[]);
+        for reduced in [false, true] {
+            let mut rt = scene(vec![item(0, &[], &[1]), item(1, &[], &[])], reduced);
+            send(&mut rt, vec![item(1, &[], &[2]), card(2)]);
+            let turn = |rt: &Runtime<Tree>| rt.presented_pose("2").unwrap().rotation().to_degrees();
+            let mut seen = vec![];
+            for _ in 0..frames(900.) {
+                advance(&mut rt, 1);
+                seen.push(turn(&rt));
+            }
+            if reduced {
+                assert!(seen.iter().all(|&turn| turn == 0.), "{seen:?}");
+                continue;
+            }
+            // Drawn turned, then through the frames between, and upright once the spring is done.
+            assert!(seen.iter().any(|&turn| (-3.01..-1.).contains(&turn)), "{seen:?}");
+            assert!(seen.last().unwrap().abs() < 0.01, "{seen:?}");
+            assert!(rt.state.turning.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_hearts_arrow_plays_once_as_it_is_drawn_and_again_under_the_pointer() {
+        let card = || item(2, &[("leans", "1"), ("width", "200"), ("height", "56")], &[3]);
+        let arrow = || item(3, &[("bob", "0.11"), ("width", "16"), ("height", "26")], &[]);
+        for reduced in [false, true] {
+            let mut rt = scene(vec![item(0, &[], &[1]), item(1, &[], &[])], reduced);
+            send(&mut rt, vec![item(1, &[], &[2]), card(), arrow()]);
+            advance(&mut rt, 1);
+            let top = |rt: &Runtime<Tree>| shown(rt, "3").unwrap().rect[1];
+            let rest = top(&rt);
+            let mut once = vec![];
+            for _ in 0..frames(2600.) {
+                advance(&mut rt, 1);
+                once.push(top(&rt) - rest);
+            }
+            if reduced {
+                assert!(once.iter().all(|&moved| moved == 0.), "{once:?}");
+                continue;
+            }
+            // It lifts a little, dips most of 0.11 of its 26 points, and is home and still at the end.
+            let (lift, dip) = once.iter().fold((0f32, 0f32), |(lo, hi), &y| (lo.min(y), hi.max(y)));
+            assert!((-2. ..-1.).contains(&lift) && (2.5..3.).contains(&dip), "{lift} {dip}");
+            assert!(once.last().unwrap().abs() < 0.01, "{once:?}");
+            assert!(rt.state.bobbing.is_empty());
+            // The pointer on its card sets it going again.
+            let [x, y, w, h] = shown(&rt, "2").unwrap().rect;
+            rt.pointer_move(x + w / 2., y + h / 2.);
+            let mut hovered = vec![];
+            for _ in 0..frames(1000.) {
+                advance(&mut rt, 1);
+                hovered.push(top(&rt) - rest);
+            }
+            assert!(hovered.iter().any(|&moved| moved > 1.), "{hovered:?}");
         }
     }
 

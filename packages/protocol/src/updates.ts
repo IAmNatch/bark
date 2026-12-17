@@ -32,6 +32,21 @@ export const UpdateState = Schema.Struct({
 })
 export type UpdateState = typeof UpdateState.Type
 
+/**
+ * A row of the "Bark updated!" card, as in Arc's card after an update: the release's notes, and a star on
+ * GitHub until that row is pressed once (Bark cannot see who starred, so the press stands in for it).
+ */
+export const UpdatedCardRow = Schema.Literals(["WhatsNew", "Star"])
+export type UpdatedCardRow = typeof UpdatedCardRow.Type
+
+/** The card at the sidebar's foot after Bark relaunched into a newer version, until its ✕ is pressed. */
+export const UpdatedCard = Schema.Struct({
+	/** The version Bark updated to, whose notes What's new opens. */
+	version: Schema.String,
+	rows: Schema.Array(UpdatedCardRow),
+})
+export type UpdatedCard = typeof UpdatedCard.Type
+
 /** An update check owns its feed until it finishes downloading or reports a result. */
 export const updateBusy = UpdateStatus.isAnyOf(["Checking", "Downloading"])
 

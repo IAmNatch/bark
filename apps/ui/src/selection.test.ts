@@ -105,6 +105,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	confirmQuit: true,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" },
 	siteSearches: [],
 	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },

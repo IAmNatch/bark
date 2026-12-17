@@ -78,6 +78,10 @@ const LayoutJson = Schema.fromJsonString(
 		darkenInDarkAppearance: Schema.optionalKey(Schema.Boolean),
 		/** Missing from a layout saved before the tip: not shown yet. */
 		sidebarTipShown: Schema.optionalKey(Schema.Boolean),
+		/** Missing from a layout saved before the "Bark updated!" card: some earlier release (`EARLIER_RELEASE`). */
+		ranVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		updatedCard: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		starAsked: Schema.optionalKey(Schema.Boolean),
 	}),
 )
 const decodeLayout = Schema.decodeUnknownOption(LayoutJson)
@@ -101,6 +105,13 @@ const keptSiteSearches = (saved: ReadonlyArray<unknown>): ReadonlyArray<SiteSear
 		[],
 	)
 const DEFAULT_APP_ICON: AppIcon = "Default"
+
+/**
+ * The version a layout saved before Bark kept one last ran as: older than any release, so the first launch
+ * of a release that keeps it says it was updated. A new install's layout has no version (`null`), and
+ * nothing to say.
+ */
+const EARLIER_RELEASE = "0.0.0"
 
 /** A layout saved before there was a choice had the address bar on top of the page, and keeps it there. */
 const ADDRESS_BAR_BEFORE_CHOICE: AddressBarPlace = "TopBar"
@@ -135,6 +146,9 @@ export const savedLayout = {
 				appIcon: DEFAULT_APP_ICON,
 				darkenInDarkAppearance: true,
 				sidebarTipShown: false,
+				ranVersion: null,
+				updatedCard: null,
+				starAsked: false,
 			}),
 			onSome: (layout) => ({
 				...layout,
@@ -160,6 +174,9 @@ export const savedLayout = {
 						: DEFAULT_APP_ICON,
 				darkenInDarkAppearance: layout.darkenInDarkAppearance ?? true,
 				sidebarTipShown: layout.sidebarTipShown ?? false,
+				ranVersion: layout.ranVersion === undefined ? EARLIER_RELEASE : layout.ranVersion,
+				updatedCard: layout.updatedCard ?? null,
+				starAsked: layout.starAsked ?? false,
 			}),
 		}),
 	readable: wholly(decodeLayout),

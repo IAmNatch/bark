@@ -79,6 +79,27 @@ impl Tree {
     pub(super) fn tint(&self, value: &str) -> Option<Color> {
         tint(&self.palette, value)
     }
+
+    /// A glyph's ink as its drawing is written in: a role's colour or a literal as it is, and a
+    /// share or a mix (`ink-accent@0.6`, `ink-accent+#ffffff@0.6`) as the `#rrggbbaa` it makes.
+    pub(super) fn glyph_ink(&self, value: &str) -> String {
+        if let Some(named) = self.palette.get(value) {
+            return named.clone();
+        }
+        if !value.contains(['@', '+', '|']) {
+            return value.to_owned();
+        }
+        self.tint(value).map_or_else(|| value.to_owned(), |color| {
+            let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+            format!(
+                "#{:02x}{:02x}{:02x}{:02x}",
+                byte(srgb_encode(color.r)),
+                byte(srgb_encode(color.g)),
+                byte(srgb_encode(color.b)),
+                byte(color.a)
+            )
+        })
+    }
 }
 
 impl Item {
@@ -264,6 +285,17 @@ mod tests {
         let dark = tint(&palette, "#ffffff|ink-accent@0.5").unwrap();
         assert!((dark.a - 0.5).abs() < 0.002);
         assert_eq!(dark.alpha(1.), hex("#804020").unwrap());
+    }
+
+    #[test]
+    fn a_glyph_takes_a_mix_as_the_colour_it_makes() {
+        let mut tree = Tree::default();
+        tree.palette.extend(palette());
+        assert_eq!(tree.glyph_ink("ink-accent"), "#804020");
+        assert_eq!(tree.glyph_ink("#123456"), "#123456");
+        assert_eq!(tree.glyph_ink("ink-accent@0.5"), "#80402080");
+        assert_eq!(tree.glyph_ink("ink-accent+#804020@0.3"), "#804020ff");
+        assert_eq!(tree.glyph_ink("ink-text+ink-palette@0.5"), "#7f7f7fff");
     }
 
     #[test]

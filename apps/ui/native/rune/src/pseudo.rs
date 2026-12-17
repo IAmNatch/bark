@@ -217,6 +217,20 @@ impl Tree {
         el
     }
 
+    /// Whether `bob`'s arrow goes round: once as it is first drawn, and while the pointer is on the
+    /// `leans` part it is in, a few levels down.
+    pub(super) fn bobbing(&self, id: Id) -> bool {
+        fn holds(tree: &Tree, at: Id, id: Id, levels: u8) -> bool {
+            levels > 0
+                && tree.nodes.get(&at).is_some_and(|part| {
+                    part.children
+                        .iter()
+                        .any(|&child| child == id || holds(tree, child, id, levels - 1))
+                })
+        }
+        self.bobbing.contains_key(&id) || self.leaning.is_some_and(|part| holds(self, part, id, 5))
+    }
+
     /// Whether the pointer is on the `leans` part that `glyph` is drawn in.
     pub(super) fn leans(&self, glyph: Id) -> bool {
         self.leaning

@@ -6,10 +6,13 @@ import {
 	designatedRequirementOf,
 	feedUrlOf,
 	installProblem,
+	launchedAs,
 	offeredUpdate,
 	releasesFeed,
 	stepUpdate,
 	type UpdateEvent,
+	updatedCardOf,
+	updatedCardUrl,
 	zipUrlOf,
 } from "./updates.ts"
 
@@ -73,6 +76,50 @@ describe("stepUpdate", () => {
 	it("does not dismiss a check that is still running", () => {
 		const checking = run([{ _tag: "CheckStarted", manual: true }])
 		expect(stepUpdate(checking, { _tag: "Dismissed" })).toBe(checking)
+	})
+})
+
+describe("launchedAs", () => {
+	it("announces a release newer than the one that last ran here, until it is dismissed", () => {
+		const updated = launchedAs({ ranVersion: "0.2.0", updatedCard: null }, "0.2.1")
+		expect(updated).toEqual({ ranVersion: "0.2.1", updatedCard: "0.2.1" })
+		// The next launch of the same release keeps the card; once dismissed it does not come back.
+		expect(launchedAs(updated, "0.2.1")).toEqual(updated)
+		expect(launchedAs({ ...updated, updatedCard: null }, "0.2.1").updatedCard).toBeNull()
+	})
+
+	it("replaces a card not yet dismissed with the next update's", () => {
+		expect(launchedAs({ ranVersion: "0.2.1", updatedCard: "0.2.1" }, "0.3.0").updatedCard).toBe("0.3.0")
+	})
+
+	it("says nothing on a new install, an older release or a development build", () => {
+		expect(launchedAs({ ranVersion: null, updatedCard: null }, "0.2.1")).toEqual({
+			ranVersion: "0.2.1",
+			updatedCard: null,
+		})
+		expect(launchedAs({ ranVersion: "0.3.0", updatedCard: "0.3.0" }, "0.2.1").updatedCard).toBeNull()
+		const kept = { ranVersion: "0.2.1", updatedCard: "0.2.1" }
+		expect(launchedAs(kept, "dev")).toBe(kept)
+	})
+
+	it("announces the first release that keeps a version to a layout from before", () => {
+		expect(launchedAs({ ranVersion: "0.0.0", updatedCard: null }, "0.2.1").updatedCard).toBe("0.2.1")
+	})
+})
+
+describe("updatedCardOf", () => {
+	it("asks for a star until the row was pressed", () => {
+		const prefs = { ranVersion: "0.2.1", updatedCard: "0.2.1", starAsked: false }
+		expect(updatedCardOf(prefs)).toEqual({ version: "0.2.1", rows: ["WhatsNew", "Star"] })
+		expect(updatedCardOf({ ...prefs, starAsked: true })?.rows).toEqual(["WhatsNew"])
+		expect(updatedCardOf({ ...prefs, updatedCard: null })).toBeNull()
+	})
+
+	it("opens the release's notes and Bark's repository", () => {
+		expect(updatedCardUrl("WhatsNew", "0.2.1")).toBe(
+			"https://github.com/Makisuo/bark-releases/releases/tag/v0.2.1",
+		)
+		expect(updatedCardUrl("Star", "0.2.1")).toBe("https://github.com/Makisuo/bark")
 	})
 })
 

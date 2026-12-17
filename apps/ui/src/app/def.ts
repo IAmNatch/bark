@@ -14,6 +14,7 @@ import {
 	Rect,
 	SplitId,
 	TabId,
+	UpdatedCardRow,
 	WindowButton,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
@@ -90,6 +91,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	CompletedMeasureAppMenu: { menu: Schema.NullOr(AppMenu), anchor: Schema.NullOr(Rect) },
 	ClickedStopAgents: {},
 	ClickedRestartToUpdate: {},
+	ClickedDismissUpdatedCard: {},
+	ClickedUpdatedCardRow: { row: UpdatedCardRow },
 	ClickedGroupHeader: { id: GroupId },
 	ClickedCloseGroup: { id: GroupId },
 	ClickedModCommand: { profile: ProfileId, id: Schema.String, command: Schema.String },

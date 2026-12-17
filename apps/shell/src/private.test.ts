@@ -169,6 +169,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	confirmQuit: true,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" } as never,
 	siteSearches: [],
 	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },
