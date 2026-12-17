@@ -52,6 +52,9 @@ unsafe extern "C" {
     pub(super) fn bark_chromium_app();
     /// Hands Swift the function it sends Chromium's commands to.
     pub(super) fn bark_chromium_install(command: extern "C" fn(*const c_char, *mut c_void));
+    /// Sets Bark's Picture in Picture player for Chromium's videos, in `PictureInPicture.swift`, once
+    /// Chromium is up: a framework without Bark's patch keeps its own window.
+    pub(super) fn bark_chromium_picture_in_picture();
     /// Gives back the container Swift lent a page (`passRetained`), once Chromium is done with it.
     pub(super) fn bark_chromium_release(id: i64, view: *mut c_void);
     /// Takes Chromium's view out of a page's container, which ends its browser.
