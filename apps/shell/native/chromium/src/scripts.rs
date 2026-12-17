@@ -1,0 +1,446 @@
+//! The scripts Bark runs in every page: the media player's, its isolated world's, and blocking's.
+
+use super::*;
+
+/// The binding the media player's script tells the shell through (`media-page.ts`, `engine.ts`).
+pub(crate) const MEDIA_BINDING: &str = "__barkMedia";
+/// The longest media report the shell is given, as WebKit's pages give it.
+pub(crate) const MEDIA_REPORT_LIMIT: usize = 65536;
+
+/// Gives the page `id` the media player's script, in every document from its next on, with the binding it
+/// speaks through; then `next`, whether or not the page took it.
+pub(crate) fn install_media(id: i64, script: String, next: Box<dyn FnOnce(i64)>) {
+    // Chromium puts a binding in a document, and runs a document's scripts, only for an agent that has the
+    // page's runtime and page domains on.
+    devtools(
+        id,
+        "Runtime.enable",
+        json!({}),
+        Box::new(move |id, _| {
+            devtools(
+                id,
+                "Runtime.addBinding",
+                json!({ "name": MEDIA_BINDING }),
+                Box::new(move |id, _| {
+                    devtools(
+                        id,
+                        "Page.enable",
+                        json!({}),
+                        Box::new(move |id, _| {
+                            devtools(
+                                id,
+                                "Page.addScriptToEvaluateOnNewDocument",
+                                json!({ "source": script }),
+                                Box::new(move |id, _| install_blocking(id, true, next)),
+                            )
+                        }),
+                    )
+                }),
+            )
+        }),
+    );
+}
+
+/// The binding Bark's isolated world tells the shell through (`isolated-page.ts`): Chromium gives it to
+/// that world alone, so the page's own scripts cannot call it.
+pub(crate) const ISOLATED_BINDING: &str = "__barkIsolated";
+/// Bark's isolated world in each frame, as both engines name it.
+pub(crate) const ISOLATED_WORLD: &str = "bark-isolated";
+
+thread_local! {
+    /// Each page's execution contexts of Bark's isolated world, as Chromium says they come and go: the
+    /// only ones whose call of the isolated world's binding is heard.
+    pub(crate) static ISOLATED_CONTEXTS: RefCell<HashMap<i64, HashSet<i64>>> = RefCell::default();
+}
+
+/// Hears what Chromium says of page `id`'s execution contexts, to know its isolated world's.
+pub(crate) fn isolated_contexts(id: i64, method: &str, params: &Value) {
+    ISOLATED_CONTEXTS.with_borrow_mut(|contexts| match method {
+        "Runtime.executionContextCreated" => {
+            let context = &params["context"];
+            if context["name"].as_str() == Some(ISOLATED_WORLD)
+                && let Some(made) = context["id"].as_i64()
+            {
+                contexts.entry(id).or_default().insert(made);
+            }
+        }
+        "Runtime.executionContextDestroyed" => {
+            if let (Some(known), Some(gone)) =
+                (contexts.get_mut(&id), params["executionContextId"].as_i64())
+            {
+                known.remove(&gone);
+            }
+        }
+        "Runtime.executionContextsCleared" => {
+            contexts.remove(&id);
+        }
+        _ => (),
+    })
+}
+
+/// Whether the context `called` from is one of page `id`'s isolated world's.
+pub(crate) fn in_isolated_world(id: i64, called: Option<i64>) -> bool {
+    called.is_some_and(|called| {
+        ISOLATED_CONTEXTS.with_borrow(|contexts| {
+            contexts
+                .get(&id)
+                .is_some_and(|known| known.contains(&called))
+        })
+    })
+}
+
+/// Gives the page `id` Bark's isolated world in every document from its next on, its script, and the
+/// binding that world alone has; then `next`, whether or not the page took them. Only the page's main
+/// target hears it: a cross-origin frame Chromium puts in a process of its own has none of it.
+pub(crate) fn install_isolated(id: i64, script: Option<String>, next: Box<dyn FnOnce(i64)>) {
+    let Some(script) = script else {
+        return next(id);
+    };
+    // A click the shell won't answer stays the engine's.
+    #[cfg(not(target_os = "macos"))]
+    if !hears_presses() {
+        return next(id);
+    }
+    // Its own runtime and page domains, whatever else the page has on: the contexts it is told of are
+    // how a call of the binding is known to be the world's (`in_isolated_world`).
+    devtools(
+        id,
+        "Runtime.enable",
+        json!({}),
+        Box::new(move |id, _| {
+            devtools(
+                id,
+                "Page.enable",
+                json!({}),
+                Box::new(move |id, _| {
+                    devtools(
+                        id,
+                        "Runtime.addBinding",
+                        json!({ "name": ISOLATED_BINDING, "executionContextName": ISOLATED_WORLD }),
+                        Box::new(move |id, _| {
+                            devtools(
+                                id,
+                                "Page.addScriptToEvaluateOnNewDocument",
+                                json!({ "source": script, "worldName": ISOLATED_WORLD }),
+                                Box::new(move |id, _| next(id)),
+                            )
+                        }),
+                    )
+                }),
+            )
+        }),
+    );
+}
+
+/// Runs Bark's isolated world's script in the page's document that came before it was installed, in that
+/// world of its main frame.
+pub(crate) fn run_isolated(id: i64, script: String) {
+    devtools(
+        id,
+        "Page.getFrameTree",
+        json!({}),
+        Box::new(move |id, tree| {
+            let Some(frame) = tree
+                .ok()
+                .and_then(|tree| tree.pointer("/frameTree/frame/id").cloned())
+            else {
+                return;
+            };
+            devtools(
+                id,
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": ISOLATED_WORLD }),
+                Box::new(move |id, made| {
+                    let Some(context) = made
+                        .ok()
+                        .and_then(|made| made.get("executionContextId").and_then(Value::as_i64))
+                    else {
+                        return;
+                    };
+                    devtools(
+                        id,
+                        "Runtime.evaluate",
+                        json!({ "expression": script, "contextId": context }),
+                        Box::new(|_, _| {}),
+                    );
+                }),
+            )
+        }),
+    );
+}
+
+/// What Bark's isolated world said (`isolated-page.ts`): the link under the pointer, or a click Bark
+/// answers itself (`link-page.ts`), or a link a person dropped at the page's edge for Split View
+/// (`split-link-page.ts`, which says it from the main frame alone), as the page's `Message` on the shell's
+/// channel for it.
+pub(crate) fn isolated_said(id: i64, said: &str) {
+    if said.len() > MEDIA_REPORT_LIMIT {
+        return;
+    }
+    let Ok(said) = serde_json::from_str::<Value>(said) else {
+        return;
+    };
+    let channel = match said.get("channel").and_then(Value::as_str) {
+        Some("link") => "bark:link",
+        Some("splitLink") => "bark:split-link",
+        _ => return,
+    };
+    if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
+        emit(
+            "Message",
+            id,
+            json!({ "channel": channel, "payload": report }),
+        )
+    }
+}
+
+/// The scripts every page's documents run for Bark's ad and tracker blocking, in the page's world and in
+/// Bark's own (`page-script.ts`), each "" for none: one pair for the process, whichever thread the shell's
+/// command came in on.
+pub(crate) static BLOCKING_SCRIPTS: std::sync::Mutex<(String, String)> =
+    std::sync::Mutex::new((String::new(), String::new()));
+
+/// The world the hiding script runs in: the page's own scripts see none of its rules.
+pub(crate) const BLOCKING_WORLD: &str = "Bark blocking";
+
+/// The blocking scripts with the world each runs in, none in the page's and Bark's otherwise, each made to
+/// do nothing in a page whose site is one of `paused`.
+pub(crate) fn blocking_scripts(paused: &[String]) -> Vec<(String, Option<&'static str>)> {
+    let (page, isolated) = BLOCKING_SCRIPTS.lock().map(|held| held.clone()).unwrap_or_default();
+    [(page, None), (isolated, Some(BLOCKING_WORLD))]
+        .into_iter()
+        .filter(|(script, _)| !script.is_empty())
+        .map(|(script, world)| (unless_paused(&script, paused), world))
+        .collect()
+}
+
+/// `script`, run only in a document whose page is on none of the `paused` sites or a site under one, as
+/// `blocking::paused` reads them. The page is the top document's, which a frame knows by its ancestors'
+/// origins. The sites stay in the script's own scope: the page's scripts can neither read nor change them,
+/// and run only after it.
+pub(crate) fn unless_paused(script: &str, paused: &[String]) -> String {
+    if paused.is_empty() {
+        return script.to_owned();
+    }
+    let sites = serde_json::to_string(paused).unwrap_or_else(|_| "[]".to_owned());
+    format!(
+        "(() => {{ const paused = {sites}; let where = location; \
+         const above = location.ancestorOrigins; \
+         try {{ if (above && above.length > 0) where = new URL(above[above.length - 1]); }} catch {{}} \
+         const host = where.hostname.toLowerCase().replace(/^\\[|\\]$/g, \"\").replace(/\\.$/, \"\"); \
+         if (/^https?:$/.test(where.protocol) && \
+           paused.some((site) => host === site || host.endsWith(\".\" + site))) return; \
+         {script}\n}})()"
+    )
+}
+
+/// Gives each page the blocking scripts again where its profile's paused sites are not what its scripts
+/// were made for, or every page when `all`.
+pub(crate) fn refresh_blocking(all: bool) {
+    let ids: Vec<i64> = with(|state| {
+        state
+            .pages
+            .iter()
+            .filter(|(_, page)| all || blocking::paused_sites(&page.profile) != page.blocking_paused)
+            .map(|(id, _)| *id)
+            .collect()
+    })
+    .unwrap_or_default();
+    for id in ids {
+        install_blocking(id, false, Box::new(|_| {}));
+    }
+}
+
+/// The shell's ad and tracker blocking (`op: "blocking"`): its rules from now on, for every request, and
+/// its scripts for every page's next document.
+pub(crate) fn set_blocking(cmd: &Value) {
+    blocking::set(cmd);
+    let scripts = (
+        string(cmd, "pageScript").unwrap_or_default(),
+        string(cmd, "isolatedScript").unwrap_or_default(),
+    );
+    let changed = BLOCKING_SCRIPTS
+        .lock()
+        .map(|mut held| std::mem::replace(&mut *held, scripts.clone()) != scripts)
+        .unwrap_or(false);
+    refresh_blocking(changed);
+}
+
+/// The sites each profile paused blocking on changed, and nothing else (`op: "blockingPaused"`): the pages
+/// of those profiles have scripts made for the new sites. The shell reloads the page it paused, which waits
+/// for its scripts to change.
+pub(crate) fn set_blocking_paused(cmd: &Value) {
+    blocking::set_paused(cmd);
+    refresh_blocking(false);
+}
+
+/// Gives the page `id` the blocking scripts as they are now, made for its profile's paused sites, in place
+/// of any it had; then `next`, whether or not the page took them. Its media player's script put the page's agent on
+/// already (`install_media`).
+///
+/// `now` also runs them in the documents the page has, for a page's first: Chromium makes a new page's
+/// renderer only for its first navigation, and answers its agent only then, so the first document has
+/// started before the scripts are in.
+pub(crate) fn install_blocking(id: i64, now: bool, next: Box<dyn FnOnce(i64)>) {
+    // A change under way takes this one up when it is done.
+    let busy = with(|state| {
+        state.pages.get_mut(&id).map(|page| {
+            if page.blocking_busy {
+                page.blocking_again = true;
+            }
+            std::mem::replace(&mut page.blocking_busy, true)
+        })
+    })
+    .flatten();
+    if busy != Some(false) {
+        return next(id);
+    }
+    let Some((old, paused)) = with(|state| {
+        state.pages.get_mut(&id).map(|page| {
+            page.blocking_paused = blocking::paused_sites(&page.profile);
+            (std::mem::take(&mut page.blocking_scripts), page.blocking_paused.clone())
+        })
+    })
+    .flatten() else {
+        return next(id);
+    };
+    let scripts = blocking_scripts(&paused);
+    let done = move |id: i64, identifiers: Vec<String>| {
+        let after = with(|state| {
+            state.pages.get_mut(&id).map(|page| {
+                page.blocking_scripts = identifiers;
+                page.blocking_busy = false;
+                let again = std::mem::take(&mut page.blocking_again);
+                (again, page.blocking_reload.take(), page.browser.clone())
+            })
+        })
+        .flatten();
+        next(id);
+        let Some((again, reload, browser)) = after else { return };
+        if again {
+            // The scripts changed again: the reload waits for those too.
+            with(|state| state.pages.get_mut(&id).map(|page| page.blocking_reload = reload));
+            install_blocking(id, false, Box::new(|_| {}));
+        } else if reload == Some(true) {
+            browser.reload_ignore_cache()
+        } else if reload == Some(false) {
+            browser.reload()
+        }
+    };
+    remove_scripts(
+        id,
+        old,
+        Box::new(move |id| add_scripts(id, scripts, now, Vec::new(), Box::new(done))),
+    );
+}
+
+/// Takes the scripts `identifiers` out of the page's next documents, one after another; then `next`.
+pub(crate) fn remove_scripts(id: i64, mut identifiers: Vec<String>, next: Box<dyn FnOnce(i64)>) {
+    let Some(identifier) = identifiers.pop() else {
+        return next(id);
+    };
+    devtools(
+        id,
+        "Page.removeScriptToEvaluateOnNewDocument",
+        json!({ "identifier": identifier }),
+        Box::new(move |id, _| remove_scripts(id, identifiers, next)),
+    )
+}
+
+/// Puts `scripts` in the page's next documents, each in its world, one after another; then `done` with
+/// the identifier of each it took.
+pub(crate) fn add_scripts(
+    id: i64,
+    mut scripts: Vec<(String, Option<&'static str>)>,
+    now: bool,
+    mut added: Vec<String>,
+    done: Box<dyn FnOnce(i64, Vec<String>)>,
+) {
+    if scripts.is_empty() {
+        return done(id, added);
+    }
+    let (source, world) = scripts.remove(0);
+    let mut params = json!({ "source": source, "runImmediately": now });
+    if let Some(world) = world {
+        params["worldName"] = json!(world);
+    }
+    devtools(
+        id,
+        "Page.addScriptToEvaluateOnNewDocument",
+        params,
+        Box::new(move |id, answer| {
+            if let Some(identifier) = answer
+                .ok()
+                .and_then(|value| value.get("identifier").and_then(Value::as_str).map(str::to_owned))
+            {
+                added.push(identifier);
+            }
+            add_scripts(id, scripts, now, added, done)
+        }),
+    )
+}
+
+/// What the media player's script said, as the page's `Message` on the channel it names. The page's own
+/// scripts can call the binding too, so the shell decodes what it says before using it.
+pub(crate) fn media_said(id: i64, said: &str) {
+    if said.len() > MEDIA_REPORT_LIMIT {
+        return;
+    }
+    let Ok(said) = serde_json::from_str::<Value>(said) else {
+        return;
+    };
+    match said.get("channel").and_then(Value::as_str) {
+        Some("media") => {
+            if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:media", "payload": report }),
+                )
+            }
+        }
+        // A frame inside the page: whether it plays something a player is for (`media-page.ts`).
+        Some("frameMedia") => {
+            if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:frame-media", "payload": report }),
+                )
+            }
+        }
+        Some("backToTab") => emit(
+            "Message",
+            id,
+            json!({ "channel": "bark:back-to-tab", "payload": null }),
+        ),
+        // Whether a frame is heard (`sound.rs`).
+        Some("sound") => sound::said(id, said.get("payload")),
+        // Widevine failing in a frame (`widevine-page.ts`), for the shell to move the site to WebKit.
+        Some("widevine") => {
+            if let Some(failure) = said.get("payload").filter(|failure| failure.is_object()) {
+                emit(
+                    "Message",
+                    id,
+                    json!({ "channel": "bark:widevine", "payload": failure }),
+                )
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Runs the media player's `call` with `argument` through its script in the page, as a person's press:
+/// a page's handler may play, which Chromium lets only a gesture do.
+pub(crate) fn media_call(id: i64, call: &str, argument: Value) {
+    let expression = format!(
+        "(() => {{ const run = window[Symbol.for({})]; if (typeof run === 'function') run({argument}) }})()",
+        json!(format!("bark.{call}")),
+    );
+    devtools(
+        id,
+        "Runtime.evaluate",
+        json!({ "expression": expression, "userGesture": true }),
+        Box::new(|_, _| {}),
+    );
+}
