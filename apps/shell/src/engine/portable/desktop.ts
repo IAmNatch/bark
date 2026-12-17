@@ -108,10 +108,19 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 			const beforeQuit: Array<() => void> = []
 			const willQuit: Array<() => void> = []
 			const asking: Array<() => void> = []
+			/** How many questions are showing (`isAsking`). */
+			let questions = 0
 			/** Tells what listens (`asking`) that a question is about to show. */
 			const aboutToAsk = () => {
 				for (const listener of asking) listener()
 			}
+			/** `question`, told of first (`asking`) and counted while it shows. */
+			const counted = <A>(question: () => Effect.Effect<A>) =>
+				Effect.suspend(() => {
+					aboutToAsk()
+					questions++
+					return question().pipe(Effect.ensuring(Effect.sync(() => questions--)))
+				})
 			const held: Array<Effect.Effect<void>> = []
 			let quitting = false
 			/** The quit under way has gone ahead: what it held for is done, and the host was told. */
@@ -186,21 +195,17 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				popupAppMenu: () => {},
 				choose: host.choose ?? (() => Effect.succeedNone),
 				ask: (window, box) =>
-					Effect.suspend(() => {
-						aboutToAsk()
-						return host.ask ? host.ask(window, box) : Effect.succeed(box.cancelButton ?? 0)
-					}),
+					counted(() => (host.ask ? host.ask(window, box) : Effect.succeed(box.cancelButton ?? 0))),
 				askNow: (window, box) => {
 					aboutToAsk()
 					return host.askNow ? host.askNow(window, box) : (box.cancelButton ?? 0)
 				},
 				askWithCheckbox: (window, box, checkbox) =>
-					Effect.suspend(() => {
-						aboutToAsk()
-						return host.askWithCheckbox
+					counted(() =>
+						host.askWithCheckbox
 							? host.askWithCheckbox(window, box, checkbox)
-							: Effect.succeed({ button: box.cancelButton ?? 0, checked: false })
-					}),
+							: Effect.succeed({ button: box.cancelButton ?? 0, checked: false }),
+					),
 				pickFile: host.pickFile ?? (() => Effect.succeedNone),
 				share: host.share ?? (() => {}),
 				writeText: (value) => chrome.send({ op: "clipboard", value, id: 0 }),
@@ -226,6 +231,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					host.quits?.answered(false)
 				},
 				asking: (listener) => void asking.push(listener),
+				isAsking: () => questions > 0,
 				beforeQuit: (listener) => void beforeQuit.push(listener),
 				willQuit: (listener) => void willQuit.push(listener),
 				holdQuit: (work) => void held.push(work),

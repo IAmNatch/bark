@@ -1865,7 +1865,7 @@ describe("A portable host's quit", () => {
 			}),
 		))
 
-	it("tells what listens that a question is about to show, before it shows", () =>
+	it("tells what listens that a question is about to show, and says none shows once it is answered", () =>
 		withBrowser((browser, _memory, _engine, _root, desktop) =>
 			Effect.gen(function* () {
 				const told: Array<string> = []
@@ -1876,10 +1876,12 @@ describe("A portable host's quit", () => {
 					buttons: ["Leave", "Stay"],
 				} as const
 				const window = browser.window
+				expect(desktop.isAsking()).toBe(false)
 				expect(yield* desktop.ask(window, box)).toBe(0)
 				desktop.askNow(window, box)
 				yield* desktop.askWithCheckbox(window, box, "Don't ask again")
 				expect(told).toEqual(["asking", "asking", "asking"])
+				expect(desktop.isAsking()).toBe(false)
 			}),
 		))
 })

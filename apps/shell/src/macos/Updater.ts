@@ -117,11 +117,22 @@ export const MacUpdater = Layer.effect(
 		let keeping = false
 		/** The stand-in's process, showing the window's frame from `HANDOFF_DIR` over it as Bark quits. */
 		let standIn: number | undefined
-		/** Ends the stand-in, by its folder (`--hold`), so the window under it is seen again. */
+		/**
+		 * Removes the kept frame, and with it the stand-in (`--hold`). Never throws: it runs as Bark quits and
+		 * as it asks, and the stand-in may be writing in the folder as it goes, so it is tried again then.
+		 */
+		const removeFrame = () => {
+			try {
+				rmSync(HANDOFF_DIR, { recursive: true, force: true, maxRetries: 3 })
+			} catch {
+				// Left: the new Bark opens behind no frame without a stand-in holding it (`RuneHandoff`).
+			}
+		}
+		/** Ends the stand-in, so the window under it is seen again. */
 		const dropStandIn = () => {
 			if (standIn === undefined) return
 			standIn = undefined
-			rmSync(HANDOFF_DIR, { recursive: true, force: true })
+			removeFrame()
 		}
 		const listeners = new Set<() => void>()
 		let state: UpdateState = {
@@ -309,7 +320,8 @@ export const MacUpdater = Layer.effect(
 			if (!restartAsked) return install(false)
 			const pid = standIn
 			if (pid === undefined || !existsSync(join(HANDOFF_DIR, HELD_FILE))) {
-				dropStandIn()
+				standIn = undefined
+				removeFrame()
 				return install(true)
 			}
 			install(true, { dir: HANDOFF_DIR, pid })
@@ -353,7 +365,8 @@ export const MacUpdater = Layer.effect(
 				void runFork(
 					Effect.gen(function* () {
 						dropStandIn()
-						if (yield* keepFrame) {
+						// A question already showing is not hidden: the restart goes on without the frame.
+						if ((yield* keepFrame) && !desktop.isAsking()) {
 							// Quit meanwhile (⌘Q): Bark is going already, without the frame.
 							if (installing)
 								return yield* fs.remove(HANDOFF_DIR, { recursive: true, force: true })
@@ -368,6 +381,9 @@ export const MacUpdater = Layer.effect(
 							if (standIn !== undefined) yield* standInShown
 						}
 						desktop.quit()
+						// The quit waits on a question that was showing already (a tab closing asks "Leave
+						// site?"), or was refused for it: none asks anew to take the stand-in down.
+						if (!installing && desktop.isAsking()) dropStandIn()
 					}).pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => (keeping = false)))),
 				)
 			},

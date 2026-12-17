@@ -197,6 +197,8 @@ export interface DesktopDefinition {
 	 * the question shows: what covers the window then goes, so it is seen.
 	 */
 	readonly asking: (listener: () => void) => void
+	/** Whether a question (`ask`, `askWithCheckbox`) is showing now. */
+	readonly isAsking: () => boolean
 	/** Called as the app starts to quit, before its windows close. */
 	readonly beforeQuit: (listener: () => void) => void
 	/** Called once the app's windows are closed and it is about to quit. */
