@@ -1,4 +1,5 @@
 /** State delivery through Effect UI, the pipe and Rune's on_frame_drawn acknowledgment. */
+import { encodeLine } from "./Wire.ts"
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
@@ -275,7 +276,7 @@ const bench = Effect.gen(function* () {
 	let bytes = 0
 	let nodes = 0
 	yield* mountShell((patch) => {
-		const line = "patch " + JSON.stringify(patch) + "\n"
+		const line = encodeLine({ _tag: "Patch", patch }) + "\n"
 		bytes = Buffer.byteLength(line)
 		nodes = patch.put.length
 		sent++

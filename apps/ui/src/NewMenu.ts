@@ -26,6 +26,7 @@ import { isMac, shortcutKeys } from "./keys.ts"
 import { closeOverlay, finishExit, NEW_MENU_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 /** The menu's rows in groups, a rule between each; New Tab is last, nearest the plus. */
 const GROUPS: ReadonlyArray<ReadonlyArray<{ readonly id: ActionId; readonly glyph: Glyph }>> = [
@@ -95,7 +96,7 @@ const Row = (h: H, browser: BrowserState, index: number, highlighted: number | n
 	const keys = shortcutOf(row.id, browser.keyBindings)
 	const enabled = actionAvailable(row.id, browser)
 	return h.button
-		.class("new-menu-row", highlighted === index && "highlighted")
+		.class(NativeClass.newMenuRow, highlighted === index && "highlighted")
 		.attrs({ role: "menuitem", tabindex: "-1" })
 		.disabled(!enabled)
 		.on("click", NewMenuMessage.ClickedRow({ id: row.id }))
@@ -114,7 +115,7 @@ const Row = (h: H, browser: BrowserState, index: number, highlighted: number | n
 const Menu = (h: H, browser: BrowserState, highlighted: number | null, leaving: boolean) => {
 	let offset = 0
 	return h.div
-		.class("new-menu")
+		.class(NativeClass.newMenu)
 		.attrs({ role: "menu", "aria-label": "New", inert: leaving ? "" : undefined })
 		.children(
 			GROUPS.flatMap((group, groupIndex) => {
@@ -194,11 +195,11 @@ const NewMenuNoDeps = NewMenuDef.make({
 		const leaving = anchorOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const anchor = anchorOf(browser)
-		if (browser === null || anchor === null) return h.div.class("new-menu-layer")
+		if (browser === null || anchor === null) return h.div.class(NativeClass.newMenuLayer)
 		return h.div
-			.class("new-menu-layer", leaving && "leaving")
+			.class(NativeClass.newMenuLayer, leaving && NativeClass.leaving)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", NewMenuMessage.PressedOutside()),
+				h.div.class(NativeClass.siteBackdrop).on("pointerdown", NewMenuMessage.PressedOutside()),
 				Menu(h, browser, leaving ? null : model.highlighted, leaving),
 			)
 	},

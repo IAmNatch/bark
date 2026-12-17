@@ -20,6 +20,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const FindBarMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -88,7 +89,7 @@ const StepButton = (h: H, glyph: Glyph, label: string, enabled: boolean) =>
 const Bar = (h: H, model: FindBarModel, found: Find) => {
 	const searched = model.query !== ""
 	return h.div
-		.class("find-bar")
+		.class(NativeClass.findBar)
 		.attrs({ role: "search", "aria-label": "Find in Page" })
 		.children(
 			Icon(h, "search"),
@@ -179,7 +180,7 @@ const FindBarNoDeps = FindBarDef.make({
 		const browser = open ? model.browser : model.leaving
 		const found = findOf(browser)
 		if (browser === null || found === null) return h.div.class("find-layer")
-		return h.div.class("find-layer", !open && "leaving").children(Bar(h, model, found))
+		return h.div.class("find-layer", !open && NativeClass.leaving).children(Bar(h, model, found))
 	},
 })
 

@@ -26,6 +26,7 @@
 //!   opacity it is drawn at then: less than 1 for a part that is only offered.
 //! - `yields`: a line that fades out over its last points while its hover group is pointed at,
 //!   when a part follows it there (`mask-image` on the line under a button that appears).
+use super::contract::cls;
 use super::{Id, Item, Tree, paint};
 use rune::{Color, El, Spring, col};
 use std::sync::LazyLock;
@@ -328,7 +329,7 @@ impl Tree {
             row: holder(&|node| node.attrs.contains_key("hot")),
             shown: if ring { holder(&|node| node.attrs.contains_key("reveal")) } else { None },
             ring,
-            address: ring && holder(&|node| node.class("address")).is_some(),
+            address: ring && holder(&|node| node.class(cls::ADDRESS)).is_some(),
         };
         if *TRACED && (next.at, next.ring) != (self.keyed.at, self.keyed.ring) {
             println!(

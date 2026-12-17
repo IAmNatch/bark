@@ -1,9 +1,10 @@
+use super::contract::cls;
 use super::{Item, Tree};
 use serde_json::{Value, json};
 
 impl Item {
     pub(super) fn drop_value(&self) -> Option<&'static str> {
-        let value = if self.class("split-panes") {
+        let value = if self.class(cls::SPLIT_PANES) {
             "split-panes"
         } else if self.tokens("events")("drop") {
             ""

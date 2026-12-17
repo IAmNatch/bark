@@ -33,6 +33,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const EditorMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -89,7 +90,7 @@ const Choice = (h: H, profile: Profile, icon: ProfileIcon, label: string) =>
 
 const Editor = (h: H, profile: Profile, draft: string | null) =>
 	h.div
-		.class("icon-picker")
+		.class(NativeClass.iconPicker)
 		.attrs({ role: "dialog", "aria-label": `Edit ${profile.name}` })
 		.children(
 			h.label.class("icon-picker-title").children(
@@ -187,8 +188,8 @@ const EditorNoDeps = EditorDef.make({
 		const leaving = openFor(model.browser) === null
 		const open = openFor(leaving ? model.leaving : model.browser)
 		if (open === null) return h.div.class("icon-picker-layer")
-		return h.div.class("icon-picker-layer", leaving && "leaving").children(
-			h.div.class("site-backdrop").on("pointerdown", EditorMessage.PressedOutside()),
+		return h.div.class("icon-picker-layer", leaving && NativeClass.leaving).children(
+			h.div.class(NativeClass.siteBackdrop).on("pointerdown", EditorMessage.PressedOutside()),
 			// A point for the editor to sit by: above it, or below it when there is no room above.
 			h.span.class("icon-picker-anchor").attr("aria-hidden", "true"),
 			Editor(h, open.profile, model.draft),

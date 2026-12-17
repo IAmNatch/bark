@@ -4,8 +4,8 @@ import { siteTurn, themedSitePaint } from "../site-paint.ts"
 import { averageColor, blendedColors, shownTheme } from "../theme.ts"
 
 /**
- * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: every
- * `.arc-*` rule of `styles.css`, part by part, with the sizes, colours and shadows that rule has. Its
+ * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: a recipe
+ * for every `.arc-*` part, with its sizes, colours and shadows. Its
  * surface is the site surface in the theme's scheme and colour, as every other sheet Rune draws; the cards
  * keep the colours of the browsers they bring in, and the Import key its cedar.
  */

@@ -1,4 +1,5 @@
 import { styled } from "../presentation.ts"
+import { nativeAttributes } from "../rune/native-contract.ts"
 import { providerControl, type ModView, type ProfileId } from "@bark/protocol"
 import { listingFor } from "../mods/store.ts"
 import { ModFrame } from "./Widget.ts"
@@ -41,6 +42,13 @@ export const SidebarMods = (
 			} = mod
 			const listing = listingFor(id)
 			const widget = mod.manifest.ui?.sidebar ?? sidebar?.widget
+			// A feed of several rows numbers them, a little apart.
+			const numbered = (index: number) =>
+				nativeAttributes(
+					rows.length > 1
+						? { marker: String(index + 1), "margin-top": index > 0 ? "3" : undefined }
+						: {},
+				)
 			return styled(h.section, { background: "key", radius: 10, padding: "xs" })
 				.key(JSON.stringify([profile, id]))
 				.class("sidebar-mod", rows.length > 1 && "mod-list")
@@ -75,11 +83,16 @@ export const SidebarMods = (
 								!rows.length &&
 								h.div.class("mod-row", "mod-pending").children("Refreshing…"),
 					!widget &&
-						rows.map(({ text, url }) =>
+						rows.map(({ text, url }, index) =>
 							url === null
-								? h.div.class("mod-row").attr("title", text).children(text)
+								? h.div
+										.class("mod-row")
+										.attr("title", text)
+										.attrs(numbered(index))
+										.children(text)
 								: h.button
 										.class("mod-row")
+										.attrs(numbered(index))
 										.attr("title", `${text}\n${url}`)
 										.on("click", AppMessage.ClickedModLink({ profile, id, url }))
 										.children(text),

@@ -1,7 +1,7 @@
 /**
  * The sidebar's tabs natively: the profile's name, the Favorites grid, the Pinned rows and their folders,
- * the live folders, the divider, New Tab and Today with its groups and splits. Each recipe is the CSS rule
- * for the same part (`web/styles.css`); `Styles.ts` compiles them with the rest.
+ * the live folders, the divider, New Tab and Today with its groups and splits, one recipe for each class.
+ * `Styles.ts` compiles them with the rest.
  */
 import { Option, Schema } from "effect"
 import { type Hsl, hexOfHsl, rgbOf, ThemeColor } from "@bark/protocol"

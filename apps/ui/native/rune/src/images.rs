@@ -10,6 +10,7 @@
 //! than its part is resampled to the part's size here, so it is sharp there and costs a
 //! tile's memory, not a poster's. One that moves is stilled on its first frame, as in a
 //! browser's tab strip: a row of spinning icons would redraw the sidebar for ever.
+use super::contract::cls;
 use super::{HashMap, Id, Item};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, RgbaImage};
@@ -128,7 +129,7 @@ fn slot(item: &Item) -> Option<[f32; 2]> {
 }
 
 fn covers(item: &Item) -> bool {
-    item.attrs.get("fit").is_some_and(|fit| fit == "cover") || item.class("page-waking-snapshot")
+    item.attrs.get("fit").is_some_and(|fit| fit == "cover") || item.class(cls::PAGE_WAKING_SNAPSHOT)
 }
 
 /// The size to resample a picture `width` by `height` to: what it fills of its part where it

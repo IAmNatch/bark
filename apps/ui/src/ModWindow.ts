@@ -4,6 +4,7 @@ import { Html } from "@effect/ui/html"
 import { Schema, Stream } from "effect"
 import { ModFrame } from "./app/Widget.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const Message = UiSchema.TaggedEnum({ Changed: { state: BrowserState } })
 
@@ -28,7 +29,7 @@ export const ModWindow = Html.component({
 		const mod = browser?.mods.find((each) => each.manifest.id === h.props.id)
 		const entry = modCommand(mod, h.props.command)
 		return h.div
-			.class("mod-window")
+			.class(NativeClass.modWindow)
 			.children(
 				h.div
 					.class(

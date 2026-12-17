@@ -34,6 +34,7 @@ import {
 import { finishExit, MENU_EXIT_MS, silent, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const MenuMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -84,7 +85,7 @@ const Row = (h: H, row: MenuEntry, level: number, index: number, cursor: MenuCur
 	const item = (label: string, enabled: boolean, checked: boolean | null, submenu: boolean) => {
 		const button = h.button
 			.ref(MenuRow.at(rowKey(level, index)))
-			.class("bark-menu-row", highlighted && "highlighted")
+			.class(NativeClass.barkMenuRow, highlighted && "highlighted")
 			.attrs({ role: checked === null ? "menuitem" : "menuitemradio", tabindex: "-1" })
 		const marked = checked === null ? button : button.attr("aria-checked", String(checked))
 		const opening = submenu
@@ -115,7 +116,7 @@ const Row = (h: H, row: MenuEntry, level: number, index: number, cursor: MenuCur
 const Column = (h: H, menu: OpenMenu, column: MenuColumn, cursor: MenuCursor | null) =>
 	h.div
 		.key(`${column.level}`)
-		.class("bark-menu", column.level > 0 && "submenu")
+		.class(NativeClass.barkMenu, column.level > 0 && "submenu")
 		.attrs({
 			role: "menu",
 			"data-height": String(columnHeight(column.rows)),
@@ -231,11 +232,11 @@ const MenuNoDeps = MenuDef.make({
 		const leaving = menuOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const menu = menuOf(browser)
-		if (browser === null || menu === null) return h.div.class("bark-menu-layer")
+		if (browser === null || menu === null) return h.div.class(NativeClass.barkMenuLayer)
 		const cursor = leaving ? null : cursorOf(model)
-		return h.div.class("bark-menu-layer", leaving && "leaving").children(
+		return h.div.class(NativeClass.barkMenuLayer, leaving && NativeClass.leaving).children(
 			h.div
-				.class("bark-menu-backdrop")
+				.class(NativeClass.barkMenuBackdrop)
 				.on("pointerdown", MenuMessage.PressedOutside())
 				.on("contextmenu", MenuMessage.PressedOutside(), { preventDefault: true }),
 			columnsOf(menu, leaving ? [] : model.trail).map((column) => Column(h, menu, column, cursor)),

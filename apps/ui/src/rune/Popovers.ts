@@ -1,7 +1,6 @@
 /**
  * What floats on the web's site surface: the site controls with their boost section, the permission
- * and sign-in prompts under the address, Bark's own menus and the find bar. Each recipe is the
- * `styles.css` rule for the same class, in the same measures.
+ * and sign-in prompts under the address, Bark's own menus and the find bar, a recipe for each class.
  */
 import type { BrowserState } from "@bark/protocol"
 import { MENU_MARGIN, MENU_ROW_HEIGHT, MENU_WIDTH } from "../menu-nav.ts"

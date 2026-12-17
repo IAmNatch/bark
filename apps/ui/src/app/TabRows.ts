@@ -24,6 +24,7 @@ import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
 import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
+import { NativeClass, DRAG_HANDLE } from "../rune/native-contract.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
@@ -266,7 +267,8 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 		tab.tint,
 	).children(
 		h.button
-			.class("favorite-select")
+			.class(NativeClass.favoriteSelect)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: titleOf(tab),
 				"aria-label": titleOf(tab),
@@ -341,7 +343,7 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 		h.li
 			.key(tab.id)
 			.class(
-				"tab",
+				NativeClass.tab,
 				tab.id === pane.activeTabId && "active",
 				pane.picks.includes(tab.id) && "picked",
 				tab.id === pane.openedBehind && "behind",
@@ -387,7 +389,12 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 	return [
 		pin !== null && PinHome(h, tab, pin, homing),
 		h.button
-			.class("tab-select", pin !== null && "away", pane.picks.includes(tab.id) && "in-picks")
+			.class(
+				NativeClass.tabSelect,
+				pin !== null && "away",
+				pane.picks.includes(tab.id) && NativeClass.inPicks,
+			)
+			.attrs(DRAG_HANDLE)
 			.attrs({ title: tab.url, "aria-current": tab.id === pane.shownTabId ? "page" : undefined })
 			.attr("data-select-tab", tab.id)
 			.on("click", clickedTab(tab.id))
@@ -400,10 +407,10 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 					? h.span
 							.class("tab-text")
 							.children(
-								h.span.class("tab-title").children(title),
+								h.span.class(NativeClass.tabTitle).children(title),
 								h.span.class("tab-subtitle").children("Back to Pinned URL"),
 							)
-					: h.span.class("tab-title").children(title),
+					: h.span.class(NativeClass.tabTitle).children(title),
 				drivenOf(pane, tab) && AgentMark(h),
 			),
 		TabSound(h, tab),
@@ -478,15 +485,16 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 		h.li
 			.key(tab.id)
 			.class(
-				"split-part",
-				tab.id === pane.activeTabId && "focused",
+				NativeClass.splitPart,
+				tab.id === pane.activeTabId && NativeClass.focused,
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 			),
 		tab,
 	).children(
 		h.button
-			.class("tab-select", pane.picks.includes(tab.id) && "in-picks")
+			.class(NativeClass.tabSelect, pane.picks.includes(tab.id) && NativeClass.inPicks)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: tab.url,
 				"aria-label": titleOf(tab),
@@ -496,7 +504,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 			.on("click", clickedTab(tab.id))
 			.children(
 				Favicon(h, tab),
-				h.span.class("tab-title").children(titleOf(tab)),
+				h.span.class(NativeClass.tabTitle).children(titleOf(tab)),
 				drivenOf(pane, tab) && AgentMark(h),
 			),
 		h.button
@@ -520,7 +528,12 @@ export const SplitRow = (
 ) =>
 	h.li
 		.key(`split-${first.id}`)
-		.class("tab", "split-row", members.some((tab) => tab.id === pane.activeTabId) && "active", drop)
+		.class(
+			NativeClass.tab,
+			"split-row",
+			members.some((tab) => tab.id === pane.activeTabId) && "active",
+			drop,
+		)
 		.dropTarget({
 			accepts: first.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
 			dropEffect: "move",
@@ -598,7 +611,7 @@ export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray
 			h.li
 				.class("tab-group", `group-${group.color.toLowerCase()}`, group.collapsed && "collapsed")
 				.children(
-					h.div.class("tab-group-header").children(
+					h.div.class(NativeClass.tabGroupHeader).children(
 						h.button
 							.class("tab-group-toggle")
 							.attrs({

@@ -1,6 +1,6 @@
 /**
  * The sidebar's foot (`App.ts`, `app/Media.ts`): the agent's bar, the update's line, the media players
- * and the bottom bar. Every size is the one in the rule for the same part in `web/styles.css`.
+ * and the bottom bar, a recipe for each part.
  * `Styles.ts` adds the recipes to its own and calls `styleFoot` and `dressFoot` for each part.
  */
 import type { ShellStyle } from "./Styles.ts"
