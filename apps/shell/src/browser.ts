@@ -33,6 +33,7 @@ import { makeToast, TOAST_MS } from "./browser/toast.ts"
 import { makeExtensionPopups } from "./browser/extension-popups.ts"
 import { makeFind } from "./browser/find.ts"
 import { makeImportRuns } from "./browser/import-runs.ts"
+import { makeDownloadBucket } from "./browser/download-bucket.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -237,7 +238,6 @@ import {
 	freezeTab,
 	isFrozen,
 } from "./browser-model.ts"
-import { makeDownloads } from "./downloads.ts"
 import { makeFloatingSidebar } from "./floating-sidebar.ts"
 import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
@@ -1193,11 +1193,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Who wants to hear about every change: the control server, for `watch` and agent control. */
 		const listeners = new Set<() => void>()
 		const stopListeners = new Set<() => void>()
-		/**
-		 * Asked before a download a driven tab starts; the control server sets it so the user decides.
-		 * Without it, every download goes ahead.
-		 */
-		let admitDownload: ((contents: Page) => Effect.Effect<boolean>) | null = null
 		/** The tab groups (`browser/groups.ts`). */
 		const groups = makeGroups({
 			cell,
@@ -3521,22 +3516,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					}),
 				),
 			)
-
-		/**
-		 * Peeks at the downloads, or shows them all. A peek opens only over nothing else, so hovering the
-		 * bucket never takes the place of the palette or a popover; showing them all again closes them.
-		 */
-		const openDownloads = (anchor: Rect | null, expanded: boolean) => {
-			const shown = overlays.current()
-			const open = Overlay.guards.Downloads(shown) ? shown : null
-			if (!expanded) {
-				if (overlays.current() === null)
-					openOverlay(Overlay.cases.Downloads.make({ anchor, expanded }), false)
-				return
-			}
-			if (open?.expanded === true) return closeOverlay()
-			openOverlay(Overlay.cases.Downloads.make({ anchor: anchor ?? open?.anchor ?? null, expanded }))
-		}
 
 		/**
 		 * The tabs a preview of folder `id` lists, the one last shown first; none for a folder that is gone,
@@ -5906,6 +5885,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const run = (command: ShellCommand) =>
 			ShellCommand.match(command, {
+				...downloadBucket.commands,
 				OpenTab: ({ input, search }) => openInput(input, search === true),
 				OpenLittleArc: ({ input }) => {
 					closeIfShowing("Palette")
@@ -6081,22 +6061,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ImportFromArc: ({ selection }) => importFromArc(selection),
 				OpenChromiumImport: openChromiumImport,
 				ImportFromChromium: ({ selection }) => importFromChromium(selection),
-				OpenDownloads: ({ anchor, expanded }) => openDownloads(anchor, expanded),
 				OpenFolderPreview: ({ id, anchor }) => openFolderPreview(id, anchor),
 				TakeOverlayKeyboard: takeOverlayKeyboard,
-				OpenDownload: ({ id }) => {
-					closeOverlay()
-					downloads.open(id)
-				},
-				RevealDownload: ({ id }) => downloads.reveal(id),
-				CancelDownload: ({ id }) => downloads.cancel(id),
-				RetryDownload: ({ id }) => downloads.retry(id),
-				DragDownload: ({ id }) => downloads.startDrag(id, overlayView.page),
-				ShowDownloadMenu: ({ id, x, y }) => downloads.menu(id, x, y),
-				OpenDownloadsFolder: () => {
-					closeOverlay()
-					downloads.openFolder()
-				},
 				StopAgents: stopAgents,
 				ToggleGroupCollapsed: ({ id }) => groups.toggleCollapsed(id),
 				CloseGroup: ({ id }) => groups.closeGroup(id, true),
@@ -6316,21 +6282,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tearingDown,
 		})
 
-		/** Every profile's downloads go to the one Downloads folder and the one bucket. */
-		const downloads = yield* makeDownloads({
+		/** Every profile's downloads go to the one Downloads folder and the one bucket (`browser/download-bucket.ts`). */
+		const downloadBucket = yield* makeDownloadBucket({
 			window,
-			onChange: publish,
-			// Opening or showing a file takes the user to another app; the bucket has done its job.
-			beforeMenuAction: closeOverlay,
-			popupMenu: (items, x, y) => popupMenu("Download", items, x, y),
-			// A download the session started has no page.
-			admission: (contents) =>
-				admitDownload === null || contents === undefined || !drivenOrOpenedByDriven(contents)
-					? Option.none()
-					: Option.some(admitDownload(contents)),
+			overlayPage: () => overlayView.page,
+			currentOverlay: overlays.current,
+			openOverlay,
+			closeOverlay,
+			popupMenu,
+			driven: drivenOrOpenedByDriven,
 			sessionOf: (id) =>
 				id === undefined ? profile.session : profiles.find((each) => each.id === id)?.session,
+			publish,
 		})
+		const { downloads } = downloadBucket
 
 		/**
 		 * Clear Browsing Data, as Settings ▸ Privacy confirmed it, for `owner`: its history and the downloads
@@ -7357,7 +7322,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Match.value(id).pipe(
 				Match.when("EditTheme", () => openOverlay(Overlay.cases.ThemeEditor.make({}))),
 				Match.when("ImportArcThemes", () => void runFork(themeStore.importArc)),
-				Match.when("ShowDownloads", () => openDownloads(null, true)),
+				Match.when("ShowDownloads", () => downloadBucket.open(null, true)),
 				Match.exhaustive,
 			)
 		}
@@ -7676,10 +7641,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			uninstallExtension: (id: string) => profile.session.extensions.uninstall(id),
 			/** What an extension of the profile on screen logged, after entry `since`. */
 			extensionLogs: (id: string, since: number) => profile.session.extensions.logs(id, since),
-			/** Whether a download from this page may go ahead; see `admitDownload`. */
-			onDownload: (gate: (contents: Page) => Effect.Effect<boolean>) => {
-				admitDownload = gate
-			},
+			/** Whether a download from this page may go ahead (`browser/download-bucket.ts`). */
+			onDownload: downloadBucket.admitWith,
 			setAgent,
 			createGroup: groups.createGroup,
 			addToGroup: groups.addToGroup,
