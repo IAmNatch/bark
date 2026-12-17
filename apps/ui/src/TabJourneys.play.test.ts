@@ -123,25 +123,26 @@ it("moves a folder with its tab, rejects a parent cycle and keeps the tab on rem
 	))
 
 it("routes window shortcuts to the displayed tab and toggles the sidebar from its button and ⌘S", () =>
-	withBrowserPlay(({ app, memory }, browser) =>
-		Effect.gen(function* () {
-			const id = browser.openTab("https://pins.example/", true, "Today")
-			yield* publish
-			const win = memory.commands.find((c) => c.op === "window")!
-			memory.emit({ _tag: "Shortcut", id: win.id, key: "⌘D" })
-			yield* publish
-			expect(browser.state().tabs.find((t) => t.id === id)?.zone).toBe("Pinned")
-			yield* app.expect(button("pins.example")).toHaveAttribute("aria-current", "page")
-			yield* app.click(button("Hide Sidebar"))
-			yield* publish
-			expect(browser.state().sidebarVisible).toBe(false)
-			// Hidden, the sidebar and the toggle in its top row are inert: ⌘S brings it back.
-			yield* app.expect(button("Show Sidebar")).toBeAbsent()
-			memory.emit({ _tag: "Shortcut", id: win.id, key: "⌘S" })
-			yield* publish
-			expect(browser.state().sidebarVisible).toBe(true)
-			yield* app.expect(button("Hide Sidebar")).toHaveAttribute("aria-expanded", "true")
-		}),
+	withBrowserPlay(
+		({ app, memory }, browser) =>
+			Effect.gen(function* () {
+				const id = browser.openTab("https://pins.example/", true, "Today")
+				yield* publish
+				const win = memory.commands.find((c) => c.op === "window")!
+				memory.emit({ _tag: "Shortcut", id: win.id, key: "⌘D" })
+				yield* publish
+				expect(browser.state().tabs.find((t) => t.id === id)?.zone).toBe("Pinned")
+				yield* app.expect(button("pins.example")).toHaveAttribute("aria-current", "page")
+				yield* app.click(button("Hide Sidebar"))
+				yield* publish
+				expect(browser.state().sidebarVisible).toBe(false)
+				// Hidden, the sidebar and the toggle in its top row are inert: ⌘S brings it back.
+				yield* app.expect(button("Show Sidebar")).toBeAbsent()
+				memory.emit({ _tag: "Shortcut", id: win.id, key: "⌘S" })
+				yield* publish
+				expect(browser.state().sidebarVisible).toBe(true)
+				yield* app.expect(button("Hide Sidebar")).toHaveAttribute("aria-expanded", "true")
+			}),
 		// The Mac's layout, wherever the test runs: navigation in the sidebar's top row, not a top bar.
 		"Memory",
 		{ desktop: { drawsWindowButtons: false } },
