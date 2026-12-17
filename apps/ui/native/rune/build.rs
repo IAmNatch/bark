@@ -83,8 +83,14 @@ fn main() {
     // the OS's `/usr/lib/swift`: without the path dyld cannot find them and the Intel app aborts at start.
     println!("cargo:rustc-link-arg-bins=-Wl,-rpath,/usr/lib/swift");
     // What the executable says of itself outside an app bundle, as a workspace or smoke run is: macOS
-    // gives a page no camera from an app that says nothing of why it wants one. In Bark.app the bundle's
-    // Info.plist is read instead (`scripts/pack-rune.sh`).
+    // gives a page no camera from an app that says nothing of why it wants one. A build Bark.app ships
+    // (`BARK_RUNE_SHIP`, from `scripts/rune.ts --ship`) leaves it out: there the bundle's Info.plist says
+    // it, and an embedded one is bound into the signature apart from the bundle's, so the browser fails
+    // its own signature check (errSecCSInfoPlistFailed) and no Chromium helper process can start.
+    println!("cargo:rerun-if-env-changed=BARK_RUNE_SHIP");
+    if env::var("BARK_RUNE_SHIP").is_ok_and(|ship| ship == "1") {
+        return;
+    }
     println!("cargo:rerun-if-changed=Info.plist");
     let plist = format!("{}/Info.plist", env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{plist}");
