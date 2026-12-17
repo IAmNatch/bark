@@ -6,10 +6,14 @@ publish = false
 
 # One CEF engine, with native window integration selected by the target.
 [dependencies]
+# CEF checks requests on its IO thread, so the matcher must be thread-safe.
+adblock = { version = "=0.13.7", default-features = false, features = [
+	"embedded-domain-resolver",
+	"full-regex-handling",
+] }
 base64 = "0.22"
 cef = { version = "=158.1.1", default-features = false }
 serde_json = "1"
-regex = "1"
 sha2 = "0.10"
 
 [features]

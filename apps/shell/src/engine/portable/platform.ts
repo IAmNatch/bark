@@ -235,6 +235,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 			const sendRules = (rules: ContentRules) => {
 				const pausedAlone =
 					sent !== undefined &&
+					sent.network === rules.network &&
 					sent.blocked === rules.blocked &&
 					sent.allowed === rules.allowed &&
 					sent.exceptions === rules.exceptions &&

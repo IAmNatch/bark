@@ -30,7 +30,7 @@ and WebKit's for sites that play their video through FairPlay.
 - **[Importing](docs/importing.md)** tabs and sign-ins from Arc, and bookmarks and history from Chrome
   and its kind.
 - **[Ad and tracker blocking](docs/content-blocking.md)** on both engines, with a count and a pause in
-  each site's controls, and optional EasyList and uBlock lists.
+  each site's controls. EasyList and EasyPrivacy are on by default. The uBlock lists are opt-in.
 - **[Chrome extensions](docs/extensions.md)** on Chromium pages: installed from the Chrome Web Store or
   from Arc, with toolbar popups and native messaging. WebKit pages run none, and what Chrome draws itself
   (badges, context menus, side panels) is not there.
@@ -168,7 +168,7 @@ The browser's behaviour, one topic a file:
 - [Encrypted folder sync](docs/sync.md) across devices using a folder you choose.
 - [The command palette and history](docs/palette.md): the palette, inline completion, history, clearing
   browsing data and reopening closed tabs.
-- [Ad and tracker blocking](docs/content-blocking.md): the bundled and optional lists, how each engine
+- [Ad and tracker blocking](docs/content-blocking.md): the bundled and downloaded lists, how each engine
   blocks, and pausing it for a site.
 - [The site controls and find in page](docs/site-controls.md): the popover, permission prompts, sign-ins,
   error pages, and the find bar.

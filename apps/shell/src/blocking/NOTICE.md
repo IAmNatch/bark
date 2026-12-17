@@ -1,5 +1,12 @@
 # Third-party notices for Bark's ad and tracker blocking
 
+## Chromium network matcher
+
+Bark uses Brave's [adblock-rust 0.13.7](https://crates.io/crates/adblock/0.13.7) under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
+The [unmodified source and license](https://crates.io/api/v1/crates/adblock/0.13.7/download)
+are available from crates.io.
+
 ## The bundled domain list
 
 `bundled-list.ts` is what Bark blocks with no list downloaded. `scripts/blocklist.ts` made it on 2026-12-16
@@ -46,11 +53,10 @@ attribution is at the top of `bundled-list.ts`, which the compiled shell keeps.
 names and their argument conventions with uBlock Origin, AdGuard and Adblock Plus. Their filter lists use
 these names, and Bark copies none of their code.
 
-## The optional lists
+## Downloaded lists
 
-Bark does not bundle the optional lists in Settings ▸ Privacy (`subscriptions.ts`). It downloads each one
-from its publisher only after someone turns it on, and keeps the copy in that person's profile folder.
-Their terms:
+Bark downloads enabled lists from their publishers and keeps local copies. EasyList and EasyPrivacy
+are on by default. The uBlock lists are opt-in. You can change these choices in Settings ▸ Privacy.
 
 | List                                         | Publisher and terms                                                                                                      |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

@@ -41,7 +41,7 @@
 {"op":"downloadPause","id":0,"download":11,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"downloadResume","id":0,"download":11,"root":"/bark/Chromium","engine":"chromium"}
 {"op":"downloadCancel","id":0,"download":11,"root":"/bark/Chromium","engine":"chromium"}
-{"op":"blocking","id":0,"blocked":["ads.example"],"allowed":["fine.ads.example"],"exceptions":[{"pattern":"||ads.example^","domains":["news.example"],"notDomains":[]}],"paused":{"default":["paused.example"]},"pageScript":"pageScript()","isolatedScript":"<script>","root":"/bark/Chromium","engine":"chromium"}
+{"op":"blocking","id":0,"blocked":["ads.example"],"filters":"@@||fine.ads.example^\n@@||ads.example^$domain=news.example","documents":["exempt.example"],"paused":{"default":["paused.example"]},"pageScript":"pageScript()","isolatedScript":"<script>","root":"/bark/Chromium","engine":"chromium"}
 {"op":"blockingPaused","id":0,"paused":{"default":["paused.example"],"private":[]},"root":"/bark/Chromium","engine":"chromium"}
 {"op":"script","id":1,"code":"document.title","root":"/bark/Chromium","engine":"chromium","serial":1}
 {"op":"script","id":1,"code":"go()","world":2,"gesture":true,"awaitPromise":true,"frames":false,"root":"/bark/Chromium","engine":"chromium","serial":2}

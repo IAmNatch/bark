@@ -1,28 +1,54 @@
-//! Bark's ad and tracker blocking on Chromium's pages (`docs/content-blocking.md`): the shell's rules
-//! (`op: "blocking"`), which CEF's resource request handler reads on the network thread before a request
-//! leaves and at each redirect, so a blocked request goes nowhere, before any extension sees it. The
-//! matcher is the shell's `verdictOf` (`apps/shell/src/blocking/filters.ts`), whose tests say what it does.
-
-use regex::Regex;
+//! Chromium network filtering. The bundled hosts are available before the first navigation.
+//! Optional subscriptions keep their ABP syntax, including exceptions to the bundled hosts.
+use adblock::{
+    Engine,
+    lists::{FilterSet, ParseOptions, RuleTypes},
+    request::Request,
+};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::fmt::Write;
+use std::sync::{Arc, Mutex, RwLock};
 
-/// An exception a list's authors wrote (`@@`): a request it names, on the sites it names, loads.
-struct Exception {
-    /// The address pattern, or "" for any address (an exception for whole sites).
-    pattern: String,
-    /// The pattern as a regular expression, made the first time a request asks.
-    regex: OnceLock<Option<Regex>>,
-    domains: HashSet<String>,
-    not_domains: HashSet<String>,
+struct Rules {
+    bundled: Arc<Engine>,
+    subscriptions: Option<Arc<Subscriptions>>,
 }
 
-#[derive(Default)]
-struct Rules {
-    blocked: HashSet<String>,
-    allowed: HashSet<String>,
-    exceptions: Vec<Exception>,
+struct Subscriptions {
+    engine: Engine,
+    documents: HashSet<String>,
+}
+
+fn compile(text: String) -> Engine {
+    let mut filters = FilterSet::new(false);
+    filters.add_filter_list(
+        text,
+        ParseOptions {
+            rule_types: RuleTypes::NetworkOnly,
+            ..Default::default()
+        },
+    );
+    Engine::new_with_filter_set(filters)
+}
+
+fn bundled(hosts: &[Value]) -> Arc<Engine> {
+    // The shell resends the same hosts at first page creation and on every subscription change.
+    static CACHE: Mutex<Option<(Vec<Value>, Arc<Engine>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((known, engine)) = cache.as_ref()
+        && known == hosts
+    {
+        return engine.clone();
+    }
+    let mut text = String::new();
+    for host in hosts.iter().filter_map(Value::as_str) {
+        // Preserve Bark's hosts-file policy. A listed site can load its own subdomains.
+        writeln!(text, "||{host}^$domain=~{host}").unwrap();
+    }
+    let engine = Arc::new(compile(text));
+    *cache = Some((hosts.to_vec(), engine.clone()));
+    engine
 }
 
 /// The rules in force, read on the network thread and replaced on the main thread.
@@ -54,33 +80,76 @@ fn replace<T>(held: &RwLock<Option<Arc<T>>>, next: Option<Arc<T>>) {
     drop(old);
 }
 
-/// Takes the shell's rules; none blocked turns blocking off.
+/// Keep the previous matcher live during a refresh. A newer command replaces the pending
+/// policy, so a slow compile cannot restore an older list or turn blocking back on.
 pub fn set(cmd: &Value) {
-    let exceptions = cmd
-        .get("exceptions")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .map(|each| Exception {
-                    pattern: each
-                        .get("pattern")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    regex: OnceLock::new(),
-                    domains: strings(each.get("domains")),
-                    not_domains: strings(each.get("notDomains")),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let rules = Rules {
-        blocked: strings(cmd.get("blocked")),
-        allowed: strings(cmd.get("allowed")),
-        exceptions,
-    };
-    replace(&RULES, (!rules.blocked.is_empty()).then(|| Arc::new(rules)));
     set_paused(cmd);
+    let hosts = cmd["blocked"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let filters = cmd["filters"].as_str().unwrap_or_default();
+    if hosts.is_empty() && filters.is_empty() {
+        replace(&RULES, None);
+        return;
+    }
+    let bundled = bundled(hosts);
+    let documents = strings(cmd.get("documents"));
+    // The bundled policy and small changes are ready before the next navigation.
+    if filters.len() <= 16 * 1024 {
+        let subscriptions = (!filters.is_empty() || !documents.is_empty()).then(|| {
+            Arc::new(Subscriptions {
+                engine: compile(filters.to_owned()),
+                documents,
+            })
+        });
+        replace(
+            &RULES,
+            Some(Arc::new(Rules {
+                bundled,
+                subscriptions,
+            })),
+        );
+        return;
+    }
+    let subscriptions = RULES
+        .read()
+        .ok()
+        .and_then(|held| held.as_ref()?.subscriptions.clone());
+    let pending = Arc::new(Rules {
+        bundled,
+        subscriptions,
+    });
+    let target = Arc::downgrade(&pending);
+    replace(&RULES, Some(pending));
+    let text = filters.to_owned();
+    std::thread::spawn(move || {
+        // Only compile the latest waiting update, away from both the UI and CEF IO threads.
+        static COMPILING: Mutex<()> = Mutex::new(());
+        let _guard = COMPILING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(target) = target.upgrade() {
+            publish(
+                &target,
+                Subscriptions {
+                    engine: compile(text),
+                    documents,
+                },
+            );
+        }
+    });
+}
+
+fn publish(target: &Arc<Rules>, compiled: Subscriptions) {
+    let mut held = RULES.write().unwrap_or_else(|e| e.into_inner());
+    if held
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, target))
+    {
+        *held = Some(Arc::new(Rules {
+            bundled: target.bundled.clone(),
+            subscriptions: Some(Arc::new(compiled)),
+        }));
+    }
 }
 
 /// Takes the sites each profile paused blocking on (`paused`, by profile id).
@@ -105,8 +174,12 @@ pub fn active() -> bool {
 
 /// Whether the profile paused blocking on the site of `url`, or a site it is under.
 pub fn paused(profile: &str, url: &str) -> bool {
-    let Some(host) = host_of(url) else { return false };
-    let Ok(held) = PAUSED.read() else { return false };
+    let Some(host) = host_of(url) else {
+        return false;
+    };
+    let Ok(held) = PAUSED.read() else {
+        return false;
+    };
     held.as_ref()
         .and_then(|paused| paused.get(profile))
         .is_some_and(|sites| listed(sites, &host).is_some())
@@ -154,86 +227,50 @@ fn listed<'a>(domains: &'a HashSet<String>, host: &str) -> Option<&'a str> {
     }
 }
 
-/// An address pattern as a regular expression, as the shell's `patternOf` makes it: `||` a host or its
-/// subdomains, `|` an end, `*` anything and `^` a separator.
-fn regex_of(pattern: &str) -> Option<Regex> {
-    let mut body = pattern;
-    let mut source = String::from("(?i)");
-    if let Some(rest) = body.strip_prefix("||") {
-        source.push_str("^[a-z][a-z0-9+.-]*://(?:[^/?#]*\\.)?");
-        body = rest;
-    } else if let Some(rest) = body.strip_prefix('|') {
-        source.push('^');
-        body = rest;
-    }
-    let end = body.ends_with('|');
-    if end {
-        body = &body[..body.len() - 1];
-    }
-    for char in body.chars() {
-        match char {
-            '*' => source.push_str(".*"),
-            '^' => source.push_str("(?:[^\\w.%-]|$)"),
-            _ => source.push_str(&regex::escape(char.encode_utf8(&mut [0; 4]))),
-        }
-    }
-    if end {
-        source.push('$');
-    }
-    Regex::new(&source).ok()
-}
-
-impl Exception {
-    /// Whether it lets `url` through on a page of `page`'s host.
-    fn holds(&self, url: &str, page: Option<&str>) -> bool {
-        let on = |sites: &HashSet<String>| page.is_some_and(|page| listed(sites, page).is_some());
-        if !self.domains.is_empty() && !on(&self.domains) {
-            return false;
-        }
-        if on(&self.not_domains) {
-            return false;
-        }
-        self.pattern.is_empty()
-            || self
-                .regex
-                .get_or_init(|| regex_of(&self.pattern))
-                .as_ref()
-                .is_some_and(|regex| regex.is_match(url))
-    }
-}
-
-/// Whether a page at `page` in `profile` must not load `url`: a listed domain that no exception lets
-/// through, from a page on a site the profile did not pause and that is not itself under that domain. A
-/// browser extension's own pages load what they ask for.
-pub fn blocks(url: &str, page: &str, profile: &str) -> bool {
-    if page.starts_with("chrome-extension://") {
-        return false;
-    }
-    let Ok(held) = RULES.read() else { return false };
-    let Some(rules) = held.as_ref() else { return false };
-    let Some(host) = host_of(url) else { return false };
-    let Some(domain) = listed(&rules.blocked, &host) else {
-        return false;
-    };
-    if listed(&rules.allowed, &host).is_some() {
-        return false;
-    }
-    let page_host = host_of(page);
-    if rules
-        .exceptions
-        .iter()
-        .any(|exception| exception.holds(url, page_host.as_deref()))
+/// A site pause and a document exception apply to the entire tab. For subscription filters the
+/// requesting frame determines domain and third-party matches. Workers have only their initiator.
+pub fn blocks(
+    url: &str,
+    page: &str,
+    profile: &str,
+    initiator: &str,
+    kind: &str,
+    method: &str,
+) -> bool {
+    if page.starts_with("chrome-extension://")
+        || !(url.starts_with("http://") || url.starts_with("https://"))
     {
         return false;
     }
-    if page_host.is_some() && paused(profile, page) {
+    let Some(rules) = RULES.read().ok().and_then(|held| held.clone()) else {
+        return false;
+    };
+    if paused(profile, page) {
         return false;
     }
-    // The page's own site, under the same listed domain, loads it.
-    !page_host.is_some_and(|page| {
-        page.strip_suffix(domain)
-            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    })
+    let Ok(request) = Request::new(url, page, kind, method) else {
+        return false;
+    };
+    let blocked = rules.bundled.check_network_request(&request).should_block();
+    let Some(subscriptions) = &rules.subscriptions else {
+        return blocked;
+    };
+    if !subscriptions.documents.is_empty()
+        && host_of(page).is_some_and(|host| listed(&subscriptions.documents, &host).is_some())
+    {
+        return false;
+    }
+    let frame = if initiator != page
+        && (initiator.starts_with("https://") || initiator.starts_with("http://"))
+    {
+        Request::new(url, initiator, kind, method).ok()
+    } else {
+        None
+    };
+    subscriptions
+        .engine
+        .check_network_request_subset(frame.as_ref().unwrap_or(&request), blocked, false)
+        .should_block()
 }
 
 /// The rules are the process's: a test that sets them holds this while it does.
@@ -245,48 +282,169 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn blocks(url: &str, page: &str, profile: &str) -> bool {
+        super::blocks(url, page, profile, page, "script", "GET")
+    }
+
     #[test]
-    fn blocks_as_the_shell_does() {
+    fn hosts_exceptions_and_profile_pauses() {
         let _rules = TEST_RULES.lock().unwrap_or_else(|held| held.into_inner());
         set(&json!({
             "blocked": ["tracker.test", "ads.test"],
-            "allowed": ["safe.tracker.test"],
-            "exceptions": [
-                { "pattern": "||ads.test/player^", "domains": ["video.example"], "notDomains": ["sport.video.example"] },
-                { "pattern": "", "domains": ["exempt.example"], "notDomains": [] },
-                { "pattern": "|https://ads.test/*/consent.js|", "domains": [], "notDomains": [] },
-            ],
+            "filters": "@@||safe.tracker.test^\n@@||ads.test/player^$domain=video.example|~sport.video.example\n@@|https://ads.test/*/consent.js|",
+            "documents": ["exempt.example"],
             "paused": { "default": ["paused.example"], "private-1": ["other.example"] },
         }));
         let page = "https://news.example/";
         assert!(blocks("https://tracker.test/p.gif", page, "default"));
-        assert!(blocks("https://a.b.tracker.test:8443/p.js", page, "default"));
+        assert!(blocks(
+            "https://a.b.tracker.test:8443/p.js",
+            page,
+            "default"
+        ));
         assert!(!blocks("wss://user@tracker.test/socket", page, "default"));
         assert!(!blocks("https://safe.tracker.test/p.js", page, "default"));
         assert!(!blocks("https://notatracker.test/p.js", page, "default"));
-        assert!(!blocks("https://tracker.test.example/p.js", page, "default"));
+        assert!(!blocks(
+            "https://tracker.test.example/p.js",
+            page,
+            "default"
+        ));
         assert!(!blocks("data:text/plain,tracker.test", page, "default"));
-        assert!(!blocks("https://cdn.tracker.test/a.js", "https://www.tracker.test/", "default"));
+        assert!(!blocks(
+            "https://cdn.tracker.test/a.js",
+            "https://www.tracker.test/",
+            "default"
+        ));
         // A pause is the profile's, and covers the site's subdomains.
-        assert!(!blocks("https://tracker.test/p.gif", "https://www.paused.example/", "default"));
-        assert!(blocks("https://tracker.test/p.gif", "https://paused.example/", "private-1"));
-        assert!(!blocks("https://tracker.test/p.gif", "https://other.example/", "private-1"));
+        assert!(!blocks(
+            "https://tracker.test/p.gif",
+            "https://www.paused.example/",
+            "default"
+        ));
+        assert!(blocks(
+            "https://tracker.test/p.gif",
+            "https://paused.example/",
+            "private-1"
+        ));
+        assert!(!blocks(
+            "https://tracker.test/p.gif",
+            "https://other.example/",
+            "private-1"
+        ));
         // Exceptions, on the sites they name.
-        assert!(!blocks("https://cdn.ads.test/player?v=1", "https://www.video.example/", "default"));
-        assert!(blocks("https://cdn.ads.test/player?v=1", "https://sport.video.example/", "default"));
+        assert!(!blocks(
+            "https://cdn.ads.test/player?v=1",
+            "https://www.video.example/",
+            "default"
+        ));
+        assert!(blocks(
+            "https://cdn.ads.test/player?v=1",
+            "https://sport.video.example/",
+            "default"
+        ));
         assert!(blocks("https://cdn.ads.test/player?v=1", page, "default"));
-        assert!(blocks("https://cdn.ads.test/players", "https://video.example/", "default"));
-        assert!(!blocks("https://tracker.test/p.gif", "https://exempt.example/", "default"));
+        assert!(blocks(
+            "https://cdn.ads.test/players",
+            "https://video.example/",
+            "default"
+        ));
+        assert!(!blocks(
+            "https://tracker.test/p.gif",
+            "https://exempt.example/",
+            "default"
+        ));
         assert!(!blocks("https://ads.test/v2/consent.js", page, "default"));
         assert!(blocks("https://ads.test/v2/consent.js?x", page, "default"));
         // An extension's pages, and a Service Worker's (its origin for its page).
-        assert!(!blocks("https://tracker.test/p.gif", "chrome-extension://abc/popup.html", "default"));
-        assert!(blocks("https://tracker.test/p.gif", "https://news.example", "default"));
+        assert!(!blocks(
+            "https://tracker.test/p.gif",
+            "chrome-extension://abc/popup.html",
+            "default"
+        ));
+        assert!(blocks(
+            "https://tracker.test/p.gif",
+            "https://news.example",
+            "default"
+        ));
         set_paused(&json!({ "paused": { "default": [] } }));
-        assert!(blocks("https://tracker.test/p.gif", "https://paused.example/", "default"));
+        assert!(blocks(
+            "https://tracker.test/p.gif",
+            "https://paused.example/",
+            "default"
+        ));
         assert!(!paused("private-1", "https://other.example/"));
         set(&json!({ "blocked": [] }));
         assert!(!active());
         assert!(!blocks("https://tracker.test/p.gif", page, "default"));
+    }
+
+    #[test]
+    fn a_late_compile_cannot_replace_a_new_policy_or_reenable_blocking() {
+        let _rules = TEST_RULES.lock().unwrap_or_else(|held| held.into_inner());
+        set(&json!({"blocked": ["tracker.test"], "filters": "/old.js$script"}));
+        let old = RULES.read().unwrap().clone().unwrap();
+        let stale = || Subscriptions {
+            engine: compile("/old.js$script".into()),
+            documents: HashSet::new(),
+        };
+        set(&json!({"blocked": ["tracker.test"], "filters": "/new.js$script"}));
+        publish(&old, stale());
+        assert!(blocks(
+            "https://news.test/new.js",
+            "https://news.test",
+            "main"
+        ));
+        assert!(!blocks(
+            "https://news.test/old.js",
+            "https://news.test",
+            "main"
+        ));
+        set(&json!({"blocked": []}));
+        publish(&old, stale());
+        assert!(!active());
+    }
+
+    #[test]
+    fn subscriptions_keep_paths_types_methods_and_frame_origins() {
+        let _rules = TEST_RULES.lock().unwrap_or_else(|held| held.into_inner());
+        set(&json!({
+            "blocked": ["tracker.test"],
+            "filters": "/ads/cbr.js$script\n@@||tracker.test^$image\n||api.test^$xhr,method=POST,third-party,domain=frame.test\n||ignore.test^\n||ignore.test^$badfilter",
+            "paused": {"private": ["news.test"]},
+        }));
+        let check = |url, source, kind, method| {
+            super::blocks(url, "https://news.test", "main", source, kind, method)
+        };
+        let ad = "https://news.test/ads/cbr.js";
+        let frame = "https://frame.test";
+        assert!(check(ad, frame, "script", "GET"));
+        assert!(!check(ad, frame, "image", "GET"));
+        assert!(!check(
+            "https://news.test/article.js",
+            frame,
+            "script",
+            "GET"
+        ));
+        assert!(!check("https://tracker.test/a", frame, "image", "GET"));
+        assert!(check("https://tracker.test/a", frame, "script", "GET"));
+        assert!(!check("https://ignore.test/a", frame, "script", "GET"));
+        assert!(check("https://api.test/", frame, "xhr", "POST"));
+        assert!(!check("https://api.test/", frame, "xhr", "GET"));
+        assert!(!check(
+            "https://api.test/",
+            "https://news.test",
+            "xhr",
+            "POST"
+        ));
+        assert!(!super::blocks(
+            ad,
+            "https://news.test",
+            "private",
+            frame,
+            "script",
+            "GET"
+        ));
+        set(&json!({ "blocked": [] }));
     }
 }
