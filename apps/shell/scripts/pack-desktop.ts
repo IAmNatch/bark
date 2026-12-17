@@ -31,6 +31,7 @@ try {
 	mkdirSync(join(app, "release"), { recursive: true })
 	copyFileSync(join(dist, shellExecutable), join(app, shellExecutable))
 	copyFileSync(join(root, "../../LICENSE"), join(app, "LICENSE"))
+	copyFileSync(join(root, "src/blocking/NOTICE.md"), join(app, "NOTICE-blocking.md"))
 	writeFileSync(join(app, "installed"), version)
 	for (const name of [
 		"intro.mp3",

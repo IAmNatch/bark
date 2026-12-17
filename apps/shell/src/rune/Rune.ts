@@ -37,6 +37,7 @@ import { encodeLine } from "@bark/ui/rune/Wire"
 import { mountShell } from "@bark/ui/rune/Shell"
 import { Browser } from "../browser.ts"
 import { serveControl } from "../control/Control.ts"
+import { BlockingLists } from "../blocking/content-blocking.ts"
 import { emptyImports } from "../engine/trial/empty-imports.ts"
 import { developmentBrowser } from "../runtime.ts"
 import { SyncHost } from "../sync/host.ts"
@@ -387,7 +388,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		}
 		const runtime = developmentBrowser(
 			"about:blank",
-			smoke ? emptyImports : undefined,
+			smoke ? { ...emptyImports, blockingLists: BlockingLists.offline } : undefined,
 			incoming,
 			platform.updater,
 		).pipe(

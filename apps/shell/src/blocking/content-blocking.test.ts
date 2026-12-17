@@ -12,6 +12,11 @@ const until = (ready: () => boolean) =>
 		while (!ready()) yield* Effect.sleep(1)
 	})
 
+/** An existing install that opted out of every download. */
+const noSubscriptions = {
+	"content-blocking.json": JSON.stringify({ paused: {}, lists: [], fetched: {} }),
+}
+
 /** A list as its authors publish it: a header, then its rules. */
 const listOf = (...rules: ReadonlyArray<string>) => ["! Title: A list", ...rules, ""].join("\n")
 
@@ -28,6 +33,7 @@ const rulesIn = (pages: ReturnType<typeof memoryEngine>) => {
 	return {
 		// SAFETY: the shell sends each list as an array of host names (`ContentRules`).
 		blocked: new Set(last.blocked as ReadonlyArray<string>),
+		filters: new Set(String(last.filters).split("\n")),
 		paused: Object.values(paused).flat(),
 		byProfile: paused,
 	}
@@ -95,18 +101,33 @@ describe("content blocking", () => {
 
 					browser.run({ _tag: "SetContentBlocking", enabled: true })
 					browser.run({ _tag: "SetBlockingList", id: "easyprivacy", enabled: true })
-					yield* until(() => rulesIn(chromium)?.blocked.has("tracker.example") === true)
+					yield* until(() => rulesIn(chromium)?.filters.has("||tracker.example^") === true)
+					expect(chromium.commands.findLast((each) => each.op === "blocking")?.documents).toEqual([
+						"exempt.example",
+					])
+					expect(rulesIn(chromium)?.filters.has("/ads/cbr.js$script")).toBe(true)
+					expect(rulesIn(chromium)?.filters.has("@@||tracker.example^$image")).toBe(true)
+					expect(rulesIn(chromium)?.blocked.has("tracker.example")).toBe(false)
 					const list = browser
 						.state()
 						.contentBlocking.subscriptions.find((each) => each.id === "easyprivacy")
-					expect(list).toMatchObject({ enabled: true, rules: 1, failed: false })
+					expect(list).toMatchObject({ enabled: true, rules: 3, failed: false })
 					expect(list?.updatedAt).not.toBeNull()
 				}),
 			{
 				engines: ["Chromium"],
+				files: noSubscriptions,
 				runtime: memoryBrowser({
 					blockingLists: Layer.succeed(BlockingLists, {
-						fetch: () => Effect.succeedSome(listOf("||tracker.example^")),
+						fetch: () =>
+							Effect.succeedSome(
+								listOf(
+									"||tracker.example^",
+									"/ads/cbr.js$script",
+									"@@||tracker.example^$image",
+									"@@||exempt.example^$document",
+								),
+							),
 					}),
 				}),
 			},
@@ -120,6 +141,7 @@ describe("content blocking", () => {
 			(browser, _memory, _engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
 					const lists = () => browser.state().contentBlocking.subscriptions
+					expect(lists().some((list) => list.enabled)).toBe(false)
 					// Two turned on at once: each keeps its own download time.
 					browser.run({ _tag: "SetBlockingList", id: "easylist", enabled: true })
 					browser.run({ _tag: "SetBlockingList", id: "easyprivacy", enabled: true })
@@ -134,7 +156,7 @@ describe("content blocking", () => {
 					yield* until(() => lists().every((each) => !each.enabled || each.failed))
 					expect(easyList(lists(), "easylist")).toMatchObject({ rules: 1, failed: true })
 					expect(easyList(lists(), "easylist")).toMatchObject({ updatedAt: fetched?.updatedAt })
-					expect(rulesIn(chromium)?.blocked.has("tracker.example")).toBe(true)
+					expect(rulesIn(chromium)?.filters.has("||tracker.example^")).toBe(true)
 
 					browser.run({ _tag: "SetBlockingList", id: "easylist", enabled: false })
 					yield* until(() => easyList(lists(), "easylist")?.rules === null)
@@ -144,10 +166,11 @@ describe("content blocking", () => {
 						failed: false,
 					})
 					// EasyPrivacy's copy still blocks what both lists did.
-					expect(rulesIn(chromium)?.blocked.has("tracker.example")).toBe(true)
+					expect(rulesIn(chromium)?.filters.has("||tracker.example^")).toBe(true)
 				}),
 			{
 				engines: ["Chromium"],
+				files: noSubscriptions,
 				runtime: memoryBrowser({
 					blockingLists: Layer.succeed(BlockingLists, {
 						fetch: () =>
@@ -187,11 +210,12 @@ describe("content blocking", () => {
 						updatedAt: null,
 					})
 					expect(find(lists(), "easyprivacy")).toMatchObject({ enabled: true, rules: 1 })
-					expect(rulesIn(chromium)?.blocked.has("easylist.example")).toBe(false)
-					expect(rulesIn(chromium)?.blocked.has("easyprivacy.example")).toBe(true)
+					expect(rulesIn(chromium)?.filters.has("||easylist.example^")).toBe(false)
+					expect(rulesIn(chromium)?.filters.has("||easyprivacy.example^")).toBe(true)
 				}),
 			{
 				engines: ["Chromium"],
+				files: noSubscriptions,
 				runtime: memoryBrowser({
 					blockingLists: Layer.succeed(BlockingLists, {
 						fetch: (url) =>
@@ -257,8 +281,8 @@ describe("content blocking", () => {
 						browser.run({ _tag: "UpdateBlockingLists" })
 						yield* until(() => easyList()?.failed === true)
 						expect(easyList()).toMatchObject({ rules: 1 })
-						expect(rulesIn(chromium)?.blocked.has("tracker.example")).toBe(true)
-						expect(rulesIn(chromium)?.blocked.has("other.example")).toBe(false)
+						expect(rulesIn(chromium)?.filters.has("||tracker.example^")).toBe(true)
+						expect(rulesIn(chromium)?.filters.has("||other.example^")).toBe(false)
 						text = listOf("||tracker.example^")
 						browser.run({ _tag: "UpdateBlockingLists" })
 						yield* until(() => easyList()?.failed === false)
@@ -266,6 +290,7 @@ describe("content blocking", () => {
 				}),
 			{
 				engines: ["Chromium"],
+				files: noSubscriptions,
 				runtime: memoryBrowser({
 					blockingLists: Layer.succeed(BlockingLists, { fetch: () => Effect.succeedSome(text) }),
 				}),
@@ -359,8 +384,16 @@ describe("content blocking", () => {
 		withBrowser(
 			(browser, _memory, _engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
-					browser.run({ _tag: "SetBlockingList", id: "easyprivacy", enabled: true })
-					yield* until(() => rulesIn(chromium)?.blocked.has("tracker.example") === true)
+					const selected = () =>
+						browser
+							.state()
+							.contentBlocking.subscriptions.filter((list) => list.enabled)
+							.map((list) => list.id)
+					expect(selected()).toEqual(["easylist", "easyprivacy"])
+					browser.run({ _tag: "SetBlockingList", id: "easylist", enabled: false })
+					yield* until(() => selected().length === 1)
+					browser.run({ _tag: "UpdateBlockingLists" })
+					yield* until(() => rulesIn(chromium)?.filters.has("||tracker.example^") === true)
 				}),
 			{
 				engines: ["Chromium"],
@@ -369,9 +402,15 @@ describe("content blocking", () => {
 						fetch: () => Effect.succeedSome(listOf("||tracker.example^")),
 					}),
 				}),
-				afterRestart: (_browser, _memory, _engine, _root, _desktop, chromium) =>
+				afterRestart: (browser, _memory, _engine, _root, _desktop, chromium) =>
 					Effect.gen(function* () {
-						yield* until(() => rulesIn(chromium)?.blocked.has("tracker.example") === true)
+						yield* until(() => rulesIn(chromium)?.filters.has("||tracker.example^") === true)
+						expect(
+							browser
+								.state()
+								.contentBlocking.subscriptions.filter((list) => list.enabled)
+								.map((list) => list.id),
+						).toEqual(["easyprivacy"])
 						const sent = chromium.commands.filter((each) => each.op === "blocking")
 						// The engine keeps what it made for the lists that follow (`ContentRules.provisional`).
 						expect(sent[0]).toMatchObject({ provisional: true })

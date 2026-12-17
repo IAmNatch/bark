@@ -108,6 +108,7 @@ export const CHECK_BLOCKING = {
 	page: "/blocking",
 	host: TRIAL_SITE,
 	tracker: "/tracker.js",
+	typed: "/ads/cbr.js",
 	redirect: "/blocking-redirect.js",
 	redirected: "/tracker-redirected.js",
 	worker: "/blocking-worker.js",
@@ -168,6 +169,8 @@ const blockingPage = (
 ) => `<title>${CHECK_BLOCKING.heading}</title><h1>${CHECK_BLOCKING.heading}</h1>
 <script>window.barkTracker="waiting";window.barkFlag={on:true}</script>
 <script src="${tracker}" onerror="window.barkTracker='failed'"></script>
+<script>window.barkTyped="waiting"</script>
+<script src="${CHECK_BLOCKING.typed}" onerror="window.barkTyped='failed'"></script>
 <script>window.barkRedirect="waiting"</script>
 <script src="${CHECK_BLOCKING.redirect}" onerror="window.barkRedirect='failed'"></script>
 <script>
@@ -316,6 +319,11 @@ export const serveCheck = (smoke: boolean) => {
 				"Cache-Control": "no-store",
 			})
 			response.end(blockingPage(`http://${TRIAL_TRACKER}:${port}${CHECK_BLOCKING.tracker}`))
+			return
+		}
+		if (request.url === CHECK_BLOCKING.typed) {
+			response.writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" })
+			response.end('window.barkTyped="loaded"')
 			return
 		}
 		if (request.url === CHECK_BLOCKING.tracker) {

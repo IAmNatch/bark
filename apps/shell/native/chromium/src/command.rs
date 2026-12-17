@@ -467,8 +467,8 @@ fn command(op: &str, f: &Fields) -> Read<Command> {
         },
         "blocking" => {
             f.strings("blocked")?;
-            f.strings("allowed")?;
-            f.optional("exceptions", "a list", Value::as_array)?;
+            f.strings("documents")?;
+            f.optional("filters", "a string", Value::as_str)?;
             f.optional("paused", "an object", Value::as_object)?;
             f.opt_string("pageScript")?;
             f.opt_string("isolatedScript")?;
