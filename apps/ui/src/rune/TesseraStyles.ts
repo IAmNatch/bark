@@ -6,6 +6,7 @@
  */
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Attributes = Record<string, string>
 interface Size {
@@ -92,6 +93,24 @@ const LOOK = {
 	header: look({ ...row, height: 48, inset: [0, 12, 0, 12], foreground: "muted", size: 12 }),
 	row: look(row),
 	mods: look({ inset: [1, 12, 6, 12] }),
+	// A sheet's round close button, in the key colour.
+	close: look({
+		layout: "row",
+		justify: "center",
+		width: 30,
+		height: 30,
+		radius: 15,
+		background: "key",
+		foreground: "muted",
+	}),
+	// A band of settings under the field (the Archive's choice of when tabs go).
+	band: look({ layout: "row", gap: 10, inset: [9, 16, 8, 16], size: 12 }),
+	track: look({ layout: "row", gap: 2, padding: 3, radius: 10, background: "key" }),
+	segment: look({ layout: "row", justify: "center", height: 26, inset: [0, 10, 0, 10], radius: 7 }),
+	segmentOn: look({ background: "card", shadow: "card" }),
+	empty: look({ inset: [29, 24, 32, 24], align: "center", foreground: "muted", size: 13 }),
+	// A row's own button, faint until the row is the keyboard's.
+	rowAction: look({ layout: "row", justify: "center", width: 22, height: 22, radius: 6, hover: "line" }),
 	column: look({ layout: "column", gap: 0 }),
 	expand: look({ expand: true }),
 	muted: look({ foreground: "muted" }),
@@ -114,6 +133,10 @@ export function tesseraLayer(n: Node, a: Attributes) {
 export function tesseraText(n: Node, a: Attributes) {
 	const up = part(n.parent)
 	if (up === "typed" || up === "rest") a.pre = "1"
+	// What an empty list says wraps, centred.
+	if (up === "description" && tag(n.parent?.parent) === "emptyState") a.wrap = a.centerText = "1"
+	// An unpicked choice's words brighten under the pointer.
+	if (up === "choice" && option(n.parent, "selected") === undefined) a.hoverColor = "ink-text"
 }
 
 /** The looks of the Tessera tags, over what `Panels.ts` gave the same nodes. */
@@ -127,6 +150,8 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
 		return
 	}
 	if (partOf(n, "panel", "sheet")) return panel(n, a, w, h)
+	// An icon-only button is square; the looks below make some of them smaller or round.
+	if (t === "button" && option(n, "iconOnly") !== undefined) Object.assign(a, LOOK.iconOnly)
 	if (t === "searchField" && option(n, "style") === "bare") Object.assign(a, LOOK.field)
 	if (t === "searchField" || tag(n.parent) === "searchField") fieldPart(n, a)
 	if (t === "list" && n.attrs.get("role") === "listbox") {
@@ -149,21 +174,51 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
 		Object.assign(a, LOOK.row)
 		if (option(n, "align") === "center") a.align = "center"
 	}
-	// The mod command's header: a row over its frame, under a rule.
+	// A row straight in the sheet: a mod command's header over its frame, under a rule, where there is
+	// no field; under a field, a band of settings over a rule.
 	if (
 		t === "stack" &&
 		n.parent !== undefined &&
 		partOf(n.parent, "panel", "sheet") &&
 		option(n, "axis") === "horizontal"
 	) {
-		Object.assign(a, LOOK.header)
-		a.ruleBottom = "ink-line"
+		if (fielded(n.parent)) Object.assign(a, LOOK.band, { ruleTop: "ink-line" })
+		else Object.assign(a, LOOK.header, { ruleBottom: "ink-line" })
 	}
+	// A band's label gives way to its controls.
+	const band = n.parent
+	const bandPanel = band?.parent
+	if (
+		t === "text" &&
+		tag(band) === "stack" &&
+		bandPanel !== undefined &&
+		partOf(bandPanel, "panel", "sheet") &&
+		fielded(bandPanel)
+	)
+		Object.assign(a, { expand: "1", shrink: "1" })
+	// A row's own button (`actions`): shown on the keyboard's row, its glyph faint until the pointer is on it.
+	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent?.parent, "ts-slot") === "actions")
+		Object.assign(a, { width: "14", height: "14", color: "ink-muted", hoverColor: "ink-text" })
+	if (t === "choiceGroup" || tag(n.parent) === "choiceGroup" || part(n.parent) === "choices")
+		choicePart(n, a)
+	// What a list says when it has nothing, under a rule.
+	if (t === "emptyState") Object.assign(a, LOOK.empty, { ruleTop: "ink-line" })
 	// Mods' New Tab views, under a rule, scrolling past 185.
 	if (t === "scroll" && n.parent !== undefined && partOf(n.parent, "panel", "sheet"))
 		Object.assign(a, LOOK.mods, { ruleTop: "ink-line", maxHeight: "185", scroll: "1", shrink: "1" })
+	// A round button at a field's end (a sheet's close), its glyph brightening under the pointer.
+	if (
+		tag(n) === "button" &&
+		option(n, "circle") !== undefined &&
+		option(n.parent, "ts-slot") === "trailing"
+	) {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		delete a.press
+		Object.assign(a, LOOK.close, { hover: "ink-text@0.05", pressScale: "0.96", focusRing: FOCUS_RING })
+	}
+	if (n.has("icon") && tag(n.parent) === "button" && option(n.parent, "circle") !== undefined)
+		Object.assign(a, { color: "ink-muted", hoverColor: "ink-text", width: "18", height: "18" })
 	if (t === "spacer") Object.assign(a, LOOK.expand)
-	if (t === "button" && option(n, "iconOnly") !== undefined) Object.assign(a, LOOK.iconOnly)
 }
 
 /**
@@ -172,7 +227,7 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
  */
 function panel(n: Node, a: Attributes, w: number, h: number) {
 	// A mod's command has no field: its header, then its frame if it has one.
-	if (!n.children.some((c) => tag(c) === "searchField")) {
+	if (!fielded(n)) {
 		const asked = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
 		const width = Math.min(600, Math.max(1, w - 16))
 		const height = Math.min(48 + (Number.isFinite(asked) ? asked : 0), Math.max(1, h - 16))
@@ -189,11 +244,27 @@ function panel(n: Node, a: Attributes, w: number, h: number) {
 			absolute: "1",
 			left: String((w - width) / 2),
 			top: String(h * 0.18),
-			maxHeight: String(Math.max(1, Math.min(520, h * 0.82 - 24))),
+			maxHeight: String(
+				Math.max(
+					1,
+					Math.min(DETENT_LIMIT.get(option(n.parent, "detent") ?? "") ?? 520, h * 0.82 - 24),
+				),
+			),
 		})
 	}
 	Object.assign(a, { panel: "1", clip: "1", surfaceMotion: "palette" })
 }
+
+/** Whether a sheet's panel holds a field: the palette and the sheets like it, not a mod's command. */
+const fielded = (panel: Node | undefined) => panel?.children.some((c) => tag(c) === "searchField") === true
+// How tall a field's sheet may grow, by its detent: the palette fits, the Archive is medium.
+const DETENT_LIMIT = new Map([
+	["fit", 520],
+	["medium", 600],
+	["large", 640],
+])
+// A sheet control's ring for the keyboard: 2 points of the muted ink, 2 out.
+const FOCUS_RING = numberRow("focusRing", [2, 2], "ink-muted")
 
 /** The field's glyph, its scope's pill, and what Tab would narrow to at its end. */
 function fieldPart(n: Node, a: Attributes) {
@@ -202,6 +273,28 @@ function fieldPart(n: Node, a: Attributes) {
 	if (partOf(n, "token", "searchField"))
 		Object.assign(a, LOOK.token, { fill: n.attrs.get("data-color") ?? "ink-accent", color: "#ffffff" })
 	if (option(n, "ts-slot") === "trailing" && tag(n.parent) === "searchField") Object.assign(a, LOOK.hint)
+	if (option(n, "ts-slot") === "leading" && tag(n.parent) === "searchField") Object.assign(a, LOOK.row)
+	// The glyph a screen leads its field with, in the search glyph's place and colour.
+	if (n.has("icon") && option(n.parent, "ts-slot") === "leading" && tag(n.parent?.parent) === "searchField")
+		Object.assign(a, { color: "ink-muted", width: "18", height: "18" })
+}
+
+/** A segmented choice: its choices in a track, the picked one a card, the rest brightening on hover. */
+function choicePart(n: Node, a: Attributes) {
+	if (tag(n) === "choiceGroup") Object.assign(a, LOOK.row)
+	if (partOf(n, "choices", "choiceGroup") && option(n.parent, "style") === "segmented")
+		Object.assign(a, LOOK.track)
+	if (part(n) === "choice" && part(n.parent) === "choices") {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		delete a.hover
+		delete a.press
+		Object.assign(a, LOOK.segment, { focusRing: FOCUS_RING })
+		if (option(n, "selected") !== undefined) Object.assign(a, LOOK.segmentOn)
+		else {
+			delete a.fill
+			Object.assign(a, { color: "ink-muted", hoverGroup: "1" })
+		}
+	}
 }
 
 /** The query's box: the input at the field's full height with no box of its own, the completion over it. */
@@ -223,11 +316,11 @@ function boxPart(n: Node, a: Attributes) {
 		})
 		const completion = n.attrs.get("data-completion")
 		if (completion) a.completion = completion
-		// The keys the screen asks of it: ⌃J/K/N/P and the arrows move its row (`fields.rs`), and Tab narrows
-		// while there is a scope to narrow to. It reports where it is, where an extension's popup hangs from.
+		// The keys the screen asks of it: ⌃J/K/N/P move its row (`fields.rs`, which then keeps them from the
+		// field's own editing), the arrows do, and Tab narrows while there is a scope to narrow to. A field
+		// taking ⌃ chords reports where it is, where an extension's popup hangs from.
 		const keys = n.attrs.get("data-keys")?.split(" ") ?? []
-		if (keys.some((key) => key.startsWith("ctrl+") || key === "ArrowDown"))
-			Object.assign(a, { palette: "1", anchor: "1" })
+		if (keys.some((key) => key.startsWith("ctrl+"))) Object.assign(a, { palette: "1", anchor: "1" })
 		if (keys.includes("ArrowDown")) a.navigate = "1"
 		if (keys.includes("Tab")) a.scope = "1"
 		return
@@ -263,6 +356,13 @@ function rowPart(n: Node, a: Attributes, w: number) {
 		Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" })
 	if (part(n) === "detail") Object.assign(a, LOOK.detail)
 	if (option(n, "ts-slot") === "trailing") Object.assign(a, LOOK.trailing, lit ? { color: "ink-text" } : {})
+	if (option(n, "ts-slot") === "actions") Object.assign(a, LOOK.row)
+	if (tag(n) === "button" && option(n.parent, "ts-slot") === "actions") {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		delete a.press
+		Object.assign(a, LOOK.rowAction)
+		if (!lit) a.opacity = "0"
+	}
 	// The lit row's hint is lit too, over the muted tone it was given.
 	if (lit && option(n.parent, "ts-slot") === "trailing" && option(n, "tone") === "muted")
 		a.color = "ink-text"

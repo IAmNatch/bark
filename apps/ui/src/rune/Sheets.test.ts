@@ -79,33 +79,99 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 		overlay: { _tag: "Archive" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("archive-row")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-item-control")).toBeDefined())
 		const { named, inside } = projected(patches)
-		expect(named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs).toMatchObject({
-			maxHeight: "600",
-		})
-		const rows = named("archive-row")
-		const forget = (row: Item | undefined) =>
-			inside(row)?.find((child) => child?.attrs.part === "archive-forget")
-		expect(rows[0]?.attrs.states).toContain("highlighted")
+		expect(named("ts-sheet-panel").find((panel) => panel.attrs.label === "Archive")?.attrs).toMatchObject(
+			{
+				maxHeight: "600",
+			},
+		)
+		// The Archive's rows are those with a button of their own: the palette's are drawn too, hidden.
+		const actions = (row: Item | undefined) =>
+			inside(row)?.find((child) => child?.attrs.part === "ts-item-actions")
+		const rows = named("ts-item-control").filter((row) => actions(row) !== undefined)
+		const forget = (row: Item | undefined) => inside(actions(row))?.[0]
+		expect(rows).toHaveLength(2)
+		expect(rows[0]?.attrs.states).toContain("current")
+		expect(forget(rows[0])?.attrs).toMatchObject({ label: "Remove from Archive" })
 		expect(forget(rows[0])?.attrs).not.toHaveProperty("opacity")
 		expect(forget(rows[1])?.attrs).toMatchObject({ opacity: "0", width: "22", radius: "6" })
 		// The chosen interval is a card; the others have no fill and brighten under the pointer.
-		const choices = named("archive-after-choice")
-		const chosen = choices.filter((choice) => choice.attrs.states?.includes("selected"))
+		const choices = named("ts-choiceGroup-choice")
+		expect(choices).toHaveLength(4)
+		const chosen = choices.filter((choice) => choice.attrs.fill === "ink-card")
 		expect(chosen).toHaveLength(1)
-		expect(chosen[0]?.attrs).toMatchObject({ fill: "ink-card", height: "26", radius: "7" })
-		const other = choices.find((choice) => !choice.attrs.states?.includes("selected"))
+		expect(chosen[0]?.attrs).toMatchObject({ height: "26", radius: "7" })
+		const other = choices.find((choice) => choice.attrs.fill !== "ink-card")
 		expect(other?.attrs).toMatchObject({ color: "ink-muted", hoverGroup: "1" })
-		expect(other?.attrs).not.toHaveProperty("fill")
 		expect(inside(other)?.[0]?.attrs).toMatchObject({ hoverColor: "ink-text" })
-		expect(named("archive-after")[0]?.attrs).toMatchObject({ ruleTop: "ink-line" })
-		// Their `mousedown` is always cancelled on the web: a press leaves the keyboard in the search field.
-		for (const part of [forget(rows[0]), ...choices])
+		expect(named("ts-stack").find((band) => band.attrs.ruleTop === "ink-line")).toBeDefined()
+		// A press on a choice, a row's button or the close button leaves the keyboard in the search field,
+		// as a Mac's controls do; the row itself takes it.
+		const close = named("ts-button").find((button) => button.attrs.label === "Close")
+		for (const part of [forget(rows[0]), ...choices, close])
 			expect(part?.attrs).toMatchObject({ holdFocus: "1" })
-		// The row itself and the close button take the keyboard as any button does.
 		expect(rows[0]?.attrs).not.toHaveProperty("holdFocus")
-		expect(named("sheet-close")[0]?.attrs).not.toHaveProperty("holdFocus")
+	} finally {
+		doc.dispose()
+	}
+})
+
+it("moves the Archive's forget button with the highlight and the lit choice with the pick", async () => {
+	const tab = (title: string) => ({
+		title,
+		id: ArchivedTabId.make(title),
+		url: "https://example.org/" + title,
+		favicon: null,
+		archivedAt: 0,
+		reason: "Archived" as const,
+	})
+	const browser = (after: "7Days" | "24Hours") => ({
+		...testBrowser,
+		archive: { after, littleAfter: "6Hours" as const, tabs: [tab("One"), tab("Two")] },
+		overlay: { _tag: "Archive" as const },
+	})
+	const { doc, patches, commands, state } = documentFixture("view=overlay", browser("7Days"))
+	try {
+		await waitFor(() => expect(doc.find("Search the Archive")).toBeDefined())
+		const field = doc.find("Search the Archive")
+		if (field === undefined) throw new Error("No field")
+		doc.input({ id: field, kind: "keydown", value: "ArrowDown" })
+		await waitFor(() => {
+			const { named, inside } = projected(patches)
+			const actions = (row: Item | undefined) =>
+				inside(row)?.find((child) => child?.attrs.part === "ts-item-actions")
+			const rows = named("ts-item-control").filter((row) => actions(row) !== undefined)
+			const forget = (row: Item | undefined) => inside(actions(row))?.[0]
+			expect(rows[1]?.attrs.states).toContain("current")
+			expect(forget(rows[1])?.attrs).not.toHaveProperty("opacity")
+			expect(forget(rows[0])?.attrs).toMatchObject({ opacity: "0" })
+			// A row's button is the pointer's, not a Tab stop.
+			expect(forget(rows[0])?.attrs).toMatchObject({ tabindex: "-1" })
+		})
+		const { named } = projected(patches)
+		// Its field takes the arrows but leaves ⌃K and the rest to editing, as any field does.
+		const input = named("ts-searchField-input").find((each) => each.attrs.label === "Search the Archive")
+		expect(input?.attrs).toMatchObject({ navigate: "1" })
+		expect(input?.attrs).not.toHaveProperty("palette")
+		const choice = (label: string) =>
+			projected(patches)
+				.named("ts-choiceGroup-choice")
+				.find((each) => projected(patches).inside(each)?.[0]?.text === label)
+		// One Tab stop for the group, and the arrows step the pick.
+		expect(choice("7 days")?.attrs).toMatchObject({ tabindex: "0" })
+		expect(choice("24 hours")?.attrs).toMatchObject({ tabindex: "-1" })
+		const picked = doc.find("7 days")
+		if (picked === undefined) throw new Error("No choice")
+		doc.input({ id: picked, kind: "keydown", value: "ArrowLeft" })
+		await waitFor(() => expect(commands).toContainEqual({ _tag: "SetArchiveAfter", after: "24Hours" }))
+		state(browser("24Hours"))
+		await waitFor(() => {
+			expect(choice("24 hours")?.attrs.fill).toBe("ink-card")
+			const label = (text: string) => projected(patches).inside(choice(text))?.[0]?.attrs
+			expect(label("24 hours")).not.toHaveProperty("hoverColor")
+			expect(label("7 days")).toMatchObject({ hoverColor: "ink-text" })
+		})
 	} finally {
 		doc.dispose()
 	}
@@ -114,13 +180,18 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 it("says the Archive is empty under a rule, in the middle of a sheet no taller than that", async () => {
 	const { doc, patches } = documentFixture("view=overlay", { ...testBrowser, overlay: { _tag: "Archive" } })
 	try {
-		await waitFor(() => expect(doc.find("archive-empty")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-emptyState")).toBeDefined())
 		const { named, inside } = projected(patches)
-		const empty = named("archive-empty")[0]
+		const empty = named("ts-emptyState")[0]
 		expect(empty?.attrs).toMatchObject({ ruleTop: "ink-line", align: "center", color: "ink-muted" })
-		expect(inside(empty)?.[0]?.attrs).toMatchObject({ wrap: "1", centerText: "1" })
-		const sheet = named("palette").find((each) => each.attrs.hidden === undefined)
-		expect(sheet?.attrs.label).toBe("Archive")
+		const description = inside(empty)?.find((child) => child?.attrs.part === "ts-emptyState-description")
+		expect(inside(description)?.[0]?.attrs).toMatchObject({ wrap: "1", centerText: "1" })
+		// With no list of its own, its field is no combobox: the closed palette's list is not its.
+		const input = named("ts-searchField-input").find((each) => each.attrs.label === "Search the Archive")
+		expect(input?.attrs).not.toHaveProperty("active")
+		expect(input?.attrs.role).not.toBe("combobox")
+		const sheet = named("ts-sheet-panel").find((panel) => panel.attrs.label === "Archive")
+		expect(sheet).toBeDefined()
 		expect(sheet?.attrs).not.toHaveProperty("height")
 	} finally {
 		doc.dispose()

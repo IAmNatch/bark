@@ -9,6 +9,7 @@ import type { Html } from "@effect/ui/html"
 import type { UI } from "@mapletechlabs/tessera"
 import * as Revisions from "@mapletechlabs/tessera/native/revisions"
 import { Schema } from "effect"
+import { steppedChoice } from "../SheetControls.ts"
 import { extensions } from "./extensions.ts"
 
 /** A listener on one of a primitive's parts: the host's payload in, whether it dispatched. */
@@ -117,6 +118,16 @@ const decodeValue = Schema.decodeUnknownOption(
 	Schema.Struct({ value: Schema.String, inputType: Schema.optional(Schema.String) }),
 )
 const decodePoint = Schema.decodeUnknownOption(Schema.Struct({ x: Schema.Finite, y: Schema.Finite }))
+
+const decodeOptions = Schema.decodeUnknownOption(
+	Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+)
+
+/**
+ * A press on a button or a choice leaves the keyboard where it was, as a Mac's controls do: a sheet's field
+ * keeps its keys after a click on a choice or a row's button.
+ */
+const HOLD_FOCUS = { mousedown: { preventDefault: "always" } } as const
 
 /** `ctrl+alt+shift+meta+key`, in the order Tessera's `KeyChord` reads. */
 export const chordOf = (key: typeof KeyPayload.Type) =>
@@ -248,14 +259,23 @@ const searchField: Make = (kit, key) => {
 			} else if (name === "shortcut") kit.attr(input, "aria-keyshortcuts", textOf(value) || undefined)
 			else option(kit, outer, name, value)
 		},
-		place: (child, ref) => {
-			// Its only children are its slots: what trails it stands at its end.
-			kit.append(outer, child, ref)
+		place: (child, ref, slot) => {
+			// Its only children are its slots: what leads it stands in the search glyph's place, what trails
+			// it at its end.
+			if (slot === "leading") {
+				kit.append(outer, child, icon)
+				kit.attr(icon, "hidden", "")
+			} else kit.append(outer, child, ref)
 			return true
 		},
-		// Beside a listbox it is its combobox: the listbox under its nearest ancestor that has one.
+		// Beside a listbox it is its combobox: the listbox under its nearest ancestor that has one, short of
+		// its own sheet's edge, so another sheet's list (a closed palette's) is never its.
 		sync: () => {
-			const mine = [...kit.ancestors(outer)]
+			const sheets = new Set<typeof outer>()
+			for (const each of kit.primitives()) if (each.key === "sheet") sheets.add(each.outer)
+			const above = [...kit.ancestors(outer)]
+			const edge = above.findIndex((each) => sheets.has(each))
+			const mine = edge < 0 ? above : above.slice(0, edge + 1)
 			let found: { depth: number; list: Primitive<typeof outer> } | undefined
 			for (const each of kit.primitives()) {
 				if (each.listbox?.() === undefined) continue
@@ -441,7 +461,9 @@ const item: Make = (kit, key) => {
 		},
 		place: (child, ref, slot) => {
 			if (slot === "leading") kit.append(control, child, title)
-			else if (slot === "trailing" && shortcut !== undefined) kit.append(control, child, shortcut)
+			// What trails it, then the actions it offers, stand before its shortcut's caps.
+			else if ((slot === "trailing" || slot === "actions") && shortcut !== undefined)
+				kit.append(control, child, shortcut)
 			else kit.append(control, child, ref)
 			return true
 		},
@@ -515,12 +537,22 @@ const box =
 /** A button: its icon, then its label, which names it either way. */
 const button: Make = (kit, key) => {
 	const outer = kit.el("button", { "data-ts": key, type: "button" })
-	const label = kit.text("")
 	let icon: typeof outer | undefined
 	let words = ""
 	let iconOnly = false
-	const drawn = () => kit.setText(label, iconOnly ? "" : words)
-	kit.append(outer, label)
+	// Its words, or none: an icon-only button holds no text node, which a host would draw as an empty run.
+	// Words that come back get a new node, as a host may keep what it knew of a removed one.
+	let label: typeof outer | undefined
+	const drawn = () => {
+		const text = iconOnly ? "" : words
+		if (text === "") {
+			if (label !== undefined) kit.remove(label)
+			label = undefined
+		} else if (label === undefined) {
+			label = kit.text(text)
+			kit.append(outer, label)
+		} else kit.setText(label, text)
+	}
 	const self: Primitive<typeof outer> = {
 		key,
 		outer,
@@ -536,6 +568,7 @@ const button: Make = (kit, key) => {
 			} else if (name === "icon") {
 				if (icon !== undefined) kit.remove(icon)
 				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
+				// Before its words, or last while it has none.
 				if (icon !== undefined) kit.append(outer, icon, label)
 			} else if (name === "iconOnly") {
 				iconOnly = value === true
@@ -548,15 +581,154 @@ const button: Make = (kit, key) => {
 			else option(kit, outer, name, value)
 		},
 	}
-	kit.on(outer, { click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage) })
+	kit.on(
+		outer,
+		{ click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage), mousedown: () => false },
+		HOLD_FOCUS,
+	)
 	return self
+}
+
+/**
+ * A group of choices, one picked (`style` `segmented`: a row of them in a track). Its label names the group,
+ * shown unless `labelHidden`; each choice is a radio that raises `change` with what it picks.
+ */
+const choiceGroup: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key })
+	const label = kit.el("span", { "data-ts-part": "label" })
+	const labelText = kit.text("")
+	kit.append(label, labelText)
+	const choices = kit.el("div", { "data-ts-part": "choices", role: "radiogroup" })
+	kit.append(outer, label)
+	kit.append(outer, choices)
+	let options: ReadonlyArray<{ readonly value: string; readonly label: string }> = []
+	let selected: ReadonlySet<string> = new Set()
+	let drawn: Array<{ readonly value: string; readonly node: typeof outer }> = []
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "label") {
+				kit.setText(labelText, textOf(value))
+				kit.attr(choices, "aria-label", textOf(value) || undefined)
+			} else if (name === "labelHidden") kit.attr(label, "hidden", value === true ? "" : undefined)
+			else if (name === "options") {
+				const decoded = decodeOptions(value)
+				options = decoded._tag === "Some" ? decoded.value : []
+				draw()
+			} else if (name === "selected") {
+				selected = new Set(
+					Array.isArray(value) ? value.filter((each) => typeof each === "string") : [],
+				)
+				draw()
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+	// Each choice is made again when the options change; a pick only marks them.
+	const draw = () => {
+		const same =
+			drawn.length === options.length && options.every((each, at) => drawn[at]?.value === each.value)
+		if (!same) {
+			for (const each of drawn) kit.remove(each.node)
+			drawn = options.map((each) => {
+				const choice = kit.el("button", {
+					type: "button",
+					role: "radio",
+					"data-ts-part": "choice",
+					"data-value": each.value,
+				})
+				kit.append(choice, kit.text(each.label))
+				kit.on(
+					choice,
+					{
+						click: (_payload, onMessage) =>
+							kit.fire(self, "change", { selected: [each.value] }, onMessage),
+						mousedown: () => false,
+						// The arrows step the pick round the group, as a radio group's do.
+						keydown: (payload, onMessage) => {
+							const decoded = decodeKey(payload)
+							if (decoded._tag === "None") return false
+							const values = options.map((option) => option.value)
+							const next = steppedChoice(
+								values,
+								values.find((value) => selected.has(value)) ?? each.value,
+								decoded.value.key,
+							)
+							if (next === undefined) return false
+							const taken =
+								onMessage === undefined
+									? undefined
+									: (eventOptions: View.EventOptions) =>
+											onMessage({ ...eventOptions, preventDefault: true })
+							return kit.fire(self, "change", { selected: [next] }, taken)
+						},
+					},
+					{ ...HOLD_FOCUS, keydown: { preventDefault: true } },
+				)
+				kit.append(choices, choice)
+				return { value: each.value, node: choice }
+			})
+		}
+		// One Tab stop for the group: the pick, or the first choice while nothing is picked.
+		const stop = options.find((each) => selected.has(each.value))?.value ?? options[0]?.value
+		for (const [at, each] of options.entries()) {
+			const choice = drawn[at]?.node
+			if (choice === undefined) continue
+			const on = selected.has(each.value)
+			kit.attr(choice, "tabindex", each.value === stop ? "0" : "-1")
+			kit.attr(choice, "aria-checked", on ? "true" : "false")
+			kit.attr(choice, "data-selected", on ? "" : undefined)
+		}
+	}
+	return self
+}
+
+/** What a list says when it has nothing: a title, a line under it, and an action. */
+const emptyState: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key })
+	const title = kit.el("strong", { "data-ts-part": "title", hidden: "" })
+	const titleText = kit.text("")
+	kit.append(title, titleText)
+	const description = kit.el("p", { "data-ts-part": "description", hidden: "" })
+	const descriptionText = kit.text("")
+	kit.append(description, descriptionText)
+	kit.append(outer, title)
+	kit.append(outer, description)
+	const words = (node: typeof outer, text: typeof outer, value: unknown) => {
+		kit.setText(text, textOf(value))
+		kit.attr(node, "hidden", textOf(value) === "" ? "" : undefined)
+	}
+	return {
+		key,
+		outer,
+		content: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "title") words(title, titleText, value)
+			else if (name === "description") words(description, descriptionText, value)
+			else if (typeof value === "string") option(kit, outer, name, value)
+		},
+	}
 }
 
 /** A named slot: content a primitive places where that slot goes. */
 const slot: Make = (kit, key, props) => {
 	const name = textOf(props.name)
 	const outer = kit.el("div", { "data-ts": key, "data-ts-slot": name })
-	return { key, outer, content: outer, slot: name, events: undefined, set: () => {} }
+	// What an item offers is reached by the pointer and its shortcut, not by Tab: each row's button would
+	// otherwise be a stop, hidden ones too.
+	const place =
+		name === "actions"
+			? (child: typeof outer, ref: typeof outer | undefined) => {
+					kit.append(outer, child, ref)
+					kit.attr(child, "tabindex", "-1")
+					return true
+				}
+			: undefined
+	return { key, outer, content: outer, slot: name, events: undefined, set: () => {}, place }
 }
 
 /**
@@ -593,6 +765,8 @@ const makers = new Map<string, Make>(
 		section,
 		text: box("span"),
 		stack: box("div"),
+		choiceGroup,
+		emptyState,
 		scroll: box("div"),
 		spacer: box("span"),
 		button,

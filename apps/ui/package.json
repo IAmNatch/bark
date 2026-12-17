@@ -18,7 +18,7 @@
 		"@bark/mod-ui": "workspace:*",
 		"@bark/protocol": "workspace:*",
 		"@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-		"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/1bc457bd9dc9a2ffdb5db64ab0bae80a63d55195",
+		"@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/8b3472f64d0be36759a287fcff7e026a4e54a244",
 		"effect": "catalog:effect"
 	},
 	"devDependencies": {

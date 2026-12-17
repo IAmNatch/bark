@@ -3,8 +3,9 @@
  * those Clear Today swept away, newest first. Type to search them, click one (or Enter) to open it again
  * as a Today tab, and choose how long Today tabs may go unseen before they are archived.
  *
- * It is drawn in the overlay's view while `BrowserState.overlay` is `Archive`, as a panel like the command
- * palette's (it borrows its look from the palette layer), and fades away as the palette does.
+ * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Archive`:
+ * a sheet like the command palette's, its search field over a choice of when tabs are archived and the
+ * listbox of archived tabs. It fades away as the palette does.
  */
 import {
 	ARCHIVE_AFTER,
@@ -16,14 +17,13 @@ import {
 	hasOverlay,
 	ShellCommand,
 } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { ago } from "./download-text.ts"
-import { Favicon, Icon } from "./Icon.ts"
 import { archiveMatches } from "./results.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
-import { RadioButton, SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, titleOf } from "./tabs.ts"
 import {
@@ -34,17 +34,13 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
-import { NativeClass } from "./native-contract.ts"
-import { palettePart } from "./palette-part.ts"
-import { ariaFlag } from "./aria.ts"
-
-const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+import { Favicon, Glyph } from "./tessera/extensions.ts"
 
 const ArchiveMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState, now: Schema.Finite },
-	UpdatedQuery: { value: Schema.String },
-	PressedKey: { key: Schema.String },
-	HoveredRow: { index: Schema.Int, at: Point },
+	ChangedQuery: TextField.ChangePayload.fields,
+	PressedKey: { chord: Schema.String },
+	HoveredRow: { index: Schema.Int },
 	ClickedRow: { id: ArchivedTabId },
 	ClickedForget: { id: ArchivedTabId },
 	ClickedAfter: { after: ArchiveAfter },
@@ -57,25 +53,19 @@ const ArchiveModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 	/** What the Archive showed when it closed, which it keeps showing while it fades. */
 	leaving: Schema.NullOr(BrowserState),
-	query: Schema.String,
+	query: TextField.State,
 	/** The highlighted row among those that match; Enter restores it. */
 	highlighted: Schema.Int,
 	/** The time of the last state, which "3 hours ago" counts from. */
 	now: Schema.Finite,
-	/**
-	 * Where the pointer was when it last highlighted a row. Rows that scroll or change under a still
-	 * pointer report a hover at the same place, which must not take the highlight from the keys.
-	 */
-	pointer: Schema.NullOr(Point),
 })
 type ArchiveModel = typeof ArchiveModel.Type
 
-const ArchiveDef = Html.component({ name: "Archive", model: ArchiveModel, message: ArchiveMessage })
+const ArchiveDef = UI.core({ name: "Archive", model: ArchiveModel, message: ArchiveMessage })
 
 type H = Component.Helper<typeof ArchiveDef>
 
-const QueryInput = Html.ref("Archive.query", "input")
-const Row = Html.ref("Archive.row", "li")
+const Query = Renderer.ref("Archive.query")
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Archive")
 
@@ -85,81 +75,64 @@ const restore = (id: ArchivedTabId) => send(ShellCommand.cases.RestoreArchivedTa
 const shownOf = (model: ArchiveModel) => (isOpen(model.browser) ? model.browser : model.leaving)
 
 const rowsOf = (model: ArchiveModel): ReadonlyArray<ArchivedTab> =>
-	archiveMatches(shownOf(model)?.archive.tabs ?? [], model.query)
+	archiveMatches(shownOf(model)?.archive.tabs ?? [], model.query.text)
 
-/**
- * A press on one of its buttons leaves the keyboard in the search field, so the arrows, Enter and Escape
- * keep working after a click on a choice or a row's cross.
- */
-const keepFocus = () => undefined
-
-const HANDLED_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Escape"])
+/** The keys its field gives it: the arrows move the highlight, Return restores, Escape closes. */
+const KEYS = ["ArrowDown", "ArrowUp", "Enter", "Escape"]
 
 const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
-	h.li
-		.ref(Row.at(String(at)))
-		.attrs(palettePart("palette-row", { "archive-row": true, highlighted: at === model.highlighted }))
-		.attrs({
-			id: `archive-row-${at}`,
-			role: "option",
-			"aria-selected": ariaFlag(at === model.highlighted),
-		})
-		.on("pointerenter", ({ x, y }) => ArchiveMessage.HoveredRow({ index: at, at: { x, y } }))
-		.on("click", ArchiveMessage.ClickedRow({ id: tab.id }))
-		.children(
-			Favicon(h, tab),
-			h.span.attrs(palettePart("palette-title")).children(titleOf(tab)),
-			h.span
-				.attrs(palettePart("palette-detail"))
-				.children(
-					[
-						displayAddress(tab.url),
-						tab.reason === "Cleared" ? "Cleared" : "",
-						ago(tab.archivedAt, model.now),
-					]
-						.filter((part) => part !== "")
-						.join(" · "),
-				),
-			h.button
-				.attrs(palettePart("archive-forget"))
-				.attrs({ "aria-label": "Remove from Archive", title: "Remove from Archive", tabindex: "-1" })
-				.on("mousedown", keepFocus, { preventDefault: "always" })
-				.on("click", ArchiveMessage.ClickedForget({ id: tab.id }))
-				.children(Icon(h, "close")),
+	h.item
+		.title(titleOf(tab))
+		.detail(
+			[
+				displayAddress(tab.url),
+				tab.reason === "Cleared" ? "Cleared" : "",
+				ago(tab.archivedAt, model.now),
+			]
+				.filter((part) => part !== "")
+				.join(" · "),
 		)
+		.current(at === model.highlighted)
+		.leading(h.extension(Favicon, { title: titleOf(tab), favicon: tab.favicon }))
+		.actions(
+			h.button
+				.variant("ghost")
+				.icon("close")
+				.iconOnly()
+				.label("Remove from Archive")
+				.on("press", () => ArchiveMessage.ClickedForget({ id: tab.id })),
+		)
+		.on("hover", () => ArchiveMessage.HoveredRow({ index: at }))
+		.on("press", () => ArchiveMessage.ClickedRow({ id: tab.id }))
 
 /** How long Today tabs may go unseen before they are archived, as a row of four choices. */
 const AfterPicker = (h: H, browser: BrowserState) =>
-	h.div.attrs(palettePart("archive-after")).children(
-		h.span.attrs(palettePart("archive-after-label")).children("Archive inactive Today tabs after"),
-		h.div
-			.attrs(palettePart("archive-after-choices"))
-			.attrs({ role: "radiogroup", "aria-label": "Archive inactive Today tabs after" })
-			.children(
-				ARCHIVE_AFTER.map((after) =>
-					RadioButton(h, ARCHIVE_AFTER, after, browser.archive.after, (value) =>
-						ArchiveMessage.ClickedAfter({ after: value }),
-					)
-						.attrs(
-							palettePart("archive-after-choice", {
-								selected: after === browser.archive.after,
-							}),
-						)
-						.on("mousedown", keepFocus, { preventDefault: "always" })
-						.children(archiveAfterLabel(after)),
-				),
-			),
-	)
+	h.stack
+		.axis("horizontal")
+		.align("center")
+		.children(
+			h.text.tone("muted").children("Archive inactive Today tabs after"),
+			h.choiceGroup
+				.style("segmented")
+				.label("Archive inactive Today tabs after")
+				.labelHidden()
+				.options(ARCHIVE_AFTER.map((after) => ({ value: after, label: archiveAfterLabel(after) })))
+				.selected([browser.archive.after])
+				.on("change", ({ selected }) => {
+					const after = ARCHIVE_AFTER.find((each) => each === selected[0])
+					return after === undefined ? undefined : ArchiveMessage.ClickedAfter({ after })
+				}),
+		)
 
-const ArchiveNoDeps = ArchiveDef.make({
-	init: () => ({ browser: null, leaving: null, query: "", highlighted: 0, now: 0, pointer: null }),
+export const ArchiveNoDeps = ArchiveDef.make({
+	init: () => ({ browser: null, leaving: null, query: TextField.empty, highlighted: 0, now: 0 }),
 	update: {
 		ChangedBrowserState: ($, { state, now }) => {
 			const wasOpen = isOpen($.model.browser)
 			if (isOpen(state)) {
 				if (wasOpen) {
 					// A row forgotten under the highlight leaves it on the row that took its place.
-					const count = archiveMatches(state.archive.tabs, $.model.query).length
+					const count = archiveMatches(state.archive.tabs, $.model.query.text).length
 					return $.evolve({
 						browser: state,
 						now,
@@ -170,11 +143,10 @@ const ArchiveNoDeps = ArchiveDef.make({
 				return $.evolve({
 					browser: state,
 					leaving: null,
-					query: "",
+					query: TextField.set($.model.query, ""),
 					highlighted: 0,
 					now,
-					pointer: null,
-				}).run(HtmlCommand.focus(QueryInput, silent))
+				}).run(TesseraCommand.focus(Query, silent))
 			}
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser, now }).run(
@@ -182,26 +154,24 @@ const ArchiveNoDeps = ArchiveDef.make({
 					)
 				: $.evolve({ browser: state, now })
 		},
-		UpdatedQuery: ($, { value }) => $.evolve({ query: value, highlighted: 0 }),
-		PressedKey: ($, { key }) => {
+		ChangedQuery: ($, edit) => {
+			const query = TextField.changed($.model.query, edit)
+			return query === $.model.query ? $.model : $.evolve({ query, highlighted: 0 })
+		},
+		PressedKey: ($, { chord }) => {
 			const rows = rowsOf($.model)
-			const step = (by: number) => {
-				if (rows.length === 0) return $.model
-				const highlighted = ($.model.highlighted + by + rows.length) % rows.length
-				return $.evolve({ highlighted }).run(
-					HtmlCommand.scrollIntoView(Row.at(String(highlighted)), silent, { block: "nearest" }),
-				)
-			}
-			if (key === "ArrowDown") return step(1)
-			if (key === "ArrowUp") return step(-1)
-			if (key === "Escape") return $.run(closeOverlay)
+			// The row the keys reach is `current`: the list keeps it in view.
+			const step = (by: number) =>
+				rows.length === 0
+					? $.model
+					: $.evolve({ highlighted: ($.model.highlighted + by + rows.length) % rows.length })
+			if (chord === "ArrowDown") return step(1)
+			if (chord === "ArrowUp") return step(-1)
+			if (chord === "Escape") return $.run(closeOverlay)
 			const tab = rows[$.model.highlighted]
 			return tab === undefined ? $.model : $.run(restore(tab.id))
 		},
-		HoveredRow: ($, { index, at }) =>
-			$.model.pointer?.x === at.x && $.model.pointer.y === at.y
-				? $.model
-				: $.evolve({ highlighted: index, pointer: at }),
+		HoveredRow: ($, { index }) => $.evolve({ highlighted: index }),
 		ClickedRow: ($, { id }) => $.run(restore(id)),
 		ClickedForget: ($, { id }) => $.run(send(ShellCommand.cases.ForgetArchivedTab.make({ id }))),
 		ClickedAfter: ($, { after }) => $.run(send(ShellCommand.cases.SetArchiveAfter.make({ after }))),
@@ -215,10 +185,13 @@ const ArchiveNoDeps = ArchiveDef.make({
 			$.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit),
 	},
 	subscriptions: ({ model }) => [
-		// Escape closes it wherever the keyboard is, as the other overlays do.
+		// Escape closes it wherever the keyboard is, as the other overlays do; the field cancels the key
+		// when it takes it.
 		isOpen(model.browser) &&
-			HtmlSubscription.onDocument("keydown", ({ key }) =>
-				key === "Escape" ? ArchiveMessage.PressedKey({ key }) : undefined,
+			HtmlSubscription.onDocument("keydown", ({ key, composing, defaultPrevented }) =>
+				key === "Escape" && !composing && !defaultPrevented
+					? ArchiveMessage.PressedKey({ chord: key })
+					: undefined,
 			),
 		Subscription.make(
 			"browserState",
@@ -234,69 +207,51 @@ const ArchiveNoDeps = ArchiveDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
 		const rows = rowsOf(model)
-		const total = browser.archive.tabs.length
-		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
-			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", ArchiveMessage.PressedOutside()),
-			h.div
-				.attrs(palettePart("palette", undefined, { sheet: "archive" }))
-				.attrs({ role: "dialog", "aria-label": "Archive" })
-				.attr("inert", open ? undefined : "")
-				.children(
-					h.div.attrs(palettePart("palette-field")).children(
-						Icon(h, "archive"),
-						h.input
-							.ref(QueryInput)
-							.attrs({
-								type: "text",
-								role: "combobox",
-								"aria-label": "Search the Archive",
-								"aria-autocomplete": "list",
-								"aria-expanded": "true",
-								"aria-controls": "archive-rows",
-								"aria-activedescendant":
-									model.highlighted < rows.length
-										? `archive-row-${model.highlighted}`
-										: undefined,
-								placeholder: "Search the Archive…",
-								spellcheck: "false",
-								autocomplete: "off",
-							})
-							.value(model.query)
-							.on("input", ({ value }) => ArchiveMessage.UpdatedQuery({ value }))
-							.on(
-								"keydown",
-								({ key, composing }) =>
-									HANDLED_KEYS.has(key) && !composing
-										? ArchiveMessage.PressedKey({ key })
-										: undefined,
-								{ preventDefault: true },
-							),
-						h.span
-							.attrs(palettePart("palette-hint"))
-							.children(total === 1 ? "1 tab" : `${total} tabs`),
-						SheetClose(h, ArchiveMessage.ClickedClose()),
-					),
+		const total = browser?.archive.tabs.length ?? 0
+		return h.sheet
+			.open(open)
+			.chrome("none")
+			.placement("top")
+			.width("wide")
+			.detent("medium")
+			.title("Archive")
+			.on("dismiss", () => ArchiveMessage.PressedOutside())
+			.children(
+				browser !== null && [
+					h.searchField
+						.ref(Query)
+						.style("bare")
+						.label("Search the Archive")
+						.placeholder("Search the Archive…")
+						.value(model.query)
+						.keys(KEYS)
+						.leading(h.extension(Glyph, { name: "archive" }))
+						.trailing(
+							h.text.tone("muted").children(total === 1 ? "1 tab" : `${total} tabs`),
+							h.button
+								.variant("secondary")
+								.circle()
+								.icon("close")
+								.iconOnly()
+								.label("Close")
+								.on("press", () => ArchiveMessage.ClickedClose()),
+						)
+						.on("change", (edit) => ArchiveMessage.ChangedQuery(edit))
+						.on("key", ({ chord }) => ArchiveMessage.PressedKey({ chord })),
 					AfterPicker(h, browser),
 					rows.length === 0
-						? h.div
-								.attrs(palettePart("archive-empty"))
-								.children(
-									total === 0
-										? "Inactive tabs and tabs you clear from Today will appear here."
-										: "No matching tabs. Try a different title or address.",
-								)
-						: h.ul
-								.attrs(palettePart("palette-results"))
-								.attrs({
-									id: "archive-rows",
-									role: "listbox",
-									"aria-label": "Archived tabs",
-								})
+						? h.emptyState.description(
+								total === 0
+									? "Inactive tabs and tabs you clear from Today will appear here."
+									: "No matching tabs. Try a different title or address.",
+							)
+						: h.list
+								.role("listbox")
+								.label("Archived tabs")
 								.children(rows.map((tab, at) => ArchiveRow(h, tab, at, model))),
-				),
-		)
+				],
+			)
 	},
 })
 

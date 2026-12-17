@@ -130,6 +130,9 @@ export class Node {
 /** The host writes the wire's types (`Wire.ts`), which the native side reads alike. */
 export type { Patch } from "./Wire.ts"
 
+const holdsByState = (node: Node) =>
+	node.attrs.get("data-ts") === "item" || node.attrs.get("data-ts-part") === "choice"
+
 function project(
 	node: Node,
 	width: number | undefined,
@@ -385,6 +388,16 @@ export const runeHost = (
 				node.children.forEach((c) => dirty.add(c))
 			// What is in a card is drawn by whether the card is ticked, which no class says.
 			if (surface && isImportPart(node)) node.children.forEach((c) => dirty.add(c))
+			// A Tessera item or choice draws what it holds by whether it is current or picked (a row's
+			// remove button and key caps, a choice's label), which no class says.
+			if (holdsByState(node)) {
+				const all = (each: Node): void =>
+					each.children.forEach((child) => {
+						dirty.add(child)
+						all(child)
+					})
+				all(node)
+			}
 			const style = compute(node, node.parent?.style)
 			if (style !== node.style) {
 				node.style = style
