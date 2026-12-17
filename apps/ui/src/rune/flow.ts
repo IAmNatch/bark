@@ -115,9 +115,13 @@ const mount = (
 			},
 			panel.send,
 		)
-		const stop = [Channel.state, Channel.history, Channel.paletteMemory, Channel.searchSuggestions].map(
-			(channel) => panel.listen(channel, (payload) => doc.message(channel, payload)),
-		)
+		const stop = [
+			Channel.state,
+			Channel.history,
+			Channel.paletteMemory,
+			Channel.searchSuggestions,
+			Channel.visitPage,
+		].map((channel) => panel.listen(channel, (payload) => doc.message(channel, payload)))
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
 				for (const unsubscribe of stop) unsubscribe()

@@ -6,6 +6,7 @@ import {
 	History,
 	PaletteMemory,
 	SuggestedSearches,
+	VisitPage,
 	ShellCommand,
 	type SyncRequest,
 } from "@bark/protocol"
@@ -26,6 +27,8 @@ export interface DocumentChannels {
 	/** A command for the shell (`Channel.command`). */
 	readonly send: (command: typeof ShellCommand.Encoded) => void
 	readonly onState: (listener: (state: unknown) => void) => () => void
+	/** A page of the History sheet's visits (`Channel.visitPage`); a view with no History sheet has none. */
+	readonly onVisitPage?: (listener: (page: unknown) => void) => () => void
 	readonly onHistory: (listener: (history: unknown) => void) => () => void
 	/** The palette's memory (`Channel.paletteMemory`); a view with no palette has none. */
 	readonly onPaletteMemory?: (listener: (memory: unknown) => void) => () => void
@@ -35,6 +38,7 @@ export interface DocumentChannels {
 
 const decodeUpdate = Schema.decodeUnknownOption(BrowserUpdate)
 const decodeHistory = Schema.decodeUnknownOption(History)
+const decodeVisitPage = Schema.decodeUnknownOption(VisitPage)
 const decodePaletteMemory = Schema.decodeUnknownOption(PaletteMemory)
 const decodeSuggestedSearches = Schema.decodeUnknownOption(SuggestedSearches)
 const encodeCommand = Schema.encodeSync(ShellCommand)
@@ -113,6 +117,10 @@ export const bridgeFrom = (channels: DocumentChannels, onSnapshot?: (state: Brow
 		states: browserStates(channels, onSnapshot),
 		sync: (request: SyncRequest) => channels.sync?.(request),
 		// The shell sends it while the palette is open, so it needs no asking.
+		visitPages:
+			channels.onVisitPage === undefined
+				? Stream.empty
+				: fromChannel(channels.onVisitPage, decodeVisitPage, () => undefined),
 		histories: fromChannel(channels.onHistory, decodeHistory, () => undefined),
 		paletteMemories:
 			channels.onPaletteMemory === undefined

@@ -9,7 +9,6 @@ import {
 	type ChromiumBrowser,
 	type ChromiumKeyword,
 	type ChromiumProfile,
-	type HistoryEntry,
 	type SiteSearch,
 	siteSearchesFromChromium,
 } from "@bark/protocol"
@@ -18,6 +17,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { chromiumVisits } from "./chromium-visits.ts"
 import { Arc } from "./arc-import.ts"
 import {
 	type Bookmark,
@@ -26,7 +26,6 @@ import {
 	FaviconRow,
 	faviconsOf,
 	HistoryRow,
-	historyOf,
 	profilesOf,
 } from "./chromium.ts"
 import { type ChromiumHome, chromiumHomesOf, placesFrom } from "./places.ts"
@@ -42,15 +41,11 @@ interface FoundProfile {
 	readonly dir: string
 }
 
-/** The pages the history query reads: more than Bark keeps, since some are not web pages. */
-const HISTORY_ROWS = 2000
-
 const HISTORY_QUERY = `
 	SELECT url, title, visit_count, last_visit_time / 1000 AS last_visit
 	FROM urls
 	WHERE hidden = 0 AND last_visit_time > 0
-	ORDER BY last_visit_time DESC
-	LIMIT ${HISTORY_ROWS}`
+	ORDER BY last_visit_time DESC`
 
 const FAVICONS_QUERY = `
 	SELECT icon_mapping.page_url AS page_url, favicon_bitmaps.width AS width,
@@ -234,11 +229,12 @@ export class Chromium extends Context.Service<Chromium>()("bark/Chromium", {
 			}))
 		})
 
-		/** The profile's history, newest first, as Bark keeps its own. */
+		/** Individual visits, with a stable import key for each source record. */
 		const readHistory = Effect.fn("Chromium.readHistory")(function* (id: string) {
 			const { browser, dir } = yield* profileOf(id)
-			return yield* readDatabase(join(dir, "History"), historyRowsIn).pipe(
-				Effect.map((rows): ReadonlyArray<HistoryEntry> => historyOf(rows)),
+			return yield* readDatabase(join(dir, "History"), (db) => [
+				...chromiumVisits(db, browser, basename(dir)),
+			]).pipe(
 				Effect.mapError(
 					() =>
 						new ChromiumImportProblem({

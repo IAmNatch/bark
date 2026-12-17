@@ -426,6 +426,7 @@ const item: Make = (kit, key) => {
 	kit.append(outer, control)
 	let shortcut: typeof outer | undefined
 	let current = false
+	let disabled = false
 	let isOption = false
 	const self: Primitive<typeof outer> = {
 		key,
@@ -437,7 +438,11 @@ const item: Make = (kit, key) => {
 		set: (name, value) => {
 			if (name === "title") kit.setText(titleText, textOf(value))
 			else if (name === "detail") kit.setText(detailText, textOf(value))
-			else if (name === "current") {
+			else if (name === "disabled") {
+				disabled = value === true
+				flag(kit, outer, "disabled", disabled)
+				kit.attr(control, "aria-disabled", disabled ? "true" : undefined)
+			} else if (name === "current") {
 				const next = value === true
 				if (next && !current)
 					kit.later(() => kit.html.scrollIntoView(kit.element(control), { block: "nearest" }))
@@ -484,7 +489,7 @@ const item: Make = (kit, key) => {
 		currentOption: () => (isOption && current ? id : undefined),
 	}
 	kit.on(control, {
-		click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage),
+		click: (_payload, onMessage) => (disabled ? false : kit.fire(self, "press", {}, onMessage)),
 		pointerenter: (payload) => {
 			const at = decodePoint(payload)
 			return at._tag === "Some" && kit.moved(at.value) && kit.fire(self, "hover")
@@ -540,6 +545,11 @@ const button: Make = (kit, key) => {
 	let icon: typeof outer | undefined
 	let words = ""
 	let iconOnly = false
+	let disabled = false
+	let toggle = false
+	let selected = false
+	const pressed = () =>
+		kit.attr(outer, "aria-pressed", toggle || selected ? (selected ? "true" : "false") : undefined)
 	// Its words, or none: an icon-only button holds no text node, which a host would draw as an empty run.
 	// Words that come back get a new node, as a host may keep what it knew of a removed one.
 	let label: typeof outer | undefined
@@ -575,15 +585,27 @@ const button: Make = (kit, key) => {
 				flag(kit, outer, name, value)
 				drawn()
 			} else if (name === "disabled") {
-				kit.attr(outer, "disabled", value === true ? "" : undefined)
+				disabled = value === true
+				kit.attr(outer, "disabled", disabled ? "" : undefined)
 				flag(kit, outer, name, value)
+			} else if (name === "toggle") {
+				toggle = value === true
+				flag(kit, outer, name, value)
+				pressed()
+			} else if (name === "selected") {
+				selected = value === true
+				flag(kit, outer, name, value)
+				pressed()
 			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
 			else option(kit, outer, name, value)
 		},
 	}
 	kit.on(
 		outer,
-		{ click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage), mousedown: () => false },
+		{
+			click: (_payload, onMessage) => (disabled ? false : kit.fire(self, "press", {}, onMessage)),
+			mousedown: () => false,
+		},
 		HOLD_FOCUS,
 	)
 	return self
@@ -756,10 +778,120 @@ const ext: Make = (kit, key, props) => {
 	}
 }
 
+/** A controlled single-line text field: its label, its input, and its error state. */
+const textField: Make = (kit, key) => {
+	const outer = kit.el("label", { "data-ts": key })
+	const label = kit.el("span", { "data-ts-part": "label", hidden: "" })
+	const labelText = kit.text("")
+	kit.append(label, labelText)
+	const input = kit.el("input", {
+		"data-ts-part": "input",
+		type: "text",
+		spellcheck: "false",
+		autocomplete: "off",
+	})
+	kit.append(outer, label)
+	kit.append(outer, input)
+	let field = Revisions.initial
+	const change = (step: ReturnType<typeof Revisions.edit>) => {
+		field = step.field
+		if (step.change !== undefined) kit.fire(self, "change", { ...step.change })
+	}
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: outer,
+		focus: input,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "label") {
+				const words = textOf(value)
+				kit.setText(labelText, words)
+				kit.attr(label, "hidden", words === "" ? "" : undefined)
+				kit.attr(input, "aria-label", words || undefined)
+			} else if (name === "placeholder") {
+				kit.attr(input, "placeholder", textOf(value) || undefined)
+			} else if (name === "value") {
+				const incoming = Revisions.decode(value)
+				if (incoming === undefined) return
+				const step = Revisions.receive(field, incoming)
+				if (step.field.text !== field.text) kit.prop(input, "value", step.field.text)
+				change(step)
+			} else if (name === "error") {
+				const words = textOf(value)
+				kit.attr(input, "aria-invalid", words === "" ? undefined : "true")
+				flag(kit, outer, "error", words !== "")
+			} else if (name === "disabled") {
+				kit.attr(input, "disabled", value === true ? "" : undefined)
+				flag(kit, outer, name, value)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+	kit.on(input, {
+		input: (payload) => {
+			const typedValue = decodeValue(payload)
+			if (typedValue._tag === "None") return false
+			const { value, inputType } = typedValue.value
+			kit.prop(input, "value", value)
+			change(
+				Revisions.edit(
+					field,
+					value,
+					inputType === undefined ? undefined : inputType.startsWith("insert"),
+				),
+			)
+			return true
+		},
+		keydown: (payload, onMessage) => {
+			const decoded = decodeKey(payload)
+			if (decoded._tag === "None" || decoded.value.composing === true) return false
+			if (decoded.value.key !== "Enter") return false
+			return kit.fire(self, "submit", { ...Revisions.current(field) }, onMessage)
+		},
+	})
+	return self
+}
+
+/** A callout banner: an alert or status line with an optional action slot. */
+const banner: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key, role: "status" })
+	const title = kit.el("strong", { "data-ts-part": "title", hidden: "" })
+	const titleText = kit.text("")
+	kit.append(title, titleText)
+	const description = kit.el("p", { "data-ts-part": "description", hidden: "" })
+	const descriptionText = kit.text("")
+	kit.append(description, descriptionText)
+	kit.append(outer, title)
+	kit.append(outer, description)
+	const words = (node: typeof outer, text: typeof outer, value: unknown) => {
+		kit.setText(text, textOf(value))
+		kit.attr(node, "hidden", textOf(value) === "" ? "" : undefined)
+	}
+	return {
+		key,
+		outer,
+		content: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "title") words(title, titleText, value)
+			else if (name === "description") words(description, descriptionText, value)
+			else if (name === "tone") {
+				const tone = textOf(value)
+				kit.attr(outer, "role", tone === "danger" || tone === "warning" ? "alert" : "status")
+				option(kit, outer, name, value)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+}
+
 const makers = new Map<string, Make>(
 	Object.entries({
 		sheet,
 		searchField,
+		textField,
+		banner,
 		list,
 		item,
 		section,

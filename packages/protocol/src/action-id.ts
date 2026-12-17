@@ -34,6 +34,7 @@ export const ActionId = Schema.Literals([
 	"TogglePin",
 	"ToggleFavorite",
 	"ClearToday",
+	"ShowHistory",
 	"ShowArchive",
 	"NewProfile",
 	"NewPrivateProfile",

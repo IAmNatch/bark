@@ -122,6 +122,7 @@ const KEYWORDS = new Map<ActionId, ReadonlyArray<string>>([
 	["ToggleFavorite", ["bookmark", "star", "favorite"]],
 	["ClearToday", ["close all", "archive tabs"]],
 	["ShowArchive", ["closed tabs"]],
+	["ShowHistory", ["history", "visits", "browsing history"]],
 	["NewProfile", ["new space", "workspace"]],
 	["NextProfile", ["switch space", "switch profile"]],
 	["PreviousProfile", ["switch space", "switch profile"]],

@@ -193,6 +193,9 @@ export {
 } from "./link-preview.ts"
 export { SIDE_PANEL_HEADER_HEIGHT, SIDE_PANEL_WIDTH, SidePanel } from "./side-panel.ts"
 export {
+	VISITS_PER_PAGE,
+	VisitFilter,
+	VisitPage,
 	describeVisit,
 	forgetPage,
 	History,
