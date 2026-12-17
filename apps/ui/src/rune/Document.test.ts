@@ -813,3 +813,32 @@ it("updates permission rows and action feedback in an open site panel", async ()
 		doc.dispose()
 	}
 })
+
+it("opens a clicked extension's popup from its row", async () => {
+	const reader = { id: "reader", name: "Dark Reader", version: "1", pinned: false }
+	const { doc, commands, patches } = documentFixture("view=overlay", {
+		...sidebar(3),
+		extensions: [reader],
+		overlay: { _tag: "Palette", mode: "NewTab" },
+	})
+	try {
+		await waitFor(() => expect(doc.find("Search or enter URL")).toBeDefined())
+		const field = doc.find("Search or enter URL")!
+		doc.input({ id: field, kind: "keydown", value: "Tab" })
+		doc.input({ id: field, kind: "input", value: "dark", inputType: "insertText" })
+		await waitFor(() => expect(patches.join("\n")).toContain("Extension: Dark Reader"))
+		// Narrowed to the actions and typed, the extension's row is the only one.
+		const row = doc.find("ts-item-control")!
+		doc.input({ id: row, kind: "click", rect: [100, 200, 300, 40] })
+		await waitFor(() =>
+			expect(commands).toContainEqual(
+				expect.objectContaining({
+					_tag: "ActivateExtension",
+					anchor: { x: 100, y: 200, width: 300, height: 40 },
+				}),
+			),
+		)
+	} finally {
+		doc.dispose()
+	}
+})

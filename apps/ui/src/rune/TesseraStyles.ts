@@ -91,6 +91,7 @@ const LOOK = {
 	}),
 	header: look({ ...row, height: 48, inset: [0, 12, 0, 12], foreground: "muted", size: 12 }),
 	row: look(row),
+	mods: look({ inset: [1, 12, 6, 12] }),
 	column: look({ layout: "column", gap: 0 }),
 	expand: look({ expand: true }),
 	muted: look({ foreground: "muted" }),
@@ -139,11 +140,11 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
 		Object.assign(a, LOOK.heading)
 	if (partOf(n, "content", "section")) Object.assign(a, LOOK.column)
 	if (t === "item") Object.assign(a, LOOK.column)
+	textLook(n, a)
 	if (partOf(n, "control", "item") || part(n.parent) === "control" || part(n.parent?.parent) === "control")
 		rowPart(n, a, w)
 	if (partOf(n, "box", "searchField") || part(n.parent) === "box" || part(n.parent) === "completion")
 		boxPart(n, a)
-	textLook(n, a)
 	if (t === "stack" && option(n, "axis") === "horizontal") {
 		Object.assign(a, LOOK.row)
 		if (option(n, "align") === "center") a.align = "center"
@@ -158,6 +159,9 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
 		Object.assign(a, LOOK.header)
 		a.ruleBottom = "ink-line"
 	}
+	// Mods' New Tab views, under a rule, scrolling past 185.
+	if (t === "scroll" && n.parent !== undefined && partOf(n.parent, "panel", "sheet"))
+		Object.assign(a, LOOK.mods, { ruleTop: "ink-line", maxHeight: "185", scroll: "1", shrink: "1" })
 	if (t === "spacer") Object.assign(a, LOOK.expand)
 	if (t === "button" && option(n, "iconOnly") !== undefined) Object.assign(a, LOOK.iconOnly)
 }
@@ -167,9 +171,9 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
  * header over the box the manifest asked for, 600 wide and edge to edge.
  */
 function panel(n: Node, a: Attributes, w: number, h: number) {
-	const frame = n.children.find((c) => c.has("mod-widget"))
-	if (frame !== undefined) {
-		const asked = Number(frame.attrs.get("data-height"))
+	// A mod's command has no field: its header, then its frame if it has one.
+	if (!n.children.some((c) => tag(c) === "searchField")) {
+		const asked = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
 		const width = Math.min(600, Math.max(1, w - 16))
 		const height = Math.min(48 + (Number.isFinite(asked) ? asked : 0), Math.max(1, h - 16))
 		Object.assign(a, nativeStyle({ ...card, padding: 0, gap: 0, width, height }, false))
@@ -259,6 +263,9 @@ function rowPart(n: Node, a: Attributes, w: number) {
 		Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" })
 	if (part(n) === "detail") Object.assign(a, LOOK.detail)
 	if (option(n, "ts-slot") === "trailing") Object.assign(a, LOOK.trailing, lit ? { color: "ink-text" } : {})
+	// The lit row's hint is lit too, over the muted tone it was given.
+	if (lit && option(n.parent, "ts-slot") === "trailing" && option(n, "tone") === "muted")
+		a.color = "ink-text"
 	if (part(n) === "shortcut") Object.assign(a, LOOK.keys)
 	if (n.has("icon") || part(n) === "favicon" || n.has("favicon"))
 		Object.assign(

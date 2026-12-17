@@ -336,11 +336,6 @@ it("sizes the mod chrome from the web rules: header, rows, sign-in, toolbar stri
 		weight: "600",
 		drag: "drag",
 	})
-	expect(compute(part("new-tab-mods")).attrs).toMatchObject({
-		ruleTop: "ink-line",
-		maxHeight: "185",
-		scroll: "1",
-	})
 })
 
 it("draws the sidebar's title bar and address as the web's rules do", () => {

@@ -195,6 +195,7 @@ const searchField: Make = (kit, key) => {
 	let label: string | undefined
 	let suggestion = ""
 	let keys: ReadonlySet<string> = new Set()
+	let tokened = false
 	const named = () => kit.attr(input, "aria-label", label ?? (placeholder || "Search"))
 	const shown = () => {
 		const offered = suggestion !== ""
@@ -234,6 +235,7 @@ const searchField: Make = (kit, key) => {
 				shown()
 			} else if (name === "token") {
 				const words = textOf(value)
+				tokened = words !== ""
 				kit.setText(tokenText, words)
 				kit.attr(token, "hidden", words === "" ? "" : undefined)
 				kit.attr(token, "aria-label", words === "" ? undefined : `Searching ${words}`)
@@ -326,7 +328,12 @@ const searchField: Make = (kit, key) => {
 					(pressed.key === "Tab" || (pressed.key === "ArrowRight" && atEnd))
 				)
 					return kit.fire(self, "accept", {}, taken)
-				if (pressed.key === "Backspace" && field.text === "" && (pressed.selectionEnd ?? 0) === 0)
+				if (
+					tokened &&
+					pressed.key === "Backspace" &&
+					field.text === "" &&
+					(pressed.selectionEnd ?? 0) === 0
+				)
 					return kit.fire(self, "clearToken", {}, taken)
 				if (pressed.key === "Enter")
 					return kit.fire(self, "submit", { ...Revisions.current(field) }, taken)
@@ -404,6 +411,8 @@ const item: Make = (kit, key) => {
 		key,
 		outer,
 		content: control,
+		// The row's box is its control: where it is clicked, measured and focused.
+		focus: control,
 		events: undefined,
 		set: (name, value) => {
 			if (name === "title") kit.setText(titleText, textOf(value))
@@ -584,6 +593,7 @@ const makers = new Map<string, Make>(
 		section,
 		text: box("span"),
 		stack: box("div"),
+		scroll: box("div"),
 		spacer: box("span"),
 		button,
 		slot,

@@ -562,7 +562,9 @@ const keysOf = (browser: BrowserState, offered: PaletteScope | null) => {
 		const ctrl = chord.startsWith("ctrl+")
 		return selectionStep(key, { ctrl, alt: false, meta: false, shift: false }, mac) !== undefined
 	}).map(([chord]) => chord)
-	return ["Enter", "alt+Enter", "Escape", DELETE_SUGGESTION, ...(offered === null ? [] : ["Tab"]), ...moves]
+	// Return with any modifier picks the row; ⌥Return picks it another way.
+	const returns = ["Enter", "alt+Enter", "shift+Enter", "ctrl+Enter", "meta+Enter"]
+	return [...returns, "Escape", DELETE_SUGGESTION, ...(offered === null ? [] : ["Tab"]), ...moves]
 }
 
 const moved = (model: PaletteModel, by: number) => {
@@ -621,6 +623,7 @@ const leftScope = (model: PaletteModel, text: string): PaletteModel => ({
 	...model,
 	scope: null,
 	query: TextField.set(model.query, text),
+	typedBeforeScope: "",
 	completing: false,
 	highlighted: 0,
 })
@@ -742,9 +745,10 @@ const ResultRowView = (h: H, row: Row, at: number, highlighted: number) =>
 		.current(at === highlighted)
 		.shortcut(row.shortcut)
 		.leading(
+			// Keyed by kind: a row that changes from a page to a search gets a new picture, not the old one's.
 			row.favicon === undefined
-				? h.extension(Glyph, { name: row.leading })
-				: h.extension(Favicon, row.favicon),
+				? h.extension(Glyph, { name: row.leading }).key("glyph")
+				: h.extension(Favicon, row.favicon).key("favicon"),
 		)
 		.trailing(
 			row.hint !== undefined && h.text.tone("muted").children(row.hint),
@@ -803,7 +807,7 @@ const NewTabViews = (h: H, browser: BrowserState) => {
 				),
 		]
 	})
-	return views.length ? h.stack.children(views) : null
+	return views.length ? h.scroll.children(views) : null
 }
 
 const CommandView = (h: H, browser: BrowserState, route: { id: string; command: string }, open: boolean) => {

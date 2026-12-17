@@ -171,8 +171,6 @@ const recipes = new Map<string, ShellStyle>(
 			weight: 600,
 			windowDrag: true,
 		},
-		// `.new-tab-mods`: `padding: 0 12px 6px` under its rule.
-		"new-tab-mods": { inset: [1, 12, 6, 12] },
 		overlay: { foreground: "text" },
 		"little-arc": { foreground: "text" },
 		"mod-window": { foreground: "text" },
@@ -647,7 +645,6 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(".mod-list > .mod-row", { "padding-left": "24" }),
 	dress(".mod-row > text", { wrap: "1", anywhere: "1", lines: "2" }),
 	dress(".mod-strip", { maxWidth: "240", shrink: "1", clip: "1" }),
-	dress(".new-tab-mods", { ruleTop: "ink-line", maxHeight: "185", scroll: "1" }),
 	dress(".window-button", (part, a) => {
 		a.fill =
 			part.attr("disabled") !== undefined

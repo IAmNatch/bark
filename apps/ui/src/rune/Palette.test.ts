@@ -84,6 +84,8 @@ it("lays the palette out as its parts say", async () => {
 		const hints = named("ts-item-trailing").map((item) => item.attrs)
 		expect(hints[0]).toMatchObject({ color: "ink-text", size: "12", axis: "row" })
 		expect(hints[1]).toMatchObject({ color: "ink-muted", size: "12" })
+		// The lit row's hint is lit too, over the muted tone its words were given.
+		expect(inside(named("ts-item-trailing")[0], "span")?.attrs.color).toBe("ink-text")
 		expect(inside(named("ts-item-shortcut")[0], "kbd")?.attrs).toMatchObject({
 			height: "22",
 			minWidth: "22",

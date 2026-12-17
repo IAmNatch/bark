@@ -446,7 +446,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			Effect.gen(function* () {
 				browser.run(ShellCommand.cases.CloseOverlay.make({}))
 				yield* until(
-					() => browser.state().overlay === null && overlay.find("ts-searchField-input") === undefined,
+					() =>
+						browser.state().overlay === null &&
+						overlay.find("ts-searchField-input") === undefined,
 				)
 			})
 		const shortcut = (key: string, code: number, modifiers = "⌘") =>

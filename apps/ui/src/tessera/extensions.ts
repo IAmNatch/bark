@@ -79,6 +79,7 @@ export const extensions = new Map<string, Drawn>([
 			create: (kit) => {
 				const node = kit.el("span", { "data-ts-part": "favicon", "aria-hidden": "true" })
 				let shown: typeof node | undefined
+				let drawnFor: { readonly letter: string; readonly src: string | null } | undefined
 				return {
 					node,
 					set: (args) => {
@@ -86,6 +87,9 @@ export const extensions = new Map<string, Drawn>([
 						if (decoded._tag === "None") return
 						const letter = firstGlyph(decoded.value.title).toUpperCase()
 						const src = decoded.value.favicon
+						// Each view passes new args: the picture is made again only when what it shows changes.
+						if (drawnFor?.letter === letter && drawnFor.src === src) return
+						drawnFor = { letter, src }
 						if (shown !== undefined) kit.remove(shown)
 						shown =
 							src === null
