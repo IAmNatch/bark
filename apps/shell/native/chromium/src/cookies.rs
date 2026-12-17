@@ -1,0 +1,323 @@
+//! Cookies as the shell names them, and CEF's callbacks for reading, setting and deleting them.
+
+use super::*;
+
+/// Chromium's names for a cookie's `SameSite`, as `CookieDetails` (`packages/engine`) gives them.
+pub(crate) const SAME_SITE: [(&str, sys::cef_cookie_same_site_t); 4] = [
+    (
+        "unspecified",
+        sys::cef_cookie_same_site_t::CEF_COOKIE_SAME_SITE_UNSPECIFIED,
+    ),
+    (
+        "no_restriction",
+        sys::cef_cookie_same_site_t::CEF_COOKIE_SAME_SITE_NO_RESTRICTION,
+    ),
+    (
+        "lax",
+        sys::cef_cookie_same_site_t::CEF_COOKIE_SAME_SITE_LAX_MODE,
+    ),
+    (
+        "strict",
+        sys::cef_cookie_same_site_t::CEF_COOKIE_SAME_SITE_STRICT_MODE,
+    ),
+];
+
+/// Microseconds between 1601, where Chromium counts time from, and 1970.
+pub(crate) const WINDOWS_EPOCH: i64 = 11_644_473_600_000_000;
+
+/// A cookie as `CookieDetails` gives it, and the address it is set for. Without a domain it is the
+/// address's host's alone.
+pub(crate) fn cookie_of(details: &Value) -> Option<(String, Cookie)> {
+    let text = |key: &str| details.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (name, url) = (text("name"), text("url"));
+    if name.is_empty() || url.is_empty() {
+        return None;
+    }
+    let path = if text("path").is_empty() {
+        "/"
+    } else {
+        text("path")
+    };
+    let expires = details.get("expirationDate").and_then(Value::as_f64);
+    let same_site = SAME_SITE
+        .iter()
+        .find(|(named, _)| *named == text("sameSite"))
+        .map_or(
+            sys::cef_cookie_same_site_t::CEF_COOKIE_SAME_SITE_UNSPECIFIED,
+            |(_, value)| *value,
+        );
+    let cookie = Cookie {
+        name: CefString::from(name),
+        value: CefString::from(text("value")),
+        domain: CefString::from(text("domain")),
+        path: CefString::from(path),
+        secure: (details.get("secure").and_then(Value::as_bool) == Some(true)).into(),
+        httponly: (details.get("httpOnly").and_then(Value::as_bool) == Some(true)).into(),
+        has_expires: expires.is_some().into(),
+        expires: expires
+            .map(|seconds| Basetime {
+                val: (seconds * 1_000_000.) as i64 + WINDOWS_EPOCH,
+            })
+            .unwrap_or_default(),
+        same_site: same_site.into(),
+        ..Default::default()
+    };
+    Some((url.to_owned(), cookie))
+}
+
+/// Whether the cookie `details` describe has expired: one with no expiry, a session cookie, has not.
+pub(crate) fn expired(details: &Value) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |since| since.as_secs_f64());
+    details
+        .get("expirationDate")
+        .and_then(Value::as_f64)
+        .is_some_and(|seconds| seconds <= now)
+}
+
+/// A cookie as `CookieDetails` names it, with the address it is sent to.
+pub(crate) fn details_of(cookie: &Cookie) -> Value {
+    let domain = text(&cookie.domain);
+    let path = text(&cookie.path);
+    let secure = cookie.secure == 1;
+    // Chromium names a host's own cookie by its host, and a domain's with a dot first.
+    let shared = domain.starts_with('.');
+    let host = domain.trim_start_matches('.');
+    let same_site = sys::cef_cookie_same_site_t::from(cookie.same_site);
+    let mut details = json!({
+        "url": format!("{}://{host}{path}", if secure { "https" } else { "http" }),
+        "name": text(&cookie.name),
+        "value": text(&cookie.value),
+        "path": path,
+        "secure": secure,
+        "httpOnly": cookie.httponly == 1,
+        "sameSite": SAME_SITE
+            .iter()
+            .find(|(_, value)| *value == same_site)
+            .map_or("unspecified", |(named, _)| named),
+    });
+    if shared {
+        details["domain"] = domain.into();
+    }
+    if cookie.has_expires == 1 {
+        details["expirationDate"] =
+            ((cookie.expires.val - WINDOWS_EPOCH) as f64 / 1_000_000.).into();
+    }
+    details
+}
+
+/// The address a cookie is sent to, by which Chromium deletes it with others of its name sent there.
+pub(crate) fn sent_address(cookie: &Cookie) -> String {
+    let domain = text(&cookie.domain);
+    let scheme = if cookie.secure == 1 { "https" } else { "http" };
+    let path = text(&cookie.path);
+    let path = if path.is_empty() { "/".into() } else { path };
+    format!("{scheme}://{}{path}", domain.trim_start_matches('.'))
+}
+
+pub(crate) fn text(value: &CefString) -> String {
+    value.to_string()
+}
+
+/// The cookies a visit found, answered once: as the last is visited, or when Chromium lets go of the
+/// visitor, which it does without visiting a store that has none.
+pub(crate) struct Visit {
+    pub(crate) pending: Pending,
+    pub(crate) found: RefCell<Vec<Value>>,
+}
+
+impl Drop for Visit {
+    fn drop(&mut self) {
+        self.pending.answer(Ok(Value::Array(self.found.take())));
+    }
+}
+
+wrap_cookie_visitor! {
+    pub(crate) struct BarkCookies {
+        visit: Rc<Visit>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            count: ::std::os::raw::c_int,
+            total: ::std::os::raw::c_int,
+            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(cookie) = cookie {
+                self.visit.found.borrow_mut().push(details_of(cookie));
+            }
+            if count + 1 >= total {
+                self.visit
+                    .pending
+                    .answer(Ok(Value::Array(self.visit.found.take())));
+            }
+            1
+        }
+    }
+}
+
+/// Cookies set together, answered once Chromium has set the last: an error if any was not.
+pub(crate) struct Batch {
+    pub(crate) pending: Pending,
+    pub(crate) left: Cell<usize>,
+    pub(crate) all: Cell<bool>,
+}
+
+impl Batch {
+    pub(crate) fn one(&self, set: bool) {
+        if !set {
+            self.all.set(false);
+        }
+        let left = self.left.get().saturating_sub(1);
+        self.left.set(left);
+        if left == 0 {
+            self.pending.answer(if self.all.get() {
+                Ok(Value::Null)
+            } else {
+                Err("A cookie was not set".into())
+            });
+        }
+    }
+}
+
+wrap_set_cookie_callback! {
+    pub(crate) struct BarkCookieSet {
+        batch: Rc<Batch>,
+    }
+
+    impl SetCookieCallback {
+        fn on_complete(&self, success: ::std::os::raw::c_int) {
+            self.batch.one(success == 1);
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    pub(crate) struct BarkCookieRemoved {
+        batch: Rc<Batch>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            // Done, whether or not it found the cookie: either way it is not there.
+            self.batch.one(true);
+        }
+    }
+}
+
+/// A `clear` under way: whether its cookies went, and its answer.
+pub(crate) struct Clearing {
+    pub(crate) pending: Pending,
+    pub(crate) cookies: Cell<bool>,
+}
+
+/// The cookies sent to `host`, found as they are visited (each as the address it is sent to and its
+/// name). Once Chromium lets go of the visitor each is deleted, and `then` runs once Chromium has said
+/// each deletion is done: a visitor's own deletion is never confirmed, and a page could still read a
+/// cookie Chromium had not yet deleted.
+pub(crate) struct Sweep {
+    pub(crate) host: String,
+    pub(crate) found: RefCell<Vec<(String, String)>>,
+    pub(crate) manager: CookieManager,
+    pub(crate) clearing: Rc<Clearing>,
+    pub(crate) then: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Drop for Sweep {
+    fn drop(&mut self) {
+        let Some(then) = self.then.take() else { return };
+        let (found, manager, clearing) = (
+            self.found.take(),
+            self.manager.clone(),
+            self.clearing.clone(),
+        );
+        // Outside CEF's call, which lets go of the visitor.
+        later(
+            0,
+            Box::new(move || {
+                let deleting = Rc::new(Deleting {
+                    clearing,
+                    all: Cell::new(true),
+                    then: RefCell::new(Some(then)),
+                });
+                for (url, name) in found {
+                    let mut done = BarkCookieDeleted::new(deleting.clone());
+                    let url = CefString::from(url.as_str());
+                    let name = CefString::from(name.as_str());
+                    if manager.delete_cookies(Some(&url), Some(&name), Some(&mut done)) != 1 {
+                        deleting.all.set(false);
+                    }
+                }
+            }),
+        );
+    }
+}
+
+/// Cookies being deleted one by one: once Chromium has let go of the last deletion's callback, each
+/// having said it is done, `then` runs, with the clearing told whether every one was.
+pub(crate) struct Deleting {
+    pub(crate) clearing: Rc<Clearing>,
+    pub(crate) all: Cell<bool>,
+    pub(crate) then: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Drop for Deleting {
+    fn drop(&mut self) {
+        if !self.all.get() {
+            self.clearing.cookies.set(false);
+        }
+        if let Some(then) = self.then.take() {
+            later(0, then);
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    pub(crate) struct BarkCookieDeleted {
+        deleting: Rc<Deleting>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            // Done, whether or not it found the cookie: one deleted with another of its name is gone.
+        }
+    }
+}
+
+wrap_cookie_visitor! {
+    pub(crate) struct BarkSweep {
+        sweep: Rc<Sweep>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            _count: ::std::os::raw::c_int,
+            _total: ::std::os::raw::c_int,
+            _delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(cookie) = cookie
+                && sent_to(&text(&cookie.domain), &self.sweep.host)
+            {
+                self.sweep.found.borrow_mut().push((sent_address(cookie), text(&cookie.name)));
+            }
+            1
+        }
+    }
+}
+
+wrap_delete_cookies_callback! {
+    pub(crate) struct BarkCookiesDeleted {
+        then: Rc<Then>,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
+            self.then.run();
+        }
+    }
+}

@@ -16,6 +16,9 @@ const prefs: LayoutPrefs = {
 	appIcon: "Default",
 	darkenInDarkAppearance: true,
 	sidebarTipShown: false,
+	ranVersion: "1.2.0",
+	updatedCard: null,
+	starAsked: false,
 }
 
 describe("changedLayout", () => {

@@ -3,6 +3,7 @@ import { Command, Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Match, Redacted, Schema } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const Secret = Schema.Redacted(Schema.String)
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
@@ -64,7 +65,7 @@ export const SyncSettings = Html.component({
 			const disabled = value.trim().length < 12 || value.length > 1024 || mismatch
 			const button = (label: string, message: typeof Message.Type, primary = false, inactive = false) =>
 				h.button
-					.class("settings-button", primary && "primary")
+					.class("settings-button", primary && NativeClass.primary)
 					.disabled(busy || inactive)
 					.on("click", message)
 					.children(label)

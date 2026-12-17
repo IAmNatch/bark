@@ -1,0 +1,346 @@
+//! The DevTools protocol, which the browser process speaks to a page's renderer: a script's value, a picture.
+
+use super::*;
+
+/// Sends the page's renderer a DevTools protocol message, and gives what it answers to `then`, exactly
+/// once: an error when the page is gone, or goes before it answers.
+pub(crate) fn devtools(id: i64, method: &str, params: Value, then: Answer) {
+    devtools_in(id, None, method, params, then)
+}
+
+/// `devtools` in a session of the page's: a frame's or a popup's that Chromium attached the page's agent
+/// to (`Target.attachedToTarget`), or none for the page's own.
+pub(crate) fn devtools_in(id: i64, session: Option<&str>, method: &str, params: Value, then: Answer) {
+    let target = with(|state| {
+        let browser = &state.pages.get(&id)?.browser;
+        Some((browser.identifier(), browser.host()?))
+    })
+    .flatten();
+    let Some((key, host)) = target else {
+        return then(id, Err("The page is gone".into()));
+    };
+    send_devtools_in(key, id, &host, session, method, params, then);
+}
+
+/// Sends the browser `key` (the shell's page `id`, or 0 for none) a DevTools protocol message through
+/// `host`, and gives what it answers to `then`, exactly once.
+pub(crate) fn send_devtools(key: i32, id: i64, host: &BrowserHost, method: &str, params: Value, then: Answer) {
+    send_devtools_in(key, id, host, None, method, params, then)
+}
+
+pub(crate) fn send_devtools_in(
+    key: i32,
+    id: i64,
+    host: &BrowserHost,
+    session: Option<&str>,
+    method: &str,
+    params: Value,
+    then: Answer,
+) {
+    let Some(message) = with(|state| {
+        state.next_message += 1;
+        state.next_message
+    }) else {
+        return then(id, Err("Chromium is gone".into()));
+    };
+    with(|state| state.answers.insert(message, (key, id, then)));
+    let mut text = json!({ "id": message, "method": method, "params": params });
+    if let Some(session) = session {
+        text["sessionId"] = session.into();
+    }
+    let text = text.to_string();
+    if host.send_dev_tools_message(Some(text.as_bytes())) != 1 {
+        let then = with(|state| state.answers.remove(&message)).flatten();
+        if let Some((_, id, then)) = then {
+            then(id, Err("The page did not take the message".into()));
+        }
+    }
+}
+
+/// Takes, now, every answer the browser `key`'s DevTools agent still owed: what is sent to it after this
+/// is another agent's, whose answers are its own.
+pub(crate) fn take_answers(key: i32) -> Vec<(i64, Answer)> {
+    with(|state| {
+        let messages: Vec<i32> = state
+            .answers
+            .iter()
+            .filter(|(_, (at, _, _))| *at == key)
+            .map(|(message, _)| *message)
+            .collect();
+        messages
+            .into_iter()
+            .filter_map(|message| state.answers.remove(&message))
+            .map(|(_, id, then)| (id, then))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// What `Runtime.evaluate` gave: the value, or the exception the script threw.
+pub(crate) fn evaluated(result: Result<Value, String>) -> Result<Value, String> {
+    let result = result?;
+    if let Some(details) = result.get("exceptionDetails") {
+        let text = details
+            .pointer("/exception/description")
+            .or_else(|| details.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("Script failed");
+        return Err(text.to_owned());
+    }
+    Ok(result
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+/// Runs a script in the page's main world, or in the isolated world the shell numbers `world`, which is
+/// made in the page's document the first time it is asked for.
+pub(crate) fn script(
+    id: i64,
+    serial: i64,
+    code: String,
+    world: Option<i64>,
+    gesture: bool,
+    await_promise: bool,
+    frames: bool,
+) {
+    let wait = gesture || await_promise;
+    let pending = Rc::new(Pending::new(serial));
+    if frames {
+        return script_in_frames(id, code, gesture, pending);
+    }
+    let run = move |id: i64, context: Option<i64>, pending: Rc<Pending>| {
+        let mut params = json!({
+            "expression": code,
+            "returnByValue": true,
+            "userGesture": gesture,
+            "awaitPromise": wait,
+        });
+        if let Some(context) = context {
+            params["contextId"] = context.into();
+        }
+        devtools(
+            id,
+            "Runtime.evaluate",
+            params,
+            Box::new(move |_, result| pending.answer(evaluated(result))),
+        );
+    };
+    let Some(world) = world else {
+        return run(id, None, pending);
+    };
+    if let Some(context) = with(|state| {
+        state
+            .pages
+            .get(&id)
+            .and_then(|page| page.worlds.get(&world).copied())
+    })
+    .flatten()
+    {
+        return run(id, Some(context), pending);
+    }
+    // The world is of this document: one made as another commits is used once and not kept.
+    let commits = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten();
+    devtools(
+        id,
+        "Page.getFrameTree",
+        json!({}),
+        Box::new(move |id, tree| {
+            let Some(frame) = tree
+                .ok()
+                .and_then(|tree| tree.pointer("/frameTree/frame/id").cloned())
+            else {
+                return pending.answer(Err("The page has no frame".into()));
+            };
+            devtools(
+                id,
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": format!("bark-{world}") }),
+                Box::new(move |id, made| {
+                    let Some(context) = made
+                        .ok()
+                        .and_then(|made| made.get("executionContextId").and_then(Value::as_i64))
+                    else {
+                        return pending.answer(Err("Chromium made no isolated world".into()));
+                    };
+                    with(|state| {
+                        state
+                            .pages
+                            .get_mut(&id)
+                            .filter(|page| Some(page.commits) == commits)
+                            .map(|page| page.worlds.insert(world, context))
+                    });
+                    run(id, Some(context), pending);
+                }),
+            );
+        }),
+    );
+}
+
+/// Runs `code`, an expression, in every frame of the page in its process, each in an isolated world of
+/// Bark's own (the page's scripts can neither call it nor see what it keeps, and Chromium gives a frame the
+/// same world each time it is named), as if the person had clicked only with `gesture`: a pause gives no
+/// frame the activation a popup or a play needs. Answers a list, one result a frame, or
+/// `null` where it could not run. A frame of another site in a process of its own is not in the page's
+/// frame tree, and is not reached.
+pub(crate) fn script_in_frames(id: i64, code: String, gesture: bool, pending: Rc<Pending>) {
+    devtools(
+        id,
+        "Page.getFrameTree",
+        json!({}),
+        Box::new(move |id, tree| {
+            let mut frames = Vec::new();
+            if let Some(root) = tree.ok().as_ref().and_then(|tree| tree.get("frameTree")) {
+                collect_frames(root, &mut frames);
+            }
+            if frames.is_empty() {
+                return pending.answer(Ok(json!([])));
+            }
+            let results = Rc::new(RefCell::new(vec![Value::Null; frames.len()]));
+            let left = Rc::new(Cell::new(frames.len()));
+            for (index, frame) in frames.into_iter().enumerate() {
+                let (results, left, pending, code) =
+                    (results.clone(), left.clone(), pending.clone(), code.clone());
+                let done = move |value: Value| {
+                    results.borrow_mut()[index] = value;
+                    left.set(left.get() - 1);
+                    if left.get() == 0 {
+                        pending.answer(Ok(Value::Array(results.take())));
+                    }
+                };
+                devtools(
+                    id,
+                    "Page.createIsolatedWorld",
+                    json!({ "frameId": frame, "worldName": "bark-frames" }),
+                    Box::new(move |id, made| {
+                        let Some(context) = made
+                            .ok()
+                            .and_then(|made| made.get("executionContextId").and_then(Value::as_i64))
+                        else {
+                            return done(Value::Null);
+                        };
+                        devtools(
+                            id,
+                            "Runtime.evaluate",
+                            json!({
+                                "expression": code,
+                                "contextId": context,
+                                "returnByValue": true,
+                                "userGesture": gesture,
+                                "awaitPromise": true,
+                            }),
+                            Box::new(move |_, result| done(evaluated(result).unwrap_or(Value::Null))),
+                        );
+                    }),
+                );
+            }
+        }),
+    );
+}
+
+/// The ids of `node`'s frame and of every frame inside it, from `Page.getFrameTree`.
+pub(crate) fn collect_frames(node: &Value, out: &mut Vec<Value>) {
+    if let Some(frame) = node.pointer("/frame/id") {
+        out.push(frame.clone());
+    }
+    for child in node.get("childFrames").and_then(Value::as_array).into_iter().flatten() {
+        collect_frames(child, out);
+    }
+}
+
+/// A picture of the page as base64: a PNG, or a JPEG no wider than `max_width` pixels when one is given.
+///
+/// The page takes one at a time, the next once Chromium answered the last. For a clip, Chromium emulates
+/// a viewport over the page and, when the picture is taken, puts back the emulation it found: a picture
+/// asked while another is taken (a tab's snapshot after each load stops, and as it hides) finds the
+/// other's, and puts that back last. The page is then drawn moved down by as much as it is scrolled, with
+/// nothing above, until it reloads.
+pub(crate) fn capture(id: i64, serial: i64, max_width: Option<f64>) {
+    let pending = Rc::new(Pending::new(serial));
+    let now = with(|state| {
+        let Some(page) = state.pages.get_mut(&id) else {
+            return Some(pending.clone());
+        };
+        match &mut page.captures {
+            Some(queue) => {
+                queue.push_back((pending.clone(), max_width));
+                None
+            }
+            None => {
+                page.captures = Some(VecDeque::new());
+                Some(pending.clone())
+            }
+        }
+    })
+    .flatten();
+    if let Some(pending) = now {
+        take_picture(id, pending, max_width)
+    }
+}
+
+/// The page's picture was taken, or failed: it takes the next it was asked for, or none.
+pub(crate) fn captured(id: i64) {
+    let next = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        let next = page.captures.as_mut()?.pop_front();
+        if next.is_none() {
+            page.captures = None;
+        }
+        next
+    })
+    .flatten();
+    if let Some((pending, max_width)) = next {
+        take_picture(id, pending, max_width)
+    }
+}
+
+pub(crate) fn take_picture(id: i64, pending: Rc<Pending>, max_width: Option<f64>) {
+    // The next picture is taken once this one is answered, or let go unanswered.
+    let done = Rc::new(Then::new(move || captured(id)));
+    let shot = move |id: i64, params: Value, pending: Rc<Pending>| {
+        let done = done.clone();
+        devtools(
+            id,
+            "Page.captureScreenshot",
+            params,
+            Box::new(move |_, result| {
+                pending.answer(result.map(|shot| shot.get("data").cloned().unwrap_or(Value::Null)));
+                done.run();
+            }),
+        )
+    };
+    let Some(max_width) = max_width.filter(|width| *width > 0.) else {
+        return shot(id, json!({ "format": "png" }), pending);
+    };
+    devtools(
+        id,
+        "Page.getLayoutMetrics",
+        json!({}),
+        Box::new(move |id, metrics| {
+            let metrics = metrics.unwrap_or_default();
+            let viewport = metrics
+                .get("cssVisualViewport")
+                .cloned()
+                .unwrap_or_default();
+            let number = |key: &str| viewport.get(key).and_then(Value::as_f64).unwrap_or(0.);
+            let (width, height) = (number("clientWidth"), number("clientHeight"));
+            if width <= 0. || height <= 0. {
+                return shot(id, json!({ "format": "jpeg" }), pending);
+            }
+            // A small page is never enlarged for a snapshot.
+            let scale = (max_width / width).min(1.);
+            shot(
+                id,
+                json!({
+                    "format": "jpeg",
+                    "quality": 80,
+                    "clip": {
+                        "x": number("pageX"), "y": number("pageY"),
+                        "width": width, "height": height, "scale": scale,
+                    },
+                }),
+                pending,
+            )
+        }),
+    );
+}

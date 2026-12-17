@@ -9,7 +9,7 @@
  * Escape closes it. The shell keeps everything it shows, so each row only says what was clicked.
  *
  * Closed, it shrinks back into its button before it goes: it keeps drawing what it last showed, with
- * `leaving` on its layer, for as long as `styles.css` takes to animate that, and then tells the shell,
+ * `leaving` on its layer, for as long as Rune takes to animate that (`SITE_EXIT_MS`), and then tells the shell,
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
 import {
@@ -52,6 +52,7 @@ import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -144,7 +145,7 @@ class WaitAfterFeedback extends Command.Service<WaitAfterFeedback>()("site/WaitA
 const anchorOf = (browser: BrowserState | null): Rect | null =>
 	hasOverlay(browser, "SiteControls") ? browser.overlay.anchor : null
 
-/** A button of the top row. Its label is its tooltip, which `styles.css` draws from `data-tip`. */
+/** A button of the top row. Its label is its tooltip, which Rune draws under it from `data-tip` (`motion.rs`). */
 const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>
 	h.button
 		.class("site-action", done && "done")
@@ -561,7 +562,7 @@ const CodeEditor = (h: H, boost: Boost, code: Code) => {
 					.on("click", SiteControlsMessage.ClickedDeleteBoost())
 					.children("Delete Boost"),
 				h.button
-					.class("boost-text-button", "primary")
+					.class("boost-text-button", NativeClass.primary)
 					.disabled(!changed)
 					.on("click", SiteControlsMessage.ClickedSaveCode())
 					.children("Save"),
@@ -793,12 +794,12 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		const tab = activeTab(browser)
 		if (browser === null || anchor === null) return h.div.class("site-layer")
 		const open = openCode(model, browser.site)
-		return h.div.class("site-layer", leaving && "leaving").children(
-			h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
+		return h.div.class("site-layer", leaving && NativeClass.leaving).children(
+			h.div.class(NativeClass.siteBackdrop).on("pointerdown", SiteControlsMessage.PressedOutside()),
 			browser.site !== null &&
 				tab !== undefined &&
 				h.div
-					.class("site-popover")
+					.class(NativeClass.sitePopover)
 					.attrs({
 						role: "dialog",
 						"aria-label": "Site Controls",

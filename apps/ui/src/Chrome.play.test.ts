@@ -203,8 +203,42 @@ it("shows manual update progress and offers a restart when a quiet update is rea
 				update: { ...checking, status: { _tag: "Ready", version: "2.0.0" } },
 			})
 			yield* play.expect(progress).toBeAbsent()
+			yield* play.expect(Locator.text("An update is ready!")).toExist()
 			yield* play.click(button(/Restart to Update.*2\.0\.0/))
 			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "RestartToUpdate" }])
+		}),
+	))
+
+it("says Bark was updated, opens its rows and goes when dismissed", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { shell, play, show } = yield* mountChrome
+			const title = Locator.text("Bark updated!")
+			yield* show(testBrowser)
+			yield* play.expect(title).toBeAbsent()
+
+			const updated = {
+				...testBrowser,
+				updatedCard: { version: "2.0.0", rows: ["WhatsNew", "Star"] },
+			} as const
+			yield* show(updated)
+			yield* play.expect(title).toExist()
+			yield* play.click(button("What’s new"))
+			yield* play.click(button("Star on GitHub"))
+			yield* play.click(button("Dismiss"))
+			expect(shell.sent).toEqual([
+				{ _tag: "OpenUpdatedCardRow", row: "WhatsNew" },
+				{ _tag: "OpenUpdatedCardRow", row: "Star" },
+				{ _tag: "DismissUpdatedCard" },
+			])
+
+			// A downloaded update takes the card's place until Bark restarts into it.
+			yield* show({
+				...updated,
+				update: { ...testBrowser.update, status: { _tag: "Ready", version: "2.1.0" } },
+			})
+			yield* play.expect(title).toBeAbsent()
+			yield* play.expect(Locator.text("An update is ready!")).toExist()
 		}),
 	))
 

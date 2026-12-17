@@ -1,6 +1,7 @@
 //! Drawing that only mod widgets ask for. The widget host chooses every value;
 //! a mod's own tree never reaches these attributes directly.
-use super::{Item, Tree};
+use super::contract::rows as forms;
+use super::{Item, Tree, rows};
 use rune::color::{srgb_decode, srgb_encode};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -49,8 +50,8 @@ fn switch_size(value: Option<&str>) -> (f32, f32, f32) {
 
 /// `slider`, "track thumb".
 fn slider_size(value: &str) -> Option<(f32, f32)> {
-    let (track, thumb) = value.split_once(' ')?;
-    Some((track.parse().ok()?, thumb.parse().ok()?))
+    let [track, thumb] = rows::attr::<f32, 2>(forms::SLIDER, Some(value))?.all();
+    Some((track, thumb))
 }
 
 /// What share of a slider `width` wide a pointer `x` from its start asks for, when its thumb
@@ -71,13 +72,33 @@ impl Item {
 
 /// `pin`, "left top right bottom": a distance to each edge of the parent, `-` for a free one.
 fn pin_sides(value: &str) -> [Option<f32>; 4] {
-    let mut side = value.split(' ').map(|v| v.parse::<f32>().ok());
-    std::array::from_fn(|_| side.next().flatten())
+    rows::attr::<f32, 4>(forms::PIN, Some(value)).map_or([None; 4], |row| row.numbers)
 }
 
 impl Tree {
     pub(super) fn tint(&self, value: &str) -> Option<Color> {
         tint(&self.palette, value)
+    }
+
+    /// A glyph's ink as its drawing is written in: a role's colour or a literal as it is, and a
+    /// share or a mix (`ink-accent@0.6`, `ink-accent+#ffffff@0.6`) as the `#rrggbbaa` it makes.
+    pub(super) fn glyph_ink(&self, value: &str) -> String {
+        if let Some(named) = self.palette.get(value) {
+            return named.clone();
+        }
+        if !value.contains(['@', '+', '|']) {
+            return value.to_owned();
+        }
+        self.tint(value).map_or_else(|| value.to_owned(), |color| {
+            let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+            format!(
+                "#{:02x}{:02x}{:02x}{:02x}",
+                byte(srgb_encode(color.r)),
+                byte(srgb_encode(color.g)),
+                byte(srgb_encode(color.b)),
+                byte(color.a)
+            )
+        })
     }
 }
 
@@ -264,6 +285,17 @@ mod tests {
         let dark = tint(&palette, "#ffffff|ink-accent@0.5").unwrap();
         assert!((dark.a - 0.5).abs() < 0.002);
         assert_eq!(dark.alpha(1.), hex("#804020").unwrap());
+    }
+
+    #[test]
+    fn a_glyph_takes_a_mix_as_the_colour_it_makes() {
+        let mut tree = Tree::default();
+        tree.palette.extend(palette());
+        assert_eq!(tree.glyph_ink("ink-accent"), "#804020");
+        assert_eq!(tree.glyph_ink("#123456"), "#123456");
+        assert_eq!(tree.glyph_ink("ink-accent@0.5"), "#80402080");
+        assert_eq!(tree.glyph_ink("ink-accent+#804020@0.3"), "#804020ff");
+        assert_eq!(tree.glyph_ink("ink-text+ink-palette@0.5"), "#7f7f7fff");
     }
 
     #[test]

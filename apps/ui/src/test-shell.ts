@@ -82,6 +82,7 @@ export const testBrowser: BrowserState = {
 	confirmQuit: true,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" },
 	siteSearches: [],
 	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },

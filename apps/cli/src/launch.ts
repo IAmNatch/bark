@@ -4,12 +4,13 @@
  */
 import { ControlError } from "@bark/control"
 import { AGENT_CHOICE_FILE, agentControlOn, discoveryFile } from "@bark/control/paths"
-import { Effect, FileSystem, Option } from "effect"
+import { Effect, FileSystem, Option, Schedule } from "effect"
 import { spawn } from "node:child_process"
 import { basename, join } from "node:path"
 import { discover, TURN_ON_HINT, withBark } from "./client.ts"
 
 const STARTUP_TIMEOUT_MS = 30_000
+const STARTUP_CHECK_MS = 250
 
 export type WindowMode = "normal" | "background" | "hidden"
 
@@ -131,18 +132,16 @@ export const launch = (
 			return yield* unavailable(
 				`Bark started in ${resolved}, but agent control is off. ${TURN_ON_HINT}, then try again.`,
 			)
-		const started = Date.now()
-		while (Date.now() - started < STARTUP_TIMEOUT_MS) {
-			if (
-				yield* discover(resolved).pipe(
-					Effect.as(true),
-					Effect.orElseSucceed(() => false),
-				)
-			)
-				if (yield* running(resolved))
-					return `Bark is running in ${resolved} (pid ${child.pid ?? "?"})`
-			yield* Effect.sleep(250)
-		}
+		// Bark says nothing as it starts: its control socket is looked for every `STARTUP_CHECK_MS`.
+		const up = discover(resolved).pipe(
+			Effect.andThen(running(resolved)),
+			Effect.orElseSucceed(() => false),
+		)
+		const started = yield* up.pipe(
+			Effect.repeat({ schedule: Schedule.spaced(STARTUP_CHECK_MS), until: (ready) => ready }),
+			Effect.timeoutOption(STARTUP_TIMEOUT_MS),
+		)
+		if (Option.isSome(started)) return `Bark is running in ${resolved} (pid ${child.pid ?? "?"})`
 		return yield* unavailable(
 			`Bark did not open its control socket within ${STARTUP_TIMEOUT_MS / 1000}s. ${TURN_ON_HINT} if it is off.`,
 		)

@@ -392,7 +392,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     let wanted = paused ? [] : Blocking.shared.scripts
     guard wanted != blockingScripts else { return }
     let remove = Selector(("_removeUserScript:"))
-    if controller.responds(to: remove) {
+    if WebKitPrivate.answers(controller, "_removeUserScript:") {
       for script in blockingScripts { controller.perform(remove, with: script) }
     } else {
       // No way to take out one script: all go, and its own come back.
@@ -553,7 +553,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   /// Runs `code`, an expression, in every frame of the page, in `framesWorld`, as if the person had clicked,
   /// and gives each frame's result, or `NSNull` where it could not run: one answer a frame.
   /// WebKit runs every script an app runs as if the person had clicked: there is no running it in a frame
-  /// without. A frame that has not answered in three seconds answers `NSNull`, so it always replies.
+  /// without. It replies as the last frame answers. WebKit gives no word of a frame that never will (one
+  /// gone mid-run, or hung), so a frame that has not answered in three seconds answers `NSNull`: the
+  /// three seconds are a deadline, and a page whose frames all answer never waits on them.
   func runFrames(_ code: String, _ done: @escaping ([Any]) -> Void) {
     let each = Array(frames.values)
     if each.isEmpty { return done([]) }
@@ -824,7 +826,7 @@ final class Blocking {
 
 /// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
 func webProcessId(_ view: WKWebView) -> Int? {
-  guard view.responds(to: NSSelectorFromString("_webProcessIdentifier")),
+  guard WebKitPrivate.answers(view, "_webProcessIdentifier"),
     let pid = view.value(forKey: "_webProcessIdentifier") as? Int, pid > 0
   else { return nil }
   return pid
@@ -834,13 +836,42 @@ func webProcessId(_ view: WKWebView) -> Int? {
 //
 // What follows has no public API in the macOS SDK (checked against 26 and 27), so it is done as every
 // WebKit browser does it, by a private name. RISK: WebKit may rename or drop any of them in a system
-// update. Each is asked for (`responds(to:)`) before it is used and left alone where it is gone, so
-// the cost is the feature and never a crash. `docs/engines.md` lists them all.
+// update. Each is asked for through `WebKitPrivate.answers` before it is used and left alone where it is
+// gone, so the cost is the feature and never a crash, and the first time one is missing it is said on
+// stderr. `docs/engines.md` lists them all.
+
+/// WebKit's private names, asked for in one place: where a system update took one away, Bark says so
+/// once, on stderr, and goes on without what it gave, rather than degrading in silence.
+enum WebKitPrivate {
+  /// The names found missing, said once each.
+  private static var missing = Set<String>()
+
+  /// Whether `object` answers the private `name` (a selector, or a key-value key with its accessor);
+  /// said once when it does not.
+  static func answers(_ object: NSObject, _ name: String) -> Bool {
+    if object.responds(to: NSSelectorFromString(name)) { return true }
+    if missing.insert(name).inserted {
+      FileHandle.standardError.write(
+        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
+    }
+    return false
+  }
+
+  /// The private method `name` of `type`, when it has it; said once when it does not.
+  static func method(_ type: AnyClass, _ name: String) -> Method? {
+    if let method = class_getInstanceMethod(type, NSSelectorFromString(name)) { return method }
+    if missing.insert(name).inserted {
+      FileHandle.standardError.write(
+        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
+    }
+    return nil
+  }
+}
 
 /// Whether the view paints a sheet of its own under the page (`_setDrawsBackground:`, as the key
 /// `drawsBackground`). Without it a page that paints no background stays white.
 func setDrawsBackground(_ view: WKWebView, _ draws: Bool) {
-  guard view.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
+  guard WebKitPrivate.answers(view, "_setDrawsBackground:") else { return }
   view.setValue(draws, forKey: "drawsBackground")
 }
 
@@ -850,7 +881,7 @@ func setDrawsBackground(_ view: WKWebView, _ draws: Bool) {
 private let playingKey = "_isPlayingAudio"
 extension Tab {
   func watchSound() {
-    guard view.responds(to: NSSelectorFromString(playingKey)) else { return }
+    guard WebKitPrivate.answers(view, playingKey) else { return }
     view.addObserver(self, forKeyPath: playingKey, options: .new, context: nil)
     watchingSound = true
   }
@@ -867,7 +898,7 @@ extension Tab {
   }
   func setMuted(_ muted: Bool) {
     let setter = NSSelectorFromString("_setPageMuted:")
-    guard view.responds(to: setter), view.responds(to: NSSelectorFromString("_mediaMutedState")),
+    guard WebKitPrivate.answers(view, "_setPageMuted:"), WebKitPrivate.answers(view, "_mediaMutedState"),
       let method = view.method(for: setter)
     else { return }
     // The first bit is the page's sound. Its camera and its screen sharing keep theirs.
@@ -1482,7 +1513,7 @@ private func apply(_ cmd: Object) {
         engineLine.reply(serial, nil, error)
         return
       }
-      if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+      if smokeRun {
         FileHandle.standardError.write(
           Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
       }

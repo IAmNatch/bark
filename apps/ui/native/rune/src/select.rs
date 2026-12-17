@@ -1,6 +1,7 @@
 //! A `<select>`: a face as wide as its longest choice with a chevron at its end, and its
 //! choices in a menu that floats over the window while it is open (`.bark-menu`'s surface).
-use super::{DrawEnv, Id, Item, Tree, a11y, paint};
+use super::contract::rows as forms;
+use super::{DrawEnv, Id, Item, Tree, a11y, paint, rows};
 use rune::{Align, Color, El, Key, Side, col, row, text};
 
 /// The side of the chevron and of a row's check mark.
@@ -8,9 +9,8 @@ const MARK: f32 = 14.;
 
 /// `select`, "left right chevron": the room before the label and after it, and how far
 /// from the end the middle of the chevron is.
-fn room(value: &str) -> [f32; 3] {
-    let mut side = value.split(' ').map(|v| v.parse::<f32>().unwrap_or(0.));
-    std::array::from_fn(|_| side.next().unwrap_or(0.))
+fn room(value: Option<&str>) -> [f32; 3] {
+    rows::attr::<f32, 3>(forms::SELECT, value).map_or([0.; 3], |row| row.all())
 }
 
 impl Tree {
@@ -27,7 +27,7 @@ impl Tree {
     pub(super) fn select(&self, id: Id, item: &Item, env: DrawEnv) -> El {
         let attr = |key: &str| item.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        let [left, right, chevron] = room(attr("select").unwrap_or_default());
+        let [left, right, chevron] = room(attr("select"));
         let ink = attr("color").map_or("#222222", |name| {
             self.palette.get(name).map_or(name, String::as_str)
         });
@@ -164,7 +164,8 @@ mod tests {
 
     #[test]
     fn a_select_names_the_room_round_its_label() {
-        assert_eq!(room("12 20 6"), [12., 20., 6.]);
-        assert_eq!(room(""), [0.; 3]);
+        assert_eq!(room(Some("12 20 6")), [12., 20., 6.]);
+        assert_eq!(room(None), [0.; 3]);
+        assert_eq!(room(Some("12 20")), [0.; 3]);
     }
 }

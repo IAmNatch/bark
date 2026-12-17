@@ -96,6 +96,26 @@ it("switches to the most recent tab with a tap of ⌃⇥ and goes further back w
 		}),
 	))
 
+it("keeps what is typed in the shortcuts' search while Settings shows another section", () =>
+	withBrowserPlay(({ play }, browser) =>
+		Effect.gen(function* () {
+			browser.runUserAction("ShowSettings", "Ui")
+			yield* publish
+			yield* play.click(HtmlLocator.role("tab", { name: "Shortcuts" }))
+			yield* publish
+			yield* play.type(field("Search shortcuts"), "close tab")
+			yield* publish
+			yield* play.click(HtmlLocator.role("tab", { name: "About" }))
+			yield* publish
+			yield* play.expect(field("Search shortcuts")).toBeAbsent()
+			yield* play.click(HtmlLocator.role("tab", { name: "Shortcuts" }))
+			yield* publish
+			yield* play.expect(field("Search shortcuts")).toHaveValue("close tab")
+			yield* play.expect(button("Close Tab shortcut")).toExist()
+			yield* play.expect(button("Find shortcut")).toBeAbsent()
+		}),
+	))
+
 it("rebinds a shortcut from the keys pressed, keeps it after a restart and finds it by its keys", () =>
 	withBrowserPlay(
 		({ play, memory }, browser) =>

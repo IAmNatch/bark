@@ -1,7 +1,8 @@
 /**
- * What the shell (Electron's main process) and the browser UI (an Effect UI page in its own view) say to
- * each other. The shell owns the tabs and sends versioned `BrowserUpdate` messages, to the sidebar's
- * view and the command palette's; they send `ShellCommand`s back. Both sides decode what they receive with these Schemas.
+ * What the shell (`apps/shell`, Bun) and the browser UI (Effect UI documents that Rune draws, `apps/ui`) say
+ * to each other. The shell owns the tabs and sends versioned `BrowserUpdate` messages to the main window's
+ * document and each overlay's; they send `ShellCommand`s back. Both sides decode what they receive with
+ * these Schemas.
  */
 
 export { TabId } from "./tab-id.ts"
@@ -156,7 +157,7 @@ export {
 	MAX_FEEDBACK_TITLE,
 	MAX_RUNTIME_VERSIONS,
 } from "./feedback.ts"
-export { UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
+export { UpdatedCard, UpdatedCardRow, UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
 export { FrameMedia, MediaAction, MediaReport, WidevineFailure, WidevineFailureReason } from "./media.ts"
 export {
 	LITTLE_ARC_TOOLBAR_HEIGHT,

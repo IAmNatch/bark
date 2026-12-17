@@ -1,3 +1,4 @@
+use super::contract::cls;
 use super::{Item, Patch};
 use rune::{
     Color, Pixels,
@@ -23,17 +24,17 @@ impl Gradients {
                 continue;
             }
             // A part that names its `backdrop` shows a theme at the size of a swatch too.
-            let swatch = item.class("ob-swatch")
-                || item.class("settings-theme-swatch")
-                || item.class("te-swatch")
+            let swatch = item.class(cls::OB_SWATCH)
+                || item.class(cls::SETTINGS_THEME_SWATCH)
+                || item.class(cls::TE_SWATCH)
                 || item.attrs.contains_key("backdrop");
             if !swatch
                 && ![
-                    "app",
-                    "little-arc",
-                    "mod-window",
-                    "te-page-blank",
-                    "ob-window",
+                    cls::APP,
+                    cls::LITTLE_ARC,
+                    cls::MOD_WINDOW,
+                    cls::TE_PAGE_BLANK,
+                    cls::OB_WINDOW,
                 ]
                 .iter()
                 .any(|name| item.class(name))
@@ -335,7 +336,7 @@ impl Item {
     pub(super) fn film(&self, scale: f32) -> Option<Film> {
         let opacity = self.attrs.get("grain")?.parse::<f32>().ok()?;
         let washed = |strength: &String| strength.parse::<f32>().is_ok_and(|strength| strength < 1.);
-        if !["app", "little-arc", "te-page-blank"].iter().any(|name| self.class(name))
+        if ![cls::APP, cls::LITTLE_ARC, cls::TE_PAGE_BLANK].iter().any(|name| self.class(name))
             && !self.attrs.get("backdrop").is_some_and(washed)
         {
             return None;

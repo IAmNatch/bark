@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
-import { bucketRing } from "./Foot.ts"
+import { bucketRing } from "../native-contract.ts"
 import { compileStyles, sidebarGeometry, styleEnvironment, themePaint } from "./Styles.ts"
 
 const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })
@@ -88,15 +88,60 @@ it("draws the agent's and the update's bars as their rules do", () => {
 	const attrs = styles()
 	expect(attrs("agent-bar")).toMatchObject({ height: "32", fill: "ink-accent@0.14", size: "12" })
 	expect(attrs("agent-bar", "button.agent-stop")).toMatchObject({ height: "22", fill: "ink-accent" })
-	expect(attrs("button.update-bar ready")).toMatchObject({
-		fill: "ink-card",
-		shadow: "card",
-		minHeight: "32",
+	// Arc's ready card: white fading across over the theme, in the theme's own ink.
+	expect(attrs("button.update-card ready")).toMatchObject({
+		height: "56",
+		radius: "11",
+		linear: "115 #ffffff@0.94|#ffffff@0.12 0 #ffffff@0.58|#ffffff@0.07 1",
+		color: "ink-accent+#000000@0.26|ink-text",
+		pressScale: "0.98",
+	})
+	expect(attrs("button.update-card ready").leans).toBe("1")
+	// The heart: a ripple under it, its rim, and the arrow's strip sliding in a clipped window of it.
+	const heart = ["button.update-card ready", "span.update-heart"]
+	expect(attrs(...heart, "span.icon icon-heart-ring").ripple).toBe("0.43")
+	expect(attrs(...heart, "span.update-heart-body").pop).toBe("1")
+	expect(attrs(...heart, "span.update-heart-body", "span.icon icon-update-heart-rim")).toMatchObject({
+		width: "40",
+		height: "37",
+	})
+	const window = [...heart, "span.update-heart-body", "span.update-arrow-window"]
+	expect(attrs(...window)).toMatchObject({ clip: "1", pin: "12.146 7.530 - -" })
+	expect(attrs(...window, "span.icon icon-update-arrow-strip")).toMatchObject({
+		width: "27.490",
+		pin: "-5.891 -2.834 - -",
+		bob: "0.10309",
 	})
 	// What went wrong is a sentence, so it wraps where a status keeps to one line.
 	expect(attrs("update-bar failed", "span.update-label", "text.").wrap).toBe("1")
 	expect(attrs("update-bar busy", "span.update-label", "text.").wrap).toBeUndefined()
 	expect(attrs("update-bar busy", "span.icon icon-reload").turns).toBe("1.2")
+})
+
+it("draws the updated card as Arc's: a title a size up, stars round it and rows on tiles", () => {
+	const attrs = styles()
+	expect(attrs("update-card updated")).toMatchObject({ pop: "1", tilt: "-3", radius: "11" })
+	const head = ["update-card updated", "update-card-head"]
+	expect(attrs(...head, "update-card-name", "span.update-card-title").size).toBe("14")
+	// The largest star past the title's last letter, and glints round its words, each on its own beat.
+	expect(attrs(...head, "update-card-name", "span.icon icon-twinkle star-0")).toMatchObject({
+		width: "8",
+		pin: "96 -3.6 - -",
+		breathe: "0.55 1.6",
+	})
+	expect(attrs(...head, "update-card-name", "span.icon icon-twinkle star-3").breatheDelay).toBe("1.3")
+	const row = ["update-card updated", "button.update-card-row"]
+	expect(attrs(...row)).toMatchObject({
+		height: "30",
+		radius: "7",
+		hoverColor: "ink-accent+#000000@0.26|ink-text",
+	})
+	expect(attrs(...row, "span.update-card-tile")).toMatchObject({
+		width: "21",
+		fill: "#000000@0.025|#ffffff@0.04",
+	})
+	expect(attrs(...row, "span.update-card-tile", "span.icon icon-heart").width).toBe("12.75")
+	expect(attrs(...row, "span.icon icon-arrow-right").width).toBe("12")
 })
 
 it("leaves the profiles the room the bottom bar's ends do not take", () => {

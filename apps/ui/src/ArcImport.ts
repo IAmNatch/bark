@@ -598,7 +598,7 @@ const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { sta
 			? $.evolve({ browser: state }).viewTransition(["arc"])
 			: $.evolve({ browser: state })
 	}
-	// The sheet grows or shrinks to what it shows next rather than jumping (`arc` in `styles.css`).
+	// The sheet grows or shrinks to what it shows next rather than jumping (the `arc` view transition).
 	return $.evolve({ browser: state, importing: false }).viewTransition(["arc"]).run(focusSheet)
 })
 

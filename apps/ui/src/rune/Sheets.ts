@@ -5,13 +5,14 @@
  */
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
 
 const SIDES = ["top", "right", "bottom", "left"] as const
 // `.sheet-close:focus-visible, .archive-after-choice:focus-visible`: 2px of the muted ink, 2px out.
-const FOCUS_RING = "2 2 ink-muted"
+const FOCUS_RING = numberRow("focusRing", [2, 2], "ink-muted")
 
 // A border is drawn over a part's edge here, where CSS gives it a pixel of its own: a part under a
 // rule has that pixel in its inset.

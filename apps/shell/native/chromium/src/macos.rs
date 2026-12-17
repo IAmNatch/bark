@@ -150,18 +150,13 @@ pub(super) fn on_main_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
 }
 
-/// Gives a Chromium command to its page, from Swift. `view` is the container a new page goes into, which
-/// Swift lends for as long as Chromium needs it (`release`).
+/// Gives a Chromium command to its page, from Swift: the line as the shell wrote it, read once here
+/// (`command.rs`). `view` is the container a new page goes into, which Swift lends for as long as Chromium
+/// needs it (`release`).
 extern "C" fn command(json: *const c_char, view: *mut c_void) {
     // SAFETY: Swift passes a C string that lives through this synchronous call.
-    let text = unsafe { CStr::from_ptr(json) }.to_str().ok();
-    let cmd = text.and_then(|text| serde_json::from_str::<Value>(text).ok());
-    match cmd {
-        Some(cmd) => apply(&cmd, view),
-        // A container lent with a command that cannot be read is given back at once.
-        None if !view.is_null() => release(0, Container(view)),
-        None => {}
-    }
+    let text = unsafe { CStr::from_ptr(json) }.to_string_lossy();
+    receive(&text, view);
     beat();
 }
 
@@ -259,18 +254,20 @@ thread_local! {
 
 /// Gives Swift back the container of the page `id`.
 pub(super) fn release(id: i64, container: Container) {
-    // SAFETY: on the main thread; each container Swift lent is given back once, here.
-    unsafe { bark_chromium_release(id, container.0) }
+    // SAFETY: on the main thread; `into_raw` consumes the one `Container` that holds Swift's reference, so
+    // each container Swift lent is given back once, here (`takeRetainedValue` in `Pages.swift`).
+    unsafe { bark_chromium_release(id, container.into_raw()) }
 }
 
 /// A browser kept for its downloads (`parked`) is already off screen: its container left the window as the
 /// shell let it go (`dispose` in `Pages.swift`).
-pub(super) fn hide_parked(_: &Container) {}
+pub(super) fn hide_parked(_: View) {}
 
 /// Ends a browser by taking its view away, as its close asks (`do_close`).
-pub(super) fn teardown(container: Container) {
-    // SAFETY: on the main thread, with a container Rust still holds.
-    unsafe { bark_chromium_teardown(container.0) }
+pub(super) fn teardown(view: View) {
+    // SAFETY: on the main thread, with a container a `Container` still holds (Swift only borrows it here,
+    // `takeUnretainedValue`).
+    unsafe { bark_chromium_teardown(view.as_ptr()) }
 }
 
 pub(super) fn platform_settings() -> Option<Settings> {

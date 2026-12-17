@@ -1,13 +1,14 @@
 /**
  * The sidebar's tabs natively: the profile's name, the Favorites grid, the Pinned rows and their folders,
- * the live folders, the divider, New Tab and Today with its groups and splits. Each recipe is the CSS rule
- * for the same part (`web/styles.css`); `Styles.ts` compiles them with the rest.
+ * the live folders, the divider, New Tab and Today with its groups and splits, one recipe for each class.
+ * `Styles.ts` compiles them with the rest.
  */
 import { Option, Schema } from "effect"
 import { type Hsl, hexOfHsl, rgbOf, ThemeColor } from "@bark/protocol"
 import { fromOklab, toOklab } from "../oklab.ts"
 import { ringOf } from "../theme.ts"
 import type { ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 // Arc's rows: 14 type on a 38 row, 40 apart.
 const row: ShellStyle = { layout: "row", height: 38, radius: 9, size: 14 }
@@ -374,8 +375,9 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 
 	const favorite = has("favorite") ? undefined : closest("favorite", 2)
 	if (has("favorite")) {
-		if (has("drop-before")) attrs.before = `-5 6 - 6 2 - 1 ${ink("accent")}`
-		if (has("drop-after")) attrs.after = `- 6 -5 6 2 - 1 ${ink("accent")}`
+		if (has("drop-before"))
+			attrs.before = numberRow("before", [-5, 6, null, 6, 2, null, 1], ink("accent"))
+		if (has("drop-after")) attrs.after = numberRow("after", [null, 6, -5, 6, 2, null, 1], ink("accent"))
 		// `.favorite.driven`: an agent is acting on it.
 		if (has("driven")) Object.assign(attrs, { ring: ink("accent"), ringWidth: "1.5" })
 	}
@@ -395,7 +397,7 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 			].join(";")
 			delete attrs.shadow
 			// `::before`: the ring of polished metal, 2 out from the card, 14 round and 2 wide.
-			attrs.metal = `2 14 2 ${paint.ring}`
+			attrs.metal = numberRow("metal", [2, 14, 2], paint.ring)
 		} else attrs.hover = paint.hover
 	}
 	if (has("favicon") && favorite) {
@@ -418,12 +420,13 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 	if (has("split-part")) {
 		attrs.hot = attrs.shrink = "1"
 		// `.split-part + .split-part::before`: a hairline between two of a split's tabs.
-		attrs.between = `0 10 - 10 1 - 0 ${ink("line")}`
+		attrs.between = numberRow("between", [0, 10, null, 10, 1, null, 0], ink("line"))
 	}
 	if (has("split-parts")) attrs.columns = "each"
 	if (has("tab") || has("pinned-folder")) {
-		if (has("drop-before")) attrs.before = `6 -2 6 - - 2 1 ${ink("accent")}`
-		if (has("drop-after")) attrs.after = `6 - 6 -2 - 2 1 ${ink("accent")}`
+		if (has("drop-before"))
+			attrs.before = numberRow("before", [6, -2, 6, null, null, 2, 1], ink("accent"))
+		if (has("drop-after")) attrs.after = numberRow("after", [6, null, 6, -2, null, 2, 1], ink("accent"))
 	}
 	if (has("pinned-folder-header") && has("drop-into")) Object.assign(attrs, dropTarget(ink))
 	// A shut folder's open tab, drawn under its header, is there at once and not folded in.
@@ -435,7 +438,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 		if (closest("tab", split ? 3 : 1)?.includes("active")) attrs.hover = ink("text") + "@0.08"
 	}
 	// `.tab-group::before`: the group's colour down its side, short of the block's top and bottom.
-	if (has("tab-group")) attrs.before = `0 6 - 6 3 - 1.5 ${groupColor(classes)}`
+	if (has("tab-group"))
+		attrs.before = numberRow("before", [0, 6, null, 6, 3, null, 1.5], groupColor(classes))
 	if (has("tab-group-dot")) attrs.fill = groupColor(closest("tab-group", 3) ?? [])
 	if (has("tab-agent")) attrs.justify = "center"
 	// Under the pointer the way back shows the pinned page's icon alone; the slash keeps its room, so the
@@ -472,7 +476,7 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 		attrs.color = "#650b0b|#ffe2df"
 	}
 	// `.clear`: out of the line's flow at its end, 8 past it.
-	if (has("clear")) attrs.pin = "- 1.5 -8 1.5"
+	if (has("clear")) attrs.pin = numberRow("pin", [null, 1.5, -8, 1.5])
 	if (tag === "hr" && inside("divider")) attrs.yields = "48"
 	// `.pinned-folder-header:has(.pinned-folder-toggle:active)`, `.tab:not(.active):has(.tab-select:active)`:
 	// what laid over the row's hover shows its pressed fill, in each scheme. The press is the button's, so

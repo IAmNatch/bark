@@ -14,10 +14,19 @@
  * - A device is an offscreen page's size, pixel ratio and user agent, with touch and scrollbars said in
  *   the page, since WebKit has no touch emulation.
  *
- * What WebKit has no equivalent for fails as `DevToolsFailed`, naming it, rather than waiting forever.
+ * Every command Bark sends (`DevToolsProtocol.ts`) has a row in `commands`, or is said there to be
+ * `Unsupported`: one added to the protocol without either is a type error here. What WebKit has no
+ * equivalent for fails as `DevToolsFailed`, naming it, rather than waiting forever.
  */
 import { Effect, Fiber, Schema } from "effect"
-import { type DevTools, DevToolsEvent, DevToolsFailed } from "@bark/engine"
+import {
+	type DevTools,
+	DevToolsEvent,
+	DevToolsFailed,
+	type DevToolsMethod,
+	type DevToolsParams,
+	type DevToolsResult,
+} from "@bark/engine"
 import {
 	type AgentFields,
 	type Event,
@@ -32,56 +41,15 @@ const MAIN = "0"
 /** What a script that threw says (`Agent.swift`), apart from WebKit failing to run it at all. */
 const THREW = "exception: "
 
-const Clip = Schema.Struct({
-	x: Schema.Finite,
-	y: Schema.Finite,
-	width: Schema.Finite,
-	height: Schema.Finite,
-	scale: Schema.optional(Schema.Finite),
-})
-const Params = {
-	createIsolatedWorld: Schema.Struct({ frameId: Schema.String }),
-	evaluate: Schema.Struct({
-		expression: Schema.String,
-		contextId: Schema.optional(Schema.Int),
-		returnByValue: Schema.optional(Schema.Boolean),
-	}),
-	object: Schema.Struct({ objectId: Schema.String }),
-	files: Schema.Struct({ objectId: Schema.String, files: Schema.Array(Schema.String) }),
-	screenshot: Schema.Struct({
-		format: Schema.optional(Schema.Literals(["png", "jpeg", "webp"])),
-		quality: Schema.optional(Schema.Finite),
-		clip: Schema.optional(Clip),
-	}),
-	mouse: Schema.Struct({
-		type: Schema.String,
-		x: Schema.Finite,
-		y: Schema.Finite,
-		button: Schema.optional(Schema.String),
-		clickCount: Schema.optional(Schema.Int),
-		deltaX: Schema.optional(Schema.Finite),
-		deltaY: Schema.optional(Schema.Finite),
-		modifiers: Schema.optional(Schema.Int),
-	}),
-	key: Schema.Struct({
-		type: Schema.String,
-		key: Schema.optional(Schema.String),
-		code: Schema.optional(Schema.String),
-		text: Schema.optional(Schema.String),
-		modifiers: Schema.optional(Schema.Int),
-		commands: Schema.optional(Schema.Array(Schema.String)),
-	}),
-	text: Schema.Struct({ text: Schema.String }),
-	dialog: Schema.Struct({ accept: Schema.Boolean, promptText: Schema.optional(Schema.String) }),
-	metrics: Schema.Struct({ width: Schema.Finite, height: Schema.Finite, deviceScaleFactor: Schema.Finite }),
-	userAgent: Schema.Struct({ userAgent: Schema.String }),
-	enabled: Schema.Struct({ enabled: Schema.Boolean }),
-	hidden: Schema.Struct({ hidden: Schema.Boolean }),
-	background: Schema.Struct({
-		color: Schema.optional(Schema.Struct({ a: Schema.optional(Schema.Finite) })),
-	}),
-	document: Schema.Struct({ html: Schema.String }),
-}
+/** How WebKit does one command of the protocol, given its parameters. */
+type Command<M extends DevToolsMethod> = (
+	method: M,
+	params: DevToolsParams<M>,
+) => Effect.Effect<DevToolsResult<M>, DevToolsFailed>
+/** A command WebKit has no equivalent of: it fails, naming it. */
+const Unsupported = "Unsupported"
+/** How WebKit does each command of the protocol, or that it cannot. */
+type Commands = { readonly [M in DevToolsMethod]: Command<M> | typeof Unsupported }
 
 /** What the page script says of the viewport (`VIEWPORT`). */
 const Viewport = Schema.Struct({
@@ -121,10 +89,10 @@ return -1`
 /** An expression as a function's body that gives it. */
 const giving = (expression: string) => `return (\n${expression.trim().replace(/;+$/, "")}\n)`
 
-/** BOUNDARY: a command's parameters, from agent control; decoded for `method`. */
-const paramsOf = <A>(method: string, schema: Schema.Decoder<A>, params: unknown) =>
-	Schema.decodeUnknownEffect(schema)(params).pipe(
-		Effect.mapError(() => new DevToolsFailed({ method, message: "Unexpected parameters" })),
+/** BOUNDARY: what Bark's own script in the page gave, decoded for `method`. */
+const answerOf = <A>(method: string, schema: Schema.Decoder<A>, raw: unknown) =>
+	Schema.decodeUnknownEffect(schema)(raw).pipe(
+		Effect.mapError(() => new DevToolsFailed({ method, message: "Unexpected answer from the page" })),
 	)
 
 /** An object's id: its frame and its key in that frame's world. */
@@ -168,16 +136,15 @@ export const webKitDevTools = (
 	) => asked(method, { action: "run", frame, world, code: body, mode: "call", arguments: args })
 
 	const viewport = (method: string) =>
-		call(method, MAIN, "agent", VIEWPORT).pipe(Effect.flatMap((raw) => paramsOf(method, Viewport, raw)))
+		call(method, MAIN, "agent", VIEWPORT).pipe(Effect.flatMap((raw) => answerOf(method, Viewport, raw)))
 
 	/**
 	 * `Runtime.evaluate`: in a frame's isolated world for a context, or in the main frame's page world.
 	 * An exception is the protocol's `exceptionDetails`, not a failure. An expression that is statements
 	 * (a whole script) is run as a script, which gives what its last statement did.
 	 */
-	const evaluate = (method: string, params: unknown) =>
+	const evaluate: Command<"Runtime.evaluate"> = (method, { expression, contextId, returnByValue }) =>
 		Effect.gen(function* () {
-			const { expression, contextId, returnByValue } = yield* paramsOf(method, Params.evaluate, params)
 			const frame = contextId === undefined ? MAIN : contexts.get(contextId)
 			if (frame === undefined)
 				return yield* new DevToolsFailed({ method, message: "Cannot find context with specified id" })
@@ -208,17 +175,16 @@ export const webKitDevTools = (
 			return { result: typeof value === "string" ? { objectId: objectIdOf(frame, value) } : {} }
 		})
 
-	/** Each command WebKit has an equivalent for, by the protocol's name for it. */
-	const commands = {
+	/** Each command of the protocol, as WebKit does it, by the protocol's name for it. */
+	const commands: Commands = {
 		// What Chromium needs turned on, or told to reach frames in other processes, WebKit does already.
-		"Page.enable": () => Effect.succeed({}),
-		"Target.setAutoAttach": () => Effect.succeed({}),
+		"Page.enable": () => Effect.void,
+		"Target.setAutoAttach": () => Effect.void,
 		// WebKit runs a page's script whether or not its view has the focus.
-		"Emulation.setFocusEmulationEnabled": () => Effect.succeed({}),
+		"Emulation.setFocusEmulationEnabled": () => Effect.void,
 		"Page.getFrameTree": () => Effect.succeed({ frameTree: { frame: { id: MAIN } } }),
-		"Page.createIsolatedWorld": (method, params) =>
+		"Page.createIsolatedWorld": (method, { frameId }) =>
 			Effect.gen(function* () {
-				const { frameId } = yield* paramsOf(method, Params.createIsolatedWorld, params)
 				// Made by running in it: a frame that has gone fails here.
 				if (frameId !== MAIN) yield* call(method, frameId, "agent", "return true")
 				const known = contextOf.get(frameId)
@@ -229,18 +195,15 @@ export const webKitDevTools = (
 				return { executionContextId: context }
 			}),
 		"Runtime.evaluate": evaluate,
-		"Runtime.releaseObject": (method, params) =>
+		"Runtime.releaseObject": (method, { objectId }) =>
 			Effect.gen(function* () {
-				const { objectId } = yield* paramsOf(method, Params.object, params)
 				const { frame, key } = yield* parseObjectId(method, objectId)
 				yield* call(method, frame, "agent", "globalThis.__barkObjects?.delete(key)", { key }).pipe(
 					Effect.ignore,
 				)
-				return {}
 			}),
-		"DOM.describeNode": (method, params) =>
+		"DOM.describeNode": (method, { objectId }) =>
 			Effect.gen(function* () {
-				const { objectId } = yield* paramsOf(method, Params.object, params)
 				const { frame, key } = yield* parseObjectId(method, objectId)
 				const index = yield* call(method, frame, "agent", CHILD_FRAME, { key })
 				return {
@@ -248,9 +211,8 @@ export const webKitDevTools = (
 				}
 			}),
 		// The input is clicked, as a person would, and its panel is given the staged files instead of opening.
-		"DOM.setFileInputFiles": (method, params) =>
+		"DOM.setFileInputFiles": (method, { objectId, files }) =>
 			Effect.gen(function* () {
-				const { objectId, files } = yield* paramsOf(method, Params.files, params)
 				const { frame, key } = yield* parseObjectId(method, objectId)
 				const taken = yield* asked(method, { action: "files", files }).pipe(
 					// Staged before the click, which the page's panel follows.
@@ -258,24 +220,17 @@ export const webKitDevTools = (
 				)
 				yield* call(method, frame, "agent", "globalThis.__barkObjects?.get(key)?.click()", { key })
 				yield* Fiber.join(taken)
-				return {}
 			}),
 		"Page.getLayoutMetrics": (method) =>
 			viewport(method).pipe(
 				Effect.map((view) => ({
 					cssContentSize: { width: view.contentWidth, height: view.contentHeight },
-					cssVisualViewport: {
-						clientWidth: view.width,
-						clientHeight: view.height,
-						pageX: view.scrollX,
-						pageY: view.scrollY,
-					},
+					cssVisualViewport: { clientWidth: view.width, clientHeight: view.height },
 				})),
 			),
 		// Where on the page and how large: the host pictures past what shows (`shot` in `Agent.swift`).
-		"Page.captureScreenshot": (method, params) =>
+		"Page.captureScreenshot": (method, { format, quality, clip }) =>
 			Effect.gen(function* () {
-				const { format, quality, clip } = yield* paramsOf(method, Params.screenshot, params)
 				const data = yield* asked(method, {
 					action: "shot",
 					clip:
@@ -290,75 +245,43 @@ export const webKitDevTools = (
 					return yield* new DevToolsFailed({ method, message: "WebKit drew no picture" })
 				return { data }
 			}),
-		"Input.dispatchMouseEvent": (method, params) =>
-			paramsOf(method, Params.mouse, params).pipe(
-				Effect.flatMap((mouse) => asked(method, { action: "mouse", ...mouse })),
-				Effect.as({}),
-			),
-		"Input.dispatchKeyEvent": (method, params) =>
-			paramsOf(method, Params.key, params).pipe(
-				Effect.flatMap((key) => asked(method, { action: "key", ...key })),
-				Effect.as({}),
-			),
-		"Input.insertText": (method, params) =>
-			paramsOf(method, Params.text, params).pipe(
-				Effect.flatMap(({ text }) => asked(method, { action: "text", text })),
-				Effect.as({}),
-			),
-		"Page.handleJavaScriptDialog": (method, params) =>
-			paramsOf(method, Params.dialog, params).pipe(
-				Effect.flatMap(({ accept, promptText }) =>
-					asked(method, { action: "dialog", accept, text: promptText ?? null }),
-				),
-				Effect.as({}),
-			),
-		"Emulation.setDeviceMetricsOverride": (method, params) =>
-			paramsOf(method, Params.metrics, params).pipe(
-				Effect.flatMap(({ width, height, deviceScaleFactor }) =>
-					asked(method, { action: "emulate", width, height, scale: deviceScaleFactor }),
-				),
-				Effect.as({}),
-			),
-		"Emulation.setUserAgentOverride": (method, params) =>
-			paramsOf(method, Params.userAgent, params).pipe(
-				Effect.flatMap(({ userAgent }) => asked(method, { action: "emulate", userAgent })),
-				Effect.as({}),
-			),
-		"Emulation.setTouchEmulationEnabled": (method, params) =>
-			paramsOf(method, Params.enabled, params).pipe(
-				Effect.flatMap(({ enabled }) =>
-					enabled ? asked(method, { action: "emulate", touch: true }) : Effect.void,
-				),
-				Effect.as({}),
-			),
-		"Emulation.setScrollbarsHidden": (method, params) =>
-			paramsOf(method, Params.hidden, params).pipe(
-				Effect.flatMap(({ hidden }) =>
-					hidden ? asked(method, { action: "emulate", scrollbars: false }) : Effect.void,
-				),
-				Effect.as({}),
-			),
-		"Emulation.setDefaultBackgroundColorOverride": (method, params) =>
-			paramsOf(method, Params.background, params).pipe(
-				Effect.flatMap(({ color }) =>
-					color?.a === 0 ? asked(method, { action: "emulate", transparent: true }) : Effect.void,
-				),
-				Effect.as({}),
-			),
+		"Input.dispatchMouseEvent": (method, { type, x, y, button, clickCount, deltaX, deltaY, modifiers }) =>
+			asked(method, {
+				action: "mouse",
+				type,
+				x,
+				y,
+				button,
+				clickCount,
+				deltaX,
+				deltaY,
+				modifiers,
+			}).pipe(Effect.asVoid),
+		"Input.dispatchKeyEvent": (method, { type, key, code, text, modifiers, commands }) =>
+			asked(method, { action: "key", type, key, code, text, modifiers, commands }).pipe(Effect.asVoid),
+		"Input.insertText": (method, { text }) => asked(method, { action: "text", text }).pipe(Effect.asVoid),
+		"Page.handleJavaScriptDialog": (method, { accept, promptText }) =>
+			asked(method, { action: "dialog", accept, text: promptText ?? null }).pipe(Effect.asVoid),
+		"Emulation.setDeviceMetricsOverride": (method, { width, height, deviceScaleFactor }) =>
+			asked(method, { action: "emulate", width, height, scale: deviceScaleFactor }).pipe(Effect.asVoid),
+		"Emulation.setUserAgentOverride": (method, { userAgent }) =>
+			asked(method, { action: "emulate", userAgent }).pipe(Effect.asVoid),
+		"Emulation.setTouchEmulationEnabled": (method, { enabled }) =>
+			enabled ? asked(method, { action: "emulate", touch: true }).pipe(Effect.asVoid) : Effect.void,
+		"Emulation.setScrollbarsHidden": (method, { hidden }) =>
+			hidden
+				? asked(method, { action: "emulate", scrollbars: false }).pipe(Effect.asVoid)
+				: Effect.void,
+		"Emulation.setDefaultBackgroundColorOverride": (method, { color }) =>
+			color?.a === 0
+				? asked(method, { action: "emulate", transparent: true }).pipe(Effect.asVoid)
+				: Effect.void,
 		// The document written over the one the page has, as `document.write` does.
-		"Page.setDocumentContent": (method, params) =>
-			paramsOf(method, Params.document, params).pipe(
-				Effect.flatMap(({ html }) =>
-					call(method, MAIN, "page", "document.open()\ndocument.write(html)\ndocument.close()", {
-						html,
-					}),
-				),
-				Effect.as({}),
-			),
-	} satisfies Readonly<
-		Record<string, (method: string, params: unknown) => Effect.Effect<unknown, DevToolsFailed>>
-	>
-	const byMethod = new Map(Object.entries(commands))
+		"Page.setDocumentContent": (method, { html }) =>
+			call(method, MAIN, "page", "document.open()\ndocument.write(html)\ndocument.close()", {
+				html,
+			}).pipe(Effect.asVoid),
+	}
 
 	const devTools: DevTools = {
 		isAttached: () => attached,
@@ -382,8 +305,8 @@ export const webKitDevTools = (
 		},
 		send: (method, params) =>
 			Effect.suspend(() => {
-				const command = byMethod.get(method)
-				if (command === undefined)
+				const command = commands[method]
+				if (command === Unsupported)
 					return Effect.fail(
 						new DevToolsFailed({ method, message: `WebKit has no equivalent of ${method}` }),
 					)

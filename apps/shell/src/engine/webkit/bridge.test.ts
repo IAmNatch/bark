@@ -348,6 +348,6 @@ describe("WebKit's version", () => {
 </dict>`
 		expect(webKitBuild(plist)).toBe("21624.5.1.11.3")
 		expect(webKitBuild("<dict></dict>")).toBeUndefined()
-		expect(webKitEngine.runtimeVersions?.node).toBe(process.versions.node)
+		expect(webKitEngine().runtimeVersions?.node).toBe(process.versions.node)
 	})
 })

@@ -41,7 +41,7 @@
 		"check:promises": "bun scripts/promises.ts",
 		"check:page-features": "bun scripts/page-features.ts",
 		"build": "bun apps/shell/scripts/desktop.ts build",
-		"typecheck": "bun scripts/effect-rules.ts && turbo typecheck",
+		"typecheck": "bun scripts/effect-rules.ts && bun apps/ui/scripts/contract-rune.ts --check && turbo typecheck",
 		"format": "oxfmt",
 		"format:check": "oxfmt --check",
 		"lint": "oxlint --disable-nested-config --quiet",
@@ -51,6 +51,7 @@
 		"blocklist": "bun scripts/blocklist.ts",
 		"mod:pack": "bun scripts/pack-mod.ts",
 		"mod:check-swiftui": "bun scripts/check-mod-styles.ts",
+		"contract:rune": "bun apps/ui/scripts/contract-rune.ts",
 		"bench:rune": "bun run dev:rune --build-only && bun apps/ui/src/rune/bench.ts",
 		"start": "bun apps/shell/scripts/desktop.ts start"
 	},

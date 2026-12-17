@@ -504,7 +504,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 
 	const iconCache = new Map<string, Uint8Array | null>()
 	const extensions: Extensions = {
-		popupDocument: (id) =>
+		popupDocument: Option.some((id: string) =>
 			Effect.gen(function* () {
 				const path = installed.find((each) => each.id === id && each.enabled)?.path
 				const popup = path && popupOf(manifestIn(path))
@@ -516,6 +516,7 @@ export const chromiumExtensions = (host: ChromiumExtensionsHost) => {
 				yield* page.loadAndWait(`chrome-extension://${id}/${popup}`)
 				return page
 			}),
+		),
 		sharePackages: (receive) => {
 			share = receive
 		},

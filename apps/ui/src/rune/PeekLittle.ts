@@ -1,12 +1,13 @@
 /**
- * Peek's card and a Little Arc's toolbar (`Peek.ts`, `LittleArc.ts`) as Rune draws them: the `.peek-*`
- * and `.little-arc-*` rules of `styles.css`, part by part. The two share a button (`.peek-open,
+ * Peek's card and a Little Arc's toolbar (`Peek.ts`, `LittleArc.ts`) as Rune draws them: a recipe for each
+ * `.peek-*` and `.little-arc-*` part. The two share a button (`.peek-open,
  * .little-arc-open`), so they share this file. The icon buttons, the favicon and the traffic lights'
  * room are the main window's own parts and are drawn by its recipes (`Styles.ts`).
  */
 import { type BrowserState, LITTLE_ARC_TOOLBAR_HEIGHT, PEEK_HEADER_HEIGHT } from "@bark/protocol"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
@@ -75,7 +76,14 @@ export function peekLittleStyle(n: Node, a: Attributes, { width: w }: Size, stat
 	if (has("little-arc")) {
 		// The page's frame: its shadow shows around the page the shell lays over it.
 		const { side, radius } = PAGE
-		a.after = `${side} ${LITTLE_ARC_TOOLBAR_HEIGHT} ${side} ${side} - - ${radius} - - - page`
+		a.after = numberRow(
+			"after",
+			[side, LITTLE_ARC_TOOLBAR_HEIGHT, side, side, null, null, radius],
+			"-",
+			"-",
+			"-",
+			"page",
+		)
 		// `.little-arc::after { corner-shape: round }`: the frame sits flush with the page's own corners.
 		a.corners = "round"
 	}

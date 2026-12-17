@@ -9,6 +9,7 @@ import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
 
 import { AppMessage, type H } from "./def.ts"
+import { NativeClass, nativeAttributes } from "../native-contract.ts"
 
 /**
  * The page's place with no tab on screen, as a blank tab: the top bar's card carries on down to the
@@ -18,7 +19,7 @@ import { AppMessage, type H } from "./def.ts"
 export const EmptyPage = (h: H, browser: BrowserState) => {
 	const mac = isMac(browser)
 	return h.div.class("empty-page").children(
-		h.div.class("empty-start").children(
+		h.div.class(NativeClass.emptyStart).children(
 			Mark(h),
 			h.p.class("empty-title").children("No tabs open"),
 			h.button
@@ -88,7 +89,9 @@ const PageWakingView = (h: H, tab: Tab) =>
 		.attr("aria-hidden", "true")
 		.children(
 			tab.snapshot !== null &&
-				h.img.class("page-waking-snapshot").attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
+				h.img
+					.class(NativeClass.pageWakingSnapshot)
+					.attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
 			h.div.class("page-waking-line"),
 		)
 
@@ -103,7 +106,7 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 	const split = splitOf(browser.splits, browser.activeTabId)
 	const shown = split?.tabs ?? (browser.activeTabId === null ? [] : [browser.activeTabId])
 	if (shown.length === 0) return null
-	return h.div.class("split-panes", split?.orientation === "Vertical" && "vertical").children(
+	return h.div.class(NativeClass.splitPanes, split?.orientation === "Vertical" && "vertical").children(
 		shown.flatMap((id, index) => {
 			const tab = browser.tabs.find((each) => each.id === id)
 			return [
@@ -111,12 +114,33 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 					index > 0 &&
 					h.div
 						.key(`divider-${index}`)
-						.class("split-divider")
+						.class(NativeClass.splitDivider)
+						// A stacked split's divider lies across the page and moves up and down.
+						.attrs(
+							nativeAttributes({
+								divider: true,
+								splitAxis: split.orientation === "Vertical" ? "y" : undefined,
+							}),
+						)
 						.attr("aria-hidden", "true")
 						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
 				h.div
 					.key(id)
-					.class("split-pane", split !== undefined && id === browser.activeTabId && "focused")
+					.class(
+						NativeClass.splitPane,
+						split !== undefined && id === browser.activeTabId && NativeClass.focused,
+					)
+					// Each pane of a split takes its share of the room, and floats on the theme by itself.
+					.attrs(
+						nativeAttributes(
+							split === undefined
+								? {}
+								: {
+										grow: String((split.sizes[index] ?? 1) * split.sizes.length),
+										shadow: "page",
+									},
+						),
+					)
 					.children(
 						tab !== undefined &&
 							(tab.problem !== null

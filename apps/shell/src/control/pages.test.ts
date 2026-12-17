@@ -1,6 +1,6 @@
 import { Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
-import { evaluatedJson } from "./pages.ts"
+import { evaluatedJson, wake, whenReady } from "./pages.ts"
 
 const json = (value: unknown) => Effect.runSync(Effect.exit(evaluatedJson(value)))
 
@@ -22,5 +22,35 @@ describe("evaluatedJson", () => {
 			expect(error.reason).toBe("PageError")
 			expect(error.message).toContain("cannot be sent as JSON")
 		}
+	})
+})
+
+describe("whenReady", () => {
+	it("goes on at once when it is ready already, and waits for nothing", () => {
+		const waiters = new Set<() => void>()
+		Effect.runSync(whenReady(waiters, () => true))
+		expect(waiters.size).toBe(0)
+	})
+
+	it("waits until a wake finds it ready, and is gone from the waiters once it is", async () => {
+		const waiters = new Set<() => void>()
+		let loading = true
+		const waiting = Effect.runPromise(whenReady(waiters, () => !loading))
+		expect(waiters.size).toBe(1)
+		wake(waiters)
+		expect(waiters.size).toBe(1)
+		loading = false
+		wake(waiters)
+		await waiting
+		expect(waiters.size).toBe(0)
+	})
+
+	it("leaves the waiters when it is given up", async () => {
+		const waiters = new Set<() => void>()
+		const timedOut = await Effect.runPromise(
+			whenReady(waiters, () => false).pipe(Effect.timeoutOption("10 millis")),
+		)
+		expect(timedOut._tag).toBe("None")
+		expect(waiters.size).toBe(0)
 	})
 })

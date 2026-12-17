@@ -20,6 +20,9 @@ jobs:
                   bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
             - name: Install dependencies
               run: bun install --frozen-lockfile
+            # The cef crate, chromium/cef-build.json and scripts/build-cef.sh name the same CEF.
+            - name: CEF versions
+              run: scripts/check-cef-versions.sh
             - name: Browser, renderer and engine boundaries
               run: bun run check:engine
             # Tests that prove a shipped fix are unchanged, or changed on purpose (docs/testing.md).
@@ -40,3 +43,38 @@ jobs:
             # Bark itself builds only on macOS (`bun run build`); this builds the landing page and the CLI.
             - name: Build
               run: bunx turbo build --only --filter=@bark/cli --filter=@bark/web
+
+    # The Rust that builds on Linux, tested here as well as on macOS (rune.yaml): bark-chromium's blocking
+    # matcher, popups and protocol pieces. It builds against CEF for Linux, which Cargo downloads, with
+    # the libraries the Linux desktop build installs (rune.yaml).
+    rust:
+        runs-on: ubuntu-22.04
+        timeout-minutes: 30
+        # Not required until a run shows the tests pass on Linux; then drop this.
+        continue-on-error: true
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - name: Install CEF's libraries
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2
+            - name: Install Rust
+              run: rustup update stable --no-self-update
+            - name: Cache Cargo and CEF
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: |
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                      apps/shell/dist/rune/cef
+                  key: cargo-linux-${{ hashFiles('apps/shell/native/chromium/Cargo.lock') }}
+                  restore-keys: cargo-linux-
+            - name: bark-chromium tests
+              run: |
+                  cargo test --release --locked --no-run --manifest-path apps/shell/native/chromium/Cargo.toml
+                  cef=$(dirname "$(find apps/shell/dist/rune/cef -name libcef.so -print -quit)")
+                  LD_LIBRARY_PATH="$cef" cargo test --release --locked --manifest-path apps/shell/native/chromium/Cargo.toml

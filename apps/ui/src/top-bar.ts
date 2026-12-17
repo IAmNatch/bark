@@ -1,5 +1,5 @@
 /**
- * The top bar over the page (`TopBar` in `App.ts`, `.top-bar` in `styles.css`): its colours, from the
+ * The top bar over the page (`TopBar` in `App.ts`, `.top-bar` in `rune/Styles.ts`): its colours, from the
  * page's top edge, and where its address is, for the cards that hang from it.
  */
 import {
@@ -16,7 +16,7 @@ import { luminanceOf } from "./contrast.ts"
 const BAR_PADDING = 4
 /**
  * With the sidebar hidden the bar starts at the window's edge, under the traffic lights, and its buttons
- * stand in past them: `.app.sidebar-hidden .top-bar`'s `padding-left`. Where the sidebar draws the
+ * stand in past them (`.top-bar`'s `padding-left` with `lights`, `Styles.ts`). Where the sidebar draws the
  * buttons (full screen, and off macOS) or none are shown there are none.
  */
 const BAR_PADDING_UNDER_LIGHTS = 68

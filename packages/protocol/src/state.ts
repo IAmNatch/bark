@@ -26,7 +26,7 @@ import { EnginePrompt, Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Sit
 import { Scheme, Theme, ThemeId, WindowTranslucency } from "./theme.ts"
 import { TabId } from "./tab-id.ts"
 import { Toast } from "./toast.ts"
-import { UpdateState } from "./updates.ts"
+import { UpdatedCard, UpdateState } from "./updates.ts"
 import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split, AgentState } from "./tab.ts"
 
 /** Who draws the window's buttons (`BrowserState.windowButtons`). */
@@ -264,6 +264,8 @@ export const BrowserState = Schema.Struct({
 	defaultBrowserRoute: DefaultBrowserRoute,
 	/** Bark's version and how its update is going (`updates.ts`). */
 	update: UpdateState,
+	/** The "Bark updated!" card after a relaunch into a newer version, until it is dismissed, or `null`. */
+	updatedCard: Schema.NullOr(UpdatedCard),
 	/** Include prereleases when checking for updates (Settings ▸ About). */
 	betaUpdates: Schema.Boolean,
 	/**

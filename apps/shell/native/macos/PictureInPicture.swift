@@ -285,7 +285,7 @@ extension PictureInPicturePlayer: AVPictureInPictureSampleBufferPlaybackDelegate
     playback = playing ? .playing : .paused
     if let timebase { CMTimebaseSetRate(timebase, rate: playing ? rate : 0) }
     pictureInPictureController.invalidatePlaybackState()
-    playing ? video.play() : video.pause()
+    if playing { video.play() } else { video.pause() }
   }
 
   public func pictureInPictureControllerTimeRangeForPlayback(
@@ -343,7 +343,7 @@ extension PictureInPicturePlayer: AVPictureInPictureControllerDelegate {
     guard pictureInPictureController === controller, let video else { return }
     let returning = self.returning
     end()
-    returning ? video.returnToPage() : video.close()
+    if returning { video.returnToPage() } else { video.close() }
   }
 
   public func pictureInPictureController(

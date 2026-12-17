@@ -33,6 +33,9 @@ describe("savedLayout", () => {
 			appIcon: "Default",
 			darkenInDarkAppearance: true,
 			sidebarTipShown: false,
+			ranVersion: null,
+			updatedCard: null,
+			starAsked: false,
 		}
 		expect(savedLayout.read(undefined)).toEqual(first)
 		expect(savedLayout.read(undefined, "Unified").addressBar).toBe("Unified")
@@ -58,10 +61,20 @@ describe("savedLayout", () => {
 			appIcon: "GoldOnyx",
 			darkenInDarkAppearance: false,
 			sidebarTipShown: true,
+			ranVersion: "1.4.0",
+			updatedCard: "1.4.0",
+			starAsked: true,
 		} as const
 		expect(savedLayout.read(savedLayout.write(layout))).toEqual(layout)
 		const unified = { ...layout, addressBar: "Unified" } as const
 		expect(savedLayout.read(savedLayout.write(unified))).toEqual(unified)
+	})
+
+	it("takes a layout saved before it kept a version for one an earlier release saved", () => {
+		expect(savedLayout.read('{"sidebarWidth":300,"sidebarVisible":true}').ranVersion).toBe("0.0.0")
+		expect(
+			savedLayout.read('{"sidebarWidth":300,"sidebarVisible":true,"ranVersion":null}').ranVersion,
+		).toBe(null)
 	})
 
 	it("keeps existing installations on stable until they opt in", () => {
