@@ -28,7 +28,7 @@ type Item = Patch["put"][number]
 // Render only on request. Capture the current tree, including unchanged nodes,
 // without replaying the interactions that got us here.
 // Lines before the patch pose what the shell drives outside the tree, such as a slide (`floating <x>`).
-function capture(name: string, nodes: ReadonlyMap<number, Item>, lines: readonly string[] = []) {
+export function capture(name: string, nodes: ReadonlyMap<number, Item>, lines: readonly string[] = []) {
 	const dir = process.env.BARK_RUNE_CAPTURE
 	if (!dir) return
 	mkdirSync(dir, { recursive: true })

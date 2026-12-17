@@ -1,7 +1,7 @@
 /**
- * The Shortcuts and Archive sheets (`Shortcuts.ts`, `Archive.ts`), by their parts (`palette-part.ts`).
- * Both are the palette's box with parts of their own under its field, so they are drawn by the palette's
- * recipes (`Panels.ts`) and then by these, which have the last word.
+ * The Shortcuts sheet (`Shortcuts.ts`), and the close button every sheet that has one shares, by their parts
+ * (`palette-part.ts`). The sheet is the palette's old box with parts of its own under its field, so it is
+ * drawn by the box's recipes (`Panels.ts`) and then by these, which have the last word.
  */
 import type { Node } from "./Host.ts"
 import {
@@ -33,35 +33,17 @@ const recipes: PaletteRecipes<Attributes> = {
 		background: "key",
 		foreground: "muted",
 	}),
-	"archive-after": look({ layout: "row", gap: 10, inset: [9, 16, 8, 16], size: 12 }),
-	"archive-after-label": look({ expand: true, foreground: "muted" }),
-	"archive-after-choices": look({ layout: "row", gap: 2, padding: 3, radius: 10, background: "key" }),
-	"archive-after-choice": look({
-		layout: "row",
-		justify: "center",
-		height: 26,
-		inset: [0, 10, 0, 10],
-		radius: 7,
-	}),
 	"archive-empty": look({ inset: [29, 24, 32, 24], align: "center", foreground: "muted", size: 13 }),
-	"archive-forget": look({
-		layout: "row",
-		justify: "center",
-		width: 22,
-		height: 22,
-		radius: 6,
-		hover: "line",
-	}),
 }
 /** A row of the shortcuts sheet (`shortcuts-row`): an action and its keys at its two ends. */
 const shortcutsRow = look({ justify: "between", height: 36, size: 13, hover: "key" })
 
-/** The sheet a part is in, when that is one of these two. */
+/** The Shortcuts sheet, when a part is in it. */
 const sheetOf = (n: Node) => {
 	for (let at: Node | undefined = n; at; at = at.parent)
 		if (at.part === "palette") {
 			const sheet = sheetNamed(at.attrs)
-			return sheet === "shortcuts" || sheet === "archive" ? at : undefined
+			return sheet === "shortcuts" ? at : undefined
 		}
 	return undefined
 }
@@ -97,7 +79,6 @@ export function sheetStyle(n: Node, a: Attributes, { height: h }: Size) {
 	if (!sheet) return
 	if (n.tag === "text") {
 		if (under("archive-empty")) a.wrap = a.centerText = "1"
-		if (under("archive-after-choice") && n.parent?.in("selected") !== true) a.hoverColor = "ink-text"
 		return
 	}
 	if (n === sheet) {
@@ -122,29 +103,5 @@ export function sheetStyle(n: Node, a: Attributes, { height: h }: Size) {
 		delete a.height
 		Object.assign(a, nativeStyle({ inset: [14, 10, 6, 10], size: 12, tracking: 0 }, false))
 	}
-	if (is("archive-after") || is("archive-empty")) a.ruleTop = "ink-line"
-	if (is("archive-after-label")) a.shrink = "1"
-	if (is("archive-after-choice")) {
-		// The chosen one is a card, the rest only brighten.
-		delete a.hover
-		delete a.press
-		if (n.in("selected")) Object.assign(a, nativeStyle({ background: "card", shadow: "card" }, false))
-		else delete a.fill
-		// Its label brightens under the pointer with no fill, so the button is its own hover group.
-		if (!n.in("selected")) Object.assign(a, { color: "ink-muted", hoverGroup: "1" })
-		a.focusRing = FOCUS_RING
-	}
-	if (is("archive-forget")) {
-		// Shown on the highlighted row only, a little quiet until the pointer is on it.
-		if (n.parent?.in("highlighted") !== true) a.opacity = "0"
-		delete a.press
-	}
-	// Faint until the pointer is on it. A glyph takes one of the theme's inks, and the muted one is the
-	// text's at about the share the forget button wants.
-	if (has("icon") && under("archive-forget"))
-		Object.assign(a, { width: "14", height: "14", color: "ink-muted", hoverColor: "ink-text" })
-	if (n.in("archive-row")) {
-		delete a.hover
-		delete a.press
-	}
+	if (is("archive-empty")) a.ruleTop = "ink-line"
 }

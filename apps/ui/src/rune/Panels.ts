@@ -57,9 +57,7 @@ const paletteRecipes: PaletteRecipes<Record<string, string>> = {
 		{ ...row, gap: 12, height: 40, inset: [0, 10, 0, 10], radius: 9, size: 14 },
 		false,
 	),
-	"palette-detail": nativeStyle({ expand: true, foreground: "muted", size: 13, weight: 400 }, false),
 	// One line of inline content: its words, then the glyph a mod's view row ends with.
-	"palette-hint": nativeStyle({ layout: "row", gap: 0, foreground: "muted", size: 12 }, false),
 	"palette-keys": nativeStyle({ ...row, gap: 3 }, false),
 }
 group("new-menu-title", { expand: true })
@@ -255,7 +253,7 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 			// 18% of the window down, and as tall as what it lists, up to a limit its borrowers raise.
 			const width = Math.max(1, Math.min(640, w - 48))
 			const sheet = sheetOf(n.attrs)
-			const limit = sheet === "archive" ? 600 : sheet === "shortcuts" ? 640 : 520
+			const limit = sheet === "shortcuts" ? 640 : 520
 			style(a, { ...card, padding: 0, gap: 0, radius: 18, width })
 			a.panel = "1"
 			at(a, (w - width) / 2, h * 0.18)
@@ -363,10 +361,7 @@ const PALETTE: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 	}),
 	// The field is muted and its input is not: only the glyph takes the field's colour.
 	on(both(icon, under("palette-field")), { color: "ink-muted" }),
-	on(
-		both(under("palette-row", "highlighted"), (p) => icon(p) || is("palette-hint")(p)),
-		{ color: "ink-text" },
-	),
+	on(both(under("palette-row", "highlighted"), icon), { color: "ink-text" }),
 	on(
 		both(icon, under("palette-row"), ({ n }) => n.parent?.in("highlighted") !== true),
 		{
