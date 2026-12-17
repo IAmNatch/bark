@@ -19,6 +19,10 @@ To verify on the first build: SODA is passed google_apis::GetSodaAPIKey(),
 which is "dummytoken" in a build without Google API keys, as Bark's is. If
 SODA refuses it, recognition does not work at all.
 
+Upstream-Status: Inappropriate (forces on-device SODA without Google cloud key; OTR SetUninstallTimer guard is upstreamable to Chromium)
+Owner: bark-chromium
+Remove-When: Chromium supports on-device-only Web Speech without cloud API key, or verified unneeded
+
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 index a513b7e..37bbaf3 100644
 --- a/chrome/browser/chrome_content_browser_client.cc

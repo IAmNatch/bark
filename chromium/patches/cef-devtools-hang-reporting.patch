@@ -1,0 +1,20 @@
+Bark: CefDevToolsController never pauses the renderer, so hung renderers are still reported.
+
+Paired with chromium/patches/devtools-hang-reporting.patch.
+
+Upstream-Status: Pending (upstream to CEF once DevToolsAgentHostClient::MayPauseRenderer lands in Chromium)
+Owner: bark-chromium
+Remove-When: Upstream CEF implements MayPauseRenderer() on CefDevToolsController
+
+diff --git a/libcef/browser/devtools/devtools_controller.h b/libcef/browser/devtools/devtools_controller.h
+--- a/libcef/browser/devtools/devtools_controller.h
++++ b/libcef/browser/devtools/devtools_controller.h
+@@ -66,6 +66,8 @@ class CefDevToolsController : public content::DevToolsAgentHostClient {
+   void AgentHostClosed(content::DevToolsAgentHost* agent_host) override;
+   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
+                                base::span<const uint8_t> message) override;
++  // Bark: this client never pauses the page, so hung renderers are reported.
++  bool MayPauseRenderer() override { return false; }
+ 
+   bool EnsureAgentHost();
+ 

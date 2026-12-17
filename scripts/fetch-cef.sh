@@ -59,6 +59,9 @@ if [[ ! -d "$CACHE/$FRAMEWORK" ]]; then
 fi
 BUILT=$(version "$CACHE/$FRAMEWORK")
 [[ $BUILT == $STOCK_VERSION ]] || { echo "Bark's CEF build is $BUILT, the stock framework $STOCK_VERSION" >&2; exit 1; }
-[[ $(nm -gU "$CACHE/$FRAMEWORK/Chromium Embedded Framework") == *_bark_cef_tab_id* ]] ||
-	{ echo "Bark's CEF build for $ARCH lacks Bark's patches (no bark_cef_tab_id)" >&2; exit 1; }
+SYMBOLS=$(nm -gU "$CACHE/$FRAMEWORK/Chromium Embedded Framework")
+for sym in _bark_cef_run_action _bark_cef_extensions _bark_pip_set_player; do
+	[[ $SYMBOLS == *"$sym"* ]] ||
+		{ echo "Bark's CEF build for $ARCH lacks Bark's patches (missing $sym)" >&2; exit 1; }
+done
 print -r -- "$CACHE/$FRAMEWORK"

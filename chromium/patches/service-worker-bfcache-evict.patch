@@ -5,6 +5,10 @@ installing update, or a worker with another scope) evicted a cached client
 that version never held, which CHECKed in
 RemoveControlleeFromBackForwardCacheMap(): a browser crash a page can cause.
 
+Upstream-Status: Pending (pure Chromium browser-process CHECK crash bug; submit upstream CL)
+Owner: bark-chromium
+Remove-When: Fix lands in Chromium upstream milestone
+
 diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
 index 92559b9..da5256c 100644
 --- a/content/browser/service_worker/service_worker_version.cc

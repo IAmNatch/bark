@@ -31,6 +31,8 @@ jobs:
               run: bun run check:promises
             - name: Page features
               run: bun run check:page-features
+            - name: WebKit private SPIs
+              run: bun run check:webkit-spi
             - name: Format
               run: bun run format:check
             - name: Lint

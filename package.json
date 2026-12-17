@@ -40,6 +40,7 @@
 		"check:engine": "bun scripts/check-engine.ts",
 		"check:promises": "bun scripts/promises.ts",
 		"check:page-features": "bun scripts/page-features.ts",
+		"check:webkit-spi": "bun scripts/webkit-spi.ts",
 		"build": "bun apps/shell/scripts/desktop.ts build",
 		"typecheck": "bun scripts/effect-rules.ts && bun apps/ui/scripts/contract-rune.ts --check && turbo typecheck",
 		"format": "oxfmt",

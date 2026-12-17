@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Checks that every place naming Bark's CEF agrees, so a bump of one is caught before a build rather than
-# after (scripts/fetch-cef.sh only finds out when it packs):
+# Checks that every place naming Bark's CEF agrees and that chromium/patches/ is well-formed, so a bump
+# or patch-hygiene slip is caught before a build rather than after:
 #
 #   - the `cef` crate's exact version in each Cargo.toml that depends on it, and in each Cargo.lock;
 #   - the CEF version the crate is built for (its +metadata, and CEF_VERSION in its bindings) and
-#     chromium/cef-build.json's `cef`, `chromium` and `tag`;
-#   - scripts/build-cef.sh's CEF_BRANCH (Chromium's build number) and CEF_COMMIT (the commit in the
-#     crate's CEF_VERSION, g<short hash>).
+#     chromium/cef-build.json's `cef`, `chromium`, `cefBranch`, `cefCommit` and `tag`;
+#   - chromium/patches/cef-series and chromium/patches/series: every listed patch exists, no duplicate
+#     entries, no orphan *.patch files, and every patch carries `Upstream-Status:` and `Owner:` metadata
+#     headers above its first `diff --git` line;
+#   - chromium/cef-build.json's `patchesSha256` against the current patch tree (warns when unbuilt patch
+#     edits are present; fails if `patchesSha256` is missing or malformed).
 #
 #   scripts/check-cef-versions.sh
 #
@@ -16,7 +19,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MANIFEST=$ROOT/chromium/cef-build.json
-BUILD_CEF=$ROOT/scripts/build-cef.sh
+PATCHES=$ROOT/chromium/patches
 # The crates that depend on `cef` (the Rune host takes it through bark-chromium).
 CRATES=(apps/shell/native/chromium apps/shell/native/chromium/helper)
 
@@ -25,18 +28,117 @@ fail() {
 	if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::error::$1" >&2; else echo "error: $1" >&2; fi
 	failures=$((failures + 1))
 }
+warn() {
+	if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::warning::$1" >&2; else echo "warning: $1" >&2; fi
+}
 
-CEF=$(jq -r .cef "$MANIFEST")
-CHROMIUM=$(jq -r .chromium "$MANIFEST")
-TAG=$(jq -r .tag "$MANIFEST")
+sha256_stdin() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum | awk '{print $1}'
+	else
+		shasum -a 256 | awk '{print $1}'
+	fi
+}
+
+CEF=$(jq -r '.cef // empty' "$MANIFEST")
+CHROMIUM=$(jq -r '.chromium // empty' "$MANIFEST")
+BRANCH=$(jq -r '.cefBranch // empty' "$MANIFEST")
+COMMIT=$(jq -r '.cefCommit // empty' "$MANIFEST")
+TAG=$(jq -r '.tag // empty' "$MANIFEST")
+PATCHES_SHA=$(jq -r '.patchesSha256 // empty' "$MANIFEST")
+
+[[ -n $CEF && -n $CHROMIUM && -n $TAG ]] || fail "chromium/cef-build.json: missing cef, chromium or tag"
 [[ $TAG == "cef-$CEF-"* ]] || fail "chromium/cef-build.json: tag $TAG is not for CEF $CEF (cef-$CEF-…)"
-
-BRANCH=$(sed -n 's/^CEF_BRANCH=\([0-9]*\)$/\1/p' "$BUILD_CEF")
-COMMIT=$(sed -n 's/^CEF_COMMIT=\([0-9a-f]*\)$/\1/p' "$BUILD_CEF")
-[[ -n $BRANCH && -n $COMMIT ]] || fail "scripts/build-cef.sh: no CEF_BRANCH=<number> and CEF_COMMIT=<hash> lines"
+[[ $BRANCH =~ ^[0-9]+$ && $COMMIT =~ ^[0-9a-f]{40}$ ]] ||
+	fail "chromium/cef-build.json: cefBranch must be digits and cefCommit a 40-char git SHA"
 CHROMIUM_BUILD=$(cut -d. -f3 <<<"$CHROMIUM")
 [[ $BRANCH == "$CHROMIUM_BUILD" ]] ||
-	fail "scripts/build-cef.sh builds CEF branch $BRANCH, but chromium/cef-build.json is for Chromium $CHROMIUM (branch $CHROMIUM_BUILD)"
+	fail "chromium/cef-build.json: cefBranch $BRANCH does not match Chromium $CHROMIUM (branch $CHROMIUM_BUILD)"
+[[ $PATCHES_SHA =~ ^[0-9a-f]{64}$ ]] ||
+	fail "chromium/cef-build.json: patchesSha256 must be a 64-char hex SHA-256"
+
+# Patch series integrity: every listed patch exists, no internal whitespace/path separators, no duplicates,
+# no orphan *.patch files, and every patch declares Upstream-Status: and Owner: headers above its diff.
+trim_line() {
+	local s=$1
+	s="${s#"${s%%[![:space:]]*}"}"
+	s="${s%"${s##*[![:space:]]}"}"
+	printf '%s' "$s"
+}
+
+listed_patches=()
+for list in cef-series series; do
+	if [[ ! -f $PATCHES/$list ]]; then
+		fail "chromium/patches/$list is missing"
+		continue
+	fi
+	while IFS= read -r raw_patch || [[ -n $raw_patch ]]; do
+		patch=$(trim_line "$raw_patch")
+		[[ -z $patch || $patch == \#* ]] && continue
+		if [[ $patch =~ [[:space:]] ]]; then
+			fail "chromium/patches/$list: patch name contains whitespace: \"$patch\""
+			continue
+		fi
+		if [[ $patch == */* || $patch == *\\* || $patch == *..* ]]; then
+			fail "chromium/patches/$list: patch name must be a plain filename: \"$patch\""
+			continue
+		fi
+		if [[ ! -f $PATCHES/$patch ]]; then
+			fail "chromium/patches/$list names $patch, which does not exist"
+			continue
+		fi
+		dup=0
+		for seen in "${listed_patches[@]+"${listed_patches[@]}"}"; do
+			if [[ $seen == "$patch" ]]; then
+				fail "chromium/patches/$list lists $patch more than once"
+				dup=1
+				break
+			fi
+		done
+		((dup == 0)) || continue
+		listed_patches+=("$patch")
+		header=$(awk '/^diff --git /{exit} {print}' "$PATCHES/$patch")
+		grep -qE '^Upstream-Status:[[:space:]]+(Pending|Submitted|Backport|Inappropriate)\b' <<<"$header" ||
+			fail "chromium/patches/$patch: missing valid Upstream-Status: header above diff (Pending|Submitted|Backport|Inappropriate)"
+		grep -qE '^Owner:[[:space:]]+\S+' <<<"$header" ||
+			fail "chromium/patches/$patch: missing Owner: header above diff"
+	done <"$PATCHES/$list"
+done
+
+while IFS= read -r file; do
+	name=$(basename "$file")
+	found=0
+	for seen in "${listed_patches[@]+"${listed_patches[@]}"}"; do
+		if [[ $seen == "$name" ]]; then
+			found=1
+			break
+		fi
+	done
+	((found == 1)) || fail "chromium/patches/$name is not listed in cef-series or series (orphan patch)"
+done < <(find "$PATCHES" -maxdepth 1 -name '*.patch' | sort)
+
+if [[ -f $PATCHES/cef-series && -f $PATCHES/series && $PATCHES_SHA =~ ^[0-9a-f]{64}$ && $failures -eq 0 ]]; then
+	actual_patches_sha=$(
+		{
+			for list in cef-series series; do
+				printf -- '--- %s\n' "$list"
+				cat "$PATCHES/$list"
+				printf '\n'
+				while IFS= read -r raw_patch || [[ -n $raw_patch ]]; do
+					patch=$(trim_line "$raw_patch")
+					[[ -z $patch || $patch == \#* ]] && continue
+					[[ -f $PATCHES/$patch ]] || continue
+					printf -- '--- %s\n' "$patch"
+					cat "$PATCHES/$patch"
+					printf '\n'
+				done <"$PATCHES/$list"
+			done
+		} | sha256_stdin
+	)
+	if [[ $actual_patches_sha != "$PATCHES_SHA" ]]; then
+		warn "chromium/patches/ ($actual_patches_sha) differs from chromium/cef-build.json patchesSha256 ($PATCHES_SHA): rebuild CEF (scripts/build-cef.sh, scripts/package-cef.sh) to ship the new patches; engine-security.ts will not credit unbuilt Bug: headers"
+	fi
+fi
 
 # The exact `cef` version each crate asks for: cef = "=X" or cef = { version = "=X", … }.
 CRATE=
@@ -91,7 +193,7 @@ else
 		short=${CEF_VERSION#"$expected_prefix"}
 		short=${short%%+*}
 		[[ $COMMIT == "$short"* ]] ||
-			fail "scripts/build-cef.sh builds CEF commit $COMMIT, but the cef crate $CRATE is built from $short (bump CEF_COMMIT)"
+			fail "chromium/cef-build.json names cefCommit $COMMIT, but the cef crate $CRATE is built from $short"
 	fi
 fi
 
@@ -99,4 +201,4 @@ if ((failures > 0)); then
 	echo "$failures CEF version mismatch(es)" >&2
 	exit 1
 fi
-echo "CEF versions agree: cef crate =$CRATE, CEF $CEF (${COMMIT:0:7}, branch $BRANCH), Chromium $CHROMIUM, build $TAG"
+echo "CEF versions agree: cef crate =$CRATE, CEF $CEF (${COMMIT:0:7}, branch $BRANCH), Chromium $CHROMIUM, build $TAG (${#listed_patches[@]} patches)"

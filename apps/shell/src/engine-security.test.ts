@@ -4,7 +4,7 @@
  * and .89, 23 Nov), which a version comparison took as old; the fix reached the 159 branch in 159.0.8154.45.
  */
 import { spawnSync } from "node:child_process"
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -12,6 +12,7 @@ import {
 	assess,
 	BODY_LIMIT,
 	blocksRelease,
+	builtPatchedBugs,
 	isBehind,
 	issueAction,
 	issueBody,
@@ -23,6 +24,7 @@ import {
 	parseTags,
 	parseVersion,
 	patchedBugs,
+	patchesSha256,
 	showVersion,
 	type Report,
 	type Sources,
@@ -320,6 +322,23 @@ describe("Bark's Chromium patches", () => {
 		])
 		expect(statuses(missing111(), BETA, patched)).toEqual(["missing"])
 	})
+
+	it("only count patch Bug: headers when cef-build.json patchesSha256 matches the working tree", () => {
+		const patch = { name: "fix-it.patch", text: fixed("Chromium's own fix.\nBug: 111") }
+		const sha = patchesSha256([patch])
+		expect(sha).toMatch(/^[0-9a-f]{64}$/)
+		const matched = builtPatchedBugs([patch], sha, sha)
+		expect(matched.stale).toBe(false)
+		expect(statuses(missing111(), BETA, matched.bugs)).toEqual(["in the engine"])
+
+		const stale = builtPatchedBugs([patch], "0".repeat(64), sha)
+		expect(stale.stale).toBe(true)
+		expect(statuses(missing111(), BETA, stale.bugs)).toEqual(["missing"])
+
+		const missingSha = builtPatchedBugs([patch], undefined, sha)
+		expect(missingSha.stale).toBe(true)
+		expect(statuses(missing111(), BETA, missingSha.bugs)).toEqual(["missing"])
+	})
 })
 
 describe("a newer stable", () => {
@@ -540,5 +559,141 @@ describe("the script", () => {
 
 	it("refuses a mode it does not know", () => {
 		expect(check("159.0.8154.13", "--chek").status).toBe(2)
+	})
+
+	it("credits verified backports from BARK_ENGINE_REF and rejects unbuilt or version-only overrides", () => {
+		const repo = mkdtempSync(join(tmpdir(), "engine-security-ref-"))
+		try {
+			const git = (...args: ReadonlyArray<string>) => {
+				const ran = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8" })
+				if (ran.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${ran.stderr}`)
+				return ran.stdout.trim()
+			}
+			git("init", "-q")
+			git("config", "user.email", "test@bark.invalid")
+			git("config", "user.name", "Test")
+
+			const patchesDir = join(repo, "chromium/patches")
+			const manifestPath = join(repo, "chromium/cef-build.json")
+			const cefSeries = "cef.patch\n"
+			const cefPatch =
+				"Bark: cef\n\nUpstream-Status: Inappropriate (test)\nOwner: bark-chromium\n\ndiff --git a/a b/a\n"
+			const series = "backport.patch\n"
+			const backport =
+				"Backport CVE-2026-134401.\nBug: 554051967\nUpstream-Status: Backport\nOwner: bark-chromium\n\ndiff --git a/b b/b\n"
+			const sha = patchesSha256([
+				{ name: "cef-series", text: cefSeries },
+				{ name: "cef.patch", text: cefPatch },
+				{ name: "series", text: series },
+				{ name: "backport.patch", text: backport },
+			])
+
+			mkdirSync(patchesDir, { recursive: true })
+			writeFileSync(join(patchesDir, "cef-series"), cefSeries)
+			writeFileSync(join(patchesDir, "cef.patch"), cefPatch)
+			writeFileSync(join(patchesDir, "series"), series)
+			writeFileSync(join(patchesDir, "backport.patch"), backport)
+			const artifactSha = "a".repeat(64)
+			writeFileSync(
+				manifestPath,
+				JSON.stringify(
+					{
+						chromium: "159.0.8154.13",
+						patchesSha256: sha,
+						arm64: { sha256: artifactSha },
+					},
+					null,
+					"\t",
+				) + "\n",
+			)
+			git("add", ".")
+			git("commit", "-q", "-m", "verified backport")
+			const goodRef = git("rev-parse", "HEAD")
+
+			// Commit with matching patchesSha256 but NO packaged arm64 artifact digest (fetch-cef.sh falls back to stock CEF).
+			writeFileSync(
+				manifestPath,
+				JSON.stringify({ chromium: "159.0.8154.13", patchesSha256: sha }, null, "\t") + "\n",
+			)
+			git("add", ".")
+			git("commit", "-q", "-m", "no packaged artifact")
+			const noArtifactRef = git("rev-parse", "HEAD")
+
+			// Commit with packaged artifact, but patch mutated without updating patchesSha256.
+			writeFileSync(
+				manifestPath,
+				JSON.stringify(
+					{
+						chromium: "159.0.8154.13",
+						patchesSha256: sha,
+						arm64: { sha256: artifactSha },
+					},
+					null,
+					"\t",
+				) + "\n",
+			)
+			writeFileSync(join(patchesDir, "backport.patch"), backport + "\n")
+			git("add", ".")
+			git("commit", "-q", "-m", "stale patchesSha256")
+			const staleRef = git("rev-parse", "HEAD")
+
+			// Commit with duplicate patch entry across cef-series and series.
+			writeFileSync(join(patchesDir, "backport.patch"), backport)
+			writeFileSync(join(patchesDir, "series"), "cef.patch\nbackport.patch\n")
+			git("add", ".")
+			git("commit", "-q", "-m", "duplicate across series")
+			const dupRef = git("rev-parse", "HEAD")
+
+			const runWith = (extra: Record<string, string | undefined>) =>
+				spawnSync("bun", [script, "--check"], {
+					encoding: "utf8",
+					env: {
+						...process.env,
+						BARK_ENGINE_SECURITY_DATA: FIXTURES,
+						BARK_ENGINE_ROOT: repo,
+						BARK_ENGINE_CHROMIUM: "",
+						BARK_ENGINE_REF: "",
+						BARK_CEF: "",
+						...extra,
+					},
+				})
+
+			// 1. Release preflight / tag retry against `goodRef` credits the compiled backport and passes!
+			const good = runWith({ BARK_ENGINE_REF: goodRef })
+			expect(good.status, good.stderr).toBe(0)
+			expect(good.stdout).toContain("in the engine   Critical CVE-2026-134401")
+			expect(good.stdout).toContain("Bark's patch backport.patch")
+
+			// 2. BARK_CEF=stock must NEVER receive backport credit, even against a packaged `goodRef`.
+			const stockEnv = runWith({ BARK_ENGINE_REF: goodRef, BARK_CEF: "stock" })
+			expect(stockEnv.status).toBe(1)
+			expect(stockEnv.stdout).toContain("missing         Critical CVE-2026-134401")
+			expect(stockEnv.stderr).toContain("BARK_CEF=stock")
+
+			// 3. Manifest without a packaged arm64 artifact digest must NEVER receive backport credit.
+			const noArtifact = runWith({ BARK_ENGINE_REF: noArtifactRef })
+			expect(noArtifact.status).toBe(1)
+			expect(noArtifact.stdout).toContain("missing         Critical CVE-2026-134401")
+			expect(noArtifact.stderr).toContain("no packaged arm64 CEF artifact")
+
+			// 4. Against `staleRef`, unbuilt patch is NOT credited and drift note is logged.
+			const stale = runWith({ BARK_ENGINE_REF: staleRef })
+			expect(stale.status).toBe(1)
+			expect(stale.stdout).toContain("missing         Critical CVE-2026-134401")
+			expect(stale.stderr).toContain("unbuilt patch Bug: headers are not counted")
+
+			// 5. Duplicate patch entry across cef-series and series is rejected as unreadable.
+			const dup = runWith({ BARK_ENGINE_REF: dupRef })
+			expect(dup.status).toBe(3)
+			expect(dup.stderr).toContain("duplicate patch entry")
+
+			// 6. Version-only BARK_ENGINE_CHROMIUM override stays conservative (no working-tree patch credit).
+			git("checkout", "-q", goodRef)
+			const versionOnly = runWith({ BARK_ENGINE_CHROMIUM: "159.0.8154.13" })
+			expect(versionOnly.status).toBe(1)
+			expect(versionOnly.stdout).toContain("missing         Critical CVE-2026-134401")
+		} finally {
+			rmSync(repo, { recursive: true, force: true })
+		}
 	})
 })

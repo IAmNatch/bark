@@ -535,24 +535,30 @@ sidebar's text. Below solid, [`AppHost.swift`](../apps/shell/native/macos/AppHos
 material (`NSVisualEffectView`, behind window) under Rune's Metal layer, so the desktop shows through
 blurred. Pages, the intro and onboarding stay opaque.
 
-WebKit has no public API for the following, which are done by names it keeps to itself. Each is asked
-for with `responds(to:)` first, so a system update that drops one costs the feature and not a crash:
+WebKit has no public API for the following (verified against the macOS 27.3 SDK), which are done by names it keeps to itself. Each is asked
+for through `WebKitPrivate` (`responds(to:)` + typed IMP call) first, so a system update that drops one costs the feature and not a crash, logs once on stderr (which smoke invariants fail on), and can be simulated with `BARK_WEBKIT_DISABLE_PRIVATE=all` (or a comma-separated list of names). `bun run check:webkit-spi` keeps this table and the code in step:
 
-| Private name                                                     | Used for                                                                           | Without it                                                                                           |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `_setPageMuted:`, `_mediaMutedState`                             | Muting a tab                                                                       | The page plays whatever the tab says                                                                 |
-| `_isPlayingAudio` (observed)                                     | The tab's sound indicator                                                          | A playing tab reads as silent                                                                        |
-| `_setDrawsBackground:` (as `drawsBackground`)                    | Showing Bark's backdrop under a page that has painted nothing                      | The page is white until it paints                                                                    |
-| `_webView:contextMenuDidCreateDownload:`                         | "Download Linked File" in WebKit's menu                                            | That download has nowhere to go and is dropped                                                       |
-| `_isUserInitiated` (on a navigation action)                      | Telling a person's ⌘-click, or an embedded page's app link, from the page's script | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
-| `_inspector` (`show`), `_setDeveloperExtrasEnabled:`             | Developer Tools, and "Inspect Element" in the page's menu                          | Bark says to inspect the page from Safari's Develop menu                                             |
-| `_setAllowsPictureInPictureMediaPlayback:`                       | Picture in Picture                                                                 | The video stays in its page                                                                          |
-| `_webProcessIdentifier`                                          | The process a page draws in, to weigh its memory for Memory Saver                  | Memory Saver takes each page to hold 80 MiB                                                          |
-| `_webView:webContentProcessDidTerminateWithReason:`              | Why a page's process went (its memory, its processor, a crash)                     | Every page's process that went reads as a crash                                                      |
-| `_webView:requestGeolocationPermissionForFrame:decisionHandler:` | Asking about the location before macOS 27, which has a public delegate for it      | A page is refused the location                                                                       |
+| Private name                                                     | Used for                                                                                       | Without it                                                                                           |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `_setPageMuted:`, `_mediaMutedState`                             | Muting a tab                                                                                   | The page plays whatever the tab says                                                                 |
+| `_isPlayingAudio` (observed)                                     | The tab's sound indicator                                                                      | A playing tab reads as silent                                                                        |
+| `_setDrawsBackground:`                                           | Showing Bark's backdrop under a page that has painted nothing, and clear agent shots           | The page is white until it paints                                                                    |
+| `_removeUserScript:`                                             | Removing one session or blocking script without clearing others                                | Removes all user scripts and re-adds Bark's own                                                      |
+| `_webView:contextMenuDidCreateDownload:`                         | "Download Linked File" in WebKit's menu                                                        | That download has nowhere to go and is dropped                                                       |
+| `_isUserInitiated` (on a navigation action)                      | Telling a person's ⌘-click, or an embedded page's app link, from the page's script             | A script's ⌘-click opens a tab (a few a second at most), and an embedded page may ask to open an app |
+| `_inspector` (`show`), `_setDeveloperExtrasEnabled:`             | Developer Tools, and "Inspect Element" in the page's menu                                      | Bark says to inspect the page from Safari's Develop menu                                             |
+| `_setAllowsPictureInPictureMediaPlayback:`                       | Picture in Picture                                                                             | The video stays in its page                                                                          |
+| `_webProcessIdentifier`                                          | The process a page draws in, to weigh its memory for Memory Saver                              | Memory Saver takes each page to hold 80 MiB                                                          |
+| `_webView:webContentProcessDidTerminateWithReason:`              | Why a page's process went (its memory, its processor, a crash)                                 | Every page's process that went reads as a crash                                                      |
+| `_webView:requestGeolocationPermissionForFrame:decisionHandler:` | Asking about the location before macOS 27, which has a public delegate for it                  | A page is refused the location                                                                       |
+| `_frames:` (`childFrames`, `info`)                               | Agent control targeting child frames (including cross-origin iframes)                          | Agent commands in subframes fail; main-frame commands still work                                     |
+| `_doAfterProcessingAllPendingMouseEvents:`                       | Waiting for WebKit to finish handling an agent's synthetic mouse event                         | Agent mouse commands reply immediately without waiting for IPC completion                            |
+| `_setWindowOcclusionDetectionEnabled:`                           | Keeping offscreen agent windows painting (paired with `inactiveSchedulingPolicy` on macOS 14+) | Offscreen agent screenshots may be throttled                                                         |
+| `_setOverrideDeviceScaleFactor:`                                 | Emulating device pixel ratio (1×/2×/3×) in offscreen agent views                               | Offscreen agent shots render at the host display's backing scale                                     |
 
-The page menu also finds WebKit's "Open Link in New Window" items by their identifiers
-(`WKMenuItemIdentifier…`). If those change, the menu stays WebKit's own.
+The page menu also reads WebKit's menu items by their identifiers (`WKMenuItemIdentifier…`, both for
+"Open Link/Image/Frame/Media in New Window" and to detect link/image/selection contexts for mod submenus).
+If those change, the menu stays WebKit's own.
 
 ### Checking Rune
 

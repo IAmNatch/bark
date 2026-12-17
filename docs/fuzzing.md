@@ -143,7 +143,7 @@ Found on cef-158.0.7-bark.3:
   window in a tab whose first page had not yet come. When a frame cannot take a navigation (a new tab's
   first page outruns its renderer, or the renderer has gone), Chromium swaps in the page's frame before
   its document commits (an early swap), and that frame has no `RuntimeFeatureStateDocumentData`, which
-  opening a window `CHECK`s for (`SetOriginDependentStateOfNewFrame`). `chromium-bark.patch` gives the
+  opening a window `CHECK`s for (`SetOriginDependentStateOfNewFrame`). `early-rfh-swap-runtime-features.patch` gives the
   swapped-in frame the default until its document commits. Whether a new tab's first frame is live
   before its navigation starts is a race, so the smoke run (`checkEarlyPopup`) opens a window from twelve
   new tabs waiting on `/slow`; on a build without the fix it crashed in each of three runs. A tab whose

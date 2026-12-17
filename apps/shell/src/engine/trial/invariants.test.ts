@@ -127,6 +127,7 @@ describe("faultLines", () => {
 			"[15:37:27.180] INFO (#9): no error here, and no fault either",
 			"TypeError: undefined is not an object",
 			"Fatal error: Unexpectedly found nil",
+			"WebKit has no _isPlayingAudio on this system: what Bark uses it for is off",
 			"A page titled Error: 404 loaded",
 		]
 		expect(faultLines(lines, [/ERROR:gpu\/gpu_init/])).toEqual([
@@ -135,6 +136,7 @@ describe("faultLines", () => {
 			"[15:37:27.179] ERROR (#9): Bark's browser failed Error: boom",
 			"TypeError: undefined is not an object",
 			"Fatal error: Unexpectedly found nil",
+			"WebKit has no _isPlayingAudio on this system: what Bark uses it for is off",
 		])
 	})
 })

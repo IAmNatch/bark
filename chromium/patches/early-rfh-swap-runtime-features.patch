@@ -1,0 +1,33 @@
+Bark: initialize RuntimeFeatureStateDocumentData on early RenderFrameHost swap.
+
+Prevents a CHECK crash in SetOriginDependentStateOfNewFrame when script runs in an
+early-swapped current frame before its document commits.
+
+Upstream-Status: Pending (pure Chromium crash bug; submit upstream CL)
+Owner: bark-chromium
+Remove-When: Fix lands in Chromium upstream milestone
+
+diff --git a/content/browser/renderer_host/render_frame_host_manager.cc b/content/browser/renderer_host/render_frame_host_manager.cc
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -1875,6 +1875,20 @@ void RenderFrameHostManager::PerformEarlyRenderFrameHostSwapIfNeeded(
+   request->SetAssociatedRFHType(
+       NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+ 
++  // Bark: the frame swapped in is current and active now, before its document
++  // commits, and its renderer may already run script (an embedder's DevTools
++  // `Runtime.evaluate`) that opens a window or adds a frame. Those copy the
++  // opener's RuntimeFeatureStateDocumentData and CHECK that it has one
++  // (SetOriginDependentStateOfNewFrame), which only a committed document
++  // otherwise has. It is given the default, as a main frame reused after a
++  // crash is (InitializeMainRenderFrameForImmediateUse), until its document
++  // commits and replaces it (DidCommitNewDocument).
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(
++          render_frame_host_.get())) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        render_frame_host_.get(), blink::RuntimeFeatureStateContext());
++  }
++
+   request->set_early_render_frame_host_swap_type(early_swap_type);
+ }
+ 

@@ -101,8 +101,7 @@ private let webSchemes: Set<String> = ["https", "http", "about", "data", "blob"]
 /// name is WebKit's own (`docs/engines.md`), asked for first so a system without it costs only
 /// this check.
 func userInitiated(_ action: WKNavigationAction) -> Bool? {
-  guard WebKitPrivate.answers(action, "_isUserInitiated") else { return nil }
-  return action.value(forKey: "_isUserInitiated") as? Bool
+  WebKitPrivate.bool(action, "_isUserInitiated")
 }
 
 /// When each page last opened a link elsewhere, the latest last. However they were pressed, a few
@@ -428,24 +427,177 @@ func askPermission(
     ])
 }
 
-// MARK: - Preferences WebKit keeps to itself
+// MARK: - Names WebKit keeps to itself
+//
+// What follows has no public API in the macOS SDK (checked against 26 and 27.3), so it is done as every
+// WebKit browser does it, by a private name. RISK: WebKit may rename or drop any of them in a system
+// update. Every private selector is asked for through `WebKitPrivate` before it is called by IMP
+// (avoiding KVC `NSUndefinedKeyException` crashes), so the cost is the feature and never a crash, and
+// the first time one is missing it is said on stderr. `scripts/webkit-spi.ts` and `docs/engines.md`
+// keep the complete list in step with this code.
 
-/// Sets a switch of WebKit's preferences that it names no public property for, where it still has it.
-private func setPreference(_ preferences: WKPreferences, _ setter: String, _ on: Bool) {
-  let selector = NSSelectorFromString(setter)
-  guard WebKitPrivate.answers(preferences, setter), let method = preferences.method(for: selector) else {
-    return
+/// WebKit's private names, asked for in one place: where a system update took one away, Bark says so
+/// once, on stderr, and goes on without what it gave, rather than degrading in silence.
+/// `BARK_WEBKIT_DISABLE_PRIVATE` (`all` or comma-separated selector names) forces matching names off so
+/// degradation paths can be exercised in tests without waiting for a macOS update.
+enum WebKitPrivate {
+  /// The names found missing, said once each.
+  private static var missing = Set<String>()
+  /// Selectors forced unavailable by `BARK_WEBKIT_DISABLE_PRIVATE`.
+  private static let disabled: Set<String> = {
+    guard let raw = ProcessInfo.processInfo.environment["BARK_WEBKIT_DISABLE_PRIVATE"], !raw.isEmpty
+    else { return [] }
+    return Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+  }()
+
+  private static func isDisabled(_ name: String) -> Bool {
+    disabled.contains("all") || disabled.contains(name)
   }
-  typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-  unsafeBitCast(method, to: Setter.self)(preferences, selector, on)
+
+  /// Whether `object` answers the private `name` (a selector); said once when it does not.
+  static func answers(_ object: NSObject, _ name: String) -> Bool {
+    if isDisabled(name) { return false }
+    if object.responds(to: NSSelectorFromString(name)) { return true }
+    if missing.insert(name).inserted {
+      FileHandle.standardError.write(
+        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
+    }
+    return false
+  }
+
+  /// The private method `name` of `type`, when it has it; said once when it does not.
+  static func method(_ type: AnyClass, _ name: String) -> Method? {
+    if isDisabled(name) { return nil }
+    if let method = class_getInstanceMethod(type, NSSelectorFromString(name)) { return method }
+    if missing.insert(name).inserted {
+      FileHandle.standardError.write(
+        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
+    }
+    return nil
+  }
+
+  /// Calls a private `BOOL` setter (`_setFoo:`) by IMP rather than KVC.
+  static func setBool(_ object: NSObject, _ setter: String, _ value: Bool) {
+    let selector = NSSelectorFromString(setter)
+    guard answers(object, setter), let method = object.method(for: selector) else { return }
+    typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+    unsafeBitCast(method, to: Setter.self)(object, selector, ObjCBool(value))
+  }
+
+  /// Calls a private `NSUInteger` setter (`_setPageMuted:`) by IMP rather than KVC.
+  static func setUInt(_ object: NSObject, _ setter: String, _ value: UInt) {
+    let selector = NSSelectorFromString(setter)
+    guard answers(object, setter), let method = object.method(for: selector) else { return }
+    typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
+    unsafeBitCast(method, to: Setter.self)(object, selector, value)
+  }
+
+  /// Calls a private `CGFloat` setter (`_setOverrideDeviceScaleFactor:`) by IMP rather than KVC.
+  static func setCGFloat(_ object: NSObject, _ setter: String, _ value: CGFloat) {
+    let selector = NSSelectorFromString(setter)
+    guard answers(object, setter), let method = object.method(for: selector) else { return }
+    typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+    unsafeBitCast(method, to: Setter.self)(object, selector, value)
+  }
+
+  /// Reads a private `BOOL` getter (`_isUserInitiated`) by IMP rather than KVC.
+  static func bool(_ object: NSObject, _ getter: String) -> Bool? {
+    let selector = NSSelectorFromString(getter)
+    guard answers(object, getter), let method = object.method(for: selector) else { return nil }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> ObjCBool
+    return unsafeBitCast(method, to: Getter.self)(object, selector).boolValue
+  }
+
+  /// Reads a private `pid_t` / `int32_t` getter (`_webProcessIdentifier`) by IMP rather than KVC.
+  static func int32(_ object: NSObject, _ getter: String) -> Int32? {
+    let selector = NSSelectorFromString(getter)
+    guard answers(object, getter), let method = object.method(for: selector) else { return nil }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> Int32
+    return unsafeBitCast(method, to: Getter.self)(object, selector)
+  }
+
+  /// Reads a private `NSUInteger` getter (`_mediaMutedState`) by IMP rather than KVC.
+  static func uint(_ object: NSObject, _ getter: String) -> UInt? {
+    let selector = NSSelectorFromString(getter)
+    guard answers(object, getter), let method = object.method(for: selector) else { return nil }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> UInt
+    return unsafeBitCast(method, to: Getter.self)(object, selector)
+  }
+
+  /// Reads a private getter returning an unowned Objective-C object (`_inspector`, `childFrames`,
+  /// `info`), avoiding KVC exceptions.
+  static func object(_ target: NSObject, _ getter: String) -> AnyObject? {
+    let selector = NSSelectorFromString(getter)
+    guard answers(target, getter) else { return nil }
+    return target.perform(selector)?.takeUnretainedValue()
+  }
+
+  /// Calls a zero-argument private method (`show`) by IMP. Returns whether the selector existed.
+  @discardableResult
+  static func callVoid(_ target: NSObject, _ name: String) -> Bool {
+    let selector = NSSelectorFromString(name)
+    guard answers(target, name), let method = target.method(for: selector) else { return false }
+    typealias Call = @convention(c) (AnyObject, Selector) -> Void
+    unsafeBitCast(method, to: Call.self)(target, selector)
+    return true
+  }
+
+  /// Calls a private method taking a `() -> Void` completion block (`_doAfterProcessingAllPendingMouseEvents:`).
+  @discardableResult
+  static func callCompletion(_ target: NSObject, _ name: String, _ done: @escaping () -> Void) -> Bool {
+    let selector = NSSelectorFromString(name)
+    guard answers(target, name), let method = target.method(for: selector) else { return false }
+    typealias Call = @convention(c) (AnyObject, Selector, @escaping @convention(block) () -> Void) -> Void
+    unsafeBitCast(method, to: Call.self)(target, selector, done)
+    return true
+  }
+
+  /// Calls a private method taking an `(AnyObject?) -> Void` completion block (`_frames:`).
+  @discardableResult
+  static func callObjectCompletion(
+    _ target: NSObject, _ name: String, _ done: @escaping (AnyObject?) -> Void
+  ) -> Bool {
+    let selector = NSSelectorFromString(name)
+    guard answers(target, name), let method = target.method(for: selector) else { return false }
+    typealias Call =
+      @convention(c) (AnyObject, Selector, @escaping @convention(block) (AnyObject?) -> Void) -> Void
+    unsafeBitCast(method, to: Call.self)(target, selector, done)
+    return true
+  }
+
+  /// Calls a method taking a pre-allocated Objective-C block object by IMP (used for macOS 15's
+  /// `closeAllMediaPresentationsWithCompletionHandler:` retain-count workaround).
+  static func callBlock(
+    _ target: NSObject, _ name: String, _ block: @escaping @convention(block) () -> Void
+  ) {
+    let selector = NSSelectorFromString(name)
+    guard let impl = method(type(of: target), name) else { return }
+    typealias Call = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+    // SAFETY: the method's implementation has this C signature (`self`, `_cmd`, a block), and the block
+    // passed is an Objective-C object that lives as long as the app.
+    let call = unsafeBitCast(method_getImplementation(impl), to: Call.self)
+    call(target, selector, unsafeBitCast(block, to: AnyObject.self))
+  }
+
+  /// Calls `WKUserContentController._removeUserScript:` by IMP. Returns whether the selector existed.
+  static func removeUserScript(_ controller: WKUserContentController, _ script: WKUserScript) -> Bool {
+    let selector = NSSelectorFromString("_removeUserScript:")
+    guard answers(controller, "_removeUserScript:"), let method = controller.method(for: selector)
+    else { return false }
+    typealias Remove = @convention(c) (AnyObject, Selector, WKUserScript) -> Void
+    unsafeBitCast(method, to: Remove.self)(controller, selector, script)
+    return true
+  }
 }
+
+// MARK: - Preferences WebKit keeps to itself
 
 /// A page's preferences beside the public ones: WebKit's inspector from the page's menu ("Inspect
 /// Element"), and a video's Picture in Picture, which WebKit leaves off in a view of an app's own.
 /// Protected media plays through FairPlay with WebKit's own defaults, the legacy API included.
 func pagePreferences(_ preferences: WKPreferences) {
-  setPreference(preferences, "_setDeveloperExtrasEnabled:", true)
-  setPreference(preferences, "_setAllowsPictureInPictureMediaPlayback:", true)
+  WebKitPrivate.setBool(preferences, "_setDeveloperExtrasEnabled:", true)
+  WebKitPrivate.setBool(preferences, "_setAllowsPictureInPictureMediaPlayback:", true)
 }
 
 // MARK: - The inspector
@@ -454,11 +606,9 @@ extension Tab {
   /// Shows WebKit's inspector for the page, in the window, as "Inspect Element" does. WebKit names no
   /// public way to, so where its own (`_inspector`) is gone the person is told where Safari has it.
   func openInspector() {
-    let show = NSSelectorFromString("show")
-    if WebKitPrivate.answers(view, "_inspector"),
-      let inspector = view.value(forKey: "_inspector") as? NSObject, WebKitPrivate.answers(inspector, "show")
+    if let inspector = WebKitPrivate.object(view, "_inspector") as? NSObject,
+      WebKitPrivate.callVoid(inspector, "show")
     {
-      inspector.perform(show)
       return
     }
     guard let window = view.window else { return }
@@ -730,18 +880,15 @@ extension Tab {
 /// call would be freed by then. This one lives as long as the app.
 private let presentationsClosed: @convention(block) () -> Void = {}
 
-/// Ends the page's full screen and Picture in Picture, handing WebKit the block that outlives the call.
-/// The method is called through its own implementation, so Swift passes that block as it is rather than
-/// wrapping it in a new one.
+/// Ends the page's full screen and Picture in Picture. On macOS 26+ uses the public API with a `nil`
+/// handler directly; on older systems (macOS 15's WebKit kept the completion block unretained), hands
+/// WebKit the process-lifetime block via IMP so Swift does not wrap it in an ephemeral closure.
 func closeMediaPresentations(_ view: WKWebView) {
-  let selector = NSSelectorFromString("closeAllMediaPresentationsWithCompletionHandler:")
-  guard let method = WebKitPrivate.method(type(of: view), "closeAllMediaPresentationsWithCompletionHandler:")
-  else { return }
-  typealias Close = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
-  // SAFETY: the method's implementation has this C signature (`self`, `_cmd`, a block), and the block
-  // passed is an Objective-C object that lives as long as the app.
-  let close = unsafeBitCast(method_getImplementation(method), to: Close.self)
-  close(view, selector, unsafeBitCast(presentationsClosed, to: AnyObject.self))
+  if #available(macOS 26.0, *) {
+    view.closeAllMediaPresentations(completionHandler: nil)
+    return
+  }
+  WebKitPrivate.callBlock(view, "closeAllMediaPresentationsWithCompletionHandler:", presentationsClosed)
 }
 
 /// Whether a window's `stack` waits for a page of its to leave full screen. It is kept, and done then.

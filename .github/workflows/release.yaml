@@ -138,9 +138,8 @@ jobs:
                   ALLOW: ${{ inputs.allow_old_engine }}
               run: |
                   if [[ $TAGGED == true ]]; then
-                    # Read apart from export, so a tag whose manifest names no Chromium fails the step.
-                    engine=$(git show "$TAG:chromium/cef-build.json" | bun -e 'const { chromium } = await Bun.stdin.json(); if (typeof chromium !== "string" || chromium === "") process.exit(1); console.log(chromium)')
-                    export BARK_ENGINE_CHROMIUM=$engine
+                    # Read both chromium/cef-build.json and chromium/patches/ from the tag so verified backports count.
+                    export BARK_ENGINE_REF=$TAG
                   fi
                   checked=0
                   bun apps/shell/scripts/engine-security.ts --check || checked=$?

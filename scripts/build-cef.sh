@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the Chromium Embedded Framework from source with the codecs stock CEF leaves out (H.264, AAC),
-# at exactly the CEF commit the `cef` crate ships, so the result is a drop-in for the framework it downloads.
+# at exactly the CEF commit chromium/cef-build.json names (`cefBranch`, `cefCommit`), so the result is a
+# drop-in for the framework the `cef` crate downloads.
 #
 #   scripts/build-cef.sh [automate-git flags…]
 #
@@ -8,12 +9,14 @@
 # sync that was cut short, say.
 #
 # BARK_CEF_ROOT (default ~/Developer/bark-chromium) holds depot_tools and the checkout: about 120 GB. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
-# Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) and CEF_BRANCH whenever the `cef` crate
-# moves, with chromium/cef-build.json: scripts/check-cef-versions.sh, which CI runs, fails until they agree.
+# Bump `cefBranch` and `cefCommit` in chromium/cef-build.json whenever the `cef` crate moves:
+# scripts/check-cef-versions.sh, which CI runs, fails until they agree.
 #
-# Bark's patches (chromium/patches) go on after CEF's own: cef-bark-tabs.patch to the CEF checkout, which
-# makes Bark's pages Chrome's own tabs (docs/chromium-embedder.md), and the ones chromium/patches/series lists
-# to Chromium, in its order. So CEF is first checked out and patched without building, then built as it stands.
+# Bark's patches (chromium/patches) go on after CEF's own: `cef-series` to the CEF checkout (`src/cef`),
+# which makes Bark's pages Chrome's own tabs (docs/chromium-embedder.md), and `series` to Chromium (`src`),
+# in order. Both series are validated and preflight-checked before mutating either checkout, and after a
+# successful build a provenance stamp (`bark-cef-provenance.json`) is written beside the built framework so
+# `scripts/package-cef.sh` refuses to package stale or uncompiled patch edits.
 #
 # Codecs: proprietary_codecs + ffmpeg_branding=Chrome add H.264 and AAC. FFmpeg is linked into the
 # framework, as in Chrome: is_component_ffmpeg (a separate libffmpeg.dylib) breaks CEF's build, whose V8
@@ -21,59 +24,168 @@
 # AAC, are licensing questions (docs/chromium-embedder.md).
 set -euo pipefail
 
-CEF_BRANCH=8127
-CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
+REPO_ROOT=${BARK_REPO_ROOT:-${0:A:h:h}}
+SCRIPT_ROOT=${0:A:h:h}
+CEF_PATCHES_HELPER=$SCRIPT_ROOT/scripts/cef-patches.ts
+MANIFEST=$REPO_ROOT/chromium/cef-build.json
+PATCHES=$REPO_ROOT/chromium/patches
+read -r CEF_BRANCH CEF_COMMIT < <(
+	bun -e '
+		const m = await Bun.file(process.argv[1]).json()
+		if (!m.cefBranch || !m.cefCommit) process.exit(1)
+		console.log(m.cefBranch, m.cefCommit)
+	' "$MANIFEST"
+)
 ROOT=${BARK_CEF_ROOT:-$HOME/Developer/bark-chromium}
 
+ARCH=arm64
 ARCH_FLAG=--arm64-build
+SRC=$ROOT/cef/chromium/src
+BUILT=$SRC/out/Release_GN_$ARCH/"Chromium Embedded Framework.framework"
+BUILT_BINARY=$BUILT/Versions/A/"Chromium Embedded Framework"
+PROVENANCE=$SRC/out/Release_GN_$ARCH/bark-cef-provenance.json
 
-mkdir -p $ROOT/cef
-[[ -d $ROOT/depot_tools ]] || git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git $ROOT/depot_tools
-curl -fsSL -o $ROOT/automate-git.py \
-	https://raw.githubusercontent.com/chromiumembedded/cef/$CEF_COMMIT/tools/automate/automate-git.py
+# Validate CLI flags before touching the checkout so non-building flags (--help, --dry-run, --no-build, …),
+# unsupported flags, or checkout-overriding flags (--branch, --checkout, --url, --no-update, …) can never skip
+# syncing or compilation and stamp a stale checkout or binary. Sync-only flags go only to phase 1.
+typeset -a SYNC_FLAGS BUILD_FLAGS
+for arg in "$@"; do
+	case "$arg" in
+		--force-update|--force-clean|--force-clean-deps|--no-depot-tools-update|--force-patch-update)
+			SYNC_FLAGS+=("$arg")
+			;;
+		--verbose|--force-config)
+			SYNC_FLAGS+=("$arg")
+			BUILD_FLAGS+=("$arg")
+			;;
+		--force-build|--force-distrib)
+			BUILD_FLAGS+=("$arg")
+			;;
+		*)
+			echo "scripts/build-cef.sh: unsupported or unsafe automate-git flag: $arg" >&2
+			echo "allowed flags: --force-update --force-clean --force-clean-deps --no-depot-tools-update --force-patch-update --force-config --force-build --force-distrib --verbose" >&2
+			exit 2
+			;;
+	esac
+done
 
-export PATH=$ROOT/depot_tools:$PATH
+# Snapshot the patch directory into a private temporary directory BEFORE phase 1, then validate,
+# hash, and derive both application lists exclusively from that immutable snapshot so mid-sync or
+# mid-build working-tree edits can never diverge from the patches applied and recorded in provenance.
+# Capture command substitution into a scalar first so non-zero exit status is never swallowed by a loop.
+PATCH_SNAPSHOT=$(mktemp -d)
+trap 'rm -rf "$PATCH_SNAPSHOT"' EXIT
+for f in "$PATCHES"/*(N.); do
+	cp "$f" "$PATCH_SNAPSHOT/"
+done
+APPLIED_PATCHES_SHA=$(bun "$CEF_PATCHES_HELPER" hash "$PATCH_SNAPSHOT")
+cef_series_output=$(bun "$CEF_PATCHES_HELPER" list "$PATCH_SNAPSHOT" cef-series)
+chromium_series_output=$(bun "$CEF_PATCHES_HELPER" list "$PATCH_SNAPSHOT" series)
+typeset -a CEF_PATCHES CHROMIUM_PATCHES
+CEF_PATCHES=(${(f)cef_series_output})
+CHROMIUM_PATCHES=(${(f)chromium_series_output})
+
+mkdir -p "$ROOT/cef"
+if [[ -z ${BARK_CEF_AUTOMATE:-} ]]; then
+	[[ -d $ROOT/depot_tools ]] || git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git "$ROOT/depot_tools"
+	curl -fsSL -o "$ROOT/automate-git.py" \
+		"https://raw.githubusercontent.com/chromiumembedded/cef/$CEF_COMMIT/tools/automate/automate-git.py"
+	export PATH=$ROOT/depot_tools:$PATH
+fi
+
 export CEF_USE_GN=1
 export GN_DEFINES="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome"
 export CEF_ARCHIVE_FORMAT=tar.bz2
 
-PATCHES=${0:A:h:h}/chromium/patches
-SRC=$ROOT/cef/chromium/src
-
 automate() {
-	python3 $ROOT/automate-git.py \
-		--download-dir=$ROOT/cef \
-		--depot-tools-dir=$ROOT/depot_tools \
-		--branch=$CEF_BRANCH \
-		--checkout=$CEF_COMMIT \
-		$ARCH_FLAG \
-		--minimal-distrib-only \
-		--no-debug-build \
-		--with-pgo-profiles \
-		--no-chromium-history \
-		--no-distrib-docs \
-		--build-log-file \
-		"$@"
-}
-
-# Applies `patch` in `dir` once: a patch already in is left as it is.
-apply() {
-	local dir=$1 patch=$2
-	if git -C $dir apply --reverse --check $patch 2>/dev/null; then
-		echo "Already applied: ${patch:t}"
+	if [[ -n ${BARK_CEF_AUTOMATE:-} ]]; then
+		"$BARK_CEF_AUTOMATE" \
+			--download-dir="$ROOT/cef" \
+			--depot-tools-dir="$ROOT/depot_tools" \
+			--branch="$CEF_BRANCH" \
+			--checkout="$CEF_COMMIT" \
+			"$ARCH_FLAG" \
+			--minimal-distrib-only \
+			--no-debug-build \
+			--with-pgo-profiles \
+			--no-chromium-history \
+			--no-distrib-docs \
+			--build-log-file \
+			"$@"
 	else
-		git -C $dir apply $patch
-		echo "Applied: ${patch:t}"
+		python3 "$ROOT/automate-git.py" \
+			--download-dir="$ROOT/cef" \
+			--depot-tools-dir="$ROOT/depot_tools" \
+			--branch="$CEF_BRANCH" \
+			--checkout="$CEF_COMMIT" \
+			"$ARCH_FLAG" \
+			--minimal-distrib-only \
+			--no-debug-build \
+			--with-pgo-profiles \
+			--no-chromium-history \
+			--no-distrib-docs \
+			--build-log-file \
+			"$@"
 	fi
 }
 
-automate --no-build "$@"
-apply $SRC/cef $PATCHES/cef-bark-tabs.patch
-# One patch a line (a name has no spaces): blank lines and `#` comments are skipped.
-while IFS= read -r patch || [[ -n $patch ]]; do
-	patch=${patch//[[:space:]]/}
-	[[ -z $patch || $patch == \#* ]] && continue
-	[[ -f $PATCHES/$patch ]] || { echo "chromium/patches/series names $patch, which is not there" >&2; exit 1; }
-	apply $SRC $PATCHES/$patch
-done < $PATCHES/series
-automate --no-update --force-build "$@"
+# Preflights every patch from the immutable snapshot against `dir`: passes if already applied or applies cleanly.
+check_patches() {
+	local dir=$1
+	shift
+	local name patch
+	for name in "$@"; do
+		[[ -z $name ]] && continue
+		patch=$PATCH_SNAPSHOT/$name
+		if git -C "$dir" apply --reverse --check "$patch" 2>/dev/null; then
+			continue
+		elif git -C "$dir" apply --check "$patch" 2>/dev/null; then
+			continue
+		else
+			echo "Preflight failed for $name in $dir (rebase needed):" >&2
+			git -C "$dir" apply --check "$patch"
+			exit 1
+		fi
+	done
+}
+
+# Applies patches from the immutable snapshot in `dir` once: any patch already applied is left as it is.
+apply_patches() {
+	local dir=$1
+	shift
+	local name patch
+	for name in "$@"; do
+		[[ -z $name ]] && continue
+		patch=$PATCH_SNAPSHOT/$name
+		if git -C "$dir" apply --reverse --check "$patch" 2>/dev/null; then
+			echo "Already applied: $name"
+		else
+			git -C "$dir" apply "$patch"
+			echo "Applied: $name"
+		fi
+	done
+}
+
+automate --no-build "${SYNC_FLAGS[@]}"
+ACTUAL_CEF_COMMIT=$(git -C "$SRC/cef" rev-parse HEAD)
+if [[ $ACTUAL_CEF_COMMIT != "$CEF_COMMIT" ]]; then
+	echo "scripts/build-cef.sh: $SRC/cef is at $ACTUAL_CEF_COMMIT, not chromium/cef-build.json's $CEF_COMMIT" >&2
+	exit 1
+fi
+check_patches "$SRC/cef" "${CEF_PATCHES[@]}"
+check_patches "$SRC" "${CHROMIUM_PATCHES[@]}"
+apply_patches "$SRC/cef" "${CEF_PATCHES[@]}"
+apply_patches "$SRC" "${CHROMIUM_PATCHES[@]}"
+# Remove stale provenance AND the previous framework executable before compiling so a skipped or
+# aborted build can never leave a pre-existing binary behind to be stamped with new patch provenance.
+rm -f "$PROVENANCE" "$BUILT_BINARY" "$BUILT/Chromium Embedded Framework"
+automate --no-update --force-build "${BUILD_FLAGS[@]}"
+if [[ ! -f $BUILT_BINARY || -L $BUILT_BINARY ]]; then
+	echo "scripts/build-cef.sh: build did not produce a fresh framework binary at $BUILT_BINARY" >&2
+	exit 1
+fi
+# Record exact provenance of the freshly built Versions/A framework binary using the branch, commit and
+# patch digest captured before compilation started (immune to mid-build manifest or patch edits).
+bun "$CEF_PATCHES_HELPER" write-provenance \
+	"$CEF_BRANCH" "$CEF_COMMIT" "$APPLIED_PATCHES_SHA" "$BUILT_BINARY" "$PROVENANCE" >/dev/null
+echo "Recorded build provenance: $PROVENANCE (patchesSha256 $APPLIED_PATCHES_SHA)"

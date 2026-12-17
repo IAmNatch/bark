@@ -282,9 +282,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     guard let script = sessionScript else { return }
     sessionScript = nil
     let controller = view.configuration.userContentController
-    if WebKitPrivate.answers(controller, "_removeUserScript:") {
-      controller.perform(Selector(("_removeUserScript:")), with: script)
-    } else {
+    if !WebKitPrivate.removeUserScript(controller, script) {
       controller.removeAllUserScripts()
       addScripts()
       for script in blockingScripts { controller.addUserScript(script) }
@@ -459,9 +457,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     let controller = view.configuration.userContentController
     let wanted = paused ? [] : Blocking.shared.scripts
     guard wanted != blockingScripts else { return }
-    let remove = Selector(("_removeUserScript:"))
     if WebKitPrivate.answers(controller, "_removeUserScript:") {
-      for script in blockingScripts { controller.perform(remove, with: script) }
+      for script in blockingScripts { _ = WebKitPrivate.removeUserScript(controller, script) }
     } else {
       // No way to take out one script: all go, and its own come back.
       controller.removeAllUserScripts()
@@ -899,53 +896,14 @@ final class Blocking {
 
 /// The process the view's page is drawn in (`_webProcessIdentifier`), or `nil` before it has one.
 func webProcessId(_ view: WKWebView) -> Int? {
-  guard WebKitPrivate.answers(view, "_webProcessIdentifier"),
-    let pid = view.value(forKey: "_webProcessIdentifier") as? Int, pid > 0
-  else { return nil }
-  return pid
+  guard let pid = WebKitPrivate.int32(view, "_webProcessIdentifier"), pid > 0 else { return nil }
+  return Int(pid)
 }
 
-// MARK: - Names WebKit keeps to itself
-//
-// What follows has no public API in the macOS SDK (checked against 26 and 27), so it is done as every
-// WebKit browser does it, by a private name. RISK: WebKit may rename or drop any of them in a system
-// update. Each is asked for through `WebKitPrivate.answers` before it is used and left alone where it is
-// gone, so the cost is the feature and never a crash, and the first time one is missing it is said on
-// stderr. `docs/engines.md` lists them all.
-
-/// WebKit's private names, asked for in one place: where a system update took one away, Bark says so
-/// once, on stderr, and goes on without what it gave, rather than degrading in silence.
-enum WebKitPrivate {
-  /// The names found missing, said once each.
-  private static var missing = Set<String>()
-
-  /// Whether `object` answers the private `name` (a selector, or a key-value key with its accessor);
-  /// said once when it does not.
-  static func answers(_ object: NSObject, _ name: String) -> Bool {
-    if object.responds(to: NSSelectorFromString(name)) { return true }
-    if missing.insert(name).inserted {
-      FileHandle.standardError.write(
-        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
-    }
-    return false
-  }
-
-  /// The private method `name` of `type`, when it has it; said once when it does not.
-  static func method(_ type: AnyClass, _ name: String) -> Method? {
-    if let method = class_getInstanceMethod(type, NSSelectorFromString(name)) { return method }
-    if missing.insert(name).inserted {
-      FileHandle.standardError.write(
-        Data("WebKit has no \(name) on this system: what Bark uses it for is off\n".utf8))
-    }
-    return nil
-  }
-}
-
-/// Whether the view paints a sheet of its own under the page (`_setDrawsBackground:`, as the key
-/// `drawsBackground`). Without it a page that paints no background stays white.
+/// Whether the view paints a sheet of its own under the page (`_setDrawsBackground:`). Without it a
+/// page that paints no background stays white.
 func setDrawsBackground(_ view: WKWebView, _ draws: Bool) {
-  guard WebKitPrivate.answers(view, "_setDrawsBackground:") else { return }
-  view.setValue(draws, forKey: "drawsBackground")
+  WebKitPrivate.setBool(view, "_setDrawsBackground:", draws)
 }
 
 // A page's sound (`_setPageMuted:`, `_mediaMutedState`, `_isPlayingAudio`). Without them the page
@@ -970,14 +928,10 @@ extension Tab {
     engineLine.emit("Audio", id, ["audible": playing])
   }
   func setMuted(_ muted: Bool) {
-    let setter = NSSelectorFromString("_setPageMuted:")
-    guard WebKitPrivate.answers(view, "_setPageMuted:"), WebKitPrivate.answers(view, "_mediaMutedState"),
-      let method = view.method(for: setter)
-    else { return }
+    guard let current = WebKitPrivate.uint(view, "_mediaMutedState") else { return }
     // The first bit is the page's sound. Its camera and its screen sharing keep theirs.
-    let others = (view.value(forKey: "_mediaMutedState") as? UInt ?? 0) & ~1
-    typealias Setter = @convention(c) (AnyObject, Selector, UInt) -> Void
-    unsafeBitCast(method, to: Setter.self)(view, setter, muted ? others | 1 : others)
+    let others = current & ~1
+    WebKitPrivate.setUInt(view, "_setPageMuted:", muted ? others | 1 : others)
   }
 }
 
