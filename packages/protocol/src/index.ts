@@ -94,6 +94,7 @@ export {
 	ArcLibrary,
 	ArcSelection,
 	ArcSpace,
+	arcSpaceHasTabs,
 	ArcSplitPane,
 } from "./arc.ts"
 export {
