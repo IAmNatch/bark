@@ -205,10 +205,7 @@ const blockingListDetail = (list: BlockingSubscription, updating: boolean): stri
 					: "Waiting to download."
 				: `${numberFormat.format(list.rules)} rules.`
 
-/**
- * Bark's own ad and tracker blocking: on or off for every site, and the larger lists it downloads, which
- * are on only when chosen here.
- */
+/** The global switch and the lists Bark downloads from their publishers. */
 const BlockingGroup = (h: H, browser: BrowserState) => {
 	const { contentBlocking: blocking } = browser
 	const anyList = blocking.subscriptions.some((list) => list.enabled)
@@ -244,7 +241,7 @@ const BlockingGroup = (h: H, browser: BrowserState) => {
 					Row(
 						h,
 						"Update lists",
-						"Bark downloads the lists you turn on again when they are a day old at launch, or a week old while it runs.",
+						"Bark updates enabled lists from their publishers when they’re a day old at launch or a week old while Bark runs.",
 						h.button
 							.class("settings-button")
 							.attr("type", "button")

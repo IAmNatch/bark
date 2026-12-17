@@ -7,7 +7,7 @@ trackers turns it off for every site, and a site's controls pause it for that si
 ## What it blocks
 
 The bundled list blocks requests to a listed host and its subdomains. A listed site can load
-its own resources, and top-level navigations always load. Optional lists can add exceptions,
+its own resources, and top-level navigations always load. Downloaded lists can add exceptions,
 hiding rules and scriptlets. On Chromium they can also block by URL path, resource type,
 HTTP method and the initiating frame's site, including requests to the page's own host.
 
@@ -18,11 +18,13 @@ Bark ships one list in the app (`blocking/bundled-list.ts`): about 22,500 domain
 `apps/shell/src/blocking/NOTICE.md`, which the app carries as `Resources/NOTICE-blocking.md`. The
 bundled list is domains only, so it gives pages no script.
 
-Settings ▸ Privacy can also download larger lists from their publishers: EasyList, EasyPrivacy,
-uBlock filters and uBlock filters – Quick fixes (`blocking/subscriptions.ts`). Each is off until turned on,
-and turning one on downloads it. Bark downloads a list again when its copy is a day old at launch (ten
-seconds after), or a week old while it runs, checking every six hours. **Update Now** downloads them all
-at once. A download goes over HTTPS only, and Bark follows its redirects itself (at most five), checking each
+Bark enables EasyList and EasyPrivacy by default on both engines. It keeps any saved selection,
+including one with every list off. The two uBlock lists remain opt-in. Settings ▸ Privacy lets you
+change these choices. Turning a list on downloads it from its publisher (`blocking/subscriptions.ts`).
+
+With blocking on, Bark fetches missing or day-old lists about eleven seconds after launch.
+While running, it checks every six hours for missing or week-old copies. **Update Now** refreshes
+all enabled lists. A download goes over HTTPS only, and Bark follows its redirects itself (at most five), checking each
 address before asking for it. It stops reading past 20 MB. It is taken only if it
 reads as a list: not a web page, with at least one rule, and with a list's header (`[Adblock …]` or
 `! Title:`) or 1,000 rules. A list that cannot be downloaded, or whose download is no list, keeps the copy

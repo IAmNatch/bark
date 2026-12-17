@@ -467,10 +467,10 @@ it("clears recent history before all time, preserving unchecked downloads and an
 		},
 	))
 
-it("turns ad and tracker blocking off and on and downloads an optional list from Privacy settings", () => {
+it("starts with EasyList and EasyPrivacy and updates only the lists left on in Privacy settings", () => {
 	const fetched: Array<string> = []
 	return withBrowserPlay(
-		({ play }, browser) =>
+		({ play, chromium }, browser) =>
 			Effect.gen(function* () {
 				browser.runUserAction("ShowSettings", "Ui")
 				yield* publish
@@ -478,7 +478,26 @@ it("turns ad and tracker blocking off and on and downloads an optional list from
 				const main = toggle("Block ads and trackers")
 				yield* play.expect(main).toHaveAttribute("aria-checked", "true")
 				expect(browser.state().contentBlocking.rules).toBeGreaterThan(20_000)
-				yield* play.expect(button("Update Now")).toBeDisabled()
+				yield* play.expect(toggle("EasyList")).toHaveAttribute("aria-checked", "true")
+				yield* play.expect(toggle("EasyPrivacy")).toHaveAttribute("aria-checked", "true")
+				yield* play.expect(toggle("uBlock filters")).toHaveAttribute("aria-checked", "false")
+				yield* play
+					.expect(toggle("uBlock filters – Quick fixes"))
+					.toHaveAttribute("aria-checked", "false")
+				yield* TestClock.adjust("1 second")
+				yield* publishUntil("the cached list check", () =>
+					chromium.commands.some((cmd) => cmd.op === "blocking" && !cmd.provisional),
+				)
+				yield* TestClock.adjust("10 seconds")
+				yield* publishUntil(
+					"the launch downloads",
+					() => fetched.length === 2 && !browser.state().contentBlocking.updating,
+				)
+				expect(fetched).toEqual([
+					"https://easylist.to/easylist/easylist.txt",
+					"https://easylist.to/easylist/easyprivacy.txt",
+				])
+				fetched.length = 0
 
 				yield* play.click(main)
 				yield* publishUntil("blocking off", () => !browser.state().contentBlocking.enabled)
@@ -489,6 +508,15 @@ it("turns ad and tracker blocking off and on and downloads an optional list from
 				yield* play.click(main)
 				yield* publishUntil("blocking on", () => browser.state().contentBlocking.enabled)
 				yield* publish
+				yield* play.click(toggle("EasyList"))
+				yield* publish
+				yield* play.click(toggle("EasyPrivacy"))
+				yield* publishUntil(
+					"both lists off",
+					() => play.root.query(toggle("EasyPrivacy"))?.attrs?.["aria-checked"] === "false",
+				)
+				yield* publish
+				yield* play.expect(button("Update Now")).toBeDisabled()
 				yield* play.click(toggle("EasyPrivacy"))
 				yield* publishUntil(
 					"the list",
@@ -510,7 +538,7 @@ it("turns ad and tracker blocking off and on and downloads an optional list from
 					"https://easylist.to/easylist/easyprivacy.txt",
 				])
 			}),
-		"Memory",
+		"Hybrid",
 		{
 			services: {
 				blockingLists: Layer.succeed(BlockingLists, {

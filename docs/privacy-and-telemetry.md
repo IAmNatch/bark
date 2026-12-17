@@ -33,10 +33,10 @@ is not asked again: Settings ▸ Privacy answers it.
   `new_week` and `new_month` (`apps/shell/src/active.ts`). Nothing links one day's count to the next or to
   the install's id.
 
-Ad and tracker blocking sends nothing about the pages it blocks on: its counts stay in the window. Each
-blocking list that is turned on in Settings ▸ Privacy is downloaded from its publisher (easylist.to or
-ublockorigin.github.io) when it is due, as a plain `GET` with no cookies and no id. The list Bark ships needs
-no download. See [Ad and tracker blocking](content-blocking.md).
+Ad and tracker blocking keeps page addresses and blocked request counts local. By default, Bark
+downloads EasyList and EasyPrivacy from easylist.to. It contacts ublockorigin.github.io only for
+uBlock lists you enable in Settings ▸ Privacy. List requests use HTTPS `GET` without cookies or an id.
+You can turn off all downloads and keep using the bundled domain list. See [Ad and tracker blocking](content-blocking.md).
 
 A native crash leaves a minidump in the profile's `Crashpad` folder (`crashReporter`, which uploads
 nothing); only the `process_gone` event says one happened.

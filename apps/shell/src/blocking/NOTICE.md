@@ -53,11 +53,10 @@ attribution is at the top of `bundled-list.ts`, which the compiled shell keeps.
 names and their argument conventions with uBlock Origin, AdGuard and Adblock Plus. Their filter lists use
 these names, and Bark copies none of their code.
 
-## The optional lists
+## Downloaded lists
 
-Bark does not bundle the optional lists in Settings ▸ Privacy (`subscriptions.ts`). It downloads each one
-from its publisher only after someone turns it on, and keeps the copy in that person's profile folder.
-Their terms:
+Bark downloads enabled lists from their publishers and keeps local copies. EasyList and EasyPrivacy
+are on by default. The uBlock lists are opt-in. You can change these choices in Settings ▸ Privacy.
 
 | List                                         | Publisher and terms                                                                                                      |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

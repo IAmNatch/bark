@@ -18,10 +18,7 @@ import { EMPTY_LIST, type FilterList, listedIn, mergeLists, parseFilterList, rul
 import { blockingScripts } from "./page-script.ts"
 import { BLOCKING_SUBSCRIPTIONS, CHECK_EVERY, dueSubscriptions } from "./subscriptions.ts"
 
-/**
- * Whether blocking is on for an install that never chose: on, with the bundled domain list alone, which
- * rarely gets in a page's way. Flip this to make it start off.
- */
+/** Whether blocking is on until the person chooses. */
 const BLOCKING_ON_BY_DEFAULT = true
 
 /**
@@ -86,12 +83,14 @@ const SettingsJson = Schema.fromJsonString(
 type Settings = typeof SettingsJson.Type
 const decodeSettings = Schema.decodeUnknownOption(SettingsJson)
 const encodeSettings = Schema.encodeSync(SettingsJson)
-const NO_SETTINGS: Settings = { paused: {}, lists: [], fetched: {} }
+/** A saved selection, including an empty one, always takes precedence. */
+const DEFAULT_SETTINGS: Settings = { paused: {}, lists: ["easylist", "easyprivacy"], fetched: {} }
 
 /** `content-blocking.json`, in the browser's folder: one for every profile, with each one's pauses. */
 const savedContentBlocking = {
 	name: "content-blocking.json",
-	read: (text: string | undefined): Settings => Option.getOrElse(decodeSettings(text), () => NO_SETTINGS),
+	read: (text: string | undefined): Settings =>
+		Option.getOrElse(decodeSettings(text), () => DEFAULT_SETTINGS),
 	readable: wholly(decodeSettings),
 	write: encodeSettings,
 }
