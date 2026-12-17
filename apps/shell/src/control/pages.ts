@@ -13,8 +13,17 @@
 import { type ControlError, normalizeRef, type PageStatus } from "@bark/control"
 import type { TabId } from "@bark/protocol"
 import { Effect, Match, Option, Schedule, Schema, Semaphore } from "effect"
-import { DevToolsEvent, forEachEvent, type Page, PageEvent } from "@bark/engine"
-import { decode, Evaluated, FrameTree, LayoutMetrics, type ProtocolParams, Screenshot, send } from "./cdp.ts"
+import {
+	type DevToolsClip,
+	devToolsEvent,
+	DevToolsEvent,
+	type DevToolsMethod,
+	type DevToolsParams,
+	forEachEvent,
+	type Page,
+	PageEvent,
+} from "@bark/engine"
+import { decode, send } from "./cdp.ts"
 import { fail } from "./errors.ts"
 import { parseChord } from "./keys.ts"
 import { lookupExpression, type PageRequest, runPage } from "./page-script.ts"
@@ -82,20 +91,16 @@ const ThroughFrame = Schema.Struct({
 	scrollY: Schema.Finite,
 })
 const Checked = Schema.Struct({ ok: Schema.Literal(true), done: Schema.Boolean })
-const DialogOpening = Schema.Struct({ type: Schema.String, message: Schema.String })
-const World = Schema.Struct({ executionContextId: Schema.Int })
-const Described = Schema.Struct({ node: Schema.Struct({ frameId: Schema.optional(Schema.String) }) })
-const AttachedToTarget = Schema.Struct({
-	sessionId: Schema.String,
-	targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String }),
-})
-const DetachedFromTarget = Schema.Struct({ sessionId: Schema.String })
+
+type MouseInput = DevToolsParams<"Input.dispatchMouseEvent">
+/** The Delete key, which clears a field that is filled with nothing. */
+const DELETE = { key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 } as const
 
 /**
  * Attaches the client to each out-of-process frame as it appears, in the background, and nothing else
  * (no workers). Sent in a frame's own session too, for the frames inside it.
  */
-const AUTO_ATTACH: ProtocolParams = {
+const AUTO_ATTACH: DevToolsParams<"Target.setAutoAttach"> = {
 	autoAttach: true,
 	waitForDebuggerOnStart: false,
 	flatten: true,
@@ -322,47 +327,32 @@ export const makePages = (
 								control.dialog = null
 								control.sessions.clear()
 							},
-							// BOUNDARY: the protocol's event parameters arrive untyped and are decoded here.
-							Message: ({ method, params, sessionId: session }) => {
-								if (method === "Target.attachedToTarget") {
-									const attached = Schema.decodeUnknownOption(AttachedToTarget)(params)
-									if (
-										attached._tag === "Some" &&
-										attached.value.targetInfo.type === "iframe"
-									) {
-										const frameSession = attached.value.sessionId
-										control.sessions.set(attached.value.targetInfo.targetId, frameSession)
-										// Frames inside it, and its dialogs; a frame that is already gone again does not
-										// matter.
-										runFork(
-											send(
-												client,
-												"Target.setAutoAttach",
-												AUTO_ATTACH,
-												frameSession,
-											).pipe(
-												Effect.andThen(send(client, "Page.enable", {}, frameSession)),
-												Effect.ignore,
-											),
-										)
+							Message: (message) => {
+								const attached = devToolsEvent("Target.attachedToTarget", message)
+								if (Option.isSome(attached) && attached.value.targetInfo.type === "iframe") {
+									const frameSession = attached.value.sessionId
+									control.sessions.set(attached.value.targetInfo.targetId, frameSession)
+									// Frames inside it, and its dialogs; a frame that is already gone again does not matter.
+									runFork(
+										send(client, "Target.setAutoAttach", AUTO_ATTACH, frameSession).pipe(
+											Effect.andThen(send(client, "Page.enable", {}, frameSession)),
+											Effect.ignore,
+										),
+									)
+								}
+								const detached = devToolsEvent("Target.detachedFromTarget", message)
+								if (Option.isSome(detached))
+									for (const [frame, each] of control.sessions)
+										if (each === detached.value.sessionId) control.sessions.delete(frame)
+								const opening = devToolsEvent("Page.javascriptDialogOpening", message)
+								if (Option.isSome(opening)) {
+									control.dialog = {
+										text: `${opening.value.type}: ${opening.value.message}`,
+										session: message.sessionId,
 									}
 								}
-								if (method === "Target.detachedFromTarget") {
-									const detached = Schema.decodeUnknownOption(DetachedFromTarget)(params)
-									if (detached._tag === "Some")
-										for (const [frame, each] of control.sessions)
-											if (each === detached.value.sessionId)
-												control.sessions.delete(frame)
-								}
-								if (method === "Page.javascriptDialogOpening") {
-									const opening = Schema.decodeUnknownOption(DialogOpening)(params)
-									if (opening._tag === "Some")
-										control.dialog = {
-											text: `${opening.value.type}: ${opening.value.message}`,
-											session,
-										}
-								}
-								if (method === "Page.javascriptDialogClosed") control.dialog = null
+								if (Option.isSome(devToolsEvent("Page.javascriptDialogClosed", message)))
+									control.dialog = null
 							},
 						}),
 					),
@@ -392,16 +382,20 @@ export const makePages = (
 		})
 
 	/** A command in the tab's own session: the main frame's. */
-	const cdp = <T>(id: TabId, method: string, params: ProtocolParams, schema: Schema.Decoder<T>) =>
+	const cdp = <M extends DevToolsMethod>(id: TabId, method: M, params: DevToolsParams<M>) =>
 		Effect.gen(function* () {
 			const tab = yield* contents(id)
 			const client = yield* debuggerOf(id, tab)
-			const raw = yield* send(client, method, params, undefined)
-			return yield* decode(schema, raw, method)
+			return yield* send(client, method, params, undefined)
 		})
 
 	/** A command in the session that reaches `frame`. */
-	const inFrame = (id: TabId, frame: Frame, method: string, params: ProtocolParams) =>
+	const inFrame = <M extends DevToolsMethod>(
+		id: TabId,
+		frame: Frame,
+		method: M,
+		params: DevToolsParams<M>,
+	) =>
 		Effect.gen(function* () {
 			const tab = yield* contents(id)
 			const client = yield* debuggerOf(id, tab)
@@ -417,7 +411,7 @@ export const makePages = (
 			const control = controlOf(id, tab)
 			if (control.main !== null) return control.main
 			// The main frame's id stays the same for the tab's life, whatever it navigates to.
-			const tree = yield* cdp(id, "Page.getFrameTree", {}, FrameTree)
+			const tree = yield* cdp(id, "Page.getFrameTree", {})
 			const main: Frame = { id: tree.frameTree.frame.id, parent: null }
 			control.main = main
 			return main
@@ -440,7 +434,6 @@ export const makePages = (
 				frameId: frame.id,
 				worldName: WORLD,
 			}).pipe(
-				Effect.flatMap((raw) => decode(World, raw, "Page.createIsolatedWorld")),
 				Effect.mapError((error) =>
 					frame.parent === null
 						? error
@@ -450,12 +443,11 @@ export const makePages = (
 							),
 				),
 			)
-			const raw = yield* inFrame(id, frame, "Runtime.evaluate", {
+			const evaluated = yield* inFrame(id, frame, "Runtime.evaluate", {
 				expression,
 				contextId: created.executionContextId,
 				returnByValue: byValue,
 			})
-			const evaluated = yield* decode(Evaluated, raw, "the page")
 			if (evaluated.exceptionDetails !== undefined)
 				return yield* fail(
 					"PageError",
@@ -503,7 +495,6 @@ export const makePages = (
 			const objectId = element.objectId
 			if (objectId === undefined) return yield* fail("PageError", "The frame has gone from the page")
 			const described = yield* inFrame(id, parent, "DOM.describeNode", { objectId }).pipe(
-				Effect.flatMap((raw) => decode(Described, raw, "DOM.describeNode")),
 				Effect.ensuring(release(id, parent, objectId)),
 			)
 			const frameId = described.node.frameId
@@ -615,11 +606,19 @@ export const makePages = (
 	 * focus, out-of-process ones included. Chromium answers input only once the page has handled it, and a
 	 * page that opened a dialog has not, so the input counts as delivered once a dialog shows.
 	 */
-	const input = (id: TabId, method: string, params: ProtocolParams) =>
-		Effect.raceFirst(cdp(id, method, params, Schema.Unknown).pipe(Effect.asVoid), dialogOpened(id))
+	const input = <M extends "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent">(
+		id: TabId,
+		method: M,
+		params: DevToolsParams<M>,
+	) => Effect.raceFirst(cdp(id, method, params).pipe(Effect.asVoid), dialogOpened(id))
 
-	const mouse = (id: TabId, type: string, x: number, y: number, extra: ProtocolParams) =>
-		input(id, "Input.dispatchMouseEvent", { type, x, y, ...extra })
+	const mouse = (
+		id: TabId,
+		type: MouseInput["type"],
+		x: number,
+		y: number,
+		extra: Omit<MouseInput, "type" | "x" | "y">,
+	) => input(id, "Input.dispatchMouseEvent", { type, x, y, ...extra })
 
 	/** The tab's lock (`TabControl.lock`) held around `effect`. */
 	const locked = <A>(id: TabId, effect: Effect.Effect<A, ControlError>) =>
@@ -638,23 +637,10 @@ export const makePages = (
 
 	const insertText = (id: TabId, text: string) =>
 		text === ""
-			? cdp(
-					id,
-					"Input.dispatchKeyEvent",
-					{ type: "rawKeyDown", key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 },
-					Schema.Unknown,
-				).pipe(
-					Effect.andThen(
-						cdp(
-							id,
-							"Input.dispatchKeyEvent",
-							{ type: "keyUp", key: "Delete", code: "Delete", windowsVirtualKeyCode: 46 },
-							Schema.Unknown,
-						),
-					),
-					Effect.asVoid,
+			? cdp(id, "Input.dispatchKeyEvent", { type: "rawKeyDown", ...DELETE }).pipe(
+					Effect.andThen(cdp(id, "Input.dispatchKeyEvent", { type: "keyUp", ...DELETE })),
 				)
-			: cdp(id, "Input.insertText", { text }, Schema.Unknown).pipe(Effect.asVoid)
+			: cdp(id, "Input.insertText", { text })
 
 	const selectOptions = (id: TabId, ref: string, values: ReadonlyArray<string>) =>
 		Effect.gen(function* () {
@@ -802,8 +788,8 @@ export const makePages = (
 			}),
 		screenshot: (id, fullPage, ref) =>
 			Effect.gen(function* () {
-				let clip: (ProtocolParams & { readonly width: number }) | undefined
-				const metrics = yield* cdp(id, "Page.getLayoutMetrics", {}, LayoutMetrics)
+				let clip: DevToolsClip | undefined
+				const metrics = yield* cdp(id, "Page.getLayoutMetrics", {})
 				if (ref !== null) {
 					const normalized = yield* parseRef(ref)
 					const frame = yield* frameOf(id, normalized)
@@ -826,7 +812,6 @@ export const makePages = (
 					clip === undefined
 						? { format: "png" }
 						: { format: "png", clip, captureBeyondViewport: true },
-					Screenshot,
 				)
 				return {
 					image: new Uint8Array(Buffer.from(shot.data, "base64")),
@@ -887,7 +872,7 @@ export const makePages = (
 						Effect.asVoid,
 					)
 				: Effect.gen(function* () {
-						const metrics = yield* cdp(id, "Page.getLayoutMetrics", {}, LayoutMetrics)
+						const metrics = yield* cdp(id, "Page.getLayoutMetrics", {})
 						const { clientWidth, clientHeight } = metrics.cssVisualViewport
 						yield* mouse(id, "mouseWheel", clientWidth / 2, clientHeight / 2, {
 							deltaX: dx,

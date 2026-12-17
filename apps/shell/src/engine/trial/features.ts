@@ -9,15 +9,11 @@ import { rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Option, Schedule, Schema } from "effect"
-import type { DevTools, Page } from "@bark/engine"
+import type { DevTools, DevToolsMethod, DevToolsParams, Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { headless } from "../../env.ts"
 import { CHECK_BEACON, CHECK_UPLOAD } from "./check.ts"
-
-const Tree = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) })
-const World = Schema.Struct({ executionContextId: Schema.Int })
-const Evaluated = Schema.Struct({ result: Schema.Struct({ objectId: Schema.optional(Schema.String) }) })
 
 /** Runs `code` in `page` until it gives `true`, for ten seconds at most. */
 const inPage = (what: string, page: Page, code: string) =>
@@ -86,11 +82,9 @@ const chooseAndUpload = Effect.fnUntraced(function* (
 	path: string,
 	content: string,
 ) {
-	// BOUNDARY: a protocol answer, decoded for what is checked of it.
-	const send = <A>(schema: Schema.Decoder<A>, method: string, params: Readonly<Record<string, unknown>>) =>
+	const send = <M extends DevToolsMethod>(method: M, params: DevToolsParams<M>) =>
 		client.send(method, params).pipe(
-			Effect.flatMap((raw) => Schema.decodeUnknownEffect(schema)(raw)),
-			Effect.mapError((error) => new Error(`${method} answered wrongly: ${String(error)}`)),
+			Effect.mapError((error) => new Error(`${method} failed: ${error.message}`)),
 			Effect.orDie,
 		)
 	yield* page.run(
@@ -102,20 +96,20 @@ const chooseAndUpload = Effect.fnUntraced(function* (
 			Effect.gen(function* () {
 				// In an isolated world, as agent control finds an element (`control/pages.ts`): WebKit clicks
 				// the input in that world.
-				const { frameTree } = yield* send(Tree, "Page.getFrameTree", {})
-				const world = yield* send(World, "Page.createIsolatedWorld", {
+				const { frameTree } = yield* send("Page.getFrameTree", {})
+				const world = yield* send("Page.createIsolatedWorld", {
 					frameId: frameTree.frame.id,
 					worldName: "bark-check",
 				})
-				const input = yield* send(Evaluated, "Runtime.evaluate", {
+				const input = yield* send("Runtime.evaluate", {
 					expression: `document.getElementById("bark-check-upload")`,
 					contextId: world.executionContextId,
 					returnByValue: false,
 				})
 				const objectId = input.result.objectId
 				if (objectId === undefined) return yield* Effect.die("The page's file input was not found")
-				yield* send(Schema.Unknown, "DOM.setFileInputFiles", { objectId, files: [path] })
-				yield* send(Schema.Unknown, "Runtime.releaseObject", { objectId })
+				yield* send("DOM.setFileInputFiles", { objectId, files: [path] })
+				yield* send("Runtime.releaseObject", { objectId })
 			}),
 		() => Effect.sync(() => client.detach()),
 	)
