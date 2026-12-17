@@ -41,6 +41,10 @@ accesskit_macos = "0.27.2"
 # Chromium pages are Bark's default. `--no-default-features` builds WebKit alone.
 default = ["chromium"]
 chromium = ["dep:bark-chromium"]
+# The offscreen tools (`--fixture`, `--stream`, `BARK_RUNE_REPLAY`): Rune's layout, gestures and frames
+# replayed with no window, for the tests, the smoke run's input and the benchmark. A development build
+# has them (`apps/shell/scripts/rune.ts`); `bun run build`, which the app Bark ships is packed from, not.
+offscreen = []
 windows-bootstrap = ["chromium", "bark-chromium/windows-bootstrap"]
 
 [patch.crates-io]

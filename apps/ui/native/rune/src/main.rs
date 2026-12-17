@@ -1996,6 +1996,20 @@ fn main() {
             std::process::exit(code);
         }
     }
+    // The offscreen tools (`--fixture`, `--stream`, `BARK_RUNE_REPLAY`): Rune's layout, gestures and
+    // frames replayed with no window, for the tests, the smoke run's input and the benchmark. Only a
+    // build with the `offscreen` feature has them (`scripts/rune.ts`); the app Bark ships does not,
+    // and says so rather than opening a window.
+    #[cfg(not(feature = "offscreen"))]
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--fixture" | "--stream")
+    ) {
+        eprintln!(
+            "This bark-rune has no offscreen tools: build it with them (`bun run dev:rune --build-only`)"
+        );
+        std::process::exit(2);
+    }
     // Before AppKit starts, so nothing of it shows or activates (`Headless.swift`, which reads the
     // variable).
     #[cfg(target_os = "macos")]
@@ -2048,6 +2062,7 @@ fn main() {
     spec.setup = Some(|tree, wake| {
         tree.images = Some(ImageCache::new(wake));
         tree.grain = Some(backdrop::grain());
+        #[cfg(feature = "offscreen")]
         if std::env::args().nth(1).as_deref() == Some("--fixture") {
             let mut gradients = Gradients::default();
             let mut at = None;
@@ -2085,7 +2100,8 @@ fn main() {
     });
     spec.poll = Some(motion::poll);
     let args = std::env::args().skip(1);
-    let stream = std::env::args().nth(1).as_deref() == Some("--stream");
+    let stream =
+        cfg!(feature = "offscreen") && std::env::args().nth(1).as_deref() == Some("--stream");
     let args = if stream || std::env::args().nth(1).as_deref() == Some("--fixture") {
         args.skip(1).collect()
     } else {
@@ -2130,10 +2146,11 @@ fn main() {
     let bench = std::env::args().nth(1).as_deref() == Some("--bench");
     let mut drawn = 0;
     let timings = std::rc::Rc::new(std::cell::Cell::new((0., 0., 0.)));
-    let replay = std::env::var_os("BARK_RUNE_REPLAY").is_some();
+    let replay = cfg!(feature = "offscreen") && std::env::var_os("BARK_RUNE_REPLAY").is_some();
     // A real-time headless run has no NSWindow or on_frame_drawn hook. Stamp each
     // submission with the last input applied on Rune's own thread.
     let revision = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    #[cfg(feature = "offscreen")]
     let app = if stream {
         let handle = handle.clone();
         let latest = revision.clone();
