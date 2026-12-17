@@ -1,5 +1,5 @@
 // Generated from apps/ui/src/rune/native-contract-rust.ts by `bun run contract:rune`. Do not edit:
-// `NativeContract.test.ts` fails while this differs from what it writes.
+// `bun run typecheck` fails while this differs from what it writes.
 #![allow(dead_code)]
 
 /// The class names the host reads (`NativeClass`).
@@ -125,3 +125,51 @@ pub mod exit_ms {
 
 /// How long before the shell takes an overlay's view away its exit is done (`EXIT_EARLY_MS`).
 pub const EXIT_EARLY_MS: f32 = 10.;
+
+/// The attributes that are rows of numbers, and each one's format (`NumberRow`), for `rows.rs`.
+pub mod rows {
+    /// A row of `N` numbers: whether one may be left out, and how many words may follow them.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Format<const N: usize> {
+        pub name: &'static str,
+        pub free: bool,
+        pub words: usize,
+    }
+    pub const PIN: Format<4> = Format { name: "pin", free: true, words: 0 };
+    pub const TUCKED: Format<2> = Format { name: "tucked", free: false, words: 0 };
+    pub const CARD: Format<4> = Format { name: "card", free: false, words: 0 };
+    pub const RADII: Format<4> = Format { name: "radii", free: false, words: 0 };
+    pub const SELECT: Format<3> = Format { name: "select", free: false, words: 0 };
+    pub const METER: Format<3> = Format { name: "meter", free: false, words: 0 };
+    pub const PILE: Format<3> = Format { name: "pile", free: false, words: 0 };
+    pub const SLIDER: Format<2> = Format { name: "slider", free: false, words: 0 };
+    pub const PIVOT: Format<2> = Format { name: "pivot", free: false, words: 0 };
+    pub const ARROW: Format<2> = Format { name: "arrow", free: false, words: 0 };
+    pub const FOCUS_RING: Format<2> = Format { name: "focusRing", free: false, words: 1 };
+    pub const METAL: Format<3> = Format { name: "metal", free: false, words: 1 };
+    pub const BEFORE: Format<7> = Format { name: "before", free: true, words: 4 };
+    pub const AFTER: Format<7> = Format { name: "after", free: true, words: 4 };
+    pub const GROUP_BOX: Format<7> = Format { name: "groupBox", free: true, words: 4 };
+    pub const BETWEEN: Format<7> = Format { name: "between", free: true, words: 4 };
+    pub const HOT_POSE: Format<2> = Format { name: "hotPose", free: false, words: 0 };
+    /// Each row's name, numbers, whether one may be left out, and words, for the fixtures.
+    pub const ALL: &[(&str, usize, bool, usize)] = &[
+        ("pin", 4, true, 0),
+        ("tucked", 2, false, 0),
+        ("card", 4, false, 0),
+        ("radii", 4, false, 0),
+        ("select", 3, false, 0),
+        ("meter", 3, false, 0),
+        ("pile", 3, false, 0),
+        ("slider", 2, false, 0),
+        ("pivot", 2, false, 0),
+        ("arrow", 2, false, 0),
+        ("focusRing", 2, false, 1),
+        ("metal", 3, false, 1),
+        ("before", 7, true, 4),
+        ("after", 7, true, 4),
+        ("groupBox", 7, true, 4),
+        ("between", 7, true, 4),
+        ("hotPose", 2, false, 0),
+    ];
+}

@@ -1,5 +1,6 @@
 use super::contract::cls;
-use super::{DrawEnv, Glyph, Item, Tree, glyph, paint};
+use super::contract::rows as forms;
+use super::{DrawEnv, Glyph, Item, Tree, glyph, paint, rows};
 use rune::{
     Beat, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Sequence, Span, col, color::hex,
     rich, row,
@@ -248,13 +249,11 @@ fn loading_bar(color: Color) -> El {
 /// `card`, "top right bottom radius": a frame out of flow that casts the page's shadow round
 /// parts that read as one card (`.app::before` round the top bar and the page). It starts at
 /// `left`, where the part's own content does.
-fn card(spec: &str, left: f32, dark: bool) -> El {
-    let mut parts = spec.split(' ').map(|v| v.parse::<f32>().ok());
-    let [top, right, bottom, radius] = std::array::from_fn(|_| parts.next().flatten());
+fn card([top, right, bottom, radius]: [f32; 4], left: f32, dark: bool) -> El {
     let frame = col()
         .key("card")
-        .pin(Some(left), top, right, bottom)
-        .radius(radius.unwrap_or(0.))
+        .pin(Some(left), Some(top), Some(right), Some(bottom))
+        .radius(radius)
         .fill(paint::CLEAR)
         .inert()
         .a11y_hidden();
@@ -263,7 +262,9 @@ fn card(spec: &str, left: f32, dark: bool) -> El {
 
 pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El {
     let class = item.tokens("class");
-    if let Some(spec) = item.attrs.get("card") {
+    if let Some(card_row) =
+        rows::attr::<f32, 4>(forms::CARD, item.attrs.get("card").map(String::as_str))
+    {
         let padding = || item.attrs.get("padding-left")?.parse::<f32>().ok();
         // The page's left edge follows the sidebar while it slides.
         let left = match tree.sidebar_left {
@@ -271,16 +272,17 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
             _ => padding().unwrap_or(0.),
         };
         let dark = tree.palette.get("scheme").is_some_and(|s| s == "dark");
-        el = el.child(card(spec, left, dark));
+        el = el.child(card(card_row.all(), left, dark));
     }
     let number = |key: &str| item.attrs.get(key)?.parse::<f32>().ok();
     let color = |key: &str| item.attrs.get(key).and_then(|v| tree.tint(v));
     // `tucked`, "right slide": buttons that take room at the address's end only while the
     // pointer is on it. Until then they wait there out of flow, `right` from its right edge,
     // so the text runs on under them. They fade `slide` further along and glide in from there.
-    if let Some(spec) = item.attrs.get("tucked") {
-        let mut sizes = spec.split(' ').map(|v| v.parse::<f32>().ok());
-        let [right, slide] = std::array::from_fn(|_| sizes.next().flatten());
+    if let Some(tucked) =
+        rows::attr::<f32, 2>(forms::TUCKED, item.attrs.get("tucked").map(String::as_str))
+    {
+        let [right, slide] = tucked.numbers;
         let mut buttons = item.children.iter().filter_map(|id| tree.nodes.get(id));
         // `:has(.copied)`: they stay, and keep their room, while Copy Link shows its check.
         let copied = buttons.any(|button| button.class(cls::COPIED));

@@ -1,5 +1,5 @@
 import { styled } from "../presentation.ts"
-import { nativeAttributes } from "../rune/native-contract.ts"
+import { nativeAttributes } from "../native-contract.ts"
 import { providerControl, type ModView, type ProfileId } from "@bark/protocol"
 import { listingFor } from "../mods/store.ts"
 import { ModFrame } from "./Widget.ts"

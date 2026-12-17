@@ -15,7 +15,7 @@ import {
 	TOAST_EXIT_MS,
 } from "../overlay-exit.ts"
 
-import { NativeClass } from "./native-contract.ts"
+import { NativeClass, NumberRow, type RowFormat } from "../native-contract.ts"
 
 /** Each overlay's exit, in milliseconds, by the name Rust's `exit_ms` gives it. */
 export const NativeExit = {
@@ -33,14 +33,19 @@ export const NativeExit = {
 	SHEET: SHEET_EXIT_MS,
 } as const
 
-const constant = (name: string) => name.toUpperCase().replaceAll("-", "_")
+const constant = (name: string) =>
+	name
+		.replaceAll(/([a-z])([A-Z])/g, "$1_$2")
+		.toUpperCase()
+		.replaceAll("-", "_")
+const rows: ReadonlyArray<readonly [string, RowFormat]> = Object.entries(NumberRow)
 const float = (ms: number) => (Number.isInteger(ms) ? ms + "." : String(ms))
 
 /** `native/rune/src/contract.rs`, as this module says it should be. */
 export const renderRustContract = () =>
 	[
 		"// Generated from apps/ui/src/rune/native-contract-rust.ts by `bun run contract:rune`. Do not edit:",
-		"// `NativeContract.test.ts` fails while this differs from what it writes.",
+		"// `bun run typecheck` fails while this differs from what it writes.",
 		"#![allow(dead_code)]",
 		"",
 		"/// The class names the host reads (`NativeClass`).",
@@ -56,5 +61,27 @@ export const renderRustContract = () =>
 		"",
 		"/// How long before the shell takes an overlay's view away its exit is done (`EXIT_EARLY_MS`).",
 		`pub const EXIT_EARLY_MS: f32 = ${float(EXIT_EARLY_MS)};`,
+		"",
+		"/// The attributes that are rows of numbers, and each one's format (`NumberRow`), for `rows.rs`.",
+		"pub mod rows {",
+		"    /// A row of `N` numbers: whether one may be left out, and how many words may follow them.",
+		"    #[derive(Clone, Copy, Debug)]",
+		"    pub struct Format<const N: usize> {",
+		"        pub name: &'static str,",
+		"        pub free: bool,",
+		"        pub words: usize,",
+		"    }",
+		...rows.map(
+			([name, form]) =>
+				`    pub const ${constant(name)}: Format<${form.numbers}> = Format { name: "${name}", free: ${form.free === true}, words: ${form.words ?? 0} };`,
+		),
+		"    /// Each row's name, numbers, whether one may be left out, and words, for the fixtures.",
+		"    pub const ALL: &[(&str, usize, bool, usize)] = &[",
+		...rows.map(
+			([name, form]) =>
+				`        ("${name}", ${form.numbers}, ${form.free === true}, ${form.words ?? 0}),`,
+		),
+		"    ];",
+		"}",
 		"",
 	].join("\n")

@@ -34,7 +34,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

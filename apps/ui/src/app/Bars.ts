@@ -26,7 +26,7 @@ import {
 	SiteControlsButton,
 } from "./def.ts"
 import { ModStrip } from "./Widget.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass } from "../native-contract.ts"
 
 const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, message: AppMessage) =>
 	h.button

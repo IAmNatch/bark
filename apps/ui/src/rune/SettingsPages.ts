@@ -7,6 +7,7 @@
 import type { Node } from "./Host.ts"
 import { BOX, CARD, settingsFrame, SIDES } from "./Settings.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
@@ -53,7 +54,7 @@ const recipes = new Map<string, Attributes>(
 				align: "flex-start",
 				hoverFill: "ink-hover",
 				pressFill: "ink-pressed",
-				focusRing: "2 1 ink-accent",
+				focusRing: numberRow("focusRing", [2, 1], "ink-accent"),
 			},
 		),
 		"mod-copy": part({ gap: 2, expand: true }),
@@ -90,7 +91,11 @@ const recipes = new Map<string, Attributes>(
 				foreground: "muted",
 				size: 11,
 			},
-			{ minHeight: "23", hoverFill: "ink-hover", focusRing: "2 2 ink-muted" },
+			{
+				minHeight: "23",
+				hoverFill: "ink-hover",
+				focusRing: numberRow("focusRing", [2, 2], "ink-muted"),
+			},
 		),
 		"settings-store": part({ margin: [0, 0, 24, 0], padding: 17 }),
 		"settings-store-head": part({ layout: "row", gap: 14 }),

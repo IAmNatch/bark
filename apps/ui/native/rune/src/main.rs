@@ -20,6 +20,7 @@ mod rate;
 #[cfg(target_os = "macos")]
 mod reader;
 mod reveal;
+mod rows;
 mod select;
 mod shell;
 #[cfg(target_os = "macos")]
@@ -1264,8 +1265,8 @@ impl Tree {
         if let Some(corner) = item.corner() {
             el = corner.on(el);
         }
-        if let Some(radii) = attr("radii") {
-            el = paint::corners(el, radii, item.round());
+        if let Some(radii) = rows::attr::<f32, 4>(contract::rows::RADII, attr("radii")) {
+            el = paint::corners(el, radii.all(), item.round());
         }
         el = item.outlined(self, el);
         if let Some(token) = attr("shadow") {
@@ -1284,8 +1285,10 @@ impl Tree {
         if let Some(c) = color("lip") {
             el = paint::lip(el, c);
         }
-        if let (Some(at), Some(fill)) = (attr("arrow"), color("fill")) {
-            el = paint::arrow(el, at, fill);
+        if let (Some(at), Some(fill)) =
+            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow")), color("fill"))
+        {
+            el = paint::arrow(el, at.all(), fill);
         }
         el = item.dressed(self, el, env.reduced_motion);
         el = self.pseudo(el, item, id, env.reduced_motion);
@@ -1317,10 +1320,11 @@ impl Tree {
             el = el.paint_order(order as i16)
         }
         // "width offset" of a ring while the keyboard is in the part, as `:focus` draws a field's.
-        if let Some((width, offset)) = attr("focusRing").and_then(|ring| ring.split_once(' '))
-            && let (Ok(width), Ok(offset)) = (width.parse(), offset.parse())
+        if let Some(ring) = rows::attr::<f32, 2>(contract::rows::FOCUS_RING, attr("focusRing"))
+            && ring.words.is_empty()
             && let Some(focus) = self.palette.get("focus").and_then(|v| hex(v))
         {
+            let [width, offset] = ring.all();
             el = el.focus_within_ring(width, offset, focus)
         }
         if let Some(label) = attr("hint") {
@@ -2472,6 +2476,24 @@ mod tests {
         assert!(fixtures.lines().count() > 0);
         for fixture in fixtures.lines() {
             let (expected, line) = fixture.split_once('\t').unwrap();
+            // A row of numbers (`numberRow`), read by its format as `contract::rows` carries it.
+            if let Some(row) = line.strip_prefix("row ") {
+                let (name, value) = row.split_once(' ').unwrap();
+                let &(_, count, free, words) =
+                    crate::contract::rows::ALL.iter().find(|(each, ..)| *each == name).unwrap();
+                let read = match crate::rows::numbers::<f64>(count, free, words, value) {
+                    Ok((numbers, words)) => {
+                        let numbers: Vec<String> = numbers
+                            .iter()
+                            .map(|n| n.map_or("-".into(), |n| n.to_string()))
+                            .collect();
+                        format!("row {name} {}|{}", numbers.join(","), words.join(","))
+                    }
+                    Err(_) => "refused".into(),
+                };
+                assert_eq!(read, expected, "{line}");
+                continue;
+            }
             let read = match read(line.into(), &mut gradients) {
                 Line::Patch(patch, snapshot) => format!("patch {}", summary(&patch, snapshot)),
                 Line::Surface(id, patch, snapshot) => {

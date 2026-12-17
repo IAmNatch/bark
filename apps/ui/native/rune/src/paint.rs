@@ -244,13 +244,7 @@ pub(super) fn lip(el: El, color: Color) -> El {
 
 // `arrow`, "left top": a 12 point square turned on its corner in the card's own fill, as the
 // web draws the tip of a card that points at what opened it (`.new-menu::after`).
-pub(super) fn arrow(el: El, at: &str, fill: Color) -> El {
-    let Some((left, top)) = at.split_once(' ') else {
-        return el;
-    };
-    let (Ok(left), Ok(top)) = (left.parse::<f32>(), top.parse::<f32>()) else {
-        return el;
-    };
+pub(super) fn arrow(el: El, [left, top]: [f32; 2], fill: Color) -> El {
     let tip = rune::col()
         .key("arrow")
         .absolute(left, top)
@@ -259,7 +253,7 @@ pub(super) fn arrow(el: El, at: &str, fill: Color) -> El {
         .rotate(std::f32::consts::FRAC_PI_4)
         .fill(fill)
         .a11y_hidden();
-    el.child(corners(tip, "0 0 3 0", false))
+    el.child(corners(tip, [0., 0., 3., 0.], false))
 }
 
 // A field's own `caret-color` and `::selection` (its highlight and the ink of what is selected),
@@ -335,10 +329,9 @@ impl Item {
 }
 
 // `radii`, "top-left top-right bottom-right bottom-left": a radius for each corner where they differ.
-pub(super) fn corners(el: El, radii: &str, round: bool) -> El {
+pub(super) fn corners(el: El, radii: [f32; 4], round: bool) -> El {
     let share = if round { 1. } else { SQUIRCLE };
-    let mut each = radii.split(' ').map(|v| v.parse::<f32>().unwrap_or(0.) * share);
-    let el = el.corners(std::array::from_fn(|_| each.next().unwrap_or(0.)));
+    let el = el.corners(radii.map(|radius| radius * share));
     if round { el } else { el.continuous_corners() }
 }
 

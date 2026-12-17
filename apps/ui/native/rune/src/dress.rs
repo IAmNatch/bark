@@ -27,7 +27,8 @@
 //! - `givesWay`: beside parts that shrink, this one gives up its room first (`flex-shrink: 1000`):
 //!   it takes what the others leave, up to the width of its own words.
 //! - `pressScale`, `focusRing` (`width offset colour`), `flexWrap`, `selectable`, `pop`.
-use super::{Item, Tree, paint};
+use super::contract::rows as forms;
+use super::{Item, Tree, paint, rows};
 use rune::{
     Beat, Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
     TextStyle, col, rich, text::measure,
@@ -300,9 +301,10 @@ impl Item {
         if !reduced && let Some(scale) = number("pressScale") {
             el = el.press_scale(scale);
         }
-        if let Some((sizes, color)) = attr("focusRing").and_then(|v| v.rsplit_once(' '))
-            && let (Some([width, offset]), Some(color)) = (numbers(sizes), tree.tint(color))
+        if let Some(ring) = rows::attr::<f32, 2>(forms::FOCUS_RING, attr("focusRing"))
+            && let Some(color) = ring.words.first().and_then(|v| tree.tint(v))
         {
+            let [width, offset] = ring.all();
             el = el.focus_ring(width, offset, color);
         }
         if let Some(hovered) = attr("hoverFill").and_then(|v| tree.tint(v)) {

@@ -29,7 +29,7 @@ import {
 	splitAmong,
 	SplitRow,
 } from "./TabRows.ts"
-import { NativeClass, DRAG_HANDLE } from "../rune/native-contract.ts"
+import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
 
 /** The rows of a Pinned folder's children, or of the top of Pinned for `folder` `null`. */
 export const PinnedRows = (

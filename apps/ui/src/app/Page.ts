@@ -9,7 +9,7 @@ import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
 
 import { AppMessage, type H } from "./def.ts"
-import { NativeClass, nativeAttributes } from "../rune/native-contract.ts"
+import { NativeClass, nativeAttributes } from "../native-contract.ts"
 
 /**
  * The page's place with no tab on screen, as a blank tab: the top bar's card carries on down to the

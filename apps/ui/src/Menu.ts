@@ -34,7 +34,7 @@ import {
 import { finishExit, MENU_EXIT_MS, silent, waitForExit, WaitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const MenuMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

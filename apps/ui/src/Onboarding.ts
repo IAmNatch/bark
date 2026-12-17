@@ -83,7 +83,7 @@ import { silent } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])

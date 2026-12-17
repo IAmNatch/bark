@@ -10,7 +10,7 @@ import { type ArcItem, type ArcSelection, type ChromiumSelection, ShellCommand }
 import { type Html, HtmlSubscription } from "@effect/ui/html"
 import { Icon, Mark } from "./Icon.ts"
 import { send } from "./SendShellCommand.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 export const importFromArc = (selection: ArcSelection) =>
 	send(ShellCommand.cases.ImportFromArc.make({ selection }))

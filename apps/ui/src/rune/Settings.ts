@@ -8,6 +8,7 @@ import { backdropOf, type BrowserState } from "@bark/protocol"
 import { grainOpacity, shownTheme } from "../theme.ts"
 import type { Node } from "./Host.ts"
 import { backdropPaint, nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
@@ -41,9 +42,9 @@ const CONTROL_SHADOW = "0 0 0 1 ink-line;0 1 3 0 #00000014"
 const CONTROL_HOVER = { hoverFill: "ink-key" } satisfies Attributes
 const SELECTION_RING = (gap: string) => `0 0 0 2 ${gap};0 0 0 4 ink-text`
 /** `outline: 2px solid var(--text-muted); outline-offset: 2px`, shown to the keyboard only. */
-const FOCUS = "2 2 ink-muted"
+const FOCUS = numberRow("focusRing", [2, 2], "ink-muted")
 /** `box-shadow: 0 0 0 2px var(--accent)` round a field while the caret is in it: `width offset`. */
-const FIELD_FOCUS = "2 0"
+const FIELD_FOCUS = numberRow("focusRing", [2, 0])
 /**
  * A select's face as Chromium draws `.settings-select`: its padding and the 4 points the control keeps
  * inside it before the label, the room after it, and the middle of the chevron from the end.
@@ -117,7 +118,7 @@ const recipes = new Map<string, Attributes>(
 		"settings-section": part(
 			{ layout: "row", gap: 10, height: ROW_HEIGHT, inset: [0, 8, 0, 8], radius: 11, size: 13.5 },
 			// `hot`: the tile in it tilts while the pointer is on the row.
-			{ focusRing: "1 1 ink-muted", hot: "1" },
+			{ focusRing: numberRow("focusRing", [1, 1], "ink-muted"), hot: "1" },
 		),
 		"settings-section-name": part({}, { shrink: "1" }),
 		"settings-nav-profile": part(
@@ -234,7 +235,7 @@ const recipes = new Map<string, Attributes>(
 		// `.settings-theme-delete`: shown while the pointer is on its card.
 		"settings-theme-delete": part(
 			{ width: 20, height: 20, radius: 10, align: "center", justify: "center" },
-			{ pin: "- 4 4 -", fill: "#00000094", color: "#ffffff", reveal: "1" },
+			{ pin: numberRow("pin", [null, 4, 4, null]), fill: "#00000094", color: "#ffffff", reveal: "1" },
 		),
 		"settings-profile-icon": part(
 			{
@@ -383,7 +384,7 @@ export function settingsStyle(
 			...CONTROL_HOVER,
 			pressScale: "0.96",
 			focusRing: FOCUS,
-			select: SELECT_FACE.join(" "),
+			select: numberRow("select", SELECT_FACE),
 			chosen: chosen?.label() ?? "",
 			sizer: options.map((option) => option.label()).join("\n"),
 		})
@@ -443,7 +444,7 @@ export function settingsStyle(
 		}
 	}
 	// `.settings-nav { border-right }`, drawn from the panel beside it, over the navigation's wash.
-	if (has("settings-panel")) a.before = `-1 0 - 0 1 - - ${DIVIDER}`
+	if (has("settings-panel")) a.before = numberRow("before", [-1, 0, null, 0, 1, null, null], DIVIDER)
 	if (has("settings-nav-head")) {
 		a.height = String(frame.header)
 		if (frame.compact) style({ justify: "center", inset: [0, 0, 0, 0] })
@@ -486,7 +487,7 @@ export function settingsStyle(
 		// larger, and tilted.
 		if (inside("settings-section")) {
 			set(inside("selected") ? { turn: "-4", scale: "1.06" } : { turn: "0", scale: "1" })
-			a.hotPose = "1.06 -4"
+			a.hotPose = numberRow("hotPose", [1.06, -4])
 		}
 	}
 	if (has("icon") && inside("settings-tile")) {
@@ -571,9 +572,9 @@ export function settingsStyle(
 		// The chosen one is ringed. The others keep the hairline, which lies over the theme's picture.
 		if (n.parent?.has("selected")) a.shadows = SELECTION_RING(SURFACE)
 		else {
-			a.after = `0 0 0 0 - - 9 #00000000 1 ${DIVIDER}`
+			a.after = numberRow("after", [0, 0, 0, 0, null, null, 9], "#00000000", "1", DIVIDER)
 			// `.settings-segment:hover .settings-window { box-shadow: 0 0 0 2px var(--line) }`.
-			a.groupBox = "-2 -2 -2 -2 - - 11 #00000000 2 ink-line"
+			a.groupBox = numberRow("groupBox", [-2, -2, -2, -2, null, null, 11], "#00000000", "2", "ink-line")
 		}
 		if (state) set(themed(shownTheme(state).backdrop))
 	}
@@ -623,7 +624,14 @@ export function settingsStyle(
 		if (theme && state) set(themed(backdropOf(theme, state.appearance)))
 		// The chosen one is ringed. The others keep a hairline, which lies over the theme's picture.
 		if (n.parent?.parent?.has("selected")) a.shadows = SELECTION_RING("ink-palette")
-		else a.after = `0 0 0 0 - - 9 #00000000 0.5 #00000024|#ffffff2e`
+		else
+			a.after = numberRow(
+				"after",
+				[0, 0, 0, 0, null, null, 9],
+				"#00000000",
+				"0.5",
+				"#00000024|#ffffff2e",
+			)
 	}
 	if (has("icon") && inside("settings-theme-delete")) set({ width: "12", height: "12", color: "#ffffff" })
 
@@ -666,7 +674,7 @@ export function settingsStyle(
 		// A range input as Chromium draws one under `accent-color`: 16 tall, an 8 point track.
 		delete a.grow
 		delete a.radius
-		set({ width: "140", height: "16", slider: "8 16" })
+		set({ width: "140", height: "16", slider: numberRow("slider", [8, 16]) })
 		// Chromium's greys, in the theme's ink on its palette, and fainter while it is disabled, under the
 		// rule's `opacity`.
 		delete a.opacity
@@ -695,8 +703,8 @@ export function settingsStyle(
 	// `.settings-app-icon.selected .settings-app-icon-picture::after`: the two rings round the chosen one.
 	if (has("settings-app-icon-picture") && inside("selected"))
 		set({
-			before: `0 0 0 0 - - 15 #00000000 2 ink-text`,
-			after: `2 2 2 2 - - 13 #00000000 2 ink-palette`,
+			before: numberRow("before", [0, 0, 0, 0, null, null, 15], "#00000000", "2", "ink-text"),
+			after: numberRow("after", [2, 2, 2, 2, null, null, 13], "#00000000", "2", "ink-palette"),
 		})
 	if (n.tag === "img" && inside("settings-app-icon-picture")) set({ width: "52", height: "52" })
 	if (has("icon") && inside("settings-app-icon-check"))

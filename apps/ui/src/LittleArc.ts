@@ -28,7 +28,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, firstGlyph } from "./tabs.ts"
 import { wordsOf } from "./Toast.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const LittleArcProps = Schema.Struct({ id: LittleArcId })
 

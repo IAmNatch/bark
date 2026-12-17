@@ -4,7 +4,7 @@
  * the check appears; Rune draws the burst round the button's centre (`.spark`, `motion::burst`).
  */
 import type { Html } from "@effect/ui/html"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const RAYS = 8
 

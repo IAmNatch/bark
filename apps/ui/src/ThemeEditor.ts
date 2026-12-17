@@ -43,7 +43,7 @@ import {
 	padPointOf,
 	shownTheme,
 } from "./theme.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const isNativeControl = Schema.is(
 	Schema.Struct({

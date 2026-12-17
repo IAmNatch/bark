@@ -27,7 +27,8 @@
 //! - `yields`: a line that fades out over its last points while its hover group is pointed at,
 //!   when a part follows it there (`mask-image` on the line under a button that appears).
 use super::contract::cls;
-use super::{Id, Item, Tree, paint};
+use super::contract::rows::{self as forms, Format};
+use super::{Id, Item, Tree, paint, rows};
 use rune::{Color, El, Spring, col};
 use std::sync::LazyLock;
 
@@ -67,16 +68,13 @@ pub(super) fn pointer_group(el: El, hover: Option<Color>) -> El {
     el.hover(hover.unwrap_or(Color::BLACK.alpha(1. / 4096.)))
 }
 
-fn numbers<const N: usize>(value: &str) -> [Option<f32>; N] {
-    let mut parts = value.split(' ').map(|v| v.parse::<f32>().ok());
-    std::array::from_fn(|_| parts.next().flatten())
-}
-
 impl Tree {
     /// `round`: the part it belongs to keeps circular arcs, and so does this.
-    fn pseudo_box(&self, spec: &str, round: bool) -> El {
-        let [left, top, right, bottom, width, height, radius] = numbers(spec);
-        let mut words = spec.split(' ').skip(7);
+    /// `None` for a `spec` that is not the row `form` says (`rows.rs`).
+    fn pseudo_box(&self, form: Format<7>, spec: &str, round: bool) -> Option<El> {
+        let row = rows::attr::<f32, 7>(form, Some(spec))?;
+        let [left, top, right, bottom, width, height, radius] = row.numbers;
+        let mut words = row.words.into_iter();
         let mut el = col().pin(left, top, right, bottom).inert().a11y_hidden();
         if let Some(w) = width {
             el = el.w(w)
@@ -109,30 +107,34 @@ impl Tree {
             }
             el = self.elevate(el, token, dark)
         }
-        el
+        Some(el)
     }
 
     pub(super) fn pseudo(&self, mut el: El, item: &Item, id: Id, reduced: bool) -> El {
         let attr = |key: &str| item.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        for key in ["before", "after", "groupBox"] {
-            if let Some(spec) = attr(key) {
-                // A ring round a circle is a circle, whatever its own size.
-                let round = item.round() || item.corner().is_some_and(|corner| !corner.continuous);
-                let mut drawn = self.pseudo_box(spec, round).key(format!("{id}-{key}"));
+        let boxes =
+            [("before", forms::BEFORE), ("after", forms::AFTER), ("groupBox", forms::GROUP_BOX)];
+        for (key, form) in boxes {
+            // A ring round a circle is a circle, whatever its own size.
+            let round = || item.round() || item.corner().is_some_and(|corner| !corner.continuous);
+            if let Some(spec) = attr(key)
+                && let Some(drawn) = self.pseudo_box(form, spec, round())
+            {
+                let mut drawn = drawn.key(format!("{id}-{key}"));
                 if key == "groupBox" {
                     drawn = drawn.group_opacity(0., 1.);
                 }
                 el = el.child(drawn);
             }
         }
-        if let Some(spec) = attr("metal") {
-            let [outset, radius, width] = numbers(spec);
+        if let Some(row) = rows::attr::<f32, 3>(forms::METAL, attr("metal")) {
+            let [outset, radius, width] = row.numbers;
             if let (Some(outset), Some(radius), Some(width), Some(color)) = (
                 outset,
                 radius,
                 width,
-                spec.split(' ').nth(3).and_then(|v| self.tint(v)),
+                row.words.first().and_then(|v| self.tint(v)),
             ) {
                 let edge = Some(-outset);
                 el = el.child(
@@ -235,8 +237,9 @@ impl Tree {
         let siblings = self.nodes.get(&parent).map(|node| node.children.as_slice());
         if let Some(spec) = attr("between")
             && siblings.and_then(<[Id]>::first) != Some(&child.id)
+            && let Some(drawn) = self.pseudo_box(forms::BETWEEN, spec, child.round())
         {
-            el = el.child(self.pseudo_box(spec, child.round()).key(format!("{}-between", child.id)));
+            el = el.child(drawn.key(format!("{}-between", child.id)));
         }
         if let Some(room) = attr("yields").and_then(|v| v.parse::<f32>().ok())
             && siblings.and_then(<[Id]>::last) != Some(&child.id)
@@ -269,7 +272,8 @@ impl Tree {
                     [(0., line), (1. - 1. / RAMP, line.alpha(0.))],
                 ));
         }
-        if let Some([Some(scale), Some(degrees)]) = attr("hotPose").map(numbers)
+        if let Some([scale, degrees]) =
+            rows::attr::<f32, 2>(forms::HOT_POSE, attr("hotPose")).map(|row| row.all())
             && self.hot == Some(parent)
             && !self.dragging
         {
@@ -712,11 +716,5 @@ mod tests {
         press(&mut rt, Key::Tab, false);
         assert_eq!(typed(&mut rt, "c"), Vec::<String>::new());
         assert_eq!(rt.state.edits[&2].text, "c");
-    }
-
-    #[test]
-    fn a_spec_leaves_free_edges_and_sizes_out() {
-        assert_eq!(numbers::<4>("0 6 - 6"), [Some(0.), Some(6.), None, Some(6.)]);
-        assert_eq!(numbers::<3>("-2"), [Some(-2.), None, None]);
     }
 }

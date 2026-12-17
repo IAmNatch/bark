@@ -2,7 +2,8 @@
 //! states the DOM and ARIA give a part on the web (`Semantics.ts`) and sends them as attributes.
 //! This hands them to Rune, whose AccessKit tree is what VoiceOver reads.
 use super::contract::cls;
-use super::{HashMap, Id, Item, fields};
+use super::contract::rows as forms;
+use super::{HashMap, Id, Item, fields, rows};
 use rune::{El, LiveRegion};
 
 /// ARIA's roles that Rune knows, as the `'static` names it takes. Any other role is a plain box.
@@ -126,8 +127,7 @@ pub(super) fn placed(
 
 /// `meter`, "now min max": a slider's or a progress bar's number between its ends.
 fn meter(value: &str) -> Option<[f64; 3]> {
-    let mut numbers = value.split(' ').map(|v| v.parse::<f64>().ok());
-    Some([numbers.next()??, numbers.next()??, numbers.next()??])
+    rows::attr::<f64, 3>(forms::METER, Some(value)).map(|row| row.all())
 }
 
 /// How a part is drawn, which decides what Rune would make of it with no role.

@@ -15,7 +15,7 @@ import {
 	themePaint,
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
-import { DECLARED, NativeClass } from "./native-contract.ts"
+import { DECLARED, NativeClass } from "../native-contract.ts"
 import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
@@ -257,6 +257,22 @@ export const runeHost = (
 			else referrers.delete(node)
 		} else if (NAMING.has(name)) renamed(node.parent)
 	}
+	// A kept child's parts wait out of the tree in a container of their own (`createContainer`): the native
+	// side forgets them while they wait, and they are drawn afresh when the child is written again.
+	const containers = new WeakSet<Node>()
+	const parked = (node: Node) => {
+		for (let n: Node | undefined = node; n; n = n.parent) if (containers.has(n)) return true
+		return false
+	}
+	const revive = (node: Node) => {
+		node.item = undefined
+		node.style = undefined
+		dirty.add(node)
+		noted(node, "id")
+		const reference = [...REFERENCES].find((name) => node.attrs.has(name))
+		if (reference !== undefined) noted(node, reference)
+		node.children.forEach(revive)
+	}
 	const remove = (node: Node) => {
 		const parent = node.parent
 		if (!parent) return
@@ -342,7 +358,7 @@ export const runeHost = (
 		const update = (node: Node) => {
 			if (!dirty.has(node)) return
 			if (node.parent && dirty.has(node.parent)) update(node.parent)
-			if (!dirty.delete(node)) return
+			if (!dirty.delete(node) || parked(node)) return
 			if (
 				surface &&
 				(node.has(NativeClass.obPart) || node.has(NativeClass.obDots) || node.has("ob-tick"))
@@ -471,16 +487,24 @@ export const runeHost = (
 		},
 		insertBefore(parent, node, ref) {
 			if (node === ref) return
+			const waited = node.parent !== undefined && parked(node.parent)
 			remove(node)
-			detached.delete(node)
+			// Into a container, it leaves the native tree as a part taken away does.
+			if (!parked(parent)) detached.delete(node)
 			node.parent = parent
 			if (ref) parent.children.splice(parent.children.indexOf(ref), 0, node)
 			else parent.children.push(node)
 			dirty.add(parent)
 			dirty.add(node)
 			renamed(parent)
+			if (waited && !parked(parent)) revive(node)
 		},
 		remove,
+		createContainer() {
+			const container = new Node(serial++, "container")
+			containers.add(container)
+			return container
+		},
 		parentOf: (node) => node.parent,
 		nextOf(node) {
 			const siblings = node.parent?.children

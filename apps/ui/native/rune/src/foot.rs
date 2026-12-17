@@ -16,7 +16,8 @@
 //! - `pretty`: the room a text has, in points. It wraps as `text-wrap: pretty` does, a little
 //!   narrower where that keeps its last word from a line of its own. A word in place of the
 //!   room leaves its width to the layout: the text only breaks so (`fields::breaks`).
-use super::{Id, Item, Tree, paint};
+use super::contract::rows as forms;
+use super::{Id, Item, Tree, paint, rows};
 use rune::color::{srgb_decode, srgb_encode};
 use rune::text::measure;
 use rune::{AnimExt, Color, Curve, Easing, El, LoopSpec, Shadow, Spring, TextStyle, col};
@@ -106,7 +107,9 @@ impl Tree {
 
     /// A child of a `pile`, put in its place in the stack.
     pub(super) fn piled(&self, el: El, pile: &Item, child: Id) -> El {
-        let Some([card, peek, gap]) = pile.attrs.get("pile").and_then(|v| numbers(v)) else {
+        let pile_row =
+            rows::attr::<f32, 3>(forms::PILE, pile.attrs.get("pile").map(String::as_str));
+        let Some([card, peek, gap]) = pile_row.map(|row| row.all()) else {
             return el;
         };
         let count = pile.children.len();
@@ -176,7 +179,9 @@ impl Tree {
         let id = item.id;
         let attr = |key: &str| item.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        if let Some([card, peek, gap]) = attr("pile").and_then(numbers) {
+        if let Some([card, peek, gap]) =
+            rows::attr::<f32, 3>(forms::PILE, attr("pile")).map(|row| row.all())
+        {
             let count = item.children.len();
             let rest = pile_height(card, peek, count);
             el = el.h(rest);

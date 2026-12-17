@@ -26,7 +26,7 @@ import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-ex
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const EnginePromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
