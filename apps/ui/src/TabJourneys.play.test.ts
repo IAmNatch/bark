@@ -122,7 +122,7 @@ it("moves a folder with its tab, rejects a parent cycle and keeps the tab on rem
 		}),
 	))
 
-it("routes window shortcuts to the displayed tab and toggles the sidebar from both controls", () =>
+it("routes window shortcuts to the displayed tab and toggles the sidebar from its button and ⌘S", () =>
 	withBrowserPlay(({ app, memory }, browser) =>
 		Effect.gen(function* () {
 			const id = browser.openTab("https://pins.example/", true, "Today")
@@ -142,6 +142,9 @@ it("routes window shortcuts to the displayed tab and toggles the sidebar from bo
 			expect(browser.state().sidebarVisible).toBe(true)
 			yield* app.expect(button("Hide Sidebar")).toHaveAttribute("aria-expanded", "true")
 		}),
+		// The Mac's layout, wherever the test runs: navigation in the sidebar's top row, not a top bar.
+		"Memory",
+		{ desktop: { drawsWindowButtons: false } },
 	))
 
 it("drops a split into Pinned as a pair, then detaches only the pane made a Favorite", () =>
