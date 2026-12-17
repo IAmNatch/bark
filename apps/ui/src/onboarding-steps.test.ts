@@ -120,6 +120,21 @@ describe("the steps a launch has", () => {
 })
 
 describe("what the Arc step brings", () => {
+	it("counts Favorites once per selected space, even with no pinned tabs", () => {
+		const shared = {
+			...library,
+			archived: 0,
+			spaces: library.spaces.map((space) => ({ ...space, favoriteIds: ["f1"] })),
+		}
+		const left = leftOf({ tabs: true, signIns: false, extensions: false }, shared)
+		const selection = selectionOf(left, shared)
+		expect(selection.spaceIds).toEqual(["work", "bare"])
+		expect(importLabelOf(selection, shared)).toBe("Import 4 Tabs")
+		const justBare = selectionOf({ ...left, leftSpaces: ["work"] }, shared)
+		expect(importLabelOf(justBare, shared)).toBe("Import 1 Tab")
+		expect(selectionOf({ ...left, leftFavorites: true }, shared).spaceIds).toEqual(["work"])
+	})
+
 	it("brings everything while all three are ticked", () => {
 		const selection = selectionOf(
 			leftOf({ tabs: true, signIns: true, extensions: true }, library),

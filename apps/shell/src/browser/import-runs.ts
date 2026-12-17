@@ -9,6 +9,7 @@ import type { LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { placeInPath } from "@bark/browser-state/pinned"
 import {
 	ArcImport,
+	arcSpaceHasTabs,
 	type ArcImportStep,
 	type ArcItem,
 	type ArcLibrary,
@@ -244,8 +245,8 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 	 * Brings over what the user chose from Arc, in this order: a profile for each chosen space that has
 	 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies, into each profile a space goes
 	 * to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
-	 * Favorites as Favorites of the profile on screen, and each space's pinned tabs as Pinned and Today
-	 * tabs as Today of its own profile, in the background, skipping what each already has; last, Arc's
+	 * Favorites by Arc profile, and each space's pinned tabs as Pinned and Today tabs as Today of its own
+	 * profile, in the background, skipping what each already has; last, Arc's
 	 * Archive into each profile's (`archiveHomes`). Each part that fails is a problem the sheet lists;
 	 * the rest still comes over.
 	 */
@@ -253,12 +254,10 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 		const scanned = arcImport.progress()
 		if (!Predicate.isTagged(scanned, "Ready") || arcImport.importing() || current().private) return
 		const library: ArcLibrary = scanned.library
-		// Favorites, and a space no profile is named after, go to the profile on screen now, even if
-		// another is switched to meanwhile.
+		// Remember the profile on screen when import started, even if it changes meanwhile.
 		const target = current()
 		const chosen = library.spaces.filter(
-			(space) =>
-				selection.spaceIds.includes(space.id) && (space.pinned.length > 0 || space.today.length > 0),
+			(space) => selection.spaceIds.includes(space.id) && arcSpaceHasTabs(space, selection.favorites),
 		)
 		const homes = spaceHomes(
 			chosen,
@@ -270,11 +269,18 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 		const homeOf = (spaceId: string): Profile => homes.get(spaceId) ?? made.get(spaceId) ?? target
 		const withCookies = selection.cookies && library.cookies !== null
 		const extensionsChosen = library.extensions.filter(({ id }) => selection.extensionIds.includes(id))
-		const usesTarget = chosen.length === 0 || (selection.favorites && library.favorites.length > 0)
+		// Arc's sign-ins and extensions still come from Default. Sharing Favorites must not
+		// add the profiles created for Favorites-only spaces to those destinations.
+		const withTabs = chosen.filter((space) => space.pinned.length > 0 || space.today.length > 0)
+		const usesTarget =
+			withTabs.length === 0 ||
+			(selection.favorites &&
+				library.favorites.length > 0 &&
+				!chosen.some((space) => space.favoriteIds !== undefined))
 		const existingHomes = [
 			...new Set([
 				...(usesTarget ? [target] : []),
-				...chosen.flatMap((space) => homes.get(space.id) ?? []),
+				...withTabs.flatMap((space) => homes.get(space.id) ?? []),
 			]),
 		]
 		const total =
@@ -284,7 +290,7 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 					count + extensionsChosen.filter(({ id }) => !owner.session.extensions.has(id)).length,
 				0,
 			) +
-			newSpaces.length * extensionsChosen.length +
+			withTabs.filter((space) => homes.get(space.id) === null).length * extensionsChosen.length +
 			1 +
 			(selection.archive ? 1 : 0)
 		let finished = 0
@@ -327,7 +333,7 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 				publish()
 			}
 			const homesNow = [
-				...new Set([...(usesTarget ? [target] : []), ...chosen.map((space) => homeOf(space.id))]),
+				...new Set([...(usesTarget ? [target] : []), ...withTabs.map((space) => homeOf(space.id))]),
 			]
 			let cookies = 0
 			if (withCookies) {
@@ -391,9 +397,11 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 				}
 				// Arc's folders come over as folders, each made when its first tab comes.
 				const folders = new Map<string, FolderId>()
-				for (const { space, pinned: items, today: todayItems } of plan.spaces) {
+				for (const { space, favorites: shared, pinned: items, today: todayItems } of plan.spaces) {
 					const owner = homeOf(space.id)
 					if (!profiles.includes(owner)) continue
+					for (const item of shared) addSleepingTab(owner, "Favorite", pinnedFromArc(item))
+					favorites += shared.length
 					const added = items.map((item) => {
 						const tab = addSleepingTab(owner, "Pinned", pinnedFromArc(item))
 						owner.dispatch({
