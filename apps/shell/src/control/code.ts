@@ -73,7 +73,9 @@ const wrap = (code: string, tags: ReadonlyArray<string>) => `(async () => {
 		throw error
 	}])))
 	const sleep = async (ms) => {
-		const answer = await call(${JSON.stringify(SLEEP)}, { ms })
+		// As the page's own timer took it: what is not a finite number is no wait.
+		const wait = Number(ms)
+		const answer = await call(${JSON.stringify(SLEEP)}, { ms: Number.isFinite(wait) ? wait : 0 })
 		if (!answer.ok) throw new Error(answer.reason + ": " + answer.message)
 	}
 	return await (async () => {

@@ -765,6 +765,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const showToast = toasts.show
 		const showZoom = toasts.showZoom
 		const hideToast = toasts.hide
+		/** The palette's search suggestions (`browser/search-suggestions.ts`), made before the overlay, which stops them. */
+		const searchSuggestions = yield* makeSearchSuggestions({
+			prefs,
+			isPrivate: () => profile.private,
+			currentOverlay: () => overlays.current(),
+			overlayPage: () => overlayView.page,
+			runFork,
+		})
+
 		/** The overlay and its view (`browser/overlay.ts`). */
 		const overlays = makeOverlay({
 			cell,
@@ -3091,15 +3100,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Effect.map((went) => went.every(Boolean)),
 				Effect.withSpan("Browser.letPagesGoForQuit"),
 			)
-		})
-
-		/** The palette's search suggestions (`browser/search-suggestions.ts`). */
-		const searchSuggestions = yield* makeSearchSuggestions({
-			prefs,
-			isPrivate: () => profile.private,
-			currentOverlay: overlays.current,
-			overlayPage: () => overlayView.page,
-			runFork,
 		})
 
 		/** The "isn't responding" question (`browser/hang-questions.ts`). */

@@ -236,13 +236,19 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 				if (cmd.op === "createUi" || cmd.op === "ui" || cmd.op === "message" || cmd.op === "resource")
 					return
 				// Encoded through the schema the native side decodes (`transport.ts`): a command that is not one
-				// is said here, and goes no further.
+				// is said here, and goes no further. A page that was never asked for fails here, as the native
+				// side would have said, so its view does not wait for it.
 				const encoded = encodeCommand(cmd)
-				if (Exit.isFailure(encoded))
-					return console.error(
-						`Bark did not send ${name} an invalid ${cmd.op} command`,
-						encoded.cause,
-					)
+				if (Exit.isFailure(encoded)) {
+					console.error(`Bark did not send ${name} an invalid ${cmd.op} command`, encoded.cause)
+					if (cmd.op === "create")
+						translate({
+							_tag: "Failed",
+							id: cmd.id,
+							message: `Bark could not ask ${name} for the page`,
+						})
+					return
+				}
 				const created = cmd.op === "create" ? adapter?.create?.(cmd) : undefined
 				if (cmd.op === "dispose") adapter?.dispose?.(cmd.id)
 				write(JSON.stringify({ ...created, ...encoded.value, ...stamp }))

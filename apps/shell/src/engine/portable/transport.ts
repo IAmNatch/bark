@@ -15,7 +15,7 @@ import type {
  * What the shell says down a native line, as schemas: the shell encodes every command and request through
  * them before it is written (`native.ts`), and the native sides decode the same fields, strictly
  * (`command.rs` in `bark-chromium`, `Pages.swift`). `commands.test.ts` writes one line of each, as the line
- * carries it, to `native/chromium/tests/commands.jsonl`, which `bark-chromium`'s tests decode: a field
+ * carries it, to `native/chromium/tests/commands.ndjson`, which `bark-chromium`'s tests decode: a field
  * renamed on one side and not the other fails there.
  */
 
