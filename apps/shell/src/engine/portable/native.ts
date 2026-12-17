@@ -138,6 +138,11 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 			Resigned: chromeEvents.dispatch,
 			Sight: chromeEvents.dispatch,
 			Shortcut: chromeEvents.dispatch,
+			// ⌃ let go after ⌃⇥ (the tab switcher goes to its card), a Use Both key the page had first, and
+			// the keys a window records for a shortcut: each its window's (`windows.ts`).
+			ShortcutToPage: chromeEvents.dispatch,
+			ControlReleased: chromeEvents.dispatch,
+			Keys: chromeEvents.dispatch,
 			Close: chromeEvents.dispatch,
 		},
 		constVoid,

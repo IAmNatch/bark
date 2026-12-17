@@ -516,8 +516,13 @@ mod tests {
         use sys::cef_window_open_disposition_t as D;
         let tab = WindowOpenDisposition::from(D::CEF_WOD_NEW_FOREGROUND_TAB);
         let popup = WindowOpenDisposition::from(D::CEF_WOD_NEW_POPUP);
+        // Linux makes every popup a tab (`wants_window`).
+        let windows = !cfg!(target_os = "linux");
         assert!(!wants_window(tab, Some(&features(None, None, false))));
-        assert!(wants_window(tab, Some(&features(Some(460), None, true))));
-        assert!(wants_window(popup, None));
+        assert_eq!(
+            wants_window(tab, Some(&features(Some(460), None, true))),
+            windows
+        );
+        assert_eq!(wants_window(popup, None), windows);
     }
 }
