@@ -445,7 +445,7 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 	if (has("favorite-gap")) attrs.dash = `1.5 ${ink("line")} 3 3`
 
 	// A tab a drag carries stays in its place faded, its card on the pointer (`.lifted`).
-	if ((has("tab") || has("favorite")) && has("lifted")) attrs.opacity = "0.35"
+	if ((has("tab") || has("favorite") || has("split-part")) && has("lifted")) attrs.opacity = "0.35"
 	if (has("tab")) {
 		attrs.fades = "1"
 		if (!has("split-row") && !has("live-folder-item")) attrs.hot = "1"
