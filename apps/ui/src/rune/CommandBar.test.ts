@@ -22,13 +22,13 @@ const helpers = ({ overlay, action }: Flow) => {
 		)
 	return {
 		parts,
-		pill: () => parts("palette-scope-pill")[0]?.attrs,
-		highlighted: () => parts("highlighted")[0]?.attrs.label ?? "",
+		pill: () => parts("ts-searchField-token").find((each) => each.attrs.hidden === undefined)?.attrs,
+		highlighted: () => parts("current")[0]?.attrs.label ?? "",
 		/** Clicks the result row whose words include `text`. */
 		clickRow: (text: string) =>
 			Effect.gen(function* () {
 				const row = yield* waitForPatch(() => {
-					const found = parts("palette-row").find((each) => each.attrs.label?.includes(text))
+					const found = parts("ts-item-control").find((each) => each.attrs.label?.includes(text))
 					if (found === undefined) throw new Error("No row of " + text)
 					return found
 				})
@@ -37,7 +37,7 @@ const helpers = ({ overlay, action }: Flow) => {
 		open: () =>
 			Effect.gen(function* () {
 				action("NewTab")
-				yield* waitForPatch(() => expect(parts("palette-layer")[0]?.attrs.states).toContain("open"))
+				yield* waitForPatch(() => expect(parts("ts-sheet")[0]?.attrs.states).toContain("open"))
 			}),
 	}
 }
@@ -49,7 +49,7 @@ it("narrows to this profile's tabs with % and Tab, and leaves them with Escape",
 				const { parts, pill, open } = helpers(flow)
 				yield* open()
 				yield* flow.fill(FIELD, "%")
-				yield* waitForPatch(() => expect(parts("palette-scope-hint")).toHaveLength(1))
+				yield* waitForPatch(() => expect(parts("ts-searchField-trailing")).toHaveLength(1))
 				flow.capture("01-percent-offers-tabs")
 				yield* flow.press(FIELD, "Tab")
 				yield* waitForPatch(() => expect(pill()).toBeDefined())
@@ -57,7 +57,7 @@ it("narrows to this profile's tabs with % and Tab, and leaves them with Escape",
 				yield* flow.press(FIELD, "Escape")
 				yield* waitForPatch(() => expect(pill()).toBeUndefined())
 				// Escape left the scope, not the palette: it is still open, on its field, for another Escape.
-				expect(parts("palette-layer")[0]?.attrs.states).toContain("open")
+				expect(parts("ts-sheet")[0]?.attrs.states).toContain("open")
 				expect(flow.browser.state().overlay?._tag).toBe("Palette")
 				yield* flow.press(FIELD, "Escape")
 				yield* waitForPatch(() => expect(flow.browser.state().overlay).toBeNull())
@@ -96,12 +96,12 @@ it("searches a site in its colour after its keyword and Tab", () =>
 				const { parts, pill, open } = helpers(flow)
 				yield* open()
 				yield* flow.fill(FIELD, "you")
-				yield* waitForPatch(() => expect(parts("palette-scope-hint")).toHaveLength(1))
+				yield* waitForPatch(() => expect(parts("ts-searchField-trailing")).toHaveLength(1))
 				flow.capture("04-youtube-offered")
 				yield* flow.press(FIELD, "Tab")
 				yield* waitForPatch(() => expect(pill()?.fill).toBe("#FF0000"))
 				yield* flow.fill(FIELD, "lofi beats")
-				yield* waitForPatch(() => expect(parts("palette-row")).toHaveLength(1))
+				yield* waitForPatch(() => expect(parts("ts-item-control")).toHaveLength(1))
 				flow.capture("05-youtube-search")
 				yield* flow.press(FIELD, "Enter")
 				yield* waitForPatch(() => {
@@ -134,7 +134,7 @@ it("asks before it shows the engine's suggestions, then lists them", () =>
 		(flow) =>
 			Effect.gen(function* () {
 				const { parts, open, clickRow } = helpers(flow)
-				const rows = () => parts("palette-row").map((row) => row.attrs.label ?? "")
+				const rows = () => parts("ts-item-control").map((row) => row.attrs.label ?? "")
 				yield* open()
 				yield* flow.fill(FIELD, "green tea")
 				yield* waitForPatch(() => expect(rows().join(" ")).toContain("Show suggestions from Google"))
@@ -171,7 +171,7 @@ it("searches a keyword added in Settings after it and Tab", () =>
 				yield* flow.press(FIELD, "Tab")
 				yield* waitForPatch(() => expect(pill()).toBeDefined())
 				yield* flow.fill(FIELD, "crash on launch")
-				yield* waitForPatch(() => expect(parts("palette-row")).toHaveLength(1))
+				yield* waitForPatch(() => expect(parts("ts-item-control")).toHaveLength(1))
 				flow.capture("10-keyword-search")
 			}),
 		{ pins: 1 },
@@ -182,7 +182,7 @@ it("puts the page picked for the text first, and deletes it with ⌥⌘⌫", () 
 		(flow) =>
 			Effect.gen(function* () {
 				const { parts, highlighted, open, clickRow } = helpers(flow)
-				const rows = () => parts("palette-row").map((row) => row.attrs.label ?? "")
+				const rows = () => parts("ts-item-control").map((row) => row.attrs.label ?? "")
 				yield* open()
 				yield* flow.fill(FIELD, "recipe")
 				yield* waitForPatch(() => expect(rows().join(" ")).toContain("Bread recipe"))

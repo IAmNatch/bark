@@ -329,18 +329,21 @@ it("keeps the palette query focused while a visible completion is accepted and c
 		expect(projected(patches).get(field)?.attrs).toMatchObject({ navigate: "1", autofocus: "1" })
 		expect(projected(patches).get(field)?.attrs.completion).toBeUndefined()
 		doc.input({ id: field, kind: "input", value: "exam" })
-		await waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-searchField-rest")).toBeDefined())
 		const items = projected(patches)
 		expect(items.get(field)?.attrs.completion).toBe("ple.org")
-		expect(items.get(doc.find("palette-completion")!)?.attrs).toMatchObject({ absolute: "1", inert: "1" })
+		expect(items.get(doc.find("ts-searchField-completion")!)?.attrs).toMatchObject({
+			absolute: "1",
+			inert: "1",
+		})
 		// `white-space: pre`: the typed part and the rest keep every space, as the field over them does.
-		for (const part of ["palette-typed", "palette-rest"]) {
+		for (const part of ["ts-searchField-typed", "ts-searchField-rest"]) {
 			const [text] = items.get(doc.find(part)!)?.children ?? []
 			expect(items.get(text!)?.attrs.pre).toBe("1")
 		}
 		doc.input({ id: field, kind: "keydown", value: "Tab" })
 		await waitFor(() => expect(projected(patches).get(field)?.attrs.value).toBe("example.org"))
-		expect(doc.find("palette-completion")).toBeUndefined()
+		expect(doc.find("ts-searchField-completion")).toBeUndefined()
 		expect(projected(patches).get(field)?.attrs.completion).toBeUndefined()
 	} finally {
 		doc.dispose()
@@ -488,7 +491,7 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("palette-detail")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-item-detail")).toBeDefined())
 		const items = new Map<number, Patch["put"][number]>()
 		// SAFETY: the fixture records the patches this host serialized for the native process.
 		for (const line of patches)
@@ -502,10 +505,14 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 			)
 		const label = (item: Patch["put"][number] | undefined) =>
 			item?.children.map((id) => items.get(id)).find((child) => child?.tag === "text")
-		expect(named("palette")?.attrs).toMatchObject({ fill: "ink-palette", shadow: "palette", panel: "1" })
-		expect(named("palette-backdrop")?.attrs.fill).toBe("scrim")
-		expect(label(named("palette-detail"))?.attrs).toMatchObject({ color: "ink-muted", size: "13" })
-		expect(label(named("palette-title"))?.attrs.color).toBe("ink-text")
+		expect(named("ts-sheet-panel")?.attrs).toMatchObject({
+			fill: "ink-palette",
+			shadow: "palette",
+			panel: "1",
+		})
+		expect(named("ts-sheet-backdrop")?.attrs.fill).toBe("scrim")
+		expect(label(named("ts-item-detail"))?.attrs).toMatchObject({ color: "ink-muted", size: "13" })
+		expect(label(named("ts-item-title"))?.attrs.color).toBe("ink-text")
 		const cap = all.find((item) => item.tag === "kbd")
 		// A key in the palette's hints: its own, larger cap.
 		expect(cap?.attrs).toMatchObject({ height: "22", minWidth: "22", fill: "ink-text@0.04" })
@@ -529,10 +536,10 @@ it("names a replaced selection an insertion, so the palette keeps completing wha
 		await waitFor(() => expect(doc.find("example.org/1")).toEqual(field))
 		// Typed over the whole query: shorter than before, and still typing.
 		doc.input({ id: field, kind: "input", value: "exam", inputType: "insertText" })
-		await waitFor(() => expect(doc.find("palette-rest")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-searchField-rest")).toBeDefined())
 		doc.input({ id: field, kind: "input", value: "exa", inputType: "deleteContentBackward" })
 		await waitFor(() => expect(doc.find("exa")).toEqual(field))
-		expect(doc.find("palette-rest")).toBeUndefined()
+		expect(doc.find("ts-searchField-rest")).toBeUndefined()
 	} finally {
 		doc.dispose()
 	}

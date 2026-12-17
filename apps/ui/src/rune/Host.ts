@@ -4,6 +4,9 @@ import { attachWidget, type Launch, type WidgetNode } from "./Widgets.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
 import { isImportPart } from "./Imports.ts"
 import { Html, HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
+import { tesseraPart, tesseraStates } from "./TesseraStyles.ts"
+import { wrapHost } from "../tessera/host.ts"
 import { Equal, Layer, Schema } from "effect"
 import { grainOpacity } from "../theme.ts"
 import {
@@ -168,8 +171,9 @@ function project(
 
 	// The part it is and its states, which the native host does not read but a test or the smoke run finds
 	// it by, as it did by its classes.
-	if (node.part !== undefined) attrs.part = node.part
-	const states = node.attrs.get(STATES)
+	const part = node.part ?? tesseraPart(node)
+	if (part !== undefined) attrs.part = part
+	const states = node.attrs.get(STATES) ?? tesseraStates(node)
 	if (states !== undefined) attrs.states = states
 	for (const name of ["class", "title", "disabled", "draggable", "value", "tabindex"]) {
 		const value = node.attrs.get(name)
@@ -793,6 +797,8 @@ export const runeHost = (
 		requestSubmit: () => false,
 		showPicker: () => false,
 	})
+	// Tessera screens (`ts:*`) on this host: their primitives build the parts it draws (`tessera/`).
+	const tessera = wrapHost(host, html)
 	const dividerIndex = (id: number) => {
 		const n = live.get(id)
 		return n?.parent ? n.parent.children.filter((c) => c.has(NativeClass.splitDivider)).indexOf(n) : -1
@@ -835,6 +841,7 @@ export const runeHost = (
 				if (
 					!n.has(name) &&
 					n.part !== name &&
+					n.item?.attrs.part !== name &&
 					n.item?.attrs.label !== name &&
 					n.item?.attrs.value !== name
 				)
@@ -846,7 +853,8 @@ export const runeHost = (
 			return undefined
 		},
 		layer: Layer.mergeAll(
-			Renderer.layer(host),
+			Renderer.layer(tessera.host),
+			Layer.succeed(UI.Host, tessera.commands),
 			Layer.succeed(Html.Host, html),
 			Layer.succeed(HtmlSubscription.GlobalEvents, globalEvents),
 		),

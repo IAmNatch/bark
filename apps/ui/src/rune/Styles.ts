@@ -163,9 +163,6 @@ const recipes = new Map<string, ShellStyle>(
 			foreground: "muted",
 			hover: "hover",
 		},
-		"mod-command-space": { expand: true },
-		"mod-command-header": { inset: [0, 12, 0, 12] },
-		"mod-command-owner": { foreground: "muted" },
 		"mod-titlebar": {
 			layout: "row",
 			height: 44,
@@ -638,7 +635,6 @@ const MOD_GLYPHS: ReadonlyArray<readonly [(part: Part) => boolean, number, ("acc
 	[selector(".mod-provider > .icon-key"), 18, "accent"],
 	[selector(".mod-provider > *"), 14, "muted"],
 	[selector(".mod-expand > *"), 13],
-	[selector(".mod-command-header > *"), 12, "muted"],
 ]
 
 /** What the attributes the recipe made say beyond it, before what the part inherits. */
@@ -650,9 +646,6 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(".mod-header > .live-folder-name, .mod-provider > span:not(.icon)", { grow: "1" }),
 	dress(".mod-list > .mod-row", { "padding-left": "24" }),
 	dress(".mod-row > text", { wrap: "1", anywhere: "1", lines: "2" }),
-	dress(".mod-command-header", { ruleBottom: "ink-line" }),
-	dress(".mod-command-owner, .mod-command-header > strong", { shrink: "1" }),
-	dress(".mod-command-header > strong", { weight: "700" }),
 	dress(".mod-strip", { maxWidth: "240", shrink: "1", clip: "1" }),
 	dress(".new-tab-mods", { ruleTop: "ink-line", maxHeight: "185", scroll: "1" }),
 	dress(".window-button", (part, a) => {

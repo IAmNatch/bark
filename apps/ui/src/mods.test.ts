@@ -18,9 +18,17 @@ import { SendShellCommand } from "./SendShellCommand.ts"
 import { PaletteNoDeps } from "./Palette.ts"
 import { SettingsNoDeps } from "./Settings.ts"
 import { WaitForExit } from "./overlay-exit.ts"
+import { tesseraTestHost } from "./tessera/test-host.ts"
 import { testBrowser, TestHtmlHost, testShell } from "./test-shell.ts"
 import { catalog, searchStore, storeManifest } from "./mods/store.ts"
 import weather from "./mods/weather.json"
+
+const paletteLayer = (sent: Array<ShellCommand>) =>
+	Layer.mergeAll(
+		tesseraTestHost().pipe(Layer.provideMerge(TestHtmlHost)),
+		WaitForExit.layer,
+		SendShellCommand.layer,
+	).pipe(Layer.provideMerge(testShell(sent)))
 
 const settingsLayer = (sent: Array<ShellCommand>) =>
 	Layer.mergeAll(TestHost.layer(), TestHtmlHost, WaitForExit.layer, SendShellCommand.layer).pipe(
@@ -165,7 +173,7 @@ it("opens a named command, detaches it, and restores the palette query on Back",
 		root.send({ _tag: "ChangedBrowserState", state, now: 0 })
 		yield* TestHost.settle
 		expect(root.text()).toContain(manifest.name)
-		root.send({ _tag: "UpdatedQuery", value: "pomodoro", inputType: "insertText" })
+		root.send({ _tag: "ChangedQuery", value: "pomodoro", rev: 1, edit: 0, inserting: true })
 		yield* TestHost.settle
 		expect(root.text()).toContain("Track focus sessions")
 		root.send({ _tag: "ClickedResult", index: 1 })
@@ -187,8 +195,8 @@ it("opens a named command, detaches it, and restores the palette query on Back",
 		expect(sent[2]).toEqual({ _tag: "BackModCommand" })
 		root.send({ _tag: "ChangedBrowserState", state, now: 0 })
 		yield* TestHost.settle
-		expect(root.model()?.query).toBe("pomodoro")
-	}).pipe(Effect.scoped, Effect.provide(settingsLayer(sent)), Effect.runPromise)
+		expect(root.model()?.query.text).toBe("pomodoro")
+	}).pipe(Effect.scoped, Effect.provide(paletteLayer(sent)), Effect.runPromise)
 })
 
 it("keeps installing and opening the official extension separate from adding its mod", () => {
