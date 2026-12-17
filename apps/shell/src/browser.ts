@@ -45,6 +45,7 @@ import { makePinnedFolders } from "./browser/pinned-folders.ts"
 import { makeSleepAndArchive } from "./browser/sleep-and-archive.ts"
 import { makeShortcuts } from "./browser/shortcuts.ts"
 import { makeSearchSuggestions } from "./browser/search-suggestions.ts"
+import { makeHangQuestions } from "./browser/hang-questions.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionSupported,
@@ -3188,9 +3189,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		})
 
-		/** The "isn't responding" question showing for a tab, by tab, which goes once its page answers again. */
-		const hangQuestions = new Map<TabId, Fiber.Fiber<void>>()
-
 		/** The palette's search suggestions (`browser/search-suggestions.ts`). */
 		const searchSuggestions = yield* makeSearchSuggestions({
 			prefs,
@@ -3200,41 +3198,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			runFork,
 		})
 
-		/**
-		 * A page on screen that stopped answering asks whether to wait for it or kill it, as Chrome's "Page
-		 * Unresponsive" does. Chromium only notices a page hang when it is sent input, so a tab in the
-		 * background is never asked about. Wait gives it longer, and it is asked about again if it still hangs;
-		 * Kill Page ends its renderer, and the tab shows the page crashed, with Reload. A host that cannot end
-		 * a renderer reloads the page in a new one instead.
-		 */
-		const askAboutHang = (open: OpenTab, contents: Page) => {
-			if (hangQuestions.has(open.id) || tearingDown()) return
-			// Gone from screen as it hung: Chromium is told to wait, and asks again if input finds it still stuck.
-			if (!isShown(open.id)) return contents.answerHang("Wait")
-			const title = titleOf(open)
-			const question = desktop
-				.ask(window, {
-					kind: "Warning",
-					message: "This page isn't responding",
-					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or kill it.`,
-					buttons: ["Wait", "Kill Page"],
-					defaultButton: 0,
-					cancelButton: 0,
-				})
-				.pipe(
-					Effect.map((button) => {
-						if (open.contents !== contents) return
-						contents.answerHang(button === 1 ? "Kill" : "Wait")
-					}),
-					Effect.ensuring(Effect.sync(() => hangQuestions.delete(open.id))),
-				)
-			const asking = runFork(question)
-			// One answered at once is over already, and must not keep the next hang from being asked about.
-			if (asking.pollUnsafe() === undefined) hangQuestions.set(open.id, asking)
-		}
-
-		/** Takes the question away: the page answers again, crashed, or is gone. */
-		const stopAskingAboutHang = (id: TabId) => hangQuestions.get(id)?.interruptUnsafe()
+		/** The "isn't responding" question (`browser/hang-questions.ts`). */
+		const hangQuestions = yield* makeHangQuestions({
+			window: () => window,
+			isShown,
+			tearingDown,
+			runFork,
+		})
+		const stopAskingAboutHang = hangQuestions.stop
 
 		/** Sets what is wrong with the tab's page, and lays the tabs out again so the UI's page shows for it. */
 		const setProblem = (open: OpenTab, problem: PageProblem | null) => {
@@ -4227,7 +4198,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								setProblem(open, PageProblem.cases.LoadFailed.make({ code, description }))
 							}
 						}),
-					Unresponsive: () => Effect.sync(() => askAboutHang(open, contents)),
+					Unresponsive: () => Effect.sync(() => hangQuestions.ask(open, contents)),
 					Responsive: () => Effect.sync(() => stopAskingAboutHang(open.id)),
 					// A crashed page asks nothing any more; reloading it starts afresh.
 					RendererGone: ({ crashed }) =>
