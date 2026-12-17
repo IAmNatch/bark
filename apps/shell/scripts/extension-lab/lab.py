@@ -198,7 +198,7 @@ def chromium(proc, path, item, manifest, server, result):
         return send("agent", 1, action="protocol", method=method)
 
     def popup():
-        send("create", 3, "Ready", popup="1")
+        send("create", 3, "Ready", popup=True)
         send("navigate", 3, "Finish", url=origin + manifest["action"]["default_popup"].lstrip("/"))
         time.sleep(0.65)
         return js(3, POPUP)
@@ -232,7 +232,7 @@ def chromium(proc, path, item, manifest, server, result):
     result["stage"] = "document"
 
     def probe():
-        send("create", 2, "Ready", popup="1")
+        send("create", 2, "Ready", popup=True)
         send("navigate", 2, "Finish", url=origin + "manifest.json")
         return js(2, probe_code(item, manifest, server))
 

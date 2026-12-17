@@ -1,13 +1,14 @@
 /**
  * Settings ▸ Extensions, Privacy and About (`Settings.ts`): the parts those sections add to the ones
- * every section is made of (`rune/Settings.ts`), from the `.mod-*`, `.settings-store*`,
- * `.settings-popular*`, `.settings-about*` and `.settings-clear-foot` rules. They come after the shared
- * recipes, as those rules come after `.settings-*` in the stylesheet.
+ * every section is made of (`rune/Settings.ts`): the mod store's and editor's (`mod-*`, still classes),
+ * the store, the popular mods, About and Privacy's foot. They come after the shared recipes, and have the
+ * last word on a part they name.
  */
 import type { Node } from "./Host.ts"
 import { BOX, CARD, settingsFrame, SIDES } from "./Settings.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
+import { isSettingsPart, type SettingsPart, type SettingsRecipes } from "../settings/part.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
@@ -97,29 +98,35 @@ const recipes = new Map<string, Attributes>(
 				focusRing: numberRow("focusRing", [2, 2], "ink-muted"),
 			},
 		),
-		"settings-store": part({ margin: [0, 0, 24, 0], padding: 17 }),
-		"settings-store-head": part({ layout: "row", gap: 14 }),
-		"settings-store-text": part({ gap: 2, expand: true }),
-		"settings-store-title": part({ size: 15, weight: 650 }),
-		"settings-popular-grid": part({ gap: 8 }),
-		"settings-popular": part({ layout: "row", gap: 10, padding: 13 }),
-		"settings-clear-foot": part({ layout: "row", gap: 12 }),
-		"settings-about": part({ layout: "row", gap: 14, margin: [0, 0, 20, 0] }),
-		// `--cedar` under the mark, in the theme's hue.
-		"settings-about-mark": part(
-			{ width: 48, height: 48, radius: 12, align: "center", justify: "center" },
-			{ fill: "cedar", color: "#ffffff" },
-		),
-		"settings-about-text": part({ gap: 2 }),
-		"settings-about-name": part({ size: 16, weight: 650 }),
 	}),
 )
+
+/** The look of the Settings parts these sections add, by part. */
+const pageRecipes: SettingsRecipes<Attributes> = {
+	"settings-store": part({ margin: [0, 0, 24, 0], padding: 17 }),
+	"settings-store-head": part({ layout: "row", gap: 14 }),
+	"settings-store-text": part({ gap: 2, expand: true }),
+	"settings-store-title": part({ size: 15, weight: 650 }),
+	"settings-popular-grid": part({ gap: 8 }),
+	"settings-popular": part({ layout: "row", gap: 10, padding: 13 }),
+	"settings-about": part({ layout: "row", gap: 14, margin: [0, 0, 20, 0] }),
+	// Cedar under the mark, in the theme's hue.
+	"settings-about-mark": part(
+		{ width: 48, height: 48, radius: 12, align: "center", justify: "center" },
+		{ fill: "cedar", color: "#ffffff" },
+	),
+	"settings-about-text": part({ gap: 2 }),
+	"settings-about-name": part({ size: 16, weight: 650 }),
+}
+
+/** Privacy's foot (`clear-foot`): what it will clear, then the buttons that clear it, in a row. */
+const clearFoot = part({ layout: "row", gap: 12 })
 
 /** `repeat(auto-fill, minmax(<least>px, 1fr))` with an 8px gap: how many columns fit `width`. */
 const columnsOf = (width: number, least: number) => Math.max(1, Math.floor((width + 8) / (least + 8)))
 
 const settingsOf = (n: Node) => {
-	for (let at: Node | undefined = n; at; at = at.parent) if (at.has("settings-content")) return at
+	for (let at: Node | undefined = n; at; at = at.parent) if (at.part === "settings-content") return at
 	return undefined
 }
 
@@ -129,8 +136,10 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 	const classes = n.style?.classes ?? []
 	const has = (name: string) => classes.includes(name)
 	const inside = (name: string) => n.parent?.has(name) === true
+	const is = (part: SettingsPart) => n.part === part
+	const under = (part: SettingsPart) => n.parent?.part === part
 	const within = (name: string) => {
-		for (let at = n.parent; at && !at.has("settings-content"); at = at.parent)
+		for (let at = n.parent; at && at.part !== "settings-content"; at = at.parent)
 			if (at.has(name)) return true
 		return false
 	}
@@ -147,16 +156,20 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 	}
 	const frame = settingsFrame(w, h)
 
-	const named = classes.filter((name) => recipes.has(name))
+	const own = [
+		isSettingsPart(n.part) ? pageRecipes[n.part] : undefined,
+		n.in("clear-foot") ? clearFoot : undefined,
+		...classes.filter((name) => recipes.has(name)).map((name) => recipes.get(name)),
+	].filter((each) => each !== undefined)
 	// A part that is a button of its own kind starts from nothing, not from the shared button.
 	if (n.tag === "button" && (has("mod-listing") || has("mod-surface"))) {
 		for (const key of [...BOX, "shadow", "pressScale"]) delete a[key]
 		for (const side of SIDES) delete a["padding-" + side]
 	}
-	for (const name of named) Object.assign(a, recipes.get(name))
+	for (const each of own) Object.assign(a, each)
 
-	// `.settings-card, .settings-popular, .settings-store`: the same bordered card.
-	if (has("settings-store") || has("settings-popular")) {
+	// A popular mod and the store are on the same bordered card as a group's rows.
+	if (is("settings-store") || is("settings-popular")) {
 		style({ radius: 15 })
 		set(CARD)
 	}
@@ -168,10 +181,10 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 		if (n.children.some((child) => child.has("mod-back"))) a.align = "flex-start"
 	}
 	if (has("mod-detail")) a.width = "100%"
-	if (has("settings-store-head") && inside("mod-detail")) a.width = "100%"
-	if (has("settings-segment") && n.parent?.parent?.has("mod-tabs"))
+	if (is("settings-store-head") && inside("mod-detail")) a.width = "100%"
+	if (is("settings-segment") && n.parent?.parent?.has("mod-tabs"))
 		style({ height: 28, inset: [0, 12, 0, 12], numeric: "tabular" })
-	if (has("settings-group-title") && inside("mod-section-line")) {
+	if (is("settings-group-title") && inside("mod-section-line")) {
 		style({ size: 12, foreground: "text" })
 		set({ "margin-bottom": "0", tracking: "-0.18" })
 	}
@@ -180,8 +193,8 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 		const listings = n.children.filter((child) => child.has("mod-listing")).length
 		a.columns = String(Math.max(1, Math.min(columnsOf(frame.content, 224), listings)))
 	}
-	if (has("settings-tile") && inside("mod-listing")) style({ width: 34, height: 34, radius: 10 })
-	if (has("icon") && n.parent?.has("settings-tile") && n.parent.parent?.has("mod-listing"))
+	if (is("settings-tile") && inside("mod-listing")) style({ width: 34, height: 34, radius: 10 })
+	if (has("icon") && n.parent?.part === "settings-tile" && n.parent.parent?.has("mod-listing"))
 		set({ width: "20", height: "20" })
 	if (has("mod-copy")) a.shrink = "1"
 	if (has("mod-listing-action") && has("installed")) {
@@ -195,19 +208,19 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 		a.hoverColor = "ink-palette"
 	if (
 		has("icon") &&
-		!inside("settings-tile") &&
+		!under("settings-tile") &&
 		(inside("mod-custom") || inside("mod-back") || inside("mod-listing-action") || within("mod-detail"))
 	)
 		set({ width: "15", height: "15" })
 	if (n.attrs.get("role") === "status" && inside("mod-access")) set({ grow: "1", shrink: "1" })
-	if (has("settings-store-field") && inside("mod-site")) a["margin-top"] = "5"
+	if (is("settings-store-field") && inside("mod-site")) a["margin-top"] = "5"
 	if (n.tag === "textarea" && inside("mod-editor")) {
 		// `.boost-code-field` has drawn it. Here it is taller, and a card.
 		style({ height: 198, background: "card" })
 		// A field here is as tall as its text. What does not fit is cut off at its edge.
 		a.clip = "1"
 	}
-	if (has("settings-row-control") && inside("mod-editor")) a.justify = "end"
+	if (is("settings-row-control") && inside("mod-editor")) a.justify = "end"
 	if (has("icon") && inside("mod-empty")) set({ width: "30", height: "30" })
 	if (has("mod-surface") && n.attrs.get("aria-pressed") === "true")
 		style({ background: "card", foreground: "text" })
@@ -216,11 +229,10 @@ export function pageStyle(n: Node, a: Attributes, { width: w, height: h }: Size)
 		// `visibility: hidden`: a surface that is off keeps the room of its tick.
 		if (n.parent?.attrs.get("aria-pressed") !== "true") a.opacity = "0"
 	}
-	if (has("settings-popular-grid")) a.columns = String(columnsOf(frame.content, 230))
-	// `.settings-clear-foot > :last-child { margin-left: auto }`: the button stays at the far end.
-	if (has("settings-clear-foot"))
-		set({ align: "center", justify: n.children.length > 1 ? "between" : "end" })
+	if (is("settings-popular-grid")) a.columns = String(columnsOf(frame.content, 230))
+	// Privacy's foot keeps its buttons at the far end.
+	if (n.in("clear-foot")) set({ align: "center", justify: n.children.length > 1 ? "between" : "end" })
 	// What it will clear gives way to the two buttons beside it, and wraps.
-	if (has("settings-row-detail") && inside("settings-clear-foot")) a.shrink = "1"
-	if (has("mark") && inside("settings-about-mark")) set({ width: "34", height: "34", color: "#ffffff" })
+	if (is("settings-row-detail") && n.parent?.in("clear-foot") === true) a.shrink = "1"
+	if (has("mark") && under("settings-about-mark")) set({ width: "34", height: "34", color: "#ffffff" })
 }

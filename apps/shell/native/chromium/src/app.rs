@@ -80,6 +80,12 @@ wrap_browser_process_handler! {
                 set_profile_prefs(&global, "the global context");
             }
             widevine();
+            // Chromium's videos float in the Mac's own player (`PictureInPicture.swift`).
+            #[cfg(target_os = "macos")]
+            // SAFETY: on the main thread, with the framework loaded.
+            unsafe {
+                crate::macos::bark_chromium_picture_in_picture()
+            };
         }
 
         // In Bark's build of CEF, the tabs Chrome opens itself in a window of Bark's (`tabs.rs`). Stock

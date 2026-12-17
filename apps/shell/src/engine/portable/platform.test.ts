@@ -532,6 +532,30 @@ describe("Browser on the portable host", () => {
 				expect(browser.state().groups).toMatchObject([{ id, tabs: [second] }])
 				browser.close(second)
 				expect(browser.state().groups).toEqual([])
+				expect(browser.hasAgentGroup(id)).toBe(false)
+			}),
+		))
+	it("recognizes an empty agent group before its first tab joins and hides private groups", () =>
+		withBrowser((browser) =>
+			Effect.gen(function* () {
+				const emptyId = browser.createGroup("Research", "Purple", [])
+				expect(browser.agentState().groups).toEqual([])
+				expect(browser.hasAgentGroup(emptyId)).toBe(true)
+
+				const tab = browser.openTab("https://a.example/", false, "Today")
+				browser.addToGroup(emptyId, [tab])
+				expect(browser.agentState().groups).toMatchObject([{ id: emptyId, tabs: [tab] }])
+
+				browser.closeGroup(emptyId)
+				expect(browser.hasAgentGroup(emptyId)).toBe(false)
+
+				// Groups belonging to the Private profile stay hidden from agents.
+				const before = browser.state().activeProfileId
+				browser.runUserAction("NewPrivateProfile", "Ui")
+				while (browser.state().activeProfileId === before) yield* Effect.sleep(1)
+				const privTab = browser.openTab("https://private.example/", true, "Today")
+				const privGroup = browser.createGroup("Secret", "Gray", [privTab])
+				expect(browser.hasAgentGroup(privGroup)).toBe(false)
 			}),
 		))
 	it("restores the interleaved grid and its local page with fresh tab IDs", () => {
@@ -852,6 +876,9 @@ describe("Browser on the portable host", () => {
 				memory.emit({ _tag: "Crash", id: page.id })
 				yield* Effect.yieldNow
 				expect(browser.state().tabs.find((t) => t.id === id)?.problem?._tag).toBe("Crashed")
+				memory.emit({ _tag: "Commit", id: page.id, url, entry: "Replace" })
+				yield* Effect.yieldNow
+				expect(browser.state().tabs.find((t) => t.id === id)?.problem).toBeNull()
 				const late = browser.openTab("https://late.example/", true, "Today")
 				const pending = browser.contentsOf(late)!
 				browser.close(late)

@@ -5,7 +5,7 @@
  * agent control, updates), so the sheet and those stay one source of truth, `BrowserState`.
  *
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Settings`, as a panel like the command
- * palette's (it borrows its look and motion from `.palette-layer`), and fades away as the palette does.
+ * palette's (it borrows its look and motion from the palette layer), and fades away as the palette does.
  */
 import { BrowserState, hasOverlay, SettingsSection, supports } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -34,6 +34,8 @@ import { PrivacySettings } from "./settings/Privacy.ts"
 import { ProfilesSettings } from "./settings/Profiles.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
+import { settingsPart } from "./settings/part.ts"
+import { palettePart } from "./palette-part.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -160,29 +162,29 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 	const sections = sectionsOf(browser)
 	const at = sections.findIndex((each) => each.section === section)
 	return h.nav
-		.class("settings-nav")
+		.attrs(settingsPart("settings-nav"))
 		.attr("aria-label", "Settings")
 		.children(
 			h.div
-				.class("settings-nav-head")
+				.attrs(settingsPart("settings-nav-head"))
 				.children(
 					h.span
-						.class("settings-nav-mark")
+						.attrs(settingsPart("settings-nav-mark"))
 						.children(h.span.class("mark").attr("aria-hidden", "true")),
-					h.h2.class("settings-title").children("Settings"),
+					h.h2.attrs(settingsPart("settings-title")).children("Settings"),
 				),
 			h.div
-				.class("settings-sections")
+				.attrs(settingsPart("settings-sections"))
 				.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" })
 				.children(
 					// The web slides it with `--at` on the list. A renderer with no CSS reads the row here.
 					h.span
-						.class("settings-nav-indicator")
+						.attrs(settingsPart("settings-nav-indicator"))
 						.attrs({ "aria-hidden": "true", "data-at": String(at) }),
 					sections.map((each) =>
 						h.button
 							.ref(SectionTab.at(each.section))
-							.class("settings-section", each.section === section && "selected")
+							.attrs(settingsPart("settings-section", { selected: each.section === section }))
 							.attrs({
 								role: "tab",
 								"aria-label": each.section,
@@ -203,24 +205,26 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 							)
 							.children(
 								h.span
-									.class("settings-tile", `tile-${each.tint}`)
+									.attrs(settingsPart("settings-tile", undefined, { tint: each.tint }))
 									.children(Icon(h, each.glyph)),
-								h.span.class("settings-section-name").children(each.section),
+								h.span.attrs(settingsPart("settings-section-name")).children(each.section),
 							),
 					),
 				),
 			profile === undefined
 				? null
 				: h.button
-						.class("settings-nav-profile")
+						.attrs(settingsPart("settings-nav-profile"))
 						.attrs({
 							title: `Profiles · ${profile.name}`,
 							"aria-label": `Profiles, current profile ${profile.name}`,
 						})
 						.on("click", SettingsMessage.ClickedSection({ section: "Profiles" }))
 						.children(
-							h.span.class("settings-nav-profile-icon").children(ProfileMark(h, profile)),
-							h.span.class("settings-section-name").children(profile.name),
+							h.span
+								.attrs(settingsPart("settings-nav-profile-icon"))
+								.children(ProfileMark(h, profile)),
+							h.span.attrs(settingsPart("settings-section-name")).children(profile.name),
 						),
 		)
 }
@@ -318,36 +322,34 @@ export const SettingsNoDeps = SettingsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class(NativeClass.paletteLayer, "settings-layer")
-		return h.div
-			.class(NativeClass.paletteLayer, "settings-layer", open ? "open" : NativeClass.leaving)
-			.children(
-				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", SettingsMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.palette, NativeClass.settings)
-					.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						Nav(h, browser, model.section),
-						h.div
-							.class("settings-panel")
-							.attrs({
-								id: "settings-panel",
-								role: "tabpanel",
-								"aria-labelledby": `settings-tab-${model.section}`,
-							})
-							.children(
-								h.div
-									.class("settings-panel-head")
-									.children(
-										h.h2.class("settings-panel-title").children(model.section),
-										SheetClose(h, SettingsMessage.ClickedClose()),
-									),
-								// Give each section a fresh scroll position, also when the menu selects it.
-								Content(h, browser, model),
-							),
-					),
-			)
+		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
+		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
+			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", SettingsMessage.PressedOutside()),
+			h.div
+				.attrs(palettePart("palette", undefined, { sheet: "settings" }))
+				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					Nav(h, browser, model.section),
+					h.div
+						.attrs(settingsPart("settings-panel"))
+						.attrs({
+							id: "settings-panel",
+							role: "tabpanel",
+							"aria-labelledby": `settings-tab-${model.section}`,
+						})
+						.children(
+							h.div
+								.attrs(settingsPart("settings-panel-head"))
+								.children(
+									h.h2.attrs(settingsPart("settings-panel-title")).children(model.section),
+									SheetClose(h, SettingsMessage.ClickedClose()),
+								),
+							// Give each section a fresh scroll position, also when the menu selects it.
+							Content(h, browser, model),
+						),
+				),
+		)
 	},
 	// One channel to the pages for each sheet.
 }).pipe(Component.provide(signalsLayer, { local: true }))

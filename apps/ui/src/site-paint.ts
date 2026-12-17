@@ -31,7 +31,7 @@ const SITE_LIGHT = {
 	"drop-near": "#28120814",
 	"drop-mid": "#28120821",
 	"drop-far": "#28120838",
-	// `--palette-shadow`'s umber, which the palette's sheets cast in either scheme.
+	// The umber of the palette's shadow, which its sheets cast in either scheme.
 	shade: "#281208",
 }
 type SiteRole = keyof typeof SITE_LIGHT

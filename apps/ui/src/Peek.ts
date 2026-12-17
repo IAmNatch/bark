@@ -59,7 +59,7 @@ const Header = (h: H, page: PeekPage) => {
 			.on("click", ({ meta, ctrl }) => PeekMessage.ClickedOpenInTab({ inSourceTab: meta || ctrl }))
 			.children(Icon(h, "expand"), h.span("Open in Tab")),
 		h.button
-			.class("icon-button", "peek-close")
+			.class("icon-button")
 			.attrs({ title: "Close", "aria-label": "Close" })
 			.on("click", PeekMessage.ClickedClose())
 			.children(Icon(h, "close")),
@@ -106,8 +106,8 @@ const PeekNoDeps = PeekDef.make({
 	view: (h, model) => {
 		const open = pageOf(model.browser)
 		const page = open ?? model.leaving
-		if (page === null) return h.div.class("peek-layer")
-		return h.div.class("peek-layer", open === null && NativeClass.leaving).children(
+		if (page === null) return h.div
+		return h.div.class(open === null && NativeClass.leaving).children(
 			h.div.class(NativeClass.peekScrim).on("pointerdown", PeekMessage.PressedOutside()),
 			h.div
 				.class(NativeClass.peekCard, page.loading && "loading")

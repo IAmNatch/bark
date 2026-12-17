@@ -86,44 +86,42 @@ const originHost = (origin: string): string =>
 	URL.canParse(origin) && new URL(origin).protocol === "https:" ? new URL(origin).host : origin
 
 const Card = (h: H, prompt: Prompt, armed: boolean) =>
-	h.div
-		.class("prompt-card")
-		.children(
-			h.div
-				.class("prompt-glyphs")
-				.children(
-					prompt.permissions.map((permission) =>
-						h.span.class("site-row-icon").children(Icon(h, PERMISSION_GLYPHS[permission])),
-					),
+	h.div.children(
+		h.div
+			.class("prompt-glyphs")
+			.children(
+				prompt.permissions.map((permission) =>
+					h.span.class("site-row-icon").children(Icon(h, PERMISSION_GLYPHS[permission])),
 				),
-			h.p
-				.class("prompt-text")
-				.children(
-					h.strong.children(originHost(prompt.origin)),
-					` wants to ${promptWish(prompt.permissions, prompt.link)}`,
-				),
-			prompt.embedder !== null &&
-				h.p.class("prompt-frame").children(`In a frame on ${originHost(prompt.embedder)}`),
-			h.div
-				.class("prompt-buttons")
-				.children(
-					h.button
-						.class("prompt-button")
-						.disabled(!armed)
-						.on("click", PermissionPromptMessage.ClickedBlock())
-						.children("Block"),
-					h.button
-						.class("prompt-button")
-						.disabled(!armed)
-						.on("click", PermissionPromptMessage.ClickedAllowOnce())
-						.children("Allow Once"),
-					h.button
-						.class("prompt-button", NativeClass.primary)
-						.disabled(!armed)
-						.on("click", PermissionPromptMessage.ClickedAllow())
-						.children("Allow"),
-				),
-		)
+			),
+		h.p
+			.class("prompt-text")
+			.children(
+				h.strong.children(originHost(prompt.origin)),
+				` wants to ${promptWish(prompt.permissions, prompt.link)}`,
+			),
+		prompt.embedder !== null &&
+			h.p.class("prompt-frame").children(`In a frame on ${originHost(prompt.embedder)}`),
+		h.div
+			.class("prompt-buttons")
+			.children(
+				h.button
+					.class("prompt-button")
+					.disabled(!armed)
+					.on("click", PermissionPromptMessage.ClickedBlock())
+					.children("Block"),
+				h.button
+					.class("prompt-button")
+					.disabled(!armed)
+					.on("click", PermissionPromptMessage.ClickedAllowOnce())
+					.children("Allow Once"),
+				h.button
+					.class("prompt-button", NativeClass.primary)
+					.disabled(!armed)
+					.on("click", PermissionPromptMessage.ClickedAllow())
+					.children("Allow"),
+			),
+	)
 
 /**
  * Sends the answer to the request on screen; with none (it closed meanwhile) there is nothing to say. Only

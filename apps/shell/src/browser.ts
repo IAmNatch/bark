@@ -4242,6 +4242,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// Until the page names itself, a visit keeps the title and icon its URL had.
 					Navigated: ({ url, traversal }) =>
 						Effect.gen(function* () {
+							// A committed document replaced whatever problem (crash, load error) the tab showed.
+							setProblem(open, null)
 							// A woken page that has committed draws once it has loaded; one that never says so shows
 							// anyway by the deadline.
 							if (open.waking !== null)
@@ -6305,6 +6307,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			privateOnScreen: () => profile.private,
 			/** Whether the tab is the Private profile's, which agents cannot see. */
 			isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
+			/**
+			 * Whether the group exists and is visible to agents, including an empty group just made by
+			 * `createGroup` before its first tab arrives (which `groupsShown()` omits from the sidebar).
+			 */
+			hasAgentGroup: (id: GroupId) => {
+				const group = groups.all().find((each) => each.id === id)
+				return (
+					group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
+				)
+			},
 			window,
 			activateExtension,
 			/** Where the extension popup on screen is in the window, in points: nothing when none is. */

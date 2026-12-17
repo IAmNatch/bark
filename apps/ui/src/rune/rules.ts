@@ -105,6 +105,18 @@ export const rule = <P extends Part, Out extends object>(
 	}
 }
 
+/**
+ * A rule for the parts `test` picks, such as a declared part in some state (`part.ts`): what a selector
+ * says of classes, said of a part by its name.
+ */
+export const where = <P extends Part, Out extends object>(
+	test: (part: P) => boolean,
+	set: Partial<Out> | ((part: P, out: Out) => void),
+): Rule<P, Out> => ({
+	test,
+	apply: typeof set === "function" ? set : (_, out) => Object.assign(out, set),
+})
+
 /** A rule for every part, for what is worked out elsewhere (a tab's, the foot's, the page's own). */
 export const always = <P extends Part, Out extends object>(
 	apply: (part: P, out: Out) => void,

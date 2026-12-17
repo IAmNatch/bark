@@ -18,11 +18,11 @@ import { Html } from "@effect/ui/html"
 import { Match, Schema } from "effect"
 import { type Glyph, Icon } from "../Icon.ts"
 import { isMac } from "../keys.ts"
-import { NativeClass } from "../native-contract.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { RadioButton } from "../SheetControls.ts"
 import { shownTheme } from "../theme.ts"
 import { ActionButton, activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
+import { settingsPart } from "./part.ts"
 
 const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -52,18 +52,18 @@ const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; 
 
 const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 	const selected = theme.id === browser.themeId
-	return h.li.class("settings-theme", selected && "selected").children(
+	return h.li.attrs(settingsPart("settings-theme", { selected })).children(
 		h.button
-			.class("settings-theme-pick")
+			.attrs(settingsPart("settings-theme-pick"))
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", AppearanceMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				h.span.class(NativeClass.settingsThemeSwatch).attr("data-theme", theme.id),
-				h.span.class("settings-theme-name").children(theme.name),
+				h.span.attrs(settingsPart("settings-theme-swatch")).attr("data-theme", theme.id),
+				h.span.attrs(settingsPart("settings-theme-name")).children(theme.name),
 			),
 		theme.origin !== "Preset" &&
 			h.button
-				.class("settings-theme-delete")
+				.attrs(settingsPart("settings-theme-delete"))
 				.attrs({ "aria-label": `Delete ${theme.name}`, title: `Delete ${theme.name}` })
 				.on("click", AppearanceMessage.ClickedDeleteTheme({ id: theme.id }))
 				.children(Icon(h, "close")),
@@ -90,7 +90,7 @@ const windowOpacityDetail = (browser: BrowserState) =>
 const WindowOpacity = (h: H, browser: BrowserState) => {
 	const percent = Math.round(browser.windowOpacity * 100)
 	const unsupported = browser.windowTranslucency === "Unsupported"
-	return h.div.class("settings-range").children(
+	return h.div.attrs(settingsPart("settings-range")).children(
 		h.input
 			.attrs({
 				type: "range",
@@ -105,7 +105,10 @@ const WindowOpacity = (h: H, browser: BrowserState) => {
 			.on("input", ({ value }) =>
 				AppearanceMessage.ChangedWindowOpacity({ opacity: Number(value) / 100 }),
 			),
-		h.span.class("settings-range-value").attr("aria-hidden", "true").children(`${percent}%`),
+		h.span
+			.attrs(settingsPart("settings-range-value"))
+			.attr("aria-hidden", "true")
+			.children(`${percent}%`),
 	)
 }
 
@@ -127,49 +130,53 @@ const AppIconGroup = (h: H, browser: BrowserState) => {
 	if (!supports(browser, "AppIcon")) return null
 	const chosen = browser.appIcon
 	const icons = APP_ICONS.map(({ id }) => id)
-	return h.section.class("settings-group").children(
-		h.h3.class("settings-group-title").children("App icon"),
-		h.div.class("settings-card").children(
-			h.div.class("settings-row", "settings-app-icon-chosen").children(
+	return h.section.attrs(settingsPart("settings-group")).children(
+		h.h3.attrs(settingsPart("settings-group-title")).children("App icon"),
+		h.div.attrs(settingsPart("settings-card")).children(
+			h.div.attrs(settingsPart("settings-row", { "icon-chosen": true })).children(
 				h.img
 					.key(chosen)
-					.class("settings-app-icon-hero")
+					.attrs(settingsPart("settings-app-icon-hero"))
 					.attrs({ src: appIconPicture(chosen, browser.appearance), alt: "", draggable: "false" }),
 				h.div
-					.class("settings-row-text")
+					.attrs(settingsPart("settings-row-text"))
 					.children(
-						h.span.class("settings-row-label").children(appIconTitle(chosen)),
-						h.span.class("settings-row-detail").children("Shown in the Dock and app switcher."),
+						h.span.attrs(settingsPart("settings-row-label")).children(appIconTitle(chosen)),
+						h.span
+							.attrs(settingsPart("settings-row-detail"))
+							.children("Shown in the Dock and app switcher."),
 					),
-				h.div.class("settings-row-control").children(
+				h.div.attrs(settingsPart("settings-row-control")).children(
 					h.button
-						.class("settings-button")
+						.attrs(settingsPart("settings-button"))
 						.attrs({ disabled: chosen === "Default" ? "" : undefined })
 						.on("click", AppearanceMessage.ClickedAppIcon({ icon: "Default" }))
 						.children("Use default"),
 				),
 			),
 			h.div
-				.class("settings-app-icons")
+				.attrs(settingsPart("settings-app-icons"))
 				.attrs({ role: "radiogroup", "aria-label": "App icon" })
 				.children(
 					APP_ICONS.map(({ id, name }) =>
 						RadioButton(h, icons, id, chosen, (icon) =>
 							AppearanceMessage.ClickedAppIcon({ icon }),
 						)
-							.class("settings-app-icon", id === chosen && "selected")
+							.attrs(settingsPart("settings-app-icon", { selected: id === chosen }))
 							.attr("title", name)
 							.children(
-								h.span.class("settings-app-icon-picture").children(
+								h.span.attrs(settingsPart("settings-app-icon-picture")).children(
 									h.img.attrs({
 										src: appIconPicture(id, browser.appearance),
 										alt: "",
 										draggable: "false",
 									}),
 									id === chosen &&
-										h.span.class("settings-app-icon-check").children(Icon(h, "check")),
+										h.span
+											.attrs(settingsPart("settings-app-icon-check"))
+											.children(Icon(h, "check")),
 								),
-								h.span.class("settings-app-icon-name").children(name),
+								h.span.attrs(settingsPart("settings-app-icon-name")).children(name),
 							),
 					),
 				),
@@ -229,19 +236,21 @@ export const AppearanceSettings = AppearanceDef.make({
 			]),
 			AppIconGroup(h, browser),
 			profile?.private === true
-				? h.p.class("settings-intro").children("Private browsing always uses its own dark theme.")
-				: h.section.class("settings-group").children(
+				? h.p
+						.attrs(settingsPart("settings-intro"))
+						.children("Private browsing always uses its own dark theme.")
+				: h.section.attrs(settingsPart("settings-group")).children(
 						h.h3
-							.class("settings-group-title")
+							.attrs(settingsPart("settings-group-title"))
 							.children(`Theme for ${profile?.name ?? "this profile"}`),
 						h.ul
-							.class("settings-themes")
+							.attrs(settingsPart("settings-themes"))
 							.attrs({ role: "list", "aria-label": "Themes" })
 							.children(
 								pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser)),
 							),
 						h.div
-							.class("settings-group-foot")
+							.attrs(settingsPart("settings-group-foot"))
 							.children(
 								ActionButton(
 									h,

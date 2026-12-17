@@ -165,13 +165,23 @@ const functionName = (fn: Node, parent: Node | undefined) => {
 	return isNode(id) && id.type === "Identifier" && typeof id.name === "string" ? id : undefined
 }
 
+/** How many times each identifier name appears in `program`, so checking callers is O(1). */
+const identifierCounts = (program: Node | undefined) => {
+	const counts = new Map<string, number>()
+	if (!program) return counts
+	walk(program, (each) => {
+		if (each.type === "Identifier" && typeof each.name === "string")
+			counts.set(each.name, (counts.get(each.name) ?? 0) + 1)
+	})
+	return counts
+}
+
 /**
  * Why `node` never runs, as far as its file shows, or nothing: in a branch whose condition is always the
  * other way (`if (false)`, `false && …`), after a statement that always leaves its block (an early
  * `return`), or in a named function nothing in the file names.
  */
-const unreachable = (node: Node, around: ReadonlyArray<Node>) => {
-	const [program] = around
+const unreachable = (node: Node, around: ReadonlyArray<Node>, identifiers: ReadonlyMap<string, number>) => {
 	const chain = [...around, node]
 	for (let at = 1; at < chain.length; at++) {
 		const parent = chain[at - 1]
@@ -199,13 +209,8 @@ const unreachable = (node: Node, around: ReadonlyArray<Node>) => {
 		}
 		if (FUNCTIONS.has(child.type)) {
 			const id = functionName(child, parent)
-			if (id) {
-				let named = false
-				walk(program, (each) => {
-					if (each !== id && each.type === "Identifier" && each.name === id.name) named = true
-				})
-				if (!named) return `in ${String(id.name)}, which nothing calls`
-			}
+			if (id && typeof id.name === "string" && (identifiers.get(id.name) ?? 0) <= 1)
+				return `in ${id.name}, which nothing calls`
 		}
 	}
 	return undefined
@@ -236,13 +241,15 @@ export interface Site {
 
 /** Each function a file calls by name, with where. */
 export const callSites = (file: string, source: string) => {
+	const program = parse(file, source).program
+	const identifiers = identifierCounts(isNode(program) ? program : undefined)
 	const found = new Map<string, Array<Site>>()
-	walk(parse(file, source).program, (node, around) => {
+	walk(program, (node, around) => {
 		if (node.type !== "CallExpression" || !isNode(node.callee)) return
 		if (node.callee.type !== "Identifier" || typeof node.callee.name !== "string") return
 		const sites = found.get(node.callee.name) ?? []
 		sites.push({
-			unreachable: unreachable(node, around),
+			unreachable: unreachable(node, around, identifiers),
 			shownOnly: underVisibility(node, around, source),
 		})
 		found.set(node.callee.name, sites)
@@ -252,8 +259,10 @@ export const callSites = (file: string, source: string) => {
 
 /** Each string a file holds, a literal or a template's text, with where. */
 export const stringSites = (file: string, source: string) => {
+	const program = parse(file, source).program
+	const identifiers = identifierCounts(isNode(program) ? program : undefined)
 	const found: Array<Site & { readonly text: string }> = []
-	walk(parse(file, source).program, (node, around) => {
+	walk(program, (node, around) => {
 		const text =
 			node.type === "Literal" && typeof node.value === "string"
 				? node.value
@@ -263,7 +272,7 @@ export const stringSites = (file: string, source: string) => {
 		if (text !== undefined)
 			found.push({
 				text,
-				unreachable: unreachable(node, around),
+				unreachable: unreachable(node, around, identifiers),
 				shownOnly: underVisibility(node, around, source),
 			})
 	})

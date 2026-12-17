@@ -270,7 +270,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				return
 			}
 			const { text, glyph } = wordsOf(toast, state.platform === "darwin")
-			// The toast's own colours on the web (`.toast-pill`): the theme's inks on the site surface.
+			// The toast's colours: the theme's inks on the site surface.
 			const paint = themePaint(paintEnvironment(state))
 			const next = JSON.stringify({
 				...base,

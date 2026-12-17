@@ -20,7 +20,7 @@ compile() {
     -emit-object -emit-module -module-name "$name" -I "$modules/host" \
     -emit-module-path "$modules/$dir/$name.swiftmodule" -o "$out/$name.o" "$@"
 }
-compile host BarkHost "$mac"/{Host,Commands,Icons,Dialogs,Headless,OwnApp,Handoff}.swift
+compile host BarkHost "$mac"/{Host,Commands,Icons,Dialogs,Headless,OwnApp,Handoff,PictureInPicture}.swift
 compile pages BarkPages "$engine"/{Pages,PageEngine,Agent,Popups,WebKitIdentity,Extensions,ExtensionPolicy}.swift
 compile desktop BarkDesktop "$mac"/{AppHost,Desktop,Windows,Menu,Sight}.swift
 compile renderer BarkRune "$renderer"/{Window,Intro,Toast,LinkPreview,Surface,Frames,Reader,Pointer}.swift
@@ -29,7 +29,8 @@ flags=()
 if [ "$chromium" = chromium ]; then
   echo "cargo:rerun-if-changed=$mac/../chromium/Pages.swift"
   echo "cargo:rerun-if-changed=$mac/../chromium/Popups.swift"
-  compile chromium BarkChromium "$mac/../chromium"/{Pages,Popups}.swift
+  echo "cargo:rerun-if-changed=$mac/../chromium/PictureInPicture.swift"
+  compile chromium BarkChromium "$mac/../chromium"/{Pages,Popups,PictureInPicture}.swift
   objects+=("$out/BarkChromium.o")
   flags=(-I "$modules/chromium" -D CHROMIUM)
 fi

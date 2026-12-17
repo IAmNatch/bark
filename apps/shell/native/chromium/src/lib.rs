@@ -538,6 +538,13 @@ struct Page {
     /// A reload asked for while it changed the script (`fromOrigin` or not), made once the new one is in:
     /// pausing blocking on a site reloads the page, which must run without the script.
     blocking_reload: Option<bool>,
+    /// Whether the shell has it drawn dark (`AutoDark`), which its frames in other processes are told too.
+    dark: bool,
+    /// Whether Bark turned on attaching its frames in other processes (`frames_auto_attach`), whose
+    /// sessions it hears come and go from then on. Chromium announces a frame once while it stays on.
+    attaching: bool,
+    /// The DevTools sessions of its frames in other processes (`Target.attachedToTarget`) while attached.
+    frames: HashSet<String>,
 
     _observer: Option<Registration>,
 }

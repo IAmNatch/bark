@@ -20,6 +20,7 @@ import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { SyncSettings } from "../SyncSettings.ts"
 import { ActionButton as ActionButtonOf, Group, Page } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { settingsPart } from "./part.ts"
 
 const ProfilesMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
@@ -78,14 +79,14 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Profil
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
 	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	return h.div.class("settings-row", "settings-profile", active && "active").children(
+	return h.div.attrs(settingsPart("settings-row", { active })).children(
 		h.span
-			.class("settings-profile-icon")
+			.attrs(settingsPart("settings-profile-icon"))
 			.attr("data-theme", profile.themeId)
 			.children(ProfileMark(h, profile)),
-		h.div.class("settings-row-text").children(
+		h.div.attrs(settingsPart("settings-row-text")).children(
 			h.input
-				.class("settings-profile-name")
+				.attrs(settingsPart("settings-profile-name"))
 				.attrs({
 					type: "text",
 					"aria-label": `Name of ${profile.name}`,
@@ -103,7 +104,7 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Profil
 				)
 				.on("blur", ProfilesMessage.BlurredProfileName()),
 			h.span
-				.class("settings-row-detail")
+				.attrs(settingsPart("settings-row-detail"))
 				.children(
 					(profile.private
 						? ["Cleared when you close this profile or quit Bark"]
@@ -113,15 +114,15 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Profil
 						.join(" · "),
 				),
 		),
-		h.div.class("settings-row-control").children(
+		h.div.attrs(settingsPart("settings-row-control")).children(
 			active
-				? h.span.class("settings-status").children(Icon(h, "check"), "Active")
+				? h.span.attrs(settingsPart("settings-status")).children(Icon(h, "check"), "Active")
 				: h.button
-						.class("settings-button")
+						.attrs(settingsPart("settings-button"))
 						.on("click", ProfilesMessage.ClickedProfile({ id: profile.id }))
 						.children("Switch"),
 			h.button
-				.class("settings-icon-button")
+				.attrs(settingsPart("settings-icon-button"))
 				.attrs({
 					"aria-label": `More for ${profile.name}`,
 					title: profile.private ? "Close Private Profile" : "Icon, colour and delete",
@@ -136,7 +137,7 @@ const Profiles = (h: H, browser: BrowserState, model: ProfilesModel) => {
 	const mac = isMac(browser)
 	return [
 		h.p
-			.class("settings-intro")
+			.attrs(settingsPart("settings-intro"))
 			.children(
 				`Each profile keeps its own tabs, history, sign-ins and extensions. Swipe the sidebar or press ${shortcutText("⌃1", mac)}–${shortcutText("⌃9", mac)} to switch.`,
 			),
@@ -146,7 +147,7 @@ const Profiles = (h: H, browser: BrowserState, model: ProfilesModel) => {
 			browser.profiles.map((profile) => ProfileRow(h, profile, browser, model.nameDraft)),
 		),
 		h.div
-			.class("settings-group-foot")
+			.attrs(settingsPart("settings-group-foot"))
 			.children(ActionButton(h, browser, "NewProfile", "New profile", true)),
 		browser.sync && SyncSettings(h, { key: browser.activeProfileId, props: browser.sync }),
 	]
