@@ -174,22 +174,29 @@ const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
 }
 
 const ExtensionTile = (h: H, extension: Extension) =>
-	h.div.class("site-extension").children(
-		h.button
-			.class("site-tile")
-			.attrs({ "aria-label": extension.name, title: extension.name })
-			.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
-			.children(h.img.attrs({ alt: "" })),
-		h.button
-			.class("site-pin", extension.pinned && "pinned")
-			.attrs({
-				"aria-label": `Show ${extension.name} in the Address Bar`,
-				"aria-pressed": ariaFlag(extension.pinned),
-				title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
-			})
-			.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
-			.children(Icon(h, "pin")),
-	)
+	h.div
+		.key(extension.id)
+		.class("site-extension")
+		.children(
+			h.button
+				.class("site-tile")
+				.attrs({ "aria-label": extension.name, title: extension.name })
+				.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
+				.children(
+					extension.icon !== undefined
+						? h.img.attrs({ src: extension.icon, alt: "" })
+						: Icon(h, "puzzle"),
+				),
+			h.button
+				.class("site-pin", extension.pinned && "pinned")
+				.attrs({
+					"aria-label": `Show ${extension.name} in the Address Bar`,
+					"aria-pressed": ariaFlag(extension.pinned),
+					title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
+				})
+				.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
+				.children(Icon(h, "pin")),
+		)
 
 const Extensions = (h: H, browser: BrowserState) =>
 	h.section.children(
