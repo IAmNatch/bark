@@ -214,6 +214,16 @@ const cefFramework = (stock: string) => {
 	if (!fetched.success) process.exit(fetched.exitCode || 1)
 	return fetched.stdout.toString().trim()
 }
+/**
+ * `--ship` (`bun run build`, which the app is packed from) builds the native process as Bark ships it,
+ * without the offscreen tools the tests, the smoke run's input and the benchmark replay Rune with
+ * (`--fixture`, `--stream`: the `offscreen` feature). Every other build has them.
+ */
+const ship = process.argv.includes("--ship")
+const features = [
+	...(process.platform === "win32" ? ["windows-bootstrap"] : []),
+	...(ship ? [] : ["offscreen"]),
+]
 run([
 	"cargo",
 	"build",
@@ -223,7 +233,8 @@ run([
 	"../ui/native/rune/Cargo.toml",
 	"--target-dir",
 	target,
-	...(process.platform === "win32" ? ["--example", "bark_windows", "--features", "windows-bootstrap"] : []),
+	...(process.platform === "win32" ? ["--example", "bark_windows"] : []),
+	...(features.length > 0 ? ["--features", features.join(",")] : []),
 	...(chromium ? [] : ["--no-default-features"]),
 ])
 if (windows) {
@@ -285,7 +296,7 @@ if (desktopSmoke) {
 	unlock()
 	run([executable("smoke")])
 } else if (smoke) {
-	await compile("src/macos/main.ts", "smoke-main", true)
+	await compile("src/macos/smoke.ts", "smoke-main", true)
 	// The launcher is the trial's, not Bark's: Bun runs it as it is, and it starts the compiled shell.
 	const launcher = await Bun.build({ entrypoints: ["src/engine/trial/launcher.ts"], target: "bun" })
 	if (!launcher.success) throw new AggregateError(launcher.logs)

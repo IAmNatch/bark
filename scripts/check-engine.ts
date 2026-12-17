@@ -15,7 +15,16 @@ const roots = [
 ]
 const layer = (file: string) => {
 	if (file.startsWith("packages/mod-ui/examples/") && file.endsWith(".bark.json")) return "mod-ui"
-	if (file === "apps/shell/src/macos/main.ts" || file === "apps/shell/src/desktop/main.ts") return "entry"
+	if (
+		file === "apps/shell/src/macos/main.ts" ||
+		file === "apps/shell/src/macos/smoke.ts" ||
+		file === "apps/shell/src/macos/platform.ts" ||
+		file === "apps/shell/src/desktop/main.ts"
+	)
+		return "entry"
+	// The smoke run's checks of Bark on Rune: only its entry point provides them, and nothing of the shell
+	// imports them.
+	if (file.startsWith("apps/shell/src/smoke/")) return "rune-smoke"
 	// Where the running executable's files are: every layer of the shell that reads them finds them here.
 	if (file === "apps/shell/src/app-directory.ts") return "app-directory"
 	// The model fuzzer (`docs/fuzzing.md`) drives the browser over the memory engines, as the play tests and
@@ -62,6 +71,7 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	// Trials run the browser against the engines a build really has, as the host does: they wire Chromium's
 	// adapter beside the memory host's WebKit, and the smoke launcher asks the macOS build which it has.
 	["trial", ["browser", "portable", "engine", "adapter/chromium", "desktop"]],
+	["rune-smoke", ["host", "trial", "browser", "portable", "engine", "rune", "ui"]],
 	["integration-test", ["test-host", "browser", "portable", "trial", "ui", "rune"]],
 ])
 const errors: string[] = []
