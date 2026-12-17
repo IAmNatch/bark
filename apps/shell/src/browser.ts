@@ -4060,6 +4060,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// Until the page names itself, a visit keeps the title and icon its URL had.
 					Navigated: ({ url, traversal }) =>
 						Effect.gen(function* () {
+							// A committed document replaced whatever problem (crash, load error) the tab showed.
+							setProblem(open, null)
 							// A woken page that has committed draws once it has loaded; one that never says so shows
 							// anyway by the deadline.
 							if (open.waking !== null)

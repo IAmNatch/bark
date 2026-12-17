@@ -1,0 +1,66 @@
+name: Set up Rust, Cargo cache, and CEF cache
+description: Installs stable Rust, sets shared Cargo env vars, and caches Cargo registry/artifacts and Chromium Embedded Framework.
+
+inputs:
+    components:
+        description: Space-separated rustup components to install (e.g. "clippy")
+        required: false
+        default: ""
+    targets:
+        description: Space-separated rustup targets to install (e.g. "aarch64-apple-darwin")
+        required: false
+        default: ""
+    cache-prefix:
+        description: Cache key prefix for Cargo artifacts
+        required: false
+        default: cargo
+    fallback-prefix:
+        description: Optional secondary cache prefix to restore from (e.g. "cargo" for release jobs)
+        required: false
+        default: ""
+    target-paths:
+        description: Newline-separated extra target paths to cache alongside Cargo's registry
+        required: false
+        default: ""
+    cache-cef:
+        description: Whether to cache Chromium Embedded Framework builds
+        required: false
+        default: "true"
+
+runs:
+    using: composite
+    steps:
+        - name: Install Rust
+          shell: bash
+          run: |
+              args=(--profile minimal)
+              for component in ${{ inputs.components }}; do args+=(--component "$component"); done
+              for target in ${{ inputs.targets }}; do args+=(--target "$target"); done
+              rustup toolchain install stable "${args[@]}"
+              rustup default stable
+              {
+                  echo "CARGO_TERM_COLOR=always"
+                  echo "CARGO_INCREMENTAL=0"
+                  echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2 | tr -d '\r')"
+              } >> "$GITHUB_ENV"
+        - name: Cache Cargo
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  ~/.cargo/registry/index
+                  ~/.cargo/registry/cache
+                  ~/.cargo/git/db
+                  ${{ inputs.target-paths }}
+              key: ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
+              restore-keys: |
+                  ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-
+                  ${{ inputs.fallback-prefix && format('{0}-{1}-{2}-{3}-', inputs.fallback-prefix, runner.os, runner.arch, env.RUST_VERSION) || '' }}
+        - name: Cache Chromium
+          if: inputs.cache-cef == 'true'
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: |
+                  apps/shell/dist/rune/cef
+                  apps/shell/dist/cef-builds
+              key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock', 'apps/shell/native/chromium/Cargo.lock', 'chromium/cef-build.json') }}
+              restore-keys: cef-${{ runner.os }}-${{ runner.arch }}-

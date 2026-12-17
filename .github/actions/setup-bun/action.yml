@@ -1,0 +1,25 @@
+name: Set up Bun and install dependencies
+description: Installs the Bun version from package.json, caches Bun packages, and optionally installs workspace dependencies.
+
+inputs:
+    install:
+        description: Whether to run `bun install --frozen-lockfile`
+        required: false
+        default: "true"
+
+runs:
+    using: composite
+    steps:
+        - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+          with:
+              bun-version-file: package.json
+        - name: Cache Bun packages
+          uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          with:
+              path: ~/.bun/install/cache
+              key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+              restore-keys: bun-${{ runner.os }}-
+        - name: Install dependencies
+          if: inputs.install == 'true'
+          shell: bash
+          run: bun install --frozen-lockfile

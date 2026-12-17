@@ -5,21 +5,22 @@ on:
         branches: [main]
     pull_request:
         branches: [main]
+    workflow_dispatch:
 
 permissions:
     contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     check:
         runs-on: ubuntu-latest
         timeout-minutes: 15
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              with:
-                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: ./.github/actions/setup-bun
             # The cef crate, chromium/cef-build.json and scripts/build-cef.sh name the same CEF.
             - name: CEF versions
               run: scripts/check-cef-versions.sh
@@ -30,14 +31,14 @@ jobs:
               run: bun run check:promises
             - name: Page features
               run: bun run check:page-features
-            - name: Type check
-              run: bun run typecheck
             - name: Format
               run: bun run format:check
             - name: Lint
               run: bun run lint
             - name: Unused files, dependencies and exports
               run: bun run knip
+            - name: Type check
+              run: bun run typecheck
             - name: Test
               run: bun run test:once
             # Bark itself builds only on macOS (`bun run build`); this builds the landing page and the CLI.
@@ -50,31 +51,18 @@ jobs:
     rust:
         runs-on: ubuntu-22.04
         timeout-minutes: 30
-        # Not required until a run shows the tests pass on Linux; then drop this.
-        continue-on-error: true
-        env:
-            CARGO_TERM_COLOR: always
-            CARGO_INCREMENTAL: 0
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - name: Install CEF's libraries
               run: |
                   sudo apt-get update
                   sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2
-            - name: Install Rust
-              run: rustup update stable --no-self-update
-            - name: Cache Cargo and CEF
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+            - uses: ./.github/actions/setup-rust
               with:
-                  path: |
-                      ~/.cargo/registry/index
-                      ~/.cargo/registry/cache
-                      ~/.cargo/git/db
-                      apps/shell/dist/rune/cef
-                  key: cargo-linux-${{ hashFiles('apps/shell/native/chromium/Cargo.lock') }}
-                  restore-keys: cargo-linux-
+                  cache-prefix: cargo-ci
+                  target-paths: apps/shell/dist/rune/release
             - name: bark-chromium tests
               run: |
-                  cargo test --release --locked --no-run --manifest-path apps/shell/native/chromium/Cargo.toml
+                  cargo test --release --locked --no-run --target-dir apps/shell/dist/rune --manifest-path apps/shell/native/chromium/Cargo.toml
                   cef=$(dirname "$(find apps/shell/dist/rune/cef -name libcef.so -print -quit)")
-                  LD_LIBRARY_PATH="$cef" cargo test --release --locked --manifest-path apps/shell/native/chromium/Cargo.toml
+                  LD_LIBRARY_PATH="$cef" cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/shell/native/chromium/Cargo.toml

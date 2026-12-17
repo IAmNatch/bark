@@ -571,6 +571,9 @@ describe("Browser on the portable host", () => {
 				memory.emit({ _tag: "Crash", id: page.id })
 				yield* Effect.yieldNow
 				expect(browser.state().tabs.find((t) => t.id === id)?.problem?._tag).toBe("Crashed")
+				memory.emit({ _tag: "Commit", id: page.id, url, entry: "Replace" })
+				yield* Effect.yieldNow
+				expect(browser.state().tabs.find((t) => t.id === id)?.problem).toBeNull()
 				const late = browser.openTab("https://late.example/", true, "Today")
 				const pending = browser.contentsOf(late)!
 				browser.close(late)

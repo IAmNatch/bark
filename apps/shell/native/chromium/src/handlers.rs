@@ -899,7 +899,15 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             if let Some(id) = page_of(browser) {
-                with(|state| state.pages.get_mut(&id).map(|page| page.unresponsive = None));
+                with(|state| {
+                    state.pages.get_mut(&id).map(|page| {
+                        page.unresponsive = None;
+                        // A crash ends any load in flight, as WebKit's `terminated` does: otherwise a
+                        // reload started before CEF's `is_loading = 0` sees `was == true` and drops `Start`.
+                        page.loading = false;
+                        page.navigating = None;
+                    })
+                });
                 emit("Crash", id, json!({}));
             }
         }

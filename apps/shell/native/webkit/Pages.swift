@@ -1439,6 +1439,190 @@ private func pageView(_ id: Int) -> WKWebView? {
   return nil
 }
 
+private func applyScript(_ cmd: Object, tab: Tab?, view: WKWebView?, serial: Int) {
+  guard let view, let code = cmd["code"] as? String else {
+    engineLine.reply(serial, nil, invalid)
+    return
+  }
+  if cmd["nextDocument"] as? Bool == true {
+    guard let tab else { return engineLine.reply(serial, nil, invalid) }
+    tab.prepareSession(code)
+    engineLine.reply(serial)
+    return
+  }
+  if cmd["frames"] as? Bool == true {
+    guard let tab else {
+      engineLine.reply(serial, nil, invalid)
+      return
+    }
+    tab.runFrames(code) { engineLine.reply(serial, $0) }
+    return
+  }
+  let world = tab?.scriptWorld(cmd["world"] as? Int) ?? .page
+  let answer = { (result: Result<Any, Error>) in
+    switch result {
+    case .success(let value): engineLine.reply(serial, value)
+    case .failure(let error):
+      let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
+      engineLine.reply(
+        serial, nil,
+        message.map {
+          NSError(domain: "Script", code: 1, userInfo: [NSLocalizedDescriptionKey: $0])
+        } ?? error)
+    }
+  }
+  // An expression run as a person's click whose promise is waited for: Picture in Picture and
+  // playing media ask for both.
+  if cmd["gesture"] as? Bool == true || cmd["awaitPromise"] as? Bool == true {
+    view.callAsyncJavaScript(
+      "return (\n\(code)\n)", arguments: [:], in: nil, in: world, completionHandler: answer)
+  } else {
+    view.evaluateJavaScript(code, in: nil, in: world, completionHandler: answer)
+  }
+}
+
+private func applyCapture(_ cmd: Object, view: WKWebView?, serial: Int) {
+  guard let view else {
+    engineLine.reply(serial, nil, invalid)
+    return
+  }
+  let settings = WKSnapshotConfiguration()
+  if let limit = cmd["maxWidth"] as? NSNumber, limit.doubleValue > 0 {
+    // WebKit expects points. The engine's cap is in pixels and a small
+    // page should never be enlarged just to take a tab snapshot.
+    let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+    let width = min(view.bounds.width, floor(limit.doubleValue / scale))
+    settings.snapshotWidth = NSNumber(value: max(1, width))
+  }
+  let jpeg = settings.snapshotWidth != nil
+  view.takeSnapshot(with: settings) { image, error in
+    guard let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+      engineLine.reply(serial, nil, error)
+      return
+    }
+    if smokeRun {
+      FileHandle.standardError.write(
+        Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
+    }
+    snapshotQueue.async {
+      let data = encodedSnapshot(pixels, jpeg: jpeg)
+      DispatchQueue.main.async { engineLine.reply(serial, data, error) }
+    }
+  }
+}
+
+private func applyCaptureTop(_ cmd: Object, view: WKWebView?, serial: Int) {
+  // The page's top strip, as it shows, for the top bar over it to take its colour from.
+  guard let view, !view.isHiddenOrHasHiddenAncestor, view.bounds.height > 0 else {
+    engineLine.reply(serial)
+    return
+  }
+  let settings = WKSnapshotConfiguration()
+  settings.rect = CGRect(
+    x: 0, y: 0, width: view.bounds.width,
+    height: min(view.bounds.height, max(1, cmd.number("height"))))
+  view.takeSnapshot(with: settings) { image, error in
+    guard let strip = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+      engineLine.reply(serial, nil, error)
+      return
+    }
+    snapshotQueue.async {
+      let pixels = bgraPixels(strip, width: strip.width, height: strip.height)
+      DispatchQueue.main.async { engineLine.reply(serial, pixels?.base64EncodedString()) }
+    }
+  }
+}
+
+private func applyClear(_ cmd: Object, profile: String?, serial: Int) {
+  guard let profile else {
+    engineLine.reply(serial)
+    return
+  }
+  let store = dataStore(profile, cmd["store"] as? String)
+  cookieWatches[profile]?.invalidate()
+  let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+  let types =
+    (cmd["cache"] as? Bool) == true
+    ? cache : WKWebsiteDataStore.allWebsiteDataTypes().subtracting(cache)
+  if let origin = cmd["origin"] as? String {
+    guard let host = URL(string: origin)?.host else {
+      engineLine.reply(serial, nil, invalid)
+      return
+    }
+    store.fetchDataRecords(ofTypes: types) { records in
+      // A record is named for its site (`netflix.com`), which the host may be a subdomain of.
+      let site = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
+      store.removeData(ofTypes: types, for: site) {
+        engineLine.reply(serial)
+      }
+    }
+  } else {
+    store.removeData(ofTypes: types, modifiedSince: .distantPast) { engineLine.reply(serial) }
+  }
+}
+
+private func applySetCookies(_ cmd: Object, profile: String?, serial: Int) {
+  guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
+    engineLine.reply(serial)
+    return
+  }
+  // One that does not convert fails the request, rather than reading as set.
+  let cookies = list.compactMap(makeCookie)
+  guard cookies.count == list.count else {
+    engineLine.reply(serial, nil, invalid)
+    return
+  }
+  let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
+  let group = DispatchGroup()
+  // One already expired is the store's sign-out (`removal` in `cookie-store.ts`): the cookie of its
+  // key is deleted, rather than left for WebKit to judge.
+  let now = Date()
+  let removed = cookies.filter { ($0.expiresDate ?? .distantFuture) <= now }
+  for cookie in cookies where (cookie.expiresDate ?? .distantFuture) > now {
+    group.enter()
+    jar.setCookie(cookie) { group.leave() }
+  }
+  if !removed.isEmpty {
+    group.enter()
+    jar.getAllCookies { all in
+      let gone = all.filter { have in
+        removed.contains {
+          $0.name == have.name && $0.domain.lowercased() == have.domain.lowercased()
+            && $0.path == have.path
+        }
+      }
+      for cookie in gone {
+        group.enter()
+        jar.delete(cookie) { group.leave() }
+      }
+      group.leave()
+    }
+  }
+  group.notify(queue: .main) {
+    cookieWatches[profile]?.invalidate()
+    engineLine.reply(serial)
+  }
+}
+
+private func applyFind(_ cmd: Object, id: Int, view: WKWebView?) {
+  let options = WKFindConfiguration()
+  options.backwards = cmd["backwards"] as? Bool ?? false
+  let text = cmd["text"] as? String ?? ""
+  var found: Object = ["found": false, "request": cmd["request"] ?? 0]
+  view?.find(text, configuration: options) { result in
+    found["found"] = result.matchFound
+    guard result.matchFound, let view = pages[id]?.view else { return engineLine.emit("Found", id, found) }
+    view.callAsyncJavaScript(matchCount, arguments: ["text": text], in: nil, in: .defaultClient) {
+      counted in
+      if case .success(let value) = counted, let pair = value as? [Int], pair.count == 2 {
+        found["matches"] = pair[0]
+        found["active"] = pair[1]
+      }
+      engineLine.emit("Found", id, found)
+    }
+  }
+}
+
 private func apply(_ cmd: Object) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   let tab = pages[id]
@@ -1533,120 +1717,10 @@ private func apply(_ cmd: Object) {
     } else {
       tab.view.load(URLRequest(url: url))
     }
-  case "script":
-    guard let view, let code = cmd["code"] as? String else {
-      engineLine.reply(serial, nil, invalid)
-      return
-    }
-    if cmd["nextDocument"] as? Bool == true {
-      guard let tab else { return engineLine.reply(serial, nil, invalid) }
-      tab.prepareSession(code)
-      engineLine.reply(serial)
-      return
-    }
-    if cmd["frames"] as? Bool == true {
-      guard let tab else {
-        engineLine.reply(serial, nil, invalid)
-        return
-      }
-      tab.runFrames(code) { engineLine.reply(serial, $0) }
-      return
-    }
-    let world = tab?.scriptWorld(cmd["world"] as? Int) ?? .page
-    let answer = { (result: Result<Any, Error>) in
-      switch result {
-      case .success(let value): engineLine.reply(serial, value)
-      case .failure(let error):
-        let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
-        engineLine.reply(
-          serial, nil,
-          message.map {
-            NSError(domain: "Script", code: 1, userInfo: [NSLocalizedDescriptionKey: $0])
-          } ?? error)
-      }
-    }
-    // An expression run as a person's click whose promise is waited for: Picture in Picture and
-    // playing media ask for both.
-    if cmd["gesture"] as? Bool == true || cmd["awaitPromise"] as? Bool == true {
-      view.callAsyncJavaScript(
-        "return (\n\(code)\n)", arguments: [:], in: nil, in: world, completionHandler: answer)
-    } else {
-      view.evaluateJavaScript(code, in: nil, in: world, completionHandler: answer)
-    }
-  case "capture":
-    guard let view else {
-      engineLine.reply(serial, nil, invalid)
-      return
-    }
-    let settings = WKSnapshotConfiguration()
-    if let limit = cmd["maxWidth"] as? NSNumber, limit.doubleValue > 0 {
-      // WebKit expects points. The engine's cap is in pixels and a small
-      // page should never be enlarged just to take a tab snapshot.
-      let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-      let width = min(view.bounds.width, floor(limit.doubleValue / scale))
-      settings.snapshotWidth = NSNumber(value: max(1, width))
-    }
-    let jpeg = settings.snapshotWidth != nil
-    view.takeSnapshot(with: settings) { image, error in
-      guard let pixels = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-        engineLine.reply(serial, nil, error)
-        return
-      }
-      if smokeRun {
-        FileHandle.standardError.write(
-          Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
-      }
-      snapshotQueue.async {
-        let data = encodedSnapshot(pixels, jpeg: jpeg)
-        DispatchQueue.main.async { engineLine.reply(serial, data, error) }
-      }
-    }
-  case "captureTop":
-    // The page's top strip, as it shows, for the top bar over it to take its colour from.
-    guard let view, !view.isHiddenOrHasHiddenAncestor, view.bounds.height > 0 else {
-      engineLine.reply(serial)
-      return
-    }
-    let settings = WKSnapshotConfiguration()
-    settings.rect = CGRect(
-      x: 0, y: 0, width: view.bounds.width,
-      height: min(view.bounds.height, max(1, cmd.number("height"))))
-    view.takeSnapshot(with: settings) { image, error in
-      guard let strip = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-        engineLine.reply(serial, nil, error)
-        return
-      }
-      snapshotQueue.async {
-        let pixels = bgraPixels(strip, width: strip.width, height: strip.height)
-        DispatchQueue.main.async { engineLine.reply(serial, pixels?.base64EncodedString()) }
-      }
-    }
-  case "clear":
-    guard let profile else {
-      engineLine.reply(serial)
-      return
-    }
-    let store = dataStore(profile, cmd["store"] as? String)
-    cookieWatches[profile]?.invalidate()
-    let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-    let types =
-      (cmd["cache"] as? Bool) == true
-      ? cache : WKWebsiteDataStore.allWebsiteDataTypes().subtracting(cache)
-    if let origin = cmd["origin"] as? String {
-      guard let host = URL(string: origin)?.host else {
-        engineLine.reply(serial, nil, invalid)
-        return
-      }
-      store.fetchDataRecords(ofTypes: types) { records in
-        // A record is named for its site (`netflix.com`), which the host may be a subdomain of.
-        let site = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
-        store.removeData(ofTypes: types, for: site) {
-          engineLine.reply(serial)
-        }
-      }
-    } else {
-      store.removeData(ofTypes: types, modifiedSince: .distantPast) { engineLine.reply(serial) }
-    }
+  case "script": applyScript(cmd, tab: tab, view: view, serial: serial)
+  case "capture": applyCapture(cmd, view: view, serial: serial)
+  case "captureTop": applyCaptureTop(cmd, view: view, serial: serial)
+  case "clear": applyClear(cmd, profile: profile, serial: serial)
   case "cookies":
     guard let profile else {
       engineLine.reply(serial, [Any]())
@@ -1658,64 +1732,8 @@ private func apply(_ cmd: Object) {
     } else {
       jar.getAllCookies { cookies in engineLine.reply(serial, cookies.map(cookieDetails)) }
     }
-  case "setCookies":
-    guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
-      engineLine.reply(serial)
-      return
-    }
-    // One that does not convert fails the request, rather than reading as set.
-    let cookies = list.compactMap(makeCookie)
-    guard cookies.count == list.count else {
-      engineLine.reply(serial, nil, invalid)
-      return
-    }
-    let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
-    let group = DispatchGroup()
-    // One already expired is the store's sign-out (`removal` in `cookie-store.ts`): the cookie of its
-    // key is deleted, rather than left for WebKit to judge.
-    let now = Date()
-    let removed = cookies.filter { ($0.expiresDate ?? .distantFuture) <= now }
-    for cookie in cookies where (cookie.expiresDate ?? .distantFuture) > now {
-      group.enter()
-      jar.setCookie(cookie) { group.leave() }
-    }
-    if !removed.isEmpty {
-      group.enter()
-      jar.getAllCookies { all in
-        let gone = all.filter { have in
-          removed.contains {
-            $0.name == have.name && $0.domain.lowercased() == have.domain.lowercased()
-              && $0.path == have.path
-          }
-        }
-        for cookie in gone {
-          group.enter()
-          jar.delete(cookie) { group.leave() }
-        }
-        group.leave()
-      }
-    }
-    group.notify(queue: .main) {
-      cookieWatches[profile]?.invalidate()
-      engineLine.reply(serial)
-    }
-  case "find":
-    let options = WKFindConfiguration()
-    options.backwards = cmd["backwards"] as? Bool ?? false
-    let text = cmd["text"] as? String ?? ""
-    var found: Object = ["found": false, "request": cmd["request"] ?? 0]
-    view?.find(text, configuration: options) { result in
-      found["found"] = result.matchFound
-      guard result.matchFound, let view = pages[id]?.view else { return engineLine.emit("Found", id, found) }
-      view.callAsyncJavaScript(matchCount, arguments: ["text": text], in: nil, in: .defaultClient) {
-        counted in
-        if case .success(let value) = counted, let pair = value as? [Int], pair.count == 2 {
-          found["matches"] = pair[0]
-          found["active"] = pair[1]
-        }
-        engineLine.emit("Found", id, found)
-      }
-    }
+  case "setCookies": applySetCookies(cmd, profile: profile, serial: serial)
+  case "find": applyFind(cmd, id: id, view: view)
   case "stopFind":
     // WebKit marks the match it found as the page's selection, and marks nothing else: ending a
     // search leaves that selected, as Chrome does, and clearing one takes the selection away.
