@@ -399,6 +399,24 @@ it("validates the custom search template before accepting Enter and reflects the
 		}),
 	))
 
+it("puts a custom template being typed back on Escape from another section, then closes on the next", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			yield* shell.state(settingsOn("General"))
+			yield* play.fire(field("Search engine"), "change", { value: "Custom" })
+			yield* play.type(field("Custom search address"), "https://search.example/?q=%s")
+			// The template is General's own draft: kept while another section shows, and Escape there puts it back.
+			yield* play.click(HtmlLocator.role("tab", { name: "Privacy" }))
+			yield* play.keydown("document", "Escape")
+			expect(shell.sent).toEqual([])
+			yield* play.click(HtmlLocator.role("tab", { name: "General" }))
+			yield* play.expect(field("Custom search address")).toBeAbsent()
+			yield* play.keydown("document", "Escape")
+			expect(tags(shell.sent)).toEqual(["CloseOverlay"])
+		}),
+	))
+
 it("keeps the selected privacy options after Escape and only clears them on confirmation", () =>
 	run(
 		Effect.gen(function* () {

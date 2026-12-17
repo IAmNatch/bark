@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { DEFAULT_BROWSING_DATA } from "@bark/protocol"
-import { clearSummary, steppedSection, windowButtonsDetail } from "./Settings.ts"
+import { clearSummary, steppedSection } from "./Settings.ts"
 import { updateText } from "./settings/About.ts"
 import { appIconPicture, appIconTitle } from "./settings/Appearance.ts"
+import { windowButtonsDetail } from "./settings/General.ts"
 
 describe("steppedSection", () => {
 	it("moves down and up the sections, round at either end", () => {
