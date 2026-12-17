@@ -36,6 +36,7 @@ import { makeImportRuns } from "./browser/import-runs.ts"
 import { makeDownloadBucket } from "./browser/download-bucket.ts"
 import { makeBrowserSync } from "./browser/sync.ts"
 import { makeLinkRouting } from "./browser/link-routing.ts"
+import { makeMediaControls } from "./browser/media-controls.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -71,7 +72,6 @@ import {
 	FOLDER_NAME_MAX,
 	TAB_NAME_MAX,
 	NEW_FOLDER_NAME,
-	type MediaAction,
 	FrameMedia,
 	MediaReport,
 	WidevineFailure,
@@ -241,11 +241,9 @@ import {
 	autoPictureInPicture,
 	exitPageFullScreen,
 	exitPictureInPicture,
-	pauseMedia,
-	playMedia,
 	togglePictureInPicture,
 } from "./media.ts"
-import { framesMedia, isPlaying, nowPlayingOf, playingTabs } from "./now-playing.ts"
+import { framesMedia, nowPlayingOf, playingTabs } from "./now-playing.ts"
 import {
 	floatsOnLeaving,
 	floatsOnLook,
@@ -1628,7 +1626,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			switchPage: (open, url, swapped) => switchPage(open, url, swapped),
 			syncPrompt: () => syncPrompt(),
 			saveSiteEngines,
-			seekMedia: (id, position) => seekMedia(id, position),
+			seekMedia: (id, position) => mediaControls.seek(id, position),
 		})
 		const enginePromptState = (): Pick<BrowserState, "enginePrompt"> => {
 			const enginePrompt = engineAsks.shown()
@@ -4369,125 +4367,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		const toggleTabMuted = (id: TabId) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
-		}
-
-		/**
-		 * One of the media player's buttons, through the handler the page gave its Media Session for it.
-		 * Without one, play and pause go both to the preload, for media elements it saw play outside the
-		 * document (`new Audio()`), and to the elements in every frame, for media in another site's frame.
-		 */
-		const controlMedia = (id: TabId, action: MediaAction) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (open === undefined || contents === undefined) return
-			thaw(contents)
-			const media = open.media
-			const handled = Match.value(action).pipe(
-				Match.when("Play", () => media?.canPlay === true),
-				Match.when("Pause", () => media?.canPause === true),
-				Match.when("PreviousTrack", () => media?.canPrevious === true),
-				Match.when("NextTrack", () => media?.canNext === true),
-				Match.exhaustive,
-			)
-			if (handled) return contents.send(Channel.mediaAction, action)
-			Match.value(action).pipe(
-				Match.whenOr("Play", "Pause", () => {
-					if (media !== null) contents.send(Channel.mediaAction, action)
-				}),
-				Match.whenOr("PreviousTrack", "NextTrack", () => undefined),
-				Match.exhaustive,
-			)
-			Match.value(action).pipe(
-				Match.when("Play", () => void runFork(playMedia(contents, media === null))),
-				Match.when("Pause", () => void runFork(pauseMedia(contents))),
-				Match.whenOr("PreviousTrack", "NextTrack", () => undefined),
-				Match.exhaustive,
-			)
-		}
-
-		/**
-		 * Pause All Media (not in Arc): pauses what plays in every tab Bark has loaded, in every
-		 * profile, and in the Little Arcs and Peek, through the page's own pause where it has one and in every
-		 * frame of it. It pauses and never plays: nothing resumes later, sleeping tabs are not woken to be
-		 * paused, and no tab is selected. The toast counts the pages that had something to pause: a game's Web
-		 * Audio has nothing a pause reaches. It shows once every page answered, or `FRAMES_WAIT` passed (`media.ts`),
-		 * and, as every toast, not under an overlay such as Peek, whose page is paused all the same.
-		 */
-		const pauseAllMedia = () => {
-			const pageOf = (view: View) => (view.page.isDestroyed() ? undefined : view.page)
-			const reported = [...tabs.values()].flatMap((open) => {
-				const contents = live(open)
-				return contents !== undefined &&
-					isPlaying({ audible: contents.isAudible(), media: open.media })
-					? [{ contents, media: open.media }]
-					: []
-			})
-			const loose = [
-				...[...littleArcs.values()].map((little) => pageOf(little.view)),
-				((peek) => (peek === null ? undefined : pageOf(peek.view)))(peekCard.current()),
-			].flatMap((contents) =>
-				contents !== undefined && contents.isAudible() ? [{ contents, media: null }] : [],
-			)
-			void runFork(
-				Effect.forEach(
-					[...reported, ...loose],
-					({ contents, media }) => {
-						thaw(contents)
-						// Each frame's media first, so what the main frame plays is counted before the page's own
-						// pause stops it; then that pause, or its script's, which reaches media out of the document
-						// too. A page whose frames never answer (it hangs) paused nothing the toast can count.
-						return pauseMedia(contents).pipe(
-							Effect.map((inFrames) => inFrames || media?.playing === true),
-							Effect.ensuring(Effect.sync(() => contents.send(Channel.mediaAction, "Pause"))),
-						)
-					},
-					{ concurrency: "unbounded" },
-				).pipe(
-					Effect.map((paused) =>
-						showToast("PausedMedia", { count: paused.filter(Boolean).length }),
-					),
-				),
-			)
-		}
-
-		/** The media player's progress bar and skips: through the page's `seekto` handler, or on its media. */
-		const seekMedia = (id: TabId, position: number) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (open?.media == null || contents === undefined) return
-			thaw(contents)
-			const { duration } = open.media
-			contents.send(
-				Channel.mediaSeek,
-				Math.max(0, duration === null ? position : Math.min(position, duration)),
-			)
-		}
-
-		/** The media player's Picture in Picture button, for a tab off screen: floats its video, or puts it back. */
-		const pictureInPictureMedia = (id: TabId) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (!engine.capabilities.pictureInPicture || contents === undefined) return
-			thaw(contents)
-			autoPictured.delete(id)
-			void runFork(togglePictureInPicture(contents))
-		}
-
-		/**
-		 * The media player's close button: pauses what the tab plays and forgets it was heard, so the player
-		 * goes until the page makes sound again.
-		 */
-		const dismissMedia = (id: TabId) => {
-			const open = tabs.get(id)
-			if (open === undefined) return
-			controlMedia(id, "Pause")
-			open.heardAt = null
-			publish()
-		}
+		/** The media player's buttons and Pause All Media (`browser/media-controls.ts`). */
+		const mediaControls = makeMediaControls({
+			tabs,
+			looseViews: () => {
+				const peek = peekCard.current()
+				return [
+					...[...littleArcs.values()].map((little) => little.view),
+					...(peek === null ? [] : [peek.view]),
+				]
+			},
+			pictureInPicture: engine.capabilities.pictureInPicture,
+			pictureInPicturedByHand: (id) => autoPictured.delete(id),
+			setMuted: setSiteMuted,
+			paused: (count) => showToast("PausedMedia", { count }),
+			runFork,
+			publish,
+		})
 
 		const {
 			updatePages,
@@ -5835,11 +5731,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SetDarkenInDarkAppearance: ({ enabled }) => {
 					if (changeLayout({ darkenInDarkAppearance: enabled })) darkenAll()
 				},
-				ToggleTabMuted: ({ id }) => toggleTabMuted(id),
-				ControlMedia: ({ id, action }) => controlMedia(id, action),
-				SeekMedia: ({ id, position }) => seekMedia(id, position),
-				PictureInPictureMedia: ({ id }) => pictureInPictureMedia(id),
-				DismissMedia: ({ id }) => dismissMedia(id),
+				...mediaControls.commands,
 				ZoomSite: ({ direction }) => zoomSite(direction),
 				CreateBoost: createBoost,
 				ChangeBoost: ({ id, change }) => changeBoost(id, change, profile),
@@ -7287,7 +7179,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ImportArcThemes: () => runFootAction("ImportArcThemes"),
 			ShowDownloads: () => runFootAction("ShowDownloads"),
 			ToggleFullScreen: () => window.setFullScreen(!window.isFullScreen()),
-			PauseAllMedia: pauseAllMedia,
+			PauseAllMedia: mediaControls.pauseAll,
 			PictureInPicture: (tab) => {
 				if (!engine.capabilities.pictureInPicture) return
 				const id = profile.activeTabId
