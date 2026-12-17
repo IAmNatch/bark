@@ -603,10 +603,10 @@ wrap_jsdialog_handler! {
                     });
                     // Only a close whose question went: one about to ask (Chromium resets the page's
                     // other dialogs as a close begins) still closes as a person closes it.
-                    if state.questions.len() < before {
-                        if let Some(page) = state.pages.get_mut(&id) {
-                            page.trying_close = false;
-                        }
+                    if state.questions.len() < before
+                        && let Some(page) = state.pages.get_mut(&id)
+                    {
+                        page.trying_close = false;
                     }
                 });
             }
