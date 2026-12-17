@@ -229,7 +229,6 @@ import {
 	atPin,
 	historyGoingTo,
 	pinIn,
-	pinOf,
 	pinOnPage,
 	previousTab,
 	samePage,
@@ -312,7 +311,6 @@ import {
 	undecided,
 	verdictFor,
 	withAnswer,
-	withoutOrigin,
 	withSetting,
 } from "./permissions.ts"
 import { makePrompts } from "./prompts.ts"
@@ -347,7 +345,6 @@ import {
 	dissolveFolder,
 	findFolder,
 	folderNode,
-	foldersOf,
 	insertNode,
 	mapFolder,
 	moveNode,
@@ -386,6 +383,7 @@ import { makeTimer } from "./timers.ts"
 import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
 import { makeSidebar } from "./browser/sidebar.ts"
+import { makeTabMenus } from "./browser/tab-menus.ts"
 import { makeSwitcher } from "./browser/switcher.ts"
 import { makeSidePanels } from "./browser/side-panels.ts"
 import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
@@ -2537,30 +2535,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (neighbour !== null) select(neighbour)
 		}
 
-		/**
-		 * What a split tab's menu offers to swap it with, as in Arc's pane menu: Swap Panes in a split of two,
-		 * else a Swap With submenu of the other panes in order.
-		 */
-		const swapItems = (id: TabId, members: ReadonlyArray<TabId>): Array<MenuItem> => {
-			const others = members.filter((tab) => tab !== id)
-			const [only] = others
-			if (only === undefined || !members.includes(id)) return []
-			if (others.length === 1)
-				return [MenuItem.Action({ label: "Swap Panes", run: () => swapPanes(id, only) })]
-			return [
-				MenuItem.Submenu({
-					label: "Swap With",
-					items: others.map((other) => {
-						const open = tabs.get(other)
-						return MenuItem.Action({
-							label: open === undefined ? "Pane" : titleOf(open),
-							run: () => swapPanes(id, other),
-						})
-					}),
-				}),
-			]
-		}
-
 		/** The main window takes the split's keys as a split comes on screen, and gives them back as it goes. */
 		const bindSplitKeys = () => {
 			const bound = shownSplit() !== undefined
@@ -2727,50 +2701,45 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (renamingFolder !== null && folderOwner(renamingFolder) === undefined) renamingFolder = null
 		}
 
-		/** A folder's name with the folders it is in, for menus: `Work › Docs`. */
-		const folderPath = (tree: PinnedTree, id: FolderId): string => {
-			const folder = findFolder(tree, id)
-			const parent = parentOf(tree, id) ?? null
-			const name = folder?.name ?? ""
-			return parent === null ? name : `${folderPath(tree, parent)} › ${name}`
-		}
-
-		const folderMenu = (id: FolderId, x: number, y: number) => {
-			const owner = folderOwner(id)
-			const folder = owner === undefined ? undefined : findFolder(owner.pinnedTree, id)
-			if (owner === undefined || folder === undefined) return
-			const count = pinnedTabsOf(folder.children).length
-			showMenu(
-				"Folder",
-				[
-					MenuItem.Action({ label: "Rename Folder…", run: () => renameFolderLater(id) }),
-					MenuItem.Action({
-						label: folder.collapsed ? "Expand Folder" : "Collapse Folder",
-						run: () => toggleFolderCollapsed(id),
-					}),
-					MenuItem.Action({
-						label: "New Folder Inside",
-						run: () => {
-							if (folder.collapsed) toggleFolderCollapsed(id)
-							createFolder(owner, id, 0, [])
-						},
-					}),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Remove Folder, Keep Tabs",
-						run: () => removeFolder(id, false),
-					}),
-					MenuItem.Action({
-						label:
-							count === 1 ? "Delete Folder and Its Tab" : `Delete Folder and Its ${count} Tabs`,
-						enabled: count > 0,
-						run: () => removeFolder(id, true),
-					}),
-				],
-				x,
-				y,
-			)
-		}
+		/** The sidebar's and the site controls' own menus (`browser/tab-menus.ts`). */
+		const tabMenus = makeTabMenus({
+			tabs,
+			profiles,
+			current: () => profile,
+			active: () => active(),
+			showMenu,
+			closeOverlay,
+			showToast: (kind) => showToast(kind),
+			copy: (text) => desktop.writeText(text),
+			runFork: (effect) => runFork(effect),
+			publish,
+			viewsSource: !unsupported.includes("ViewSource"),
+			placeOf: (id) => placeOf(id),
+			splitWith: (id) => splitWith(id),
+			isShown: (id) => isShown(id),
+			select: (id) => select(id),
+			move: (id, zone, index) => move(id, zone, index),
+			moveAcross: (ids, target, land) => moveAcross(ids, target, land),
+			movePinnedTab: (id, folder, index) => movePinnedTab(id, folder, index),
+			createFolder: (owner, parent, index, add) => createFolder(owner, parent, index, add),
+			folderOwner: (id) => folderOwner(id),
+			renameFolderLater: (id) => renameFolderLater(id),
+			toggleFolderCollapsed: (id) => toggleFolderCollapsed(id),
+			removeFolder: (id, closeTabs) => removeFolder(id, closeTabs),
+			renameTabLater: (id) => renameTabLater(id),
+			tabChanged: (owner) => tabPersistence.changed(owner),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			closeAsking: (id, reopenable) => closeAsking(id, reopenable),
+			archive: (owner, ids, reason, reopenable) => archive(owner, ids, reason, reopenable),
+			splitWithTab: (id, side) => splitWithTab(id, side),
+			separateSplit: (owner, id) => separateSplit(owner, id),
+			swapPanes: (a, b) => swapPanes(a, b),
+			clearSiteData: (contents) => clearSiteData(contents),
+			savePermissions: (next) => savePermissions(next),
+			zoomSite: (direction) => zoomSite(direction),
+			stopWatchingRedirects: (contents) => stopWatchingRedirects(contents),
+			toggleSidebar: () => toggleSidebar(),
+		})
 
 		/** The tab on screen, which is the active profile's active tab: in a split, its focused pane. */
 		const shownTab = () => (profile.activeTabId === null ? undefined : tabs.get(profile.activeTabId))
@@ -4645,327 +4614,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
-		/**
-		 * The rest of the site controls, from the popover's "…": what is too rare or too final for a row.
-		 * Picking one closes the popover, since most of them reload the page under it.
-		 */
-		const siteMenu = (x: number, y: number) => {
-			const contents = active()
-			if (contents === undefined) return
-			const url = contents.url()
-			const origin = originOf(url)
-			const item = (label: string, enabled: boolean, click: () => void) =>
-				MenuItem.Action({
-					label,
-					enabled,
-					run: () => {
-						closeOverlay()
-						click()
-					},
-				})
-			showMenu(
-				"More Site Controls",
-				[
-					item("Clear Cookies and Site Data", origin !== null, () => {
-						runFork(clearSiteData(contents))
-					}),
-					item(
-						"Reset Permissions for This Site",
-						profile.decisions.some((each) => each.origin === origin),
-						() => {
-							if (origin !== null) savePermissions(withoutOrigin(profile.decisions, origin))
-						},
-					),
-					MenuItem.Separator(),
-					item("Actual Size", Math.round(contents.zoom() * 100) !== 100, () => zoomSite("Reset")),
-					item("Reload Without Cache", true, () => {
-						stopWatchingRedirects(contents)
-						contents.reloadIgnoringCache()
-					}),
-					...(unsupported.includes("ViewSource")
-						? []
-						: [
-								MenuItem.Separator(),
-								item("View Page Source", origin !== null, () => {
-									openTab(profile, `view-source:${url}`, true, "Today")
-								}),
-							]),
-				],
-				x,
-				y,
-			)
-		}
-
-		/** A narrow sidebar's "…" (`ShowNavigationMenu`): Reload and Hide Sidebar, which its top row drops. */
-		const navigationMenu = (x: number, y: number) => {
-			const contents = active()
-			showMenu(
-				"Navigation",
-				[
-					MenuItem.Action({
-						label: "Reload",
-						enabled: contents !== undefined,
-						run: () => {
-							stopWatchingRedirects(contents)
-							contents?.reload()
-						},
-					}),
-					MenuItem.Action({ label: "Hide Sidebar", enabled: true, run: toggleSidebar }),
-				],
-				x,
-				y,
-			)
-		}
-
-		/** The tab's own menu, from a right click in the sidebar: where it lives, and the usual actions. */
-		const tabMenu = (id: TabId, x: number, y: number) => {
-			const placed = placeOf(id)
-			const open = tabs.get(id)
-			if (placed === undefined || open === undefined) return
-			const toggle = (zone: TabZone) => move(id, placed.zone === zone ? "Today" : zone, Infinity)
-			// A tab cannot change sessions, so moving it opens its page in the other profile and closes it here.
-			// Nor into or out of the Private profile, whose pages are not to be kept anywhere.
-			const others = open.profile.private
-				? []
-				: profiles.filter((each) => each !== open.profile && !each.private)
-			const moveTo: Array<MenuItem> =
-				others.length === 0
-					? []
-					: [
-							MenuItem.Submenu({
-								label: "Move to Profile",
-								items: others.map((other) =>
-									MenuItem.Action({
-										label: other.name,
-										// It shows there once moved, as it did when it moved without asking.
-										run: () =>
-											moveAcross(
-												[id],
-												other,
-												([moved]) => moved !== undefined && select(moved),
-											),
-									}),
-								),
-							}),
-						]
-			const tree = open.profile.pinnedTree
-			const inFolder = placed.zone === "Pinned" ? (parentOf(tree, id) ?? null) : null
-			const folderItems: Array<MenuItem> = [
-				MenuItem.Action({
-					label: "Add to New Folder",
-					run: () => {
-						// A Pinned tab's new folder takes its place; any other's goes at the top of Pinned.
-						const parent = placed.zone === "Pinned" ? (parentOf(tree, id) ?? null) : null
-						const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-						const at = siblings.findIndex((node) => node.id === id)
-						createFolder(open.profile, parent, Math.max(0, at), splitWith(id)?.tabs ?? [id])
-					},
-				}),
-				...(foldersOf(tree).length === 0
-					? []
-					: [
-							MenuItem.Submenu({
-								label: "Move to Folder",
-								items: foldersOf(tree).map((folder) =>
-									MenuItem.Action({
-										label: folderPath(tree, folder.id),
-										checked: folder.id === inFolder,
-										run: () => {
-											if (folder.id !== inFolder) movePinnedTab(id, folder.id, Infinity)
-										},
-									}),
-								),
-							}),
-						]),
-				...(inFolder === null
-					? []
-					: [
-							MenuItem.Action({
-								label: "Remove from Folder",
-								run: () => {
-									// It goes just after the outermost folder it was in, at the top of Pinned.
-									let outer: FolderId = inFolder
-									for (
-										let up = parentOf(tree, outer);
-										up !== null && up !== undefined;
-										up = parentOf(tree, up)
-									)
-										outer = up
-									movePinnedTab(id, null, tree.findIndex((node) => node.id === outer) + 1)
-								},
-							}),
-						]),
-			]
-			// Split View: beside the page on screen, or apart again. Favorites stay out of splits.
-			const split = splitWith(id)
-			const anchor = profile.activeTabId
-			const splittable =
-				open.profile === profile &&
-				placed.zone !== "Favorite" &&
-				anchor !== null &&
-				!isShown(id) &&
-				placeOf(anchor)?.zone !== "Favorite" &&
-				shownIdsOf(profile).length < MAX_SPLIT_TABS
-			const splitItems: Array<MenuItem> = [
-				...(splittable
-					? [MenuItem.Action({ label: "Open in Split View", run: () => splitWithTab(id, "Right") })]
-					: []),
-				...(split === undefined
-					? []
-					: [
-							MenuItem.Action({
-								label: "Separate Split View",
-								run: () => separateSplit(open.profile, split.id),
-							}),
-							...swapItems(id, split.tabs),
-						]),
-			]
-			showMenu(
-				"Tab",
-				[
-					MenuItem.Action({
-						label: placed.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
-						run: () => toggle("Favorite"),
-					}),
-					MenuItem.Action({
-						label: placed.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",
-						run: () => toggle("Pinned"),
-					}),
-					...folderItems,
-					...(placed.zone === "Today"
-						? []
-						: [
-								MenuItem.Action({ label: "Rename Tab…", run: () => renameTabLater(id) }),
-								// A row of its own beside Rename…, as in Arc: the page it is on becomes the
-								// one it goes back to.
-								MenuItem.Action({
-									label: "Replace Pinned URL with Current",
-									enabled: !atPin(open.pin, urlOf(open)),
-									run: () => {
-										open.pin = pinOf({
-											url: urlOf(open),
-											title: titleOf(open),
-											favicon: open.favicon,
-										})
-										open.homing = false
-										tabPersistence.changed(open.profile)
-										publish()
-									},
-								}),
-							]),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Copy Link", run: () => desktop.writeText(urlOf(open)) }),
-					MenuItem.Action({
-						label: "Duplicate",
-						run: () => void openTab(open.profile, urlOf(open), true, "Today"),
-					}),
-					...moveTo,
-					...(splitItems.length === 0 ? [] : [MenuItem.Separator(), ...splitItems]),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Close Tab", run: () => closeAsking(id, true) }),
-				],
-				x,
-				y,
-			)
-		}
-
-		/**
-		 * The menu on a tab that is one of several picked with ⌘/⇧-click, as Arc's:
-		 * every row acts on all the picks in the clicked tab's profile, in sidebar order. Open in Split View
-		 * shows while none of them is in a split already and dims past four panes; Favorites stay out of it.
-		 */
-		const pickedTabsMenu = (id: TabId, picks: ReadonlyArray<TabId>, x: number, y: number) => {
-			const owner = tabs.get(id)?.profile
-			if (owner === undefined) return
-			const picked = picks.flatMap((each) => {
-				const open = tabs.get(each)
-				return open === undefined || open.profile !== owner ? [] : [open]
-			})
-			const ids = picked.map((open) => open.id)
-			const count = ids.length
-			const others = owner.private ? [] : profiles.filter((each) => each !== owner && !each.private)
-			const inSplit = ids.some((each) => splitWith(each) !== undefined)
-			// Picks from Pinned and Today together are left out: a split lives in one zone, and would pin the rest.
-			const zones = new Set(ids.map((each) => placeOf(each)?.zone))
-			const splittable = owner === profile && zones.size === 1 && !zones.has("Favorite")
-			const tree = owner.pinnedTree
-			const firstPinned = ids.find((each) => placeOf(each)?.zone === "Pinned")
-			showMenu(
-				"Tabs",
-				[
-					MenuItem.Action({
-						label: "Copy Links",
-						run: () => {
-							desktop.writeText(picked.map(urlOf).join("\n"))
-							showToast("CopiedLinks")
-						},
-					}),
-					MenuItem.Separator(),
-					...(inSplit || !splittable
-						? []
-						: [
-								MenuItem.Action({
-									label: "Open in Split View",
-									enabled: count <= MAX_SPLIT_TABS,
-									run: () => {
-										const [lead, ...rest] = ids
-										if (lead === undefined) return
-										select(lead)
-										for (const each of rest) splitWithTab(each, "Right")
-									},
-								}),
-							]),
-					MenuItem.Action({
-						label: "Duplicate",
-						run: () => {
-							// Each goes to the top of Today, so the last goes first and they keep their order.
-							for (const open of picked.toReversed())
-								openTab(owner, urlOf(open), false, "Today")
-						},
-					}),
-					...(others.length === 0
-						? []
-						: [
-								MenuItem.Submenu({
-									label: "Move to",
-									items: others.map((other) =>
-										MenuItem.Action({
-											label: other.name,
-											run: () => moveAcross(ids, other),
-										}),
-									),
-								}),
-							]),
-					MenuItem.Action({
-						label: `New Folder with ${count} Items`,
-						run: () => {
-							// In the first Pinned pick's place, or at the top of Pinned; a split's tabs go too.
-							const parent =
-								firstPinned === undefined ? null : (parentOf(tree, firstPinned) ?? null)
-							const siblings =
-								parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-							const at =
-								firstPinned === undefined
-									? 0
-									: siblings.findIndex((node) => node.id === firstPinned)
-							const together = [
-								...new Set(ids.flatMap((each) => splitWith(each)?.tabs ?? [each])),
-							]
-							createFolder(owner, parent, Math.max(0, at), together)
-						},
-					}),
-					MenuItem.Separator(),
-					// As Arc's: every pick, Pinned ones too, without asking.
-					MenuItem.Action({
-						label: "Archive Tabs",
-						run: () => archive(owner, ids, "Archived", true),
-					}),
-				],
-				x,
-				y,
-			)
-		}
-
 		const changeHistory = (owner: Profile, history: ReadonlyArray<HistoryEntry>) => {
 			// The Private profile keeps no history, not even in memory.
 			if (history === owner.history || owner.private) return
@@ -6680,7 +6328,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				CreateFolder: ({ at, add }) => createFolderAt(at, add),
 				ToggleFolderCollapsed: ({ id }) => toggleFolderCollapsed(id),
 				RenameFolder: ({ id, name }) => renameFolder(id, name),
-				ShowFolderMenu: ({ id, x, y }) => folderMenu(id, x, y),
+				ShowFolderMenu: ({ id, x, y }) => tabMenus.folder(id, x, y),
 				EditFolderName: ({ id }) => {
 					if (folderOwner(id) !== undefined) renameFolderLater(id)
 				},
@@ -6775,10 +6423,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ShowNewMenu: ({ anchor }) => toggleOverlay(Overlay.cases.NewMenu.make({ anchor })),
 				ShowTabMenu: ({ id, x, y, picks }) =>
 					picks !== undefined && picks.length > 1 && picks.includes(id)
-						? pickedTabsMenu(id, picks, x, y)
-						: tabMenu(id, x, y),
-				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
-				ShowNavigationMenu: ({ x, y }) => navigationMenu(x, y),
+						? tabMenus.pickedTabs(id, picks, x, y)
+						: tabMenus.tab(id, x, y),
+				ShowSiteMenu: ({ x, y }) => tabMenus.site(x, y),
+				ShowNavigationMenu: ({ x, y }) => tabMenus.navigation(x, y),
 				SelectTheme: ({ id }) => themeStore.change(selectTheme(themeStore.current(), id)),
 				EditTheme: ({ backdrop }) =>
 					themeStore.change(editActiveTheme(themeStore.current(), backdrop, newThemeId())),
