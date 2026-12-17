@@ -78,6 +78,20 @@ it("keeps privileged UI traffic off the native pipe, even for an existing UI id"
 	expect(ui).toEqual([...events, shortcut])
 })
 
+it("hands its window every key event the host's line says: ⌃ let go, a key the page had first, keys recorded", () => {
+	const host = onLine(minimal, constVoid)
+	const windows: Event[] = []
+	host.chromeEvents.listen((event) => windows.push(event))
+	const said = [
+		{ _tag: "Shortcut", id: 1, key: "⌃⇥" },
+		{ _tag: "ControlReleased", id: 1 },
+		{ _tag: "ShortcutToPage", id: 1, key: "⌘K" },
+		{ _tag: "Keys", id: 1, key: "⌥⌘P" },
+	] as const
+	for (const event of said) host.receive(JSON.stringify(event))
+	expect(windows).toEqual(said)
+})
+
 it("hears full screen on a page's line as its element's, and on the host's as a window's", () => {
 	const host = onLine(minimal, constVoid)
 	const heard: Event[] = []

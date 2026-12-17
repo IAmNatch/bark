@@ -77,7 +77,7 @@ describe("problems", () => {
 			`export const checkUnrun = Effect.fn("Trial.checkUnrun")`,
 		],
 		[
-			"apps/shell/src/rune/Rune.ts",
+			"apps/shell/src/smoke/RuneSmoke.ts",
 			`yield* checkPages(page)\n// yield* checkUnrun(page)\nconsole.log("Popup closed from script")\n// console.log("Gone")`,
 		],
 		[
@@ -112,7 +112,7 @@ describe("problems", () => {
 			"chromium\tFindHandler.on_find_result\tplay apps/ui/src/Downloads.play.test.ts::finds\tunit\tfind",
 		)
 		expect(problems(rows, sources)).toEqual([
-			"line 1: chromium JsdialogHandler.on_jsdialog: apps/shell/src/rune/Rune.ts never reaches the trial check checkUnrun",
+			"line 1: chromium JsdialogHandler.on_jsdialog: apps/shell/src/smoke/RuneSmoke.ts never reaches the trial check checkUnrun",
 			'line 2: chromium FindHandler.on_find_result: no test that runs named "finds" in apps/ui/src/Downloads.play.test.ts',
 			"webkit webViewDidClose is implemented but has no row in tests/page-features.tsv",
 		])
@@ -133,7 +133,7 @@ describe("problems", () => {
 			'line 3: chromium FindHandler.on_find_result: no test that runs named "retries" in apps/ui/src/Downloads.play.test.ts',
 			'line 4: chromium FindHandler.on_find_result: no test that runs named "someday" in apps/ui/src/Downloads.play.test.ts',
 			"line 5: chromium JsdialogHandler.on_jsdialog: apps/shell/src/downloads.ts is no test file",
-			'line 6: webkit webViewDidClose: apps/shell/src/rune/Rune.ts never reaches a step that logs "Gone"',
+			'line 6: webkit webViewDidClose: apps/shell/src/smoke/RuneSmoke.ts never reaches a step that logs "Gone"',
 		])
 	})
 
@@ -176,11 +176,11 @@ describe("problems", () => {
 		])
 	})
 
-	it("fails a check that Rune.ts never runs: under a condition always false, after an early return, or in a function nothing calls", () => {
+	it("fails a check that RuneSmoke.ts never runs: under a condition always false, after an early return, or in a function nothing calls", () => {
 		const unreached = {
 			...sources,
 			read: (file: string) =>
-				file === "apps/shell/src/rune/Rune.ts"
+				file === "apps/shell/src/smoke/RuneSmoke.ts"
 					? [
 							"const run = function* () {",
 							"\tif (false) yield* checkPages(page)",
@@ -198,9 +198,9 @@ describe("problems", () => {
 			'webkit\twebViewDidClose\tsmoke "Popup closed from script"\thidden\twindow.close()',
 		)
 		expect(problems(rows, unreached)).toEqual([
-			"line 1: chromium JsdialogHandler.on_jsdialog: apps/shell/src/rune/Rune.ts reaches the trial check checkPages only under a condition that is always false",
-			"line 2: chromium FindHandler.on_find_result: apps/shell/src/rune/Rune.ts reaches the trial check checkUnrun only after a statement that always leaves",
-			'line 3: webkit webViewDidClose: apps/shell/src/rune/Rune.ts reaches a step that logs "Popup closed from script" only in never, which nothing calls',
+			"line 1: chromium JsdialogHandler.on_jsdialog: apps/shell/src/smoke/RuneSmoke.ts reaches the trial check checkPages only under a condition that is always false",
+			"line 2: chromium FindHandler.on_find_result: apps/shell/src/smoke/RuneSmoke.ts reaches the trial check checkUnrun only after a statement that always leaves",
+			'line 3: webkit webViewDidClose: apps/shell/src/smoke/RuneSmoke.ts reaches a step that logs "Popup closed from script" only in never, which nothing calls',
 		])
 	})
 
@@ -208,7 +208,7 @@ describe("problems", () => {
 		const shown = {
 			...sources,
 			read: (file: string) =>
-				file === "apps/shell/src/rune/Rune.ts"
+				file === "apps/shell/src/smoke/RuneSmoke.ts"
 					? "if (!headless) yield* checkPages(page)\nconsole.log('Popup closed from script')"
 					: sources.read(file),
 		}
