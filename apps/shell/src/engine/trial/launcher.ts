@@ -141,6 +141,8 @@ const KNOWN_LINES: ReadonlyArray<RegExp> = [
 	/:ERROR:base\/process\/process_mac\.cc\(?\d*\)?:?\d*\] task_policy_set TASK_(CATEGORY|SUPPRESSION)_POLICY/,
 	// Chrome's in-product help, which CEF's browser never initialises.
 	/:ERROR:chrome\/browser\/ui\/views\/user_education\/.*IPH will not be shown/,
+	// The renderer the crash check ends itself, as it is asked to (`chrome://kill`, `trial/pages.ts`).
+	/:ERROR:third_party\/blink\/common\/chrome_debug_urls\.cc\(?\d*\)?:?\d*\] Intentionally terminating current process because user navigated to chrome:\/\/kill\//,
 ]
 
 /**
