@@ -29,6 +29,8 @@ import {
 } from "./site-engines.ts"
 import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
 import { frames, hostFrames } from "./browser/animation.ts"
+import { makeCells } from "./browser/cell.ts"
+import { makeGroups } from "./browser/groups.ts"
 import {
 	actionOf,
 	actionOnKeys,
@@ -70,7 +72,6 @@ import {
 	type ActionId,
 	type AgentState,
 	FolderId,
-	type GroupColor,
 	GroupId,
 	FOLDER_NAME_MAX,
 	TAB_NAME_MAX,
@@ -93,7 +94,6 @@ import {
 	LinkReport,
 	type Peek,
 	type SidePanel,
-	type TabGroup,
 	type BrowserState,
 	SyncRequest,
 	type SyncStatus,
@@ -1201,8 +1201,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Without it, every download goes ahead.
 		 */
 		let admitDownload: ((contents: Page) => Effect.Effect<boolean>) | null = null
-		/** The tab groups, each with its tabs in the sidebar's order. A tab is in one group at most. */
-		let groups: Array<TabGroup> = []
+		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
+		const cell = makeCells(() => publish())
+		/** The tab groups (`browser/groups.ts`). */
+		const groups = makeGroups({
+			cell,
+			tabs,
+			profile: () => profile,
+			showTabs: () => showTabs(),
+			changed: (owner) => tabPersistence.changed(owner),
+			close: (tab, reopenable) => close(tab, reopenable),
+		})
+		const groupOf = groups.groupOf
 		/** The page in Peek while the overlay is `Peek`. */
 		let peek: PeekPage | null = null
 		/** The link under the pointer in a tab's page, and the keys held, as the page said (`Channel.link`). */
@@ -1762,7 +1772,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			appearance: appearance(),
 			arcImport: shownArcImport(arcImport.progress()),
 			chromiumImport: chromiumImport.progress(),
-			groups: groupsShown(),
+			groups: groups.shown(),
 			liveFolders: profiles.flatMap((each) =>
 				each.liveFolders.map((folder) => ({ ...folder, profile: each.id })),
 			),
@@ -1999,11 +2009,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			profiles,
 			tabs,
 			tearingDown,
-			groupOf: (tab) => groupOf(tab),
-			groups: () => groups,
-			setGroups: (next) => {
-				groups = next
-			},
+			groupOf,
+			groups: groups.all,
+			setGroups: groups.set,
 			addTab: (owner, zone, page, index) => addTab(owner, zone, page, index),
 			snapshots,
 		})
@@ -2126,22 +2134,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publishState,
 			)
 		}
-
-		/** The groups as the sidebar shows them: with the tabs still open, in its order, none empty. */
-		const groupsShown = (): Array<TabGroup> =>
-			groups.flatMap((group) => {
-				const [first] = group.tabs
-				const owner = first === undefined ? undefined : tabs.get(first)?.profile
-				const ordered =
-					owner === undefined
-						? []
-						: owner.order.flatMap(({ id }) =>
-								group.tabs.includes(id) && tabs.has(id) ? [id] : [],
-							)
-				return ordered.length === 0 ? [] : [{ ...group, tabs: ordered }]
-			})
-
-		const groupOf = (tab: TabId) => groups.find((group) => group.tabs.includes(tab))
 
 		/**
 		 * Where ⌘D (or toggling a Favorite) last took each tab out of a zone: its place among that zone's tabs and,
@@ -2782,65 +2774,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				x,
 				y,
 			)
-		}
-
-		/**
-		 * Puts tabs in the group, out of any other, and moves them together in Today: after the group's
-		 * last tab, or to the top of Today for a new group. Tabs of another profile than the group's stay
-		 * out.
-		 */
-		const addToGroup = (id: GroupId, add: ReadonlyArray<TabId>) => {
-			const group = groups.find((each) => each.id === id)
-			if (group === undefined) return
-			const lead = group.tabs[0] ?? add[0]
-			const owner = lead === undefined ? undefined : tabs.get(lead)?.profile
-			if (owner === undefined) return
-			const joining = add.filter((tab) => tabs.get(tab)?.profile === owner && !group.tabs.includes(tab))
-			// A group's tabs are Today rows of their own: a tab joining one leaves its split.
-			owner.dispatch({ _tag: "Group", joining, members: group.tabs })
-			groups = groups.map((each) =>
-				each.id === id
-					? { ...each, tabs: [...each.tabs, ...joining] }
-					: { ...each, tabs: each.tabs.filter((tab) => !joining.includes(tab)) },
-			)
-			if (owner === profile) showTabs()
-			publish()
-		}
-
-		const createGroup = (name: string, color: GroupColor, add: ReadonlyArray<TabId>): GroupId => {
-			const id = GroupId.make(randomUUID())
-			groups = [...groups, { id, name, color, collapsed: false, tabs: [] }]
-			addToGroup(id, add)
-			publish()
-			return id
-		}
-
-		const ungroup = (remove: ReadonlyArray<TabId>) => {
-			for (const id of remove) {
-				const owner = tabs.get(id)?.profile
-				if (owner) tabPersistence.changed(owner)
-			}
-			groups = groups.map((each) => ({
-				...each,
-				tabs: each.tabs.filter((tab) => !remove.includes(tab)),
-			}))
-			publish()
-		}
-
-		const toggleGroupCollapsed = (id: GroupId) => {
-			const first = groups.find((group) => group.id === id)?.tabs[0]
-			const owner = first && tabs.get(first)?.profile
-			if (owner) tabPersistence.changed(owner)
-			groups = groups.map((each) => (each.id === id ? { ...each, collapsed: !each.collapsed } : each))
-			publish()
-		}
-
-		/** Closes the group and its tabs; `reopenable` says whether ⇧⌘T brings them back. */
-		const closeGroup = (id: GroupId, reopenable: boolean) => {
-			const group = groups.find((each) => each.id === id)
-			groups = groups.filter((each) => each.id !== id)
-			for (const tab of group?.tabs ?? []) close(tab, reopenable)
-			publish()
 		}
 
 		/** The tab on screen, which is the active profile's active tab: in a split, its focused pane. */
@@ -4634,12 +4567,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			sessionTabs.delete(id)
 			resumeAt.delete(id)
 			blockedCounts.delete(id)
-			if (groupOf(id))
-				groups = groups.flatMap((group) => {
-					if (!group.tabs.includes(id)) return [group]
-					const members = group.tabs.filter((tab) => tab !== id)
-					return members.length ? [{ ...group, tabs: members }] : []
-				})
+			groups.forget(id)
 			leftPlaces.delete(id)
 			const nextActive = owner.activeTabId
 			if (isDriven(id)) agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
@@ -7990,8 +7918,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					downloads.openFolder()
 				},
 				StopAgents: stopAgents,
-				ToggleGroupCollapsed: ({ id }) => toggleGroupCollapsed(id),
-				CloseGroup: ({ id }) => closeGroup(id, true),
+				ToggleGroupCollapsed: ({ id }) => groups.toggleCollapsed(id),
+				CloseGroup: ({ id }) => groups.closeGroup(id, true),
 				SaveMod: ({ profile: id, manifest }) => {
 					if (profile.id === id && !profile.private) profile.mods.save(manifest)
 				},
@@ -9787,11 +9715,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				admitDownload = gate
 			},
 			setAgent,
-			createGroup,
-			addToGroup,
-			ungroup,
+			createGroup: groups.createGroup,
+			addToGroup: groups.addToGroup,
+			ungroup: groups.ungroup,
 			/** An agent's close of a group: its tabs stay out of the ones ⇧⌘T brings back. */
-			closeGroup: (id: GroupId) => closeGroup(id, false),
+			closeGroup: (id: GroupId) => groups.closeGroup(id, false),
 			groupOf,
 			/** Calls `listener` after every change to the state; gives back how to stop. */
 			onChange: (listener: () => void) => {
