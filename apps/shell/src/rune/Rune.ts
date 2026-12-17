@@ -31,7 +31,8 @@ import {
 	type Outcome,
 } from "./Supervisor.ts"
 import { RuneLine } from "@bark/ui/rune/Lines"
-import { bridgeFrom, ShellBridge, type BarkPreload } from "@bark/ui/ShellBridge"
+import { bridgeFrom, ShellBridge, type DocumentChannels } from "@bark/ui/ShellBridge"
+import { encodeLine } from "@bark/ui/rune/Wire"
 import { mountShell } from "@bark/ui/rune/Shell"
 import { Browser } from "../browser.ts"
 import { serveControl } from "../control/Control.ts"
@@ -91,7 +92,12 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
 			const tick = (progress: number) => {
 				const left = move(progress)
-				if (progress < 1 || line === "floating") write(line + " " + left)
+				if (progress < 1 || line === "floating")
+					write(
+						encodeLine(
+							line === "sidebar" ? { _tag: "Sidebar", left } : { _tag: "Floating", left },
+						),
+					)
 			}
 			sidebarTick = tick
 			tick(0)
@@ -100,7 +106,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				if (sidebarTick !== tick) return
 				sidebarTick = undefined
 				clock(0)
-				if (line === "sidebar") write("sidebar end")
+				if (line === "sidebar") write(encodeLine({ _tag: "Sidebar", left: null }))
 			}
 		}
 		let windowId: number | undefined
@@ -192,7 +198,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 
 		// The main surface has an identity for the state publisher and command checks.
 		let main: number | undefined
-		let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
+		let receiveState: Parameters<DocumentChannels["onState"]>[0] | undefined
 		const bridge = bridgeFrom(
 			{
 				ready: () =>
@@ -303,7 +309,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				),
 		)
 		const primaryPictures = pictures.stream((patch) => {
-			write("patch " + JSON.stringify(patch))
+			write(encodeLine({ _tag: "Patch", patch }))
 			probe?.picturePatch(patch)
 		})
 		const chrome: ChromeTransportDefinition = {
@@ -342,7 +348,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							(channel, payload) => dispatch({ _tag: "Message", id, channel, payload }),
 							probe?.observeDocument(id),
 							appDirectory,
-							pictures.stream((patch) => write("surface " + id + " " + JSON.stringify(patch))),
+							pictures.stream((patch) => write(encodeLine({ _tag: "Surface", id, patch }))),
 							(view, error) => {
 								reports.stray("Rune document " + view + " failed", error)
 								running?.showFailure()
@@ -464,7 +470,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			// picture is in the right scheme, rather than Light until the report comes.
 			yield* appearance.known
 			shell = input = yield* mountShell((patch) => {
-				write((patch.snapshot ? "snapshot " : "patch ") + JSON.stringify(patch))
+				write(encodeLine({ _tag: "Patch", patch }))
 				primaryPictures.patch(patch)
 				probe?.shellPatch(patch)
 			}, appDirectory).pipe(Effect.provideService(ShellBridge, bridge))

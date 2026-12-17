@@ -32,8 +32,6 @@ export interface DocumentChannels {
 	/** The search engine's suggestions (`Channel.searchSuggestions`); a view with no palette has none. */
 	readonly onSearchSuggestions?: (listener: (suggested: unknown) => void) => () => void
 }
-/** @deprecated The old name, from when these were Electron's preload: use `DocumentChannels`. */
-export type BarkPreload = DocumentChannels
 
 const decodeUpdate = Schema.decodeUnknownOption(BrowserUpdate)
 const decodeHistory = Schema.decodeUnknownOption(History)

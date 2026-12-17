@@ -47,6 +47,7 @@ import {
 } from "../engine/trial/pages.ts"
 import { acceptPages, reportChecked, reportChecking } from "../engine/trial/window.ts"
 import { SmokeSeam, type SmokeLaunch, type SmokeProbe } from "../rune/SmokeSeam.ts"
+import { encodeLine } from "@bark/ui/rune/Wire"
 
 /** How long anything a check waits for may take. */
 const PATIENCE = "10 seconds"
@@ -369,7 +370,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		yield* drawn(browser.contentsOf(second))
 		/** Presses a part of the shell's own tree. */
 		const click = (node: number) => {
-			if (!offscreen) return write("click " + node)
+			if (!offscreen) return write(encodeLine({ _tag: "Click", id: node }))
 			if (!launch.input(layout.click(node, browser.window.contentSize())))
 				throw new Error("Missing host handler " + node)
 		}
