@@ -79,6 +79,31 @@ export const tabRecipes = {
 		shadow: "card",
 	},
 	"zone-hint": { foreground: "muted", size: 11 },
+	// The tab a drag carries, lifted off the sidebar: the open row's card, which becomes a Favorite's
+	// tile over Favorites (`.drag-ghost-tile`). The host keeps it on the pointer (`drag.rs`).
+	"drag-ghost": {
+		layout: "row",
+		gap: 10,
+		height: 38,
+		inset: [0, 10, 0, 10],
+		radius: 9,
+		size: 14,
+		background: "card",
+		shadow: "card",
+		foreground: "text",
+	},
+	"drag-ghost-count": {
+		layout: "row",
+		justify: "center",
+		height: 18,
+		inset: [0, 6, 0, 6],
+		radius: 9,
+		background: "accent",
+		foreground: "palette",
+		size: 11,
+		weight: 700,
+		numeric: "tabular",
+	},
 	"tab-scroll": { expand: true, inset: [0, 8, 8, 8], margin: [0, -8, 0, -8] },
 	tabs: { gap: 2 },
 	tab: { ...row, hover: "hover" },
@@ -302,6 +327,12 @@ export const styleTab = ({ tag, has, inside, closest }: Part, recipe: Recipe) =>
 		recipe.inset = [7, 7, 10, 7]
 		recipe.margin = [-7, -7, 0, -7]
 	}
+	if (has("drag-ghost-tile")) {
+		recipe.height = 44
+		recipe.radius = 12
+		recipe.inset = [0, 0, 0, 0]
+		recipe.align = recipe.justify = "center"
+	}
 	if (has("tab-select") && has("away")) recipe.inset = [0, 4, 0, 5]
 	// A glyph is drawn square: the 4-point slash sits in the middle of 15, the rest given back.
 	if (has("icon-slash")) recipe.margin = [0, -5.5, 0, -5.5]
@@ -410,6 +441,8 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 	if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) attrs.dash = `1.5 ${ink("line")} 3 3`
 	if (has("favorites-zone") && !has("empty")) attrs.scroll = "1"
 
+	// A tab a drag carries stays in its place faded, its card on the pointer (`.lifted`).
+	if ((has("tab") || has("favorite")) && has("lifted")) attrs.opacity = "0.35"
 	if (has("tab")) {
 		attrs.fades = "1"
 		if (!has("split-row") && !has("live-folder-item")) attrs.hot = "1"

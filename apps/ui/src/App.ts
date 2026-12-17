@@ -91,7 +91,16 @@ import {
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
-import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
+import {
+	DragGhost,
+	droppedOn,
+	DropZone,
+	FavoriteTile,
+	carriedAs,
+	type Pane,
+	TabNameField,
+	TodayRows,
+} from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
 import { LiveFolderView, OpenPinnedRow, PinnedRows } from "./app/Folders.ts"
 import {
@@ -351,6 +360,26 @@ const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
 	)
 }
 
+/** The tabs a drag carries: the picks it took along, or the one tab. */
+const liftedOf = (model: AppModel): ReadonlyArray<TabId> =>
+	model.dragging?._tag !== "Tab" ? [] : model.dragPicks.length > 1 ? model.dragPicks : [model.dragging.id]
+
+/**
+ * The tab a drag carries, drawn under the pointer (`DragGhost`). A tab carried over to another profile is
+ * that profile's by now, so every profile's tabs are looked in.
+ */
+const CarriedTab = (h: H, model: AppModel) => {
+	if (model.dragging?._tag !== "Tab") return null
+	const id = model.dragging.id
+	const browser = model.browser
+	const tab =
+		browser?.tabs.find((each) => each.id === id) ??
+		browser?.profiles.flatMap((profile) => profile.tabs).find((each) => each.id === id)
+	return tab === undefined
+		? null
+		: DragGhost(h, tab, carriedAs(model.dropSlot, tab.zone), liftedOf(model).length)
+}
+
 /** The picks a drag of `id` carries, when it started from one of two or more. */
 const carried = (model: AppModel, id: TabId): ReadonlyArray<TabId> | undefined =>
 	model.dragPicks.length > 1 && model.dragPicks.includes(id) ? model.dragPicks : undefined
@@ -550,6 +579,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		driving: model.browser?.agent.driving ?? [],
 		splits: model.browser?.splits ?? [],
 		picks: active ? model.picks.ids : [],
+		lifted: active ? liftedOf(model) : [],
 		// One tab dragged within its own profile folds onto another; picks, or a tab from elsewhere, land beside.
 		folds: model.dragPicks.length < 2 && model.dragFrom === profile.id,
 		hoveredFolder: active ? model.hoveredFolder : null,
@@ -1011,6 +1041,8 @@ const Sidebar = (h: H, model: AppModel) => {
 				),
 			NewButton(h, hasOverlay(browser, "NewMenu")),
 		),
+		// Last, so the parts before it keep their elements as it comes and goes with a drag.
+		CarriedTab(h, model),
 	)
 }
 

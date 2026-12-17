@@ -21,6 +21,8 @@ pub mod cls {
     pub const DARK: &str = "dark";
     pub const DL_CARD: &str = "dl-card";
     pub const DL_OUTSIDE: &str = "dl-outside";
+    pub const DRAG_GHOST: &str = "drag-ghost";
+    pub const DRAG_GHOST_TILE: &str = "drag-ghost-tile";
     pub const DRAGGING: &str = "dragging";
     pub const EDGE_WINDOW: &str = "edge-window";
     pub const EMPTY: &str = "empty";

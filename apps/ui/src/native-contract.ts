@@ -27,6 +27,8 @@ export const NativeClass = {
 	dark: "dark",
 	dlCard: "dl-card",
 	dlOutside: "dl-outside",
+	dragGhost: "drag-ghost",
+	dragGhostTile: "drag-ghost-tile",
 	dragging: "dragging",
 	edgeWindow: "edge-window",
 	empty: "empty",

@@ -382,6 +382,8 @@ interface Computed {
 	/** The colours it is painted in when they are its own (`bark-tint`), or those of the part it is in. */
 	tint?: string
 }
+/** How wide the tab a drag carries is as a Favorite's tile (`.drag-ghost-tile`). */
+const DRAG_TILE_WIDTH = 56
 // Resize patches only touch the width-dependent boxes. Descent through tab rows would make
 // every pointer move proportional to the number of open tabs.
 export const sidebarGeometry = (
@@ -397,6 +399,9 @@ export const sidebarGeometry = (
 	else if (classes.includes("spaces")) attrs.room = String(Math.max(0, width - 112))
 	// As many columns as keep a tile 47 wide, then as few as keep the rows even (`favorites-grid.ts`).
 	else if (classes.includes("favorites")) attrs.columns = String(sidebarFavoritesColumns(children, width))
+	// The tab a drag carries is a row as wide as the sidebar's, or a tile a little over the least one.
+	else if (classes.includes("drag-ghost"))
+		attrs.width = String(classes.includes("drag-ghost-tile") ? DRAG_TILE_WIDTH : Math.max(0, width - 16))
 	else return false
 	return true
 }

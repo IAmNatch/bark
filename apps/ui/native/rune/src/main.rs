@@ -277,6 +277,9 @@ struct Tree {
     // (`Tx::clock`): a row opened as they do, or just after, waits for them to stop.
     wheeled: Option<f64>,
     dragging: bool,
+    // Where the pointer carrying a tab is, which its card follows (`drag.rs`), and where in the part it
+    // was pressed on the pointer took it up.
+    carry: drag::Carry,
     // A drag of the sidebar's edge is held: the edge stays drawn while a drag under 82 hides the
     // sidebar, so the same drag can bring it back.
     resizing: bool,
@@ -1757,8 +1760,10 @@ impl Tree {
                 }
                 Phase::Move if !s.dragging && d.dx.hypot(d.dy) < 4. => tx.live_only(),
                 Phase::Move => {
+                    s.carry.to(d.window_point());
                     if !s.dragging {
                         s.dragging = true;
+                        s.carry.take_up([d.start_x, d.start_y]);
                         s.event(source, "dragstart");
                         tx.instant()
                     } else {
@@ -1883,6 +1888,10 @@ impl Tree {
                     .thumb(ink.alpha(0.3))
                     .thumb_hover(ink.alpha(0.5)),
             );
+        }
+        // The card a drag carries is drawn over the window, on the pointer, not where it sits.
+        if class(cls::DRAG_GHOST) {
+            return self.carried(el, item, id, env.reduced_motion);
         }
         el
     }
@@ -2102,6 +2111,16 @@ fn main() {
                 // `floating <x>` poses the floating sidebar's slide, as the shell's clock does.
                 if let Some(left) = line.strip_prefix("floating ") {
                     tree.floating_left = left.trim().parse::<f32>().ok();
+                    continue;
+                }
+                // `carry <x> <y> <grab x> <grab y>` poses a drag's pointer, which the card it
+                // carries follows (`drag.rs`), and where in its part it was taken up.
+                if let Some(rest) = line.strip_prefix("carry ") {
+                    let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+                    if let [x, y, gx, gy] = n[..] {
+                        tree.carry.to([x, y]);
+                        tree.carry.take_up([gx, gy]);
+                    }
                     continue;
                 }
                 let patch = gradients.decode(&line).expect("fixture patch");

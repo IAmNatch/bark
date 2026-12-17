@@ -40,6 +40,11 @@ plain click would let go of the picks its drag carries. A row gives a little und
 the press (to 0.992), a Favorite's tile a little more (0.99). Dragging a tab or folder in the sidebar ticks
 each time the place it would drop at changes.
 
+As in Arc, a dragged tab is lifted onto the pointer on a card, its row or tile left behind faded. The card is
+a row while it is over Pinned or Today (held where it was pressed) and morphs into a Favorite's tile, centred
+on the pointer, as it goes over Favorites, and back into a row as it leaves them. With picks it carries their
+count. Under Reduce Motion it changes at once.
+
 ### Picking several tabs
 
 As in Arc, ⌘-click a Pinned or Today tab to pick it as well as the open one, and ⇧-click to pick every row

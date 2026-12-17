@@ -59,6 +59,9 @@ const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
 // `.dl-bar > span`: `width 200ms var(--ease-out)`.
+// The card a drag carries changes between a row and a Favorite's tile a little past where it goes,
+// as Arc's does, over about 280ms.
+const MORPH: Spring = Spring::new(glide(280.), 0.14);
 pub(super) const PROGRESS: Spring = Spring::new(glide(200.), 0.);
 // `.profile-track`: `transform 460ms cubic-bezier(0.22, 1, 0.36, 1)`, 0.53 of it as a spring.
 const SWIPE: Spring = Spring::new(0.244, 0.);
@@ -622,6 +625,23 @@ pub(super) fn burst(ink: rune::Color, reduced: bool) -> El {
         );
     }
     overlay.child(rays.key("rays").sequence(rune::Sequence::new(SPARK)))
+}
+
+/// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, a little small and
+/// faded, goes as it is let go, and springs between a row and a tile as it goes over Favorites.
+/// Under Reduce Motion it changes shape at once.
+pub(super) fn carried(el: El, reduced: bool) -> El {
+    let el = el.transition(Transition {
+        insertion: pose(0.96, CENTER, 0.),
+        removal: FADE,
+        pop_layout: false,
+        springs: SpringPair::new(settles(160.), settles(120.)),
+    });
+    if reduced {
+        el.instant_changes()
+    } else {
+        el.animated_changes().motion(MORPH)
+    }
 }
 
 #[cfg(test)]
@@ -1777,3 +1797,4 @@ mod tests {
         }
     }
 }
+

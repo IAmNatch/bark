@@ -1,6 +1,42 @@
 use super::contract::cls;
-use super::{Item, Tree};
+use super::{Id, Item, Tree, motion};
+use rune::{El, Live, col};
 use serde_json::{Value, json};
+use std::cell::{Cell, OnceCell};
+
+/// Where the pointer carrying a tab is, in window points, which the tab's card (`.drag-ghost`) follows
+/// without the view being built again, and where in the part it was pressed on.
+#[derive(Default)]
+pub(super) struct Carry {
+    at: OnceCell<Live<[f32; 2]>>,
+    grab: Cell<[f32; 2]>,
+}
+
+impl Carry {
+    fn at(&self) -> &Live<[f32; 2]> {
+        self.at.get_or_init(|| Live::new([0.; 2]))
+    }
+
+    /// The pointer moved to `point`, carrying the drag or about to.
+    pub(super) fn to(&self, point: [f32; 2]) {
+        self.at().set(point);
+    }
+
+    /// The drag began with the pointer `grab` into the part pressed, from its top left.
+    pub(super) fn take_up(&self, grab: [f32; 2]) {
+        self.grab.set(grab);
+    }
+
+    /// Where a card `size` big sits from the pointer: a tile is centred on it, as Arc holds a
+    /// Favorite, and a row is held where it was pressed, kept inside the row.
+    fn offset(&self, [w, h]: [f32; 2], tile: bool) -> [f32; 2] {
+        if tile {
+            return [-w / 2., -h / 2.];
+        }
+        let [x, y] = self.grab.get();
+        [-x.clamp(0., w), -y.clamp(0., h)]
+    }
+}
 
 impl Item {
     pub(super) fn drop_value(&self) -> Option<&'static str> {
@@ -22,6 +58,26 @@ impl Item {
 }
 
 impl Tree {
+    /// The card a drag carries, `el`, drawn over the whole window on the pointer (`floats`) rather
+    /// than where it sits, and nothing in its place. Its shape, a row or a tile, comes from the patch,
+    /// and it morphs between them on its own spring (`motion::carried`) as the pointer stays on it.
+    pub(super) fn carried(&self, el: El, item: &Item, id: Id, reduced: bool) -> El {
+        let number = |k: &str| item.attrs.get(k).and_then(|v| v.parse::<f32>().ok());
+        let size = [number("width").unwrap_or(0.), number("height").unwrap_or(0.)];
+        let [x, y] = self.carry.offset(size, item.class(cls::DRAG_GHOST_TILE));
+        let card = motion::carried(el.absolute(x, y), reduced);
+        self.floats.borrow_mut().push(
+            col()
+                .key(format!("{id}-carried"))
+                .absolute(0., 0.)
+                .live_offset(self.carry.at())
+                .inert()
+                .a11y_hidden()
+                .child(card),
+        );
+        col().absolute(0., 0.)
+    }
+
     pub(super) fn drop_at(&self, kind: &str, point: [f32; 2]) {
         if let Some(event) = self.drop_event(kind, point) {
             println!("event {event}");
@@ -56,6 +112,19 @@ mod tests {
 
     fn item(id: Id, attrs: Value) -> Item {
         serde_json::from_value(json!({"id":id,"tag":"div","attrs":attrs,"children":[]})).unwrap()
+    }
+
+    #[test]
+    fn a_carried_row_stays_where_it_was_pressed_and_a_tile_is_centred() {
+        let carry = Carry::default();
+        carry.take_up([30., 12.]);
+        assert_eq!(carry.offset([200., 38.], false), [-30., -12.]);
+        assert_eq!(carry.offset([56., 44.], true), [-28., -22.]);
+        // Pressed past a row's end, as on a wide tile taken into a narrow row, it is held at its end.
+        carry.take_up([260., 50.]);
+        assert_eq!(carry.offset([200., 38.], false), [-200., -38.]);
+        carry.to([120., 300.]);
+        assert_eq!(carry.at().get(), [120., 300.]);
     }
 
     #[test]

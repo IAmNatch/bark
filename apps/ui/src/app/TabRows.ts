@@ -208,6 +208,8 @@ export interface Pane {
 	readonly splits: ReadonlyArray<Split>
 	/** The tabs picked with ⌘/⇧-click, in the active pane, drawn lit as the open one is. */
 	readonly picks: ReadonlyArray<TabId>
+	/** The tabs a drag carries, in the active pane: each row stays behind, faded, as `DragGhost` follows the pointer. */
+	readonly lifted: ReadonlyArray<TabId>
 	/** Whether the tab being dragged folds onto a Pinned tab it is held over (`slotOnPinnedTab`). */
 	readonly folds: boolean
 	/** The folder whose header the pointer is on, which is measured for its preview. */
@@ -226,6 +228,7 @@ const rowDeps = (tab: Tab, pane: Pane, drop: string | false, index: number) => [
 	index,
 	tab.id === pane.activeTabId,
 	pane.picks.includes(tab.id),
+	pane.lifted.includes(tab.id),
 	tab.id === pane.shownTabId,
 	tab.id === pane.openedBehind,
 	tab.id === pane.renamingTab && `edit:${pane.tabName ?? ""}`,
@@ -255,6 +258,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 			.class(
 				"favorite",
 				tab.id === pane.activeTabId && "active",
+				pane.lifted.includes(tab.id) && "lifted",
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 				tab.tint !== null && "tinted",
@@ -346,6 +350,7 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 				NativeClass.tab,
 				tab.id === pane.activeTabId && "active",
 				pane.picks.includes(tab.id) && "picked",
+				pane.lifted.includes(tab.id) && "lifted",
 				tab.id === pane.openedBehind && "behind",
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
@@ -542,6 +547,39 @@ export const SplitRow = (
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attrs({ "data-tab": first.id, "aria-label": "Split View" })
 		.children(h.ul.class("split-parts").children(members.map((tab) => SplitPart(h, tab, pane))))
+
+/** What a dragged tab looks like under the pointer: a row over Pinned and Today, a tile over Favorites. */
+export type CarriedAs = "Row" | "Tile"
+
+/**
+ * The shape the tab carried in a drag takes where it would land: a Favorite's tile over Favorites, and a
+ * row anywhere else. Before it is over any place it keeps the shape it was picked up in.
+ */
+export const carriedAs = (dropSlot: DropSlot | null, from: Tab["zone"]): CarriedAs =>
+	dropSlot === null
+		? from === "Favorite"
+			? "Tile"
+			: "Row"
+		: dropSlot._tag === "Zone" && dropSlot.zone === "Favorite"
+			? "Tile"
+			: "Row"
+
+/**
+ * The tab a drag carries, drawn under the pointer as Arc draws it: lifted off the sidebar on a card, it
+ * morphs from a row into a Favorite's tile as it goes over Favorites, and back as it leaves them. The host
+ * keeps it on the pointer and draws it over everything (`drag.rs`); `count` is how many picked tabs go with
+ * it. It is a picture of the drag alone: the pointer and assistive technology never meet it.
+ */
+export const DragGhost = (h: H, tab: Tab, drawn: CarriedAs, count: number) =>
+	h.div
+		.key("drag-ghost")
+		.class(NativeClass.dragGhost, drawn === "Tile" && NativeClass.dragGhostTile)
+		.attr("aria-hidden", "true")
+		.children(
+			Favicon(h, tab),
+			drawn === "Row" && h.span.class(NativeClass.tabTitle).children(titleOf(tab)),
+			drawn === "Row" && count > 1 && h.span.class("drag-ghost-count").children(String(count)),
+		)
 
 /** The split's tabs among `listed`, in the split's order, when every one of them is there. */
 export const splitAmong = (pane: Pane, tab: Tab, listed: ReadonlyArray<Tab>) => {
