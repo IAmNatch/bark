@@ -25,8 +25,9 @@ describe("WebKit's content rules", () => {
 		const root = mkdtempSync(join(tmpdir(), "bark-webkit-rules-"))
 		roots.push(root)
 		const folder = join(root, "content-blocking", "webkit")
+		const hooks = webKitEngine()
 		const sent = (rules: ContentRules) => {
-			const said = webKitEngine.contentRules?.(rules, root) ?? {}
+			const said = hooks.contentRules?.(rules, root) ?? {}
 			// SAFETY: the WebKit hook gives each list's identifier and file (`webKitContentRules`).
 			const lists = said["lists"] as ReadonlyArray<{ readonly id: string }>
 			// SAFETY: as above, the identifiers WebKit is to keep.
