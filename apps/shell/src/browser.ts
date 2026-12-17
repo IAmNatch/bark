@@ -32,6 +32,7 @@ import { frames, hostFrames } from "./browser/animation.ts"
 import { makeCells } from "./browser/cell.ts"
 import { makeGroups } from "./browser/groups.ts"
 import { makeToast, TOAST_MS } from "./browser/toast.ts"
+import { makeFind } from "./browser/find.ts"
 import {
 	actionOf,
 	actionOnKeys,
@@ -1066,13 +1067,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview" = "Window"
 		/** Whether the overlay's view took the keyboard as it opened: a peek, or the prompt, leaves it. */
 		let overlayKeyboard = false
-		/**
-		 * The find bar's search while it is open: the tab it searches, the text it last searched for (empty
-		 * before the first), and Chromium's id for that request, whose `found-in-page` answers count.
-		 */
-		let finding: { tab: TabId; text: string; requestId: number } | null = null
-		/** How many times ⌘F was pressed: `Overlay.Find.request`. */
-		let findRequests = 0
 		/** Shows a window still waiting for the intro's cover (`INTRO_START_DEADLINE_MS`). */
 		const introDeadline = yield* makeTimer
 		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
@@ -2816,7 +2810,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					overlayFits,
 					linkPreview: linkPreviewShown,
 					splitDrop: Overlay.guards.SplitDrop(overlay),
-					findTab: finding?.tab ?? null,
+					findTab: find.tab(),
 					cornerToast: toasts.inCorner(),
 					left: tabLeft,
 					addressBar: prefs.addressBar,
@@ -3018,7 +3012,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next === undefined) return
 			pressedChoice = null
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
-			if (finding?.tab !== id) closeIfShowing("Find")
+			if (find.tab() !== id) closeIfShowing("Find")
 			if (profile.activeTabId !== id) dismissExtensionPopup()
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
@@ -3050,7 +3044,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
-			if (finding?.tab !== id) closeIfShowing("Find")
+			if (find.tab() !== id) closeIfShowing("Find")
 			profile.dispatch({ _tag: "Select", id })
 			open.lastShown = open.shownAt = clock.currentTimeMillisUnsafe()
 			open.unseen = false
@@ -3808,86 +3802,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return open === undefined ? undefined : live(open)
 		}
 
-		/**
-		 * Opens the find bar over the active tab, or, open already, gives its field the keyboard again with
-		 * its text selected. Opened, the bar searches again for what it last had in its field.
-		 */
-		const openFind = () => {
-			const id = profile.activeTabId
-			if (id === null) return
-			findRequests += 1
-			if (Overlay.guards.Find(overlay)) {
-				overlay = { ...overlay, request: findRequests }
-				overlayView.page.focus()
-				return publish()
-			}
-			openOverlay(
-				Overlay.cases.Find.make({ request: findRequests, searched: false, matches: 0, active: 0 }),
-			)
-			finding = { tab: id, text: "", requestId: -1 }
-		}
-
-		/**
-		 * Searches the find bar's page for `text`. The text it last searched for steps to the next match
-		 * (or the one before), and new text starts a new search from the selection. Empty text clears it.
-		 */
-		const findInPage = (text: string, forward: boolean) => {
-			if (!Overlay.guards.Find(overlay) || finding === null) return
-			const contents = pageOf(finding.tab)
-			if (contents === undefined) return
-			if (text === "") {
-				contents.stopFinding("Clear")
-				finding = { tab: finding.tab, text: "", requestId: -1 }
-				overlay = Overlay.cases.Find.make({
-					request: overlay.request,
-					searched: false,
-					matches: 0,
-					active: 0,
-				})
-				return publish()
-			}
-			const requestId = contents.find(text, forward, text !== finding.text)
-			finding = { tab: finding.tab, text, requestId }
-		}
-
-		/** ⌘G and ⇧⌘G: the next or previous match, or the find bar when there is nothing to step through. */
-		const findAgain = (forward: boolean) =>
-			Overlay.guards.Find(overlay) && finding !== null && finding.text !== ""
-				? findInPage(finding.text, forward)
-				: openFind()
-
-		/** Chromium counted the matches of a search; only the find bar's latest search is shown. */
-		const foundInPage = (
-			id: TabId,
-			result: {
-				readonly requestId: number
-				readonly matches: number
-				readonly active: number
-				readonly uncounted?: boolean
+		/** Find in page (`browser/find.ts`). */
+		const find = makeFind({
+			overlay: () => overlay,
+			setOverlay: (next) => {
+				overlay = next
+				publish()
 			},
-		) => {
-			if (
-				!Overlay.guards.Find(overlay) ||
-				finding?.tab !== id ||
-				result.requestId !== finding.requestId
-			)
-				return
-			overlay = Overlay.cases.Find.make({
-				request: overlay.request,
-				searched: true,
-				matches: result.matches,
-				active: result.active,
-				...(result.uncounted === true && { uncounted: true }),
-			})
-			publish()
-		}
-
-		/** Ends the find bar's search: the highlights go, and the match it was on stays selected, as in Chrome. */
-		const stopFinding = () => {
-			const contents = finding === null ? undefined : pageOf(finding.tab)
-			finding = null
-			contents?.stopFinding("Keep")
-		}
+			openOverlay: (next) => openOverlay(next),
+			focusOverlay: () => overlayView.page.focus(),
+			activeTab: () => profile.activeTabId,
+			pageOf,
+		})
+		const openFind = find.open
+		const findInPage = find.search
+		const findAgain = find.again
+		const stopFinding = find.stop
 
 		const saveThemes = () => {
 			themesSave.restart(
@@ -5908,7 +5838,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							prompts.forget(open.id)
 							syncPrompt()
 							// Its matches were the page it left; the find bar closes with them.
-							if (finding?.tab === open.id) closeOverlay()
+							if (find.tab() === open.id) closeOverlay()
 							// A new document starts with no media of its own: the old one's report goes, and the
 							// player with it.
 							open.media = null
@@ -5998,7 +5928,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							describePage(owner, { url: contents.url(), title: "", favicon: open.favicon })
 							publish()
 						}),
-					FoundInPage: (result) => Effect.sync(() => foundInPage(open.id, result)),
+					FoundInPage: (result) => Effect.sync(() => find.found(open.id, result)),
 					ContextMenu: ({ request }) => Effect.sync(() => contextMenu(contents, request)),
 					OpenedWindow: ({ popup }) => Effect.sync(() => windowOpeners.set(popup.id, open.id)),
 					// A press in a pane focuses it, and so does the keyboard arriving there another way (Tab, an
@@ -6776,7 +6706,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
 			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
-				if (finding?.tab === open.id) stopFinding()
+				if (find.tab() === open.id) stopFinding()
 				closePage(open)
 				open.engine = otherEngine(open.engine)
 				if (carriesSignIn) open.carriesSignIn = true
