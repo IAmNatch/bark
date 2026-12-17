@@ -34,6 +34,7 @@ import { makeExtensionPopups } from "./browser/extension-popups.ts"
 import { makeFind } from "./browser/find.ts"
 import { makeImportRuns } from "./browser/import-runs.ts"
 import { makeDownloadBucket } from "./browser/download-bucket.ts"
+import { makeBrowserSync } from "./browser/sync.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -85,8 +86,6 @@ import {
 	type Peek,
 	type SidePanel,
 	type BrowserState,
-	SyncRequest,
-	type SyncStatus,
 	Channel,
 	ExtensionInstall,
 	Overlay,
@@ -319,8 +318,6 @@ import {
 	savedPinnedExtensions,
 	savedThemes,
 } from "./saved.ts"
-import { makeSync } from "./sync/controller.ts"
-import { applySidebar } from "./sync/model.ts"
 import { Storage } from "./storage.ts"
 import {
 	describe as describePinned,
@@ -339,11 +336,9 @@ import {
 import { type Placed, placeInZone } from "@bark/browser-state/tabs"
 import {
 	activeTheme,
-	addThemes,
 	allThemes,
 	deleteTheme,
 	editActiveTheme,
-	normalize,
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
@@ -1655,7 +1650,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		const answerEnginePrompt = engineAsks.answer
 
-		let syncStatus: SyncStatus | undefined
+		/** Sync's status, shown from the first publish; sync itself starts once the browser is restored. */
+		const browserSync = makeBrowserSync(() => profile.private)
 		/** The profile a tab being dragged in the sidebar came from, from `BeganTabDrag` to `EndedTabDrag`. */
 		let draggedFrom: Profile | null = null
 		/** The tab being dragged in the sidebar, which ends the drag's hold on `draggedFrom` when it goes. */
@@ -1682,7 +1678,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const state = (): BrowserState => ({
 			...trialState(),
-			sync: profile.private ? undefined : syncStatus,
+			sync: browserSync.status(),
 			profiles: profiles.map((each, index) => ({
 				id: each.id,
 				name: each.name,
@@ -7152,9 +7148,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 				Effect.forkScoped,
 			)
-		const whenSettingsOpen = (run: () => void) =>
-			Match.value(overlays.current()).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
-		const sync = yield* makeSync({
+		/** Sync with the user's other devices, and the requests Settings sends for it (`browser/sync.ts`). */
+		const syncRequests = yield* browserSync.start({
 			root: userData,
 			restored: {
 				sidebarsMissing: incomplete,
@@ -7162,68 +7157,39 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				themes: themesText !== undefined && savedThemes.readable(themesText) === "Whole",
 				layout: layoutText !== undefined && savedLayout.readable(layoutText) === "Whole",
 			},
-			available: () => !profile.private && !tearingDown(),
+			tearingDown,
 			model: () => ({ profiles, tabs, themes: themeStore.current().themes, prefs: prefs() }),
+			profileOf,
+			tabs,
+			pin: (owner, url) => addTab(owner, "Pinned", { url }),
 			addProfile: (meta) =>
 				Effect.gen(function* () {
 					const { owner, ready } = yield* startProfile(meta)
 					runFork(ready.pipe(Effect.forkIn(owner.scope)))
 				}).pipe(profileStarts.withPermit),
-			apply: ({ metas, themes: custom, sidebars, prefs: settings }) => {
-				for (const meta of metas) {
-					const owner = profileOf(meta.id)
-					if (!owner || owner.private) continue
-					owner.name = meta.name
-					owner.icon = meta.icon
-					owner.themeId = meta.themeId
-					applySidebar(owner, tabs, sidebars.get(meta.id), (url) =>
-						addTab(owner, "Pinned", { url }),
-					)
-				}
-				const retained = new Set(custom.map((theme) => theme.id))
-				themeStore.replace(
-					normalize(
-						addThemes(
-							{
-								themeId: profile.themeId,
-								themes: themeStore.current().themes.filter((theme) => retained.has(theme.id)),
-							},
-							custom,
-						),
+			themes: themeStore,
+			activeThemeId: () => profile.themeId,
+			setAddressBar,
+			setConfirmQuit: (confirmQuit) => changeLayout({ confirmQuit }),
+			persist: Effect.suspend(() => {
+				// Include newly assigned pin ids in ordinary local durability before advancing the checkpoint.
+				const writes = [
+					storage.save(
+						profilesFile,
+						encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
 					),
-				)
-				if (settings.addressBar !== undefined) setAddressBar(settings.addressBar)
-				if (settings.confirmQuit !== undefined) changeLayout({ confirmQuit: settings.confirmQuit })
-				publish()
-			},
-			persist: () =>
-				Effect.suspend(() => {
-					// Include newly assigned pin ids in ordinary local durability before advancing the checkpoint.
-					const writes = [
-						storage.save(
-							profilesFile,
-							encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
-						),
-						storage.save(themesFile, savedThemes.write(themeStore.current())),
-						storage.save(layoutFile, savedLayout.write(prefs())),
-					]
-					writes.push(tabPersistence.checkpoint)
-					return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
-				}),
-			publish: (status) => {
-				syncStatus = status
-				whenSettingsOpen(publish)
-			},
+					storage.save(themesFile, savedThemes.write(themeStore.current())),
+					storage.save(layoutFile, savedLayout.write(prefs())),
+				]
+				writes.push(tabPersistence.checkpoint)
+				return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
+			}),
+			settingsOpen: () => Overlay.guards.Settings(overlays.current()),
+			overlayPage: () => overlayView.page,
+			runFork,
+			publish,
 		})
-		const decodeSync = Schema.decodeUnknownOption(SyncRequest)
-		yield* onMessages(Channel.sync, ({ page, fromUiDocument, fromMainFrame, payload }) => {
-			if (page !== overlayView.page || !fromUiDocument || !fromMainFrame || profile.private) return
-			whenSettingsOpen(() => {
-				const request = decodeSync(payload)
-				if (Option.isSome(request)) runFork(sync(request.value))
-			})
-		})
-		yield* sync({ _tag: "Now" }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped)
+		yield* onMessages(Channel.sync, syncRequests)
 
 		// A page's edge changes without telling anyone (a header that turns solid on scroll, a theme toggled):
 		// the tabs on screen are looked at again every so often.
