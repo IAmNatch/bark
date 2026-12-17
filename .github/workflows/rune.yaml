@@ -79,6 +79,7 @@ jobs:
             - name: macOS update installer
               run: bun run test:once apps/shell/src/macos/Updater.test.ts
             - name: Build Rune
+              id: build
               working-directory: apps/shell
               run: bun scripts/rune.ts --build-only
             - name: Extension fixtures (no Store downloads)
@@ -103,7 +104,10 @@ jobs:
               run: bun apps/ui/src/rune/gestures.ts
             - name: Widgets
               run: bun apps/ui/src/rune/widgets.play.ts
+            # Runs whenever the host built, whatever the checks before it gave: the Release workflow packs a
+            # commit without smoking it again when this step passed on it.
             - name: Smoke
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke
