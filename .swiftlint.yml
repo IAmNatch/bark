@@ -1,0 +1,46 @@
+# SwiftLint for Bark's Swift: the macOS shell host (apps/shell/native) and the Rune host's Swift
+# (apps/ui/native). CI runs `swiftlint lint --strict`, so any warning fails it.
+#
+# SwiftLint's defaults, less the style rules this code does not follow, with the size limits at what the
+# code holds today, so a file, type or function only grows past its largest so far by raising them here.
+
+included:
+    - apps/shell/native
+    - apps/ui/native
+excluded:
+    - "**/target"
+    - "**/.build"
+
+disabled_rules:
+    # Style this code consistently writes otherwise.
+    - identifier_name # short names (x, y, id, js) and snake_case JSON keys
+    - trailing_comma # multi-line literals end with a comma
+    - opening_brace # a multi-line condition's brace goes on its own line
+    - closure_parameter_position # `{ a, b in` wrapped after long calls
+    # One or two sites each today; turn back on once fixed.
+    - is_disjoint # webkit/Pages.swift:100, rune/Surface.swift:499
+    - vertical_whitespace # webkit/PageEngine.swift:403
+    - optional_data_string_conversion # webkit/PageEngine.swift:566
+    # webkit/Pages.swift:861 observes WebKit's private _isPlayingAudio by name, which has no typed key path
+    # for block-based KVO: give that site a `swiftlint:disable:next` and turn this back on.
+    - block_based_kvo
+
+line_length:
+    warning: 186
+    ignores_comments: true
+    ignores_urls: true
+file_length:
+    warning: 1700
+    ignore_comment_only_lines: true
+type_body_length:
+    warning: 510
+function_body_length:
+    warning: 270
+cyclomatic_complexity:
+    warning: 86
+function_parameter_count:
+    warning: 9
+large_tuple:
+    warning: 4
+
+reporter: xcode

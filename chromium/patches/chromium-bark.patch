@@ -1,35 +1,56 @@
---- a/base/check_is_test.h
-+++ b/base/check_is_test.h
-@@ -51,8 +51,11 @@
- BASE_EXPORT bool get_is_test_impl();
- }  // namespace base::internal
+diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
+--- a/chrome/browser/ui/browser.cc
++++ b/chrome/browser/ui/browser.cc
+@@ -517,6 +517,19 @@ bool Browser::IsNormalBrowser() const {
+   return BrowserWindowFeatures::IsNormalBrowser(this);
+ }
  
--#define CHECK_IS_TEST(...) \
--  CHECK(base::internal::get_is_test_impl() __VA_OPT__(, ) __VA_ARGS__)
-+// Bark: a CEF embedder's own window (cef/libcef/browser/chrome/bark) has none
-+// of Chrome's window UI: no BrowserView, side panel or toolbar. Chrome's code
-+// takes the paths its tests take for such a window, which assert they run in a
-+// test. In this build they are the embedder's paths too, and do not crash.
-+#define CHECK_IS_TEST(...) CHECK(true __VA_OPT__(, ) __VA_ARGS__)
- 
- // In special cases, code should not execute in a test.
- #define CHECK_IS_NOT_TEST(...) \
++bool Browser::IsEmbedderWindow() const {
++#if BUILDFLAG(ENABLE_CEF)
++  // Bark: a window given to the Browser is otherwise a test's
++  // (BrowserWindowCreateParams::window). With CEF's params it is an
++  // embedder's own (cef/libcef/browser/chrome/bark/bark_tabs.mm).
++  const BrowserWindowCreateParams& params =
++      BrowserInitState::From(this)->create_params();
++  return params.window && params.cef_params;
++#else
++  return false;
++#endif
++}
++
+ std::vector<tabs::TabInterface*> Browser::GetAllTabInterfaces() {
+   std::vector<tabs::TabInterface*> results;
+   results.reserve(tab_strip_model_->count());
+diff --git a/chrome/browser/ui/browser.h b/chrome/browser/ui/browser.h
+--- a/chrome/browser/ui/browser.h
++++ b/chrome/browser/ui/browser.h
+@@ -164,6 +164,7 @@ class Browser : public TabStripModelObserver,
+   Type GetType() const override;
+   std::vector<tabs::TabInterface*> GetAllTabInterfaces() override;
+   bool IsNormalBrowser() const override;
++  bool IsEmbedderWindow() const override;
+   bool IsTabModalPopup() const override;
+   void SetIsTabModalPopup(
+       bool is_tab_modal_popup,
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
 --- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
 +++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-@@ -1155,7 +1155,11 @@
+@@ -1155,7 +1155,13 @@ void BrowserWindowFeatures::InitPostBrowserViewConstruction(
  void BrowserWindowFeatures::InitPostTabModelConstruction(
      BrowserWindowInterface* interface) {
    auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
 -  CHECK(browser_view);
 +  if (!browser_view) {
-+    // Bark: a CEF embedder's window may be no BrowserView, and has no Chrome
-+    // toolbar for these (bark_browser_window.h).
++    // Bark: an embedder's window is no BrowserView, and has no Chrome toolbar
++    // for these (BrowserWindowInterface::IsEmbedderWindow). Any other window
++    // still must be one.
++    CHECK(interface->IsEmbedderWindow());
 +    return;
 +  }
  
    auto* browser = browser_view->browser();
    const bool supports_toolbar = IsNormalBrowser(browser);
-@@ -1175,10 +1179,8 @@
+@@ -1175,10 +1181,8 @@ void BrowserWindowFeatures::OnWebContentsCreated(
      BrowserWindowInterface* interface,
      content::WebContents* target_contents) {
  #if BUILDFLAG(ENABLE_CEF)
@@ -42,9 +63,42 @@
      cef_delegate->OnWebContentsCreated(target_contents);
    }
  #endif
+diff --git a/chrome/browser/ui/browser_window/public/browser_window_interface.h b/chrome/browser/ui/browser_window/public/browser_window_interface.h
+--- a/chrome/browser/ui/browser_window/public/browser_window_interface.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_interface.h
+@@ -328,6 +328,13 @@ class BrowserWindowInterface : public content::PageNavigator {
+   // BrowserWindowFeatures::IsNormalBrowser.
+   virtual bool IsNormalBrowser() const = 0;
+ 
++  // Bark: true for a window an embedder made with a BrowserWindow of its own
++  // (CEF's bark::BarkBrowserWindow) rather than Chrome's BrowserView. It has no
++  // side panel, toolbar or toast anchor, so it takes paths Chrome otherwise
++  // takes only in tests, which assert that with CHECK_IS_TEST; those sites
++  // allow this window too.
++  virtual bool IsEmbedderWindow() const { return false; }
++
+ #if BUILDFLAG(ENABLE_CEF)
+   virtual cef::BrowserDelegate* cef_delegate() const { return nullptr; }
+ #endif
+diff --git a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+--- a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
++++ b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+@@ -184,7 +184,10 @@ void ReadAnythingSidePanelController::TabWillDetach(
+   if (!side_panel_ui) {
+     // TODO(webium): create a SidePanelCoordinator for WebUIBrowser.
+     // This is a temporary solution to avoid a crash.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
++    // Bark: an embedder's window has no side panel either
++    // (BrowserWindowInterface::IsEmbedderWindow).
++    if (!webui_browser::IsWebUIBrowserEnabled() &&
++        !browser_window_interface->IsEmbedderWindow()) {
+       CHECK_IS_TEST();
+     }
+     return;  // IN-TEST
+diff --git a/chrome/browser/ui/sad_tab_controller.cc b/chrome/browser/ui/sad_tab_controller.cc
 --- a/chrome/browser/ui/sad_tab_controller.cc
 +++ b/chrome/browser/ui/sad_tab_controller.cc
-@@ -29,7 +29,12 @@
+@@ -29,7 +29,12 @@ ContentsWebView* FindContentsWebView(content::WebContents* web_contents) {
      return nullptr;
    }
    BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
@@ -58,29 +112,22 @@
  
    for (auto* contents_view : browser_view->GetAllVisibleContentsWebViews()) {
      if (contents_view->web_contents() == web_contents) {
---- a/content/browser/renderer_host/render_frame_host_manager.cc
-+++ b/content/browser/renderer_host/render_frame_host_manager.cc
-@@ -1875,6 +1875,20 @@
-   request->SetAssociatedRFHType(
-       NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
- 
-+  // Bark: the frame swapped in is current and active now, before its document
-+  // commits, and its renderer may already run script (an embedder's DevTools
-+  // `Runtime.evaluate`) that opens a window or adds a frame. Those copy the
-+  // opener's RuntimeFeatureStateDocumentData and CHECK that it has one
-+  // (SetOriginDependentStateOfNewFrame), which only a committed document
-+  // otherwise has. It is given the default, as a main frame reused after a
-+  // crash is (InitializeMainRenderFrameForImmediateUse), until its document
-+  // commits and replaces it (DidCommitNewDocument).
-+  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(
-+          render_frame_host_.get())) {
-+    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
-+        render_frame_host_.get(), blink::RuntimeFeatureStateContext());
-+  }
-+
-   request->set_early_render_frame_host_swap_type(early_swap_type);
- }
- 
+diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
+--- a/chrome/browser/ui/toasts/toast_controller.cc
++++ b/chrome/browser/ui/toasts/toast_controller.cc
+@@ -336,7 +336,11 @@ void ToastController::CreateToast(ToastParams params,
+   if (!anchor_view) {
+     // Don't actually create the toast in unit tests
+     // TODO(webium): show toast in webui browser.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
++    // Bark: nor in an embedder's window, which has no view to anchor it to
++    // (BrowserWindowInterface::IsEmbedderWindow).
++    if (!webui_browser::IsWebUIBrowserEnabled() &&
++        !(browser_window_interface_ &&
++          browser_window_interface_->IsEmbedderWindow())) {
+       CHECK_IS_TEST();
+     }
+     return;
 diff --git a/content/browser/devtools/devtools_agent_host_impl.cc b/content/browser/devtools/devtools_agent_host_impl.cc
 --- a/content/browser/devtools/devtools_agent_host_impl.cc
 +++ b/content/browser/devtools/devtools_agent_host_impl.cc
@@ -135,6 +182,30 @@ diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/cont
  }
  
  // static
+diff --git a/content/browser/renderer_host/render_frame_host_manager.cc b/content/browser/renderer_host/render_frame_host_manager.cc
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -1875,6 +1875,20 @@ void RenderFrameHostManager::PerformEarlyRenderFrameHostSwapIfNeeded(
+   request->SetAssociatedRFHType(
+       NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+ 
++  // Bark: the frame swapped in is current and active now, before its document
++  // commits, and its renderer may already run script (an embedder's DevTools
++  // `Runtime.evaluate`) that opens a window or adds a frame. Those copy the
++  // opener's RuntimeFeatureStateDocumentData and CHECK that it has one
++  // (SetOriginDependentStateOfNewFrame), which only a committed document
++  // otherwise has. It is given the default, as a main frame reused after a
++  // crash is (InitializeMainRenderFrameForImmediateUse), until its document
++  // commits and replaces it (DidCommitNewDocument).
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(
++          render_frame_host_.get())) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        render_frame_host_.get(), blink::RuntimeFeatureStateContext());
++  }
++
+   request->set_early_render_frame_host_swap_type(early_swap_type);
+ }
+ 
 diff --git a/content/public/browser/devtools_agent_host_client.cc b/content/public/browser/devtools_agent_host_client.cc
 --- a/content/public/browser/devtools_agent_host_client.cc
 +++ b/content/public/browser/devtools_agent_host_client.cc

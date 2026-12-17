@@ -8,7 +8,8 @@
 # sync that was cut short, say.
 #
 # BARK_CEF_ROOT (default ~/Developer/bark-chromium) holds depot_tools and the checkout: about 120 GB. The minimal distribution lands in $BARK_CEF_ROOT/cef/chromium/src/cef/binary_distrib.
-# Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) whenever the `cef` crate moves.
+# Bump CEF_COMMIT (from the crate's cef_version.h, CEF_COMMIT_HASH) and CEF_BRANCH whenever the `cef` crate
+# moves, with chromium/cef-build.json: scripts/check-cef-versions.sh, which CI runs, fails until they agree.
 #
 # Bark's patches (chromium/patches) go on after CEF's own: cef-bark-tabs.patch to the CEF checkout, which
 # makes Bark's pages Chrome's own tabs (docs/chromium-embedder.md), and the ones chromium/patches/series lists
