@@ -25,6 +25,7 @@ import { Shortcut } from "../SheetControls.ts"
 import { shortcutMatches } from "../shortcut-list.ts"
 import { Group, Page, Row } from "./parts.ts"
 import { settingsPart } from "./part.ts"
+import { palettePart } from "../palette-part.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	PressedShortcutSearch: {},
@@ -150,7 +151,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",
 				),
-			h.div.class("palette-field").children(
+			h.div.attrs(palettePart("palette-field")).children(
 				Icon(h, "search"),
 				h.input
 					.attrs({

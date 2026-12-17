@@ -70,9 +70,6 @@ export const NativeClass = {
 	obWindow: "ob-window",
 	overlay: "overlay",
 	pageWakingSnapshot: "page-waking-snapshot",
-	palette: "palette",
-	paletteBackdrop: "palette-backdrop",
-	paletteLayer: "palette-layer",
 	peekCard: "peek-card",
 	peekScrim: "peek-scrim",
 	pinnedFolderBody: "pinned-folder-body",
@@ -83,7 +80,6 @@ export const NativeClass = {
 	profileTrack: "profile-track",
 	profileViewport: "profile-viewport",
 	replace: "replace",
-	settings: "settings",
 	settled: "settled",
 	sidebar: "sidebar",
 	sidebarEdge: "sidebar-edge",
@@ -158,6 +154,13 @@ export interface NativeAttributes {
 	readonly glidingSwitch?: true
 	/** A switch's knob, which has no transition of its own: the switch moves it. */
 	readonly glidingKnob?: true
+	/**
+	 * How it opens and closes as a surface of its own (`surface` in `motion.rs`): the palette's box from
+	 * below its top, a sheet about its middle, a scrim by fading.
+	 */
+	readonly surfaceMotion?: "palette" | "sheet" | "scrim"
+	/** Its close is faded by Core Animation as one picture with what it held: a palette layer leaving. */
+	readonly pictureExit?: true
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */

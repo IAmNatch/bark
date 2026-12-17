@@ -5,7 +5,7 @@
  * agent control, updates), so the sheet and those stay one source of truth, `BrowserState`.
  *
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Settings`, as a panel like the command
- * palette's (it borrows its look and motion from `.palette-layer`), and fades away as the palette does.
+ * palette's (it borrows its look and motion from the palette layer), and fades away as the palette does.
  */
 import { BrowserState, hasOverlay, SettingsSection, supports } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -35,6 +35,7 @@ import { ProfilesSettings } from "./settings/Profiles.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
 import { settingsPart } from "./settings/part.ts"
+import { palettePart } from "./palette-part.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -321,11 +322,11 @@ export const SettingsNoDeps = SettingsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class(NativeClass.paletteLayer)
-		return h.div.class(NativeClass.paletteLayer, open ? "open" : NativeClass.leaving).children(
-			h.div.class(NativeClass.paletteBackdrop).on("pointerdown", SettingsMessage.PressedOutside()),
+		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
+		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
+			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", SettingsMessage.PressedOutside()),
 			h.div
-				.class(NativeClass.palette, NativeClass.settings)
+				.attrs(palettePart("palette", undefined, { sheet: "settings" }))
 				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
 				.attr("inert", open ? undefined : "")
 				.children(

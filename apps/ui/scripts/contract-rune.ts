@@ -7,11 +7,12 @@
  * - a Rust source checks a class by a literal (`class("…")`) instead of by `cls::…`, which the registry does
  *   not know of;
  * - a class in the registry is one no component writes any more, which the native host would wait for in vain;
- * - a Settings part (`settings/part.ts`) is one no component writes, or one that neither a style in `rune/`
- *   nor the smoke run reads.
+ * - a Settings or palette part (`settings/part.ts`, `palette-part.ts`) is one no component writes, or one
+ *   that neither a style in `rune/` nor the smoke run reads.
  */
 import { readdirSync } from "node:fs"
 import { NativeClass } from "../src/native-contract.ts"
+import { PALETTE_PARTS } from "../src/palette-part.ts"
 import { SETTINGS_PARTS } from "../src/settings/part.ts"
 import { renderRustContract } from "../src/rune/native-contract-rust.ts"
 import { wireFixtures } from "../src/rune/Wire.ts"
@@ -68,14 +69,19 @@ const rune = (
 	)
 ).join("\n")
 const smoke = await Bun.file(new URL("../../shell/src/smoke/RuneSmoke.ts", import.meta.url)).text()
-for (const name of SETTINGS_PARTS) {
-	if (!components.includes(`settingsPart("${name}"`))
-		problems.push(`No component writes the Settings part "${name}": take it out of SETTINGS_PARTS.`)
-	if (!rune.includes(`"${name}"`) && !smoke.includes(`"${name}"`))
-		problems.push(
-			`Nothing in rune/ or the smoke run reads the Settings part "${name}": style it, or take it out.`,
-		)
-}
+const vocabularies = [
+	{ surface: "Settings", parts: SETTINGS_PARTS, writer: "settingsPart" },
+	{ surface: "palette", parts: PALETTE_PARTS, writer: "palettePart" },
+]
+for (const { surface, parts, writer } of vocabularies)
+	for (const name of parts) {
+		if (!components.includes(`${writer}("${name}"`))
+			problems.push(`No component writes the ${surface} part "${name}": take it out of its list.`)
+		if (!rune.includes(`"${name}"`) && !smoke.includes(`"${name}"`))
+			problems.push(
+				`Nothing in rune/ or the smoke run reads the ${surface} part "${name}": style it, or take it out.`,
+			)
+	}
 
 if (problems.length > 0) {
 	for (const problem of problems) console.error(problem)

@@ -10,6 +10,7 @@ import { mixSrgb } from "./mix.ts"
 import { FIELD_INKS } from "./Popovers.ts"
 import { backdropPaint, nativeStyle, type ShellStyle, themePaint } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
+import { sheetOf } from "../palette-part.ts"
 
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
@@ -220,6 +221,13 @@ const HOVER_INK: readonly (readonly [part: string, ink: string])[] = [
 const within = (n: Node, name: string) => {
 	for (let up = n.parent, depth = 0; up && depth < 5; up = up.parent, depth++) if (up.has(name)) return up
 	return undefined
+}
+
+/** Whether it is in the Feedback sheet: a palette box that says it is that sheet, a few levels up. */
+const inFeedback = (n: Node) => {
+	for (let up = n.parent, depth = 0; up && depth < 5; up = up.parent, depth++)
+		if (up.part === "palette") return sheetOf(up.attrs) === "feedback"
+	return false
 }
 
 /**
@@ -435,7 +443,7 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 	}
 
 	// The feedback sheet: the palette's panel, narrower and with room round its parts.
-	if (has("palette") && has("feedback")) {
+	if (n.part === "palette" && sheetOf(n.attrs) === "feedback") {
 		const width = Math.max(1, Math.min(520, w - 48))
 		style({ width, padding: 14, gap: 10 })
 		a.left = String((w - width) / 2)
@@ -464,7 +472,7 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 	}
 	if (has("feedback-check")) a.shrink = "1"
 	// The kinds are fixed while the report is sent, and look as they did: no rule dims them.
-	if (n.part === "settings-segment" && disabled && within(n, "feedback")) delete a.opacity
+	if (n.part === "settings-segment" && disabled && inFeedback(n)) delete a.opacity
 	if (has("feedback-box") && parent?.has("on")) {
 		a.fill = "ink-accent"
 		delete a.shadows

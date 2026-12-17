@@ -507,7 +507,7 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 		expect(label(named("palette-detail"))?.attrs).toMatchObject({ color: "ink-muted", size: "13" })
 		expect(label(named("palette-title"))?.attrs.color).toBe("ink-text")
 		const cap = all.find((item) => item.tag === "kbd")
-		// `.palette-keys kbd`: the palette's own, larger cap.
+		// A key in the palette's hints: its own, larger cap.
 		expect(cap?.attrs).toMatchObject({ height: "22", minWidth: "22", fill: "ink-text@0.04" })
 		const glyph = cap?.children.map((id) => items.get(id)).find((child) => child !== undefined)
 		const text = glyph?.tag === "text" ? glyph : label(glyph)

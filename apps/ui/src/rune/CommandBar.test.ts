@@ -15,7 +15,11 @@ type Flow = Parameters<Parameters<typeof runeFlow>[0]>[0]
 
 const helpers = ({ overlay, action }: Flow) => {
 	const parts = (name: string) =>
-		[...overlay.nodes.values()].filter((node) => node.attrs.class?.split(" ").includes(name))
+		[...overlay.nodes.values()].filter(
+			(node) =>
+				node.attrs.part === name ||
+				[node.attrs.class, node.attrs.states].join(" ").split(" ").includes(name),
+		)
 	return {
 		parts,
 		pill: () => parts("palette-scope-pill")[0]?.attrs,
@@ -33,7 +37,7 @@ const helpers = ({ overlay, action }: Flow) => {
 		open: () =>
 			Effect.gen(function* () {
 				action("NewTab")
-				yield* waitForPatch(() => expect(parts("palette-layer")[0]?.attrs.class).toContain("open"))
+				yield* waitForPatch(() => expect(parts("palette-layer")[0]?.attrs.states).toContain("open"))
 			}),
 	}
 }
@@ -53,7 +57,7 @@ it("narrows to this profile's tabs with % and Tab, and leaves them with Escape",
 				yield* flow.press(FIELD, "Escape")
 				yield* waitForPatch(() => expect(pill()).toBeUndefined())
 				// Escape left the scope, not the palette: it is still open, on its field, for another Escape.
-				expect(parts("palette-layer")[0]?.attrs.class).toContain("open")
+				expect(parts("palette-layer")[0]?.attrs.states).toContain("open")
 				expect(flow.browser.state().overlay?._tag).toBe("Palette")
 				yield* flow.press(FIELD, "Escape")
 				yield* waitForPatch(() => expect(flow.browser.state().overlay).toBeNull())

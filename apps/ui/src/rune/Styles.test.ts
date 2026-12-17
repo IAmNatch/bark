@@ -131,7 +131,12 @@ it("keeps open overlay layers transparent and native drop targets reachable", ()
 	const compute = compileStyles(styleEnvironment(null))
 	const attrs = (name: string, tag = "div") => compute({ tag, attrs: new Map([["class", name]]) }).attrs
 	expect(attrs("split-drop open").fill).toBeUndefined()
-	expect(attrs("palette-layer open").fill).toBeUndefined()
+	// The palette's layer is a part with a state, as `palettePart` writes it, not a class.
+	const layer = new Map([
+		["data-part", "palette-layer"],
+		["data-states", "open"],
+	])
+	expect(compute({ tag: "div", attrs: layer }).attrs.fill).toBeUndefined()
 	expect(attrs("bucket open", "button").fill).toBe("ink-hover")
 	expect(attrs("favorites-zone empty")).toMatchObject({ height: "44", align: "center" })
 	expect(attrs("favorites-zone").scroll).toBe("1")

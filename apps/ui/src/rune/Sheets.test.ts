@@ -17,12 +17,17 @@ function projected(patches: readonly string[]) {
 		for (const item of patch.put) items.set(item.id, item)
 	}
 	const all = [...items.values()]
-	const named = (name: string) => all.filter((item) => item.attrs.class?.split(" ").includes(name))
+	const named = (name: string) =>
+		all.filter(
+			(item) =>
+				item.attrs.part === name ||
+				[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+		)
 	const inside = (item: Item | undefined) => item?.children.map((id) => items.get(id))
 	return { named, inside }
 }
 
-it("makes the Shortcuts sheet as tall as its list, up to the `.palette.shortcuts` limit", async () => {
+it("makes the Shortcuts sheet as tall as its list, up to its limit", async () => {
 	const { doc, patches } = documentFixture("view=overlay", {
 		...testBrowser,
 		overlay: { _tag: "Shortcuts" },
@@ -31,7 +36,7 @@ it("makes the Shortcuts sheet as tall as its list, up to the `.palette.shortcuts
 		await waitFor(() => expect(doc.find("shortcuts-row")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// `max-height: min(640px, 82vh - 24px)` in a 900 high window, and no height of its own.
-		const sheet = named("shortcuts")[0]?.attrs
+		const sheet = named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs
 		expect(sheet).toMatchObject({ maxHeight: "640", width: "640" })
 		expect(sheet).not.toHaveProperty("height")
 		const list = named("shortcuts-results")[0]?.attrs
@@ -42,7 +47,7 @@ it("makes the Shortcuts sheet as tall as its list, up to the `.palette.shortcuts
 		expect(first?.attrs).not.toHaveProperty("ruleTop")
 		expect(second?.attrs).toMatchObject({ ruleTop: "ink-line", "margin-top": "8", "padding-top": "1" })
 		expect(named("shortcuts-row")[0]?.attrs).toMatchObject({ height: "36", justify: "between" })
-		// `.sheet-close`: a round button in the key colour whose glyph brightens under the pointer.
+		// The close button: a round one in the key colour, whose glyph brightens under the pointer.
 		const close = named("sheet-close")[0]
 		expect(close?.attrs).toMatchObject({ width: "30", height: "30", radius: "15", fill: "ink-key" })
 		expect(close?.attrs).toMatchObject({ pressScale: "0.96", focusRing: "2 2 ink-muted" })
@@ -76,19 +81,21 @@ it("shows the Archive's forget button on the highlighted row and its chosen inte
 	try {
 		await waitFor(() => expect(doc.find("archive-row")).toBeDefined())
 		const { named, inside } = projected(patches)
-		expect(named("archive")[0]?.attrs).toMatchObject({ maxHeight: "600" })
+		expect(named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs).toMatchObject({
+			maxHeight: "600",
+		})
 		const rows = named("archive-row")
 		const forget = (row: Item | undefined) =>
-			inside(row)?.find((child) => child?.attrs.class?.includes("archive-forget"))
-		expect(rows[0]?.attrs.class).toContain("highlighted")
+			inside(row)?.find((child) => child?.attrs.part === "archive-forget")
+		expect(rows[0]?.attrs.states).toContain("highlighted")
 		expect(forget(rows[0])?.attrs).not.toHaveProperty("opacity")
 		expect(forget(rows[1])?.attrs).toMatchObject({ opacity: "0", width: "22", radius: "6" })
 		// The chosen interval is a card; the others have no fill and brighten under the pointer.
 		const choices = named("archive-after-choice")
-		const chosen = choices.filter((choice) => choice.attrs.class?.includes("selected"))
+		const chosen = choices.filter((choice) => choice.attrs.states?.includes("selected"))
 		expect(chosen).toHaveLength(1)
 		expect(chosen[0]?.attrs).toMatchObject({ fill: "ink-card", height: "26", radius: "7" })
-		const other = choices.find((choice) => !choice.attrs.class?.includes("selected"))
+		const other = choices.find((choice) => !choice.attrs.states?.includes("selected"))
 		expect(other?.attrs).toMatchObject({ color: "ink-muted", hoverGroup: "1" })
 		expect(other?.attrs).not.toHaveProperty("fill")
 		expect(inside(other)?.[0]?.attrs).toMatchObject({ hoverColor: "ink-text" })
@@ -112,7 +119,9 @@ it("says the Archive is empty under a rule, in the middle of a sheet no taller t
 		const empty = named("archive-empty")[0]
 		expect(empty?.attrs).toMatchObject({ ruleTop: "ink-line", align: "center", color: "ink-muted" })
 		expect(inside(empty)?.[0]?.attrs).toMatchObject({ wrap: "1", centerText: "1" })
-		expect(named("archive")[0]?.attrs).not.toHaveProperty("height")
+		const sheet = named("palette").find((each) => each.attrs.hidden === undefined)
+		expect(sheet?.attrs.label).toBe("Archive")
+		expect(sheet?.attrs).not.toHaveProperty("height")
 	} finally {
 		doc.dispose()
 	}

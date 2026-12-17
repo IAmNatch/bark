@@ -6,7 +6,7 @@
  * What is typed for one kind stays when switching to the other and back.
  *
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Feedback`, as a panel like the
- * command palette's (it borrows `.palette-layer`), and fades away as the palette does. While it sends it
+ * command palette's (it borrows the palette layer), and fades away as the palette does. While it sends it
  * keeps its fields and says so; a send that did not go leaves everything as it was, to try again. ⌘↩
  * sends, Escape or a press outside closes it, and what was written goes with it.
  */
@@ -36,6 +36,7 @@ import {
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
 import { settingsPart } from "./settings/part.ts"
+import { palettePart } from "./palette-part.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -209,17 +210,17 @@ const FeedbackNoDeps = FeedbackDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class(NativeClass.paletteLayer)
+		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
 		const sending = isSending(model.browser)
 		const failed = hasFailed(model.browser)
 		const words = wordsOf(model.kind)
 		const bug = model.kind === "Bug"
 		const tab = activeTab(browser)
 		const mac = isMac(browser)
-		return h.div.class(NativeClass.paletteLayer, open ? "open" : NativeClass.leaving).children(
-			h.div.class(NativeClass.paletteBackdrop).on("pointerdown", FeedbackMessage.PressedOutside()),
+		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
+			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", FeedbackMessage.PressedOutside()),
 			h.div
-				.class(NativeClass.palette, "feedback")
+				.attrs(palettePart("palette", undefined, { sheet: "feedback" }))
 				.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": String(sending) })
 				.attr("inert", open ? undefined : "")
 				.children(

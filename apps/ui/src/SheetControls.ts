@@ -1,17 +1,18 @@
 import type { Html } from "@effect/ui/html"
 import { Icon } from "./Icon.ts"
 import { shortcutKeys, shortcutText } from "./keys.ts"
+import { palettePart } from "./palette-part.ts"
 
 export const SheetClose = <M>(h: Html.H<M>, message: M) =>
 	h.button
-		.class("sheet-close")
+		.attrs(palettePart("sheet-close"))
 		.attrs({ "aria-label": "Close", title: "Close (Esc)" })
 		.on("click", message)
 		.children(Icon(h, "close"))
 
 export const Shortcut = <M>(h: Html.H<M>, shortcut: string, mac: boolean) =>
 	h.span
-		.class("palette-keys")
+		.attrs(palettePart("palette-keys"))
 		.attr("aria-label", shortcutText(shortcut, mac))
 		.children(shortcutKeys(shortcut, mac).map((key) => h.kbd.children(key)))
 
