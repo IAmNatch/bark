@@ -210,6 +210,8 @@ export interface Pane {
 	readonly picks: ReadonlyArray<TabId>
 	/** The tabs a drag carries, in the active pane: each row stays behind, faded, as `DragGhost` follows the pointer. */
 	readonly lifted: ReadonlyArray<TabId>
+	/** Drawn folded away in a shut folder, whose open tab its header shows instead. */
+	readonly folded?: boolean
 	/** Whether the tab being dragged folds onto a Pinned tab it is held over (`slotOnPinnedTab`). */
 	readonly folds: boolean
 	/** The folder whose header the pointer is on, which is measured for its preview. */
@@ -361,7 +363,8 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 		slotAt,
 	)
 		.attr("data-picked", pane.picks.includes(tab.id) ? "true" : undefined)
-		.attrs(nativeAttributes({ matched: tab.id }))
+		// A shut folder's rows leave their flights to its copy of the open one (`CollapsedActiveTab`).
+		.attrs(nativeAttributes({ matched: pane.folded === true ? undefined : tab.id }))
 		.children(
 			...(pane.renamingTab === tab.id
 				? [
@@ -494,6 +497,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 			.class(
 				NativeClass.splitPart,
 				tab.id === pane.activeTabId && NativeClass.focused,
+				pane.lifted.includes(tab.id) && "lifted",
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 			),
