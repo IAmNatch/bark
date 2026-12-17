@@ -21,7 +21,8 @@ const numberIn = (name: string, fallback: number) => {
 }
 
 /** Seeds every run checks: a failure in one is a regression. */
-const FIXED = [1, 2, 3]
+// 328542800: the tab switcher named a card for a tab closed while it was open.
+const FIXED = [1, 2, 3, 328542800]
 const runs = numberIn("BARK_FUZZ_RUNS", 60)
 const steps = numberIn("BARK_FUZZ_STEPS", 30)
 const replay = process.env.BARK_FUZZ_REPLAY || undefined

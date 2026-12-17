@@ -127,7 +127,9 @@ export const TabSwitcher = TabSwitcherDef.make({
 		const { browser } = model
 		if (!hasOverlay(browser, "TabSwitcher")) return h.div
 		const { tabs, index } = browser.overlay
+		// A tab closed since the switcher opened has no card, so the switcher names none for it.
 		const selected = tabs[index]
+		const selectedCard = selected === undefined ? undefined : tabOf(browser, selected)
 		return h.div.class("open").children(
 			h.div.class("tab-switcher-backdrop").on("pointerdown", TabSwitcherMessage.PressedOutside()),
 			h.div
@@ -136,7 +138,7 @@ export const TabSwitcher = TabSwitcherDef.make({
 					role: "listbox",
 					"aria-label": "Recent Tabs",
 					"aria-orientation": "horizontal",
-					"aria-activedescendant": selected === undefined ? undefined : cardId(selected),
+					"aria-activedescendant": selectedCard === undefined ? undefined : cardId(selectedCard.id),
 				})
 				.children(
 					tabs.flatMap((id, at) => {
