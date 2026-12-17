@@ -100,11 +100,12 @@ pub(crate) fn watch(id: i64, on: bool) {
     let Some(waiting) = DRIVEN.with(|driven| driven.borrow_mut().remove(&id)) else {
         return;
     };
-    // A page drawn dark keeps its frames attached, which it draws dark too (`frame_event`).
+    // A force-darkened page keeps its frames attached, which it draws dark too (`frame_event`).
     let dark = with(|state| {
         let page = state.pages.get_mut(&id)?;
-        page.attaching = page.dark;
-        Some(page.dark)
+        let effective = page.dark && !page.native_dark;
+        page.attaching = effective;
+        Some(effective)
     })
     .flatten()
     .unwrap_or(false);

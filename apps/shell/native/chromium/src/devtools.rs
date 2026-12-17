@@ -114,6 +114,98 @@ pub(crate) fn darken(id: i64, session: Option<&str>, dark: bool) {
     devtools_in(id, session, "Emulation.setAutoDarkModeOverride", params, then)
 }
 
+/// Emulates `prefers-color-scheme: dark` on page `id` (or its frame in `session`), or clears the
+/// override so it follows the system's appearance. A site forced dark in Light appearance then uses
+/// its own dark theme first instead of Chromium's inversion over its light theme.
+pub(crate) fn emulate_color_scheme(id: i64, session: Option<&str>, dark: bool) {
+    let features = if dark {
+        json!([{ "name": "prefers-color-scheme", "value": "dark" }])
+    } else {
+        json!([])
+    };
+    devtools_in(
+        id,
+        session,
+        "Emulation.setEmulatedMedia",
+        json!({ "features": features }),
+        ignored(),
+    )
+}
+
+/// Applies Chromium's auto dark mode override and cross-process iframe attaching for page `id` from
+/// its current `dark` and `native_dark` flags: active only when the shell wants the page dark and
+/// the document does not already draw itself dark.
+pub(crate) fn apply_dark_override(id: i64) {
+    let driven = driven(id);
+    // Whether to turn attaching on or off: on while force-darkened, off otherwise unless an agent
+    // drives the page, whose frames it attaches itself.
+    let Some((effective, frames, attach)) = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        let effective = page.dark && !page.native_dark;
+        let attach = if effective && !page.attaching {
+            Some(true)
+        } else if !effective && page.attaching && !driven {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(on) = attach {
+            page.attaching = on;
+        }
+        Some((effective, page.frames.iter().cloned().collect::<Vec<_>>(), attach))
+    })
+    .flatten() else {
+        return;
+    };
+    darken(id, None, effective);
+    for session in frames {
+        emulate_color_scheme(id, Some(&session), effective);
+        darken(id, Some(&session), effective);
+    }
+    // Turned off, Chromium detaches the frames, which are heard going (`frame_event`).
+    match attach {
+        Some(true) => devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored()),
+        Some(false) => devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored()),
+        None => {}
+    }
+}
+
+/// The shell asked to draw page `id` dark or not (`Command::AutoDark`). Emulates dark color scheme
+/// so sites with a native dark theme switch to it even in Light appearance, and applies Chromium's
+/// auto dark mode override unless the current document is already natively dark.
+pub(crate) fn set_auto_dark(id: i64, dark: bool) {
+    let exists = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.dark = dark;
+        Some(())
+    })
+    .flatten()
+    .is_some();
+    if !exists {
+        return;
+    }
+    emulate_color_scheme(id, None, dark);
+    apply_dark_override(id);
+}
+
+/// `dark-page.ts` reported whether page `id`'s current document already draws a dark surface. When
+/// the shell wants the page dark, clears or re-applies Chromium's auto dark mode override so an
+/// already-dark page is not double-darkened.
+pub(crate) fn set_native_dark(id: i64, native: bool) {
+    let update = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        if page.native_dark == native {
+            return Some(false);
+        }
+        page.native_dark = native;
+        Some(page.dark)
+    })
+    .flatten();
+    if update == Some(true) {
+        apply_dark_override(id);
+    }
+}
+
 /// Whether the page `id` hears its frames' sessions come and go: Bark has them attached, or some are still
 /// attached that it must hear go.
 pub(crate) fn hears_frames(id: i64) -> bool {
@@ -134,14 +226,15 @@ pub(crate) fn frames_gone(key: i32) {
         let page = state.pages.get_mut(&id)?;
         page.frames.clear();
         page.attaching = false;
+        page.native_dark = false;
         Some(())
     });
 }
 
 /// A frame of the page `id` in another process was attached in a session of its own, or detached. A page
-/// drawn dark has the frame drawn dark too: Chromium gives an embedded document whose color scheme is not
-/// its frame element's an opaque backdrop of its own scheme, so a light extension frame over a page drawn
-/// dark (1Password's inline menu and notifications) sat on a white box.
+/// force-darkened by Chromium has the frame drawn dark too: Chromium gives an embedded document whose
+/// color scheme is not its frame element's an opaque backdrop of its own scheme, so a light extension
+/// frame over a page drawn dark (1Password's inline menu and notifications) sat on a white box.
 pub(crate) fn frame_event(id: i64, event: &Value) {
     let method = event.get("method").and_then(Value::as_str);
     let params = event.get("params");
@@ -155,13 +248,14 @@ pub(crate) fn frame_event(id: i64, event: &Value) {
             if kind.and_then(Value::as_str) != Some("iframe") {
                 return;
             }
-            let dark = with(|state| {
+            let effective = with(|state| {
                 let page = state.pages.get_mut(&id)?;
                 page.frames.insert(session.clone());
-                Some(page.dark)
+                Some(page.dark && !page.native_dark)
             })
             .flatten();
-            if dark == Some(true) {
+            if effective == Some(true) {
+                emulate_color_scheme(id, Some(&session), true);
                 darken(id, Some(&session), true);
                 // Its own frames in other processes are attached through it.
                 devtools_in(id, Some(&session), "Target.setAutoAttach", frames_auto_attach(), ignored());

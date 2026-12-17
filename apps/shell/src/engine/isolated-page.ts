@@ -19,5 +19,5 @@ import { splitLinkScript } from "./split-link-page.ts"
 const installers = [`(${installLinks.toString()})()(post)`, splitLinkScript("post", LINK_EDGE_BAND)]
 
 /** The world's scripts, saying what they say through `line`, a function of `(channel, payload)`. */
-export const isolatedScript = (line: string) =>
-	`(() => { const ran = Symbol.for("bark.isolatedScript"); if (window[ran]) return; const line = ${line}; if (typeof line !== "function") return; window[ran] = true; const post = (channel, payload) => line(channel, payload); ${installers.join("; ")} })()`
+export const isolatedScript = (line: string, extra: ReadonlyArray<string> = []) =>
+	`(() => { const ran = Symbol.for("bark.isolatedScript"); if (window[ran]) return; const line = ${line}; if (typeof line !== "function") return; window[ran] = true; const post = (channel, payload) => line(channel, payload); ${[...installers, ...extra].join("; ")} })()`
