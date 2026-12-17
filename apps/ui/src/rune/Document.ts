@@ -13,7 +13,6 @@ import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
 import type { PictureStream } from "./Pictures.ts"
 import type { Launch } from "./Widgets.ts"
-import { offscreenInput } from "./offscreen.ts"
 
 /** What a document says to the shell, as the web UI's preload does over IPC. */
 type Outgoing =
@@ -49,11 +48,12 @@ const REMOUNTS = 1
 // A document has its own subscriptions, element IDs, input focus and native layer.
 // Only web content goes through the page engine.
 // A document that fails is mounted again, `REMOUNTS` times; after that `failed` hears of it, to say so.
+// `observe` sees each patch as it is written, for a harness that lays the tree out itself (`replay.ts`).
 export function runeDocument(
 	id: number,
 	write: (line: string) => void,
 	send: (...message: Outgoing) => void,
-	fixture?: string,
+	observe?: (patch: Patch) => void,
 	widgetDir?: string | Launch,
 	pictures?: PictureStream,
 	// BOUNDARY: whatever the document died with.
@@ -99,7 +99,6 @@ export function runeDocument(
 		},
 		(next) => syncState?.(next),
 	)
-	const replay = fixture ? offscreenInput(fixture) : undefined
 	const control = (
 		action: string,
 		data: string,
@@ -138,7 +137,7 @@ export function runeDocument(
 			}
 		}
 
-		replay?.update(patch)
+		observe?.(patch)
 		write((patch.snapshot ? "surface-snapshot " : "surface ") + id + " " + JSON.stringify(patch))
 		pictures?.patch(patch)
 	}
@@ -151,9 +150,7 @@ export function runeDocument(
 	const run = Effect.runSync(Scope.provide(FiberHandle.makeRuntime<never, never, void>(), scope))
 	const doc = {
 		check: (name: string) => {
-			const key = host.find(name)
-			if (key === undefined) throw new Error("Missing " + name)
-			replay?.check(key, size)
+			if (host.find(name) === undefined) throw new Error("Missing " + name)
 		},
 		windowBlur: host.windowBlur,
 		coverDrawn: () => Deferred.doneUnsafe(coverReady, Effect.void),
@@ -166,6 +163,8 @@ export function runeDocument(
 		/** Sends the whole tree again, for a native surface that lost a patch. */
 		resync: host.resync,
 		input: host.input,
+		/** The document's size, as it was last told (`resize`). */
+		size: () => size,
 		resize(next: typeof size) {
 			if (next.width === size.width && next.height === size.height) return
 			size = next
@@ -174,14 +173,12 @@ export function runeDocument(
 		click(name: string) {
 			const key = host.find(name)
 			if (key === undefined) throw new Error("Missing " + name)
-			if (!replay) return control("click", String(key))
-			if (!host.input(replay.click(key, size))) throw new Error("Unhandled " + name)
+			control("click", String(key))
 		},
 		step(name: string) {
 			const key = host.find(name)
 			if (key === undefined) throw new Error("Missing " + name)
-			if (!replay) return control("step", String(key))
-			if (!host.input(replay.step(key, size))) throw new Error("Unhandled " + name)
+			control("step", String(key))
 		},
 		key: (name: string) => control("key", name),
 		message(channel: string, payload: unknown) {
