@@ -8,7 +8,6 @@
  * palette's (it borrows its look and motion from `.palette-layer`), and fades away as the palette does.
  */
 import {
-	ActionId,
 	ModSurface,
 	hasModSurface,
 	type BlockingSubscription,
@@ -19,7 +18,6 @@ import {
 	ClearRange,
 	clearRangeLabel,
 	DEFAULT_BROWSING_DATA,
-	DEFAULT_PROFILE_ID,
 	type Extension,
 	ExtensionInstall,
 	extensionIdOf,
@@ -29,7 +27,6 @@ import {
 	providerControl,
 	parseMod,
 	modProblem,
-	type Profile,
 	ProfileId,
 	SettingsSection,
 	ShellCommand,
@@ -40,10 +37,8 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { listingFor, searchStore, storeManifest } from "./mods/store.ts"
 import { Layer, Match, Result, Schema, Stream } from "effect"
 import { type Glyph, Icon, ProfileMark } from "./Icon.ts"
-import { isMac, shortcutText } from "./keys.ts"
-import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
+import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { SheetClose } from "./SheetControls.ts"
-import { SyncSettings } from "./SyncSettings.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { firstGlyph } from "./tabs.ts"
 import {
@@ -58,16 +53,9 @@ import { NativeClass } from "./native-contract.ts"
 import { AboutSettings } from "./settings/About.ts"
 import { AgentsSettings } from "./settings/Agents.ts"
 import { AppearanceSettings } from "./settings/Appearance.ts"
-import {
-	ActionButton as ActionButtonOf,
-	activeProfileOf,
-	Group,
-	Page,
-	Row,
-	Segmented,
-	Switch,
-} from "./settings/parts.ts"
+import { activeProfileOf, Group, Page, Row, Segmented, Switch } from "./settings/parts.ts"
 import { GeneralSettings } from "./settings/General.ts"
+import { ProfilesSettings } from "./settings/Profiles.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
 
@@ -152,8 +140,6 @@ export const steppedSection = (
 	return next === undefined ? section : next.section
 }
 
-const NameDraft = Schema.Struct({ id: ProfileId, name: Schema.String })
-
 /** What of browsing a switch in Settings ▸ Privacy forgets. */
 const ClearKind = Schema.Literals(["history", "cookies", "cache", "downloads"])
 type ClearKind = typeof ClearKind.Type
@@ -174,12 +160,6 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	ClickedSection: { section: SettingsSection },
 	PressedSectionKey: { key: Schema.String },
-	ClickedAction: { id: ActionId },
-	ClickedProfile: { id: ProfileId },
-	ClickedProfileMore: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
-	UpdatedProfileName: { id: ProfileId, value: Schema.String },
-	PressedProfileNameEnter: {},
-	BlurredProfileName: {},
 	ChangedExtensionPage: { page: ExtensionPage },
 	SearchedMods: { value: Schema.String },
 	ViewedListing: { id: Schema.NullOr(Schema.String) },
@@ -224,8 +204,6 @@ const SettingsModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** The section shown, kept from one opening to the next. */
 	section: SettingsSection,
-	/** A profile's name as it is being typed, saved on Enter or when the field is left. */
-	nameDraft: Schema.NullOr(NameDraft),
 	/** What is typed or pasted in the field that installs an extension by its link or id. */
 	extensionInput: Schema.String,
 	extensionPage: ExtensionPage,
@@ -258,95 +236,7 @@ const askedSection = (browser: BrowserState | null): SettingsSection | null =>
 /** The state it draws: the browser's while it is open, and the one it closed on while it fades. */
 const shownOf = (model: SettingsModel) => (isOpen(model.browser) ? model.browser : model.leaving)
 
-/** The command that saves the typed name, if one was typed; the shell ignores a blank one. */
-const saveName = (model: SettingsModel) =>
-	model.nameDraft === null
-		? null
-		: send(ShellCommand.cases.RenameProfile.make({ id: model.nameDraft.id, name: model.nameDraft.name }))
-
-/** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
-const ActionButton = (h: H, browser: BrowserState, id: ActionId, label?: string, primary = false) =>
-	ActionButtonOf(h, browser, id, (id) => SettingsMessage.ClickedAction({ id }), label, primary)
-
 // The sections.
-
-const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: SettingsModel["nameDraft"]) => {
-	const active = profile.id === browser.activeProfileId
-	const theme = browser.themes.find((each) => each.id === profile.themeId)
-	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	return h.div.class("settings-row", "settings-profile", active && "active").children(
-		h.span
-			.class("settings-profile-icon")
-			.attr("data-theme", profile.themeId)
-			.children(ProfileMark(h, profile)),
-		h.div.class("settings-row-text").children(
-			h.input
-				.class("settings-profile-name")
-				.attrs({
-					type: "text",
-					"aria-label": `Name of ${profile.name}`,
-					spellcheck: "false",
-					autocomplete: "off",
-				})
-				// The Private profile is always called Private.
-				.prop("readOnly", profile.private)
-				.value(name)
-				.on("input", ({ value }) => SettingsMessage.UpdatedProfileName({ id: profile.id, value }))
-				// Escape is the sheet's (`PressedEscape`): taken here too, the same press would put the
-				// name back and then, with no name left to put back, close the sheet.
-				.on("keydown", ({ key, composing }) =>
-					composing || key !== "Enter" ? undefined : SettingsMessage.PressedProfileNameEnter(),
-				)
-				.on("blur", SettingsMessage.BlurredProfileName()),
-			h.span
-				.class("settings-row-detail")
-				.children(
-					(profile.private
-						? ["Cleared when you close this profile or quit Bark"]
-						: [theme?.name ?? "", profile.id === DEFAULT_PROFILE_ID ? "Default profile" : ""]
-					)
-						.filter((part) => part !== "")
-						.join(" · "),
-				),
-		),
-		h.div.class("settings-row-control").children(
-			active
-				? h.span.class("settings-status").children(Icon(h, "check"), "Active")
-				: h.button
-						.class("settings-button")
-						.on("click", SettingsMessage.ClickedProfile({ id: profile.id }))
-						.children("Switch"),
-			h.button
-				.class("settings-icon-button")
-				.attrs({
-					"aria-label": `More for ${profile.name}`,
-					title: profile.private ? "Close Private Profile" : "Icon, colour and delete",
-				})
-				.on("click", ({ x, y }) => SettingsMessage.ClickedProfileMore({ id: profile.id, x, y }))
-				.children(Icon(h, "more")),
-		),
-	)
-}
-
-const Profiles = (h: H, browser: BrowserState, model: SettingsModel) => {
-	const mac = isMac(browser)
-	return [
-		h.p
-			.class("settings-intro")
-			.children(
-				`Each profile keeps its own tabs, history, sign-ins and extensions. Swipe the sidebar or press ${shortcutText("⌃1", mac)}–${shortcutText("⌃9", mac)} to switch.`,
-			),
-		Group(
-			h,
-			null,
-			browser.profiles.map((profile) => ProfileRow(h, profile, browser, model.nameDraft)),
-		),
-		h.div
-			.class("settings-group-foot")
-			.children(ActionButton(h, browser, "NewProfile", "New profile", true)),
-		browser.sync && SyncSettings(h, { key: browser.activeProfileId, props: browser.sync }),
-	]
-}
 
 /** A tile with the extension's first letter, while Settings has no icon for it. */
 const LetterTile = (h: H, name: string, tint: string) =>
@@ -1221,7 +1111,7 @@ const Content = (h: H, browser: BrowserState, model: SettingsModel) => {
 	return Match.value(model.section).pipe(
 		Match.when("General", () => h.keepAlive((s) => GeneralSettings(s, draftPage("General", browser)))),
 		Match.when("Appearance", () => AppearanceSettings(h, { props: browser })),
-		Match.when("Profiles", () => page.children(Profiles(h, browser, model))),
+		Match.when("Profiles", () => h.keepAlive((s) => ProfilesSettings(s, draftPage("Profiles", browser)))),
 		Match.when("Extensions", () => page.children(Extensions(h, browser, model))),
 		Match.when("Privacy", () => page.children(Privacy(h, browser, model))),
 		// What is typed in its search is kept while another section is shown, and from one opening to the next.
@@ -1318,7 +1208,6 @@ export const SettingsNoDeps = SettingsDef.make({
 		browser: null,
 		leaving: null,
 		section: "General" as const,
-		nameDraft: null,
 		extensionInput: "",
 		...storeDefaults,
 		removing: null,
@@ -1362,7 +1251,6 @@ export const SettingsNoDeps = SettingsDef.make({
 				return $.evolve({
 					browser: state,
 					leaving: null,
-					nameDraft: null,
 					section,
 					...storeDefaults,
 					removing: null,
@@ -1372,12 +1260,9 @@ export const SettingsNoDeps = SettingsDef.make({
 					.run(forward(SheetSignal.cases.OpenedSheet.make({})))
 			}
 			if (!wasOpen) return $.evolve({ browser: state })
-			// A name still being typed is kept, as leaving its field would.
-			const save = saveName($.model)
-			const next = $.evolve({ browser: state, leaving: $.model.browser, nameDraft: null })
+			return $.evolve({ browser: state, leaving: $.model.browser })
 				.run(waitForExit(PALETTE_EXIT_MS, SettingsMessage.CompletedWaitForExit()))
 				.run(forward(SheetSignal.cases.ClosedSheet.make({})))
-			return save === null ? next : next.run(save)
 		},
 		// Another section, or typing in the search, stops listening for keys: they are the field's, or nothing's.
 		ClickedSection: ($, { section }) =>
@@ -1388,24 +1273,6 @@ export const SettingsNoDeps = SettingsDef.make({
 			const section = steppedSection($.model.section, key === "ArrowDown" ? 1 : -1, $.model.browser)
 			const moved = $.evolve({ section }).run(HtmlCommand.focus(SectionTab.at(section), silent))
 			return $.model.browser?.recordingShortcut == null ? moved : moved.run(stopListening)
-		},
-		ClickedAction: ($, { id }) => $.run(runAction(id)),
-		ClickedProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
-		ClickedProfileMore: ($, { id, x, y }) =>
-			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
-		UpdatedProfileName: ($, { id, value }) => {
-			// Typing in another profile's field first keeps what was typed in the last one.
-			const save = $.model.nameDraft !== null && $.model.nameDraft.id !== id ? saveName($.model) : null
-			const next = $.evolve({ nameDraft: { id, name: value } })
-			return save === null ? next : next.run(save)
-		},
-		PressedProfileNameEnter: ($) => {
-			const save = saveName($.model)
-			return save === null ? $.model : $.evolve({ nameDraft: null }).run(save)
-		},
-		BlurredProfileName: ($) => {
-			const save = saveName($.model)
-			return save === null ? $.model : $.evolve({ nameDraft: null }).run(save)
 		},
 		ChangedExtensionPage: ($, { page }) =>
 			$.evolve({ ...storeDefaults, extensionPage: page, removing: null }),
@@ -1497,8 +1364,9 @@ export const SettingsNoDeps = SettingsDef.make({
 		ChangedPutBack: ($, { page, putBack }) =>
 			$.evolve({ putBack: { ...$.model.putBack, [page]: putBack } }),
 		PressedEscape: ($) => {
-			// Escape in a name being typed puts the name back first; a second one closes the sheet.
-			if ($.model.nameDraft !== null) return $.evolve({ nameDraft: null })
+			// A name being typed in Profiles is put back first.
+			if ($.model.putBack.Profiles === "Always")
+				return $.run(forward(SheetSignal.cases.PressedEscape.make({ page: "Profiles" })))
 			if ($.model.removing !== null) return $.evolve({ removing: null })
 			if ($.model.section === "Extensions") {
 				if ($.model.modDraft !== null) return $.evolve({ modDraft: null })
