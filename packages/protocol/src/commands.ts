@@ -2,8 +2,12 @@
 import { Schema } from "effect"
 import { ActionId } from "./actions.ts"
 import { SearchEngine } from "./address.ts"
-import { ArchiveAfter, ArchivedTabId } from "./archive.ts"
+import { SearchSuggestions } from "./search-suggestions.ts"
+import { SiteSearch } from "./site-search.ts"
+import { LinkDestination, LinkRouteMatch } from "./link-routes.ts"
+import { ArchiveAfter, ArchivedTabId, LittleArcArchiveAfter } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
+import { ShortcutPriority } from "./key-bindings.ts"
 import { ThemeMode } from "./color.ts"
 import { ProfileIcon, ProfileId } from "./profile.ts"
 import { ArcSelection } from "./arc.ts"
@@ -17,9 +21,13 @@ import { MOD_STATE_LIMIT } from "./mod-state.ts"
 import { ModManifest, ModSurface } from "./mod.ts"
 import { LiveFolderId } from "./live-folders.ts"
 import { MediaAction } from "./media.ts"
+import { UpdatedCardRow } from "./updates.ts"
 import { MenuId } from "./menu.ts"
+import { PalettePick } from "./palette-memory.ts"
 import {
 	Credentials,
+	EnginePromptAnswer,
+	EnginePromptId,
 	PaletteMode,
 	PermissionSetting,
 	PromptAnswer,
@@ -33,31 +41,75 @@ import { BrowsingData } from "./browsing-data.ts"
 import { FeedbackKind } from "./feedback.ts"
 import { Backdrop, ThemeId } from "./theme.ts"
 import { SplitId, SplitSide } from "./split.ts"
+import { SplitDropTarget } from "./split-drop.ts"
 import { TabId } from "./tab-id.ts"
 import { TabZone, GroupId } from "./tab.ts"
 import { AppIcon, WindowButton, AppMenu, HapticPattern } from "./state.ts"
 
 export const ShellCommand = Schema.TaggedUnion({
-	OpenTab: { input: Schema.String },
-	/** Selects the tab, and its profile when that is not the active one. */
-	SelectTab: { id: TabId },
+	/**
+	 * Opens what was typed or picked in a new tab. `search`: the palette's pick was a search (an engine's
+	 * suggestion, a site search), which Air Traffic Control never routes, whatever its address names.
+	 */
+	OpenTab: { input: Schema.String, search: Schema.optionalKey(Schema.Boolean) },
+	/** Opens the typed address or search in a new Little Arc (⌥⌘N's palette). */
+	OpenLittleArc: { input: Schema.String },
+	/**
+	 * Selects the tab, and its profile when that is not the active one. `pressed`: the sidebar chose it as
+	 * the button went down, so a drag of it that starts from the press takes the choice back
+	 * (`BeganTabDrag`).
+	 */
+	SelectTab: { id: TabId, pressed: Schema.optionalKey(Schema.Boolean) },
 	/** Shows another profile's Favorite in the active profile, with that profile's own sign-in. */
 	OpenSharedFavorite: { id: TabId },
-	/** Moves any profile's Favorite, or adds a tab, before the one at `index` in the shared grid. */
-	MoveSharedFavorite: { id: TabId, index: Schema.Int },
+	/**
+	 * Moves any profile's Favorite, or adds a tab, before the one at `index` in the shared grid. `picks` as
+	 * `MoveTab`'s.
+	 */
+	MoveSharedFavorite: {
+		id: TabId,
+		index: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
+	/**
+	 * Closes the tab. A Favorite or Pinned one keeps its place, as Arc's Close and Keep Pinned does: it
+	 * unloads and goes back to its pinned page.
+	 */
 	CloseTab: { id: TabId },
-	/** Takes the tab away for good, a Favorite or Pinned one too, as Arc's minus on a closed Pinned tab does. */
+	/** Takes the tab away for good into the Archive, a Favorite or Pinned one too (Arc's ✕ on a Pinned row). */
 	RemoveTab: { id: TabId },
+	/** Takes a Favorite or Pinned tab that left its pinned page back there, and shows it ("Back to Pinned URL"). */
+	GoToPinnedPage: { id: TabId },
 	/** Loads the tab's page again: Try Again on a page that could not load, or Reload on one that crashed. */
 	ReloadTab: { id: TabId },
 	NavigateTab: { id: TabId, input: Schema.String },
-	/** Puts the tab in `zone` before the tab now at `index` in it, or at its end. */
-	MoveTab: { id: TabId, zone: TabZone, index: Schema.Int },
+	/**
+	 * Puts the tab in `zone` before the tab now at `index` in it, or at its end. With `picks`, the tabs
+	 * picked with ⌘/⇧-click it was dragged with, in sidebar order and itself among them, go together.
+	 */
+	MoveTab: {
+		id: TabId,
+		zone: TabZone,
+		index: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
 	/**
 	 * Pins the tab, or moves it within Pinned, into `folder` (the top for `null`) before the child now at
-	 * `index` there, tabs and folders counted together and the tab itself not counted.
+	 * `index` there, tabs and folders counted together and the tab itself not counted. With `picks`, as
+	 * `MoveTab`'s, every picked tab goes there in order, none of them counted.
 	 */
-	MovePinnedTab: { id: TabId, folder: Schema.NullOr(FolderId), index: Schema.Int },
+	MovePinnedTab: {
+		id: TabId,
+		folder: Schema.NullOr(FolderId),
+		index: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
+	/**
+	 * Moves the tabs (one, or several picked, in sidebar order) to the top of another profile's Today and shows
+	 * them there, as a drop on that profile's icon does. Profiles keep their own sign-ins, so the shell asks
+	 * first; neither profile may be the Private one.
+	 */
+	MoveTabsToProfile: { ids: Schema.Array(TabId), profile: ProfileId },
 	/** Moves the folder, with what it holds, as `MovePinnedTab` moves a tab. Never into itself. */
 	MoveFolder: { id: FolderId, parent: Schema.NullOr(FolderId), index: Schema.Int },
 	/**
@@ -124,11 +176,22 @@ export const ShellCommand = Schema.TaggedUnion({
 	AnswerPermissionPrompt: { id: PromptId, answer: PromptAnswer },
 	/** Answers the sign-in request `id` with what was typed, or cancels it with `null`. */
 	AnswerSignIn: { id: SignInId, credentials: Schema.NullOr(Credentials) },
+	/** Answers the question `id` whether to open a page in WebKit; the shell drops an answer to one gone. */
+	AnswerEnginePrompt: { id: EnginePromptId, answer: EnginePromptAnswer },
 	ToggleSiteMuted: {},
+	/**
+	 * Sets the active tab's site to the next of `SiteDarkMode`, in every page of the profile: from `Auto` to
+	 * the opposite of what `Auto` draws now, then the other, then `Auto` again.
+	 */
+	ToggleSiteDarkMode: {},
 	/** Mutes the tab, or lets it be heard again: its row's speaker, and the media player's. */
 	ToggleTabMuted: { id: TabId },
 	/** One of the media player's buttons, for the tab it shows. */
 	ControlMedia: { id: TabId, action: MediaAction },
+	/** The media player's progress bar, or its skips back and forward: to `position` seconds in. */
+	SeekMedia: { id: TabId, position: Schema.Finite },
+	/** The media player's Picture in Picture button: floats the tab's video, or puts it back. */
+	PictureInPictureMedia: { id: TabId },
 	/** The media player's close button: pauses the tab's media and hides the player until it plays again. */
 	DismissMedia: { id: TabId },
 	ZoomSite: { direction: ZoomDirection },
@@ -163,10 +226,24 @@ export const ShellCommand = Schema.TaggedUnion({
 	/** The sidebar's edge moved to `width`; the shell clamps it. */
 	ResizeSidebar: { width: Schema.Int },
 	EndSidebarResize: {},
+	/**
+	 * The pointer rested at the hidden sidebar's edge (`floating-sidebar.ts`): the sidebar comes out over the
+	 * page, which stays where it is. Nothing happens while the sidebar shows beside the page.
+	 */
+	ShowFloatingSidebar: {},
+	/** The pointer went well past the floating sidebar: it slides away again. */
+	HideFloatingSidebar: {},
+	/**
+	 * The drag of the sidebar's edge went under 82: the sidebar hides, keeping `width`, the one it had when
+	 * the drag began. A `ResizeSidebar` in the same drag brings it back.
+	 */
+	HideSidebarByDrag: { width: Schema.Int },
 	/** Makes the profile the active one: the sidebar swiped or its dot was clicked. */
 	SelectProfile: { id: ProfileId },
 	/** Opens the profile's native menu (icon, colour, delete) at `x`, `y`, where it was right-clicked. */
 	ShowProfileMenu: { id: ProfileId, x: Schema.Int, y: Schema.Int },
+	/** Collapses the profile's Pinned section under its name, or shows it again (a click on its name). */
+	TogglePinnedCollapsed: { id: ProfileId },
 	/** Opens the profile's name and icon editor by `x`, `y`: its icon, or its name at the top of its pane. */
 	EditProfile: { id: ProfileId, x: Schema.Int, y: Schema.Int },
 	/** Renames the profile; a name that is only spaces leaves it as it was. */
@@ -178,10 +255,23 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * or closes it when it is open. An action run from it closes it.
 	 */
 	ShowNewMenu: { anchor: Rect },
-	/** Opens the tab's menu at `x`, `y`, where it was right-clicked. */
-	ShowTabMenu: { id: TabId, x: Schema.Int, y: Schema.Int },
+	/**
+	 * Opens the tab's menu at `x`, `y`, where it was right-clicked. With `picks`, the tabs picked with
+	 * ⌘/⇧-click in sidebar order (two or more, `id` among them), the menu acts on all of them, as Arc's does.
+	 */
+	ShowTabMenu: {
+		id: TabId,
+		x: Schema.Int,
+		y: Schema.Int,
+		picks: Schema.optionalKey(Schema.Array(TabId)),
+	},
 	/** Opens the rest of the active tab's site controls (site data, actual size) as a menu at `x`, `y`. */
 	ShowSiteMenu: { x: Schema.Int, y: Schema.Int },
+	/**
+	 * Opens what a narrow sidebar's top row has no room for (Reload, Hide Sidebar) as a menu at `x`, `y`,
+	 * from its "…".
+	 */
+	ShowNavigationMenu: { x: Schema.Int, y: Schema.Int },
 	SelectTheme: { id: ThemeId },
 	/**
 	 * Replaces the backdrop the active theme shows in the current appearance. A preset is never changed:
@@ -206,6 +296,16 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * already are, it closes them. A peek never takes the keyboard from the page.
 	 */
 	OpenDownloads: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
+	/**
+	 * Previews the collapsed folder by its header at `anchor` (`Overlay.FolderPreview`), while nothing else
+	 * is over the page. An open folder, or one with no tabs, has nothing to preview.
+	 */
+	OpenFolderPreview: { id: FolderId, anchor: Rect },
+	/**
+	 * The folder preview takes the keyboard, once the pointer is on its card or its field is pressed: it
+	 * opens leaving the keyboard where it was, so a pointer resting on a folder never takes the typing.
+	 */
+	TakeOverlayKeyboard: {},
 	/** Opens the downloaded file in its app, and closes the downloads. */
 	OpenDownload: { id: DownloadId },
 	/** Shows the downloaded file in the Finder. */
@@ -215,11 +315,22 @@ export const ShellCommand = Schema.TaggedUnion({
 	RetryDownload: { id: DownloadId },
 	/** Starts dragging the downloaded file out of the window, to the Finder or another app. */
 	DragDownload: { id: DownloadId },
-	/** Opens the download's native context menu at the pointer. */
-	ShowDownloadMenu: { id: DownloadId },
+	/**
+	 * Opens the download's context menu: the system's at the pointer, or Bark's own at `x`, `y` in the
+	 * window on a host that draws its menus.
+	 */
+	ShowDownloadMenu: {
+		id: DownloadId,
+		x: Schema.optionalKey(Schema.Int),
+		y: Schema.optionalKey(Schema.Int),
+	},
 	OpenDownloadsFolder: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},
+	/** The "Bark updated!" card's ✕: it goes until the next update. */
+	DismissUpdatedCard: {},
+	/** A row of the "Bark updated!" card: opens its page in a new tab. */
+	OpenUpdatedCardRow: { row: UpdatedCardRow },
 	/** Shows only the group's header, or its tabs again. */
 	ToggleGroupCollapsed: { id: GroupId },
 	/** Closes every tab in the group, and with them the group. */
@@ -258,8 +369,12 @@ export const ShellCommand = Schema.TaggedUnion({
 	ForgetArchivedTab: { id: ArchivedTabId },
 	/** Sets how long the active profile's Today tabs may go unseen before they are archived. */
 	SetArchiveAfter: { after: ArchiveAfter },
-	/** Keeps the page in Peek as a Today tab, selected, and closes Peek. */
-	OpenPeekInTab: {},
+	SetLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
+	/**
+	 * Keeps the page in Peek as a Today tab, selected, and closes Peek. `inSourceTab` (a ⌘-click on Open in Tab): the tab Peek came from
+	 * loads it instead.
+	 */
+	OpenPeekInTab: { inSourceTab: Schema.optionalKey(Schema.Boolean) },
 	/** Closes the side panel on screen (its header's close button). */
 	CloseSidePanel: {},
 	/** Goes back, forward or reloads in a Little Arc window. */
@@ -267,13 +382,27 @@ export const ShellCommand = Schema.TaggedUnion({
 	CopyLittleArcUrl: { id: LittleArcId },
 	/** Moves a Little Arc's page into the main window as a Today tab, selected, and closes the Little Arc. */
 	OpenLittleArcInWindow: { id: LittleArcId },
+	/** Opens or closes a Little Arc's "Open in" menu (its ⌄, ⇧⌘O). */
+	ShowLittleArcMove: { id: LittleArcId, shown: Schema.Boolean },
+	/** What is typed in the menu's search, which picks the rows and so the menu's height. */
+	SearchLittleArcMove: { id: LittleArcId, search: Schema.String },
+	/** Moves the Little Arc's page into the profile's Today tabs in the main window. */
+	MoveLittleArc: { id: LittleArcId, profile: ProfileId },
 	/**
 	 * A tab started being dragged in the sidebar: while it is, the page takes it at its edges to show it
-	 * in Split View beside what is there (`Overlay.SplitDrop`).
+	 * in Split View beside what is there (`Overlay.SplitDrop`). A press that chose the tab as it went down
+	 * is taken back first, so the page that showed before the press shows again.
 	 */
 	BeganTabDrag: { id: TabId },
 	/** The drag ended, dropped or not; the page's edges stop taking it. */
 	EndedTabDrag: {},
+	/** Where the dragged tab would land in Split View if let go now, which the page shows; `null` for nowhere. */
+	HoverSplitDrop: { target: Schema.NullOr(SplitDropTarget) },
+	/**
+	 * The dragged tab was let go on the page: it opens a pane there or takes a pane's place
+	 * (`split-drop.ts`), and is focused.
+	 */
+	DropInSplit: { id: TabId, target: SplitDropTarget },
 	/**
 	 * Shows the tab in Split View with the active tab, at the page's `side`: joining the active tab's split,
 	 * or making one with it. The tab leaves any split it was in, and is focused.
@@ -297,6 +426,14 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetUsageSharing: { enabled: Schema.Boolean },
 	/** Opens the privacy policy (`PRIVACY_URL`) in a Little Arc, over whatever is in front. */
 	ShowPrivacyPolicy: {},
+	/** Settings ▸ Privacy ▸ Block ads and trackers, for every profile and site. */
+	SetContentBlocking: { enabled: Schema.Boolean },
+	/** Turns one of the optional lists on, which downloads it, or off, which forgets its copy. */
+	SetBlockingList: { id: Schema.String, enabled: Schema.Boolean },
+	/** Downloads every optional list that is on again now. */
+	UpdateBlockingLists: {},
+	/** Pauses blocking on the active tab's site, or resumes it, and reloads the page. */
+	ToggleSiteBlocking: {},
 	/** Moves navigation and the address to `place` (`Unified` is ignored on macOS). */
 	SetAddressBar: { place: AddressBarPlace },
 	/** Makes the window's backdrop this solid; the shell clamps it (`clampWindowOpacity`). */
@@ -307,12 +444,39 @@ export const ShellCommand = Schema.TaggedUnion({
 	SetShareFavorites: { enabled: Schema.Boolean },
 	/** How eagerly background tabs sleep to free memory. */
 	SetMemorySaver: { mode: MemorySaver },
+	/** Whether a site set to `Auto` is drawn dark while the system is in Dark appearance. */
+	SetDarkenInDarkAppearance: { enabled: Schema.Boolean },
 	/** Whether to include beta releases in update checks. */
 	SetBetaUpdates: { enabled: Schema.Boolean },
 	/** Off macOS, whether the sidebar draws the window's minimize, maximize and close. */
 	SetWindowButtonsShown: { shown: Schema.Boolean },
 	/** Searches with `engine` from now on; a `Custom` one that is not a search template is ignored. */
 	SetSearchEngine: { engine: SearchEngine },
+	/**
+	 * Keeps a site search or shortcut of the user's (Settings ▸ General), in place of one of its keyword; one
+	 * whose address is not http or https, or whose `%s` is in its host, is not kept (`addedSiteSearch`).
+	 */
+	AddSiteSearch: { search: SiteSearch },
+	/** Forgets the user's site search or shortcut of `keyword`. */
+	RemoveSiteSearch: { keyword: Schema.String },
+	/**
+	 * Adds an Air Traffic Control route at the bottom, as Arc's New Route does. Text with nothing in it, or
+	 * too much, is not kept (`keptLinkRouteText`), nor a route past `MAX_LINK_ROUTES`.
+	 */
+	AddLinkRoute: { match: LinkRouteMatch, text: Schema.String, destination: LinkDestination },
+	/** Forgets the route `id`. */
+	RemoveLinkRoute: { id: Schema.String },
+	/** Moves the route `id` one place up (checked sooner) or down. */
+	MoveLinkRoute: { id: Schema.String, up: Schema.Boolean },
+	/** Where a link from another app that no route matches opens: a Little Arc, or a tab. */
+	SetLinkRouteFallback: { destination: LinkDestination },
+	/** Whether the palette shows the search engine's suggestions (the palette's notice, Settings ▸ General). */
+	SetSearchSuggestions: { mode: SearchSuggestions },
+	/**
+	 * Asks the search engine what it suggests for the palette's text, when suggestions are on; the answer
+	 * comes on `Channel.searchSuggestions`. Only the last asked is answered.
+	 */
+	SuggestSearches: { text: Schema.String },
 	/** On macOS, shows `icon` in the Dock from now on, and at every launch. */
 	SetAppIcon: { icon: AppIcon },
 	/**
@@ -320,6 +484,34 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * history and downloads list from `range`, and cookies with site data, and the cache, entirely.
 	 */
 	ClearBrowsingData: { data: BrowsingData },
+	/**
+	 * Forgets the page at `url` from the active profile's history, as the palette's Delete Suggestion
+	 * (⌥⌘⌫ on a visited page's row) asks, with what the palette learned for it.
+	 */
+	DeleteHistoryEntry: { url: Schema.String },
+	/**
+	 * What a pick in the palette taught it, for the active profile: the page picked for `typed`, which
+	 * then ranks first for it, or an action run, which ranks higher the more it is.
+	 */
+	RememberPalettePick: { typed: Schema.String, pick: PalettePick },
+	/**
+	 * Gives action `id` these keys (`⇧⌘K`), or none for `null` (Settings ▸ Shortcuts). Another action that had
+	 * them is left without.
+	 */
+	SetShortcut: { id: ActionId, keys: Schema.NullOr(Schema.String) },
+	/** Who gets action `id`'s keys first while a page has the keyboard. */
+	SetShortcutPriority: { id: ActionId, priority: ShortcutPriority },
+	/** Action `id` back to Bark's keys and priority, or every action for `null`. */
+	ResetShortcut: { id: Schema.NullOr(ActionId) },
+	/**
+	 * Listens for the next keys pressed, for action `id` (Settings ▸ Shortcuts' Record), or stops for `null`.
+	 * While it listens no shortcut runs: the keys go to the action (`BrowserState.recordingShortcut`).
+	 */
+	RecordShortcut: { id: Schema.NullOr(ActionId) },
+	/** Moves the tab switcher's (⌃⇥) selection to its card at `index`: the pointer went over it. */
+	PointTabSwitcher: { index: Schema.Int },
+	/** Ends the tab switcher: on the card selected with `go`, or where it began without (Escape). */
+	EndTabSwitcher: { go: Schema.Boolean },
 })
 export type ShellCommand = typeof ShellCommand.Type
 

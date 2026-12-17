@@ -1,12 +1,22 @@
 import type { HostWindow, View } from "@bark/engine"
-import { type TabId, type Split, CONTENT_INSET, pageTopOf, type AddressBarPlace } from "@bark/protocol"
+import {
+	type TabId,
+	type Split,
+	CONTENT_INSET,
+	pageTopOf,
+	type AddressBarPlace,
+	type LinkPreview,
+} from "@bark/protocol"
 import { Match } from "effect"
 import type { OpenTab } from "./browser-model.ts"
 import {
 	findBounds,
+	PAGE_RADIUS,
+	linkPreviewBounds,
 	peekBounds,
 	sidePanelBounds,
 	splitBounds,
+	squareTop,
 	tabBounds,
 	toastBounds,
 	zoomToastBounds,
@@ -20,33 +30,44 @@ interface Scene {
 	readonly driving: readonly OpenTab[]
 	readonly sidePanel: View | undefined
 	readonly peek: View | undefined
+	/**
+	 * An extension's toolbar popup, where the browser placed it: over the pages, and under the overlay when
+	 * that is shown, so the command palette or a menu is not hidden behind it.
+	 */
+	readonly popup: View | undefined
 	readonly overlayShown: boolean
-	readonly overlayFits: "Window" | "FindBar" | "Toast"
+	readonly overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview"
+	/** The link preview the overlay's view is fitted around while it `overlayFits` it, read as it is placed. */
+	readonly linkPreview: () => LinkPreview | null
 	readonly splitDrop: boolean
 	readonly findTab: TabId | null
 	readonly cornerToast: boolean
 	readonly left: number
 	readonly addressBar: AddressBarPlace
+	/** The page fills the full screen, square (`squarePage`). */
+	readonly square: boolean
 }
 
 /** All layers of the main window, back to front. A view is present at most once. */
-const layerOrder = <A>(layers: {
+export const layerOrder = <A>(layers: {
 	ui: A
 	overlay: A
 	overlayShown: boolean
 	peek?: A
+	popup?: A
 	panel?: A
 	full?: A
 	background: readonly A[]
 	shown: readonly A[]
 	capturing: readonly A[]
 }) => {
-	const { ui, overlay, overlayShown, peek, panel, full, background, shown, capturing } = layers
+	const { ui, overlay, overlayShown, peek, popup, panel, full, background, shown, capturing } = layers
 	const order: A[] = []
 	if (!overlayShown) order.push(overlay)
 	order.push(...capturing, ui, ...background, ...shown.filter((view) => view !== full))
 	if (panel !== undefined) order.push(panel)
 	if (full !== undefined) order.push(full)
+	if (popup !== undefined) order.push(popup)
 	if (overlayShown) order.push(overlay)
 	if (peek !== undefined) order.push(peek)
 	return order
@@ -79,6 +100,7 @@ export const makeViewReconciler = (
 			overlay,
 			overlayShown: scene.overlayShown,
 			peek: scene.peek,
+			popup: scene.popup,
 			panel: scene.sidePanel,
 			full: scene.shown.find((tab) => tab.id === scene.fullScreen)?.view ?? undefined,
 			background,
@@ -104,8 +126,8 @@ export const makeViewReconciler = (
 		})
 	}
 	const geometry = (scene: Scene, width: number, height: number) => {
-		const top = pageTopOf(scene.addressBar)
-		const area = tabBounds(width, height, scene.left, top)
+		const top = squareTop(pageTopOf(scene.addressBar), scene.square)
+		const area = tabBounds(width, height, scene.left, top, scene.square ? 0 : CONTENT_INSET)
 		const panel = sidePanelBounds(area, scene.addressBar === "TopBar" ? CONTENT_INSET : top)
 		const page = scene.sidePanel ? panel.tabs : area
 		return { page, panel }
@@ -113,7 +135,7 @@ export const makeViewReconciler = (
 	const place = (scene: Scene, whole: boolean) => {
 		const { width, height } = window.contentSize()
 		const { page, panel } = geometry(scene, width, height)
-		const panes = scene.split ? splitBounds(page, scene.split.sizes) : [page]
+		const panes = scene.split ? splitBounds(page, scene.split.sizes, scene.split.orientation) : [page]
 		const pane = (id: TabId | null) => panes[scene.shown.findIndex((tab) => tab.id === id)] ?? page
 		const frame = { x: 0, y: 0, width, height }
 		if (whole) {
@@ -124,6 +146,10 @@ export const makeViewReconciler = (
 					Match.when("Toast", () =>
 						scene.cornerToast ? zoomToastBounds(pane(scene.active)) : toastBounds(page),
 					),
+					Match.when("LinkPreview", () => {
+						const preview = scene.linkPreview()
+						return preview === null ? frame : linkPreviewBounds(preview)
+					}),
 					Match.when("Window", () => (scene.splitDrop ? page : frame)),
 					Match.exhaustive,
 				),
@@ -132,6 +158,9 @@ export const makeViewReconciler = (
 		// A driven page must fit inside the first pane, out of the split's gaps.
 		for (const tab of scene.driving) if (!scene.shown.includes(tab)) tab.view?.setBounds(panes[0] ?? page)
 		for (const tab of scene.shown) {
+			// Square in full screen, its own or the window's with the sidebar hidden (`squarePage`).
+			if (whole)
+				tab.view?.setBorderRadius(scene.square || tab.id === scene.fullScreen ? 0 : PAGE_RADIUS)
 			tab.view?.setBounds(tab.id === scene.fullScreen ? frame : pane(tab.id))
 			tab.view?.setVisible(tab.problem === null)
 		}

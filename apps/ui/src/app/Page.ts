@@ -3,24 +3,13 @@
  * over it, so this shows only where they leave room. That is the window's themed backdrop, a blank page
  * with no tab, the dividers and ring of a split, and a tab's page that could not load or is waking.
  */
-import {
-	type Backdrop,
-	backdropOf,
-	BrowserState,
-	DEFAULT_THEME,
-	type PageProblem,
-	type Profile,
-	SIDE_PANEL_HEADER_HEIGHT,
-	type SidePanel,
-	splitOf,
-	type Tab,
-} from "@bark/protocol"
+import { BrowserState, type PageProblem, type SidePanel, shortcutOf, splitOf, type Tab } from "@bark/protocol"
 import { Icon, Mark } from "../Icon.ts"
 import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
-import { shownTheme, shownWindowOpacity, themeStyle } from "../theme.ts"
+
 import { AppMessage, type H } from "./def.ts"
-import { TrackSplitDivider } from "./mounts.ts"
+import { NativeClass, nativeAttributes } from "../native-contract.ts"
 
 /**
  * The page's place with no tab on screen, as a blank tab: the top bar's card carries on down to the
@@ -30,7 +19,7 @@ import { TrackSplitDivider } from "./mounts.ts"
 export const EmptyPage = (h: H, browser: BrowserState) => {
 	const mac = isMac(browser)
 	return h.div.class("empty-page").children(
-		h.div.class("empty-start").children(
+		h.div.class(NativeClass.emptyStart).children(
 			Mark(h),
 			h.p.class("empty-title").children("No tabs open"),
 			h.button
@@ -42,7 +31,11 @@ export const EmptyPage = (h: H, browser: BrowserState) => {
 					h.span
 						.class("empty-search-keys")
 						.attr("aria-hidden", "true")
-						.children(shortcutKeys("⌘T", mac).map((key) => h.kbd.children(key))),
+						.children(
+							shortcutKeys(shortcutOf("NewTab", browser.keyBindings) ?? "", mac).map((key) =>
+								h.kbd.children(key),
+							),
+						),
 				),
 			browser.closedTabs > 0 &&
 				h.button
@@ -54,7 +47,12 @@ export const EmptyPage = (h: H, browser: BrowserState) => {
 						h.span
 							.class("empty-search-keys")
 							.attr("aria-hidden", "true")
-							.children(shortcutKeys("⇧⌘T", mac).map((key) => h.kbd.children(key))),
+							.children(
+								shortcutKeys(
+									shortcutOf("ReopenClosedTab", browser.keyBindings) ?? "",
+									mac,
+								).map((key) => h.kbd.children(key)),
+							),
 					),
 		),
 	)
@@ -91,13 +89,15 @@ const PageWakingView = (h: H, tab: Tab) =>
 		.attr("aria-hidden", "true")
 		.children(
 			tab.snapshot !== null &&
-				h.img.class("page-waking-snapshot").attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
+				h.img
+					.class(NativeClass.pageWakingSnapshot)
+					.attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
 			h.div.class("page-waking-line"),
 		)
 
 /**
  * The page's place, laid out as the shell lays the tabs over it (`paneSpans`): the active tab, or its
- * split's panes side by side. Between a split's panes, a divider in each gap that drags to resize the
+ * split's panes, side by side or, in a vertical split, stacked top to bottom. Between a split's panes, a divider in each gap that drags to resize the
  * panes beside it (double-click to even them out), and a ring round the focused pane, in the gap round
  * it. A pane whose page could not load or crashed shows why, and one whose page is loading again shows
  * what it last looked like.
@@ -106,7 +106,7 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 	const split = splitOf(browser.splits, browser.activeTabId)
 	const shown = split?.tabs ?? (browser.activeTabId === null ? [] : [browser.activeTabId])
 	if (shown.length === 0) return null
-	return h.div.class("split-panes").children(
+	return h.div.class(NativeClass.splitPanes, split?.orientation === "Vertical" && "vertical").children(
 		shown.flatMap((id, index) => {
 			const tab = browser.tabs.find((each) => each.id === id)
 			return [
@@ -114,14 +114,33 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 					index > 0 &&
 					h.div
 						.key(`divider-${index}`)
-						.class("split-divider")
+						.class(NativeClass.splitDivider)
+						// A stacked split's divider lies across the page and moves up and down.
+						.attrs(
+							nativeAttributes({
+								divider: true,
+								splitAxis: split.orientation === "Vertical" ? "y" : undefined,
+							}),
+						)
 						.attr("aria-hidden", "true")
-						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id }))
-						.onMount(TrackSplitDivider({ id: split.id, index: index - 1 })),
+						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
 				h.div
 					.key(id)
-					.class("split-pane", split !== undefined && id === browser.activeTabId && "focused")
-					.style({ flexGrow: String(split?.sizes[index] ?? 1) })
+					.class(
+						NativeClass.splitPane,
+						split !== undefined && id === browser.activeTabId && NativeClass.focused,
+					)
+					// Each pane of a split takes its share of the room, and floats on the theme by itself.
+					.attrs(
+						nativeAttributes(
+							split === undefined
+								? {}
+								: {
+										grow: String((split.sizes[index] ?? 1) * split.sizes.length),
+										shadow: "page",
+									},
+						),
+					)
 					.children(
 						tab !== undefined &&
 							(tab.problem !== null
@@ -142,13 +161,6 @@ export const SidePanelCard = (h: H, panel: SidePanel) =>
 	h.aside
 		.class("side-panel")
 		.attrs({ "aria-label": panel.name })
-		.style({
-			"--side-panel-x": `${panel.frame.x}px`,
-			"--side-panel-y": `${panel.frame.y}px`,
-			"--side-panel-width": `${panel.frame.width}px`,
-			"--side-panel-height": `${panel.frame.height}px`,
-			"--side-panel-header": `${SIDE_PANEL_HEADER_HEIGHT}px`,
-		})
 		.children(
 			h.div
 				.class("side-panel-header")
@@ -164,38 +176,4 @@ export const SidePanelCard = (h: H, panel: SidePanel) =>
 						.on("click", AppMessage.ClickedCloseSidePanel())
 						.children(Icon(h, "close")),
 				),
-		)
-
-/** A profile's theme as the window shows it in the system's current appearance. */
-const profileBackdrop = (browser: BrowserState, profile: Profile) =>
-	backdropOf(
-		browser.themes.find((theme) => theme.id === profile.themeId) ?? DEFAULT_THEME,
-		browser.appearance,
-	)
-
-const BackdropLayer = (h: H, backdrop: Backdrop) => {
-	const style = themeStyle(backdrop)
-	return h.div
-		.class("backdrop-layer")
-		.children(
-			h.div
-				.class("backdrop")
-				.style({ "--backdrop": style["--backdrop"] ?? "", "--grain": style["--grain"] ?? "0" }),
-		)
-}
-
-/**
- * The window's colour: a layer for each profile's theme, stacked, of which `SwipeProfiles` shows the
- * active profile's, and fades the next one's in over it as a swipe brings it in. All of them as solid as
- * the window's opacity, so the desktop shows through where the window can show it.
- */
-export const Backdrops = (h: H, browser: BrowserState | null) =>
-	h.div
-		.class("backdrops")
-		.attr("aria-hidden", "true")
-		.style({ "--window-opacity": shownWindowOpacity(browser).toFixed(2) })
-		.children(
-			browser === null
-				? BackdropLayer(h, shownTheme(browser).backdrop)
-				: browser.profiles.map((profile) => BackdropLayer(h, profileBackdrop(browser, profile))),
 		)

@@ -82,7 +82,8 @@ export type Dragged = typeof Dragged.Type
 /**
  * Where a drag over a Pinned tab's row lands, by how far down the row the pointer is (0 to 1): its top
  * quarter is before it, its bottom quarter after it, and the middle on it, which folds the two tabs into a
- * folder as Arc does. A folder never lands on a tab, so for one the row splits in half.
+ * folder as Arc does. A folder never lands on a tab, and neither does a drag that can't fold (several picked
+ * tabs), so for those the row splits in half.
  */
 export const slotOnPinnedTab = (
 	tab: Tab,
@@ -90,8 +91,9 @@ export const slotOnPinnedTab = (
 	index: number,
 	fraction: number,
 	dragging: Dragged | null,
+	folds = true,
 ): DropSlot => {
-	const onto = dragging?._tag === "Tab" && dragging.id !== tab.id
+	const onto = folds && dragging?._tag === "Tab" && dragging.id !== tab.id
 	if (!onto) return DropSlot.cases.Pinned.make({ folder, index: fraction < 0.5 ? index : index + 1 })
 	if (fraction < 0.25) return DropSlot.cases.Pinned.make({ folder, index })
 	if (fraction > 0.75) return DropSlot.cases.Pinned.make({ folder, index: index + 1 })
@@ -145,7 +147,26 @@ export const pinnedIndex = (
 	const children = childrenOf(rows, folder) ?? []
 	const from = children.findIndex((row) => moving.includes(rowId(row)))
 	const at = children.slice(0, index).filter((row) => !moving.includes(rowId(row))).length
-	return from === at ? null : at
+	// They stay only when every one of them is already there, together: picks from elsewhere still move.
+	const together = children.slice(from, from + moving.length).map(rowId)
+	const inPlace =
+		from !== -1 && together.length === moving.length && moving.every((id) => together.includes(id))
+	return from === at && inPlace ? null : at
+}
+
+/** Where the Pinned tab `id` is: its folder (`null` at the top of Pinned) and its place among its siblings. */
+export const pinnedPlaceOf = (
+	rows: ReadonlyArray<PinnedRow>,
+	id: TabId,
+	folder: FolderId | null = null,
+): { readonly folder: FolderId | null; readonly index: number } | undefined => {
+	for (const [index, row] of rows.entries()) {
+		if (row._tag === "Tab" && row.tab.id === id) return { folder, index }
+		if (row._tag !== "Folder") continue
+		const found = pinnedPlaceOf(row.children, id, row.folder.id)
+		if (found !== undefined) return found
+	}
+	return undefined
 }
 
 /**

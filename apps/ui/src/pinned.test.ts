@@ -32,6 +32,8 @@ const tab = (id: string, folder: string | null = null): Tab => ({
 	snapshot: null,
 	certificateError: false,
 	name: null,
+	pin: null,
+	away: false,
 })
 
 const folder = (id: string, parent: string | null, at: number, collapsed = false): PinnedFolder => ({
@@ -83,6 +85,17 @@ describe("dropping", () => {
 			DropSlot.cases.Onto.make({ tab: target.id }),
 		)
 		expect(slotOnPinnedTab(target, work, 0, 0.9, dragging)).toEqual(
+			DropSlot.cases.Pinned.make({ folder: work, index: 1 }),
+		)
+	})
+
+	it("never folds a drag that can't fold, such as several picked tabs, onto a tab", () => {
+		const target = tab("a", "Work")
+		const work = FolderId.make("Work")
+		expect(slotOnPinnedTab(target, work, 0, 0.4, dragging, false)).toEqual(
+			DropSlot.cases.Pinned.make({ folder: work, index: 0 }),
+		)
+		expect(slotOnPinnedTab(target, work, 0, 0.6, dragging, false)).toEqual(
 			DropSlot.cases.Pinned.make({ folder: work, index: 1 }),
 		)
 	})

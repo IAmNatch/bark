@@ -1,5 +1,5 @@
 /**
- * The top bar over the page (`TopBar` in `App.ts`, `.top-bar` in `styles.css`): its colours, from the
+ * The top bar over the page (`TopBar` in `App.ts`, `.top-bar` in `rune/Styles.ts`): its colours, from the
  * page's top edge, and where its address is, for the cards that hang from it.
  */
 import {
@@ -16,7 +16,7 @@ import { luminanceOf } from "./contrast.ts"
 const BAR_PADDING = 4
 /**
  * With the sidebar hidden the bar starts at the window's edge, under the traffic lights, and its buttons
- * stand in past them: `.app.sidebar-hidden .top-bar`'s `padding-left`. Where the sidebar draws the
+ * stand in past them (`.top-bar`'s `padding-left` with `lights`, `Styles.ts`). Where the sidebar draws the
  * buttons (full screen, and off macOS) or none are shown there are none.
  */
 const BAR_PADDING_UNDER_LIGHTS = 68
@@ -50,31 +50,6 @@ export const addressPath = (url: string) => {
 export const isLight = (color: ThemeColor) => {
 	const l = luminanceOf(color)
 	return (l + 0.05) / 0.05 > 1.05 / (l + 0.05)
-}
-
-/**
- * The bar's colours on a page whose top edge is `color`: the edge's own, with text and hovers that read
- * on it. A page with none known keeps the bar's colours from the stylesheet.
- */
-export const barStyle = (color: ThemeColor | null): Record<string, string> => {
-	if (color === null) return {}
-	const light = isLight(color)
-	const ink = light ? "0 0 0" : "255 255 255"
-	// Mid-tones need solid ink. Move their hover towards the paper so it preserves contrast.
-	const luminance = luminanceOf(color)
-	const extreme = light ? luminance > 0.62 : luminance < 0.045
-	const wash = extreme ? ink : light ? "255 255 255" : "0 0 0"
-	return {
-		"--bar": color,
-		"--bar-text": extreme ? `rgb(${ink} / 88%)` : `rgb(${ink})`,
-		"--bar-muted": extreme ? `rgb(${ink} / 80%)` : `rgb(${ink})`,
-		"--bar-hover": `rgb(${wash} / 8%)`,
-		"--bar-pressed": `rgb(${wash} / 14%)`,
-		"--accent": "var(--bar-text)",
-		"--focus": "var(--bar-text)",
-		"--card": "var(--bar-pressed)",
-		"--bar-scheme": light ? "light" : "dark",
-	}
 }
 
 /**

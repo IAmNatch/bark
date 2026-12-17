@@ -1,11 +1,12 @@
 /**
  * The UI's glyphs, the Bark mark and a tab's favicon. Effect UI's HTML vocabulary has no SVG elements, so
- * each glyph is a span that `styles.css` paints with a CSS mask in `currentColor` (`.icon-<glyph>`,
- * `.mark`).
+ * each glyph is a span classed `icon-<glyph>` (or `mark`), which `Styles.ts` names as the part's `glyph`
+ * and Rune draws from the SVGs this app bundles, in the part's ink.
  */
 import type { ArchivedTab, Profile, ProfileIcon, Tab } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"
-import { titleOf } from "./tabs.ts"
+import { firstGlyph, titleOf } from "./tabs.ts"
+import { NativeClass, nativeAttributes } from "./native-contract.ts"
 
 export type Glyph =
 	| "sidebar"
@@ -39,6 +40,7 @@ export type Glyph =
 	| "minus"
 	| "lock"
 	| "unlocked"
+	| "shield"
 	| "more"
 	| "brush"
 	| "import"
@@ -65,6 +67,8 @@ export type Glyph =
 	| "pause-solid"
 	| "previous"
 	| "next"
+	| "skip-back"
+	| "skip-forward"
 	| "space"
 	| "new-tab"
 	| "archive"
@@ -74,6 +78,13 @@ export type Glyph =
 	| "gear"
 	| "private"
 	| "chat"
+	| "slash"
+	| "heart"
+	| "update-heart-rim"
+	| "update-arrow-strip"
+	| "heart-ring"
+	| "twinkle"
+	| "arrow-right"
 
 export const Icon = <M>(h: Html.H<M>, glyph: Glyph) =>
 	h.span.class("icon", `icon-${glyph}`).attr("aria-hidden", "true")
@@ -95,5 +106,12 @@ export const Mark = <M>(h: Html.H<M>) => h.span.class("mark").attr("aria-hidden"
 /** The tab's or visited page's favicon, or its title's first letter on a tile while it has none. */
 export const Favicon = <M>(h: Html.H<M>, tab: Pick<Tab | ArchivedTab, "title" | "url" | "favicon">) =>
 	tab.favicon === null
-		? h.span.class("favicon placeholder").children(titleOf(tab).slice(0, 1).toUpperCase())
-		: h.img.class("favicon").attrs({ src: tab.favicon, alt: "", loading: "lazy" })
+		? h.span
+				.class("favicon placeholder")
+				.attr("aria-hidden", "true")
+				.children(firstGlyph(titleOf(tab)).toUpperCase())
+		: h.img
+				.class(NativeClass.favicon)
+				.attrs({ src: tab.favicon, alt: "", loading: "lazy" })
+				// Where the picture cannot be had, the title's first letter, as the tile shows.
+				.attrs(nativeAttributes({ monogram: firstGlyph(titleOf(tab)).toUpperCase() || "•" }))

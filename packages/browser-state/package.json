@@ -8,6 +8,7 @@
 		"./favorites": "./src/favorites.ts",
 		"./pinned": "./src/pinned.ts",
 		"./tabs": "./src/tabs.ts",
+		"./groups": "./src/groups.ts",
 		"./layout-prefs": "./src/layout-prefs.ts"
 	},
 	"scripts": {

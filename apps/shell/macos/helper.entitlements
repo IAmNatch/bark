@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	bark-rune Helper.app, Chromium's utility processes, under the hardened runtime. Among them is the one that
+	runs Widevine's CDM, Google's library, which Chromium's component updater downloads and Google's team
+	signs: library validation, which lets a process load only libraries its own team signed, would refuse it
+	("mapping process and mapped file have different Team IDs"), so it is off here, as in Chrome's and
+	Spotify's helpers. No JIT. (`scripts/pack-rune.sh`)
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

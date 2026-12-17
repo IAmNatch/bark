@@ -1,3 +1,4 @@
+import { SyncHost, type SyncPlatform } from "./host.ts"
 import { type Page, type PageMessage, UiHost } from "@bark/engine"
 import {
 	BrowserState,
@@ -24,7 +25,7 @@ import { savedLayout, savedTabs, savedThemes } from "../saved.ts"
 import { EventJournal } from "effect/eventlog"
 import { type Item, validate, validateMutation } from "./items.ts"
 import { type Replica, reconcile, type Entries, type Checkpoint } from "./journal.ts"
-import { configured, connect, resume, SyncHost, type SyncPlatform } from "./vault.ts"
+import { configured, connect, resume } from "./vault.ts"
 
 const password = "a temporary sync passphrase"
 const roots: Array<string> = []
@@ -412,6 +413,33 @@ it("sets up, joins, restores stable pins and keeps local-only data off the wire"
 	).toHaveLength(2)
 }, 15000)
 
+it("syncs a pinned tab as its pinned page, and keeps it pinned wherever it has gone since", async () => {
+	const { a, host } = fixture()
+	const pin = "https://mail.example/"
+	const away = "https://mail.example/message/1"
+	writeFileSync(
+		join(a, "sidebar.json"),
+		savedTabs.write([{ zone: "Pinned", url: away, pin: { url: pin, title: "Mail", favicon: null } }]),
+	)
+	await runBrowser(a, host, (browser, send) =>
+		Effect.gen(function* () {
+			send({ _tag: "Create", passphrase: password })
+			yield* synced(browser)
+		}),
+	)
+	const data = JSON.stringify((await project(testReplica(null, (await resume(a, host)).remote))).changes)
+	expect(data).toContain(pin)
+	expect(data).not.toContain("message/1")
+	await runBrowser(a, host, (browser) =>
+		Effect.gen(function* () {
+			yield* synced(browser)
+			const { tabs } = browser.state()
+			expect(tabs).toHaveLength(1)
+			expect(tabs[0]).toMatchObject({ zone: "Pinned", url: away, pin: { url: pin }, away: true })
+		}),
+	)
+}, 15000)
+
 it("recovers a missing sidebar, keeps remote unpins open and detaches retired profiles", async () => {
 	const { a, b, host } = fixture()
 	const work = ProfileId.make("ab1234cd")
@@ -441,6 +469,7 @@ it("recovers a missing sidebar, keeps remote unpins open and detaches retired pr
 				name: "Office",
 				themeId: "dusk",
 				private: false,
+				pinnedCollapsed: false,
 			})
 			expect(browser.state().tabs.find((tab) => tab.url === url)?.zone).toBe("Pinned")
 		}),

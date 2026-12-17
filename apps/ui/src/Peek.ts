@@ -9,7 +9,7 @@
  * tab. It leaves as the plus menu does: it keeps drawing the card it last showed, with `leaving` on its
  * layer, until its exit is over, then tells the shell (`FinishedOverlayExit`).
  */
-import { BrowserState, hasOverlay, PEEK_HEADER_HEIGHT, Peek as PeekPage, ShellCommand } from "@bark/protocol"
+import { BrowserState, hasOverlay, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Layer, Schema, Stream } from "effect"
@@ -18,14 +18,15 @@ import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const PeekMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	PressedOutside: {},
 	PressedEscape: {},
 	ClickedClose: {},
-	ClickedOpenInTab: {},
+	/** `inSourceTab`: ⌘-clicked (Ctrl off macOS), so the tab Peek came from loads the page. */
+	ClickedOpenInTab: { inSourceTab: Schema.Boolean },
 	CompletedWaitForExit: {},
 })
 
@@ -43,30 +44,26 @@ type H = Component.Helper<typeof PeekDef>
 const pageOf = (browser: BrowserState | null): PeekPage | null =>
 	hasOverlay(browser, "Peek") ? browser.peek : null
 
-const openInTab = send(ShellCommand.cases.OpenPeekInTab.make({}))
-
 const Header = (h: H, page: PeekPage) => {
 	const address = displayAddress(page.url)
-	return h.div
-		.class("peek-header")
-		.children(
-			h.div
-				.class("peek-heading")
-				.children(
-					h.span.class("peek-title").children(page.title === "" ? address : page.title),
-					page.title !== "" && h.span.class("peek-address").children(address),
-				),
-			h.button
-				.class("peek-open")
-				.attr("title", "Open in a new tab")
-				.on("click", PeekMessage.ClickedOpenInTab())
-				.children(Icon(h, "expand"), h.span("Open in Tab")),
-			h.button
-				.class("icon-button", "peek-close")
-				.attrs({ title: "Close", "aria-label": "Close" })
-				.on("click", PeekMessage.ClickedClose())
-				.children(Icon(h, "close")),
-		)
+	return h.div.class("peek-header").children(
+		h.div
+			.class("peek-heading")
+			.children(
+				h.span.class("peek-title").children(page.title === "" ? address : page.title),
+				page.title !== "" && h.span.class("peek-address").children(address),
+			),
+		h.button
+			.class("peek-open")
+			.attr("title", "Open in a new tab, or ⌘-click to open it in this tab")
+			.on("click", ({ meta, ctrl }) => PeekMessage.ClickedOpenInTab({ inSourceTab: meta || ctrl }))
+			.children(Icon(h, "expand"), h.span("Open in Tab")),
+		h.button
+			.class("icon-button", "peek-close")
+			.attrs({ title: "Close", "aria-label": "Close" })
+			.on("click", PeekMessage.ClickedClose())
+			.children(Icon(h, "close")),
+	)
 }
 
 const PeekNoDeps = PeekDef.make({
@@ -87,7 +84,8 @@ const PeekNoDeps = PeekDef.make({
 		},
 		PressedEscape: ($) => $.run(closeOverlay),
 		ClickedClose: ($) => $.run(closeOverlay),
-		ClickedOpenInTab: ($) => $.run(openInTab),
+		ClickedOpenInTab: ($, { inSourceTab }) =>
+			$.run(send(ShellCommand.cases.OpenPeekInTab.make(inSourceTab ? { inSourceTab } : {}))),
 		CompletedWaitForExit: ($) =>
 			$.model.leaving === null ? $.model : $.evolve({ leaving: null }).run(finishExit),
 	},
@@ -109,24 +107,13 @@ const PeekNoDeps = PeekDef.make({
 		const open = pageOf(model.browser)
 		const page = open ?? model.leaving
 		if (page === null) return h.div.class("peek-layer")
-		const { frame } = page
-		return h.div
-			.class("peek-layer", open === null && "leaving")
-			.style({
-				...themeStyle(shownTheme(model.browser).backdrop),
-				"--peek-x": `${frame.x}px`,
-				"--peek-y": `${frame.y}px`,
-				"--peek-width": `${frame.width}px`,
-				"--peek-height": `${frame.height}px`,
-				"--peek-header": `${PEEK_HEADER_HEIGHT}px`,
-			})
-			.children(
-				h.div.class("peek-scrim").on("pointerdown", PeekMessage.PressedOutside()),
-				h.div
-					.class("peek-card", page.loading && "loading")
-					.attrs({ role: "dialog", "aria-label": page.title === "" ? "Peek" : page.title })
-					.children(Header(h, page)),
-			)
+		return h.div.class("peek-layer", open === null && NativeClass.leaving).children(
+			h.div.class(NativeClass.peekScrim).on("pointerdown", PeekMessage.PressedOutside()),
+			h.div
+				.class(NativeClass.peekCard, page.loading && "loading")
+				.attrs({ role: "dialog", "aria-label": page.title === "" ? "Peek" : page.title })
+				.children(Header(h, page)),
+		)
 	},
 })
 

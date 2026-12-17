@@ -3,11 +3,11 @@
  * row, and Today's groups. Each row is a drag source and a drop target, and says where a drop on it lands.
  * Rows are kept between renders while nothing they draw from changed (`row-cache.ts`).
  */
+import { tinted, AgentOrb } from "../presentation.ts"
 import {
-	BrowserState,
 	FolderId,
 	GroupId,
-	hexOfHsl,
+	type PinnedPage,
 	type Split,
 	SplitId,
 	splitOf,
@@ -17,14 +17,14 @@ import {
 	TabId,
 } from "@bark/protocol"
 import { Match } from "effect"
-import { AgentOrb, type OrbLook } from "../AgentOrb.ts"
 import { Favicon, Icon } from "../Icon.ts"
 import { Dragged, DropSlot, slotOnPinnedTab } from "../pinned.ts"
 import { makeRowCache } from "../row-cache.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
-import { accentOf, iconTone, shownTheme, tintStyle } from "../theme.ts"
-import { AppMessage, FOLDER_DRAG, SHARED_DRAG, type H, TabNameInput } from "./def.ts"
+import { iconTone } from "../theme.ts"
+import { AppMessage, FOLDER_DRAG, type H, SHARED_DRAG, TabNameInput } from "./def.ts"
+import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
@@ -37,6 +37,19 @@ export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot
 		return AppMessage.Dropped({ item: Dragged.cases.Folder.make({ id: FolderId.make(folder) }), slot })
 	return undefined
 }
+
+/**
+ * A click on a tab's button: a plain one selects it, ⌘ picks it or lets it go, and ⇧ picks the rows up to it
+ * (`picks.ts`).
+ */
+const clickedTab =
+	(id: TabId) =>
+	({ meta, shift }: { readonly meta: boolean; readonly shift: boolean }) =>
+		meta
+			? AppMessage.CommandClickedTab({ id })
+			: shift
+				? AppMessage.ShiftClickedTab({ id })
+				: AppMessage.ClickedTab({ id })
 
 /** Enter and Escape in a name being typed, unless they are an input method's, which is composing. */
 export const nameKey =
@@ -68,17 +81,15 @@ export const TabNameField = (h: H, tab: Tab, typed: string | null) =>
 /**
  * The drag source and drop target every tab is: `slotAt` says where a drop on it lands, from where the
  * pointer is in its box. A Pinned tab also takes folders. Named, it glides from its old place to its new
- * one when the arrangement changes. `style` is the row's own inline style: a builder's `.style` replaces
- * the one before it, so the row's goes in here with the transition's name rather than ahead of it.
+ * one when the arrangement changes. The optional tint supplies a Favorite’s focus ring.
  */
 const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 	builder: B,
 	tab: Tab,
 	slotAt: (box: Box) => DropSlot,
-	named: boolean,
-	style: Readonly<Record<string, string>> = {},
-) =>
-	TabDragSource(builder, tab)
+	tint?: Tab["tint"],
+) => {
+	const row = TabDragSource(builder, tab)
 		.dropTarget({
 			accepts:
 				tab.zone === "Pinned"
@@ -91,7 +102,8 @@ const DraggableTab = <B extends ReturnType<H["li"]["class"]>>(
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attr("data-tab", tab.id)
-		.style({ ...style, viewTransitionName: named ? `tab-${tab.id}` : "none" })
+	return tint ? tinted(row, [tint]) : row
+}
 
 /**
  * What a tab is to the pointer: dragged around the sidebar (or onto the page's edges, into Split View),
@@ -185,6 +197,11 @@ export const pinnedDropClass = (
  */
 export interface Pane {
 	readonly activeTabId: TabId | null
+	/**
+	 * The tab on screen. While ⌘T's bar takes `activeTabId` (and its fill), the tab is still the page
+	 * shown, so it is still the current one to assistive technology, and a shut folder still shows it.
+	 */
+	readonly shownTabId: TabId | null
 	readonly dropSlot: DropSlot | null
 	/** What is being dragged in the active pane. */
 	readonly dragging: Dragged | null
@@ -194,27 +211,37 @@ export interface Pane {
 	/** The tab whose name is being edited, in the active pane, and the name typed so far. */
 	readonly renamingTab: TabId | null
 	readonly tabName: string | null
+	/** The Pinned tab whose way back to its pinned page the pointer is on, in the active pane. */
+	readonly pinHover: TabId | null
 	/** The tabs agents are acting on, which are marked. */
 	readonly driving: ReadonlyArray<TabId>
-	/** How the mark on those tabs is coloured. */
-	readonly orb: OrbLook
-	/** Whether the tab or folder of this id glides when the arrangement changes. */
-	readonly named: (id: string) => boolean
 	/** Every split, each drawn as one row where its first tab is. */
 	readonly splits: ReadonlyArray<Split>
+	/** The tabs picked with ⌘/⇧-click, in the active pane, drawn lit as the open one is. */
+	readonly picks: ReadonlyArray<TabId>
+	/** Whether the tab being dragged folds onto a Pinned tab it is held over (`slotOnPinnedTab`). */
+	readonly folds: boolean
+	/** The folder whose header the pointer is on, which is measured for its preview. */
+	readonly hoveredFolder: FolderId | null
+	/** The last tab a link opened behind the page, whose row the list brings into view. */
+	readonly openedBehind: TabId | null
 }
 
 /**
  * What a row draws from beyond its tab, in the order its cache compares them: whether it is the active
- * tab, marked as driven, named for the glide, and the drop line on it. Not `h`, which is new every
+ * tab (drawn open, and the page on screen), opened behind, marked as driven, and the drop line on it. Not `h`, which is new every
  * render: a row is elements alone, whose builders do not keep it, so one drawn with an earlier `h` is
  * still good.
  */
-const rowDeps = (tab: Tab, pane: Pane, drop: string | false) => [
+const rowDeps = (tab: Tab, pane: Pane, drop: string | false, index: number) => [
+	index,
 	tab.id === pane.activeTabId,
+	pane.picks.includes(tab.id),
+	tab.id === pane.shownTabId,
+	tab.id === pane.openedBehind,
 	tab.id === pane.renamingTab && `edit:${pane.tabName ?? ""}`,
-	drivenOf(pane, tab) && `${pane.orb.color}|${pane.orb.light}`,
-	pane.named(tab.id),
+	tab.id === pane.pinHover,
+	drivenOf(pane, tab),
 	drop,
 ]
 
@@ -226,12 +253,15 @@ const keptPinned = makeRowCache<Row>()
 
 export const FavoriteTile = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropClass(pane.dropSlot, "Favorite", index, index === count - 1)
-	return keptFavorites(tab.id, tab, [...rowDeps(tab, pane, drop), index], () =>
+	return keptFavorites(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
 		FavoriteTileOf(h, tab, index, pane, drop),
 	)
 }
 
-/** A remote tile can only move within Favorites. Its source tab stays in its own profile. */
+/**
+ * Another profile's Favorite, which can only move within Favorites: `local` is the page this profile opened it
+ * in, if it has. Its source tab stays in its own profile.
+ */
 export const SharedFavoriteTile = (
 	h: H,
 	tab: Tab,
@@ -239,38 +269,40 @@ export const SharedFavoriteTile = (
 	count: number,
 	pane: Pane,
 	owner: string,
-	active: boolean,
+	local: TabId | undefined,
 ) => {
 	const tone = iconTone(tab.tint)
 	const label = `${titleOf(tab)} — Shared from ${owner}`
 	const slot = (box: Box) =>
 		DropSlot.cases.Zone.make({ zone: "Favorite", index: slotIndex(box, index, "x") })
-	return h.li
+	const tile = h.li
 		.key(tab.id)
 		.class(
 			"favorite",
-			active && "active",
+			local !== undefined && local === pane.activeTabId && "active",
 			tab.tint !== null && "tinted",
 			tone === "Light" && "icon-light",
 			tone === "Dark" && "icon-dark",
 			dropClass(pane.dropSlot, "Favorite", index, index === count - 1),
 		)
-		.style({
-			...(tab.tint === null ? undefined : tintStyle(tab.tint)),
-			viewTransitionName: pane.named(tab.id) ? `tab-${tab.id}` : "none",
-		})
 		.draggable({ [SHARED_DRAG]: tab.id }, { effectAllowed: "move" })
+		.on("dragstart", AppMessage.StartedDraggingSharedFavorite({ id: tab.id }))
 		.on("dragend", AppMessage.EndedDragging())
 		.dropTarget({ accepts: [TAB_DRAG, SHARED_DRAG], dropEffect: "move" })
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slot(box) }))
 		.on("drop", (box) => droppedOn(box.data, slot(box)))
-		.children(
-			h.button
-				.class("favorite-select")
-				.attrs({ title: label, "aria-label": label, "aria-current": active ? "page" : undefined })
-				.on("click", AppMessage.ClickedSharedFavorite({ id: tab.id }))
-				.children(Favicon(h, tab)),
-		)
+	return (tab.tint ? tinted(tile, [tab.tint]) : tile).children(
+		h.button
+			.class(NativeClass.favoriteSelect)
+			.attrs(DRAG_HANDLE)
+			.attrs({
+				title: label,
+				"aria-label": label,
+				"aria-current": local !== undefined && local === pane.shownTabId ? "page" : undefined,
+			})
+			.on("click", AppMessage.ClickedSharedFavorite({ id: tab.id }))
+			.children(Favicon(h, tab)),
+	)
 }
 
 const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string | false) => {
@@ -290,24 +322,24 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 			),
 		tab,
 		(box) => DropSlot.cases.Zone.make({ zone: "Favorite", index: slotIndex(box, index, "x") }),
-		pane.named(tab.id),
-		tab.tint === null ? {} : tintStyle(tab.tint),
+		tab.tint,
 	).children(
 		h.button
-			.class("favorite-select")
+			.class(NativeClass.favoriteSelect)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: titleOf(tab),
 				"aria-label": titleOf(tab),
-				"aria-current": tab.id === pane.activeTabId ? "page" : undefined,
+				"aria-current": tab.id === pane.shownTabId ? "page" : undefined,
 			})
 			.attr("data-select-tab", tab.id)
-			.on("click", AppMessage.ClickedTab({ id: tab.id }))
+			.on("click", clickedTab(tab.id))
 			.children(Favicon(h, tab)),
 	)
 }
 
 /** The mark on a tab an agent is acting on, which says so to the pointer and to a screen reader. */
-const AgentMark = (h: H, pane: Pane) =>
+const AgentMark = (h: H) =>
 	h.span
 		.class("tab-agent")
 		.attrs({
@@ -315,21 +347,15 @@ const AgentMark = (h: H, pane: Pane) =>
 			title: "An agent is acting on this tab",
 			"aria-label": "An agent is acting on this tab",
 		})
-		.children(AgentOrb(h, pane.orb))
+		.children(AgentOrb(h))
 
 /** Whether an agent is acting on the tab, which the sidebar marks so the user can see it. */
 const drivenOf = (pane: Pane, tab: Tab) => pane.driving.includes(tab.id)
 
-/** How the agent orb is coloured: the window theme's accent, drawn for its light or dark sidebar. */
-export const orbLookOf = (browser: BrowserState | null): OrbLook => {
-	const { backdrop } = shownTheme(browser)
-	return { color: hexOfHsl(accentOf(backdrop)), light: backdrop.scheme === "Light" }
-}
-
 /** A Today tab's row: dropping on its top half lands before it. */
 const TabRow = (h: H, tab: Tab, index: number, count: number, pane: Pane) => {
 	const drop = dropClass(pane.dropSlot, "Today", index, index === count - 1)
-	return keptToday(tab.id, tab, [...rowDeps(tab, pane, drop), index], () =>
+	return keptToday(tab.id, tab, rowDeps(tab, pane, drop, index), () =>
 		TabRowOf(h, tab, pane, drop, (box) =>
 			DropSlot.cases.Zone.make({ zone: "Today", index: slotIndex(box, index, "y") }),
 		),
@@ -347,11 +373,25 @@ export const PinnedTabRow = (
 	index: number,
 	count: number,
 	pane: Pane,
+	onto?: DropSlot,
 ) => {
-	const drop = pinnedDropClass(pane.dropSlot, folder, index, index === count - 1, tab.id)
-	return keptPinned(tab.id, tab, [...rowDeps(tab, pane, drop), folder, index, pane.dragging], () =>
-		TabRowOf(h, tab, pane, drop, (box) =>
-			slotOnPinnedTab(tab, folder, index, fractionOf(box), pane.dragging),
+	const drop =
+		onto === undefined && pinnedDropClass(pane.dropSlot, folder, index, index === count - 1, tab.id)
+	const folds = pane.folds
+	const deps = [
+		...rowDeps(tab, pane, drop, index),
+		folder,
+		pane.dragging,
+		folds,
+		onto && JSON.stringify(onto),
+	]
+	return keptPinned(tab.id, tab, deps, () =>
+		TabRowOf(
+			h,
+			tab,
+			pane,
+			drop,
+			(box) => onto ?? slotOnPinnedTab(tab, folder, index, fractionOf(box), pane.dragging, folds),
 		),
 	)
 }
@@ -361,60 +401,125 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 		h.li
 			.key(tab.id)
 			.class(
-				"tab",
+				NativeClass.tab,
 				tab.id === pane.activeTabId && "active",
+				pane.picks.includes(tab.id) && "picked",
+				tab.id === pane.openedBehind && "behind",
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 				drop,
 			),
 		tab,
 		slotAt,
-		pane.named(tab.id),
-	).children(
-		...(pane.renamingTab === tab.id
-			? [h.span.class("tab-rename").children(Favicon(h, tab), TabNameField(h, tab, pane.tabName))]
-			: TabRowContent(h, tab, pane)),
 	)
+		.attr("data-picked", pane.picks.includes(tab.id) ? "true" : undefined)
+		.children(
+			...(pane.renamingTab === tab.id
+				? [
+						h.span
+							.class("tab-rename")
+							// The row stays the current one while its name is edited, as its button says otherwise.
+							.attr("aria-current", tab.id === pane.shownTabId ? "page" : undefined)
+							.children(Favicon(h, tab), TabNameField(h, tab, pane.tabName)),
+					]
+				: TabRowContent(h, tab, pane)),
+		)
 
-/** A tab row's button, with its icon and title, its speaker, and its close button. */
+/**
+ * What a tab row's close button does, as Arc's (RE § "Closing and pinned tabs, recorded"): a Pinned tab
+ * that is open, or away from its pinned page, is closed and kept, back on that page (a −); any other
+ * Pinned tab goes to the Archive (an ✕); a Today tab closes.
+ */
+const closeOf = (tab: Tab, active: boolean): "Keep" | "Archive" | "Close" =>
+	tab.zone !== "Pinned" ? "Close" : active || tab.away ? "Keep" : "Archive"
+
+/**
+ * A tab row's button, with its icon and title, its speaker, and its close button. A Pinned tab away from
+ * its pinned page shows its icon, a slash and the page it is on, and its icon goes back (`PinHome`).
+ */
 const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
-	// Closing a Pinned tab puts it to sleep where it is; then, as in Arc, its × folds into a − that unpins it.
-	const removes = tab.zone === "Pinned" && tab.asleep
+	// The tab on screen, even under ⌘T's bar, which takes its fill but not its page.
+	const active = tab.id === pane.shownTabId
+	const pin = tab.zone === "Pinned" && tab.away ? tab.pin : null
+	const homing = pin !== null && pane.pinHover === tab.id
+	const close = closeOf(tab, active)
+	const title = titleOf(tab)
 	return [
+		pin !== null && PinHome(h, tab, pin, homing),
 		h.button
-			.class("tab-select")
-			.attrs({ title: tab.url, "aria-current": tab.id === pane.activeTabId ? "page" : undefined })
+			.class(
+				NativeClass.tabSelect,
+				pin !== null && "away",
+				pane.picks.includes(tab.id) && NativeClass.inPicks,
+			)
+			.attrs(DRAG_HANDLE)
+			.attrs({ title: tab.url, "aria-current": tab.id === pane.shownTabId ? "page" : undefined })
 			.attr("data-select-tab", tab.id)
-			.on("click", AppMessage.ClickedTab({ id: tab.id }))
+			.on("click", clickedTab(tab.id))
 			.on("dblclick", () =>
 				tab.zone === "Pinned" ? AppMessage.DoubleClickedTab({ id: tab.id }) : undefined,
 			)
 			.children(
-				Favicon(h, tab),
-				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				pin === null && Favicon(h, tab),
+				homing
+					? h.span
+							.class("tab-text")
+							.children(
+								h.span.class(NativeClass.tabTitle).children(title),
+								h.span.class("tab-subtitle").children("Back to Pinned URL"),
+							)
+					: h.span.class(NativeClass.tabTitle).children(title),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		TabSound(h, tab),
-		h.button
-			.class("tab-close", removes && "removes")
-			.attrs({
-				"aria-label": removes ? `Unpin ${titleOf(tab)}` : `Close ${titleOf(tab)}`,
-				title: removes ? "Unpin Tab" : "Close Tab",
-			})
-			.on(
-				"click",
-				removes
-					? AppMessage.ClickedRemoveTab({ id: tab.id })
-					: AppMessage.ClickedCloseTab({ id: tab.id }),
-			)
-			.children(
-				h.span
-					.class("close-morph")
-					.attr("aria-hidden", "true")
-					.children(h.span.class("close-bar"), h.span.class("close-bar")),
-			),
+		// While the pointer is on the way back, the row's close button steps aside, as Arc's does.
+		!homing &&
+			h.button
+				.class("tab-close", close === "Keep" && "keeps")
+				.attrs(
+					Match.value(close).pipe(
+						Match.when("Keep", () => ({
+							"aria-label": `Close ${title} and Keep It Pinned`,
+							title: active ? "Close and Keep Pinned ⌘W" : "Close and Keep Pinned",
+						})),
+						Match.when("Archive", () => ({
+							"aria-label": `Archive ${title}`,
+							title: "Archive This Tab",
+						})),
+						Match.when("Close", () => ({ "aria-label": `Close ${title}`, title: "Close Tab" })),
+						Match.exhaustive,
+					),
+				)
+				.on(
+					"click",
+					close === "Archive"
+						? AppMessage.ClickedRemoveTab({ id: tab.id })
+						: AppMessage.ClickedCloseTab({ id: tab.id }),
+				)
+				.children(
+					h.span
+						.class("close-morph")
+						.attr("aria-hidden", "true")
+						.children(h.span.class("close-bar"), h.span.class("close-bar")),
+				),
 	]
 }
+
+/**
+ * The way back on the row of a Pinned tab away from its pinned page: the page's icon and a slash. Under
+ * the pointer it shows the pinned page's icon instead, and a click takes the tab back there.
+ */
+const PinHome = (h: H, tab: Tab, pin: PinnedPage, hovered: boolean) =>
+	h.button
+		.class("tab-home", hovered && "hovered")
+		.attrs({
+			"aria-label": `Back to Pinned URL: ${pin.title === "" ? pin.url : pin.title}`,
+			title: pin.url,
+		})
+		.on("click", AppMessage.ClickedPinHome({ id: tab.id }))
+		.on("mouseenter", AppMessage.EnteredPinHome({ id: tab.id }))
+		.on("mouseleave", AppMessage.LeftPinHome({ id: tab.id }))
+		.children(Favicon(h, hovered ? pin : tab), Icon(h, "slash"))
 
 /** The speaker on a row whose page is making sound, or is muted: a click mutes it, or lets it be heard. */
 const TabSound = (h: H, tab: Tab) =>
@@ -438,26 +543,27 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 		h.li
 			.key(tab.id)
 			.class(
-				"split-part",
-				tab.id === pane.activeTabId && "focused",
+				NativeClass.splitPart,
+				tab.id === pane.activeTabId && NativeClass.focused,
 				drivenOf(pane, tab) && "driven",
 				tab.loading && "loading",
 			),
 		tab,
 	).children(
 		h.button
-			.class("tab-select")
+			.class(NativeClass.tabSelect, pane.picks.includes(tab.id) && NativeClass.inPicks)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: tab.url,
 				"aria-label": titleOf(tab),
-				"aria-current": tab.id === pane.activeTabId ? "page" : undefined,
+				"aria-current": tab.id === pane.shownTabId ? "page" : undefined,
 			})
 			.attr("data-select-tab", tab.id)
-			.on("click", AppMessage.ClickedTab({ id: tab.id }))
+			.on("click", clickedTab(tab.id))
 			.children(
 				Favicon(h, tab),
-				h.span.class("tab-title").children(titleOf(tab)),
-				drivenOf(pane, tab) && AgentMark(h, pane),
+				h.span.class(NativeClass.tabTitle).children(titleOf(tab)),
+				drivenOf(pane, tab) && AgentMark(h),
 			),
 		h.button
 			.class("tab-close")
@@ -480,7 +586,12 @@ export const SplitRow = (
 ) =>
 	h.li
 		.key(`split-${first.id}`)
-		.class("tab", "split-row", members.some((tab) => tab.id === pane.activeTabId) && "active", drop)
+		.class(
+			NativeClass.tab,
+			"split-row",
+			members.some((tab) => tab.id === pane.activeTabId) && "active",
+			drop,
+		)
 		.dropTarget({
 			accepts: first.zone === "Pinned" ? [TAB_DRAG, FOLDER_DRAG] : [TAB_DRAG],
 			dropEffect: "move",
@@ -488,7 +599,6 @@ export const SplitRow = (
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
 		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
 		.attrs({ "data-tab": first.id, "aria-label": "Split View" })
-		.style({ viewTransitionName: pane.named(first.id) ? `tab-${first.id}` : "none" })
 		.children(h.ul.class("split-parts").children(members.map((tab) => SplitPart(h, tab, pane))))
 
 /** The split's tabs among `listed`, in the split's order, when every one of them is there. */
@@ -534,22 +644,40 @@ const rowOf = (
  * group's coloured name, and its tabs unless it is collapsed.
  */
 export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray<TabGroup>, pane: Pane) => {
+	if (groups.length === 0 && pane.splits.length === 0)
+		return today.map((tab, index) => TabRow(h, tab, index, today.length, pane))
+	// Index once, preserving sidebar order even when a group was rearranged.
+	const byTab = new Map<string, TabGroup>()
+	for (const group of groups) for (const id of group.tabs) if (!byTab.has(id)) byTab.set(id, group)
+	const grouped = new Map<GroupId, Array<{ each: Tab; at: number }>>()
+	today.forEach((each, at) => {
+		const group = byTab.get(each.id)
+		if (!group) return
+		const members = grouped.get(group.id) ?? []
+		members.push({ each, at })
+		grouped.set(group.id, members)
+	})
 	const drawn = new Set<GroupId>()
 	const splitsDrawn = new Set<SplitId>()
 	return today.flatMap((tab, index) => {
-		const group = groups.find((each) => each.tabs.includes(tab.id))
+		const group = byTab.get(tab.id)
 		if (group === undefined) return rowOf(h, tab, index, today, pane, splitsDrawn)
 		if (drawn.has(group.id)) return []
 		drawn.add(group.id)
-		const members = today.flatMap((each, at) => (group.tabs.includes(each.id) ? [{ each, at }] : []))
+		const members = grouped.get(group.id) ?? []
 		return [
 			h.li
 				.class("tab-group", `group-${group.color.toLowerCase()}`, group.collapsed && "collapsed")
 				.children(
-					h.div.class("tab-group-header").children(
+					h.div.class(NativeClass.tabGroupHeader).children(
 						h.button
 							.class("tab-group-toggle")
-							.attrs({ "aria-expanded": String(!group.collapsed), title: group.name })
+							.attrs({
+								"aria-expanded": String(!group.collapsed),
+								// The count is drawn as a badge: said after the name, not run into it.
+								"aria-label": `${group.name}, ${members.length} ${members.length === 1 ? "tab" : "tabs"}`,
+								title: group.name,
+							})
 							.on("click", AppMessage.ClickedGroupHeader({ id: group.id }))
 							.children(
 								h.span.class("tab-group-dot"),

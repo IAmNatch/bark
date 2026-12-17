@@ -15,16 +15,32 @@
  *   one the person is asked (a permission, a sign-in, a device).
  */
 import type {
-	AppLink,
 	Credentials,
+	HostFeature,
 	ModProvider,
+	PageUse,
 	ProfileId,
 	Rect,
+	ShortcutPriority,
 	SitePermission,
 	WindowTranslucency,
 } from "@bark/protocol"
 import { Context, Data, Effect, type Option, Schema, type Scope, Stream } from "effect"
 import type { MenuItem } from "./Desktop.ts"
+import type { DevToolsMethod, DevToolsParams, DevToolsResult } from "./DevToolsProtocol.ts"
+
+/**
+ * The engines Bark draws pages with. Which of them a platform has is the platform's to say: macOS has both
+ * (or WebKit alone, in a build without Chromium), and another platform may have one. Site rules,
+ * `EngineTrial` and the native line's tags all name an engine by this.
+ */
+export const EngineName = Schema.Literals(["Chromium", "WebKit"])
+export type EngineName = typeof EngineName.Type
+
+/** What a native line calls an engine: its name in lower case (`"engine": "chromium"`). */
+export const engineTag = <N extends EngineName>(name: N) =>
+	// SAFETY: `toLowerCase` of a literal is that literal in lower case, which is what `Lowercase` names.
+	name.toLowerCase() as Lowercase<N>
 
 /** A page's id, which the engine gives it for as long as it lives (also once destroyed). */
 export const PageId = Schema.Int.pipe(Schema.brand("PageId"))
@@ -40,6 +56,11 @@ export interface CookieDetails {
 	readonly httpOnly: boolean
 	readonly expirationDate?: number
 	readonly sameSite: "unspecified" | "no_restriction" | "lax" | "strict"
+	/**
+	 * Set inside another site's page and kept for that site alone (CHIPS), where the engine can say: WebKit
+	 * does, and CEF's cookie API does not.
+	 */
+	readonly partitioned?: boolean
 }
 
 interface Rectangle {
@@ -69,6 +90,9 @@ interface HistoryEntry {
 
 export class ViewFailed extends Data.TaggedError("ViewFailed")<{ readonly cause: unknown }> {}
 export class ScriptFailed extends Data.TaggedError("ScriptFailed")<{ readonly cause: unknown }> {}
+
+/** The page did not answer in time: it is stuck, unlike one whose script failed (`ScriptFailed`). */
+export class PageSilent extends Data.TaggedError("PageSilent")<{}> {}
 export class CaptureFailed extends Data.TaggedError("CaptureFailed")<{ readonly cause: unknown }> {}
 export class SessionFailed extends Data.TaggedError("SessionFailed")<{ readonly cause: unknown }> {}
 export class ExtensionInstallFailed extends Data.TaggedError("ExtensionInstallFailed")<{
@@ -116,6 +140,14 @@ export interface ContextMenuRequest {
 	readonly selection: string
 }
 
+/** The modifier keys held as a mouse button went down, named as a Mac's are. */
+export interface PressKeys {
+	readonly shift: boolean
+	readonly alt: boolean
+	readonly meta: boolean
+	readonly ctrl: boolean
+}
+
 export type PageEvent = Data.TaggedEnum<{
 	StartedLoading: {}
 	StoppedLoading: {}
@@ -125,8 +157,11 @@ export type PageEvent = Data.TaggedEnum<{
 	DomReady: {}
 	/** `explicit` is false for a title the engine made up from the address. */
 	TitleChanged: { readonly title: string; readonly explicit: boolean }
-	/** The main frame went to a new document at `url`. */
-	Navigated: { readonly url: string }
+	/**
+	 * The main frame went to a new document at `url`. `traversal`: by moving along its history (Back or
+	 * Forward, a swipe), where the host can say.
+	 */
+	Navigated: { readonly url: string; readonly traversal?: boolean }
 	/** A frame moved within its document (a fragment, `pushState`, `replaceState`). */
 	NavigatedInPage: { readonly url: string; readonly mainFrame: boolean }
 	StartedNavigation: { readonly mainFrame: boolean; readonly sameDocument: boolean }
@@ -147,12 +182,26 @@ export type PageEvent = Data.TaggedEnum<{
 	Responsive: {}
 	AudioChanged: { readonly audible: boolean }
 	FaviconsChanged: { readonly favicons: ReadonlyArray<string> }
-	FoundInPage: { readonly requestId: number; readonly matches: number; readonly active: number }
+	/**
+	 * `uncounted` is an engine that can only say whether the text is there: `matches` is then 1 or 0, and
+	 * `active` means nothing.
+	 */
+	FoundInPage: {
+		readonly requestId: number
+		readonly matches: number
+		readonly active: number
+		readonly uncounted?: boolean
+	}
 	ContextMenu: { readonly request: ContextMenuRequest }
 	/** A link the page opened as a real window (`OpenDisposition` "NewWindow") has its page. */
 	OpenedWindow: { readonly popup: Page }
-	/** A mouse button went down in the page. */
-	MouseDown: {}
+	/**
+	 * A mouse button went down in the page. `keys` are the modifier keys held, where the host says: a
+	 * person's press, which no script of the page can make (`Pressed`).
+	 */
+	MouseDown: { readonly keys?: PressKeys }
+	/** The engine blocked a request of the page's to `url` (`ContentRules`). */
+	RequestBlocked: { readonly url: string }
 	Focused: {}
 	EnteredFullScreen: {}
 	LeftFullScreen: {}
@@ -184,21 +233,43 @@ export interface PageHandlers {
 	readonly openWindow?: (url: string, disposition: OpenDisposition) => "Allow" | "Deny"
 	/** A key pressed in the page; `true` takes it from the page. */
 	readonly keyDown?: (key: string) => boolean
-	/** The page's `beforeunload` asks to stay; `true` leaves anyway. */
-	readonly beforeUnload?: () => boolean
+	/**
+	 * The page's `beforeunload` asks to stay ("Leave site?") as it closes (`close("Ask")`): `true` leaves
+	 * anyway, `false` keeps the page. The person is asked, so it is an `Effect`.
+	 */
+	readonly beforeUnload?: () => Effect.Effect<boolean>
 }
 
-/** The engine's DevTools protocol for a page, where it has one: Chromium's CDP. */
+/**
+ * How a page closes:
+ * - `Now`: at once, running none of the page's handlers.
+ * - `Unload`: at once for its owner, while the engine lets the page run its `beforeunload` (answered
+ *   Leave, never asked) and `unload` before it goes, for a little while at most. What a site saves as it
+ *   closes is saved: Discord puts back its sign-in.
+ * - `Ask`: as a person closing it: its `beforeunload` may ask to stay (`PageHandlers.beforeUnload`), and
+ *   the page is destroyed once it may go.
+ */
+export type PageClose = "Now" | "Unload" | "Ask"
+
+export * from "./DevToolsProtocol.ts"
+
+/**
+ * The engine's DevTools protocol for a page, where it has one: the commands Bark sends it
+ * (`DevToolsProtocol.ts`), which Chromium passes through and WebKit does with what it has.
+ */
 export interface DevTools {
 	readonly isAttached: () => boolean
 	readonly attach: Effect.Effect<void, DevToolsFailed>
 	readonly detach: () => void
-	// BOUNDARY: the protocol's answer, which callers decode.
-	readonly send: (
-		method: string,
-		params: Readonly<Record<string, unknown>>,
+	/**
+	 * Sends `method`, in a frame's or popup's session or, without one, the page's own; its answer is
+	 * decoded by the engine, and one that is not what the method answers fails.
+	 */
+	readonly send: <M extends DevToolsMethod>(
+		method: M,
+		params: DevToolsParams<M>,
 		sessionId?: string,
-	) => Effect.Effect<unknown, DevToolsFailed>
+	) => Effect.Effect<DevToolsResult<M>, DevToolsFailed>
 	/** The protocol's events, across attaches; ends when the page is destroyed. */
 	readonly events: Stream.Stream<DevToolsEvent>
 }
@@ -215,6 +286,13 @@ export type DevToolsEvent = Data.TaggedEnum<{
 }>
 export const DevToolsEvent = Data.taggedEnum<DevToolsEvent>()
 
+/** Suspending a page in place and resuming it (`Page.freezing`). */
+export interface PageFreezing {
+	readonly isFrozen: () => boolean
+	readonly freeze: () => void
+	readonly resume: () => void
+}
+
 /** A page: what a view shows, or a window an extension or a page opened. */
 export interface Page {
 	readonly id: PageId
@@ -228,21 +306,33 @@ export interface Page {
 	readonly title: () => string
 	readonly isLoading: () => boolean
 	readonly isAudible: () => boolean
-	/** Additional activity that precludes automatic suspension, such as capture or unsaved edits. */
-	readonly isInUse?: () => boolean
-	/** The OS process its page renders in, on hosts that can say, to weigh its memory (`Desktop.processMemory`). */
-	readonly processId?: () => number | undefined
 	/**
-	 * Only on hosts that can suspend a page in place and resume it synchronously before use, without
-	 * taking over its debugger. Ordinary background throttling leaves the page running.
+	 * Asks the page what it is in the middle of that sleeping it would lose (`PageUse`), through the page's
+	 * activity script (`activity-page.ts`). It fails with `PageSilent` when the page does not answer in time,
+	 * and with `ScriptFailed` when it cannot be asked (its renderer is gone, or its script failed).
 	 */
-	readonly freezing?: {
-		readonly isFrozen: () => boolean
-		readonly freeze: () => void
-		readonly resume: () => void
-	}
+	readonly inUse: Effect.Effect<ReadonlyArray<PageUse>, ScriptFailed | PageSilent>
+	/**
+	 * Answers the page's `Unresponsive`: `Wait` gives it longer (and it is reported again if it still hangs),
+	 * `Kill` ends its renderer, which then goes as a crash does (`RendererGone`).
+	 */
+	readonly answerHang: (answer: "Wait" | "Kill") => void
+	/** The OS process its page renders in, or none where the host cannot say, to weigh its memory (`Desktop.processMemory`). */
+	readonly processId: () => number | undefined
+	/**
+	 * Suspending the page in place, on hosts that can and resume it synchronously before use, without taking
+	 * over its debugger; none elsewhere. Ordinary background throttling leaves the page running.
+	 */
+	readonly freezing: Option.Option<PageFreezing>
 	readonly isMuted: () => boolean
 	readonly setMuted: (muted: boolean) => void
+	/**
+	 * On engines that can (`AutoDarkMode`), none elsewhere: draws the page dark wherever `rule` says, as
+	 * Chrome's dark mode for web contents does, and as it draws itself elsewhere. The page asks `rule` of where
+	 * it is now, before each load it is sent on, so a dark site's first frame is dark, and as each load
+	 * commits. Given again when what `rule` says has changed.
+	 */
+	readonly setAutoDarkMode: Option.Option<(rule: (address: string) => boolean) => void>
 	/** Its zoom, 1 at actual size. */
 	readonly zoom: () => number
 	readonly setZoom: (factor: number) => void
@@ -266,8 +356,8 @@ export interface Page {
 	readonly forceReload: () => void
 
 	readonly focus: () => void
-	/** Closes the page; with `askFirst`, its `beforeunload` is asked first (`PageHandlers.beforeUnload`). */
-	readonly close: (askFirst?: boolean) => void
+	/** Closes the page, `Now` unless told otherwise (`PageClose`). */
+	readonly close: (how?: PageClose) => void
 	/** Whether the engine slows it while it is out of sight. */
 	readonly setBackgroundThrottling: (throttled: boolean) => void
 	/** Sends a message to the page's preload: the UI's bridge, or the media preload. */
@@ -300,12 +390,28 @@ export interface Page {
 	readonly snapshot: (maxWidth: number) => Effect.Effect<Option.Option<Uint8Array>, CaptureFailed>
 	/** The page's frames, the main one first. */
 	readonly frames: () => ReadonlyArray<Frame>
-	/** Runs `code` in the main frame's page world; with `userGesture`, as if the person had clicked. */
+	/**
+	 * Runs code in the main frame. Passing true simulates a click. "await" waits for a
+	 * promise without granting a user gesture, for example in an extension document.
+	 */
 	// BOUNDARY: what the script evaluated to; callers decode it.
-	readonly run: (code: string, userGesture?: boolean) => Effect.Effect<unknown, ScriptFailed>
+	readonly run: (code: string, mode?: boolean | "await") => Effect.Effect<unknown, ScriptFailed>
 	/** Runs `code` in an isolated world of the page's main frame, apart from the page's own scripts. */
 	// BOUNDARY: what the script evaluated to; callers decode it.
 	readonly runIsolated: (world: number, code: string) => Effect.Effect<unknown, ScriptFailed>
+	/**
+	 * Runs `code`, an expression, in every frame of the page the engine reaches, each in a world of Bark's
+	 * own apart from the page's scripts, which can neither see it nor call it, and waits for the promise it
+	 * may give. With `gesture`, as if the person had clicked (a play needs it; a pause should not give every
+	 * frame a click's activation). Gives what each frame evaluated to, or `null` for a frame where it could
+	 * not run: one answer a frame. WebKit reaches every frame, and runs every script as a click; Chromium
+	 * reaches those in the page's own process.
+	 */
+	// BOUNDARY: what each frame's script evaluated to; callers decode it.
+	readonly runInFrames: (
+		code: string,
+		gesture: boolean,
+	) => Effect.Effect<ReadonlyArray<unknown>, ScriptFailed>
 	/** The engine's DevTools protocol for the page, where it has one. */
 	readonly devTools: Option.Option<DevTools>
 }
@@ -336,10 +442,31 @@ export type WindowEvent = Data.TaggedEnum<{
 	LeftFullScreen: {}
 	/** The window is gone; its stream ends after this. */
 	Closed: {}
+	/** ⌃ was let go after a shortcut held it: the tab switcher (⌃⇥) goes where it is. */
+	ControlReleased: {}
+	/** The keys pressed while the window listened for them (`recordKeys`), as macOS writes them; `⎋` alone is Escape. */
+	KeysRecorded: { readonly keys: string }
 }>
 export const WindowEvent = Data.taggedEnum<WindowEvent>()
 
+/**
+ * A shortcut of the window's, and who gets its keys first while a page has the keyboard (`ShortcutPriority`).
+ * `Always` keys are the browser's before the page whatever the user chose: ⌘1 to ⌘9, ⌃1 to ⌃9.
+ */
+export interface WindowShortcut {
+	readonly run: () => void
+	readonly priority: ShortcutPriority | "Always"
+	/**
+	 * A Use Both press went to the page first. If the page leaves it, `run` follows; if not, the browser may
+	 * offer the window the next press (`offerShortcut`). Called as the press goes, before `run` can be.
+	 */
+	readonly toPage?: (window: HostWindow) => void
+}
+
 export interface WindowOptions {
+	readonly role: "main" | "little" | "mod"
+	/** Only bindings the browser can run, by their keys (`⇧⌘K`). Other keys stay with the page. */
+	readonly shortcuts?: ReadonlyMap<string, WindowShortcut>
 	readonly size: Size
 	readonly minimumSize: Size
 	readonly center?: boolean
@@ -359,7 +486,45 @@ export interface WindowOptions {
 	readonly drawsButtons?: boolean
 }
 
+/**
+ * A window in front of a browser window, as the window server lists it: its frame in the same space as the
+ * browser window's (points, from the top left of the main display), how opaque it is, its layer (0 for an
+ * app's normal windows, 20 for the Dock, more for the menu bar and overlays), whose it is, and whether it is
+ * one of Bark's own (a panel, a Little Arc, the floating player).
+ */
+export interface WindowInFront {
+	readonly frame: Rectangle
+	readonly alpha: number
+	readonly layer: number
+	readonly owner: string
+	readonly own: boolean
+}
+
+/**
+ * What the window server says of a browser window, for automatic Picture in Picture (`picture-in-picture.ts`):
+ * whether it is on screen at all (not minimized, not on another desktop), whether the app is hidden (⌘H),
+ * its frame, the windows in front of it, front last, and the displays' frames.
+ */
+export interface WindowSight {
+	readonly onScreen: boolean
+	readonly hidden: boolean
+	readonly frame: Rectangle
+	readonly inFront: ReadonlyArray<WindowInFront>
+	readonly displays: ReadonlyArray<Rectangle>
+}
+
 /** A window of the browser's: a translucent frame the browser lays its views in. It starts hidden. */
+/** The floating sidebar's box in the window, in points, and its corners' radius. */
+export interface FloatingCover {
+	readonly x: number
+	readonly y: number
+	readonly width: number
+	readonly height: number
+	readonly radius: number
+	/** Pages over the sidebar that stay whole and take the pointer, as an extension's popup opened from it. */
+	readonly whole: readonly Rectangle[]
+}
+
 export interface HostWindow {
 	readonly events: Stream.Stream<WindowEvent>
 	/**
@@ -385,6 +550,12 @@ export interface HostWindow {
 	readonly isFullScreen: () => boolean
 	readonly setFullScreen: (fullScreen: boolean) => void
 	readonly setButtonsVisible: (visible: boolean) => void
+	/**
+	 * Where the floating sidebar covers the window (`floating-sidebar.ts`), or `null` while none does: the
+	 * pages there show what the UI draws under them and let the pointer through to it, and a soft shadow
+	 * edges it.
+	 */
+	readonly setFloatingSidebar: (cover: FloatingCover | null) => void
 	/** Lets the desktop show through the window's clear parts, or not, where that can change while it is open. */
 	readonly setTranslucent: (translucent: boolean) => void
 	/** Whether the window shows the desktop through its clear parts now, after a restart, or never. */
@@ -405,6 +576,20 @@ export interface HostWindow {
 	readonly close: () => void
 	readonly isDestroyed: () => boolean
 	readonly isVisible: () => boolean
+	/** The window's shortcuts from now on, after the user changed them. */
+	readonly setShortcuts: (shortcuts: ReadonlyMap<string, WindowShortcut>) => void
+	/**
+	 * The next press of `keys` within `ms` is the browser's before the page sees it: the page kept the last one
+	 * of a Use Both shortcut, and a toast says to press it again.
+	 */
+	readonly offerShortcut: (keys: string, ms: number) => void
+	/** While on, every key with ⌘ or ⌃, and Escape, is `KeysRecorded` and does nothing else. */
+	readonly recordKeys: (on: boolean) => void
+	/**
+	 * Asking the window server what it says of the window now, on a host that can (macOS), none elsewhere.
+	 * The answer is none when it could not say in time.
+	 */
+	readonly sight: Option.Option<() => Effect.Effect<Option.Option<WindowSight>>>
 }
 
 /** A message a page's preload sent the browser: the UI's commands, a page's media report. */
@@ -427,7 +612,7 @@ export interface PermissionRequest {
 	readonly mainFrame: boolean
 	readonly permissions: ReadonlyArray<SitePermission>
 	/** The link to open, when the page asks to open one in another app (`Apps`). */
-	readonly link: AppLink | null
+	readonly link: { readonly url: string; readonly app: string | undefined } | null
 }
 
 interface PermissionCheck {
@@ -508,6 +693,14 @@ export interface SessionHandlers {
 	readonly download: (download: Download) => void
 	/** What the session's extensions ask of the browser. */
 	readonly extensions: ExtensionHandlers
+	/**
+	 * What is done before a page of the session goes to `url` in its main frame, a redirect's address too,
+	 * on an engine whose pages wait for it (WebKit's, for a short while at most): Bark's cookies for the
+	 * site, given to the engine (`cookie-sync.ts`). `Effect.void` where there is nothing to do.
+	 */
+	readonly beforeNavigation: (url: string) => Effect.Effect<void>
+	/** The session's cookies changed in its engine, on an engine that says so (WebKit's); never called elsewhere. */
+	readonly cookiesChanged: () => void
 }
 
 /** What extensions ask the browser for (`chrome.tabs`, `chrome.windows`). */
@@ -531,10 +724,27 @@ export interface ExtensionInstallRequest {
 	readonly manifest: unknown
 }
 
+/** A package approved and installed by Bark. Its directory is read-only to secondary engines. */
+export interface ExtensionPackage {
+	readonly id: string
+	readonly version: string
+	readonly path: string
+}
+
+export type WebKitSupport = "Available" | "Unavailable" | "Loading" | "Failed"
+
 interface ExtensionInfo {
+	readonly webKit?: WebKitSupport
 	readonly id: string
 	readonly name: string
 	readonly version: string
+}
+
+/** The text on an extension's button, and its colour as CSS gives one. */
+export interface ExtensionBadge {
+	readonly text: string
+	/** Its background, `#rrggbbaa`; empty when the extension set none, which the button draws its own. */
+	readonly color: string
 }
 
 /** A session's extensions, and how its tabs are told to them. */
@@ -544,7 +754,32 @@ export interface ExtensionAction {
 	readonly alignment: "bottom right" | "bottom left"
 	readonly menu: boolean
 }
+/** The part of an extension session that operates on one engine's pages. */
+export interface ExtensionRuntime extends Pick<
+	Extensions,
+	| "popupDocument"
+	| "activate"
+	| "badge"
+	| "changes"
+	| "popups"
+	| "tabAdded"
+	| "tabSelected"
+	| "tabRemoved"
+	| "menuItems"
+> {
+	readonly reconcile: (packages: ReadonlyArray<ExtensionPackage>, removed?: string) => Effect.Effect<void>
+	readonly support: (id: string) => WebKitSupport
+	readonly retire: () => void
+}
+
 export interface Extensions {
+	/** The extension's own popup document, offscreen, with no tab grant, on an engine that can make one. */
+	readonly popupDocument: Option.Option<(id: string) => Effect.Effect<Page, ScriptFailed, Scope.Scope>>
+	/**
+	 * Connects the profile's other runtime before loading the first package; does nothing on an engine whose
+	 * packages are not shared.
+	 */
+	readonly sharePackages: (receive: ExtensionRuntime["reconcile"]) => void
 	/** The extension implementing a Bark provider on this engine, or none if unsupported. */
 	readonly provider: (provider: ModProvider) =>
 		| {
@@ -556,6 +791,11 @@ export interface Extensions {
 	readonly activate: (ui: Page, action: ExtensionAction) => Effect.Effect<void, ScriptFailed>
 
 	readonly list: () => ReadonlyArray<ExtensionInfo>
+	/**
+	 * What its button shows over the selected tab (`action.setBadgeText`); none when it shows nothing, or the
+	 * engine cannot say. A change comes with `changes`.
+	 */
+	readonly badge: (id: string) => ExtensionBadge | undefined
 	readonly has: (id: string) => boolean
 	/** Its icon as a PNG of at least `size` pixels square, for a menu; none when it has none. */
 	readonly icon: (id: string, size: number) => Uint8Array | undefined
@@ -616,10 +856,23 @@ export type SidePanelRequest = Data.TaggedEnum<{
 }>
 export const SidePanelRequest = Data.taggedEnum<SidePanelRequest>()
 
-/** An extension's toolbar popup: a small window of its own over the browser's. */
+/**
+ * An extension's toolbar popup: a small window of its own over the browser's, or, with `shown`, a view the
+ * browser puts over its window itself, hanging from the button that opened it.
+ */
 export interface ExtensionPopup {
 	readonly extension: string
 	readonly page: Page
+	readonly shown?: {
+		readonly view: View
+		/** The button it hangs from, and which way it opens from it (`ExtensionAction`). */
+		readonly anchor: Rect
+		readonly alignment: ExtensionAction["alignment"]
+		/** The size its page asks for, as Chrome sizes a popup to its content. */
+		readonly size: Size
+		/** Closes it as it closes when it loses the focus: unless it is held (`hold`). */
+		readonly dismiss: () => void
+	}
 	/** Keeps it open when it loses the focus, as it otherwise closes. */
 	readonly hold: () => void
 	readonly close: () => void
@@ -643,6 +896,8 @@ export interface ScriptHost {
 export interface SessionOptions {
 	readonly profile: ProfileId
 	readonly storage: "Persistent" | "Memory"
+	/** The profile's folder, where the session keeps files of Bark's own, such as its cookie store. */
+	readonly profilePath: string
 	/** Where its extensions live; the engine's own place when undefined. */
 	readonly extensionsPath: string | undefined
 	/** Extensions installed when it starts, from the store, if it has not got them. */
@@ -658,6 +913,8 @@ export interface SessionOptions {
 export interface Session {
 	readonly profile: ProfileId
 	readonly extensions: Extensions
+	/** The part of its extensions that runs on this engine's pages, for a profile whose packages are shared. */
+	readonly extensionRuntime: Option.Option<ExtensionRuntime>
 	/** Gets it ready: its extensions store, the extensions it starts with, and those it has loaded. */
 	readonly ready: Effect.Effect<void>
 	/** Clears the origin's cookies and storage, or everything without one. */
@@ -670,6 +927,13 @@ export interface Session {
 	readonly clearCache: Effect.Effect<void, SessionFailed>
 	readonly setCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
 	/**
+	 * Sets every one of `cookies` in one request, replacing those of the same key. It fails if the engine
+	 * refused any, having set the rest it could.
+	 */
+	readonly setCookies: (cookies: ReadonlyArray<CookieDetails>) => Effect.Effect<void, SessionFailed>
+	/** Every cookie the session has, for every site. */
+	readonly cookies: Effect.Effect<ReadonlyArray<CookieDetails>, SessionFailed>
+	/**
 	 * The cookies the session would send the URL's host on any path: its own, and its parent domains'. A
 	 * cookie for the host only has no `domain`; one for a domain and its subdomains has it, with its dot.
 	 */
@@ -678,6 +942,25 @@ export interface Session {
 	readonly download: (url: string) => void
 	/** Fetches `url` as the session's pages would, with its cookies. */
 	readonly fetch: (url: string) => Effect.Effect<Response, SessionFailed>
+	/**
+	 * On an engine that shows its pages' menus itself, with nobody asked (no `PageEvent.ContextMenu`): what
+	 * it adds to each of the session's pages' menus, in place of what was there. Each item shows where its
+	 * `context` is under the pointer.
+	 */
+	readonly setPageMenu: Option.Option<(menu: PageMenu) => void>
+}
+
+/** Where in a page an item of its menu shows: anywhere, or over a link, a selection or an image. */
+export type PageMenuContext = "page" | "link" | "selection" | "image"
+
+/** Items an engine adds to its own menu for a session's pages, under a submenu named `label`. */
+export interface PageMenu {
+	readonly label: string
+	readonly items: ReadonlyArray<{
+		readonly label: string
+		readonly context: PageMenuContext
+		readonly run: () => void
+	}>
 }
 
 /** A certificate a page's site sent that the engine does not trust. */
@@ -712,15 +995,50 @@ export interface ProcessGone {
 	readonly reason: string
 }
 
+/**
+ * An exception that lets a request through by its address, on the pages of the sites it names: `pattern`
+ * as filter lists write it (`||` a host and its subdomains, `|` an end, `*`, `^`), "" for every address.
+ */
+export interface ContentException {
+	readonly pattern: string
+	/** The sites, with their subdomains, whose pages it holds on; none for every site. */
+	readonly domains: ReadonlyArray<string>
+	readonly notDomains: ReadonlyArray<string>
+}
+
+/**
+ * What Bark's ad and tracker blocking asks of an engine's pages, every session's (`docs/content-blocking.md`):
+ * the domains whose requests are blocked, those let through whatever blocks them and the addresses
+ * exceptions let through; each profile's paused sites (with their subdomains), whose pages the engine
+ * neither blocks nor gives the scripts; and the two scripts every frame runs before the page's own, or ""
+ * for none: the scriptlets, in the page's world, and hiding, in a world of the engine's own. Off, all are
+ * empty.
+ */
+export interface ContentRules {
+	readonly blocked: ReadonlyArray<string>
+	readonly allowed: ReadonlyArray<string>
+	readonly exceptions: ReadonlyArray<ContentException>
+	/** Paused sites, by profile id. */
+	readonly paused: Readonly<Record<string, ReadonlyArray<string>>>
+	readonly pageScript: string
+	readonly isolatedScript: string
+	/**
+	 * Rules given while others are being read (the downloaded lists' copies at launch), which follow soon:
+	 * the engine keeps what it made for other rules, so the ones that follow need not be made again.
+	 */
+	readonly provisional?: boolean
+}
+
 export interface EngineDefinition {
 	/** The engine's name and version, for the About panel. */
 	readonly version: string
-	/** Version fields supplied by the host for release diagnostics. */
-	readonly runtimeVersions?: Readonly<Record<string, string>>
+	/** Version fields supplied by the host for release diagnostics; empty when it supplies none. */
+	readonly runtimeVersions: Readonly<Record<string, string>>
 	/** The engine's processes that crashed or were killed, a page's renderer among them. */
 	readonly processesGone: Stream.Stream<ProcessGone>
 	readonly capabilities: EngineCapabilities
-	readonly automation?: Automation
+	/** The pages agent control makes for itself, or `undefined` on an engine that cannot make them. */
+	readonly automation: Automation | undefined
 	/** A view for a web page of the session's. */
 	readonly createPageView: (session: Session) => View
 	/** Starts a profile's session; `handlers` answer what it asks. */
@@ -730,6 +1048,11 @@ export interface EngineDefinition {
 	) => Effect.Effect<Session, never, Scope.Scope>
 	/** Answers certificate questions until the scope closes. */
 	readonly handleCertificates: (handlers: CertificateHandlers) => Effect.Effect<void, never, Scope.Scope>
+	/**
+	 * Blocks what `rules` say in every page from now on: requests at once, and the script from each page's
+	 * next document. Whether the engine counts what it blocks (`PageEvent.RequestBlocked`) is `countsBlocked`.
+	 */
+	readonly setContentRules: (rules: ContentRules) => void
 }
 
 export interface EngineCapabilities {
@@ -737,6 +1060,10 @@ export interface EngineCapabilities {
 	readonly isolatedWorlds: boolean
 	readonly pictureInPicture: boolean
 	readonly widevine: "Unsupported" | "Pending" | "Ready"
+	/** Whether its pages say each request it blocks (`PageEvent.RequestBlocked`). */
+	readonly countsBlocked: boolean
+	/** What else the UI offers of a page that this engine cannot do; the browser then leaves it out. */
+	readonly unsupported: ReadonlyArray<HostFeature>
 }
 
 export interface Automation {
@@ -744,14 +1071,20 @@ export interface Automation {
 	 * A page of the session's, out of sight and drawn off screen at `size`, never slowed down, until the
 	 * scope closes.
 	 */
-	readonly createOffscreenPage: (session: Session, size: Size) => Effect.Effect<Page, never, Scope.Scope>
-	/** A page for an agent's script; `call` answers what it asks of the browser. Closed with the scope. */
+	readonly createOffscreenPage: (
+		session: Session,
+		size: Size,
+	) => Effect.Effect<Page, ViewFailed, Scope.Scope>
+	/**
+	 * A page for an agent's script; `call` answers what it asks of the browser, and a call that rejects is
+	 * rejected in the script. Closed with the scope.
+	 */
 	readonly createScriptHost: (
 		// BOUNDARY: what the script passed, and what goes back to it; the control server decodes and encodes.
 		call: (tag: string, payload: unknown) => Promise<unknown>,
 		/** Called at once with each message the page logs, so none is lost as the script ends. */
 		onConsole: (message: ConsoleMessage) => void,
-	) => Effect.Effect<ScriptHost, never, Scope.Scope>
+	) => Effect.Effect<ScriptHost, ViewFailed, Scope.Scope>
 }
 export interface WindowHostDefinition {
 	readonly createWindow: (options: WindowOptions) => HostWindow
@@ -761,13 +1094,14 @@ export interface WindowHostDefinition {
 	readonly focusedWindow: () => HostWindow | undefined
 }
 export class WindowHost extends Context.Service<WindowHost, WindowHostDefinition>()("bark/WindowHost") {}
+export type UiRole = "main" | "overlay" | "little" | "littleMenu" | "mod"
 export interface UiHostDefinition {
 	/**
 	 * A view for the browser's own UI: transparent, with the UI's bridge, in the UI's own session. It stays
 	 * on the UI's document: it cannot be navigated away, opens no windows, and a link dropped on it does
 	 * not load there.
 	 */
-	readonly createUiView: (role?: "overlay") => View
+	readonly createUiView: (role: UiRole) => View
 	/** Loads the UI's build in the UI's view, as the page `query` names, or the sidebar without one. */
 	readonly loadUi: (view: View, query?: Readonly<Record<string, string>>) => void
 	/** Serves `scheme:` URLs to the UI's views. */
@@ -777,6 +1111,31 @@ export interface UiHostDefinition {
 }
 export class UiHost extends Context.Service<UiHost, UiHostDefinition>()("bark/UiHost") {}
 export class Engine extends Context.Service<Engine, EngineDefinition>()("bark/Engine") {}
+
+/**
+ * Another engine beside the browser's `Engine`: separate trial windows (`current` is the engine this one
+ * is, and `open` hands a page to the other), or WebKit's pages in the same window as Chromium's (`Hybrid`),
+ * where each site opens in the engine its rule says and a tab moves between them. None by default.
+ */
+export const EngineTrial = Context.Reference<
+	| {
+			readonly current: EngineName
+			readonly open: (url: string) => void
+	  }
+	| {
+			readonly current: "Hybrid"
+			readonly isChromium: (view: View) => boolean
+			readonly createWebKit: (session: Session) => View
+			/**
+			 * Syncs both engines' cookies for the URL's host with the profile's cookie store, before a page of
+			 * either loads it: each engine's changes go to the store, and the store's cookies to each engine.
+			 * `last`'s change wins over the other's to a cookie both changed since the last sync: the engine a
+			 * tab is in, or the one it leaves for the other.
+			 */
+			readonly syncCookies: (session: Session, url: string, last: EngineName) => Effect.Effect<void>
+	  }
+	| undefined
+>("bark/EngineTrial", { defaultValue: () => undefined })
 
 /**
  * Handles each of the stream's events in order until it ends. A handler that throws costs that one event,

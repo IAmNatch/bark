@@ -6,9 +6,12 @@ import {
 	type Boost,
 	type ExtensionInstall,
 	DEFAULT_PROFILE_ID,
+	EMPTY_PALETTE_MEMORY,
 	type HistoryEntry,
+	type PaletteMemory,
 	type LiveFolder,
 	type LittleArcId,
+	type FrameMedia,
 	type MediaReport,
 	type PageProblem,
 	type ProfileIcon,
@@ -23,10 +26,12 @@ import { type Fiber, Option, type Scope } from "effect"
 import { join } from "node:path"
 import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
-import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
+import type { EngineName, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
-import { savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
+import { type DarkSiteSetting, savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
+import type { Pin } from "./pinned-page.ts"
+import { noSiteEngines, type SiteEngines } from "./site-engines.ts"
 
 /**
  * A profile while the browser runs: its session with its extensions, its tabs in the sidebar's order,
@@ -44,6 +49,8 @@ export interface Profile extends SidebarState {
 	/** Its theme, which fills the window while it is the active profile. */
 	themeId: ThemeId
 	icon: ProfileIcon
+	/** Whether its Pinned section is collapsed under its name, saved in `profiles.json`. */
+	pinnedCollapsed: boolean
 	/**
 	 * Where its files are: `sidebar.json`, `extensions.json`, `site-permissions.json`, `boosts.json`,
 	 * `Extensions/`.
@@ -64,10 +71,19 @@ export interface Profile extends SidebarState {
 	readonly mods: ModHost
 	/** What the user changed about sites for themselves (`boosts.ts`). */
 	boosts: ReadonlyArray<Boost>
+	/**
+	 * Which engine the sites it chose for open in, with both in the window (`site-engines.ts`), saved to its
+	 * own `site-engines.json`. The Private profile's are its own and in memory only.
+	 */
+	siteEngines: SiteEngines
+	/** The sites set to Dark or Light in their site controls (`savedDarkSites`); every other one is Auto. */
+	darkSites: ReadonlyMap<string, DarkSiteSetting>
 	/** Its live folders, above its Pinned tabs, in the sidebar's order. */
 	liveFolders: Array<Omit<LiveFolder, "profile">>
 	/** The pages it visited, newest first, saved to `history.json`. */
 	history: ReadonlyArray<HistoryEntry>
+	/** What its palette learned: picks, switches and actions run, saved to `palette.json`. */
+	palette: PaletteMemory
 	/**
 	 * The tab `extensions.tabAdded` is registering. The extensions activate every tab they are given and
 	 * call back `selectTab`, which would select background tabs; `openTab` decides that instead.
@@ -90,6 +106,7 @@ export const liveFoldersFile = (profile: Profile) => join(profile.dir, savedLive
 /** What each site was allowed or refused in the site controls (`permissions.ts`). */
 export const sitePermissionsFile = (profile: Profile) => join(profile.dir, "site-permissions.json")
 export const boostsFile = (profile: Profile) => join(profile.dir, savedBoosts.name)
+export const darkSitesFile = (profile: Profile) => join(profile.dir, savedDarkSites.name)
 
 /** What a profile saved of its own, read before it starts. */
 export interface SavedProfile {
@@ -98,8 +115,11 @@ export interface SavedProfile {
 	readonly pinned: Option.Option<ReadonlySet<string>>
 	readonly decisions: ReadonlyArray<Decision>
 	readonly history: ReadonlyArray<HistoryEntry>
+	readonly palette: PaletteMemory
 	readonly mods: ReadonlyArray<SavedMod>
 	readonly boosts: ReadonlyArray<Boost>
+	readonly siteEngines: SiteEngines
+	readonly darkSites: ReadonlyMap<string, DarkSiteSetting>
 }
 
 /** What the Private profile starts with: nothing. */
@@ -108,8 +128,11 @@ export const NOTHING_SAVED: SavedProfile = {
 	pinned: Option.some(new Set()),
 	decisions: [],
 	history: [],
+	palette: EMPTY_PALETTE_MEMORY,
 	boosts: [],
+	darkSites: new Map(),
 	mods: [],
+	siteEngines: noSiteEngines,
 }
 
 /** Where a sleeping tab was in its history, so it wakes with Back and Forward as they were. */
@@ -127,6 +150,21 @@ export interface OpenTab {
 	shared?: { readonly from: string; readonly returnToToday: boolean }
 	readonly id: TabId
 	readonly profile: Profile
+	/**
+	 * The engine its page is in, or opens in as it wakes (`tab-engines.ts`): set as it opens, as a page is
+	 * attached, as it goes home, and as it switches engine. Chromium for every tab without both engines.
+	 */
+	engine: EngineName
+	/**
+	 * While it switches engine and its old page may still ask to stay (`beforeunload`): what swaps in the
+	 * page of the other engine once the old one lets go; `null` otherwise.
+	 */
+	switching: (() => void) | null
+	/**
+	 * Whether its next page takes the site's cookies from the engine it leaves: set as it switches engine on
+	 * the site it was on, which has the fresher sign-in, and spent as that page loads.
+	 */
+	carriesSignIn: boolean
 	/** Its view, or `null` while it sleeps. */
 	view: View | null
 	/** Its page, `null` while it sleeps. */
@@ -145,6 +183,22 @@ export interface OpenTab {
 	 * Pinned; `null` for none.
 	 */
 	name: string | null
+	/**
+	 * The page a Favorite or Pinned tab is pinned to (`pinned-page.ts`), which closing it goes back to;
+	 * `null` for a Today tab. A tab coming into Favorites or Pinned is pinned to the page it is on.
+	 */
+	pin: Pin | null
+	/**
+	 * Set while its page loads its pinned page, so the page that load comes to rest on counts as home
+	 * (`Pin.landed`) when the pin redirects.
+	 */
+	homing: boolean
+	/**
+	 * Until when (clock millis) a move within the document it landed on home keeps the tab home: an app
+	 * that puts its own route or fragment on its address as it starts (`#inbox`, `/` to `/home`) is still on
+	 * its pinned page. `0` once that time is past or it was never home.
+	 */
+	homeUntil: number
 	/** Its history when it was put to sleep, or `null` for a tab that has not had a page yet. */
 	history: History | null
 	/**
@@ -163,12 +217,32 @@ export interface OpenTab {
 	 */
 	lastShown: number
 	/**
+	 * A Favorite or Pinned tab restored at launch and not on screen since, which the palette lists after
+	 * the tabs that were. Its `lastShown` stays as it was, for sleep and archiving.
+	 */
+	unseen: boolean
+	/**
+	 * When it was last on screen, or `null` if it never has been: unlike `lastShown`, opening it in the
+	 * background does not count, so the tab "used before" one closed is one that was used.
+	 */
+	shownAt: number | null
+	/**
+	 * When its page last said, as it was about to sleep or go to the Archive, that it was in the middle of
+	 * something (`Page.inUse`), or `null`: it is not asked again for a while (`REFUSAL_BACKOFF`), or until
+	 * it is shown.
+	 */
+	refusedAt: number | null
+	/**
 	 * When its page last made sound, or `null` when it has not since it loaded: such a tab is one the
 	 * sidebar's media player can show (`now-playing.ts`).
 	 */
 	heardAt: number | null
-	/** What its page last said of its media (`media-preload.ts`), or `null` when it has said nothing. */
+	/** What its page last said of its media (`media-page.ts`), or `null` when it has said nothing. */
 	media: MediaReport | null
+	/** When `media` came, in wall-clock milliseconds: where it says the media was is where it was then. */
+	mediaAt: number
+	/** What each frame inside its page last said of its media (an embedded player), by the frame's name. */
+	readonly frameMedia: Map<string, FrameMedia>
 	/** Why its page could not load or went, which the UI draws in its place; `null` while all is well. */
 	problem: PageProblem | null
 	/**
@@ -186,6 +260,23 @@ export interface OpenTab {
 export const urlOf = (open: OpenTab) => {
 	const url = live(open)?.url() ?? ""
 	return url === "" ? open.url : url
+}
+
+/** Resumes a page frozen in place (`Page.freezing`), on a host that freezes pages; does nothing elsewhere. */
+export const thaw = (page: Page) => {
+	if (Option.isSome(page.freezing)) page.freezing.value.resume()
+}
+
+export const isFrozen = (page: Page) => Option.isSome(page.freezing) && page.freezing.value.isFrozen()
+
+/** Resumes the tab's page, if it has one that was frozen. */
+export const thawTab = (open: OpenTab | undefined) => {
+	if (open?.contents) thaw(open.contents)
+}
+
+/** Freezes the tab's page in place, on a host that can. */
+export const freezeTab = (open: OpenTab | undefined) => {
+	if (open?.contents && Option.isSome(open.contents.freezing)) open.contents.freezing.value.freeze()
 }
 
 /** The tab's page while it has one that is not destroyed. */
@@ -207,6 +298,8 @@ export interface SleepingTab {
 	readonly title?: string | undefined
 	readonly favicon?: string | null | undefined
 	readonly name?: string | undefined
+	/** The page it is pinned to, when it is a Favorite or Pinned tab that was saved or imported with one. */
+	readonly pin?: Pin | null | undefined
 }
 
 /** The page in Peek, floating over `opener`, the Favorite or Pinned tab whose link opened it. */
@@ -246,8 +339,25 @@ export interface LittleArcWindow {
 	toastWait: Fiber.Fiber<void> | undefined
 	/** What hears its page's events while the page is the Little Arc's. */
 	watcher?: Fiber.Fiber<void>
-	/** While it grows into the main window (Open in Bark), what moves it each frame. */
-	growth?: ReturnType<typeof setInterval>
+	/**
+	 * While it grows into the main window (Open in Bark), what moves it each frame (`frames`), interrupted as
+	 * the window closes.
+	 */
+	growth?: Fiber.Fiber<void>
+	/** When it was last in use (opened, focused, left, or its page went somewhere), in ms since the epoch. */
+	lastUsed: number
+	/**
+	 * When its page last said it was in the middle of something as the archive asked (`Page.inUse`), so it
+	 * is not asked again for a while (`REFUSAL_BACKOFF`); and whether it is being asked now.
+	 */
+	refusedAt?: number
+	asking?: boolean
+	/** The link it opened, which another profile loads anew (`littleMoveAddress`). */
+	readonly opened: string
+	/** Its "Open in" menu, with what is typed in its search, while it is open. */
+	move: { search: string } | null
+	/** The menu's own view, over the page, made the first time the menu opens. */
+	menu?: View
 }
 
 /**

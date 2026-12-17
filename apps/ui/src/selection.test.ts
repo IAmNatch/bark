@@ -32,6 +32,8 @@ const tab = (id: string, overrides: Partial<Tab>): Tab => ({
 	snapshot: null,
 	certificateError: false,
 	name: null,
+	pin: null,
+	away: false,
 	...overrides,
 })
 
@@ -45,6 +47,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 			tabs,
 			activeTabId: tabs[0]?.id ?? null,
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -53,6 +56,12 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: SIDEBAR_WIDTH,
 	addressBar: "TopBar",
 	overlay: null,
@@ -61,7 +70,6 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	site: null,
 	prompt: null,
 	signIn: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
@@ -69,7 +77,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	groups: [],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 0,
 	folders: [],
 	renamingFolder: null,
@@ -78,6 +86,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [],
@@ -85,8 +94,11 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	defaultBrowserRoute: "Direct",
 	usageSharing: true,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",
@@ -94,8 +106,15 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },
+	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
+	darkenInDarkAppearance: true,
 	...overrides,
 })
 
@@ -114,7 +133,12 @@ describe("selectsAhead", () => {
 	})
 
 	it("leaves a split, the one clicked into or the one on screen, to the shell", () => {
-		const split = { id: SplitId.make("s"), tabs: [id("b"), id("c")], sizes: evenSizes(2) }
+		const split = {
+			id: SplitId.make("s"),
+			tabs: [id("b"), id("c")],
+			sizes: evenSizes(2),
+			orientation: "Horizontal" as const,
+		}
 		expect(selectsAhead(browser([a!, b!, c!], { splits: [split] }), id("b"))).toBe(false)
 		const onScreen = browser([a!, b!, c!], { splits: [split], activeTabId: id("b") })
 		expect(selectsAhead(onScreen, id("a"))).toBe(false)

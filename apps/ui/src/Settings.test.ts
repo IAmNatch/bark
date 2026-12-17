@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { DEFAULT_BROWSING_DATA } from "@bark/protocol"
-import {
-	appIconPicture,
-	appIconTitle,
-	clearSummary,
-	steppedSection,
-	updateText,
-	windowButtonsDetail,
-} from "./Settings.ts"
+import { steppedSection } from "./Settings.ts"
+import { updateText } from "./settings/About.ts"
+import { appIconPicture, appIconTitle } from "./settings/Appearance.ts"
+import { windowButtonsDetail } from "./settings/General.ts"
+import { clearSummary } from "./settings/Privacy.ts"
 
 describe("steppedSection", () => {
 	it("moves down and up the sections, round at either end", () => {
@@ -15,6 +12,13 @@ describe("steppedSection", () => {
 		expect(steppedSection("General", -1)).toBe("About")
 		expect(steppedSection("About", 1)).toBe("General")
 		expect(steppedSection("Extensions", 1)).toBe("Privacy")
+	})
+
+	it("steps past the agents' section on a host no agent can connect to", () => {
+		const host = { unsupported: ["AgentControl"] } as const
+		expect(steppedSection("Privacy", 1, host)).toBe("About")
+		expect(steppedSection("About", -1, host)).toBe("Privacy")
+		expect(steppedSection("Privacy", 1, { unsupported: ["DevTools"] })).toBe("Agents")
 	})
 })
 

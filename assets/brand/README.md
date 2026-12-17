@@ -13,7 +13,7 @@ icon is the full cut in ink on a plain white squircle.
 - `mark-color.svg`: the full cut in ink on a transparent background. Use in docs and marketing.
 - `Bark.icon`: the packaged Mac app's icon, an Icon Composer document (open it in Xcode 26's Icon Composer).
   Ink on paper by default, paper on ink in dark mode, and a white mark in the clear and tinted modes, so
-  macOS 26 can draw it in each. `scripts/pack-mac.sh` compiles it with `actool` into the app's
+  macOS 26 can draw it in each. A packager compiles it with `actool` into the app's
   `Assets.car` and a flat `.icns` for older macOS. Its `Assets/mark.svg` is `mark-color.svg`'s path.
 - `app-icons/`: the alternate app icons Settings ▸ Appearance offers on macOS, one Icon Composer document
   each, with the mark and its background as SVG layers. See [App icon](../../docs/settings.md#app-icon).

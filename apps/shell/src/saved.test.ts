@@ -1,41 +1,45 @@
-import { LiveFolderId, MIN_WINDOW_OPACITY, SIDEBAR_WIDTH } from "@bark/protocol"
+import { EMPTY_PALETTE_MEMORY, LiveFolderId, MIN_WINDOW_OPACITY, SIDEBAR_WIDTH } from "@bark/protocol"
 import { Option } from "effect"
 import { describe, expect, it } from "vitest"
 import {
-	defaultAddressBar,
 	savedAgent,
 	savedClosedTabs,
+	savedDarkSites,
 	savedHistory,
 	savedIntro,
+	savedKeyBindings,
 	savedLayout,
 	savedLiveFolders,
+	savedPaletteMemory,
 	savedPinnedExtensions,
 	savedTabs,
 	savedTelemetry,
 } from "./saved.ts"
 
 describe("savedLayout", () => {
-	it("starts the address bar in the unified top bar on Windows and Linux, and in the sidebar on macOS", () => {
-		expect(defaultAddressBar("darwin")).toBe("Sidebar")
-		expect(defaultAddressBar("win32")).toBe("Unified")
-		expect(defaultAddressBar("linux")).toBe("Unified")
-	})
-
 	it("reads a missing file, or one that is not a layout, as the sidebar showing at its default width with the address in its platform's place", () => {
 		const first = {
 			sidebarWidth: SIDEBAR_WIDTH,
 			sidebarVisible: true,
-			addressBar: defaultAddressBar(process.platform),
+			addressBar: "Sidebar",
 			windowOpacity: 1,
 			confirmQuit: true,
 			shareFavorites: false,
 			memorySaver: "Balanced",
 			betaUpdates: false,
 			searchEngine: { _tag: "Google" },
+			siteSearches: [],
+			searchSuggestions: "Ask",
 			windowButtonsShown: true,
 			appIcon: "Default",
+			darkenInDarkAppearance: true,
+			sidebarTipShown: false,
+			ranVersion: null,
+			updatedCard: null,
+			starAsked: false,
 		}
 		expect(savedLayout.read(undefined)).toEqual(first)
+		expect(savedLayout.read(undefined, "Unified").addressBar).toBe("Unified")
 		expect(savedLayout.read("{")).toEqual(first)
 		expect(savedLayout.read('{"sidebarWidth":"wide"}')).toEqual(first)
 	})
@@ -52,12 +56,28 @@ describe("savedLayout", () => {
 			memorySaver: "Maximum",
 			betaUpdates: true,
 			searchEngine: { _tag: "Custom", template: "https://example.com/?q=%s" },
+			siteSearches: [
+				{ name: "Docs", keyword: "rd", template: "https://docs.example/?q=%s", color: null },
+			],
+			searchSuggestions: "On",
 			windowButtonsShown: false,
 			appIcon: "GoldOnyx",
+			darkenInDarkAppearance: false,
+			sidebarTipShown: true,
+			ranVersion: "1.4.0",
+			updatedCard: "1.4.0",
+			starAsked: true,
 		} as const
 		expect(savedLayout.read(savedLayout.write(layout))).toEqual(layout)
 		const unified = { ...layout, addressBar: "Unified" } as const
 		expect(savedLayout.read(savedLayout.write(unified))).toEqual(unified)
+	})
+
+	it("takes a layout saved before it kept a version for one an earlier release saved", () => {
+		expect(savedLayout.read('{"sidebarWidth":300,"sidebarVisible":true}').ranVersion).toBe("0.0.0")
+		expect(
+			savedLayout.read('{"sidebarWidth":300,"sidebarVisible":true,"ranVersion":null}').ranVersion,
+		).toBe(null)
 	})
 
 	it("keeps existing installations on stable until they opt in", () => {
@@ -105,6 +125,30 @@ describe("savedLayout", () => {
 		expect(savedLayout.read(text).searchEngine).toEqual({ _tag: "Google" })
 	})
 
+	it("drops a keyword edited by hand to search inside a site's host, and keeps the rest", () => {
+		const docs = { name: "Docs", keyword: "rd", template: "https://docs.example/?q=%s", color: null }
+		const text = savedLayout.write({
+			sidebarWidth: 300,
+			sidebarVisible: true,
+			siteSearches: [docs, { ...docs, keyword: "evil", template: "https://docs.example%s" }],
+		})
+		expect(savedLayout.read(text).siteSearches).toEqual([docs])
+		expect(
+			savedLayout.read(savedLayout.write({ sidebarWidth: 300, sidebarVisible: true })).siteSearches,
+		).toEqual([])
+	})
+
+	it("drops a keyword that doesn't decode, or comes twice, without losing the rest of the layout", () => {
+		const docs = '{"name":"Docs","keyword":"rd","template":"https://docs.example/?q=%s","color":null}'
+		const later = '{"name":"Later","keyword":"lt","template":"https://later.example/?q=%s"}'
+		const layout = savedLayout.read(
+			`{"sidebarWidth":321,"sidebarVisible":true,"searchSuggestions":"On","siteSearches":[${docs},${later},${docs}]}`,
+		)
+		expect(layout.sidebarWidth).toBe(321)
+		expect(layout.searchSuggestions).toBe("On")
+		expect(layout.siteSearches.map((each) => each.keyword)).toEqual(["rd"])
+	})
+
 	it("saves memory as usual for a layout saved before Memory Saver, or with a mode this Bark does not know", () => {
 		const base = '"sidebarWidth":300,"sidebarVisible":true'
 		expect(savedLayout.read(`{${base}}`).memorySaver).toBe("Balanced")
@@ -121,6 +165,19 @@ describe("savedLayout", () => {
 			savedLayout.write({ sidebarWidth: SIDEBAR_WIDTH, sidebarVisible: true, windowOpacity: 0 }),
 		)
 		expect(windowOpacity).toBe(MIN_WINDOW_OPACITY)
+	})
+})
+
+describe("savedPaletteMemory", () => {
+	it("reads a missing or damaged file as nothing learned, and what was learned back as it was written", () => {
+		expect(savedPaletteMemory.read(undefined)).toEqual(EMPTY_PALETTE_MEMORY)
+		expect(savedPaletteMemory.read("{ not json")).toEqual(EMPTY_PALETTE_MEMORY)
+		const memory = {
+			picks: [{ text: "gh", url: "https://github.com/" }],
+			switches: { "tab-1": [1, 2] },
+			actions: { Reload: 3 },
+		}
+		expect(savedPaletteMemory.read(savedPaletteMemory.write(memory))).toEqual(memory)
 	})
 })
 
@@ -224,6 +281,16 @@ describe("savedClosedTabs", () => {
 				favicon: null,
 				history: { entries: [{ url: "https://a.example/0", title: "A" }], index: 0 },
 			},
+			{
+				...closed(1),
+				zone: "Pinned" as const,
+				pin: {
+					url: "https://a.example/",
+					title: "Home",
+					favicon: null,
+					landed: "https://a.example/in",
+				},
+			},
 		]
 		expect(savedClosedTabs.read(undefined)).toEqual([])
 		expect(savedClosedTabs.read(savedClosedTabs.write(tabs))).toEqual(tabs)
@@ -278,6 +345,36 @@ describe("savedPinnedExtensions", () => {
 	})
 })
 
+describe("savedDarkSites", () => {
+	it("reads back the sites set to Dark and to Light, and a missing or unreadable file as none", () => {
+		const sites = new Map([
+			["reader.example", "Dark"],
+			["news.example", "Light"],
+			["docs.example", "Dark"],
+		] as const)
+		expect(savedDarkSites.read(savedDarkSites.write(sites))).toEqual(new Map(sites))
+		expect(savedDarkSites.read(undefined)).toEqual(new Map())
+		expect(savedDarkSites.read("{ not json")).toEqual(new Map())
+	})
+
+	it("reads a file saved before a site could be set to Light as its sites set to Dark", () => {
+		expect(savedDarkSites.read('{"sites":["reader.example"]}')).toEqual(
+			new Map([["reader.example", "Dark"]]),
+		)
+	})
+
+	it("reads a site found in both lists, as only a hand-edited file has it, as set to Dark", () => {
+		expect(
+			savedDarkSites.read('{"sites":["reader.example"],"light":["reader.example","news.example"]}'),
+		).toEqual(
+			new Map([
+				["reader.example", "Dark"],
+				["news.example", "Light"],
+			]),
+		)
+	})
+})
+
 describe("savedHistory", () => {
 	it("reads back what it wrote", () => {
 		const history = [{ url: "https://a.example/", title: "A", favicon: null, lastVisit: 1 }]
@@ -292,5 +389,23 @@ describe("savedHistory", () => {
 	it("reads a missing or broken file as no history", () => {
 		expect(savedHistory.read(undefined)).toEqual([])
 		expect(savedHistory.read("{")).toEqual([])
+	})
+})
+
+describe("savedKeyBindings", () => {
+	it("leaves out only the priority it does not know", () => {
+		const text = JSON.stringify({
+			keys: { FindInPage: "⌘E" },
+			priorities: { CloseTab: "UseBoth", NewTab: "Sometimes" },
+		})
+		expect(savedKeyBindings.read(text)).toEqual({
+			keys: { FindInPage: "⌘E" },
+			priorities: { CloseTab: "UseBoth" },
+		})
+	})
+
+	it("reads what it wrote", () => {
+		const bindings = { keys: { CopyUrl: null }, priorities: { NewTab: "PreferWebsites" as const } }
+		expect(savedKeyBindings.read(savedKeyBindings.write(bindings))).toEqual(bindings)
 	})
 })

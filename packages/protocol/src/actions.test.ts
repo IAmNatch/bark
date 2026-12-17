@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { ACTIONS, actionAvailable, actionOf, actionTitle, privateOnScreen } from "./actions.ts"
+import {
+	ACTIONS,
+	actionAvailable,
+	actionOf,
+	actionSupported,
+	actionTitle,
+	privateOnScreen,
+} from "./actions.ts"
 import {
 	extensionIdOf,
 	type BrowserState,
@@ -36,6 +43,8 @@ const tab = (id: string, overrides: Partial<Tab>): Tab => ({
 	snapshot: null,
 	certificateError: false,
 	name: null,
+	pin: null,
+	away: false,
 	...overrides,
 })
 
@@ -49,6 +58,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 			tabs,
 			activeTabId: tabs[0]?.id ?? null,
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -57,6 +67,12 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: SIDEBAR_WIDTH,
 	addressBar: "TopBar",
 	overlay: null,
@@ -65,7 +81,6 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	site: null,
 	prompt: null,
 	signIn: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
@@ -73,7 +88,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	groups: [],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 0,
 	folders: [],
 	renamingFolder: null,
@@ -82,6 +97,7 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [],
@@ -89,8 +105,11 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	defaultBrowserRoute: "Direct",
 	usageSharing: true,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",
@@ -98,8 +117,15 @@ const browser = (tabs: ReadonlyArray<Tab>, overrides: Partial<BrowserState>): Br
 	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },
+	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
+	darkenInDarkAppearance: true,
 	...overrides,
 })
 
@@ -112,6 +138,8 @@ describe("actionAvailable", () => {
 				"ImportFromArc",
 				"ImportBookmarks",
 				"NewTab",
+				"NewLittleArc",
+				"PasteAndGo",
 				"OpenLocation",
 				"OpenUiDevTools",
 				"ToggleFullScreen",
@@ -138,8 +166,53 @@ describe("actionAvailable", () => {
 				"AddExtension",
 				"ManageExtensions",
 				"ChangeAppIcon",
+				"PauseAllMedia",
 			].toSorted(),
 		)
+	})
+
+	it("offers nothing a host says it cannot do, whatever else is so", () => {
+		const page = [tab("a", {})]
+		const whole = browser(page, {})
+		for (const id of ["OpenDevTools", "ViewSource", "ToggleAgentControl", "CheckForUpdates"] as const)
+			expect(actionAvailable(id, whole), id).toBe(true)
+		const limited = browser(page, {
+			unsupported: [
+				"DevTools",
+				"UiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"AgentControl",
+				"AppIcon",
+				"Updates",
+			],
+		})
+		const gone = ACTIONS.filter(({ id }) => !actionSupported(id, limited)).map(({ id }) => id)
+		expect(gone.toSorted()).toEqual(
+			[
+				"OpenDevTools",
+				"OpenUiDevTools",
+				"ViewSource",
+				"PictureInPicture",
+				"ToggleAgentControl",
+				"InstallCommandLineTool",
+				"ChangeAppIcon",
+				"CheckForUpdates",
+				"RestartToUpdate",
+			].toSorted(),
+		)
+		for (const id of gone) expect(actionAvailable(id, limited), id).toBe(false)
+		expect(actionAvailable("Reload", limited)).toBe(true)
+		// A limit an action does not need takes nothing away.
+		expect(actionSupported("OpenDevTools", { unsupported: ["Sound", "SitePermissions"] })).toBe(true)
+	})
+
+	it("offers Add Extension only to a host that runs extensions, and Bark Store everywhere", () => {
+		expect(actionAvailable("AddExtension", browser([], {}))).toBe(true)
+		const rune = browser([], { unsupported: ["Extensions"] })
+		expect(actionSupported("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("AddExtension", rune)).toBe(false)
+		expect(actionAvailable("ManageExtensions", rune)).toBe(true)
 	})
 
 	it("offers Close Private Profile only while there is one, and keeps it from what would keep its things", () => {
@@ -155,6 +228,7 @@ describe("actionAvailable", () => {
 			tabs: [],
 			activeTabId: null,
 			private: true,
+			pinnedCollapsed: false,
 		}
 		const beside = browser([], { profiles: [...personal.profiles, privateProfile] })
 		expect(privateOnScreen(beside)).toBe(false)
@@ -172,8 +246,11 @@ describe("actionAvailable", () => {
 			"ShowArchive",
 			"AddExtension",
 			"NewPullRequestsFolder",
+			// A Little Arc opens in the profile shown before, so it would not be private.
+			"NewLittleArc",
 		] as const)
 			expect(actionAvailable(id, inPrivate)).toBe(false)
+		expect(actionAvailable("NewLittleArc", beside)).toBe(true)
 	})
 
 	it("names the destination engine and offers site routing only from a supported host", () => {
@@ -286,7 +363,12 @@ describe("actionAvailable", () => {
 
 	it("keeps the tab in front and the rest of its split when clearing Today", () => {
 		const tabs = [tab("a", {}), tab("b", {}), tab("c", {}), tab("d", { zone: "Pinned" })]
-		const split = { id: SplitId.make("s"), tabs: [TabId.make("a"), TabId.make("b")], sizes: [0.5, 0.5] }
+		const split = {
+			id: SplitId.make("s"),
+			tabs: [TabId.make("a"), TabId.make("b")],
+			sizes: [0.5, 0.5],
+			orientation: "Horizontal" as const,
+		}
 		expect(clearedToday(tabs, [], TabId.make("a")).map((each) => each.id)).toEqual(["b", "c"])
 		expect(clearedToday(tabs, [split], TabId.make("a")).map((each) => each.id)).toEqual(["c"])
 		expect(clearedToday(tabs, [], TabId.make("d")).map((each) => each.id)).toEqual(["a", "b", "c"])
@@ -304,6 +386,7 @@ describe("actionAvailable", () => {
 			id: SplitId.make("s"),
 			tabs: members,
 			sizes: evenSizes(members.length),
+			orientation: "Horizontal" as const,
 		})
 		expect(actionAvailable("SplitView", browser(tabs, {}))).toBe(true)
 		expect(actionAvailable("SplitView", browser(tabs, { splits: [split(ids.slice(0, 3))] }))).toBe(true)
@@ -313,7 +396,12 @@ describe("actionAvailable", () => {
 
 	it("separates only a split the active tab is in", () => {
 		const tabs = [tab("a", {}), tab("b", {}), tab("c", {})]
-		const split = { id: SplitId.make("s"), tabs: [TabId.make("b"), TabId.make("c")], sizes: [0.5, 0.5] }
+		const split = {
+			id: SplitId.make("s"),
+			tabs: [TabId.make("b"), TabId.make("c")],
+			sizes: [0.5, 0.5],
+			orientation: "Horizontal" as const,
+		}
 		expect(actionAvailable("SeparateSplit", browser(tabs, { splits: [split] }))).toBe(false)
 		expect(
 			actionAvailable(

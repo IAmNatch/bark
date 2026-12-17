@@ -1,9 +1,4 @@
-/**
- * Turns a theme's backdrop into what `styles.css` paints with: the window's fill and grain, the
- * appearance the sidebar draws in, and text, accent and panel colours tinted with the theme's hue.
- * The rest of the sidebar's tokens are white and black veils over the fill, so they suit any colour.
- * Also where a colour sits on the theme editor's colour pad, and the colour at a point of it.
- */
+/* Theme colours, contrast and controls shared by every renderer. */
 import {
 	type Backdrop,
 	backdropOf,
@@ -22,11 +17,9 @@ import {
 	MIN_WINDOW_OPACITY,
 } from "@bark/protocol"
 import { luminanceOf } from "./contrast.ts"
+import { fromOklab, toOklab } from "./oklab.ts"
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
-
-const css = ({ h, s, l }: Hsl, alpha = 1) =>
-	`hsl(${h.toFixed(1)} ${(s * 100).toFixed(1)}% ${(l * 100).toFixed(1)}%${alpha < 1 ? ` / ${alpha.toFixed(3)}` : ""})`
 
 /** The colours' average, as one solid colour: what sits behind text drawn over the fill. */
 export const averageColor = (colors: ReadonlyArray<ThemeColor>): ThemeColor => {
@@ -88,28 +81,6 @@ export const blendedColors = ({ colors, intensity, scheme }: Backdrop): Readonly
 	})
 }
 
-/**
- * The window's fill, solid, in the blended colours: one colour is flat; two pool from opposite corners
- * over a diagonal between them, so the blend reads as a soft mesh rather than a band; three blend from
- * the corners into the middle one, as Arc's gradients do.
- */
-export const backdropFill = (backdrop: Backdrop): string => fillOf(blendedColors(backdrop))
-
-const fillOf = ([first, second, third]: ReadonlyArray<ThemeColor>): string => {
-	if (second === undefined) return `linear-gradient(${first}, ${first})`
-	if (third === undefined)
-		return [
-			`radial-gradient(140% 90% at 0% 0%, ${first}, transparent 70%)`,
-			`radial-gradient(140% 90% at 100% 100%, ${second}, transparent 70%)`,
-			`linear-gradient(155deg, ${first}, ${second})`,
-		].join(", ")
-	return [
-		`radial-gradient(130% 80% at 0% 0%, ${first}, transparent 75%)`,
-		`radial-gradient(130% 80% at 100% 100%, ${third}, transparent 75%)`,
-		`linear-gradient(${second}, ${second})`,
-	].join(", ")
-}
-
 /** The most colourful of the colours, which the accent is made from. */
 const liveliest = (colors: ReadonlyArray<ThemeColor>): Hsl =>
 	colors
@@ -123,12 +94,6 @@ const liveliest = (colors: ReadonlyArray<ThemeColor>): Hsl =>
  * full strength without hiding the colour.
  */
 export const grainOpacity = (grain: number) => grain * 0.55
-
-/**
- * The backdrop's accent (`--accent`): grey themes keep a neutral one, coloured ones take their liveliest
- * colour, made readable on the sidebar.
- */
-export const accentOf = (backdrop: Backdrop): Hsl => accentFor(blendedColors(backdrop), backdrop.scheme)
 
 /** `color` laid over `background` at `alpha`, as the browser composites it. */
 const over = (color: ThemeColor, alpha: number, background: ThemeColor): ThemeColor => {
@@ -151,8 +116,8 @@ const paletteOf = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 }
 
 /**
- * What the accent is drawn on besides the palette (`styles.css`): each stop, with the light from above
- * (`.backdrop::before`) and an active card (`--card`) on it, and seen through at the least window opacity
+ * What the accent is drawn on besides the palette: each stop, with the light from above and an active
+ * card (`card` in `Styles.ts`'s palette) on it, and seen through at the least window opacity
  * against the opposite desktop under its veil.
  */
 const accentSurfaces = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): ReadonlyArray<ThemeColor> => {
@@ -205,32 +170,68 @@ const accentFor = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 	)
 }
 
-/**
- * The CSS custom properties, `color-scheme` and the ink a backdrop sets on the element that takes it.
- * `color` and `--line` are set with the rest, not left to inherit: an inherited `color` was resolved
- * further up, against the system appearance and the default theme's `--text`, so a light theme on a dark
- * system would draw the dark scheme's pale ink on its pale surfaces.
- */
-export const themeStyle = (backdrop: Backdrop): Record<string, string> => {
+/** Shared ink and surfaces for the web and native hosts. */
+export const themeTokens = (backdrop: Backdrop) => {
 	const colors = blendedColors(backdrop)
 	const base = hslOfHex(averageColor(colors))
 	const light = backdrop.scheme === "Light"
 	const tint = Math.min(base.s, 0.35)
 	const text: Hsl = light ? { h: base.h, s: tint, l: 0.12 } : { h: base.h, s: Math.min(tint, 0.3), l: 0.95 }
 	const accent = accentFor(colors, backdrop.scheme)
-	return {
-		colorScheme: light ? "light" : "dark",
-		"--backdrop": fillOf(colors),
-		"--backdrop-solid": averageColor(colors),
-		"--grain": grainOpacity(backdrop.grain).toFixed(3),
-		color: "var(--text)",
-		"--text": css(text),
-		"--text-muted": css(text, light ? 0.8 : 0.9),
-		"--line": "color-mix(in srgb, var(--text) 12%, transparent)",
-		"--accent": css(accent),
-		"--focus": "var(--accent)",
-		"--palette": css(paletteOf(colors, backdrop.scheme)),
-	}
+	return { colors, light, text, accent, palette: paletteOf(colors, backdrop.scheme) }
+}
+
+/** A colour's OKLCH lightness, from 0 for black to 1 for white. */
+export const lightnessOf = (color: ThemeColor) => {
+	const { r, g, b } = rgbOf(color)
+	return toOklab([r / 255, g / 255, b / 255])[0]
+}
+
+/**
+ * How much darker in OKLCH lightness a menu card is than the darkest of the sidebar it opens over, so it
+ * stands off a sidebar of any colour on its own, before its border and shadow.
+ */
+export const MENU_STEP = 0.08
+
+/** macOS's own window buttons, which a window that draws its buttons itself (`windowButtons`) paints the same. */
+export const WINDOW_BUTTON_FILLS = { close: "#ff5f57", minimize: "#febc2e", zoom: "#28c840" } as const
+/** Chrome's badge colour, for an extension that set none (`action.setBadgeBackgroundColor`). */
+export const EXTENSION_BADGE_FILL = "#5f6368"
+
+/**
+ * The colours the sidebar is drawn in under a menu: each of the theme's stops, which its gradient runs
+ * between, and when the window lets the desktop through, each over a black desktop under the veil.
+ */
+export const sidebarColors = (
+	colors: ReadonlyArray<ThemeColor>,
+	scheme: Scheme,
+	opacity: number,
+): ReadonlyArray<ThemeColor> =>
+	opacity >= 1
+		? colors
+		: colors.flatMap((stop) => [
+				stop,
+				over(
+					scheme === "Light" ? "#ffffff" : "#000000",
+					windowVeil(scheme, opacity),
+					over(stop, opacity, "#000000"),
+				),
+			])
+
+/**
+ * `card` taken down to `MENU_STEP` below the darkest of `sidebar` in OKLCH lightness when it is not that
+ * dark already, keeping its hue; its chroma shrinks with its lightness so it stays a colour sRGB holds.
+ * A sidebar within `MENU_STEP` of black leaves the card black.
+ */
+export const menuSurfaceOf = (card: ThemeColor, sidebar: ReadonlyArray<ThemeColor>): ThemeColor => {
+	const { r, g, b } = rgbOf(card)
+	const [L, A, B] = toOklab([r / 255, g / 255, b / 255])
+	const most = Math.max(0, Math.min(...sidebar.map(lightnessOf)) - MENU_STEP)
+	if (L <= most) return card
+	const keep = L > 0 ? most / L : 0
+	// Rounded down, as lightness only falls with each channel, so the byte it lands on keeps the bound.
+	const [x, y, z] = fromOklab([most, A * keep, B * keep]).map((channel) => Math.floor(channel * 255))
+	return hexOf({ r: x ?? 0, g: y ?? 0, b: z ?? 0 })
 }
 
 /** The theme the window shows, and the backdrop it shows in the system's current appearance. */
@@ -241,7 +242,7 @@ export const shownTheme = (browser: BrowserState | null): { theme: Theme; backdr
 
 /**
  * How solid the window's backdrop is drawn: the chosen opacity where the window shows the desktop through
- * it, and solid where it cannot yet, which would show only the window's own plain background.
+ * it, and solid where it cannot, which would show only the window's own plain background.
  */
 export const shownWindowOpacity = (
 	browser: Pick<BrowserState, "windowOpacity" | "windowTranslucency"> | null,
@@ -307,22 +308,6 @@ export const hapticOf = (from: number, to: number): HapticPattern | null => {
 	return step(to) === 0 || step(to) === HAPTIC_STEPS ? "Alignment" : "LevelChange"
 }
 
-/** The intensity wave's tile: one period, 36 by 22, its crests this far from the middle at full. */
-const WAVE_HEIGHT = 8.5
-
-/**
- * The intensity wave's tile as a CSS mask image: a period of a sine whose height follows the intensity,
- * from a straight line at none to `WAVE_HEIGHT` at full.
- */
-export const waveMask = (intensity: number): string => {
-	const a = WAVE_HEIGHT * clamp(intensity, 0, 1)
-	const n = (value: number) => Number(value.toFixed(2))
-	// Four quarter periods, each a cubic close to a sine's, from the middle up, down through it and back.
-	const path = `M0 11C3 ${n(11 - a * 0.59)} 6 ${n(11 - a)} 9 ${n(11 - a)}S15 ${n(11 - a * 0.59)} 18 11s6 ${n(a)} 9 ${n(a)} 6 ${n(-a * 0.41)} 9 ${n(-a)}`
-	const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'><path d='${path}'/></svg>`
-	return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
-}
-
 /**
  * The colours with colour `index` moved to `point` on the pad. The first colour leads: the others turn
  * round the wheel and move in or out with it, so they keep the same harmony with it. Any colour keeps its
@@ -380,22 +365,19 @@ export const shuffledColors = (count: number, scheme: Scheme, roll: Roll): Reado
 }
 
 /**
- * A Favorite's ring in its icon's main colour, for each scheme the sidebar can draw in: vivid colours
- * keep their hue and are lightened or deepened until they stand out from the sidebar; black and white
- * icons (X's, Notion's) ring in near white on a dark sidebar and near black on a light one.
+ * A Favorite's ring in its icon's main colour, on a sidebar drawn in `scheme`: vivid colours keep their
+ * hue and are lightened or deepened until they stand out from the sidebar; black and white icons (X's,
+ * Notion's) ring in near white on a dark sidebar and near black on a light one.
  */
-export const tintStyle = (tint: ThemeColor) => {
+export const ringOf = (tint: ThemeColor, scheme: Scheme): Hsl => {
 	const hsl = hslOfHex(tint)
-	const vivid = hsl.s >= 0.2 && hsl.l > 0.08 && hsl.l < 0.95
-	const ring = (scheme: Scheme) =>
-		vivid
-			? css({
-					h: hsl.h,
-					s: Math.max(hsl.s, 0.55),
-					l: scheme === "Light" ? clamp(hsl.l, 0.38, 0.55) : clamp(hsl.l, 0.6, 0.74),
-				})
-			: css({ h: 0, s: 0, l: scheme === "Light" ? 0.16 : 0.9 })
-	return { "--tint-light": ring("Light"), "--tint-dark": ring("Dark") }
+	if (hsl.s < 0.2 || hsl.l <= 0.08 || hsl.l >= 0.95)
+		return { h: 0, s: 0, l: scheme === "Light" ? 0.16 : 0.9 }
+	return {
+		h: hsl.h,
+		s: Math.max(hsl.s, 0.55),
+		l: scheme === "Light" ? clamp(hsl.l, 0.38, 0.55) : clamp(hsl.l, 0.6, 0.74),
+	}
 }
 
 /**

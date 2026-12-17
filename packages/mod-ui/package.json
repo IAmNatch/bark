@@ -8,6 +8,7 @@
 		"./theme": "./scripts/theme.ts",
 		"./style": "./src/style.ts",
 		"./html-style": "./src/html-style.ts",
+		"./icons": "./src/icons.ts",
 		"./runtime": "./src/runtime.ts"
 	},
 	"scripts": {

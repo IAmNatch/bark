@@ -11,22 +11,49 @@
  * can go back to sleep as memory gets tight, keeping its history, and a Today tab left unseen for longer
  * (12 hours by default, per profile) goes to the profile's Archive (`archive.ts`).
  */
+import { appDirectory } from "./app-directory.ts"
 import { makeBrowserStore, shownIdsOf } from "@bark/browser-state"
-import { EngineTrial, switchedHistory, trialUrl } from "./engine/trial.ts"
+import { switchedHistory, webAddress } from "./web-address.ts"
 import {
+	bothEngines,
 	engineOf,
+	noSiteEngines,
 	savedSiteEngines,
-	type SiteEngine,
-	type SiteEngineChoices,
+	type SiteEngines,
 	toggledEngine,
-} from "./engine/site-engines.ts"
+} from "./site-engines.ts"
+import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
+import { frames } from "./browser/animation.ts"
+import { makeCells } from "./browser/cell.ts"
+import { makeGroups } from "./browser/groups.ts"
+import { makeMenus } from "./browser/menus.ts"
+import { makeOverlay, takesNoKeyboard } from "./browser/overlay.ts"
+import { makeThemeStore } from "./browser/theme-store.ts"
+import { makeToast, TOAST_MS } from "./browser/toast.ts"
+import { makeExtensionPopups } from "./browser/extension-popups.ts"
+import { makeFind } from "./browser/find.ts"
+import { makeImportRuns } from "./browser/import-runs.ts"
+import { makeDownloadBucket } from "./browser/download-bucket.ts"
+import { makeBrowserSync } from "./browser/sync.ts"
+import { makeLinkRouting } from "./browser/link-routing.ts"
+import { makeMediaControls } from "./browser/media-controls.ts"
+import { makeSplitView } from "./browser/split-view.ts"
+import { makeFeedbackSheet } from "./browser/feedback-sheet.ts"
+import { makeSiteDarkMode } from "./browser/site-dark-mode.ts"
+import { makeSitePermissions } from "./browser/site-permissions.ts"
+import { makePinnedFolders } from "./browser/pinned-folders.ts"
+import { makeSleepAndArchive } from "./browser/sleep-and-archive.ts"
+import { makeShortcuts } from "./browser/shortcuts.ts"
+import { makeSearchSuggestions } from "./browser/search-suggestions.ts"
+import { makeHangQuestions } from "./browser/hang-questions.ts"
+import { makeFloatingVideos } from "./browser/floating-videos.ts"
+import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
+	actionSupported,
+	shortcutOf,
 	actionAvailable,
 	updateBusy,
 	modCommand,
-	type ArchiveAfter,
-	type ArchivedTabId,
-	type ArchiveReason,
 	ArcImport,
 	type Boost,
 	boostFor,
@@ -34,49 +61,34 @@ import {
 	BoostId,
 	type ArcItem,
 	type ArcLibrary,
-	type ArcImportStep,
-	type ArcSelection,
 	ChromiumImport,
-	type ChromiumImportStep,
-	type ChromiumSelection,
 	type ActionId,
 	type AgentState,
 	FolderId,
-	type GroupColor,
 	GroupId,
-	FOLDER_NAME_MAX,
 	TAB_NAME_MAX,
-	NEW_FOLDER_NAME,
-	type MediaAction,
+	FrameMedia,
 	MediaReport,
+	WidevineFailure,
 	type NowPlaying,
 	type LittleArc,
-	LITTLE_ARC_TOOLBAR_HEIGHT,
-	LittleArcId,
-	type LittleArcNavigation,
+	answeredKeys,
+	linkClickOf,
+	linkDefaultOf,
+	type LinkKeys,
+	type LinkPlaces,
+	type LinkPreview,
+	LinkReport,
 	type Peek,
 	type SidePanel,
-	type TabGroup,
 	type BrowserState,
-	SyncRequest,
-	type SyncStatus,
 	Channel,
 	ExtensionInstall,
-	MenuId,
-	type OpenMenu,
 	Overlay,
 	type PaletteMode,
-	type PermissionPrompt,
 	PageProblem,
-	type PromptAnswer,
 	PRIVACY_URL,
-	type PromptId,
 	type SignInPrompt,
-	nextProfileIcon,
-	nextProfileName,
-	nextProfileTheme,
-	type PermissionSetting,
-	ProfileIcon,
 	ProfileId,
 	profileStep,
 	type Rect,
@@ -85,51 +97,50 @@ import {
 	type BrowsingData,
 	clearedSince,
 	forgetHistorySince,
+	addedSiteSearch,
+	forgetPage,
+	forgetPicksOf,
+	removedSiteSearch,
+	keepSwitchesOf,
+	learnPick,
+	noteActionUse,
+	noteSwitch,
+	PaletteMemory,
+	PalettePick,
 	type Site,
-	type SitePermission,
 	type ZoomDirection,
 	zoomed,
 	describeVisit,
 	History as HistorySchema,
 	type HistoryEntry,
-	mergeHistory,
+	type HostFeature,
 	recordVisit,
 	MAX_SPLIT_TABS,
-	SplitId,
-	type SplitSide,
 	ShellCommand,
 	type Tab,
 	TabId,
 	TabZone,
-	type AddressBarPlace,
-	CONTENT_INSET,
 	clearedToday,
-	clampSidebarWidth,
 	clampWindowOpacity,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
-	nextAddressBar,
 	normalizeAddressBar,
-	pageTopOf,
-	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_WIDTH,
 	type Scheme,
 	type ThemeColor,
 	type ThemeId,
-	type FeedbackDiagnostics,
-	type FeedbackKind,
-	MAX_FEEDBACK_DETAILS,
-	MAX_FEEDBACK_TITLE,
 	type Toast,
 	type ToastKind,
+	backStep,
 	ThemeId as ThemeIdSchema,
 } from "@bark/protocol"
 import {
 	Clock,
 	Context,
+	Deferred,
 	Effect,
 	Exit,
-	type Fiber,
+	Fiber,
 	FiberSet,
 	Layer,
 	Match,
@@ -143,31 +154,35 @@ import {
 } from "effect"
 import { constVoid } from "effect/Function"
 import { randomUUID } from "node:crypto"
-import { release } from "node:os"
 import { join } from "node:path"
-import { arcThemeId, arcThemes } from "./arc-themes.ts"
-import { CLI_LINK, CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
+import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
-import { importPlan, spaceHomes } from "./arc.ts"
+import { archiveLanding } from "./arc.ts"
 import { Arc } from "./arc-import.ts"
-import { bookmarksPlan, placeBookmarks } from "./chromium.ts"
 import { Chromium } from "./chromium-import.ts"
+import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
-import { ARCHIVE_CHECK_MS, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
-import { buildMenu } from "./bark-menus.ts"
+import { ARCHIVE_CHECK_MS, ArchiveStore } from "./archive.ts"
+import {
+	atPin,
+	historyGoingTo,
+	pinIn,
+	pinOnPage,
+	previousTab,
+	samePage,
+	SETTLING_HOME_MS,
+} from "./pinned-page.ts"
 import {
 	extensionsPathOf,
+	darkSitesFile,
 	historyOf,
 	type LittleArcWindow,
 	live,
 	nameOf,
-	NOTHING_SAVED,
-	type OpenSidePanel,
 	type OpenTab,
-	type PeekPage,
 	pinnedExtensionsFile,
 	privateExtensionsRoot,
 	type Profile,
@@ -176,25 +191,19 @@ import {
 	type SleepingTab,
 	titleOf,
 	urlOf,
+	thaw,
 } from "./browser-model.ts"
-import { makeDownloads } from "./downloads.ts"
-import { installWarnings } from "./extension-manifest.ts"
+import { makeFloatingSidebar } from "./floating-sidebar.ts"
+import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
-import { Feedback } from "./feedback.ts"
 import { arrangeFavorites } from "@bark/browser-state/favorites"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
+import { launchedAs, updatedCardOf, updatedCardUrl } from "./updates.ts"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
-import {
-	autoPictureInPicture,
-	exitPageFullScreen,
-	exitPictureInPicture,
-	pauseMedia,
-	playMedia,
-	togglePictureInPicture,
-} from "./media.ts"
-import { nowPlayingOf, playingTabs } from "./now-playing.ts"
+import { exitPageFullScreen, togglePictureInPicture } from "./media.ts"
+import { framesMedia, nowPlayingOf, playingTabs } from "./now-playing.ts"
 import { tintOfIcon } from "./favicon-tint.ts"
 import { ICON_SCHEME, makeIcons } from "./favicons.ts"
 import {
@@ -205,7 +214,7 @@ import {
 	SNAPSHOT_SCHEME,
 	snapshotName,
 } from "./snapshots.ts"
-import { littleArcGrowth, littleArcPageBounds, peekBounds, sidebarEasing, windowButtonsOf } from "./layout.ts"
+import { peekBounds, squarePage, splitBounds, windowButtonsOf } from "./layout.ts"
 import { makeBoostPages } from "./boost-pages.ts"
 import { makeLiveFolderSync } from "./live-folder-sync.ts"
 import { markdownLink } from "./markdown.ts"
@@ -214,21 +223,14 @@ import { edgeColorOf, PAGE_EDGE_HEIGHT } from "./page-color.ts"
 import { isWebLink, opensFromPage, sameSite } from "./link-sites.ts"
 import { IncomingLinks } from "./links.ts"
 import {
-	type Decision,
 	decodeDecisions,
 	decisionsReadable,
 	encodeDecisions,
 	originOf,
 	permissionsFor,
-	undecided,
-	verdictFor,
-	withAnswer,
-	withoutOrigin,
-	withSetting,
 } from "./permissions.ts"
-import { makePrompts } from "./prompts.ts"
 import { makeSignIns } from "./sign-ins.ts"
-import { agentView, privateProfileId, privateProfileMeta, savedProfilesOf } from "./private.ts"
+import { agentView, savedProfilesOf } from "./private.ts"
 import {
 	encodeSavedProfiles,
 	profileDir,
@@ -238,75 +240,74 @@ import {
 } from "./profiles.ts"
 import {
 	savedAgent,
+	savedDarkSites,
 	savedHistory,
+	savedPaletteMemory,
 	savedIntro,
+	savedKeyBindings,
+	savedLinkRouting,
 	savedLayout,
 	savedLiveFolders,
 	savedPinnedExtensions,
 	savedThemes,
 } from "./saved.ts"
-import { makeSync } from "./sync/controller.ts"
-import { applySidebar } from "./sync/model.ts"
 import { Storage } from "./storage.ts"
 import {
 	describe as describePinned,
-	dissolveFolder,
 	findFolder,
-	folderNode,
-	foldersOf,
-	insertNode,
-	mapFolder,
-	moveNode,
 	parentOf,
-	type PinnedTree,
-	placeInPath,
-	removeNode,
-	tabNode,
 	tabsOf as pinnedTabsOf,
 } from "@bark/browser-state/pinned"
 import { type Placed, placeInZone } from "@bark/browser-state/tabs"
 import {
 	activeTheme,
-	addThemes,
 	allThemes,
 	deleteTheme,
 	editActiveTheme,
-	normalize,
-	type SavedThemes,
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
-import { type LifecycleTab, planTabLifecycle } from "./tab-lifecycle.ts"
 import { makeViewReconciler } from "./view-reconciler.ts"
 import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
+import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
+import { makeSidebar } from "./browser/sidebar.ts"
+import { makeTabMenus } from "./browser/tab-menus.ts"
+import { makeSwitcher } from "./browser/switcher.ts"
+import { makeSidePanels } from "./browser/side-panels.ts"
+import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
+import { makePeeks } from "./browser/peeks.ts"
+import { makeProfileLifecycle } from "./browser/profile-lifecycle.ts"
+import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
 import { type ActionSource, actionUsage, commandUsage, launchUsage, processGoneUsage } from "./usage.ts"
 import type { Credentials } from "@bark/protocol"
 import { Desktop, MenuItem } from "@bark/engine/desktop"
+import { blockingHostOf, ContentBlocking } from "./blocking/content-blocking.ts"
 import {
 	type ContextMenuRequest,
 	type DeviceRequest,
 	type DisplayRequest,
 	Engine,
 	WindowHost,
+	type EngineName,
+	EngineTrial,
 	UiHost,
 	type ExtensionAction,
-	type ExtensionPopup,
 	type ExtensionInstallRequest,
 	forEachEvent,
-	type PermissionRequest,
 	type HostWindow,
 	type Page,
+	type PageMenu,
+	type PageMenuContext,
 	PageEvent,
 	type PageId,
 	type PageMessage,
+	type PressKeys,
 	type SignInRequest,
 	type Session,
-	type SessionFailed,
-	type SidePanelRequest,
 	type View,
 	WindowEvent,
 } from "@bark/engine"
@@ -314,29 +315,59 @@ import {
 export const StartUrl = Context.Reference<string>("bark/StartUrl", {
 	defaultValue: () => "https://www.google.com",
 })
+/** The submenu of a page's menu that holds the mods' commands. */
+const MOD_MENU = "Bark mods"
+
+/** Whether an item of a page's menu for `context` shows in the menu asked for with `params`. */
+const shownAt = (context: PageMenuContext, params: ContextMenuRequest) =>
+	Match.value(context).pipe(
+		Match.when("page", () => true),
+		Match.when("link", () => params.linkUrl !== ""),
+		Match.when("selection", () => params.selection !== ""),
+		Match.when("image", () => params.image),
+		Match.exhaustive,
+	)
+
 /** The UI's build draws the overlays instead of the sidebar when it is loaded with this. */
 const OVERLAY_QUERY = { view: "overlay" }
 /**
- * How long a closed overlay's view may stay over the page waiting for the UI to say its exit is over
- * (`FinishedOverlayExit`, some 150ms in). Past it the view goes anyway, so a UI that never answers
- * cannot keep the page from being clicked.
+ * How long a closing page's `beforeunload` may take to answer, or to go once the person said Leave, before
+ * the tab closes anyway. A page that asks "Leave site?" waits for the person.
  */
-const OVERLAY_EXIT_DEADLINE_MS = 500
-/** How long a closing page's `beforeunload` may take before the tab closes anyway. */
-const UNLOAD_DEADLINE_MS = 1_000
+const UNLOAD_DEADLINE_MS = 3_000
 
 /**
  * A woken tab's page is drawn over its snapshot with a clear background, so the snapshot shows until the
  * page paints its own. It turns opaque (a page that paints no background of its own is white) once the
- * page has had a moment to draw what it parsed, when it stops loading, or at the latest this long after
- * its document commits. Until it commits there is nothing of the new page to draw, however slow the
- * server, so the snapshot stays.
+ * page has had a moment to draw what it parsed (`WAKING_AFTER_DOM_READY_MS`), when it finishes or stops
+ * loading (`PageEvent.FinishedLoad`, `StoppedLoading`), or at the latest this long after its document
+ * commits, for a page that never says it loaded. Until it commits there is nothing of the new page to draw,
+ * however slow the server, so the snapshot stays.
  */
 const WAKING_DEADLINE_MS = 4_000
+/** At most one modified click a second from a page (`bark:link`), however many presses it has. */
+const MODIFIED_CLICK_GAP_MS = 1_000
+/** As long an address as the page's link script sends (`link-page.ts`). */
+const MAX_HOVERED_ADDRESS = 2_048
+/**
+ * How long after its document is parsed (`PageEvent.DomReady`) a woken page is taken to have drawn it. No
+ * engine says when a page has painted, so this stays a guess; loading's end is heard as it comes.
+ */
 const WAKING_AFTER_DOM_READY_MS = 250
-/** How long a tab left on screen waits after it loads to have its snapshot taken (`snapshots.ts`). */
+/**
+ * How long a tab left on screen waits after it loads to have its snapshot taken (`snapshots.ts`): what a page
+ * draws after its load (late images, a client's first render) has no event of its own, so this stays a wait.
+ */
 const SNAPSHOT_AFTER_LOAD_MS = 1_500
-/** How long after a page loads or moves within itself its top edge is looked at, so what changed has drawn. */
+/**
+ * The longest the tabs restored at launch wait for the window to say how the system looks
+ * (`Desktop.appearanceKnown`), which it does as it attaches: a window that is slower restores them anyway.
+ */
+const APPEARANCE_WAIT_MS = 2_000
+/**
+ * How long after a page loads or moves within itself its top edge is looked at, so what changed has drawn.
+ * No engine says when a page has painted, so this stays a wait.
+ */
 const EDGE_SAMPLE_DELAY_MS = 120
 /** How often the top edge of the pages on screen is looked at again, for changes no event tells of. */
 const EDGE_CHECK_MS = 1_000
@@ -346,31 +377,11 @@ const SNAPSHOT_DEADLINE_MS = 1_000
 const PAGE_BACKGROUND = "#ffffff"
 const CLEAR_BACKGROUND = "#00000000"
 
-/** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
-const TOAST_MS = 2000
-const TOAST_EXIT_MS = 200
-/** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
-const FEEDBACK_SCREENSHOT_WIDTH = 1600
-/**
- * The intro's opening is longer than the other overlays' exits (`INTRO_BEATS` in the UI's
- * `introBeats.ts`), so its view may stay that much longer before it goes unasked.
- */
-const INTRO_EXIT_DEADLINE_MS = 1500
 /**
  * At launch the window waits for the intro's cover to be drawn before it shows. A UI that never says so
  * (`StartedIntro`) must not leave the browser without a window: past this it shows anyway.
  */
 const INTRO_START_DEADLINE_MS = 2000
-/** The UI's build draws a Little Arc's toolbar when it is loaded with this and the window's id. */
-const littleArcQuery = (id: LittleArcId) => ({ view: "little", id })
-/** A Little Arc opens small, as Arc's does: a glance at a link, not a second browser. */
-const LITTLE_ARC_WIDTH = 960
-const LITTLE_ARC_HEIGHT = 700
-/**
- * How long a Little Arc takes to grow into the main window on Open in Bark, its page live all the way, so
- * the page arrives at the size it has as a tab rather than being laid out again once it is there.
- */
-const LITTLE_ARC_GROW_MS = 300
 /**
  * What a shortcut does to the page the user is looking at when that is not a tab's: a Little Arc's, or
  * Peek's. Every other action runs on the main window (a Little Arc brings it forward first).
@@ -399,31 +410,33 @@ const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
 const PREINSTALL = (process.env.BARK_EXTENSIONS ?? "").split(",").filter((id) => id !== "")
 
 const encodeHistory = Schema.encodeSync(HistorySchema)
+const encodePaletteMemory = Schema.encodeSync(PaletteMemory)
 const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
-const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "SplitDrop"])
+const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
+/** The prompts, which never take the keyboard, so they leave it wherever it is as they close. */
 const modCommandFromUi = ShellCommand.isAnyOf(["SetModState", "OpenModCommand"])
 const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"FinishedOverlayExit",
 	"OpenModCommand",
 	"BackModCommand",
 	"SetModState",
+	// The palette's own: what a pick taught it (the pick itself follows), ⌥⌘⌫ on a visited page, the
+	// answer to its suggestions notice, and asking for suggestions as the text changes.
+	"RememberPalettePick",
+	"DeleteHistoryEntry",
+	"SetSearchSuggestions",
+	"SuggestSearches",
 ])
 const decodeMediaReport = Schema.decodeUnknownOption(MediaReport)
-
-/**
- * `BARK_DRAWN_BUTTONS=1` has a Bark run from this workspace on macOS draw its own window buttons, as it
- * does on Linux and Windows, with the traffic lights hidden, so that path (and hiding them) can be tried
- * there. A packaged Bark ignores it.
- */
-const DRAWN_BUTTONS_FOR_DEVELOPMENT = process.env.BARK_DRAWN_BUTTONS === "1"
+const decodeWidevineFailure = Schema.decodeUnknownOption(WidevineFailure)
+const decodeFrameMedia = Schema.decodeUnknownOption(FrameMedia)
+const decodeLinkReport = Schema.decodeUnknownOption(LinkReport)
 
 /** Where the rendered Dock icons are: beside the shell's bundle (`dist/`), or in the packed app's Resources. */
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
-	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(import.meta.dirname, DOCK_ICONS_DIR)
+	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(appDirectory, DOCK_ICONS_DIR)
 
-/** Dragging on the theme editor edits the theme many times a second; it is written once it rests. */
-const THEME_SAVE_DELAY_MS = 300
 /**
  * The UI is sent the state at most once in this long. A burst of changes (pages loading at launch, an
  * import adding a hundred tabs) goes as one state, and a lone change still goes at once.
@@ -433,9 +446,6 @@ const PUBLISH_INTERVAL_MS = 16
 const CARRY_COOKIES_TIMEOUT = "2 seconds"
 /** How often to resample memory and reconsider background pages. */
 const LIFECYCLE_CHECK_MS = 60 * 1000
-
-/** The longest name a profile can have: past it the bottom bar's tooltips and menus get unwieldy. */
-const PROFILE_NAME_MAX = 40
 
 export class Browser extends Context.Service<Browser>()("bark/Browser", {
 	make: Effect.gen(function* () {
@@ -447,36 +457,51 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		)
 		/** The standalone WebKit trial's origins to hand to Chromium, until the window closes. */
 		const chromiumSites = new Set<string>()
-		/** In one window with both engines, the tabs whose page is WebKit's; the rest are Chromium's. */
-		const webKitTabs = new WeakSet<OpenTab>()
-		const pendingSwitches = new WeakMap<OpenTab, () => void>()
-		/** Tabs switching engine: their next page takes the site's cookies from the engine they leave. */
-		const switchingCookies = new WeakSet<OpenTab>()
-		const usesChromium = (open: OpenTab) => !webKitTabs.has(open)
+		/** Which engine each page is made in (`tab-engines.ts`). */
+		const tabEngines = makeTabEngines(engine, hybrid)
+		const usesChromium = (open: OpenTab) => open.engine === "Chromium"
 		const windowHost = yield* WindowHost
 		const uiHost = yield* UiHost
 		const desktop = yield* Desktop
 		const clock = yield* Clock.Clock
-		const feedback = yield* Feedback
+		/** When this session began: the tab switcher lists only tabs shown since (`recent-tabs.ts`). */
+		const launchedAt = clock.currentTimeMillisUnsafe()
+		/**
+		 * The tabs on screen or opened since launch, which the tab switcher lists (`recent-tabs.ts`): a tab
+		 * restored at launch is given the time it was restored, so its `lastShown` cannot say.
+		 */
+		const sessionTabs = new Set<TabId>()
 		const commandLineTool = yield* CommandLineTool
 		const storage = yield* Storage
 		const arc = yield* Arc
 		const chromium = yield* Chromium
+		const electronSignIns = yield* ElectronSignIns
 		const archiveStore = yield* ArchiveStore
 		const haptics = yield* Haptics
 		const incomingLinks = yield* IncomingLinks
 		const updater = yield* Updater
 		const telemetry = yield* Telemetry
+		const blocking = yield* ContentBlocking
 		/** Runs what the engine's callbacks start, which are not Effects, with the layer's services. */
 		const runFork = yield* FiberSet.makeRuntime()
 		/** The layer's scope: what listens for as long as the browser runs. */
 		const browserScope = yield* Effect.scope
-		/**
-		 * Writes the profile file in the background, keeping the version it replaces; one that cannot be
-		 * written is logged (`storage.ts`).
-		 */
-		const write = (file: string, text: string) => void runFork(storage.save(file, text))
+		// Let pending profile writes finish before shutdown interrupts the browser's fibers.
+		// Otherwise a profile deleted just before quitting can return on the next launch.
+		const pendingWrites = yield* FiberSet.make<boolean, never>()
+		const save = yield* FiberSet.runtime(pendingWrites)()
+		desktop.holdQuit(FiberSet.awaitEmpty(pendingWrites))
+		const write = (file: string, text: string) => void save(storage.save(file, text))
 		const userData = desktop.path("userData")
+		/** What this host cannot do of what the UI offers. It does not change while Bark runs. */
+		const unsupported: ReadonlyArray<HostFeature> = [
+			...new Set<HostFeature>([
+				...engine.capabilities.unsupported,
+				...(engine.capabilities.pictureInPicture ? [] : ["PictureInPicture" as const]),
+				...(engine.capabilities.extensions ? [] : ["Extensions" as const]),
+				...(desktop.unsupported ?? []),
+			]),
+		]
 		const windowMode = yield* windowModeOf(process.env)
 		/** Shows a window as `BARK_WINDOW` says: in front, behind the current app, or not at all. */
 		const showIn = (target: HostWindow) =>
@@ -492,36 +517,46 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const agentFile = join(userData, savedAgent.name)
 		/** The profiles and which is active; each profile's own files are in its directory (`profiles.ts`). */
 		const profilesFile = join(userData, "profiles.json")
-		const siteEnginesFile = join(userData, savedSiteEngines.name)
-		/** Where each site opens when both engines share the window (`engine/site-engines.ts`). */
-		let siteEngines: SiteEngineChoices = hybrid
-			? savedSiteEngines.read(yield* storage.load(siteEnginesFile, savedSiteEngines.readable))
-			: new Map()
-
-		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
-		const restoredLayout = savedLayout.read(layoutText)
-		/** Whether the UI draws the window's buttons rather than macOS's traffic lights: off macOS. */
-		const drawnButtons =
-			process.platform !== "darwin" || (!desktop.isPackaged && DRAWN_BUTTONS_FOR_DEVELOPMENT)
 		/**
-		 * The unified full-width top bar is offered where Bark draws the window's buttons (Windows and Linux,
-		 * or `BARK_DRAWN_BUTTONS`), not under macOS's traffic lights.
+		 * Where each site opened when both engines shared the window, from before each profile kept its own
+		 * (`Profile.siteEngines`): the default profile starts from it until it saves its own.
 		 */
+		const sharedSiteEngines: SiteEngines = hybrid
+			? savedSiteEngines.read(
+					yield* storage.load(join(userData, savedSiteEngines.name), savedSiteEngines.readable),
+				)
+			: noSiteEngines
+
+		const keyBindingsFile = join(userData, savedKeyBindings.name)
+		const savedBindings = savedKeyBindings.read(
+			yield* storage.load(keyBindingsFile, savedKeyBindings.readable),
+		)
+		const linkRoutingFile = join(userData, savedLinkRouting.name)
+		const savedRoutes = savedLinkRouting.read(
+			yield* storage.load(linkRoutingFile, savedLinkRouting.readable),
+		)
+		const layoutText = yield* storage.load(layoutFile, savedLayout.readable)
+		const drawnButtons = desktop.drawsWindowButtons
+		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
 		const allowUnified = drawnButtons
 		/**
-		 * The window's layout and the settings kept with it (`layout-prefs.ts`). The address bar is where
+		 * The window's layout and the settings kept with it (`layout-prefs().ts`). The address bar is where
 		 * navigation and the address are: the sidebar's top, a bar over the page, or the unified top bar.
 		 */
-		let prefs: LayoutPrefs = {
+		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
+		const cell = makeCells(() => publish())
+		/** The layout and the settings kept with it (`layout.json`). */
+		const layoutPrefs = cell<LayoutPrefs>({
 			...restoredLayout,
 			addressBar: normalizeAddressBar(restoredLayout.addressBar, allowUnified),
-		}
-		updater.setBetaUpdates(prefs.betaUpdates)
+		})
+		const prefs = layoutPrefs.get
+		updater.setBetaUpdates(prefs().betaUpdates)
 		/** Whether a picture has been put in the Dock this launch, which stays until another replaces it. */
 		let dockIconChanged = false
 		const dockIcons = dockIconsIn(desktop.isPackaged, desktop.resourcesPath)
 		/** What the user typed or pasted, as the address it opens or the search it makes. */
-		const resolve = (input: string) => resolveInput(input, prefs.searchEngine)
+		const resolve = (input: string) => resolveInput(input, prefs().searchEngine)
 		/**
 		 * Opens Settings for an address of the browser's own pages (`bark://extensions`,
 		 * `chrome://settings`), which no tab can load; whether it was one.
@@ -539,14 +574,85 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const untrustedHosts = new Set<string>()
 		const certificateErrorOf = (url: string) =>
 			/^https:\/\//i.test(url) && URL.canParse(url) && untrustedHosts.has(new URL(url).host)
+		const selectTabAt = (index: number) => {
+			const id = tabsShown().at(index)
+			if (id !== undefined) selectShown(id)
+		}
+		const selectProfileAt = (index: number) => {
+			const next = profiles[index]
+			if (next !== undefined) selectProfile(next)
+		}
+		/** The tab switcher, ⌃⇥ (`browser/switcher.ts`). */
+		const switcher = makeSwitcher({
+			timer: yield* makeTimer,
+			showAfterMs: TAB_SWITCHER_SHOW_MS,
+			held: () => shortcuts.pressing()?.startsWith("⌃") === true,
+			cards: () =>
+				recentTabs(
+					profile.order.map((placed) => {
+						const split = splitWith(placed.id)?.id
+						return {
+							id: placed.id,
+							lastShown: sessionTabs.has(placed.id)
+								? tabs.get(placed.id)?.lastShown
+								: undefined,
+							...(split !== undefined && { split }),
+						}
+					}),
+					profile.activeTabId,
+					launchedAt,
+				),
+			select: (id) => select(id),
+			hasTab: (id) => tabs.has(id),
+			overlay: () => overlays.current(),
+			setOverlay: (next) => overlays.replace(next),
+			openOverlay: (next) => openOverlay(next),
+			closeOverlay: () => closeOverlay(),
+			keysChanged: () => shortcuts.mainKeys(),
+		})
+		const dropSwitcher = switcher.drop
+		const stepSwitcher = switcher.step
+		const pointSwitcher = switcher.point
+		const endSwitcher = switcher.end
+		/** The keyboard: the user's shortcuts, each window's keys, and listening for new ones (`browser/shortcuts.ts`). */
+		const shortcuts = makeShortcuts({
+			cell,
+			initial: savedBindings,
+			save: (next) => write(keyBindingsFile, savedKeyBindings.write(next)),
+			unsupported,
+			now: () => clock.currentTimeMillisUnsafe(),
+			runFork,
+			window: () => window,
+			littleWindows: () => [...littleArcs.values()].map((little) => little.window),
+			modWindows: () => [...modWindows.values()].map((panel) => panel.window),
+			selectTabAt,
+			selectProfileAt,
+			focusPaneAt: (index) => splitView.focusPaneAt(index),
+			splitShown: () => splitView.shown() !== undefined,
+			openInLittleArc: () => {
+				const url = active()?.url()
+				if (!profile.private && url && /^https?:/.test(url)) openLittleArc(url)
+			},
+			runAction: (id) => runUserAction(id, "Ui", true),
+			switcherOpen: () => switcher.isOpen(),
+			askingAgain: (keys) => toasts.current()?.kind === "PressAgain" && toasts.current()?.keys === keys,
+			hideToast: () => hideToast(),
+			offerAgain: (keys, title) => {
+				window.offerShortcut(keys, TOAST_MS)
+				showToast("PressAgain", { keys, title })
+			},
+		})
+		const { shortcutsFor, stopRecording } = shortcuts
 		const window = windowHost.createWindow({
+			role: "main",
+			shortcuts: shortcutsFor("main"),
 			size: { width: 1440, height: 900 },
 			minimumSize: { width: 720, height: 480 },
 			buttons: { x: 18, y: 18 },
-			translucent: prefs.windowOpacity < 1,
+			translucent: prefs().windowOpacity < 1,
 			drawsButtons: true,
 		})
-		const ui = uiHost.createUiView()
+		const ui = uiHost.createUiView("main")
 		window.addView(ui)
 		/**
 		 * The command palette and the site controls float over the page, which the UI's view cannot: it
@@ -561,6 +667,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const overlayView = uiHost.createUiView("overlay")
 		window.addView(overlayView, 0)
 
+		/**
+		 * The last tab a link opened behind the page in the profile on screen, and the tab open then
+		 * (`BrowserState.openedBehind`). It is news only until another tab or profile is opened, or it closes.
+		 */
+		let openedBehind: {
+			readonly id: TabId
+			readonly under: Profile
+			readonly from: TabId | null
+		} | null = null
 		/** Every profile's tabs. */
 		const tabs = new Map<TabId, OpenTab>()
 		/** The tab each page is, by its id. */
@@ -592,6 +707,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The URL the UI shows an icon with; a web one is fetched in `session`, the profile's it belongs to. */
 		const iconUrl = (src: string | null, session: Session) =>
 			src === null ? null : icons.url(src, { key: session.profile, value: session })
+		/** Each extension's button picture as a `data:` URL, by its id and version, or null for none. */
+		const extensionPictures = new Map<string, string | null>()
+		/** The URL the UI shows an extension's button with, from the PNG its manifest names. */
+		const extensionIcon = (extensions: Session["extensions"], id: string, version: string) => {
+			const key = `${id}@${version}`
+			let picture = extensionPictures.get(key)
+			if (picture === undefined) {
+				const png = extensions.icon(id, 32)
+				picture =
+					png === undefined ? null : `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+				extensionPictures.set(key, picture)
+			}
+			return picture === null ? undefined : icons.url(picture)
+		}
 		/** What each tab last looked like, which it shows while it wakes (`snapshots.ts`). */
 		const snapshots = makeSnapshots()
 		uiHost.serveUi(SNAPSHOT_SCHEME, (request) => {
@@ -617,7 +746,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Whether the traffic lights show: with the sidebar, and over a top bar, which leaves them room.
 		 * With neither, Arc hides them, since they would sit over the page.
 		 */
-		const buttonsVisible = () => !drawnButtons && (prefs.sidebarVisible || prefs.addressBar !== "Sidebar")
+		const buttonsVisible = () =>
+			!drawnButtons && (prefs().sidebarVisible || prefs().addressBar !== "Sidebar")
 		/**
 		 * A profile's first launch opens on the intro, over everything from the window's first frame, and
 		 * the intro goes on into the onboarding. It is marked seen as it starts, so one that goes wrong is
@@ -625,74 +755,186 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const introduces = !savedIntro.read(yield* storage.load(introFile, savedIntro.readable))
 		if (introduces) write(introFile, savedIntro.write({ played: true }))
-		let overlay: Overlay | null = introduces ? Overlay.cases.Intro.make({ onboarding: true }) : null
-		/** Set from an overlay's close until its view is off the page: the UI is animating it away. */
-		let overlayExiting = false
-		/** Takes a closed overlay's view off the page when the UI has not said its exit is over in time. */
-		const overlayDeadline = yield* makeTimer
-		/**
-		 * Whether the overlay's view covers the window, or only the find bar at the tab's top right
-		 * (`findBounds`), so the page keeps the pointer. It stays fitted to the bar while the bar animates
-		 * away, and covers the window again once that is over.
-		 */
-		let overlayFits: "Window" | "FindBar" | "Toast" = "Window"
-		/**
-		 * The toast to show (`Toast`), from when a shortcut asks for it until it has shown long enough. It
-		 * waits while an overlay animates away (Copy URL picked in the palette), and shows once that is over.
-		 */
-		let toast: Toast | null = null
-		let lastToastId = 0
-		/** Whether the last toast was the zoom readout, which sits in the tab's top right corner, not its foot. */
-		let toastInCorner = false
-		/** Hides the toast once it has shown long enough, then lowers its view once its exit is over. */
-		const toastTimer = yield* makeTimer
-		/**
-		 * The find bar's search while it is open: the tab it searches, the text it last searched for (empty
-		 * before the first), and Chromium's id for that request, whose `found-in-page` answers count.
-		 */
-		let finding: { tab: TabId; text: string; requestId: number } | null = null
-		/** How many times ⌘F was pressed: `Overlay.Find.request`. */
-		let findRequests = 0
+		/** The toast (`browser/toast.ts`). */
+		const toasts = makeToast({
+			cell,
+			timer: yield* makeTimer,
+			overlayOpen: () => overlays.current() !== null,
+			fitted: () => overlays.fits() === "Toast",
+			fit: () => fitToast(),
+			layout: () => layout(),
+		})
+		const showToast = toasts.show
+		const showZoom = toasts.showZoom
+		const hideToast = toasts.hide
+		/** The palette's search suggestions (`browser/search-suggestions.ts`), made before the overlay, which stops them. */
+		const searchSuggestions = yield* makeSearchSuggestions({
+			prefs,
+			isPrivate: () => profile.private,
+			currentOverlay: () => overlays.current(),
+			overlayPage: () => overlayView.page,
+			runFork,
+		})
+
+		/** The overlay and its view (`browser/overlay.ts`). */
+		const overlays = makeOverlay({
+			cell,
+			deadline: yield* makeTimer,
+			initial: introduces ? Overlay.cases.Intro.make({ onboarding: true }) : null,
+			ends: {
+				find: () => stopFinding(),
+				peek: () => dropPeek(),
+				suggestions: () => searchSuggestions.stop(),
+				switcher: () => dropSwitcher(),
+				recording: () => stopRecording(),
+				menu: () => menus.drop(),
+				toast: () => toasts.drop(),
+			},
+			focus: () => overlayView.page.focus(),
+			focusPage: () => (active() ?? ui.page).focus(),
+			giveBackKeyboard: () => giveBackKeyboard(),
+			idleFits: () =>
+				toasts.current() !== null
+					? "Toast"
+					: !desktop.nativeToasts && linkHover !== null && linkFromShown(linkHover.tab)
+						? "LinkPreview"
+						: "Window",
+			toastExiting: toasts.exiting,
+			exited: () => {
+				arcImport.forget()
+				chromiumImport.forget()
+			},
+			syncPrompt: () => syncPrompt(),
+			layout: () => layout(),
+			publish: () => publish(),
+			tearingDown: () => tearingDown(),
+		})
+		const openOverlay = overlays.open
+		const closeOverlay = overlays.close
+		const toggleOverlay = overlays.toggle
+		const closeIfShowing = overlays.closeIfShowing
+		const fitToast = overlays.fitIdle
+		/** The keyboard goes back to where an overlay that did not take it left it: Peek's page, or the tab. */
+		const giveBackKeyboard = () => (peekCard.current()?.view.page ?? active() ?? ui.page).focus()
+		/** The browser's own menus (`browser/menus.ts`). */
+		const menus = makeMenus({
+			cell,
+			overlay: overlays.current,
+			overlayKeyboard: overlays.keyboard,
+			openOverlay: (next) => openOverlay(next),
+			closeOverlay,
+			focus: () => overlayView.page.focus(),
+			giveBackKeyboard,
+			viewport: () => {
+				const { width, height } = window.contentSize()
+				return { width, height }
+			},
+			drawsMenus: () => desktop.drawsMenus === true,
+			popup: (items) => desktop.popup(items, window),
+		})
+		const showMenu = menus.show
+		const popupMenu = menus.popup
 		/** Shows a window still waiting for the intro's cover (`INTRO_START_DEADLINE_MS`). */
 		const introDeadline = yield* makeTimer
-		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
-		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET
-		let animation: ReturnType<typeof setInterval> | undefined
 		/** The tab whose page is in its own full screen (a video's full screen button), filling the window. */
 		let fullScreenTab: TabId | null = null
+		/** Whether the window is key, as its last `Focused` or `Blurred` said: a new one comes up key. */
+		let windowKey = true
 		/** Whether the window went full screen for that page, rather than already being so. */
 		let fullScreenForPage = false
-		/** The tabs whose video went into Picture in Picture on its own as they were left. */
-		const autoPictured = new Set<TabId>()
-		/** Whether Bark was left (another app, minimized, hidden) and its window has not had the focus since. */
-		let appLeft = false
+		/** Videos that float on their own as their tab or Bark is left (`browser/floating-videos.ts`). */
+		const floatingVideos = makeFloatingVideos({
+			pictureInPicture: engine.capabilities.pictureInPicture,
+			window: () => window,
+			hasFocus: () => windowHost.hasFocus(),
+			tabs,
+			shownTabs: () => shownTabs(),
+			isShown: (id) => isShown(id),
+			engineOfTab: (open) => engineOfTab(open),
+			tearingDown: () => tearingDown(),
+			runFork,
+		})
 		/** Every theme, and in `themeId` the active profile's: the one the window shows. */
 		const themesText = yield* storage.load(themesFile, savedThemes.readable)
-		let themes = savedThemes.read(themesText)
-		const themesSave = yield* makeTimer
+		const initialThemes = savedThemes.read(themesText)
 		const appearance = (): Scheme => desktop.appearance()
 		const profilesText = yield* storage.load(profilesFile, readableProfiles)
-		const savedProfiles = readProfiles(profilesText, themes.themeId)
+		const savedProfiles = readProfiles(profilesText, initialThemes.themeId)
 		const profiles: Array<Profile> = []
-		const popupListeners = new Set<
-			(session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void
-		>()
 		const activateExtension = (action: ExtensionAction) =>
 			profile.session.extensions.activate(ui.page, action)
+		/** The extension popup over the window (`browser/extension-popups.ts`). */
+		const extensionPopups = makeExtensionPopups({
+			cell,
+			content: () => window.contentSize(),
+			watch: (page, handle) => watch(page, handle),
+			layout: () => layout(),
+			tearingDown: () => tearingDown(),
+		})
 		/** The profile on screen. Set once the profiles are made below, before anything reads it. */
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
 		let lastPublic: ProfileId = savedProfiles.active
+		/** The themes, and which one shows (`browser/theme-store.ts`). */
+		const themeStore = makeThemeStore({
+			cell,
+			timer: yield* makeTimer,
+			initial: initialThemes,
+			save: (text) => storage.save(themesFile, text),
+			read: storage.read,
+			wearsPrivate: () => profile.private,
+			wear: (id) => {
+				if (profile.themeId === id) return
+				profile.themeId = id
+				saveProfiles()
+			},
+			arcSidebar: arc.sidebarFile,
+			pickArcSidebar: desktop
+				.pickFile(window, {
+					title: "Import Themes from Arc",
+					message:
+						"Arc isn't installed here. Choose Arc's StorableSidebar.json, from ~/Library/Application Support/Arc on a Mac that has it.",
+					button: "Import",
+					filter: { name: "Arc sidebar", extensions: ["json"] },
+				})
+				.pipe(Effect.map(Option.getOrUndefined)),
+			notify: (message, detail) => notify(message, detail),
+			openEditor: () => {
+				if (!Overlay.guards.ThemeEditor(overlays.current()))
+					openOverlay(Overlay.cases.ThemeEditor.make({}))
+			},
+		})
 		/** The import from Arc, its sheet and the onboarding's step (`imports.ts`). */
 		const arcImport = yield* makeImportSheet<ArcImport>({
 			tag: "ArcImport",
 			scanning: ArcImport.cases.Scanning.make({}),
-			// What the profile on screen has installed is not offered again.
-			scan: Effect.suspend(() =>
-				arc.readLibrary(new Set(profile.session.extensions.list().map(({ id }) => id))),
-			),
-			overlay: () => overlay,
-			overlayExiting: () => overlayExiting,
+			// What the profile on screen has installed is not offered again, nor is any of them by an engine
+			// that cannot install one.
+			scan: Effect.gen(function* () {
+				const found = yield* arc.readLibrary(
+					new Set(profile.session.extensions.list().map(({ id }) => id)),
+				)
+				if (!Predicate.isTagged(found, "Ready")) return found
+				const { library } = found
+				return ArcImport.cases.Ready.make({
+					library: {
+						...library,
+						extensions: engine.capabilities.extensions ? library.extensions : [],
+						// Nothing comes over into the Private profile, so its Archive is not even read.
+						archived: profile.private
+							? 0
+							: archiveLanding(
+									library.spaces,
+									(yield* arc.readArchive).tabs,
+									profiles,
+									profile,
+									(each) => archiveStore.of(each.id).tabs,
+								),
+					},
+				})
+			}),
+			overlay: overlays.current,
+			overlayExiting: overlays.exiting,
 			publish: () => publish(),
 		})
 		/** The import from Chrome and its kind, as `arcImport` is Arc's. */
@@ -700,8 +942,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tag: "ChromiumImport",
 			scanning: ChromiumImport.cases.Scanning.make({}),
 			scan: chromium.scan,
-			overlay: () => overlay,
-			overlayExiting: () => overlayExiting,
+			overlay: overlays.current,
+			overlayExiting: overlays.exiting,
 			publish: () => publish(),
 		})
 		/**
@@ -711,44 +953,201 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		let windowClosing = false
 		const tearingDown = () => windowClosing || window.isDestroyed()
+
+		/** The hidden sidebar out over the page, which the pointer at the window's edge brings (`App.ts`). */
+		const floatingSidebar = makeFloatingSidebar({
+			window,
+			desktop,
+			sidebarWidth: () => prefs().sidebarWidth,
+			docked: () => prefs().sidebarVisible,
+			pageFullScreen: () => fullScreenTab !== null,
+			closing: tearingDown,
+			publish: () => publish(),
+			whole: () => [
+				...[extensionPopups.bounds()].filter((bounds) => bounds !== undefined),
+				// Peek, over the window from a link in the slack, takes the pointer whole.
+				...(peekCard.current() === null ? [] : [peekPlace()]),
+			],
+		})
 		const agentControl = yield* agentControlOf(process.env)
 		let agent: AgentState = {
 			// `BARK_CONTROL` decides for this launch alone, and saves nothing.
-			enabled: Option.isSome(agentControl)
-				? agentControl.value
-				: savedAgent.read(yield* storage.load(agentFile, savedAgent.readable)),
+			enabled:
+				!unsupported.includes("AgentControl") &&
+				(Option.isSome(agentControl)
+					? agentControl.value
+					: savedAgent.read(yield* storage.load(agentFile, savedAgent.readable))),
 			clients: 0,
 			driving: [],
 		}
 		/** Who wants to hear about every change: the control server, for `watch` and agent control. */
 		const listeners = new Set<() => void>()
 		const stopListeners = new Set<() => void>()
-		/**
-		 * Asked before a download a driven tab starts; the control server sets it so the user decides.
-		 * Without it, every download goes ahead.
-		 */
-		let admitDownload: ((contents: Page) => Effect.Effect<boolean>) | null = null
-		/** The tab groups, each with its tabs in the sidebar's order. A tab is in one group at most. */
-		let groups: Array<TabGroup> = []
+		/** The tab groups (`browser/groups.ts`). */
+		const groups = makeGroups({
+			cell,
+			tabs,
+			profile: () => profile,
+			showTabs: () => showTabs(),
+			changed: (owner) => tabPersistence.changed(owner),
+			close: (tab, reopenable) => close(tab, reopenable),
+		})
+		const groupOf = groups.groupOf
 		/** The page in Peek while the overlay is `Peek`. */
-		let peek: PeekPage | null = null
+		/** Peek (`browser/peeks.ts`). */
+		const peekCard = makePeeks({
+			tabs,
+			tabEngines,
+			publish: () => publish(),
+			openLink: (owner, url, activate) => openLink(owner, url, activate),
+			openedFrom: (tab, opener) => void openers.set(tab, opener),
+			windowOpenedFrom: (popup, opener) => void windowOpeners.set(popup, opener),
+			hearLinks: (contents, owner, open) => {
+				hearPresses(contents)
+				linkOpeners.set(contents, { owner, open })
+			},
+			watch: (contents, handle) => watch(contents, handle),
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			setProblem: (open, problem) => setProblem(open, problem),
+			detach: (view) => views.detach(view),
+			closeLoosePage: (view) => closeLoosePage(view),
+			openOverlay: (next, focus) => openOverlay(next, focus),
+			closeOverlay: () => closeOverlay(),
+			closeIfShowing: (tag) => closeIfShowing(tag),
+			darken: (owner, contents) => darken(owner, contents),
+			loadCarrying: (page, carry, load) => loadCarrying(page, carry, load),
+			addTab: (owner, zone, page) => addTab(owner, zone, page),
+			attach: (open, view) => attach(open, view),
+			select: (id) => select(id),
+			wake: (open) => wake(open),
+		})
+		const { openPeek, dropPeek, peekToTab, openPeekInTab } = peekCard
+		/** The link under the pointer in a tab's page, and the keys held, as the page said (`Channel.link`). */
+		let linkHover: { readonly tab: TabId; readonly url: string; readonly keys: LinkKeys } | null = null
+		/** Whether a page that is no tab's (a Little Arc's) plays media, as its media report last said. */
+		const pagePlaying = new WeakMap<Page, boolean>()
+		/**
+		 * The link under the pointer in the top frame of a page that is no tab's (a Little Arc's), as Bark's
+		 * link script last said: "" over anything else, an iframe's link too.
+		 */
+		const pagePointed = new WeakMap<Page, string>()
+		/**
+		 * Where a ⇧, ⌥ or ⌥⌘ click opens from a page that is no tab's (Peek's, a Little Arc's, a side panel's):
+		 * a tab of `owner`, in front or behind, while that page is the one shown (a Little Arc loads a ⇧-click's
+		 * link itself, as Arc's does).
+		 */
+		const linkOpeners = new WeakMap<
+			Page,
+			{
+				readonly owner: Profile
+				/** `top`: clicked in the page's top frame, not an iframe. */
+				readonly open: (url: string, activate: boolean, keys: LinkKeys, top: boolean) => void
+			}
+		>()
+		/** When each page last had a modified click answered, which spaces them (`MODIFIED_CLICK_GAP_MS`). */
+		const lastModifiedClick = new WeakMap<Page, number>()
+		/**
+		 * When a person last pressed on each page and the keys they held, as its host says
+		 * (`PageEvent.MouseDown`), until a click of its link script uses the press: one press answers one
+		 * click, held as it was.
+		 */
+		const pressedAt = new WeakMap<Page, { readonly at: number; readonly keys: PressKeys }>()
+		const pressed = (page: Page, keys: PressKeys | undefined) => {
+			if (keys === undefined) pressedAt.delete(page)
+			else pressedAt.set(page, { at: clock.currentTimeMillisUnsafe(), keys })
+		}
 		/** The side panel each profile has open: the profile on screen's docks beside its tabs. */
-		const sidePanels = new Map<Profile, OpenSidePanel>()
-		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
-		let menu: OpenMenu | null = null
-		let menuRuns: ReadonlyMap<number, () => void> = new Map()
-		let lastMenuId = 0
+		const sidePanels = makeSidePanels({
+			tearingDown: () => tearingDown(),
+			has: (owner) => profiles.includes(owner),
+			profile: () => profile,
+			covered: () => overlays.current() !== null || fullScreenTab !== null,
+			// An extension's page, which only Chromium runs.
+			createView: (owner) => tabEngines.createView(owner.session, "Chromium"),
+			isWebLink: (url) => isWebLink(url),
+			opensFromPage: (url) => opensFromPage(url),
+			openTab: (owner, url, activate) => void openTab(owner, url, activate, "Today"),
+			openLink: (owner, url, activate) => void openLink(owner, url, activate),
+			hearLinks: (contents, owner, open) => {
+				hearPresses(contents)
+				linkOpeners.set(contents, { owner, open })
+			},
+			watch: (contents, handle) => watch(contents, handle),
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			closeView: (view) => {
+				views.detach(view)
+				if (!view.page.isDestroyed()) closeLoosePage(view)
+			},
+			changed: () => {
+				layout()
+				publish()
+			},
+		})
 		/** The open Little Arc windows. */
-		const littleArcs = new Map<LittleArcId, LittleArcWindow>()
-		let lastLittleArcId = 0
+		/** Little Arcs (`browser/little-arcs.ts`). */
+		const littleArcWindows = makeLittleArcs({
+			tearingDown: () => tearingDown(),
+			clock,
+			runFork,
+			desktop,
+			windowHost,
+			uiHost,
+			window,
+			profiles,
+			publicProfile: () => publicProfile(),
+			shortcutsFor: (role) => shortcutsFor(role),
+			loosePage: (owner) => loosePage(owner),
+			closeLoosePage: (view) => closeLoosePage(view),
+			publish: () => publish(),
+			openLink: (owner, url, activate) => openLink(owner, url, activate),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			addTab: (owner, zone, page) => addTab(owner, zone, page),
+			attach: (open, view) => attach(open, view),
+			select: (id) => select(id),
+			hearPresses: (contents) => void hearPresses(contents),
+			watch: (contents, handle) => watch(contents, handle),
+			linkOpeners,
+			pressedAt,
+			pagePointed,
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			showIn: (target) => showIn(target),
+			tabLeft: () => sidebar.left(),
+			addressBar: () => prefs().addressBar,
+			nextToastId: () => toasts.nextId(),
+		})
+		const littleArcs = littleArcWindows.windows
+		const {
+			focusedLittleArc,
+			openLittleArc,
+			littleMoveProfiles,
+			showLittleMove,
+			searchLittleMove,
+			moveLittleArc,
+			openLittleArcInWindow,
+			showLittleArcToast,
+			copyLittleArcUrl,
+			navigateLittleArc,
+		} = littleArcWindows
 		const modWindows = new Map<
 			Page,
 			{ window: HostWindow; owner: Profile; id: string; command: string }
 		>()
 		/** Asked of the system at launch, after Make Default Browser and whenever the window comes back. */
 		let defaultBrowser = yield* desktop.isDefaultBrowser
-		/** The Pinned folder whose name the sidebar is editing. */
-		let renamingFolder: FolderId | null = null
+		/** Pinned tabs' folders (`browser/pinned-folders.ts`). */
+		const pinnedFolders = makePinnedFolders({
+			cell,
+			profile: () => profile,
+			profiles,
+			tabs,
+			placeOf: (id) => placeOf(id),
+			splitWith: (id) => splitWith(id),
+			moveAcross: (ids, target, land, placed) => moveAcross(ids, target, land, placed),
+			saveProfiles: () => saveProfiles(),
+			close: (id, reopenable) => close(id, reopenable),
+			focusSidebar: () => ui.page.focus(),
+			publish: () => publish(),
+		})
 		/** The Favorite or Pinned tab whose name the sidebar is editing. */
 		let renamingTab: TabId | null = null
 
@@ -768,7 +1167,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				tint: zone === "Favorite" ? tintOf(open) : null,
 				color: open.color,
 				loading: contents?.isLoading() ?? false,
-				canGoBack: contents?.canGoBack() ?? (open.history !== null && open.history.index > 0),
+				canGoBack: backStepOf(open, pageCanGoBack(open)) !== "None",
 				canGoForward:
 					contents?.canGoForward() ??
 					(open.history !== null && open.history.index < open.history.entries.length - 1),
@@ -780,6 +1179,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				snapshot: open.waking?.snapshot ?? null,
 				certificateError: certificateErrorOf(urlOf(open)),
 				name: nameOf(open, zone),
+				pin:
+					zone === "Today" || open.pin === null
+						? null
+						: {
+								url: open.pin.url,
+								title: open.pin.title,
+								favicon: iconUrl(open.pin.favicon, open.profile.session),
+							},
+				away: zone !== "Today" && !atPin(open.pin, urlOf(open)),
+				// A Favorite or Pinned tab not seen since launch is listed by the palette as never seen (0).
+				lastShown: open.unseen ? 0 : open.lastShown,
 			}
 		}
 
@@ -822,6 +1232,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									muted: contents.isMuted(),
 									heardAt: open.heardAt,
 									media: open.media,
+									mediaAt: open.mediaAt,
+									frameMedia: framesMedia(open.frameMedia.values()),
 								},
 							]
 				}),
@@ -833,13 +1245,58 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return playing.map((tab) => nowPlayingOf(tab, artwork))
 		}
 
+		/** Every page open now, with its profile: tabs (split panes among them), Little Arcs and Peek. */
+		const openPages = () => {
+			const peek = peekCard.current()
+			return [
+				...[...tabs.values()].map((open) => {
+					const page = live(open)
+					return page === undefined ? undefined : { owner: open.profile, page }
+				}),
+				...[...littleArcs.values()].map((little) => ({
+					owner: little.owner,
+					page: little.view.page,
+				})),
+				peek === null ? undefined : { owner: peek.owner, page: peek.view.page },
+			].filter((each) => each !== undefined)
+		}
+
+		/** Sites drawn dark (`browser/site-dark-mode.ts`). */
+		const siteDarkMode = makeSiteDarkMode({
+			darkenInDarkAppearance: () => prefs().darkenInDarkAppearance,
+			setDarkenInDarkAppearance: (enabled) => changeLayout({ darkenInDarkAppearance: enabled }),
+			darkAppearance: () => appearance() === "Dark",
+			active: () => active(),
+			ownerOf: (contents) => ownerOf(contents),
+			openPages,
+			save: (owner, next) => write(darkSitesFile(owner), savedDarkSites.write(next)),
+			publish: () => publish(),
+		})
+		const { darken, darkenAll } = siteDarkMode
+
+		/** How many requests each tab's page had blocked since it last loaded a document. */
+		const blockedCounts = new Map<TabId, number>()
+
+		/** Blocking on the page's site, while it is on and the page is a tab on the web. */
+		const siteBlockingOf = (contents: Page, url: string) => {
+			const host = blockingHostOf(url)
+			const tab = tabIdOf(contents)
+			if (!blocking.isOn() || host === null || tab === undefined) return undefined
+			const counted = tabEngines.countsBlocked(tabs.get(tab)?.view)
+			const on = !blocking.isPaused(ownerOf(contents), url)
+			return { host, on, blocked: blockedCounts.get(tab) ?? 0, counted }
+		}
+
 		const siteOf = (contents: Page): Site => {
 			const url = contents.url()
 			const origin = originOf(url)
+			const siteBlocking = siteBlockingOf(contents, url)
 			return {
+				...(siteBlocking !== undefined && { blocking: siteBlocking }),
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
+				...siteDarkMode.of(contents),
 				zoom: Math.round(contents.zoom() * 100),
 				boostHost: boostHostOf(url),
 				boost: boostFor(ownerOf(contents).boosts, url) ?? null,
@@ -847,14 +1304,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** The permission requests waiting for an answer, every profile's, and what pages were allowed once. */
-		const prompts = makePrompts()
 		const signIns = makeSignIns()
-
-		/** What the page in the tab was allowed once, for `verdictFor` and `undecided`. */
-		const grantedOnceIn =
-			(tab: TabId | undefined, origin: string | null) =>
-			(permission: SitePermission): boolean =>
-				tab !== undefined && origin !== null && prompts.grantedOnce(tab, origin, permission)
 
 		/** The shown tab's first request to sign in, for its prompt; `null` when it waits for none. */
 		const signInShown = (): SignInPrompt | null => {
@@ -865,20 +1315,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return { id, host, realm, proxy }
 		}
 
-		/** What the shown tab's first request still asks, for the prompt; `null` when it waits for nothing. */
-		const promptShown = (): PermissionPrompt | null => {
-			const shown = shownTab()
-			const request = shown === undefined ? undefined : prompts.first(shown.id)
-			if (request === undefined) return null
-			const { id, origin, embedder, tab, link } = request
-			const permissions = undecided(
-				profile.decisions,
-				origin,
-				request.permissions,
-				grantedOnceIn(tab, origin),
-			)
-			return { id, origin, embedder, permissions, link }
-		}
+		/** Site permissions and their prompt (`browser/site-permissions.ts`). */
+		const sitePermissions = makeSitePermissions({
+			profile: () => profile,
+			tabs,
+			tabIdOf: (contents) => tabIdOf(contents),
+			shownTab: () => shownTab(),
+			active: () => active(),
+			ownerOf: (contents) => ownerOf(contents),
+			tearingDown,
+			save: (owner, next) => write(sitePermissionsFile(owner), encodeDecisions(next)),
+			syncPrompt: () => syncPrompt(),
+			publish: () => publish(),
+		})
 
 		const activeSite = (): Site | null => {
 			const contents = active()
@@ -900,26 +1349,38 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const canHandoff = () =>
 			!profile.private && (hybrid !== undefined || profile.id === DEFAULT_PROFILE_ID)
-		const trialPage = () => (trial && canHandoff() ? trialUrl(active()?.url() ?? "") : undefined)
-		/** The engine the origin's pages open in: by the site's rule in one window, by the toggle otherwise. */
-		const siteEngine = (origin: string): SiteEngine =>
-			hybrid ? engineOf(siteEngines, origin) : chromiumSites.has(origin) ? "Chromium" : "WebKit"
-		/** The engine a tab on the address opens in, with both in the window: Chromium for all but web pages. */
-		const engineForAddress = (input: string): SiteEngine => {
-			const url = trialUrl(input)
-			return url ? engineOf(siteEngines, url.origin) : "Chromium"
+		const trialPage = () => (trial && canHandoff() ? webAddress(active()?.url() ?? "") : undefined)
+		/**
+		 * The engine the page's site opens in for the profile on screen: by the site's rule in one window, by
+		 * the toggle otherwise.
+		 */
+		const siteEngine = (page: URL): EngineName =>
+			hybrid
+				? engineOf(profile.siteEngines.choices, page.href, bothEngines)
+				: chromiumSites.has(page.origin)
+					? "Chromium"
+					: "WebKit"
+		/**
+		 * The engine a tab of the profile on the address opens in, with both in the window: Chromium for all
+		 * but web pages.
+		 */
+		const engineForAddress = tabEngines.forAddress
+		/** Keeps the profile's choices of engine in its own folder; the Private profile keeps none. */
+		const saveSiteEngines = (owner: Profile) => {
+			if (!owner.private)
+				write(join(owner.dir, savedSiteEngines.name), savedSiteEngines.write(owner.siteEngines))
 		}
-		const engineOfTab = (open: OpenTab): SiteEngine => (usesChromium(open) ? "Chromium" : "WebKit")
+		const engineOfTab = (open: OpenTab): EngineName => open.engine
 		const trialState = (): Pick<BrowserState, "engineTrial"> => {
 			if (!trial) return {}
-			const origin = trialPage()?.origin ?? null
+			const page = trialPage()
 			const shown = shownTab()
 			return {
 				engineTrial: {
 					current: handoff?.current ?? (shown ? engineOfTab(shown) : "Chromium"),
 					sameWindow: hybrid !== undefined,
-					origin,
-					siteEngine: origin === null ? null : siteEngine(origin),
+					origin: page?.origin ?? null,
+					siteEngine: page === undefined ? null : siteEngine(page),
 				},
 			}
 		}
@@ -934,11 +1395,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				return handoff.open(url.href)
 			}
 			const open = shownTab()
-			if (hybrid && open) switchPage(open, url.href)
+			if (hybrid && open) {
+				engineAsks.movedByPerson(open, url.href)
+				switchPage(open, url.href)
+			}
 		}
 		const routeToChromium = (input: string) => {
 			if (handoff?.current !== "WebKit" || !canHandoff()) return false
-			const url = trialUrl(input)
+			const url = webAddress(input)
 			if (!url || !chromiumSites.has(url.origin)) return false
 			openInOtherEngine(url)
 			return true
@@ -951,12 +1415,83 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!chromiumSites.delete(page.origin)) chromiumSites.add(page.origin)
 				return publish()
 			}
-			siteEngines = toggledEngine(siteEngines, page.origin)
-			write(siteEnginesFile, savedSiteEngines.write(siteEngines))
+			profile.siteEngines = toggledEngine(profile.siteEngines, page.href)
+			saveSiteEngines(profile)
 			const open = shownTab()
-			if (open && engineOfTab(open) !== siteEngine(page.origin)) switchPage(open, page.href)
+			if (open && engineOfTab(open) !== siteEngine(page)) switchPage(open, page.href)
 			else publish()
 		}
+		/** Whether to open a Chromium tab whose protected media failed in WebKit (`browser/engine-asks.ts`). */
+		const engineAsks = makeEngineAsks({
+			hybrid: hybrid !== undefined,
+			tabs,
+			profile: () => profile,
+			shownTab: () => shownTab(),
+			closing: (id) => unloading.has(id),
+			now: () => clock.currentTimeMillisUnsafe(),
+			switchPage: (open, url, swapped) => switchPage(open, url, swapped),
+			syncPrompt: () => syncPrompt(),
+			saveSiteEngines,
+			seekMedia: (id, position) => mediaControls.seek(id, position),
+		})
+		const enginePromptState = (): Pick<BrowserState, "enginePrompt"> => {
+			const enginePrompt = engineAsks.shown()
+			return enginePrompt === null ? {} : { enginePrompt }
+		}
+		const answerEnginePrompt = engineAsks.answer
+
+		/** Sync's status, shown from the first publish; sync itself starts once the browser is restored. */
+		const browserSync = makeBrowserSync(() => profile.private)
+		/** The profile a tab being dragged in the sidebar came from, from `BeganTabDrag` to `EndedTabDrag`. */
+		let draggedFrom: Profile | null = null
+		/** The tab being dragged in the sidebar, which ends the drag's hold on `draggedFrom` when it goes. */
+		let draggedTab: TabId | null = null
+		const forgetDrag = () => {
+			draggedFrom = null
+			draggedTab = null
+		}
+
+		/**
+		 * The tab opened behind the page, while it is still news: once another tab or profile is opened, or
+		 * it closes or moves to another profile, it is forgotten, and coming back to the tab it was opened
+		 * from does not bring it back.
+		 */
+		const forgetStaleBehind = () => {
+			if (
+				openedBehind !== null &&
+				(openedBehind.under !== profile ||
+					openedBehind.from !== profile.activeTabId ||
+					!profile.order.some((placed) => placed.id === openedBehind?.id))
+			)
+				openedBehind = null
+		}
+
+		/** Air Traffic Control (`browser/link-routing.ts`). */
+		const linkRouting = makeLinkRouting({
+			cell,
+			initial: savedRoutes,
+			save: (next) => write(linkRoutingFile, savedLinkRouting.write(next)),
+			now: () => clock.currentTimeMillisUnsafe(),
+			profiles,
+			profile: () => profile,
+			publicProfile: () => publicProfile(),
+			tabs,
+			tabIdOf: (contents) => tabIdOf(contents),
+			tearingDown,
+			selectProfile: (owner) => selectProfile(owner),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			openLittleArc: (url) => openLittleArc(url),
+			close: (open) => close(open.id, false),
+			focusWindow: () => window.focus(),
+			routedBehind: (owner) => showToast("RoutedTab", { title: owner.name }),
+			openedSettingsPage: (input) => openedSettingsPage(input),
+			resolve,
+			routeToChromium: (url) => routeToChromium(url),
+			searchEngine: () => prefs().searchEngine,
+		})
+
+		/** Whether the profile on screen shows the other regular profiles' Favorites with its own. */
+		const sharesFavorites = () => prefs().shareFavorites && !profile.private
 
 		/**
 		 * The shared grid: every regular profile's own Favorites, not the pages opened from another's. `first`
@@ -972,7 +1507,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							return open && !open.shared ? [open] : []
 						}),
 			)
-			return arrangeFavorites(favorites, prefs.favoriteOrder)
+			return arrangeFavorites(favorites, prefs().favoriteOrder)
 		}
 
 		/** The key the Favorite's place in the shared grid is saved under, given to it the first time. */
@@ -986,33 +1521,35 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The active profile's tabs as its sidebar shows them, other profiles' shared Favorites included. */
 		const tabsShown = (): ReadonlyArray<TabId> =>
-			prefs.shareFavorites && !profile.private
+			sharesFavorites()
 				? [
 						...sharedGrid().map((open) => open.id),
 						...profile.order.flatMap(({ id, zone }) => (zone === "Favorite" ? [] : [id])),
 					]
 				: profile.order.map(({ id }) => id)
 
-		let syncStatus: SyncStatus | undefined
 		const state = (): BrowserState => ({
 			...trialState(),
-			sync: profile.private ? undefined : syncStatus,
+			sync: browserSync.status(),
 			profiles: profiles.map((each, index) => ({
 				id: each.id,
 				name: each.name,
 				themeId: each.themeId,
 				icon: each.icon,
-				// Neighbours need full rows for swiping. Distant profiles only supply shared Favorites.
+				// Only the profiles next to the active one can be swiped into view; the rest skip the work. The
+				// active one's tabs are `tabs`. A dragged tab's own profile keeps its rows however far the drag
+				// pages, or the row carrying the drag would go and the drag with it. Distant profiles supply only
+				// the Favorites they share.
 				tabs:
-					each === profile
-						? []
-						: Math.abs(index - profiles.indexOf(profile)) <= 1
-							? tabsOf(each)
-							: prefs.shareFavorites && !each.private
-								? tabsOf(each, true)
-								: [],
+					each !== profile &&
+					(Math.abs(index - profiles.indexOf(profile)) <= 1 || each === draggedFrom)
+						? tabsOf(each)
+						: each !== profile && prefs().shareFavorites && !each.private
+							? tabsOf(each, true)
+							: [],
 				activeTabId: each.activeTabId,
 				private: each.private,
+				pinnedCollapsed: each.pinnedCollapsed,
 			})),
 			activeProfileId: profile.id,
 			mods: withProviderState(
@@ -1022,59 +1559,89 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			),
 			tabs: tabsOf(profile),
 			activeTabId: profile.activeTabId,
-			sidebarVisible: prefs.sidebarVisible,
-			sidebarWidth: prefs.sidebarWidth,
-			addressBar: prefs.addressBar,
-			overlay,
+			openedBehind: openedBehind?.id ?? null,
+			sidebarVisible: prefs().sidebarVisible,
+			sidebarFloating: floatingSidebar.floating(),
+			sidebarFloats: desktop.floatsSidebar,
+			extensionPopupShown: extensionPopups.view() !== undefined,
+			pageSquare: squarePage(window.isFullScreen(), prefs().sidebarVisible),
+			pageFullScreen: fullScreenTab !== null,
+			windowKey,
+			sidebarWidth: prefs().sidebarWidth,
+			addressBar: prefs().addressBar,
+			overlay: overlays.current(),
 			site: activeSite(),
-			prompt: promptShown(),
+			prompt: sitePermissions.shown(),
 			signIn: signInShown(),
-			extensions: profile.session.extensions
-				.list()
-				.map(({ id, name, version }) => ({ id, name, version, pinned: profile.pinned.has(id) })),
+			...enginePromptState(),
+			extensions: profile.session.extensions.list().map(({ id, name, version, webKit }) => {
+				const badge = profile.session.extensions.badge?.(id)
+				const icon = extensionIcon(profile.session.extensions, id, version)
+				return {
+					id,
+					name,
+					version,
+					pinned: profile.pinned.has(id),
+					...(webKit && { webKit }),
+					...(badge !== undefined && { badge }),
+					...(icon !== undefined && { icon }),
+				}
+			}),
 			extensionInstall: profile.extensionInstall,
 			downloads: downloads.list(),
-			supportsExtensions: engine.capabilities.extensions,
-			themes: allThemes(themes),
-			themeId: activeTheme(themes).id,
+			// Left out by a host that can do everything, so its state is as it always was.
+			...(unsupported.length > 0 && { unsupported }),
+			themes: allThemes(themeStore.current()),
+			themeId: activeTheme(themeStore.current()).id,
 			appearance: appearance(),
 			arcImport: shownArcImport(arcImport.progress()),
 			chromiumImport: chromiumImport.progress(),
-			groups: groupsShown(),
+			groups: groups.shown(),
 			liveFolders: profiles.flatMap((each) =>
 				each.liveFolders.map((folder) => ({ ...folder, profile: each.id })),
 			),
 			archive: archiveShown(),
 			closedTabs: profile.closed.length,
 			folders: profiles.flatMap((each) => describePinned(each.pinnedTree, each.id).folders),
-			renamingFolder,
+			renamingFolder: pinnedFolders.renaming(),
 			// A tab closed while it was being named is not edited any more.
 			renamingTab: renamingTab !== null && tabs.has(renamingTab) ? renamingTab : null,
 			splits: profiles.flatMap((each) => each.splits),
 			agent,
 			nowPlaying: nowPlaying(),
 			peek: peekShown(),
+			linkPreview: linkPreviewShown(),
 			sidePanel: sidePanelShown(),
-			menu,
+			menu: menus.current(),
 			littleArcs: [...littleArcs.values()].map(littleArcOf),
 			defaultBrowser,
 			defaultBrowserRoute: desktop.defaultBrowserRoute,
 			update: updater.state(),
-			betaUpdates: prefs.betaUpdates,
+			updatedCard: updatedCardOf(prefs()),
+			betaUpdates: prefs().betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
-			windowOpacity: prefs.windowOpacity,
+			contentBlocking: blocking.state(),
+			windowOpacity: prefs().windowOpacity,
 			windowTranslucency: window.translucency(),
-			confirmQuit: prefs.confirmQuit,
-			shareFavorites: prefs.shareFavorites,
-			...(prefs.shareFavorites && { sharedFavoriteOrder: sharedGrid().map((open) => open.id) }),
-			memorySaver: prefs.memorySaver,
-			searchEngine: prefs.searchEngine,
-			appIcon: prefs.appIcon,
-			toast: overlayFits === "Toast" ? toast : null,
+			confirmQuit: prefs().confirmQuit,
+			shareFavorites: prefs().shareFavorites,
+			...(prefs().shareFavorites && { sharedFavoriteOrder: sharedGrid().map((open) => open.id) }),
+			memorySaver: prefs().memorySaver,
+			searchEngine: prefs().searchEngine,
+			siteSearches: prefs().siteSearches,
+			linkRouting: linkRouting.current(),
+			searchSuggestions: prefs().searchSuggestions,
+			appIcon: prefs().appIcon,
+			keyBindings: shortcuts.current(),
+			recordingShortcut: shortcuts.recording(),
+			darkenInDarkAppearance: prefs().darkenInDarkAppearance,
+			toast: overlays.fits() === "Toast" ? toasts.current() : null,
+			platform: desktop.platform,
+			revealLabel: desktop.revealLabel,
 			windowButtons: windowButtonsOf({
 				drawn: drawnButtons,
-				shown: prefs.windowButtonsShown,
+				shown: prefs().windowButtonsShown,
 				fullScreen: window.isFullScreen(),
 			}),
 		})
@@ -1084,10 +1651,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * to the two overlays that show them, the Archive and the palette, and not on every other change.
 		 */
 		const archiveShown = () => {
-			const { after, tabs: archived } = archiveStore.of(profile.id)
-			const showing = overlay !== null && showsArchive(overlay)
+			const { after, littleAfter, tabs: archived } = archiveStore.of(profile.id)
+			const shown = overlays.current()
+			const showing = shown !== null && showsArchive(shown)
 			return {
 				after,
+				littleAfter,
 				tabs: showing
 					? archived.map((tab) => ({ ...tab, favicon: iconUrl(tab.favicon, profile.session) }))
 					: [],
@@ -1096,7 +1665,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The page in Peek and its card, as the overlay's view draws the card's frame around it. */
 		const peekShown = (): Peek | null => {
-			if (!Overlay.guards.Peek(overlay) || peek === null) return null
+			const peek = peekCard.current()
+			if (!Overlay.guards.Peek(overlays.current()) || peek === null) return null
 			const contents = peek.view.page
 			if (contents.isDestroyed()) return null
 			const { width, height } = window.contentSize()
@@ -1108,9 +1678,109 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 		}
 
+		/**
+		 * A hovered address as the preview may show it: one the URL parser reads, as it writes it, and no
+		 * longer than the page script sends. Anything else, and nothing at all, is no link.
+		 */
+		const hoveredAddress = (said: string) =>
+			said !== "" && said.length <= MAX_HOVERED_ADDRESS && URL.canParse(said)
+				? new URL(said).href
+				: null
+
+		/**
+		 * Where a link from the tab can open: neither Peek nor Little Arc in Private, and no Split View from a
+		 * Favorite or a split that has all its tabs.
+		 */
+		const linkPlacesOf = (id: TabId): LinkPlaces => {
+			const owner = tabs.get(id)?.profile
+			const kept = owner === undefined || owner.private
+			const split =
+				placeOf(id)?.zone !== "Favorite" && (splitWith(id)?.tabs.length ?? 1) < MAX_SPLIT_TABS
+			return { peek: !kept, littleArc: !kept, split }
+		}
+
+		/**
+		 * The link under the pointer in a tab on screen, at the bottom left of its pane, while nothing is over
+		 * the page.
+		 */
+		const linkHoverShown = () => linkHover !== null && linkFromShown(linkHover.tab) && linkPreviewRoom()
+		/**
+		 * Whether the preview has its place: on macOS the host draws it beside its toasts; elsewhere the
+		 * overlay view draws it, which a toast has while it shows and while it goes.
+		 */
+		const linkPreviewRoom = () =>
+			desktop.nativeToasts || (toasts.current() === null && overlays.fits() !== "Toast")
+		/** Whether the pointer can be over a link in the tab: the tab on screen, showing its page. */
+		const linkTabShown = (id: TabId) => {
+			const open = tabs.get(id)
+			return (
+				open !== undefined &&
+				open.problem === null &&
+				open.profile === profile &&
+				shownIdsOf(profile).includes(id)
+			)
+		}
+		/** Whether the preview of a link in the tab can show: nothing over the page. */
+		const linkFromShown = (id: TabId) =>
+			linkTabShown(id) && overlays.current() === null && !overlays.exiting()
+		const linkPreviewShown = (): LinkPreview | null => {
+			if (linkHover === null || !linkHoverShown()) return null
+			const { tab, url, keys } = linkHover
+			const at = shownIdsOf(profile).indexOf(tab)
+			const { width, height } = window.contentSize()
+			const page = views.geometry(width, height).page
+			const split = profile.activeTabId === null ? undefined : splitWith(profile.activeTabId)
+			const frame =
+				tab === fullScreenTab
+					? { x: 0, y: 0, width, height }
+					: ((split === undefined ? [page] : splitBounds(page, split.sizes, split.orientation))[
+							at
+						] ?? page)
+			return { url, click: modifiedClickOf(tab, url, keys), frame }
+		}
+		/**
+		 * What a modified click on the link in the tab does. ⇧⌘ is the engine's, and a tab in front unless the
+		 * tab's new tabs float in Peek (`peeks`): the preview says what the click will do.
+		 */
+		const modifiedClickOf = (id: TabId, url: string, keys: LinkKeys) => {
+			const click = linkClickOf(url, keys, linkPlacesOf(id))
+			if (click !== "NewTabFocused" || !keys.shift || !keys.meta || keys.alt) return click
+			const open = tabs.get(id)
+			// The page as it is: asking what a click does must not wake it.
+			const contents = open === undefined ? undefined : live(open)
+			return open !== undefined && contents !== undefined && peeks(open, contents, url) ? "Peek" : click
+		}
+
+		/**
+		 * A link the tab's page clicked with keys Bark answers itself (`link-page.ts`): ⇧ floats it in Peek over
+		 * the tab, ⌥ opens it beside the tab in Split View, and ⌥⌘ in a Little Arc. Where the profile has no such
+		 * place (Private), it is a new tab in front, as the engine's own click would have made it.
+		 */
+		const openModifiedLink = (id: TabId, address: string, keys: LinkKeys) => {
+			const open = tabs.get(id)
+			const url = webAddress(address)?.href
+			// A tab off screen has no pointer over it, nor one under an overlay: the click is not the person's.
+			if (open === undefined || url === undefined || tearingDown() || !linkTabShown(id)) return
+			if (overlays.current() !== null || overlays.exiting()) return
+			const owner = open.profile
+			linkHover = null
+			Match.value(linkClickOf(url, keys, linkPlacesOf(id))).pipe(
+				Match.when("Peek", () => openPeek(owner, url, id)),
+				Match.when("LittleArc", () => openLittleArc(url)),
+				// A new pane at the end of the split, focused, as Arc's ⌥-click opens one.
+				Match.when("SplitView", () => {
+					if (profile.activeTabId !== id) select(id)
+					splitView.withUrl(url, null)
+				}),
+				Match.orElse(() => void openTab(owner, url, true, "Today")),
+			)
+			fitToast()
+			publish()
+		}
+
 		/** The side panel the profile on screen has open, as the UI draws its card and header. */
 		const sidePanelShown = (): SidePanel | null => {
-			const panel = sidePanels.get(profile)
+			const panel = sidePanels.of(profile)
 			if (panel === undefined) return null
 			const { width, height } = window.contentSize()
 			return {
@@ -1134,6 +1804,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				canGoBack: alive && contents.canGoBack(),
 				canGoForward: alive && contents.canGoForward(),
 				toast: little.toast,
+				move: little.move,
 			}
 		}
 
@@ -1152,7 +1823,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return {
 				...library,
 				favorites: library.favorites.map(item),
-				spaces: library.spaces.map((space) => ({ ...space, pinned: space.pinned.map(item) })),
+				spaces: library.spaces.map((space) => ({
+					...space,
+					pinned: space.pinned.map(item),
+					today: space.today.map(item),
+				})),
 				extensions: library.extensions.map((each) => ({
 					...each,
 					icon: iconUrl(each.icon, profile.session),
@@ -1165,11 +1840,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			profiles,
 			tabs,
 			tearingDown,
-			groupOf: (tab) => groupOf(tab),
-			groups: () => groups,
-			setGroups: (next) => {
-				groups = next
-			},
+			groupOf,
+			groups: groups.all,
+			setGroups: groups.set,
 			addTab: (owner, zone, page, index) => addTab(owner, zone, page, index),
 			snapshots,
 		})
@@ -1178,26 +1851,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const saveProfiles = () =>
 			write(profilesFile, encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)))
 
-		const saveLayout = () => write(layoutFile, savedLayout.write(prefs))
+		const saveLayout = () => write(layoutFile, savedLayout.write(prefs()))
+
+		// A launch of a newer release than last ran here says so, as Arc's "Arc updated!" card does.
+		const launched = changedLayout(prefs(), launchedAs(prefs(), desktop.version))
+		if (launched !== undefined) {
+			layoutPrefs.set(launched)
+			saveLayout()
+		}
 
 		/**
 		 * Applies `patch` to the layout and, when it changed anything, sends the UI the state and saves it;
 		 * whether it did, so the caller applies the change to the window too.
 		 */
 		const changeLayout = (patch: Partial<LayoutPrefs>) => {
-			const next = changedLayout(prefs, patch)
+			const next = changedLayout(prefs(), patch)
 			if (next === undefined) return false
-			prefs = next
-			publish()
+			layoutPrefs.set(next)
 			saveLayout()
 			return true
 		}
 
 		/** Puts the chosen icon in the Dock, on macOS, unless the app's own already shows there (`dockIconFile`). */
 		const showAppIcon = () => {
-			if (process.platform !== "darwin") return
+			if (unsupported.includes("AppIcon")) return
 			const file = dockIconFile({
-				icon: prefs.appIcon,
+				icon: prefs().appIcon,
 				scheme: appearance(),
 				changed: dockIconChanged,
 				packaged: desktop.isPackaged,
@@ -1205,33 +1884,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (file !== null && desktop.setDockIcon(join(dockIcons, file))) dockIconChanged = true
 		}
 
-		const { afterAskingAboutDownloads, guardDownloads, requestQuit } = yield* makeQuit({
+		const { afterAskingAboutDownloads, guardDownloads, guardPages, requestQuit } = yield* makeQuit({
 			window,
 			arriving: () => downloads.arriving(),
 			tearingDown,
-			confirmQuit: () => prefs.confirmQuit,
+			confirmQuit: () => prefs().confirmQuit,
 			stopConfirmingQuit: () => void changeLayout({ confirmQuit: false }),
 			hasPrivateProfile: () => profiles.some((each) => each.private),
+			letPagesGo: Effect.suspend(() => letPagesGoForQuit),
+			hasLivePages: () => [...tabs.values()].some((open) => live(open) !== undefined),
+			askingToLeave: () => askingToLeave,
 		})
 
 		const publishing = yield* makeTimer
 		let publishedAt = 0
 		/** The history the palette's view has, by identity: each change makes a new one. */
 		let sentHistory: ReadonlyArray<HistoryEntry> | null = null
+		/** What the palette learned, as its view has it, by identity. */
+		let sentPalette: PaletteMemory | null = null
 
 		const updates = makeUiUpdates()
 		const sendState = () => {
 			if (tearingDown()) return
+			// A send that did not come through `publish` (the archive's) says no stale tab behind either.
+			forgetStaleBehind()
 			publishedAt = performance.now()
+			sendPageMenus()
+			settleFolderPreview()
+			splitView.tellLinks()
+			shortcuts.bindSplitKeys()
 			const snapshot = state()
 			// The icons that state shows are kept; past the limits, the others may go (`favicons.ts`).
 			icons.settle()
 
 			// The palette searches the history, which goes to its view alone, before the state that opens it, and
 			// again only once it changed.
-			if (Overlay.guards.Palette(overlay) && sentHistory !== profile.history) {
+			if (Overlay.guards.Palette(overlays.current()) && sentHistory !== profile.history) {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
+			}
+			if (Overlay.guards.Palette(overlays.current()) && sentPalette !== profile.palette) {
+				sentPalette = profile.palette
+				overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(profile.palette))
 			}
 			const recipients = new Map<Profile, Page[]>([[profile, [ui.page, overlayView.page]]])
 			const add = (owner: Profile, page: Page) => {
@@ -1268,27 +1962,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const publishState = Effect.sync(sendState)
 
 		/** Sends the state to the UI once whatever else is changing now has changed too. */
-		const publish = () =>
-			publishing.startIfIdle(
+		const publish = () => {
+			// At each change, not only each send: a tab chosen and left again before the next send
+			// has still moved on from the one opened behind.
+			forgetStaleBehind()
+			return publishing.startIfIdle(
 				Math.max(0, PUBLISH_INTERVAL_MS - (performance.now() - publishedAt)),
 				publishState,
 			)
-
-		/** The groups as the sidebar shows them: with the tabs still open, in its order, none empty. */
-		const groupsShown = (): Array<TabGroup> =>
-			groups.flatMap((group) => {
-				const [first] = group.tabs
-				const owner = first === undefined ? undefined : tabs.get(first)?.profile
-				const ordered =
-					owner === undefined
-						? []
-						: owner.order.flatMap(({ id }) =>
-								group.tabs.includes(id) && tabs.has(id) ? [id] : [],
-							)
-				return ordered.length === 0 ? [] : [{ ...group, tabs: ordered }]
-			})
-
-		const groupOf = (tab: TabId) => groups.find((group) => group.tabs.includes(tab))
+		}
 
 		/**
 		 * Where ⌘D (or toggling a Favorite) last took each tab out of a zone: its place among that zone's tabs and,
@@ -1306,54 +1988,197 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const placeOf = (id: TabId) => tabs.get(id)?.profile.order.find((placed) => placed.id === id)
 		/**
+		 * Moves the tabs to `target`, another profile, once the person says so. A tab cannot change sessions,
+		 * and each profile keeps its own sign-ins, so its page opens in `target` and is closed here, signed in
+		 * as `target` is or not at all. Bark asks first, every time, since its spaces are its profiles.
+		 * Nothing goes into or out of the Private profile, whose pages are kept nowhere.
+		 * The tabs open at the top of `target`'s Today; `land` follows, and `placed` says it puts them
+		 * somewhere of its own.
+		 */
+		const moveAcross = (
+			ids: ReadonlyArray<TabId>,
+			target: Profile,
+			land: (moved: ReadonlyArray<TabId>) => void = () => {},
+			placed = false,
+		) => {
+			const leaving = ids.flatMap((id) => {
+				const open = tabs.get(id)
+				return open === undefined || open.profile === target ? [] : [open]
+			})
+			const first = leaving[0]
+			const source = first?.profile
+			// Every one checked: none goes out of the Private profile, whichever asks.
+			if (first === undefined || source === undefined || target.private) return
+			if (leaving.some((open) => open.profile.private)) return
+			const what = leaving.length === 1 ? `“${titleOf(first)}”` : `${leaving.length} tabs`
+			const pages = leaving.length === 1 ? "Its page loads" : "Their pages load"
+			// What stays behind, said only where it applies: a split's other tabs, a name or a folder.
+			const going = new Set(leaving.map((open) => open.id))
+			const splitLeft = leaving.some((open) =>
+				splitWith(open.id)?.tabs.some((each) => !going.has(each)),
+			)
+			const placeLeft = leaving.some(
+				(open) => open.name !== null || (parentOf(open.profile.pinnedTree, open.id) ?? null) !== null,
+			)
+			// A Pinned tab or a Favorite moved by a menu or onto an icon goes into Today there.
+			const unpinned = !placed && leaving.some((open) => placeOf(open.id)?.zone !== "Today")
+			const left = [
+				splitLeft &&
+					(leaving.length === 1
+						? " The tabs beside it in Split View stay here."
+						: " The tabs beside them in Split View stay here."),
+				placeLeft && " Names given in Bark and folders stay behind.",
+				unpinned && " Pinned tabs and Favorites go into Today there.",
+			]
+				.filter((each) => each !== false)
+				.join("")
+			void runFork(
+				desktop
+					.ask(window, {
+						kind: "Question",
+						message: `Move ${what} to ${target.name}?`,
+						detail: `${pages} again with ${target.name}’s sign-ins and site data, and may ask you to sign in. Nothing of ${source.name}’s comes along.${left}`,
+						buttons: ["Move", "Cancel"],
+						defaultButton: 0,
+						cancelButton: 1,
+					})
+					.pipe(
+						Effect.map((answer) => {
+							// A profile removed while the question was up takes nothing: the tabs stay where they are.
+							if (answer !== 0 || tearingDown() || !profiles.includes(target)) return
+							// A tab closed while the question was up stays closed.
+							const still = leaving.filter((open) => tabs.get(open.id) === open)
+							// Today opens newest first: the last opened lands on top, so they open in reverse.
+							const moved = still
+								.toReversed()
+								.map((open) => openTab(target, urlOf(open), false, "Today").id)
+								.toReversed()
+							// Moved, not closed: ⇧⌘T would bring them back twice.
+							closeAll(
+								still.map((open) => open.id),
+								false,
+							)
+							if (moved.length > 0) land(moved)
+						}),
+					),
+			)
+		}
+
+		/**
 		 * Moves the tab to `zone` before the tab at `index` there; a tab in a split takes the split with it.
 		 * Within Pinned it lands beside the tab before it, in that tab's folder. A Favorite is never in a
-		 * split, so a tab made one leaves its split instead.
+		 * split, so a tab made one leaves its split instead. With `picks` (the tabs picked with it in the
+		 * sidebar, in their order), every one of them in the tab's profile goes along, next to each other.
 		 */
-		const move = (id: TabId, zone: TabZone, index: number) => {
+		const move = (id: TabId, zone: TabZone, index: number, picks: ReadonlyArray<TabId> = [id]) => {
 			const open = tabs.get(id)
 			const owner = open?.profile
 			if (open === undefined || owner === undefined) return
-			// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen, and
-			// goes back to its page's title.
-			if (zone === "Today" && placeOf(id)?.zone !== "Today") {
-				open.lastShown = clock.currentTimeMillisUnsafe()
-				open.name = null
-				if (renamingTab === id) renamingTab = null
+			const moving = picks.includes(id)
+				? picks.filter((each) => tabs.get(each)?.profile === owner)
+				: [id]
+			// Dropped in the profile on screen after the drag went over to it (held at the sidebar's edge).
+			if (owner !== profile)
+				return moveAcross(
+					moving,
+					profile,
+					(moved) => {
+						const target = tabs.get(moved[0] ?? id)?.profile
+						if (target === undefined) return
+						target.dispatch({ _tag: "Move", ids: moved, zone, index })
+						if (target === profile) showTabs()
+						publish()
+					},
+					true,
+				)
+			moveWithin(owner, moving, zone, index)
+		}
+
+		/** Moves the tabs within `owner`, their own profile, whether or not it is on screen. */
+		const moveWithin = (owner: Profile, ids: ReadonlyArray<TabId>, zone: TabZone, index: number) => {
+			for (const each of ids) {
+				// A Favorite or Pinned tab put in Today starts its time there now, not when it was last seen,
+				// and goes back to its page's title.
+				const tab = tabs.get(each)
+				if (tab === undefined || zone !== "Today" || placeOf(each)?.zone === "Today") continue
+				tab.lastShown = clock.currentTimeMillisUnsafe()
+				tab.unseen = false
+				tab.name = null
+				if (renamingTab === each) renamingTab = null
 			}
 
-			owner.dispatch({ _tag: "Move", id, zone, index })
+			owner.dispatch({ _tag: "Move", ids, zone, index })
 			if (owner === profile) showTabs()
 			publish()
 		}
 
 		/**
-		 * Ends the pages opened from other profiles' Favorites: one that was a Today tab goes back there, and
-		 * one opened only for sharing closes.
+		 * Ends a page opened from another profile's Favorite: one that was a Today tab goes back there, and one
+		 * opened only for sharing closes, through `closeIt`.
 		 */
+		const endShared = (open: OpenTab, closeIt: (id: TabId) => void) => {
+			if (!open.shared) return
+			const { returnToToday } = open.shared
+			moveWithin(open.profile, [open.id], "Today", 0)
+			if (!returnToToday) closeIt(open.id)
+		}
+
 		const stopSharing = () => {
-			for (const open of tabs.values()) {
-				if (!open.shared) continue
-				const { returnToToday } = open.shared
-				move(open.id, "Today", 0)
-				if (!returnToToday) closeAsking(open.id, true)
-			}
+			for (const open of tabs.values()) endShared(open, (id) => closeAsking(id, true))
 		}
 
 		/** Keeps the pages opened from a Favorite that is gone, as Today tabs: they may be in use. */
 		const releaseShared = (from: string) => {
-			for (const open of tabs.values()) if (open.shared?.from === from) move(open.id, "Today", 0)
+			for (const open of tabs.values())
+				if (open.shared?.from === from) moveWithin(open.profile, [open.id], "Today", 0)
+		}
+
+		/**
+		 * Puts the tabs, all of one profile, before the one at `index` in the shared grid. In their own profile
+		 * they go before the Favorite of that profile's that follows them here.
+		 */
+		const placeInSharedGrid = (ids: ReadonlyArray<TabId>, index: number) => {
+			const moving = ids.flatMap((id) => tabs.get(id) ?? [])
+			const owner = moving[0]?.profile
+			if (owner === undefined) return
+			const grid = sharedGrid()
+			const rest = grid.filter((open) => !moving.includes(open))
+			const at = grid.slice(0, Math.max(0, index)).filter((open) => !moving.includes(open)).length
+			const next = rest.slice(at).find((open) => open.profile === owner)
+			const place = owner.order
+				.filter((row) => row.zone === "Favorite" && !ids.includes(row.id))
+				.findIndex((row) => row.id === next?.id)
+			moveWithin(owner, ids, "Favorite", place < 0 ? Infinity : place)
+			changeLayout({ favoriteOrder: rest.toSpliced(at, 0, ...moving).map(favoriteKeyOf) })
+		}
+
+		/**
+		 * A drop on the shared grid. A Favorite of any profile moves within it; any other tab becomes a Favorite
+		 * of the profile on screen, which one of another profile's moves to first, once the person says so.
+		 */
+		const moveSharedFavorite = (id: TabId, index: number, picks: ReadonlyArray<TabId> = [id]) => {
+			const open = tabs.get(id)
+			if (!sharesFavorites() || !open || open.profile.private || open.shared) return
+			if (open.profile === profile || placeOf(id)?.zone === "Favorite") {
+				const own = picks.filter((each) => tabs.get(each)?.profile === open.profile)
+				return placeInSharedGrid(own.includes(id) ? own : [id], index)
+			}
+			moveAcross(
+				picks.includes(id) ? picks : [id],
+				profile,
+				(moved) => placeInSharedGrid(moved, index),
+				true,
+			)
 		}
 
 		/**
 		 * Shows another profile's Favorite in the active one, in a page of its own with that profile's session:
-		 * the page it opened before, else a Today tab already there, else a new one.
+		 * the page it opened before, else a Today tab already there, else a new one, at the Favorite's own page.
 		 */
 		const openSharedFavorite = (id: TabId) => {
 			const source = tabs.get(id)
 			if (
-				!prefs.shareFavorites ||
-				profile.private ||
+				!sharesFavorites() ||
 				!source ||
 				source.profile.private ||
 				source.profile === profile ||
@@ -1362,79 +2187,50 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 				return
 			const from = favoriteKeyOf(source)
+			const replaced = profile.activeTabId
 			const existing = profile.order.find((row) => tabs.get(row.id)?.shared?.from === from)
-			if (existing) return select(existing.id)
-			const url = urlOf(source)
+			if (existing) {
+				select(existing.id)
+				pressedChoice =
+					replaced === null || replaced === existing.id
+						? null
+						: { id, shown: existing.id, replaced }
+				return
+			}
+			const page = source.pin ?? {
+				url: urlOf(source),
+				title: titleOf(source),
+				favicon: source.favicon,
+			}
 			// Reuse a standalone Today page without disturbing groups, splits or pins.
 			const match = profile.order.find((row) => {
 				const open = tabs.get(row.id)
 				return (
 					row.zone === "Today" &&
 					open &&
-					urlOf(open) === url &&
+					urlOf(open) === page.url &&
 					!groupOf(row.id) &&
 					!splitWith(row.id)
 				)
 			})
 			const local =
 				(match && tabs.get(match.id)) ??
-				addTab(profile, "Favorite", { url, title: titleOf(source), favicon: source.favicon })
+				addTab(profile, "Favorite", { url: page.url, title: page.title, favicon: page.favicon })
 			local.shared = { from, returnToToday: match !== undefined }
-			if (match) move(local.id, "Favorite", Infinity)
+			if (match) moveWithin(profile, [local.id], "Favorite", Infinity)
 			select(local.id)
+			if (replaced !== null)
+				pressedChoice = {
+					id,
+					shown: local.id,
+					replaced,
+					undo: () => endShared(local, (each) => close(each, false)),
+				}
 		}
 
 		/** Selects a tab of `tabsShown`, which may be another profile's Favorite. */
 		const selectShown = (id: TabId) =>
 			tabs.get(id)?.profile === profile ? select(id) : openSharedFavorite(id)
-
-		/** The profile a Pinned folder is in. */
-		const folderOwner = (id: FolderId) =>
-			profiles.find((each) => findFolder(each.pinnedTree, id) !== undefined)
-
-		/** Changes the profile's Pinned tree, and the order with it. */
-		const changePinned = (
-			owner: Profile,
-			change: (tree: PinnedTree) => PinnedTree,
-			pin?: ReadonlyArray<TabId>,
-		) => {
-			owner.dispatch({ _tag: "SetPinned", tree: change(owner.pinnedTree), pin })
-			publish()
-		}
-
-		/**
-		 * Pins the tab into `folder` (the top for `null`) before the child at `index` there, counted without
-		 * the tab itself; a tab already Pinned moves there. A folder of another profile leaves it be.
-		 */
-		const movePinnedTab = (id: TabId, folder: FolderId | null, index: number) => {
-			const owner = tabs.get(id)?.profile
-			if (owner === undefined) return
-			if (folder !== null && findFolder(owner.pinnedTree, folder) === undefined) return
-			// A split goes as one, its tabs one after another.
-			const together = splitWith(id)?.tabs ?? [id]
-			changePinned(
-				owner,
-				(tree) =>
-					together.reduce(
-						(next, each, at) => insertNode(next, folder, index + at, tabNode(each)),
-						together.reduce((next, each) => removeNode(next, each).tree, tree),
-					),
-				together,
-			)
-		}
-
-		const moveFolder = (id: FolderId, parent: FolderId | null, index: number) => {
-			const owner = folderOwner(id)
-			if (owner === undefined) return
-			changePinned(owner, (tree) => moveNode(tree, id, parent, index))
-		}
-
-		/** Starts editing the folder's name in the sidebar, which takes the keyboard for it. */
-		const renameFolderLater = (id: FolderId | null) => {
-			renamingFolder = id
-			if (id !== null) ui.page.focus()
-			publish()
-		}
 
 		/** Starts editing the Favorite or Pinned tab's name in the sidebar, which takes the keyboard for it. */
 		const renameTabLater = (id: TabId) => {
@@ -1455,243 +2251,122 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/**
-		 * Shows `id` in Split View beside the active tab, at the page's `side`: joining the active tab's split,
-		 * or making one with it, and focused. It leaves any other split it was in, and comes next to the
-		 * split's other tabs in the sidebar, in their zone; already in the split, it moves to that side.
-		 * Favorites, another profile's tabs and a fifth tab are refused.
-		 */
-		const splitWithTab = (id: TabId, side: SplitSide) => {
-			endTabDrag()
-			if (profile.dispatch({ _tag: "Split", id, side, splitId: SplitId.make(randomUUID()) })) select(id)
-		}
-
-		/** Opens the typed address or search in a new tab at the right of the active tab's split. */
-		const splitWithNewTab = (input: string) => {
-			if (openedSettingsPage(input)) return
-			const anchor = profile.activeTabId
-			const zone = anchor === null ? undefined : placeOf(anchor)?.zone
-			const full = anchor !== null && (splitWith(anchor)?.tabs.length ?? 1) >= MAX_SPLIT_TABS
-			// With nothing to split, or no room, it is a new tab like any other.
-			if (zone === undefined || zone === "Favorite" || full) {
-				openTab(profile, resolve(input), true, "Today")
-				return
-			}
-			splitWithTab(addTab(profile, zone, { url: resolve(input) }).id, "Right")
-		}
-
-		/** Ends the split: its tabs are rows of their own again, and the focused one stays on screen. */
-		const separateSplit = (owner: Profile, id: SplitId) => {
-			owner.dispatch({ _tag: "Separate", id })
-			if (owner === profile) showTabs()
-			publish()
-		}
-
-		const resizeSplit = (id: SplitId, sizes: ReadonlyArray<number>) => {
-			for (const owner of profiles) owner.dispatch({ _tag: "Resize", id, sizes })
-			layout()
-			publish()
-		}
+		/** Split View (`browser/split-view.ts`). */
+		const splitView = makeSplitView({
+			profile: () => profile,
+			profiles,
+			tabs,
+			tabIdOf: ({ page }) => tabIdOf(page),
+			tearingDown,
+			now: () => clock.currentTimeMillisUnsafe(),
+			overlays,
+			fullScreenTab: () => fullScreenTab,
+			isShown: (id) => isShown(id),
+			placeOf,
+			splitWith: (id) => splitWith(id),
+			pageBounds: () => {
+				const { width, height } = window.contentSize()
+				return views.geometry(width, height).page
+			},
+			select: (id) => select(id),
+			focusPane: (id) => focusPane(id),
+			closeAsking: (id, reopenable) => closeAsking(id, reopenable),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			addTab: (owner, zone, url) => addTab(owner, zone, { url }),
+			openedSettingsPage: (input) => openedSettingsPage(input),
+			resolve,
+			forgetDrag,
+			showTabs: () => showTabs(),
+			layout: () => layout(),
+			runFork,
+			publish,
+		})
+		const endTabDrag = splitView.endDrag
 
 		/**
 		 * A tab dragged in the sidebar can be dropped on the page's edges to show it in Split View there, when
 		 * there is a page to split it with: the overlay's view lays drop targets over the page until the drag
 		 * ends. Favorites stay out of splits, and a page in its own full screen is left alone.
 		 */
+		/**
+		 * The tab a press in the sidebar chose as it went down, and the tab it replaced: until the next choice
+		 * of any tab, however it is made (`select` forgets it), a drag of it from that press is a drag of a tab
+		 * in the background, so it takes the choice back. `shown` is the tab the press put on screen, which for
+		 * another profile's Favorite is this one's page for it, and `undo` ends that page if the press opened it.
+		 */
+		let pressedChoice: {
+			readonly id: TabId
+			readonly shown: TabId
+			readonly replaced: TabId
+			readonly undo?: () => void
+		} | null = null
+
+		const selectTab = (id: TabId, pressed: boolean) => {
+			const replaced = profile.activeTabId
+			const same = tabs.get(id)?.profile === profile
+			select(id)
+			pressedChoice =
+				pressed && same && replaced !== null && replaced !== id ? { id, shown: id, replaced } : null
+		}
+
 		const beginTabDrag = (id: TabId) => {
+			draggedFrom = tabs.get(id)?.profile ?? null
+			draggedTab = id
+			const choice = pressedChoice
+			pressedChoice = null
+			// Only while the pressed tab is still the one shown: left for another since, by the keyboard or a
+			// link, there is nothing of the press's to take back.
+			if (choice?.id === id && profile.activeTabId === choice.shown && tabs.has(choice.replaced)) {
+				select(choice.replaced)
+				choice.undo?.()
+			}
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
-			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
+			if (overlays.current() !== null || fullScreenTab !== null || anchor === undefined) return
 			if (tabs.get(id)?.profile !== profile || (shown.length === 1 && anchor === id)) return
 			if (placeOf(id)?.zone === "Favorite" || placeOf(anchor)?.zone === "Favorite") return
-			openOverlay(Overlay.cases.SplitDrop.make({ tab: id }), false)
+			openOverlay(Overlay.cases.SplitDrop.make({ tab: id, target: null }), false)
 		}
 
-		/** The drag is over: the drop targets go at once, with no exit to play. */
-		const endTabDrag = () => {
-			if (!Overlay.guards.SplitDrop(overlay)) return
-			overlayDeadline.cancel()
-			overlay = null
-			overlayExiting = false
-
-			layout()
-			publish()
-		}
-
-		/**
-		 * Makes an empty folder in `parent` (the top for `null`) before the child at `index`, holding
-		 * `tabs` (Pinned there, in order), and edits its name.
-		 */
-		const createFolder = (
-			owner: Profile,
-			parent: FolderId | null,
-			index: number,
-			add: ReadonlyArray<TabId>,
-		): FolderId => {
-			const id = FolderId.make(randomUUID())
-			const mine = add.filter((tab) => tabs.get(tab)?.profile === owner)
-			changePinned(
-				owner,
-				(tree) => {
-					const rest = mine.reduce((each, tab) => removeNode(each, tab).tree, tree)
-					return insertNode(rest, parent, index, folderNode(id, NEW_FOLDER_NAME, mine.map(tabNode)))
-				},
-				mine,
-			)
-			renameFolderLater(id)
-			return id
-		}
-
-		/** Folds the Pinned tab `at` and `add` into a new folder where `at` is, as a drop of one on the other does. */
-		const createFolderAt = (at: TabId, add: TabId) => {
-			const owner = tabs.get(at)?.profile
-			if (owner === undefined || at === add || tabs.get(add)?.profile !== owner) return
-			if (placeOf(at)?.zone !== "Pinned") return
-			const tree = removeNode(owner.pinnedTree, add).tree
-			const parent = parentOf(tree, at) ?? null
-			const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-			createFolder(
-				owner,
-				parent,
-				siblings.findIndex((node) => node.id === at),
-				[at, add],
-			)
-		}
-
-		/** A new empty folder at the top of the profile on screen's Pinned tabs. */
-		const newFolder = () => createFolder(profile, null, 0, [])
-
-		const renameFolder = (id: FolderId, name: string) => {
-			if (renamingFolder === id) renamingFolder = null
-			const owner = folderOwner(id)
-			const trimmed = name.trim().slice(0, FOLDER_NAME_MAX)
-			if (owner === undefined || trimmed === "") return publish()
-			changePinned(owner, (tree) => mapFolder(tree, id, (folder) => ({ ...folder, name: trimmed })))
-		}
-
-		const toggleFolderCollapsed = (id: FolderId) => {
-			const owner = folderOwner(id)
-			if (owner === undefined) return
-			changePinned(owner, (tree) =>
-				mapFolder(tree, id, (folder) => ({ ...folder, collapsed: !folder.collapsed })),
-			)
-		}
-
-		/** Takes the folder away; what it held stays Pinned where it was, or is closed with it. */
-		const removeFolder = (id: FolderId, closeTabs: boolean) => {
-			const owner = folderOwner(id)
-			const folder = owner === undefined ? undefined : findFolder(owner.pinnedTree, id)
-			if (owner === undefined || folder === undefined) return
-			// Closed first, so they never show outside the folder on the way.
-			if (closeTabs) for (const tab of pinnedTabsOf(folder.children)) close(tab, true)
-			changePinned(owner, (tree) => (closeTabs ? removeNode(tree, id).tree : dissolveFolder(tree, id)))
-			// The folder being named may have been this one or inside it.
-			if (renamingFolder !== null && folderOwner(renamingFolder) === undefined) renamingFolder = null
-		}
-
-		/** A folder's name with the folders it is in, for menus: `Work › Docs`. */
-		const folderPath = (tree: PinnedTree, id: FolderId): string => {
-			const folder = findFolder(tree, id)
-			const parent = parentOf(tree, id) ?? null
-			const name = folder?.name ?? ""
-			return parent === null ? name : `${folderPath(tree, parent)} › ${name}`
-		}
-
-		const folderMenu = (id: FolderId, x: number, y: number) => {
-			const owner = folderOwner(id)
-			const folder = owner === undefined ? undefined : findFolder(owner.pinnedTree, id)
-			if (owner === undefined || folder === undefined) return
-			const count = pinnedTabsOf(folder.children).length
-			showMenu(
-				"Folder",
-				[
-					MenuItem.Action({ label: "Rename Folder…", run: () => renameFolderLater(id) }),
-					MenuItem.Action({
-						label: folder.collapsed ? "Expand Folder" : "Collapse Folder",
-						run: () => toggleFolderCollapsed(id),
-					}),
-					MenuItem.Action({
-						label: "New Folder Inside",
-						run: () => {
-							if (folder.collapsed) toggleFolderCollapsed(id)
-							createFolder(owner, id, 0, [])
-						},
-					}),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Remove Folder, Keep Tabs",
-						run: () => removeFolder(id, false),
-					}),
-					MenuItem.Action({
-						label:
-							count === 1 ? "Delete Folder and Its Tab" : `Delete Folder and Its ${count} Tabs`,
-						enabled: count > 0,
-						run: () => removeFolder(id, true),
-					}),
-				],
-				x,
-				y,
-			)
-		}
-
-		/**
-		 * Puts tabs in the group, out of any other, and moves them together in Today: after the group's
-		 * last tab, or to the top of Today for a new group. Tabs of another profile than the group's stay
-		 * out.
-		 */
-		const addToGroup = (id: GroupId, add: ReadonlyArray<TabId>) => {
-			const group = groups.find((each) => each.id === id)
-			if (group === undefined) return
-			const lead = group.tabs[0] ?? add[0]
-			const owner = lead === undefined ? undefined : tabs.get(lead)?.profile
-			if (owner === undefined) return
-			const joining = add.filter((tab) => tabs.get(tab)?.profile === owner && !group.tabs.includes(tab))
-			// A group's tabs are Today rows of their own: a tab joining one leaves its split.
-			owner.dispatch({ _tag: "Group", joining, members: group.tabs })
-			groups = groups.map((each) =>
-				each.id === id
-					? { ...each, tabs: [...each.tabs, ...joining] }
-					: { ...each, tabs: each.tabs.filter((tab) => !joining.includes(tab)) },
-			)
-			if (owner === profile) showTabs()
-			publish()
-		}
-
-		const createGroup = (name: string, color: GroupColor, add: ReadonlyArray<TabId>): GroupId => {
-			const id = GroupId.make(randomUUID())
-			groups = [...groups, { id, name, color, collapsed: false, tabs: [] }]
-			addToGroup(id, add)
-			publish()
-			return id
-		}
-
-		const ungroup = (remove: ReadonlyArray<TabId>) => {
-			for (const id of remove) {
-				const owner = tabs.get(id)?.profile
-				if (owner) tabPersistence.changed(owner)
-			}
-			groups = groups.map((each) => ({
-				...each,
-				tabs: each.tabs.filter((tab) => !remove.includes(tab)),
-			}))
-			publish()
-		}
-
-		const toggleGroupCollapsed = (id: GroupId) => {
-			const first = groups.find((group) => group.id === id)?.tabs[0]
-			const owner = first && tabs.get(first)?.profile
-			if (owner) tabPersistence.changed(owner)
-			groups = groups.map((each) => (each.id === id ? { ...each, collapsed: !each.collapsed } : each))
-			publish()
-		}
-
-		/** Closes the group and its tabs; `reopenable` says whether ⇧⌘T brings them back. */
-		const closeGroup = (id: GroupId, reopenable: boolean) => {
-			const group = groups.find((each) => each.id === id)
-			groups = groups.filter((each) => each.id !== id)
-			for (const tab of group?.tabs ?? []) close(tab, reopenable)
-			publish()
-		}
+		/** The sidebar's and the site controls' own menus (`browser/tab-menus.ts`). */
+		const tabMenus = makeTabMenus({
+			tabs,
+			profiles,
+			current: () => profile,
+			active: () => active(),
+			showMenu,
+			closeOverlay,
+			showToast: (kind) => showToast(kind),
+			copy: (text) => desktop.writeText(text),
+			runFork: (effect) => runFork(effect),
+			publish,
+			viewsSource: !unsupported.includes("ViewSource"),
+			placeOf: (id) => placeOf(id),
+			splitWith: (id) => splitWith(id),
+			isShown: (id) => isShown(id),
+			select: (id) => select(id),
+			move: (id, zone, index) => move(id, zone, index),
+			moveAcross: (ids, target, land) => moveAcross(ids, target, land),
+			movePinnedTab: (id, folder, index) => pinnedFolders.moveTab(id, folder, index),
+			createFolder: pinnedFolders.create,
+			folderOwner: pinnedFolders.ownerOf,
+			renameFolderLater: pinnedFolders.renameLater,
+			toggleFolderCollapsed: pinnedFolders.toggleCollapsed,
+			removeFolder: pinnedFolders.remove,
+			renameTabLater: (id) => renameTabLater(id),
+			tabChanged: (owner) => tabPersistence.changed(owner),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			closeAsking: (id, reopenable) => closeAsking(id, reopenable),
+			archive: (owner, ids, reason, reopenable) => archive(owner, ids, reason, reopenable),
+			splitWithTab: (id, side) => splitView.withTab(id, side),
+			separateSplit: (owner, id) => splitView.separate(owner, id),
+			swapPanes: (a, b) => splitView.swap(a, b),
+			clearSiteData: (contents) => clearSiteData(contents),
+			savePermissions: (next) => sitePermissions.save(next),
+			zoomSite: (direction) => zoomSite(direction),
+			stopWatchingRedirects: (contents) => linkRouting.stopWatchingPage(contents),
+			toggleSidebar: () => toggleSidebar(),
+		})
 
 		/** The tab on screen, which is the active profile's active tab: in a split, its focused pane. */
 		const shownTab = () => (profile.activeTabId === null ? undefined : tabs.get(profile.activeTabId))
@@ -1712,95 +2387,96 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			window,
 			ui,
 			overlayView,
-			() => ({
-				shown: shownTabs(),
-				active: profile.activeTabId,
-				split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
-				fullScreen: fullScreenTab,
-				driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
-				sidePanel: sidePanels.get(profile)?.view,
-				peek: peek?.view,
-				overlayShown: overlay !== null || overlayExiting || overlayFits === "Toast",
-				overlayFits,
-				splitDrop: Overlay.guards.SplitDrop(overlay),
-				findTab: finding?.tab ?? null,
-				cornerToast: toastInCorner,
-				left: tabLeft,
-				addressBar: prefs.addressBar,
-			}),
+			() => {
+				const preview = linkHoverShown()
+				return {
+					shown: shownTabs(),
+					active: profile.activeTabId,
+					split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
+					fullScreen: fullScreenTab,
+					driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
+					sidePanel: sidePanels.of(profile)?.view,
+					peek: peekCard.current()?.view,
+					popup: extensionPopups.view(),
+					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
+					overlayShown:
+						overlays.current() !== null ||
+						overlays.exiting() ||
+						(!desktop.nativeToasts &&
+							(overlays.fits() === "Toast" || (overlays.fits() === "LinkPreview" && preview))),
+					overlayFits: overlays.fits(),
+					linkPreview: linkPreviewShown,
+					splitDrop: Overlay.guards.SplitDrop(overlays.current()),
+					findTab: find.tab(),
+					cornerToast: toasts.inCorner(),
+					left: sidebar.left(),
+					addressBar: prefs().addressBar,
+					square: squarePage(window.isFullScreen(), prefs().sidebarVisible),
+				}
+			},
 			{
 				hide: (tab) => hide(tab),
 				show: (tab) => {
 					const view = tab.view ?? wake(tab)
-					view.page.freezing?.resume()
-					tab.lastShown = clock.currentTimeMillisUnsafe()
+					thaw(view.page)
+					tab.lastShown = tab.shownAt = clock.currentTimeMillisUnsafe()
+					tab.unseen = false
+					tab.refusedAt = null
+					sessionTabs.add(tab.id)
 					tabPersistence.changed(tab.profile)
-					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
+					floatingVideos.land(tab.id, view.page)
 				},
 				publish,
 				closing: tearingDown,
 			},
 		)
-		const { layout, showTabs } = views
-
-		const stopAnimation = () => {
-			if (animation !== undefined) clearInterval(animation)
-			animation = undefined
+		const { showTabs } = views
+		/** Where Peek's page is, over the window (`peekBounds`). */
+		const peekPlace = () => {
+			const { width, height } = window.contentSize()
+			return peekBounds(views.geometry(width, height).page).page
+		}
+		// Whatever moves the pages moves what lies whole over the floating sidebar too (`FloatingCover.whole`).
+		const layout = () => {
+			views.layout()
+			floatingSidebar.resized()
 		}
 
-		/**
-		 * Slides the tab's left edge to `target` on the curve the UI's CSS slides the sidebar on, from
-		 * wherever it is, so a second Cmd+S mid-way turns it around smoothly.
-		 */
-		const animateTabLeft = (target: number) => {
-			stopAnimation()
-			const from = tabLeft
-			const start = performance.now()
-			animation = setInterval(() => {
-				if (tearingDown()) return stopAnimation()
-				const progress = Math.min(1, (performance.now() - start) / SIDEBAR_ANIMATION_MS)
-				tabLeft = from + (target - from) * sidebarEasing(progress)
-				// Only the tab moves: the UI's and the overlay's views keep their bounds.
-				views.slide()
-				if (progress === 1) stopAnimation()
-			}, 1000 / 120)
-		}
+		const dismissExtensionPopup = extensionPopups.dismiss
 
-		/** Moves navigation and the address to `place`, clamping `Unified` off macOS. */
-		const setAddressBar = (place: AddressBarPlace) => {
-			if (!changeLayout({ addressBar: normalizeAddressBar(place, allowUnified) })) return
-			window.setButtonsVisible(buttonsVisible())
-			layout()
-			// The top bar takes the page's colour: the pages on screen are looked at again at once.
-			if (prefs.addressBar === "TopBar")
-				void runFork(Effect.forEach(shownTabs(), sampleEdge, { discard: true }))
-		}
-
-		/** Cycles through the available address bar layouts for this platform. */
-		const switchAddressBar = () => setAddressBar(nextAddressBar(prefs.addressBar, allowUnified))
-
-		const toggleSidebar = () => {
-			void changeLayout({ sidebarVisible: !prefs.sidebarVisible })
-			window.setButtonsVisible(buttonsVisible())
-			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : CONTENT_INSET)
-		}
-
-		/**
-		 * A drag of the sidebar's edge stops a show or hide in progress. The page stays where it is in the
-		 * window's views: macOS sends the whole drag to the view it started in, the UI's, even over the page.
-		 */
-		const beginResize = () => stopAnimation()
-
-		const resize = (width: number) => {
-			if (!prefs.sidebarVisible) return
-			// Saved once the drag ends (`endResize`).
-			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
-			tabLeft = prefs.sidebarWidth
-			layout()
-			publish()
-		}
-
-		const endResize = () => saveLayout()
+		/** The sidebar's place and the tab's left edge (`browser/sidebar.ts`). */
+		const sidebar = makeSidebar({
+			prefs: layoutPrefs,
+			changeLayout,
+			saveLayout,
+			allowUnified,
+			isFullScreen: () => window.isFullScreen(),
+			placeButtons: () => window.setButtonsVisible(buttonsVisible()),
+			layout,
+			slide: () => views.slide(),
+			// The preview sits in the page's corner, which the sidebar moved.
+			settled: () => {
+				if (linkHover !== null) fitToast()
+			},
+			prefersReducedMotion: () => desktop.prefersReducedMotion(),
+			animate: desktop.animateSidebar,
+			runFork: (effect) => runFork(effect),
+			closeFolderPreview: () => closeIfShowing("FolderPreview"),
+			dockFloating: () => floatingSidebar.dock(),
+			overlayOpen: () => overlays.current() !== null,
+			showTip: () => {
+				// It names Toggle Sidebar's keys as the person bound them, or none if they took them away.
+				const keys = shortcutOf("ToggleSidebar", shortcuts.current())
+				showToast("HidSidebar", keys === null ? {} : { keys })
+			},
+			sampleShown: () => void runFork(Effect.forEach(shownTabs(), sampleEdge, { discard: true })),
+			tearingDown,
+		})
+		const stopAnimation = sidebar.stop
+		const setAddressBar = sidebar.setAddressBar
+		const switchAddressBar = sidebar.switchAddressBar
+		const squareChanged = sidebar.squareChanged
+		const toggleSidebar = sidebar.toggle
 
 		/**
 		 * Selects the tab, switching to its profile first when it is another's. A tab in a split brings the
@@ -1809,21 +2485,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const select = (id: TabId) => {
 			const next = tabs.get(id)
 			if (next === undefined) return
+			pressedChoice = null
 			// The find bar searches one page, so it closes when another is shown, as Arc's does.
-			if (finding?.tab !== id) closeIfShowing("Find")
+			if (find.tab() !== id) closeIfShowing("Find")
+			if (profile.activeTabId !== id) dismissExtensionPopup()
 			// Peek floats over the tab it was opened from; going to another tab leaves it.
 			closeIfShowing("Peek")
+			// The pointer is over the tab it moves to, which says so when it moves.
+			if (linkHover !== null && linkHover.tab !== id) linkHover = null
 			// Another tab selected, a pane's own full screen ends, as a tab's does when it is left.
 			const full = fullScreenTab === null || fullScreenTab === id ? undefined : tabs.get(fullScreenTab)
 			const fullContents = full === undefined ? undefined : live(full)
 			if (fullContents !== undefined) void runFork(exitPageFullScreen(fullContents))
 			if (profile !== next.profile) showProfile(next.profile)
+			if (profile.activeTabId !== id) noteTabSwitch(profile, id)
 			profile.dispatch({ _tag: "Select", id })
 			showTabs()
 			const view = next.view ?? wake(next)
 			profile.session.extensions.tabSelected(view.page)
 			// The prompt and the page's drop targets leave the keyboard to the page; anything else over it keeps it.
-			if (overlay === null || leavesPageFocused(overlay)) view.page.focus()
+			const over = overlays.current()
+			if (over === null || leavesPageFocused(over)) view.page.focus()
 			// A request the tab made in the background is asked now that it shows.
 			syncPrompt()
 			publish()
@@ -1838,67 +2520,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open = tabs.get(id)
 			const contents = open === undefined ? undefined : live(open)
 			if (open === undefined || contents === undefined) return
-			if (finding?.tab !== id) closeIfShowing("Find")
+			if (find.tab() !== id) closeIfShowing("Find")
 			profile.dispatch({ _tag: "Select", id })
-			open.lastShown = clock.currentTimeMillisUnsafe()
+			open.lastShown = open.shownAt = clock.currentTimeMillisUnsafe()
+			open.unseen = false
+			sessionTabs.add(id)
 			profile.session.extensions.tabSelected(contents)
 			// A request the pane made while another had the focus is asked now.
 			syncPrompt()
 			publish()
 		}
 
-		/**
-		 * Floats the tab's video playing with sound in Picture in Picture, to come back when it is seen again.
-		 * The page answers a moment later: when the tab is back in sight by then (a quick ⌘-Tab there and
-		 * back, a tab left and selected again), the video comes straight back rather than floating over it.
-		 */
-		const floatVideo = (id: TabId, contents: Page) =>
-			engine.capabilities.pictureInPicture &&
-			void runFork(
-				autoPictureInPicture(contents).pipe(
-					Effect.flatMap((result) => {
-						if (result !== "Entered") return Effect.void
-						if (!appLeft && isShown(id) && !tearingDown())
-							return Effect.asVoid(exitPictureInPicture(contents))
-						autoPictured.add(id)
-						return Effect.void
-					}),
-				),
-			)
-
-		/**
-		 * Bark left for another app, minimized or hidden: the video playing in a tab on screen floats on, as
-		 * it does when the tab is left for another.
-		 */
-		const floatShownVideos = () => {
-			if (tearingDown()) return
-			appLeft = true
-			for (const each of shownTabs()) {
-				const contents = live(each)
-				if (contents !== undefined) floatVideo(each.id, contents)
-			}
-		}
-
-		/** Back in the window, the videos that floated as Bark was left come back to their tabs on screen. */
-		const landShownVideos = () => {
-			if (tearingDown()) return
-			appLeft = false
-			for (const each of shownTabs()) {
-				const contents = live(each)
-				if (contents !== undefined && autoPictured.delete(each.id))
-					void runFork(exitPictureInPicture(contents))
-			}
-		}
-
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
-			shown.lastShown = clock.currentTimeMillisUnsafe()
+			shown.lastShown = shown.shownAt = clock.currentTimeMillisUnsafe()
+			shown.unseen = false
+			// Out of sight, its page has no pointer over it.
+			if (linkHover?.tab === shown.id) linkHover = null
 			tabPersistence.changed(shown.profile)
 			const contents = live(shown)
 			if (contents !== undefined) {
-				// Its full screen ends with it, and the video it was playing floats on, as in Arc.
+				// Its full screen ends with it, and the video it was playing floats on, as in Arc: not for another
+				// profile, Arc's space, where the tab stays playing as it does for another app.
 				if (shown.id === fullScreenTab) void runFork(exitPageFullScreen(contents))
-				floatVideo(shown.id, contents)
+				floatingVideos.left(shown.id, contents)
 			}
 			// A tab an agent drives stays in the window, under the one shown, so it keeps rendering.
 			if (shown.view === null || isDriven(shown.id)) return
@@ -1927,7 +2572,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const view = open.view
 			// Only the top bar is drawn in the page's colour.
 			if (
-				prefs.addressBar !== "TopBar" ||
+				prefs().addressBar !== "TopBar" ||
 				view === null ||
 				open.waking !== null ||
 				open.problem !== null
@@ -1949,6 +2594,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Effect.catchTag("CaptureFailed", () => Effect.void),
 			)
 		}
+
+		/** Waits for the page to finish or stop loading, as it next does; at once for a page already gone. */
+		const loadEnded = (contents: Page) =>
+			contents.events.pipe(
+				Stream.filter((event) => event._tag === "FinishedLoad" || event._tag === "StoppedLoading"),
+				Stream.runHead,
+				Effect.asVoid,
+			)
 
 		/** `sampleEdge` a moment from now, once what changed in the page has drawn. */
 		const sampleEdgeSoon = (open: OpenTab) =>
@@ -1992,8 +2645,65 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const isDriven = (id: TabId) => agent.driving.includes(id)
 
-		/** Which page opened each tab or popup window, for a download in it to count as its opener's. */
+		/**
+		 * Which page opened each tab or popup window, for a download in it to count as its opener's, and for Back
+		 * on a tab a link opened to return to it (`referrerOf`).
+		 */
 		const openers = new Map<TabId, TabId>()
+
+		/**
+		 * The tabs Back is closing to their referrer (`goBackIn`), by the tab to show as they go: a page that
+		 * asked to stay was shown again for its question, and on Leave its referrer comes back, not the next tab.
+		 */
+		const backingTo = new Map<TabId, TabId>()
+
+		/**
+		 * The tab a link opened this one from, while it is open in the same profile: Back returns there once the
+		 * page has nothing behind it. Never another profile's, so nothing crosses into or out of Private.
+		 */
+		const referrerOf = (open: OpenTab): OpenTab | undefined => {
+			const from = openers.get(open.id)
+			const referrer = from === undefined ? undefined : tabs.get(from)
+			return referrer !== undefined && referrer !== open && referrer.profile === open.profile
+				? referrer
+				: undefined
+		}
+
+		/**
+		 * Whether the tab's page has an entry behind it: the live page's word, or, while a woken page is still
+		 * restoring (when it says it has none) or asleep, the history kept for it.
+		 */
+		const pageCanGoBack = (open: OpenTab) =>
+			live(open)?.canGoBack() === true || ((open.committed ?? open.history)?.index ?? 0) > 0
+
+		/** What Back does on the tab (`backStep`): its page's own history, its referrer, or nothing. */
+		const backStepOf = (open: OpenTab, canGoBack: boolean) =>
+			backStep({
+				canGoBack,
+				hasReferrer: referrerOf(open) !== undefined,
+				today: placeOf(open.id)?.zone === "Today",
+				inSplit: splitWith(open.id) !== undefined,
+			})
+
+		/**
+		 * Back on the tab: its page goes back, or the tab closes to the one its link was clicked in. The referrer
+		 * is shown first, so no other tab is woken in between, and the page may still ask to stay ("Leave
+		 * site?"), as for ⌘W; `reopenable` as `close` has it.
+		 */
+		const goBackIn = (open: OpenTab, reopenable: boolean) => {
+			Match.value(backStepOf(open, pageCanGoBack(open))).pipe(
+				Match.when("History", () => live(open)?.goBack()),
+				Match.when("Referrer", () => {
+					const referrer = referrerOf(open)
+					if (referrer === undefined) return
+					select(referrer.id)
+					backingTo.set(open.id, referrer.id)
+					closeAsking(open.id, reopenable)
+				}),
+				Match.when("None", () => undefined),
+				Match.exhaustive,
+			)
+		}
 
 		/** Whether an agent drives the page, or a page that opened it (a link to a new tab, a popup). */
 		/** Which tab opened each popup window (an OAuth sign-in, a payment sheet), by its page. */
@@ -2018,7 +2728,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined) return
 			const view = open.view ?? (rendering ? wake(open) : null)
 			if (view === null) return
-			if (rendering) view.page.freezing?.resume()
+			if (rendering) thaw(view.page)
 			view.page.setBackgroundThrottling(!rendering)
 		}
 
@@ -2050,9 +2760,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
-			// Peek floats over a tab of the profile on screen, and goes with it.
-			closeIfShowing("Peek")
+			// Its tabs leave the screen still playing, as Arc's do for another space: no video floats.
+			floatingVideos.leavingProfile(() => showOtherProfile(next))
+		}
+
+		const showOtherProfile = (next: Profile) => {
+			// The pointer was over a link of the profile that goes.
+			linkHover = null
+			// Peek floats over a tab of the profile on screen, and a folder's preview by its folder: both go with it,
+			// as does the tab switcher's list.
+			closeIfShowing("Peek", "FolderPreview")
+			dropSwitcher()
+			closeIfShowing("TabSwitcher")
+			dismissExtensionPopup()
 			showProfile(next)
+			// A tab dragged over to another profile can't be split with its pages: the page's edges go, once
+			// the state says whose they were.
+			endTabDrag()
 			if (profile.activeTabId !== null) return select(profile.activeTabId)
 			// Even an empty profile must replace the previous profile's native panel view.
 			showTabs()
@@ -2070,174 +2794,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (next !== undefined) selectProfile(next)
 		}
 
-		/** Forgets the open menu, without closing anything it was opened over. */
-		const dropMenu = () => {
-			menu = null
-			menuRuns = new Map()
-		}
-
-		/**
-		 * Lays the overlay's view over the window and gives it the keyboard, unless it is only peeking (the
-		 * downloads on hover), when the page keeps it.
-		 */
-		const openOverlay = (next: Overlay, focus = true) => {
-			// Opened while the last one animates away: the view stays, and the UI turns the exit around.
-			overlayDeadline.cancel()
-			overlayExiting = false
-			// Another overlay in the find bar's place ends its search.
-			const find = Overlay.guards.Find(next)
-			if (!find && Overlay.guards.Find(overlay)) stopFinding()
-			if (!Overlay.guards.Peek(next)) dropPeek()
-			// Another overlay takes the menu's place, or the place of the popover it was opened from.
-			if (!Overlay.guards.Menu(next)) dropMenu()
-			overlay = next
-			overlayFits = find ? "FindBar" : "Window"
-			// A toast showing gives the view up to the overlay, and goes.
-			toast = null
-
-			layout()
-			if (focus) overlayView.page.focus()
-			publish()
-		}
-
-		/** Lowers the overlay's view under the UI's once its exit is over; the page gets the pointer back. */
-		const finishOverlayExit = () => {
-			if (overlay !== null || !overlayExiting || tearingDown()) return
-			overlayDeadline.cancel()
-			overlayExiting = false
-			arcImport.forget()
-			chromiumImport.forget()
-			// Lowered under the UI's view, it covers the window again, ready for the next overlay.
-			if (overlayFits === "FindBar") overlayFits = "Window"
-			layout()
-			// A toast that waited for the overlay shows now.
-			if (toast !== null) fitToast()
-		}
-
-		/**
-		 * Fits the overlay's view around the toast while there is one and nothing else is over the page, and
-		 * lowers it again once there is not. An overlay that opens takes the view, and with it the toast.
-		 */
-		const fitToast = () => {
-			if (tearingDown() || overlay !== null || overlayExiting) return
-			const fits = toast === null ? "Window" : "Toast"
-			if (fits === overlayFits) return publish()
-			overlayFits = fits
-
-			layout()
-			publish()
-		}
-
-		/** Says what a shortcut did, in a toast at the bottom of the page (`Toast`). */
-		const showToast = (kind: ToastKind) => {
-			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return
-			lastToastId += 1
-			toast = { id: lastToastId, kind }
-			placeToast(false)
-		}
-
-		/**
-		 * Shows the page's zoom in the tab's top right corner, as Arc does. Pressed again while it shows, the
-		 * readout keeps its place (and its id, so it does not rise again) and only its number changes.
-		 */
-		const showZoom = (zoom: number) => {
-			if (overlay !== null) return
-			if (toast?.kind !== "Zoomed") lastToastId += 1
-			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true)
-		}
-
-		const placeToast = (inCorner: boolean) => {
-			const moved = toastInCorner !== inCorner
-			toastInCorner = inCorner
-			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
-			fitToast()
-			// Already fitted to a toast in the other place, the view moves to this one's.
-			if (moved && overlayFits === "Toast") layout()
-		}
-
-		/** The toast leaves; its view stays fitted around it while it animates away. */
-		const hideToast = () => {
-			toast = null
-			if (overlayFits !== "Toast") return
-			publish()
-			toastTimer.restart(TOAST_EXIT_MS, Effect.sync(fitToast))
-		}
-
-		/**
-		 * Opens one of the browser's own menus at `x`, `y` in the window, drawn by the UI in the overlay's
-		 * view (`Menu.ts`). Opened from the site controls, it shows over them; anywhere else it is the
-		 * overlay. A row chosen comes back as `ChooseMenuItem`, and only then is what it does run.
-		 */
-		const showMenu = (label: string, items: ReadonlyArray<MenuItem>, x: number, y: number) => {
-			const built = buildMenu(items)
-			const { width, height } = window.contentSize()
-			lastMenuId += 1
-			const next: OpenMenu = {
-				id: MenuId.make(lastMenuId),
-				label,
-				x,
-				y,
-				viewport: { width, height },
-				items: built.entries,
-			}
-			menu = next
-			menuRuns = built.runs
-			if (Overlay.guards.SiteControls(overlay)) publish()
-			else openOverlay(Overlay.cases.Menu.make({}))
-		}
-
-		/** Closes the open menu: the overlay with it when the menu was the overlay. */
-		const closeMenu = () => {
-			if (menu === null) return
-			dropMenu()
-			Match.value(overlay).pipe(Match.tag("Menu", closeOverlay), Match.orElse(publish))
-		}
-
-		/** Runs the row the menu `id` was asked for, once the menu is closed; a menu since gone runs nothing. */
-		const chooseMenuItem = (id: MenuId, item: number) => {
-			if (menu?.id !== id) return
-			const run = menuRuns.get(item)
-			closeMenu()
-			run?.()
-		}
-
-		const dismissMenu = (id: MenuId) => {
-			if (menu?.id === id) closeMenu()
-		}
-
-		/**
-		 * Closes the overlay. The page has the keyboard at once, and the overlay's view stays over it
-		 * until the UI has animated the overlay away and says so, or the deadline passes.
-		 */
-		const closeOverlay = () => {
-			if (overlay === null) return
-			// A menu opened from the popover goes with it.
-			dropMenu()
-			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
-			// Peek's page goes at once, while its frame fades in the overlay's view.
-			Overlay.matchOrElse(overlay, { Find: stopFinding, Peek: dropPeek }, constVoid)
-			// The prompt never had the keyboard, so it leaves it wherever it is (the page, or the sidebar).
-			const hadKeyboard = !Overlay.guards.PermissionPrompt(overlay)
-			overlay = null
-			overlayExiting = true
-			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
-			if (hadKeyboard) (active() ?? ui.page).focus()
-			// The palette or a popover opened over a prompt; closed, it gives the prompt back.
-			syncPrompt()
-			publish()
-		}
-
-		const toggleOverlay = (next: Overlay) =>
-			Match.value(overlay).pipe(
-				Match.tag(next._tag, closeOverlay),
-				Match.orElse(() => openOverlay(next)),
-			)
-
-		const closeIfShowing = (tag: Overlay["_tag"], ...others: Overlay["_tag"][]) =>
-			Match.value(overlay).pipe(Match.tag(tag, ...others, closeOverlay), Match.orElse(constVoid))
-
 		/**
 		 * Opens the prompt while the shown tab has a request waiting and nothing else is over the page, and
 		 * closes it once the tab waits for nothing. Another overlay opened over the prompt takes its place
@@ -2245,130 +2801,27 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const syncPrompt = () => {
 			if (tearingDown()) return
+			engineAsks.prune()
 			const shown = shownTab()
 			const signing = shown !== undefined && signIns.first(shown.id) !== undefined
-			const waiting = shown !== undefined && prompts.first(shown.id) !== undefined
+			const waiting = shown !== undefined && sitePermissions.waiting(shown.id)
+			// Whether to open the page in WebKit is asked after the site's own requests.
+			const askingEngine = !waiting && engineAsks.shown() !== null
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
 			// prompt, and takes the keyboard to be typed in.
-			if (signing && (overlay === null || Overlay.guards.PermissionPrompt(overlay)))
+			const over = overlays.current()
+			if (signing && (over === null || takesNoKeyboard(over)))
 				return openOverlay(Overlay.cases.SignIn.make({}))
 			// A permission prompt must not take the keyboard mid-typing.
 			const ask = () => openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
-			Match.value(overlay).pipe(
-				Match.when(null, waiting ? ask : publish),
+			const askEngine = () => openOverlay(Overlay.cases.EnginePrompt.make({}), false)
+			Match.value(overlays.current()).pipe(
+				Match.when(null, waiting ? ask : askingEngine ? askEngine : publish),
 				Match.tag("SignIn", signing ? publish : closeOverlay),
 				Match.tag("PermissionPrompt", waiting ? publish : closeOverlay),
+				Match.tag("EnginePrompt", askingEngine ? publish : closeOverlay),
 				Match.orElse(publish),
 			)
-		}
-
-		/**
-		 * Answers every waiting request that no longer needs anyone: an answer remembered for its origin, a
-		 * page allowed once, or the site controls deciding it while it waited.
-		 */
-		const settlePrompts = () => {
-			prompts.settle((request) => {
-				const owner = tabs.get(request.tab)?.profile
-				if (owner === undefined) return false
-				return Match.value(
-					verdictFor(
-						owner.decisions,
-						request.origin,
-						request.permissions,
-						grantedOnceIn(request.tab, request.origin),
-					),
-				).pipe(
-					Match.when("Allow", () => true),
-					Match.when("Block", () => false),
-					Match.when("Ask", () => undefined),
-					Match.exhaustive,
-				)
-			})
-			syncPrompt()
-		}
-
-		/** Whether the tab's page, or a frame still in it, is on `origin`: who asked is still there to answer. */
-		const onPage = (tab: TabId, origin: string) => {
-			const open = tabs.get(tab)
-			const contents = open === undefined ? undefined : live(open)
-			return (
-				contents !== undefined && contents.frames().some((frame) => originOf(frame.url()) === origin)
-			)
-		}
-
-		/** Refuses the tab's requests from frames that have left the page (removed, or gone elsewhere). */
-		const dropLeftFrames = (tab: TabId) => {
-			prompts.settle((request) =>
-				request.tab === tab && !onPage(tab, request.origin) ? false : undefined,
-			)
-			syncPrompt()
-		}
-
-		/**
-		 * The person answered the prompt. Allow and Block are remembered for the origin, which settles this
-		 * request and any other waiting on the same; Allow Once grants this page; Dismiss refuses this request.
-		 */
-		const answerPrompt = (id: PromptId, answer: PromptAnswer) => {
-			const request = prompts.get(id)
-			const owner = request === undefined ? undefined : tabs.get(request.tab)?.profile
-			if (request === undefined || owner === undefined) return
-			const { tab, origin } = request
-			// A frame that left the page meanwhile is not given anything, least of all for good.
-			if (!onPage(tab, origin)) return dropLeftFrames(tab)
-			const asking = undecided(owner.decisions, origin, request.permissions, grantedOnceIn(tab, origin))
-			Match.value(answer).pipe(
-				Match.whenOr("Allow", "Block", (setting) =>
-					savePermissions(withAnswer(owner.decisions, origin, asking, setting), owner),
-				),
-				Match.when("AllowOnce", () => prompts.grantOnce(tab, origin, asking)),
-				Match.when("Dismiss", () => prompts.dismiss(id)),
-				Match.exhaustive,
-			)
-			settlePrompts()
-		}
-
-		/**
-		 * A site, or a frame in it, asked for permissions. Blocked or allowed, it has its answer at once;
-		 * otherwise it waits for the prompt in its tab, shown when the tab is. Only a tab can show a prompt
-		 * and only an origin can be remembered, so a page that is neither (a popup window, a `file:` page) is
-		 * refused what is still Ask.
-		 */
-		const requestPermission = (owner: Profile, request: PermissionRequest) =>
-			Effect.callback<boolean>((resume) => {
-				const respond = (granted: boolean) => resume(Effect.succeed(granted))
-				askPermission(owner, request, respond)
-			})
-
-		const askPermission = (
-			owner: Profile,
-			{ page: contents, requestingUrl, mainFrame, permissions, link }: PermissionRequest,
-			respond: (granted: boolean) => void,
-		) => {
-			const tab = tabIdOf(contents)
-			const origin = originOf(requestingUrl)
-			const verdict = verdictFor(owner.decisions, origin, permissions, grantedOnceIn(tab, origin))
-			// Asked again for what this page was refused by a dismissed prompt, it is refused without asking.
-			const dismissed =
-				tab !== undefined &&
-				origin !== null &&
-				undecided(owner.decisions, origin, permissions, grantedOnceIn(tab, origin)).every(
-					(permission) => prompts.dismissed(tab, origin, permission),
-				)
-			const immediate = Match.value(verdict).pipe(
-				Match.when("Allow", () => true),
-				Match.when("Block", () => false),
-				// Without a tab to prompt in, or an origin to remember, there is nobody to ask.
-				Match.when("Ask", () =>
-					tab === undefined || origin === null || dismissed || tearingDown() ? false : undefined,
-				),
-				Match.exhaustive,
-			)
-			if (immediate !== undefined || tab === undefined || origin === null)
-				return respond(immediate === true)
-			const page = originOf(contents.url())
-			const embedder = !mainFrame && page !== origin ? page : null
-			prompts.add({ tab, origin, embedder, permissions, link }, respond)
-			syncPrompt()
 		}
 
 		/** Whether the window was shown, which happens once: when the UI has loaded, or the intro is up. */
@@ -2382,7 +2835,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The intro's cover is up: a window that waited for it shows, and a key pressed now skips it. */
 		const startedIntro = () => {
 			showWindow()
-			if (Overlay.guards.Intro(overlay)) overlayView.page.focus()
+			if (Overlay.guards.Intro(overlays.current())) overlayView.page.focus()
 		}
 
 		/** One auxiliary window per command and profile. Only Bark controls create windows. */
@@ -2392,13 +2845,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 			if (existing && !existing.window.isDestroyed()) return existing.window.activate()
 			const panel = windowHost.createWindow({
+				role: "mod",
+				shortcuts: shortcutsFor("mod"),
 				size: { width: 380, height: Math.max(168, height + 60) },
 				minimumSize: { width: 300, height: 144 },
 				center: true,
 				fullScreenable: false,
 				buttons: { x: 14, y: 13 },
 			})
-			const view = uiHost.createUiView()
+			const view = uiHost.createUiView("mod")
 			modWindows.set(view.page, { window: panel, owner, id, command })
 			panel.addView(view)
 			const place = () => view.setBounds({ x: 0, y: 0, ...panel.contentSize() })
@@ -2422,7 +2877,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		/** Opens the palette; the same shortcut again closes it. */
 		const openPalette = (mode: PaletteMode) =>
-			Match.value(overlay).pipe(
+			Match.value(overlays.current()).pipe(
 				Match.when({ _tag: "Palette", mode }, closeOverlay),
 				Match.orElse(() => openOverlay(Overlay.cases.Palette.make({ mode }))),
 			)
@@ -2433,114 +2888,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return open === undefined ? undefined : live(open)
 		}
 
-		/**
-		 * Opens the find bar over the active tab, or, open already, gives its field the keyboard again with
-		 * its text selected. Opened, the bar searches again for what it last had in its field.
-		 */
-		const openFind = () => {
-			const id = profile.activeTabId
-			if (id === null) return
-			findRequests += 1
-			if (Overlay.guards.Find(overlay)) {
-				overlay = { ...overlay, request: findRequests }
-				overlayView.page.focus()
-				return publish()
-			}
-			openOverlay(
-				Overlay.cases.Find.make({ request: findRequests, searched: false, matches: 0, active: 0 }),
-			)
-			finding = { tab: id, text: "", requestId: -1 }
-		}
-
-		/**
-		 * Searches the find bar's page for `text`. The text it last searched for steps to the next match
-		 * (or the one before), and new text starts a new search from the selection. Empty text clears it.
-		 */
-		const findInPage = (text: string, forward: boolean) => {
-			if (!Overlay.guards.Find(overlay) || finding === null) return
-			const contents = pageOf(finding.tab)
-			if (contents === undefined) return
-			if (text === "") {
-				contents.stopFinding("Clear")
-				finding = { tab: finding.tab, text: "", requestId: -1 }
-				overlay = Overlay.cases.Find.make({
-					request: overlay.request,
-					searched: false,
-					matches: 0,
-					active: 0,
-				})
-				return publish()
-			}
-			const requestId = contents.find(text, forward, text !== finding.text)
-			finding = { tab: finding.tab, text, requestId }
-		}
-
-		/** ⌘G and ⇧⌘G: the next or previous match, or the find bar when there is nothing to step through. */
-		const findAgain = (forward: boolean) =>
-			Overlay.guards.Find(overlay) && finding !== null && finding.text !== ""
-				? findInPage(finding.text, forward)
-				: openFind()
-
-		/** Chromium counted the matches of a search; only the find bar's latest search is shown. */
-		const foundInPage = (
-			id: TabId,
-			result: { readonly requestId: number; readonly matches: number; readonly active: number },
-		) => {
-			if (
-				!Overlay.guards.Find(overlay) ||
-				finding?.tab !== id ||
-				result.requestId !== finding.requestId
-			)
-				return
-			overlay = Overlay.cases.Find.make({
-				request: overlay.request,
-				searched: true,
-				matches: result.matches,
-				active: result.active,
-			})
-			publish()
-		}
-
-		/** Ends the find bar's search: the highlights go, and the match it was on stays selected, as in Chrome. */
-		const stopFinding = () => {
-			const contents = finding === null ? undefined : pageOf(finding.tab)
-			finding = null
-			contents?.stopFinding("Keep")
-		}
-
-		const saveThemes = () => {
-			themesSave.restart(
-				THEME_SAVE_DELAY_MS,
-				Effect.suspend(() => storage.save(themesFile, savedThemes.write(themes))),
-			)
-		}
-
-		/**
-		 * The themes changed. What the window shows is the active profile's theme, so a preset's edited
-		 * copy, or the default after its theme was deleted, is the profile's theme from now on.
-		 */
-		const changeThemes = (next: SavedThemes) => {
-			// The Private profile always wears the Private theme.
-			if (profile.private) return
-			themes = next
-			saveThemes()
-			if (profile.themeId !== themes.themeId) {
-				profile.themeId = themes.themeId
-				saveProfiles()
-			}
-			publish()
-		}
+		/** Find in page (`browser/find.ts`). */
+		const find = makeFind({
+			overlay: overlays.current,
+			setOverlay: overlays.replace,
+			openOverlay: (next) => openOverlay(next),
+			focusOverlay: () => overlayView.page.focus(),
+			activeTab: () => profile.activeTabId,
+			pageOf,
+		})
+		const openFind = find.open
+		const findInPage = find.search
+		const findAgain = find.again
+		const stopFinding = find.stop
 
 		/** Puts `next` on screen as the active profile, in its own theme. */
 		const showProfile = (next: Profile) => {
-			if (Overlay.guards.Palette(overlay) && overlay.mod) closeOverlay()
+			const shown = overlays.current()
+			if (Overlay.guards.Palette(shown) && shown.mod) closeOverlay()
 			profile = next
-			themes = normalize({ ...themes, themeId: next.themeId })
 			// `themes.json` keeps which theme shows, and the Private profile's is never kept.
-			if (!next.private) {
-				lastPublic = next.id
-				saveThemes()
-			}
+			themeStore.show(next.themeId, !next.private)
+			if (!next.private) lastPublic = next.id
 			saveProfiles()
 		}
 
@@ -2570,17 +2939,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							"The bark command comes with the installed app",
 							"In this workspace, run it with “bun apps/cli/src/main.ts” or build it with “bun run build” in apps/cli.",
 						)
-					// `/usr/local/bin` and the administrator's prompt are macOS's: elsewhere, say where it is.
-					if (process.platform !== "darwin")
+					const cli = yield* commandLineTool.install(desktop.resourcesPath, desktop.platform)
+					if (!cli.linked)
 						return yield* notify(
 							"The bark command comes with Bark",
-							`It is at ${join(desktop.resourcesPath, process.platform === "win32" ? "bark.exe" : "bark")}. Add its folder to your PATH, then “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
+							`It is at ${cli.path}. Add its folder to your PATH, then “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
 						)
-					yield* commandLineTool.install(join(desktop.resourcesPath, "bark"))
 					const response = yield* desktop.ask(window, {
 						kind: "Info",
 						message: "The bark command line tool is installed",
-						detail: `It is at ${CLI_LINK}. “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
+						detail: `It is at ${cli.path}. “bark --help” lists what it does. To give Claude Code Bark's tools, run:\n\n${MCP_ADD_COMMAND}`,
 						buttons: ["Copy MCP Command", "Done"],
 						defaultButton: 0,
 						cancelButton: 1,
@@ -2599,60 +2967,49 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 			)
 
-		/** Arc's themes in the file, or none when it is missing or is not Arc's sidebar. */
-		const arcThemesIn = (file: string) =>
-			storage
-				.read(file)
-				.pipe(Effect.map((text) => (text === undefined ? Option.none() : arcThemes(text))))
-
-		/** The `StorableSidebar.json` the user picks, copied from a Mac that has Arc; none when they cancel. */
-		const pickArcSidebar = desktop
-			.pickFile(window, {
-				title: "Import Themes from Arc",
-				message:
-					"Arc isn't installed here. Choose Arc's StorableSidebar.json, from ~/Library/Application Support/Arc on a Mac that has it.",
-				button: "Import",
-				filter: { name: "Arc sidebar", extensions: ["json"] },
-			})
-			.pipe(Effect.map(Option.getOrUndefined))
+		/**
+		 * The tabs a preview of folder `id` lists, the one last shown first; none for a folder that is gone,
+		 * open, or empty, which has nothing to preview.
+		 */
+		const folderPreviewOrder = (id: FolderId): ReadonlyArray<TabId> | undefined => {
+			const folder = findFolder(profile.pinnedTree, id)
+			if (folder === undefined || !folder.collapsed) return undefined
+			const held = pinnedTabsOf(folder.children)
+			if (held.length === 0) return undefined
+			const shownAt = (tab: TabId) => tabs.get(tab)?.lastShown ?? 0
+			return held.toSorted((a, b) => shownAt(b) - shownAt(a))
+		}
 
 		/**
-		 * Imports the themes of Arc's spaces from Arc's own files on this computer. Without Arc here, the user
-		 * can pick a `StorableSidebar.json` copied from another one. Importing again replaces those themes.
+		 * Previews the collapsed folder beside the sidebar, its tabs the one last shown first, when nothing
+		 * else is over the page.
 		 */
-		const importArcThemes = Effect.gen(function* () {
-			const installed = yield* arc.sidebarFile
-			let found = Option.isSome(installed) ? yield* arcThemesIn(installed.value) : Option.none()
-			if (Option.isNone(found)) {
-				const file = yield* pickArcSidebar
-				if (file === undefined) return
-				found = yield* arcThemesIn(file)
-				if (Option.isNone(found)) {
-					return yield* notify(
-						"That isn't Arc's sidebar file",
-						"Choose Arc's StorableSidebar.json, from the folder Arc keeps its files in.",
-					)
-				}
-			}
-			if (found.value.length === 0) {
-				return yield* notify("No themes to import", "None of your Arc spaces has a theme.")
-			}
-			if (!Overlay.guards.ThemeEditor(overlay)) openOverlay(Overlay.cases.ThemeEditor.make({}))
-			changeThemes(addThemes(themes, found.value))
-		}).pipe(Effect.asVoid, Effect.withSpan("Browser.importArcThemes"))
+		const openFolderPreview = (id: FolderId, anchor: Rect) => {
+			if (overlays.current() !== null || !prefs().sidebarVisible) return
+			const order = folderPreviewOrder(id)
+			// It leaves the keyboard where it is: a pointer resting on a folder must not take the typing.
+			if (order !== undefined)
+				openOverlay(Overlay.cases.FolderPreview.make({ folder: id, anchor, order }), false)
+		}
 
 		/**
-		 * Peeks at the downloads, or shows them all. A peek opens only over nothing else, so hovering the
-		 * bucket never takes the place of the palette or a popover; showing them all again closes them.
+		 * The preview goes with its folder, once it is gone, opened or emptied, however that came (sync, ⌘W, the
+		 * folder's menu), and lists the tabs it holds now when they change.
 		 */
-		const openDownloads = (anchor: Rect | null, expanded: boolean) => {
-			const open = Overlay.guards.Downloads(overlay) ? overlay : null
-			if (!expanded) {
-				if (overlay === null) openOverlay(Overlay.cases.Downloads.make({ anchor, expanded }), false)
-				return
-			}
-			if (open?.expanded === true) return closeOverlay()
-			openOverlay(Overlay.cases.Downloads.make({ anchor: anchor ?? open?.anchor ?? null, expanded }))
+		const settleFolderPreview = () => {
+			const preview = overlays.current()
+			if (!Overlay.guards.FolderPreview(preview)) return
+			const order = folderPreviewOrder(preview.folder)
+			if (order === undefined) return closeOverlay()
+			// The same tabs shown in another order are listed again too.
+			const same =
+				order.length === preview.order.length && order.every((id, at) => preview.order[at] === id)
+			if (!same) overlays.replace(Overlay.cases.FolderPreview.make({ ...preview, order }))
+		}
+
+		/** The preview's card takes the keyboard, once the pointer is on it or its field is pressed. */
+		const takeOverlayKeyboard = () => {
+			if (Overlay.guards.FolderPreview(overlays.current())) overlays.takeKeyboard()
 		}
 
 		/** Opens the site controls under their button, when there is a site to control. */
@@ -2675,8 +3032,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* Effect.addFinalizer(() =>
 			Effect.sync(() => {
 				stopAnimation()
-				for (const little of littleArcs.values()) clearInterval(little.growth)
-				for (const owner of sidePanels.keys()) closeSidePanel(owner)
+				floatingSidebar.close()
+				for (const little of littleArcs.values()) little.growth?.interruptUnsafe()
+				sidePanels.closeAll()
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
 				for (const deadline of unloading.values()) deadline.interruptUnsafe()
 				unloading.clear()
@@ -2697,11 +3055,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const closeAsking = (id: TabId, reopenable: boolean) => {
 			const open = tabs.get(id)
-			if (open === undefined || unloading.has(id)) return
-			const keeps = !pendingSwitches.has(open) && keepsPlace(id)
+			if (open === undefined || unloading.has(id) || leavingForQuit.has(id)) return
+			const keeps = open.switching === null && keepsPlace(id)
 			const contents = live(open)
 			if (contents === undefined) return keeps ? rest(open) : close(id, reopenable)
-			contents.freezing?.resume()
+			thaw(contents)
 			if (keeps) {
 				// Kept now, while the page can still say where it is: it is gone by the time it rests.
 				open.url = urlOf(open)
@@ -2710,26 +3068,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				tabPersistence.changed(open.profile)
 				resting.add(id)
 			}
-			unloading.set(
-				id,
-				runFork(
-					Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
-						Effect.map(() => {
-							unloading.delete(id)
-							finishClosing(id)
-						}),
-					),
+			unloading.set(id, unloadDeadline(id))
+			contents.close("Ask")
+		}
+
+		/** What closes the tab `id` anyway once its page has had `UNLOAD_DEADLINE_MS` to go (`closeAsking`). */
+		const unloadDeadline = (id: TabId) =>
+			runFork(
+				Effect.sleep(UNLOAD_DEADLINE_MS).pipe(
+					Effect.map(() => {
+						unloading.delete(id)
+						finishClosing(id)
+					}),
 				),
 			)
-			contents.close(true)
-		}
 
 		/** Ends a close its page let go of: a Favorite or Pinned tab rests, any other is closed. */
 		const finishClosing = (id: TabId) => {
+			settleClosing(id, true)
 			const open = tabs.get(id)
-			const resume = open && pendingSwitches.get(open)
+			const resume = open?.switching
 			if (open && resume) {
-				pendingSwitches.delete(open)
+				open.switching = null
 				unloading.get(id)?.interruptUnsafe()
 				unloading.delete(id)
 				return resume()
@@ -2739,8 +3099,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * Puts a closed Favorite or Pinned tab to sleep where it is, and shows the tab after it in its place,
-		 * as closing it would.
+		 * Puts a closed Favorite or Pinned tab to sleep where it is, back on its pinned page, and shows the tab
+		 * used before it (or none), as Arc's Close and Keep Pinned does.
 		 */
 		const rest = (open: OpenTab) => {
 			const id = open.id
@@ -2749,10 +3109,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			resting.delete(id)
 			const owner = open.profile
 			const wasActive = owner.activeTabId === id
-			owner.dispatch({ _tag: "Close", id, keep: true })
+			// As in Arc, the tab used before it shows, or none; a split's other tab stays on screen.
+			owner.dispatch({
+				_tag: "Close",
+				id,
+				keep: true,
+				next: previousTab(candidatesOf(owner), id) ?? null,
+			})
 			const nextActive = owner.activeTabId
 			closePage(open)
-			if (peek?.opener === id) closeIfShowing("Peek")
+			goHome(open)
+			if (peekCard.current()?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				if (nextActive !== null && owner === profile) select(nextActive)
 				else if (owner === profile) {
@@ -2764,52 +3131,182 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/** Asks whether to leave a page whose `beforeunload` wants to stay; `true` to leave. */
-		const askToLeave = () =>
-			desktop.askNow(window, {
-				kind: "Question",
-				message: "Leave this site?",
-				detail: "Changes you made may not be saved.",
-				buttons: ["Leave", "Stay"],
-				defaultButton: 0,
-				cancelButton: 1,
-			}) === 0
-
-		/** The "isn't responding" question showing for a tab, by tab, which goes once its page answers again. */
-		const hangQuestions = new Map<TabId, Fiber.Fiber<void>>()
+		/** What `previousTab` chooses from: the profile's tabs, whether each has a page, and when each showed. */
+		const candidatesOf = (owner: Profile) =>
+			owner.order.flatMap(({ id, zone }) => {
+				const open = tabs.get(id)
+				return open === undefined
+					? []
+					: [{ id, zone, awake: live(open) !== undefined, shownAt: open.shownAt }]
+			})
 
 		/**
-		 * A page on screen that stopped answering asks whether to wait or reload it, as Chrome does. Chromium
-		 * only notices a page hang when it is sent input, so a tab in the background is never asked about.
+		 * Takes a closed Favorite or Pinned tab back to its pinned page, with the title and icon it had there,
+		 * as Arc's Close and Keep Pinned does: it wakes there, with no Back.
 		 */
-		const askAboutHang = (open: OpenTab, contents: Page) => {
-			if (hangQuestions.has(open.id) || !isShown(open.id) || tearingDown()) return
-			const title = titleOf(open)
-			const question = desktop
-				.ask(window, {
-					kind: "Warning",
-					message: "This page isn't responding",
-					detail: `${title === "" ? "The page" : `“${title}”`} has stopped responding. You can wait for it, or reload it.`,
-					buttons: ["Wait", "Reload"],
-					defaultButton: 0,
-					cancelButton: 0,
-				})
-				.pipe(
-					Effect.map((button) => {
-						if (button === 1 && open.contents === contents) contents.forceReload()
-					}),
-					Effect.ensuring(Effect.sync(() => hangQuestions.delete(open.id))),
-				)
-			hangQuestions.set(open.id, runFork(question))
+		const goHome = (open: OpenTab) => {
+			const { pin } = open
+			if (pin === null || placeOf(open.id)?.zone === "Today") return
+			open.url = pin.url
+			open.title = pin.title
+			open.favicon = pin.favicon
+			open.history = null
+			open.committed = null
+			open.visited = null
+			open.engine = tabEngines.forAddress(open.profile, pin.url)
+			tabPersistence.changed(open.profile)
 		}
 
-		/** Takes the question away: the page answers again, crashed, or is gone. */
-		const stopAskingAboutHang = (id: TabId) => hangQuestions.get(id)?.interruptUnsafe()
+		/** Brings each tab's pin in step with its zone: pinned to the page it is on as it comes into Pinned. */
+		const settlePins = (owner: Profile) => {
+			for (const { id, zone } of owner.order) {
+				const open = tabs.get(id)
+				if (open === undefined) continue
+				const pin = pinIn(zone, open.pin, () => ({
+					url: urlOf(open),
+					title: titleOf(open),
+					favicon: open.favicon,
+				}))
+				if (pin === open.pin) continue
+				open.pin = pin
+				open.homing = false
+			}
+		}
+
+		/** One "Leave site?" at a time over the window: several pages may ask as Bark quits. */
+		const leaveQuestions = Semaphore.makeUnsafe(1)
+
+		/**
+		 * Asks whether to leave a page whose `beforeunload` wants to stay; `true` to leave. Its tab is shown
+		 * first, so the person sees which page asks. Once a quit is called off, the pages still waiting to ask
+		 * stay without asking.
+		 */
+		/** Whether "Leave this site?" is showing (`askToLeave`). */
+		let askingToLeave = false
+		const askToLeave = (open: OpenTab) =>
+			leaveQuestions.withPermits(1)(
+				Effect.gen(function* () {
+					// Its tab closed, or its page went, while another page asked: nothing is left to ask about.
+					if (tabs.get(open.id) !== open || live(open) === undefined) return true
+					if (quitCalledOff && (leavingForQuit.has(open.id) || closingWaits.has(open.id)))
+						return false
+					if (!isShown(open.id) && !tearingDown()) select(open.id)
+					window.show()
+					// A quit the host holds (a logout) waits five seconds at most: it is let go before the question,
+					// which may take longer, and Bark quits itself once the person says Leave.
+					askingToLeave = true
+					desktop.releaseQuit()
+					const button = yield* desktop
+						.ask(window, {
+							kind: "Question",
+							message: "Leave this site?",
+							detail: "Changes you made may not be saved.",
+							buttons: ["Leave", "Stay"],
+							defaultButton: 0,
+							cancelButton: 1,
+						})
+						.pipe(Effect.ensuring(Effect.sync(() => (askingToLeave = false))))
+					return button === 0
+				}),
+			)
+
+		/**
+		 * What a quit waits on of a tab that was already closing as it began (`closeAsking`): `true` once the
+		 * tab closed, `false` if its page asked and the person said Stay.
+		 */
+		const closingWaits = new Map<TabId, Deferred.Deferred<boolean>>()
+		const settleClosing = (id: TabId, went: boolean) => {
+			const wait = closingWaits.get(id)
+			if (wait === undefined) return
+			closingWaits.delete(id)
+			Deferred.doneUnsafe(wait, Exit.succeed(went))
+		}
+
+		/**
+		 * The tabs whose page is going as Bark quits (`letPagesGoForQuit`), each with what says whether it went
+		 * (`true`) or stayed, and the deadline that lets it go anyway.
+		 */
+		const leavingForQuit = new Map<
+			TabId,
+			{ readonly went: Deferred.Deferred<boolean>; deadline: Fiber.Fiber<void> | undefined }
+		>()
+		/** Whether a page asked to stay as Bark quit, and the person said Stay. */
+		let quitCalledOff = false
+
+		/** The tab's page went as Bark quits, or had its time: it sleeps, as it was when it went. */
+		const wentForQuit = (open: OpenTab) => {
+			const leaving = leavingForQuit.get(open.id)
+			if (leaving === undefined) return
+			leavingForQuit.delete(open.id)
+			leaving.deadline?.interruptUnsafe()
+			open.switching = null
+			closePage(open)
+			tabPersistence.changed(open.profile)
+			Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
+			publish()
+		}
+
+		/** What lets the tab's page go as Bark quits once it has had `UNLOAD_DEADLINE_MS` to answer. */
+		const quitDeadline = (open: OpenTab) =>
+			runFork(Effect.sleep(UNLOAD_DEADLINE_MS).pipe(Effect.map(() => wentForQuit(open))))
+
+		/**
+		 * Before Bark quits, each live page runs its `beforeunload` and `unload`, as Chrome's do: what a site
+		 * saves as it closes is saved (Discord puts back its sign-in). A page that asks to stay asks ("Leave
+		 * site?"), and Stay calls the quit off: Bark goes on as it was, but for the pages that had already
+		 * gone, which sleep as they were. `true` once every page went.
+		 */
+		const letPagesGoForQuit: Effect.Effect<boolean> = Effect.suspend(() => {
+			quitCalledOff = false
+			// A question already showing may take longer than a quit the host holds waits for it.
+			if (askingToLeave) desktop.releaseQuit()
+			const pages = [...tabs.values()].filter(
+				(open) => live(open) !== undefined && !leavingForQuit.has(open.id),
+			)
+			return Effect.forEach(
+				pages,
+				(open) =>
+					Effect.suspend(() => {
+						const contents = live(open)
+						if (contents === undefined) return Effect.succeed(true)
+						// Closing already, perhaps asking "Leave site?": the quit waits for that close.
+						if (unloading.has(open.id)) {
+							const wait = closingWaits.get(open.id) ?? Deferred.makeUnsafe<boolean>()
+							closingWaits.set(open.id, wait)
+							return Deferred.await(wait)
+						}
+						const went = Deferred.makeUnsafe<boolean>()
+						// Kept now, while the page can still say where it is: it sleeps once it has gone (`sleep`).
+						open.url = urlOf(open)
+						open.title = titleOf(open)
+						open.history = historyOf(open)
+						leavingForQuit.set(open.id, { went, deadline: quitDeadline(open) })
+						thaw(contents)
+						contents.close("Ask")
+						return Deferred.await(went)
+					}),
+				{ concurrency: "unbounded" },
+			).pipe(
+				Effect.map((went) => went.every(Boolean)),
+				Effect.withSpan("Browser.letPagesGoForQuit"),
+			)
+		})
+
+		/** The "isn't responding" question (`browser/hang-questions.ts`). */
+		const hangQuestions = yield* makeHangQuestions({
+			window: () => window,
+			isShown,
+			tearingDown,
+			runFork,
+		})
+		const stopAskingAboutHang = hangQuestions.stop
 
 		/** Sets what is wrong with the tab's page, and lays the tabs out again so the UI's page shows for it. */
 		const setProblem = (open: OpenTab, problem: PageProblem | null) => {
 			if (open.problem === null && problem === null) return
 			open.problem = problem
+			// The page the pointer was over is not shown any more.
+			if (problem !== null && linkHover?.tab === open.id) linkHover = null
 			layout()
 			publish()
 		}
@@ -2819,6 +3316,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (tearingDown()) return
 			const open = tabs.get(id)
 			if (open === undefined) return
+			// Closed by Back while on screen, after its page asked: its referrer is shown, not the next tab.
+			const back = backingTo.get(id)
+			backingTo.delete(id)
+			if (
+				back !== undefined &&
+				open.profile === profile &&
+				profile.activeTabId === id &&
+				referrerOf(open)?.id === back
+			)
+				select(back)
+			settleClosing(id, true)
 			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
 			resting.delete(id)
@@ -2838,38 +3346,99 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								title: titleOf(open),
 								favicon: open.favicon,
 								history: historyOf(open),
+								pin: open.shared ? null : open.pin,
 							}
 						: undefined,
 			})
 			// Out of the map first: the extensions' `removeTab` below calls back into this.
 			tabs.delete(id)
-			if (groupOf(id))
-				groups = groups.flatMap((group) => {
-					if (!group.tabs.includes(id)) return [group]
-					const members = group.tabs.filter((tab) => tab !== id)
-					return members.length ? [{ ...group, tabs: members }] : []
-				})
+			engineAsks.forget(id)
+			sessionTabs.delete(id)
+			blockedCounts.delete(id)
+			groups.forget(id)
 			leftPlaces.delete(id)
 			const nextActive = owner.activeTabId
 			if (isDriven(id)) agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
-			if (Overlay.guards.SplitDrop(overlay) && overlay.tab === id) endTabDrag()
+			const shown = overlays.current()
+			if (Overlay.guards.SplitDrop(shown) && shown.tab === id) endTabDrag()
+			if (draggedTab === id) forgetDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
-			if (peek?.opener === id) closeIfShowing("Peek")
+			if (peekCard.current()?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				// Another profile's tab closing picks its next tab without putting that profile on screen.
 				if (nextActive !== null && owner === profile) select(nextActive)
 
 				// With no tab left there is no site to control, and no page to find in.
-				else if (owner === profile) closeIfShowing("SiteControls", "Find")
+				else if (owner === profile) {
+					closeIfShowing("SiteControls", "Find")
+					// The overlay view may have been fitted to a link in the page that went.
+					fitToast()
+				}
 			} else if (owner === profile) layout()
 			syncPrompt()
 			publish()
 		}
 
+		/**
+		 * Closes several tabs, the one on screen last: closed first, it would hand the screen to the next of
+		 * them, waking a sleeping one only to close it.
+		 */
+		const closeAll = (ids: ReadonlyArray<TabId>, reopenable: boolean) => {
+			const shown = ids.filter((id) => tabs.get(id)?.profile.activeTabId === id)
+			for (const id of [...ids.filter((id) => !shown.includes(id)), ...shown]) close(id, reopenable)
+		}
+
 		/** The page's menu; `pageOwner` is the profile of a page that is no tab's (Peek's, a Little Arc's). */
+		/**
+		 * The mods' commands a page's menu offers (`contextMenu` in a mod's manifest), each where it shows.
+		 * One chosen runs only while its mod is the one it was and still has the command.
+		 */
+		const modMenuOf = (owner: Profile): PageMenu => ({
+			label: MOD_MENU,
+			items: owner.mods.views().flatMap((mod) => {
+				const { id, name, ui } = mod.manifest
+				return (ui?.commands ?? []).flatMap((entry) =>
+					entry.contextMenu === undefined || !modCommand(mod, entry.id)
+						? []
+						: [
+								{
+									label: name + " · " + entry.title,
+									context: entry.contextMenu,
+									run: () => {
+										const next = owner.mods.find(id)
+										if (next?.instance === mod.instance && modCommand(next, entry.id))
+											popOutMod(owner, id, entry.id, entry.height)
+									},
+								},
+							],
+				)
+			}),
+		})
+
+		/** What each profile's pages' own menus were last given (`Session.setPageMenu`), as `pageMenuKey`. */
+		const pageMenusSent = new WeakMap<Profile, string>()
+		/**
+		 * Gives the engine the mods' items for each profile's pages, on an engine that shows those menus
+		 * itself: again only once they changed.
+		 */
+		const sendPageMenus = () => {
+			for (const owner of profiles) {
+				const setPageMenu = Option.getOrUndefined(owner.session.setPageMenu)
+				if (setPageMenu === undefined) continue
+				const menu = modMenuOf(owner)
+				const key = JSON.stringify([
+					owner.mods.views().map((mod) => mod.instance),
+					menu.items.map(({ label, context }) => [label, context]),
+				])
+				if (pageMenusSent.get(owner) === key) continue
+				pageMenusSent.set(owner, key)
+				setPageMenu(menu)
+			}
+		}
+
 		const contextMenu = (contents: Page, params: ContextMenuRequest, pageOwner?: Profile) => {
 			const contentsTab = tabIdOf(contents)
 			const owner =
@@ -2881,7 +3450,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				items.push(
 					MenuItem.Action({
 						label: "Open Link in New Tab",
-						run: () => void openTab(owner, params.linkUrl, false, "Today"),
+						run: () => void openLink(owner, params.linkUrl, false),
 					}),
 					MenuItem.Separator(),
 				)
@@ -2944,30 +3513,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				MenuItem.Action({ label: "Reload", run: contents.reload }),
 			)
 			// Match in the host. A mod receives no selected text, site address or target URL.
-			const modItems = owner.mods.views().flatMap((mod) => {
-				const { id, name, ui } = mod.manifest
-				return (ui?.commands ?? []).flatMap((entry) => {
-					if (!entry.contextMenu || !modCommand(mod, entry.id)) return []
-					if (
-						(entry.contextMenu === "link" && !params.linkUrl) ||
-						(entry.contextMenu === "selection" && !params.selection) ||
-						(entry.contextMenu === "image" && !params.image)
-					)
-						return []
-					return [
-						MenuItem.Action({
-							label: name + " · " + entry.title,
-							run: () => {
-								const next = owner.mods.find(id)
-								if (next?.instance === mod.instance && modCommand(next, entry.id))
-									popOutMod(owner, id, entry.id, entry.height)
-							},
-						}),
-					]
-				})
-			})
+			const modItems = modMenuOf(owner).items.flatMap(({ label, context, run }) =>
+				shownAt(context, params) ? [MenuItem.Action({ label, run })] : [],
+			)
 			if (modItems.length)
-				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: "Bark mods", items: modItems }))
+				items.push(MenuItem.Separator(), MenuItem.Submenu({ label: MOD_MENU, items: modItems }))
 			const fromExtensions = owner.session.extensions.menuItems(contents, params)
 			if (fromExtensions.length > 0) items.push(MenuItem.Separator(), ...fromExtensions)
 			items.push(
@@ -3042,38 +3592,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				.pipe(Effect.map((response) => response === 0))
 		}
 
-		const savePermissions = (next: ReadonlyArray<Decision>, owner = profile) => {
-			owner.decisions = next
-			// The Private profile's last only as long as it does.
-			if (!owner.private) write(sitePermissionsFile(owner), encodeDecisions(next))
-			// A request waiting on what was just decided has its answer.
-			settlePrompts()
-			publish()
-		}
-
 		/** The tab's page for an agent, woken first if the tab sleeps: an agent's tab is one in use. */
 		const contentsOf = (id: TabId) => {
 			const open = tabs.get(id)
 			if (open === undefined) return undefined
 			const page = live(open) ?? wake(open).page
-			page.freezing?.resume()
+			thaw(page)
 			return page
 		}
 		/** The profile a tab's page belongs to: its permissions and data are that profile's. */
 		const ownerOf = (contents: Page) => {
 			const id = tabIdOf(contents)
 			return (id === undefined ? undefined : tabs.get(id)?.profile) ?? profile
-		}
-
-		const setSitePermission = (
-			permission: SitePermission,
-			setting: PermissionSetting,
-			contents = active(),
-		) => {
-			const origin = contents === undefined ? null : originOf(contents.url())
-			if (contents === undefined || origin === null) return
-			const owner = ownerOf(contents)
-			savePermissions(withSetting(owner.decisions, origin, permission, setting), owner)
 		}
 
 		const zoomSite = (direction: ZoomDirection, contents = active()) => {
@@ -3097,62 +3627,45 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
+		/** Pauses blocking on the active tab's site, or resumes it, and loads the page again with it. */
+		const toggleSiteBlocking = () => {
+			const contents = active()
+			const host = contents === undefined ? null : blockingHostOf(contents.url())
+			if (contents === undefined || host === null) return
+			runFork(
+				blocking.togglePaused(ownerOf(contents), contents.url()).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (!contents.isDestroyed()) contents.reload()
+							publish()
+						}),
+					),
+				),
+			)
+		}
+
 		const toggleSiteMuted = () => {
 			const contents = active()
 			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
 		}
 
-		const toggleTabMuted = (id: TabId) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
-		}
-
-		/**
-		 * One of the media player's buttons, through the handler the page gave its Media Session for it.
-		 * Without one, play and pause go both to the preload, for media elements it saw play outside the
-		 * document (`new Audio()`), and to the elements in every frame, for media in another site's frame.
-		 */
-		const controlMedia = (id: TabId, action: MediaAction) => {
-			const open = tabs.get(id)
-			const contents = open === undefined ? undefined : live(open)
-			if (open === undefined || contents === undefined) return
-			contents.freezing?.resume()
-			const media = open.media
-			const handled = Match.value(action).pipe(
-				Match.when("Play", () => media?.canPlay === true),
-				Match.when("Pause", () => media?.canPause === true),
-				Match.when("PreviousTrack", () => media?.canPrevious === true),
-				Match.when("NextTrack", () => media?.canNext === true),
-				Match.exhaustive,
-			)
-			if (handled) return contents.send(Channel.mediaAction, action)
-			Match.value(action).pipe(
-				Match.whenOr("Play", "Pause", () => {
-					if (media !== null) contents.send(Channel.mediaAction, action)
-				}),
-				Match.whenOr("PreviousTrack", "NextTrack", () => undefined),
-				Match.exhaustive,
-			)
-			Match.value(action).pipe(
-				Match.when("Play", () => void runFork(playMedia(contents, media === null))),
-				Match.when("Pause", () => void runFork(pauseMedia(contents))),
-				Match.whenOr("PreviousTrack", "NextTrack", () => undefined),
-				Match.exhaustive,
-			)
-		}
-
-		/**
-		 * The media player's close button: pauses what the tab plays and forgets it was heard, so the player
-		 * goes until the page makes sound again.
-		 */
-		const dismissMedia = (id: TabId) => {
-			const open = tabs.get(id)
-			if (open === undefined) return
-			controlMedia(id, "Pause")
-			open.heardAt = null
-			publish()
-		}
+		/** The media player's buttons and Pause All Media (`browser/media-controls.ts`). */
+		const mediaControls = makeMediaControls({
+			tabs,
+			looseViews: () => {
+				const peek = peekCard.current()
+				return [
+					...[...littleArcs.values()].map((little) => little.view),
+					...(peek === null ? [] : [peek.view]),
+				]
+			},
+			pictureInPicture: engine.capabilities.pictureInPicture,
+			pictureInPicturedByHand: floatingVideos.forget,
+			setMuted: setSiteMuted,
+			paused: (count) => showToast("PausedMedia", { count }),
+			runFork,
+			publish,
+		})
 
 		const {
 			updatePages,
@@ -3245,186 +3758,29 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 
-		/**
-		 * The rest of the site controls, from the popover's "…": what is too rare or too final for a row.
-		 * Picking one closes the popover, since most of them reload the page under it.
-		 */
-		const siteMenu = (x: number, y: number) => {
-			const contents = active()
-			if (contents === undefined) return
-			const url = contents.url()
-			const origin = originOf(url)
-			const item = (label: string, enabled: boolean, click: () => void) =>
-				MenuItem.Action({
-					label,
-					enabled,
-					run: () => {
-						closeOverlay()
-						click()
-					},
-				})
-			showMenu(
-				"More Site Controls",
-				[
-					item("Clear Cookies and Site Data", origin !== null, () => {
-						runFork(clearSiteData(contents))
-					}),
-					item(
-						"Reset Permissions for This Site",
-						profile.decisions.some((each) => each.origin === origin),
-						() => {
-							if (origin !== null) savePermissions(withoutOrigin(profile.decisions, origin))
-						},
-					),
-					MenuItem.Separator(),
-					item("Actual Size", Math.round(contents.zoom() * 100) !== 100, () => zoomSite("Reset")),
-					item("Reload Without Cache", true, () => contents.reloadIgnoringCache()),
-					MenuItem.Separator(),
-					item("View Page Source", origin !== null, () => {
-						openTab(profile, `view-source:${url}`, true, "Today")
-					}),
-				],
-				x,
-				y,
-			)
-		}
-
-		/** The tab's own menu, from a right click in the sidebar: where it lives, and the usual actions. */
-		const tabMenu = (id: TabId, x: number, y: number) => {
-			const placed = placeOf(id)
-			const open = tabs.get(id)
-			if (placed === undefined || open === undefined) return
-			const toggle = (zone: TabZone) => move(id, placed.zone === zone ? "Today" : zone, Infinity)
-			// A tab cannot change sessions, so moving it opens its page in the other profile and closes it here.
-			// Nor into or out of the Private profile, whose pages are not to be kept anywhere.
-			const others = open.profile.private
-				? []
-				: profiles.filter((each) => each !== open.profile && !each.private)
-			const moveTo: Array<MenuItem> =
-				others.length === 0
-					? []
-					: [
-							MenuItem.Submenu({
-								label: "Move to Profile",
-								items: others.map((other) =>
-									MenuItem.Action({
-										label: other.name,
-										run: () => {
-											openTab(other, urlOf(open), true, "Today")
-											// Moved, not closed: ⇧⌘T would bring it back twice.
-											close(id, false)
-										},
-									}),
-								),
-							}),
-						]
-			const tree = open.profile.pinnedTree
-			const inFolder = placed.zone === "Pinned" ? (parentOf(tree, id) ?? null) : null
-			const folderItems: Array<MenuItem> = [
-				MenuItem.Action({
-					label: "Add to New Folder",
-					run: () => {
-						// A Pinned tab's new folder takes its place; any other's goes at the top of Pinned.
-						const parent = placed.zone === "Pinned" ? (parentOf(tree, id) ?? null) : null
-						const siblings = parent === null ? tree : (findFolder(tree, parent)?.children ?? [])
-						const at = siblings.findIndex((node) => node.id === id)
-						createFolder(open.profile, parent, Math.max(0, at), splitWith(id)?.tabs ?? [id])
-					},
-				}),
-				...(foldersOf(tree).length === 0
-					? []
-					: [
-							MenuItem.Submenu({
-								label: "Move to Folder",
-								items: foldersOf(tree).map((folder) =>
-									MenuItem.Action({
-										label: folderPath(tree, folder.id),
-										checked: folder.id === inFolder,
-										run: () => {
-											if (folder.id !== inFolder) movePinnedTab(id, folder.id, Infinity)
-										},
-									}),
-								),
-							}),
-						]),
-				...(inFolder === null
-					? []
-					: [
-							MenuItem.Action({
-								label: "Remove from Folder",
-								run: () => {
-									// It goes just after the outermost folder it was in, at the top of Pinned.
-									let outer: FolderId = inFolder
-									for (
-										let up = parentOf(tree, outer);
-										up !== null && up !== undefined;
-										up = parentOf(tree, up)
-									)
-										outer = up
-									movePinnedTab(id, null, tree.findIndex((node) => node.id === outer) + 1)
-								},
-							}),
-						]),
-			]
-			// Split View: beside the page on screen, or apart again. Favorites stay out of splits.
-			const split = splitWith(id)
-			const anchor = profile.activeTabId
-			const splittable =
-				open.profile === profile &&
-				placed.zone !== "Favorite" &&
-				anchor !== null &&
-				!isShown(id) &&
-				placeOf(anchor)?.zone !== "Favorite" &&
-				shownIdsOf(profile).length < MAX_SPLIT_TABS
-			const splitItems: Array<MenuItem> = [
-				...(splittable
-					? [MenuItem.Action({ label: "Open in Split View", run: () => splitWithTab(id, "Right") })]
-					: []),
-				...(split === undefined
-					? []
-					: [
-							MenuItem.Action({
-								label: "Separate Split View",
-								run: () => separateSplit(open.profile, split.id),
-							}),
-						]),
-			]
-			showMenu(
-				"Tab",
-				[
-					MenuItem.Action({
-						label: placed.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
-						run: () => toggle("Favorite"),
-					}),
-					MenuItem.Action({
-						label: placed.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",
-						run: () => toggle("Pinned"),
-					}),
-					...folderItems,
-					...(placed.zone === "Today"
-						? []
-						: [MenuItem.Action({ label: "Rename Tab…", run: () => renameTabLater(id) })]),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Copy Link", run: () => desktop.writeText(urlOf(open)) }),
-					MenuItem.Action({
-						label: "Duplicate",
-						run: () => void openTab(open.profile, urlOf(open), true, "Today"),
-					}),
-					...moveTo,
-					...(splitItems.length === 0 ? [] : [MenuItem.Separator(), ...splitItems]),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Close Tab", run: () => closeAsking(id, true) }),
-				],
-				x,
-				y,
-			)
-		}
-
 		const changeHistory = (owner: Profile, history: ReadonlyArray<HistoryEntry>) => {
 			// The Private profile keeps no history, not even in memory.
 			if (history === owner.history || owner.private) return
 			owner.history = history
 			tabPersistence.historyChanged(owner)
+		}
+
+		/** What the profile's palette learned, which the Private profile does not learn at all. */
+		const changePalette = (owner: Profile, palette: PaletteMemory) => {
+			if (palette === owner.palette || owner.private) return
+			owner.palette = palette
+			tabPersistence.paletteChanged(owner)
+		}
+
+		/** The tab was switched to now; the palette ranks a tab switched to often lately higher. */
+		const noteTabSwitch = (owner: Profile, id: TabId) => {
+			const open = new Set(
+				[...tabs.values()].filter((each) => each.profile === owner).map((each) => each.id),
+			)
+			changePalette(
+				owner,
+				keepSwitchesOf(noteSwitch(owner.palette, id, clock.currentTimeMillisUnsafe()), open),
+			)
 		}
 
 		/**
@@ -3436,6 +3792,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const before = open.committed
 			open.visited = url
 			open.url = url
+			const now = clock.currentTimeMillisUnsafe()
+			if (!inPage) {
+				// Loading its pinned page came to rest here: a pin that redirects is still home on this page.
+				if (open.homing && open.pin !== null)
+					open.pin = { ...open.pin, landed: samePage(url, open.pin.url) ? null : url }
+				open.homing = false
+				open.homeUntil = open.pin !== null && atPin(open.pin, url) ? now + SETTLING_HOME_MS : 0
+			} else if (
+				open.pin !== null &&
+				now <= open.homeUntil &&
+				previous !== null &&
+				atPin(open.pin, previous) &&
+				!atPin(open.pin, url)
+			) {
+				// The app put its own route on the address as it started (`replaceState`): still home. Only
+				// its first move off the page: the next is a person's click, and must not become home in its
+				// place. A fragment (`#inbox`) is the page, and leaves the window open.
+				open.pin = { ...open.pin, landed: url }
+				open.homeUntil = 0
+			}
 			tabPersistence.changed(open.profile)
 			open.committed = historyOf(open)
 			// A rewrite in place keeps Back and Forward as they were; a new page within it (`pushState`, a
@@ -3504,6 +3880,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const open: OpenTab = {
 				id,
 				profile: owner,
+				engine: tabEngines.forAddress(owner, page.url),
+				switching: null,
+				carriesSignIn: false,
 				view: null,
 				contents: null,
 				watcher: null,
@@ -3511,17 +3890,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				title: page.title ?? "",
 				favicon: page.favicon ?? null,
 				name: zone === "Today" ? null : (page.name ?? null),
+				pin: zone === "Today" ? null : (page.pin ?? null),
+				homing: false,
+				homeUntil: 0,
 				history: null,
 				committed: null,
 				visited: null,
 				lastShown: clock.currentTimeMillisUnsafe(),
+				unseen: false,
+				shownAt: null,
+				refusedAt: null,
 				heardAt: null,
 				media: null,
+				mediaAt: 0,
+				frameMedia: new Map(),
 				problem: null,
 				waking: null,
 				color: null,
 			}
-			if (hybrid && engineForAddress(open.url) === "WebKit") webKitTabs.add(open)
 			tabs.set(id, open)
 			owner.dispatch({ _tag: "Insert", id, zone, index })
 			return open
@@ -3533,6 +3919,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const openTab = (owner: Profile, url: string, activate: boolean, zone: TabZone): OpenTab => {
 			const open = addTab(owner, zone, { url })
+			sessionTabs.add(open.id)
 			if (activate || (owner.activeTabId === null && owner === profile)) select(open.id)
 			else {
 				// Another profile's first tab is the one it shows when it comes on screen.
@@ -3544,11 +3931,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
+		 * Opens a link the person pressed for in a tab (⌘-click, a middle click, Open Link in New Tab). One
+		 * opened behind the page the sidebar brings into view, as Arc's does; one an agent or an extension
+		 * opens behind is not news, so the list stays where the person left it.
+		 */
+		const openLink = (owner: Profile, url: string, activate: boolean): OpenTab => {
+			const open = openTab(owner, url, activate, "Today")
+			const from = owner.activeTabId
+			if (!activate && owner === profile && from !== null && from !== open.id) {
+				openedBehind = { id: open.id, under: owner, from }
+				publish()
+			}
+			return open
+		}
+
+		/**
 		 * Adds a saved or imported Favorite or Pinned tab asleep, with the title and icon it came with, until
 		 * it is selected. The first tab of a profile with none is the one it shows, and wakes if it is on screen.
 		 */
-		const addSleepingTab = (owner: Profile, zone: TabZone, page: SleepingTab): TabId => {
-			const open = addTab(owner, zone, page)
+		const addSleepingTab = (owner: Profile, zone: TabZone, page: SleepingTab, index?: number): TabId => {
+			const open = addTab(owner, zone, page, index)
 			if (owner.activeTabId === null && owner === profile) select(open.id)
 			else {
 				if (owner.activeTabId === null) owner.dispatch({ _tag: "Select", id: open.id })
@@ -3561,10 +3963,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * The page asked for full screen. The engine makes the window full screen, but a tab's view keeps its
 		 * place beside the sidebar, so the page is laid over the whole window, square, above the UI's view.
 		 */
-		const enterPageFullScreen = (open: OpenTab, view: View) => {
+		const enterPageFullScreen = (open: OpenTab) => {
 			if (tearingDown() || !isShown(open.id)) return
 			fullScreenTab = open.id
-			view.setBorderRadius(0)
+			// Nothing floats over a page in its own full screen: the sidebar out over it goes at once.
+			floatingSidebar.dock()
+			publish()
 
 			if (!window.isFullScreen()) {
 				fullScreenForPage = true
@@ -3577,7 +3981,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (fullScreenTab !== id) return
 			fullScreenTab = null
 			if (tearingDown()) return
-			tabs.get(id)?.view?.setBorderRadius(10)
+			publish()
 			if (fullScreenForPage && window.isFullScreen()) window.setFullScreen(false)
 			fullScreenForPage = false
 			layout()
@@ -3585,10 +3989,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Gives the tab its page and loads it: where it was, with its history, when it slept before. */
 		const wake = (open: OpenTab): View => {
-			const view =
-				hybrid && !usesChromium(open)
-					? hybrid.createWebKit(open.profile.session)
-					: engine.createPageView(open.profile.session)
+			const view = tabEngines.createView(open.profile.session, open.engine)
 			attach(open, view)
 			// Clear until it draws, so what it showed last (or the theme, for a tab with no snapshot) shows
 			// instead of a blank page.
@@ -3599,24 +4000,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Until its page commits, the history it wakes with is the one it closes with.
 			if (history !== null) open.committed = history
 			const url = history?.entries[history.index]?.url ?? open.url
+			// A tab waking on its pinned page counts where that load comes to rest as home.
+			open.homing = open.pin !== null && samePage(url, open.pin.url)
 			const load = () => {
 				if (open.view !== view || view.page.isDestroyed()) return
 				if (history === null) view.page.load(url)
 				else view.page.restore(history)
 			}
-			loadCarrying(view.page, carryCookies(open, url), load)
+			loadCarrying(view.page, syncCookies(open, url), load)
 			return view
 		}
 
 		/**
-		 * Loads the page once `carry` has brought the other engine's cookies over, or at once with none to
-		 * carry. Cookies that cannot be carried in time are logged, and the page loads without them.
+		 * Loads the page once `carry` has synced the site's cookies with the profile's store, or at once with
+		 * nothing to sync. Cookies that cannot be synced in time are logged, and the page loads without them.
 		 */
-		const loadCarrying = (
-			page: Page,
-			carry: Effect.Effect<void, SessionFailed> | undefined,
-			load: () => void,
-		) => {
+		const loadCarrying = (page: Page, carry: Effect.Effect<void> | undefined, load: () => void) => {
 			if (carry === undefined) return load()
 			runFork(
 				carry.pipe(
@@ -3635,17 +4034,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * With both engines in the window, what the tab's new page needs of the other engine's cookies before
-		 * it loads: a tab switching engine brings the site's sign-in with it, replacing the older one; a WebKit
-		 * tab opening fills in what WebKit lacks, so a sign-in made in Chromium carries over without undoing
-		 * one made in WebKit. Chromium keeps its own: the other way, only a switch carries them.
+		 * With both engines in the window, the site's cookies synced with the profile's store before the tab's
+		 * new page loads (`cookie-sync.ts`), so a sign-in made in either engine is there. A tab switching
+		 * engine brings the site's sign-in with it: the engine it leaves wins a cookie both changed since the
+		 * last sync; otherwise the engine it loads in does.
 		 */
-		const carryCookies = (open: OpenTab, url: string) => {
-			const switching = switchingCookies.delete(open)
-			if (!hybrid || !trialUrl(url)) return undefined
-			const to = engineOfTab(open)
-			if (!switching && to === "Chromium") return undefined
-			return hybrid.carryCookies(open.profile.session, url, to, switching ? "Replace" : "Fill")
+		const syncCookies = (open: OpenTab, url: string) => {
+			const switching = open.carriesSignIn
+			open.carriesSignIn = false
+			return tabEngines.syncCookies(
+				open.profile.session,
+				url,
+				switching ? otherEngine(open.engine) : open.engine,
+			)
 		}
 
 		/** The woken tab's page has drawn: it covers its snapshot, with a background of its own. */
@@ -3657,8 +4058,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * Whether a link the tab opens in a new tab floats in Peek instead, as in Arc: a link from a Favorite
-		 * or Pinned tab on screen to another site. A tab an agent drives opens its tabs as tabs.
+		 * Whether a link the tab opens in a new tab floats in Peek instead, as in Arc 1.171: a link from a
+		 * Favorite or Pinned tab on screen that asks for a tab (target=_blank, `window.open` without features),
+		 * to another site or its own. A blank page a script fills in later keeps its opener as a tab, and a tab
+		 * an agent drives opens its tabs as tabs.
 		 */
 		const peeks = (open: OpenTab, contents: Page, target: string) => {
 			const zone = placeOf(open.id)?.zone
@@ -3666,9 +4069,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				(zone === "Favorite" || zone === "Pinned") &&
 				open.profile === profile &&
 				profile.activeTabId === open.id &&
-				overlay === null &&
-				!drivenOrOpenedByDriven(contents) &&
-				!sameSite(contents.url(), target)
+				overlays.current() === null &&
+				isWebLink(target) &&
+				!drivenOrOpenedByDriven(contents)
 			)
 		}
 
@@ -3678,6 +4081,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const watch = (contents: Page, handle: (event: PageEvent) => Effect.Effect<void>) =>
 			runFork(forEachEvent(contents.events, handle, "A page's event"))
+		/** Hears a person's presses on a page that is no tab's, whose link clicks they answer (`pressedAt`). */
+		const hearPresses = (contents: Page) =>
+			watch(contents, (event) =>
+				Effect.sync(() => {
+					if (event._tag === "MouseDown") pressed(contents, event.keys)
+				}),
+			)
 
 		/**
 		 * Makes `view` the tab's page: the extensions learn of it, and the browser hears what it does. A
@@ -3687,10 +4097,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const owner = open.profile
 			view.setBorderRadius(10)
 			const contents = view.page
-			if (hybrid) {
-				if (hybrid.isChromium(view)) webKitTabs.delete(open)
-				else webKitTabs.add(open)
-			}
+			open.engine = tabEngines.engineOfView(view)
 			open.view = view
 			open.contents = contents
 			tabOfContents.set(contents.id, open.id)
@@ -3705,6 +4112,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 			// A page from Peek or a Little Arc was visited before it was a tab's.
 			if (contents.url() !== "") remember(open, contents.url(), contents.title(), false)
+			// It may have come to its site before the site was drawn dark, or in another profile's window.
+			darken(owner, contents)
 
 			contents.handle({
 				// A popup with window features (OAuth sign-in, a payment sheet) stays a real window, so
@@ -3716,29 +4125,48 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						openPeek(owner, target, open.id)
 						return "Deny"
 					}
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
+					const opened = openLink(owner, target, disposition !== "BackgroundTab")
 					openers.set(opened.id, open.id)
 					return "Deny"
 				},
 				// The page keeps the keyboard while its prompt shows, so Escape there dismisses the prompt.
 				keyDown: (key) => {
 					if (key !== "Escape") return false
-					if (!Overlay.guards.PermissionPrompt(overlay) || shownTab() !== open) return false
-					const request = prompts.first(open.id)
-					if (request === undefined) return false
-					answerPrompt(request.id, "Dismiss")
-					return true
+					if (!Overlay.guards.PermissionPrompt(overlays.current()) || shownTab() !== open)
+						return false
+					return sitePermissions.dismissShown(open.id)
 				},
-				// A page's "Leave site?" (`beforeunload`).
-				beforeUnload: () => {
-					if (askToLeave()) return true
-					// Stay: a close waiting on the page is called off.
-					unloading.get(open.id)?.interruptUnsafe()
-					unloading.delete(open.id)
-					resting.delete(open.id)
-					pendingSwitches.delete(open)
-					return false
-				},
+				// A page's "Leave site?" (`beforeunload`), as it closes or as Bark quits.
+				beforeUnload: () =>
+					Effect.gen(function* () {
+						// The page asks: its close waits for the person, however long they take.
+						unloading.get(open.id)?.interruptUnsafe()
+						const quitting = leavingForQuit.get(open.id)
+						quitting?.deadline?.interruptUnsafe()
+						if (yield* askToLeave(open)) {
+							// It goes now; one whose `unload` then hangs is closed anyway.
+							if (unloading.has(open.id)) unloading.set(open.id, unloadDeadline(open.id))
+							if (quitting !== undefined) quitting.deadline = quitDeadline(open)
+							return true
+						}
+						// Stay: a close waiting on the page is called off, and so is a quit.
+						if (closingWaits.has(open.id)) {
+							quitCalledOff = true
+							settleClosing(open.id, false)
+						}
+						unloading.delete(open.id)
+						resting.delete(open.id)
+						open.switching = null
+						backingTo.delete(open.id)
+						// The page stays in Chromium: its media goes on there.
+						engineAsks.stayed(open.id)
+						if (quitting !== undefined) {
+							quitCalledOff = true
+							leavingForQuit.delete(open.id)
+							Deferred.doneUnsafe(quitting.went, Exit.succeed(false))
+						}
+						return false
+					}),
 			})
 
 			const handle = (event: PageEvent): Effect.Effect<void> =>
@@ -3765,7 +4193,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 									),
 								)
 						}),
-					FinishedLoad: () => Effect.sync(() => woke(open, view)),
+					FinishedLoad: () =>
+						Effect.sync(() => {
+							woke(open, view)
+							// Its first page is in: a client redirect has a moment more to route it.
+							linkRouting.settled(open)
+						}),
 					DomReady: () =>
 						Effect.forkChild(
 							Effect.sleep(WAKING_AFTER_DOM_READY_MS).pipe(
@@ -3776,30 +4209,51 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					TitleChanged: ({ title, explicit }) =>
 						Effect.sync(() => {
 							open.title = title
+							// A tab pinned before its page named itself takes the name, while it is still there.
+							if (explicit)
+								open.pin = pinOnPage(open.pin, { url: urlOf(open), title, favicon: null })
 							tabPersistence.cosmetic(owner)
 							// A title the engine made up from the address is not the page's name.
 							if (explicit) describePage(owner, { url: contents.url(), title, favicon: null })
 							publish()
 						}),
 					// Until the page names itself, a visit keeps the title and icon its URL had.
-					Navigated: ({ url }) =>
+					Navigated: ({ url, traversal }) =>
 						Effect.gen(function* () {
-							// A woken page that has committed draws soon; one that never says so shows anyway.
+							// A woken page that has committed draws once it has loaded; one that never says so shows
+							// anyway by the deadline.
 							if (open.waking !== null)
 								yield* Effect.forkChild(
-									Effect.sleep(WAKING_DEADLINE_MS).pipe(
+									loadEnded(contents).pipe(
+										Effect.timeoutOption(WAKING_DEADLINE_MS),
 										Effect.andThen(Effect.sync(() => woke(open, view))),
 									),
 								)
-							remember(open, url, "", false)
+							// Back or Forward (a swipe) is the person's move, never a redirect's.
+							if (traversal === true) linkRouting.stopWatching(open)
+							// A redirect routed to another profile is that profile's visit, not this one's.
+							if (!linkRouting.routeRedirect(open, url)) remember(open, url, "", false)
+							// Media to go on with is for the page it was playing on.
+							engineAsks.navigated(open.id, url)
+							// The link the pointer was over was the document's it left.
+							if (linkHover?.tab === open.id) {
+								linkHover = null
+								fitToast()
+							}
+							// A new document has blocked nothing yet.
+							blockedCounts.delete(open.id)
+							// The new document's page has not been told whether it can split.
+							splitView.newDocument(open.id)
+							publish()
 							// A new document: the last one's requests and its Allow Once go with it.
-							prompts.forget(open.id)
+							sitePermissions.forget(open.id)
 							syncPrompt()
 							// Its matches were the page it left; the find bar closes with them.
-							if (finding?.tab === open.id) closeOverlay()
+							if (find.tab() === open.id) closeOverlay()
 							// A new document starts with no media of its own: the old one's report goes, and the
 							// player with it.
 							open.media = null
+							open.frameMedia.clear()
 							open.heardAt = contents.isAudible() ? performance.now() : null
 							publish()
 						}),
@@ -3819,7 +4273,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					FrameNavigated: ({ url, mainFrame, frame }) =>
 						Effect.gen(function* () {
 							// A frame that asked and then went elsewhere no longer waits for an answer.
-							if (!mainFrame) dropLeftFrames(open.id)
+							if (!mainFrame) sitePermissions.dropLeftFrames(open.id)
 							if (
 								frame !== undefined &&
 								(boostFor(owner.boosts, url) !== undefined ||
@@ -3830,24 +4284,43 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// Nothing to say of a load that was stopped, or became a download.
 					LoadFailed: ({ code, description, mainFrame, aborted }) =>
 						Effect.sync(() => {
+							// A load home that failed, was stopped or gave way to another came to rest nowhere.
+							if (mainFrame) open.homing = false
 							if (mainFrame && !aborted) {
+								// Nowhere to be redirected from: Air Traffic Control stops watching the tab.
+								linkRouting.stopWatching(open)
 								woke(open, view)
 								setProblem(open, PageProblem.cases.LoadFailed.make({ code, description }))
 							}
 						}),
-					Unresponsive: () => Effect.sync(() => askAboutHang(open, contents)),
+					Unresponsive: () => Effect.sync(() => hangQuestions.ask(open, contents)),
 					Responsive: () => Effect.sync(() => stopAskingAboutHang(open.id)),
 					// A crashed page asks nothing any more; reloading it starts afresh.
 					RendererGone: ({ crashed }) =>
 						Effect.sync(() => {
 							stopAskingAboutHang(open.id)
-							prompts.forget(open.id)
+							sitePermissions.forget(open.id)
 							signIns.forget(open.id)
 							syncPrompt()
+							// A page that crashed as it was let go has nothing left to run: its close goes on.
+							if (leavingForQuit.has(open.id)) return wentForQuit(open)
+							if (unloading.has(open.id)) {
+								unloading.get(open.id)?.interruptUnsafe()
+								unloading.delete(open.id)
+								return finishClosing(open.id)
+							}
 							// The engine leaves a crashed page blank; the UI says so, with Reload, in its place.
 							woke(open, view)
+							// What it played went with its renderer: no player, nothing to pause, nothing floating.
+							open.media = null
+							open.frameMedia.clear()
+							open.heardAt = null
 							if (crashed && !contents.isDestroyed())
 								setProblem(open, PageProblem.cases.Crashed.make({}))
+							if (linkHover?.tab === open.id) {
+								linkHover = null
+								fitToast()
+							}
 						}),
 					AudioChanged: ({ audible }) =>
 						Effect.sync(() => {
@@ -3857,27 +4330,46 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					FaviconsChanged: ({ favicons }) =>
 						Effect.sync(() => {
 							open.favicon = favicons[0] ?? null
+							open.pin = pinOnPage(open.pin, {
+								url: urlOf(open),
+								title: "",
+								favicon: open.favicon,
+							})
 							tabPersistence.cosmetic(owner)
 							describePage(owner, { url: contents.url(), title: "", favicon: open.favicon })
 							publish()
 						}),
-					FoundInPage: (result) => Effect.sync(() => foundInPage(open.id, result)),
+					FoundInPage: (result) => Effect.sync(() => find.found(open.id, result)),
 					ContextMenu: ({ request }) => Effect.sync(() => contextMenu(contents, request)),
 					OpenedWindow: ({ popup }) => Effect.sync(() => windowOpeners.set(popup.id, open.id)),
 					// A press in a pane focuses it, and so does the keyboard arriving there another way (Tab, an
 					// extension's `focus()`), which only `Focused` hears. An agent's clicks in a tab it drives
 					// come this way too, and must not move the user's focus.
-					MouseDown: () =>
+					MouseDown: ({ keys }) =>
 						Effect.sync(() => {
-							if (!isDriven(open.id)) focusPane(open.id)
+							pressed(contents, keys)
+							// A person's press: where the tab goes from here is theirs, not a redirect's.
+							linkRouting.stopWatching(open)
+							if (isDriven(open.id)) return
+							dismissExtensionPopup()
+							focusPane(open.id)
 						}),
 					Focused: () => Effect.sync(() => focusPane(open.id)),
-					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open, view)),
+					RequestBlocked: () =>
+						Effect.sync(() => {
+							blockedCounts.set(open.id, (blockedCounts.get(open.id) ?? 0) + 1)
+							// Only the site controls of the tab on screen show the count.
+							if (shownTab() === open) publish()
+						}),
+					EnteredFullScreen: () => Effect.sync(() => enterPageFullScreen(open)),
 					LeftFullScreen: () => Effect.sync(() => leavePageFullScreen(open.id)),
 					Destroyed: () =>
 						Effect.sync(() => {
 							stopAskingAboutHang(open.id)
-							if (open.contents === contents) finishClosing(open.id)
+							if (open.contents !== contents) return
+							// It went as Bark quits: it sleeps where it is.
+							if (leavingForQuit.has(open.id)) wentForQuit(open)
+							else finishClosing(open.id)
 						}),
 				})
 			open.watcher = watch(contents, handle)
@@ -3885,452 +4377,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** A page of `owner`'s for Peek or a Little Arc, which may become a tab's (`attach`). */
 		const loosePage = (owner: Profile) => {
-			const view = engine.createPageView(owner.session)
+			// Chromium's, as Little Arcs always were: it becomes a tab's in the engine it is in.
+			const view = tabEngines.createView(owner.session, "Chromium")
 			view.setBorderRadius(10)
+			darken(owner, view.page)
 			return view
 		}
 
 		/** Closes a page no tab has: Peek's, or a Little Arc's. */
 		const closeLoosePage = (view: View) => view.page.close()
 
-		/**
-		 * Floats `url` in Peek over the tab `opener`, a Favorite or Pinned tab, whose link opened it. Escape, a
-		 * press outside it or another overlay closes it; Open in Tab keeps it as a Today tab.
-		 */
-		const openPeek = (owner: Profile, url: string, opener: TabId) => {
-			dropPeek()
-			// With both engines in the window, the page opens in the engine its site does, as a tab would.
-			const webKit = hybrid !== undefined && engineForAddress(url) === "WebKit"
-			const view = webKit ? hybrid.createWebKit(owner.session) : engine.createPageView(owner.session)
-			view.setBorderRadius(10)
-			const contents = view.page
-			const current = () => peek?.view === view
-			contents.handle({
-				// A link in Peek that opens a tab opens a real one, and that tab takes Peek's place on screen.
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					const opened = openTab(owner, target, disposition !== "BackgroundTab", "Today")
-					openers.set(opened.id, opener)
-					return "Deny"
-				},
-				keyDown: (key) => {
-					if (!current() || key !== "Escape") return false
-					closeOverlay()
-					return true
-				},
-			})
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() =>
-					Match.value(event).pipe(
-						Match.tags({
-							StartedLoading: publish,
-							StoppedLoading: publish,
-							TitleChanged: publish,
-							Navigated: publish,
-							NavigatedInPage: publish,
-							OpenedWindow: ({ popup }) => void windowOpeners.set(popup.id, opener),
-							ContextMenu: ({ request }) => {
-								if (current()) contextMenu(contents, request, owner)
-							},
-							// A crashed page would leave the card blank: it becomes a tab, which says so in its
-							// place, with Reload, as a tab's crash does.
-							RendererGone: ({ crashed }) => {
-								if (!crashed || !current()) return
-								const open = peekToTab()
-								if (open !== undefined) setProblem(open, PageProblem.cases.Crashed.make({}))
-							},
-							// The page closed itself (`window.close()`): its view must not stay over the tab.
-							Destroyed: () => {
-								if (!current()) return
-								peek = null
-								views.detach(view)
-								closeIfShowing("Peek")
-							},
-						}),
-						Match.orElse(() => undefined),
-					),
-				),
-			)
-			peek = { owner, view, opener, watcher }
-			openOverlay(Overlay.cases.Peek.make({}), false)
-			contents.focus()
-			// A WebKit page takes the sign-ins WebKit lacks from Chromium, as a WebKit tab does when it opens.
-			const carry = webKit ? hybrid.carryCookies(owner.session, url, "WebKit", "Fill") : undefined
-			loadCarrying(contents, carry, () => {
-				if (current() && !contents.isDestroyed()) contents.load(url)
-			})
-		}
-
-		/** Takes Peek's page away and closes it. */
-		const dropPeek = () => {
-			if (peek === null) return
-			const { view, watcher } = peek
-			peek = null
-			watcher.interruptUnsafe()
-			views.detach(view)
-			closeLoosePage(view)
-		}
-
-		/**
-		 * Docks the extension's side panel, showing `url`, beside `owner`'s tabs, in place of any other
-		 * extension's: a profile has one open at a time, as a Chrome window does. One already open goes to
-		 * `url` if it shows another page.
-		 */
-		const openSidePanel = (owner: Profile, extension: string, url: string) => {
-			if (tearingDown() || !profiles.includes(owner) || !owner.session.extensions.has(extension)) return
-			const open = sidePanels.get(owner)
-			if (open?.extension === extension) {
-				if (open.view.page.url() !== url) open.view.page.load(url)
-				if (owner === profile && overlay === null && fullScreenTab === null) open.view.page.focus()
-				return
-			}
-			closeSidePanel(owner)
-			const view = engine.createPageView(owner.session)
-			view.setBorderRadius(10)
-			const contents = view.page
-			const current = () => sidePanels.get(owner)?.view === view
-			contents.handle({
-				// Keep the extension's header over its own pages only.
-				navigate: (target) => {
-					if (target.startsWith(`chrome-extension://${extension}/`)) return "Allow"
-					if (current() && isWebLink(target)) openTab(owner, target, owner === profile, "Today")
-					return "Deny"
-				},
-				// A link in the panel that opens a tab opens one in its profile, as a link in a popup does.
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					openTab(owner, target, disposition !== "BackgroundTab", "Today")
-					return "Deny"
-				},
-			})
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() =>
-					Match.value(event).pipe(
-						Match.tags({
-							ContextMenu: ({ request }) => {
-								if (current()) contextMenu(contents, request, owner)
-							},
-							// The page closed itself (`window.close()`), as a panel's close button may do.
-							Destroyed: () => {
-								if (current()) closeSidePanel(owner)
-							},
-						}),
-						Match.orElse(() => undefined),
-					),
-				),
-			)
-			const extensions = owner.session.extensions
-			const icon = extensions.icon(extension, 32)
-			sidePanels.set(owner, {
-				extension,
-				name: extensions.list().find(({ id }) => id === extension)?.name ?? extension,
-				icon:
-					icon === undefined ? "" : `data:image/png;base64,${Buffer.from(icon).toString("base64")}`,
-				view,
-				watcher,
-			})
-			contents.load(url)
-			if (owner !== profile) return
-
-			layout()
-			publish()
-			if (overlay === null && fullScreenTab === null) contents.focus()
-		}
-
-		/** Takes `owner`'s side panel away and closes its page; the tabs take its room back. */
-		const closeSidePanel = (owner: Profile) => {
-			const open = sidePanels.get(owner)
-			if (open === undefined) return
-			sidePanels.delete(owner)
-			open.watcher.interruptUnsafe()
-			views.detach(open.view)
-			if (!open.view.page.isDestroyed()) closeLoosePage(open.view)
-			if (owner !== profile || tearingDown()) return
-			layout()
-			publish()
-		}
-
-		/** What an extension of `owner`'s asks of its side panel (`chrome.sidePanel`, its toolbar button). */
-		const answerSidePanel = (owner: Profile, request: SidePanelRequest) =>
-			Match.value(request).pipe(
-				Match.tagsExhaustive({
-					Toggle: ({ extension, url }) =>
-						sidePanels.get(owner)?.extension === extension
-							? closeSidePanel(owner)
-							: openSidePanel(owner, extension, url),
-					Open: ({ extension, url }) => openSidePanel(owner, extension, url),
-					Navigate: ({ extension, url }) => {
-						const open = sidePanels.get(owner)
-						if (open?.extension === extension && open.view.page.url() !== url)
-							open.view.page.load(url)
-					},
-					Close: ({ extension }) => {
-						if (sidePanels.get(owner)?.extension === extension) closeSidePanel(owner)
-					},
-				}),
-			)
-
 		/** Its header's close button: closes the side panel on screen. */
-		const closeShownSidePanel = () => closeSidePanel(profile)
-
-		/** Makes the page in Peek a Today tab, as it is, history and all, and goes to it. */
-		const peekToTab = (): OpenTab | undefined => {
-			if (peek === null || peek.view.page.isDestroyed()) return undefined
-			const { owner, view, opener, watcher } = peek
-			// No longer Peek's: closing the overlay leaves it open, and the tab hears its page from now on.
-			peek = null
-			watcher.interruptUnsafe()
-			const contents = view.page
-			const open = addTab(owner, "Today", { url: contents.url(), title: contents.title() })
-			openers.set(open.id, opener)
-			attach(open, view)
-			closeOverlay()
-			select(open.id)
-			return open
-		}
-
-		/** Open in Tab: keeps the page in Peek as a Today tab. */
-		const openPeekInTab = () => void peekToTab()
-
-		/** The Little Arc whose window has the keyboard, if one does. */
-		const focusedLittleArc = () => {
-			const focused = windowHost.focusedWindow()
-			return [...littleArcs.values()].find((little) => little.window === focused)
-		}
-
-		/**
-		 * Opens a link from another app in a Little Arc, as Arc does: a small window of its own, in the
-		 * profile on screen, with a toolbar to go back, copy the link, or move the page into the main window.
-		 */
-		const openLittleArc = (url: string) => {
-			if (tearingDown()) return
-			lastLittleArcId += 1
-			const id = LittleArcId.make(String(lastLittleArcId))
-			// A link from another app is not private: it opens in the profile shown before the Private one.
-			const owner = publicProfile()
-			const littleWindow = windowHost.createWindow({
-				size: { width: LITTLE_ARC_WIDTH, height: LITTLE_ARC_HEIGHT },
-				minimumSize: { width: 420, height: 320 },
-				center: true,
-				// The green button zooms rather than going full screen: made big, it becomes a tab (below).
-				fullScreenable: false,
-				buttons: { x: 14, y: 13 },
-			})
-			// The toolbar is the whole window, under the page: its colour frames the page as the sidebar's does.
-			const toolbar = uiHost.createUiView()
-			const view = loosePage(owner)
-			view.setBorderRadius(8)
-			littleWindow.addView(toolbar)
-			littleWindow.addView(view)
-			const little: LittleArcWindow = {
-				id,
-				owner,
-				window: littleWindow,
-				toolbar,
-				view,
-				favicon: null,
-				toast: null,
-				toastWait: undefined,
-			}
-			littleArcs.set(id, little)
-			const current = () => littleArcs.get(id) === little
-			const place = () => {
-				const { width, height } = littleWindow.contentSize()
-				toolbar.setBounds({ x: 0, y: 0, width, height })
-				// Moved into the main window, the page is laid out there: the window may still be zooming.
-				// Growing into it, the page is laid out by the growth.
-				if (current() && little.growth === undefined)
-					view.setBounds(littleArcPageBounds(width, height, LITTLE_ARC_TOOLBAR_HEIGHT))
-			}
-			place()
-			littleWindow.onResize(place)
-			runFork(
-				forEachEvent(
-					littleWindow.events,
-					(event) =>
-						Effect.sync(() =>
-							Match.value(event).pipe(
-								Match.tags({
-									// As in Arc, a Little Arc made big (the green button, or a double-click on its title
-									// bar) is wanted as a tab: its page moves into the main window. macOS says so from
-									// inside the resize, so the window is closed once that has returned.
-									Maximized: () =>
-										void setImmediate(() => {
-											if (current() && !tearingDown()) openLittleArcInWindow(id)
-										}),
-									Closed: () => {
-										little.toastWait?.interruptUnsafe()
-										clearInterval(little.growth)
-										// Moved into the main window, the page lives on as a tab; only the toolbar goes.
-										if (current()) {
-											littleArcs.delete(id)
-											closeLoosePage(view)
-										}
-										toolbar.page.close()
-										publish()
-									},
-								}),
-								Match.orElse(() => undefined),
-							),
-						),
-					"A Little Arc's window event",
-				),
-			)
-
-			const contents = view.page
-			// A link that opens a tab opens it in the main window, as Arc's Little Arc does.
-			contents.handle({
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					const activate = disposition !== "BackgroundTab"
-					openTab(owner, target, activate, "Today")
-					if (activate) window.focus()
-					return "Deny"
-				},
-			})
-			// Moved into the main window, the page is the tab's to hear (`attach`).
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() => {
-					if (!current()) return
-					Match.value(event).pipe(
-						Match.tags({
-							StartedLoading: publish,
-							StoppedLoading: publish,
-							TitleChanged: publish,
-							Navigated: publish,
-							NavigatedInPage: publish,
-							FaviconsChanged: ({ favicons }) => {
-								little.favicon = favicons[0] ?? null
-								publish()
-							},
-							ContextMenu: ({ request }) => contextMenu(contents, request, owner),
-							Destroyed: () => {
-								if (!littleWindow.isDestroyed()) littleWindow.close()
-							},
-						}),
-						Match.orElse(() => undefined),
-					)
-				}),
-			)
-			little.watcher = watcher
-
-			uiHost.loadUi(toolbar, littleArcQuery(id))
-			contents.load(url)
-			// Like the main window, it stays out of sight for agents' `hidden` and `background` launches.
-			showIn(littleWindow)
-			contents.focus()
-			publish()
-		}
-
-		/**
-		 * Moves a Little Arc's page into the main window as a Today tab, as it is. As in Arc, the Little Arc
-		 * first grows over the main window, its page into the place the tab takes there, so the page shows
-		 * all the way and is already laid out at its new size when it moves. With nothing to grow into (the
-		 * main window hidden, minimized or in a full screen Space of its own), or Reduce Motion on, it moves
-		 * at once.
-		 */
-		const openLittleArcInWindow = (id: LittleArcId) => {
-			const little = littleArcs.get(id)
-			if (little === undefined || little.growth !== undefined || little.view.page.isDestroyed()) return
-			if (
-				desktop.prefersReducedMotion() ||
-				!window.isVisible() ||
-				window.isMinimized() ||
-				window.isFullScreen()
-			)
-				return moveLittleArcIntoWindow(little)
-			const from = little.window.contentBounds()
-			const start = performance.now()
-			const growth = setInterval(() => {
-				// Closed meanwhile (`Closed` stops it too), or the browser is going.
-				if (tearingDown() || littleArcs.get(id) !== little || little.view.page.isDestroyed()) {
-					clearInterval(growth)
-					return
-				}
-				const progress = Math.min(1, (performance.now() - start) / LITTLE_ARC_GROW_MS)
-				// The main window is read each frame, and so is the tab's left edge: the sidebar may be sliding.
-				const { window: bounds, page } = littleArcGrowth(
-					from,
-					window.contentBounds(),
-					LITTLE_ARC_TOOLBAR_HEIGHT,
-					tabLeft,
-					pageTopOf(prefs.addressBar),
-					sidebarEasing(progress),
-				)
-				little.window.setContentBounds(bounds)
-				little.view.setBounds(page)
-				if (progress < 1) return
-				clearInterval(growth)
-				moveLittleArcIntoWindow(little)
-			}, 1000 / 120)
-			little.growth = growth
-		}
-
-		/**
-		 * Makes a Little Arc's page a Today tab in the main window and closes the Little Arc. The main window
-		 * comes forward with the page on screen before the Little Arc goes, so nothing blank shows between.
-		 */
-		const moveLittleArcIntoWindow = (little: LittleArcWindow) => {
-			if (littleArcs.get(little.id) !== little || little.view.page.isDestroyed()) return
-			littleArcs.delete(little.id)
-			little.watcher?.interruptUnsafe()
-			little.window.removeView(little.view)
-			const contents = little.view.page
-			const open = addTab(little.owner, "Today", {
-				url: contents.url(),
-				title: contents.title(),
-				favicon: little.favicon,
-			})
-			attach(open, little.view)
-			select(open.id)
-			window.show()
-			window.focus()
-			little.window.close()
-		}
-
-		/** Says what was done in a Little Arc, in its toolbar, for as long as the main window's toast shows. */
-		const showLittleArcToast = (little: LittleArcWindow, kind: ToastKind) => {
-			lastToastId += 1
-			little.toast = { id: lastToastId, kind }
-			publish()
-			// A later toast keeps its own time.
-			little.toastWait?.interruptUnsafe()
-			little.toastWait = runFork(
-				Effect.sleep(TOAST_MS).pipe(
-					Effect.andThen(
-						Effect.sync(() => {
-							little.toastWait = undefined
-							little.toast = null
-							publish()
-						}),
-					),
-				),
-			)
-		}
-
-		/** Copies a Little Arc's address, and says so. */
-		const copyLittleArcUrl = (little: LittleArcWindow, kind: "CopiedUrl" | "CopiedMarkdownUrl") => {
-			const contents = little.view.page
-			if (contents.isDestroyed()) return
-			desktop.writeText(
-				kind === "CopiedUrl" ? contents.url() : markdownLink(contents.title(), contents.url()),
-			)
-			showLittleArcToast(little, kind)
-		}
-
-		const navigateLittleArc = (id: LittleArcId, navigation: LittleArcNavigation) => {
-			const contents = littleArcs.get(id)?.view.page
-			if (contents === undefined || contents.isDestroyed()) return
-			Match.value(navigation).pipe(
-				Match.when("Back", () => contents.goBack()),
-				Match.when("Forward", () => contents.goForward()),
-				Match.when("Reload", () => contents.reload()),
-				Match.exhaustive,
-			)
-		}
+		const closeShownSidePanel = () => sidePanels.close(profile)
 
 		/** What a shortcut does to a page that is not a tab's; `closePage` is what closing it means there. */
 		const runPageAction = (contents: Page, id: PageAction, closePage: () => void, owner = profile) => {
@@ -4401,572 +4459,199 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const closePage = (open: OpenTab) => {
 			const { view, contents, watcher } = open
 			if (view === null || contents === null) return
+			// A page that goes while Bark quits has gone, however it went.
+			const leaving = leavingForQuit.get(open.id)
+			if (leaving !== undefined) {
+				leavingForQuit.delete(open.id)
+				leaving.deadline?.interruptUnsafe()
+				Deferred.doneUnsafe(leaving.went, Exit.succeed(true))
+			}
+			if (linkHover?.tab === open.id) linkHover = null
 			open.view = null
 			open.contents = null
 			open.watcher = null
 			open.heardAt = null
 			open.media = null
+			open.frameMedia.clear()
 			open.waking = null
 			// What still waited on the page (a frame's document, to boost it) stops with its events.
 			watcher?.interruptUnsafe()
 			tabOfContents.delete(contents.id)
-			// Its page is gone, and with it what the page asked for and was allowed once.
-			prompts.forget(open.id)
+			// Its page is gone, and with it what the page asked for and was allowed once, and any question
+			// about it hanging.
+			stopAskingAboutHang(open.id)
+			sitePermissions.forget(open.id)
 			open.problem = null
 			signIns.forget(open.id)
 			leavePageFullScreen(open.id)
-			autoPictured.delete(open.id)
+			floatingVideos.forget(open.id)
 			views.detach(view)
-			if (!contents.isDestroyed()) {
-				open.profile.session.extensions.tabRemoved(contents)
-				contents.close()
-			}
+			open.profile.session.extensions.tabRemoved(contents)
+			// What the site saves as it goes is saved: the page runs its `unload` as it leaves.
+			if (!contents.isDestroyed()) contents.close("Unload")
 		}
 
-		/** Swap only the page. Opaque frame state belongs to the old engine. */
-		const switchPage = (open: OpenTab, url: string) => {
-			if (unloading.has(open.id)) return
+		/**
+		 * Opens the tab's page again in the other engine at `url`, swapping only the page: opaque frame state
+		 * belongs to the old engine. `swapped` runs once the new page is the tab's.
+		 */
+		const switchPage = (open: OpenTab, url: string, swapped?: () => void) => {
+			if (unloading.has(open.id) || leavingForQuit.has(open.id)) return
 			const history = switchedHistory(historyOf(open), url)
 			// Only a page already on the site has the fresher sign-in to carry over the other engine's.
 			const carriesSignIn = sameSite(urlOf(open), url)
 			const swap = () => {
-				if (finding?.tab === open.id) stopFinding()
+				if (find.tab() === open.id) stopFinding()
 				closePage(open)
-				if (!webKitTabs.delete(open)) webKitTabs.add(open)
-				if (carriesSignIn) switchingCookies.add(open)
+				open.engine = otherEngine(open.engine)
+				if (carriesSignIn) open.carriesSignIn = true
 				open.url = url
 				open.committed = null
 				open.history = history
 				if (isShown(open.id)) select(open.id)
 				else wake(open)
+				swapped?.()
 			}
 			// Give Chromium pages their usual chance to cancel navigation with beforeunload.
 			if (usesChromium(open) && live(open)) {
-				pendingSwitches.set(open, swap)
+				open.switching = swap
 				closeAsking(open.id, false)
 			} else swap()
 		}
 
-		/** Puts the tab to sleep: its page closes, and it keeps its place, URL, title, icon and history. */
-		const sleep = (open: OpenTab) => {
-			const contents = live(open)
-			if (contents === undefined) return
-			open.url = urlOf(open)
-			open.title = titleOf(open)
-			open.history = historyOf(open)
-			tabPersistence.changed(open.profile)
-			closePage(open)
-		}
+		/** Tabs put to sleep and sent to the Archive (`browser/sleep-and-archive.ts`). */
+		const sleepAndArchive = yield* makeSleepAndArchive({
+			profile: () => profile,
+			profiles,
+			tabs,
+			littleArcs,
+			now: () => clock.currentTimeMillisUnsafe(),
+			tearingDown,
+			memory: () => desktop.memory?.(),
+			processMemory: () => desktop.processMemory?.(),
+			memorySaver: () => prefs().memorySaver,
+			isShown,
+			isDriven,
+			closing: (id) => unloading.has(id) || leavingForQuit.has(id),
+			pictured: floatingVideos.pictured,
+			playing: (contents) => pagePlaying.get(contents) === true,
+			focused: (little) => little.window === windowHost.focusedWindow(),
+			closePage: (open) => closePage(open),
+			closeAll,
+			closeArchive: () => closeIfShowing("Archive"),
+			select,
+			addTab,
+			changed: tabPersistence.changed,
+			runFork,
+			publish,
+			publishState,
+		})
+		const { archive } = sleepAndArchive
 
-		/** A page in use is spared by both automatic sleep and the Archive. */
-		const inUse = (open: OpenTab, page: Page) =>
-			isDriven(open.id) ||
-			unloading.has(open.id) ||
-			open.media?.playing === true ||
-			page.isAudible() ||
-			page.isDevToolsOpen() ||
-			Option.exists(page.devTools, (client) => client.isAttached()) ||
-			// Prefer the host's live PiP signal. The auto-return flag can outlast a closed player.
-			(page.isInUse?.() ?? autoPictured.has(open.id))
-
-		const manageTabs = () => {
-			if (tearingDown()) return
-			const current = new Set(profiles.flatMap(shownIdsOf))
-			const pages = [...tabs.values()].flatMap((open) => {
-				const page = live(open)
-				return page ? [{ open, page, pid: page.processId?.() }] : []
-			})
-			// Pages of one site can share a renderer: each is given an even share of its process's memory.
-			const held = desktop.processMemory?.() ?? new Map<number, number>()
-			const sharing = new Map<number, number>()
-			for (const { pid } of pages) if (pid !== undefined) sharing.set(pid, (sharing.get(pid) ?? 0) + 1)
-			const shareOf = (pid: number | undefined) => {
-				const bytes = pid === undefined ? undefined : held.get(pid)
-				return bytes === undefined || pid === undefined ? undefined : bytes / (sharing.get(pid) ?? 1)
-			}
-			const candidates: Array<LifecycleTab> = pages.map(({ open, page, pid }) => {
-				const active = current.has(open.id) || isDriven(open.id)
-				return {
-					id: open.id,
-					state: active ? "Active" : page.freezing?.isFrozen() ? "Frozen" : "Background",
-					lastShown: open.lastShown,
-					busy: !active && (open.waking !== null || page.isLoading() || inUse(open, page)),
-					canFreeze: page.freezing !== undefined,
-					memory: shareOf(pid),
+		/**
+		 * Back to Pinned URL: a Favorite or Pinned tab that left its pinned page goes there, as a new page
+		 * Back leaves again, and shows. One there already just shows.
+		 */
+		const goToPinnedPage = (id: TabId) => {
+			const open = tabs.get(id)
+			if (open === undefined || open.pin === null || placeOf(id)?.zone === "Today") return
+			const { pin } = open
+			if (!atPin(pin, urlOf(open))) {
+				if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, pin.url))
+					switchPage(open, pin.url)
+				else if (open.view === null) {
+					// It wakes there, with the page it was on behind it.
+					open.history = historyGoingTo(
+						historyOf(open) ?? {
+							entries: [{ url: urlOf(open), title: titleOf(open) }],
+							index: 0,
+						},
+						pin.url,
+						pin.title,
+					)
+					open.url = pin.url
+					open.title = pin.title
+					open.favicon = pin.favicon
+					tabPersistence.changed(open.profile)
+				} else {
+					open.homing = true
+					open.view.page.load(pin.url)
 				}
-			})
-			const plan = planTabLifecycle(
-				candidates,
-				clock.currentTimeMillisUnsafe(),
-				desktop.memory?.(),
-				prefs.memorySaver,
-			)
-			for (const id of plan.resume) tabs.get(id)?.contents?.freezing?.resume()
-			for (const id of plan.freeze) tabs.get(id)?.contents?.freezing?.freeze()
-			for (const id of plan.sleep) {
-				const open = tabs.get(id)
-				if (open) sleep(open)
 			}
-			if (plan.sleep.length > 0) publish()
+			select(id)
 		}
 
-		/** What the Archive keeps of a tab: where it was, and the title and icon it showed. */
-		const archivingOf = (open: OpenTab): ArchivingTab => ({
-			url: urlOf(open),
-			title: titleOf(open),
-			favicon: open.favicon,
+		/** The feedback sheet's send (`browser/feedback-sheet.ts`). */
+		const feedbackSheet = yield* makeFeedbackSheet({
+			about: {
+				version: desktop.version,
+				platform: desktop.platform,
+				engine: engine.version,
+				runtimeVersions: engine.runtimeVersions,
+			},
+			extensions: () => profile.session.extensions.list().length,
+			profiles: () => profiles.filter((each) => !each.private).length,
+			active: () => active(),
+			overlays,
+			closeOverlay,
+			sent: () => showToast("SentFeedback"),
+			runFork,
 		})
 
-		/** Puts the tabs in their profile's Archive and closes them; `reopenable` as `close` has it. */
-		const archive = (
-			owner: Profile,
-			ids: ReadonlyArray<TabId>,
-			reason: ArchiveReason,
-			reopenable: boolean,
-		) => {
-			const leaving = ids.flatMap((id) => {
-				const open = tabs.get(id)
-				return open === undefined ? [] : [archivingOf(open)]
+		/** Importing from Arc and from Chrome and its kind (`browser/import-runs.ts`). */
+		const { openArcImport, openChromiumImport, playIntro, importFromChromium, importFromArc } =
+			yield* makeImportRuns({
+				arcImport,
+				chromiumImport,
+				tabs,
+				profiles,
+				current: () => profile,
+				tearingDown,
+				openOverlay,
+				addSleepingTab: (owner, zone, page, index) => addSleepingTab(owner, zone, page, index),
+				changeHistory: (owner, history) => changeHistory(owner, history),
+				prefs,
+				changeLayout,
+				showTabs,
+				arcThemesIn: themeStore.arcThemesIn,
+				addThemes: themeStore.add,
+				startProfile: (meta) =>
+					Effect.suspend(() => startProfile(meta())).pipe(profileStarts.withPermit),
+				saveProfiles,
+				publish,
 			})
-			for (const id of ids) close(id, reopenable)
-			// The Private profile has no Archive: its tabs are let go.
-			if (!owner.private)
-				void runFork(archiveStore.add(owner.id, leaving, reason).pipe(Effect.andThen(publishState)))
-		}
-
-		/** The Archive keeps its own deadline, including time a Today tab spent asleep. */
-		const archiveIdleTabs = () => {
-			if (tearingDown()) return
-			const now = clock.currentTimeMillisUnsafe()
-			const shown = new Set(profiles.flatMap(shownIdsOf))
-			for (const owner of profiles) {
-				const { after } = archiveStore.of(owner.id)
-				const idle = owner.order.flatMap(({ id, zone }) => {
-					const open = tabs.get(id)
-					if (open === undefined) return []
-					const contents = live(open)
-					const busy = contents !== undefined && inUse(open, contents)
-					const current = shown.has(id)
-					return archivable({ zone, current, busy, lastShown: open.lastShown }, after, now)
-						? [id]
-						: []
-				})
-				// The user did not close them, so ⇧⌘T leaves them be.
-				if (idle.length > 0) archive(owner, idle, "Archived", false)
-			}
-		}
-
-		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
-		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
-			version: desktop.version,
-			platform: process.platform,
-			arch: process.arch,
-			osVersion: release(),
-			electron: engine.runtimeVersions?.electron ?? "",
-			chromium: engine.runtimeVersions?.chromium ?? "",
-			extensions: profile.session.extensions.list().length,
-			profiles: profiles.filter((each) => !each.private).length,
-		})
-
-		/**
-		 * Sends the feedback sheet's report. The sheet shows it sending, and closes once it has gone, with a
-		 * toast; one that did not go leaves the sheet open, with what was written, to try again.
-		 */
-		const submitFeedback = (submitted: {
-			readonly kind: FeedbackKind
-			readonly title: string
-			readonly details: string
-			readonly screenshot: boolean
-			readonly diagnostics: boolean
-		}) => {
-			const title = submitted.title.trim().slice(0, MAX_FEEDBACK_TITLE)
-			if (!Overlay.guards.Feedback(overlay) || overlay.sending || title === "") return
-			// A later sheet can have the same tag, even another submission in flight.
-			const submission = Overlay.cases.Feedback.make({ sending: true, failed: false })
-			overlay = submission
-			publish()
-			const bug = submitted.kind === "Bug"
-			// The tab under the sheet, as the user saw it while they wrote.
-			const contents = bug && submitted.screenshot ? active() : undefined
-			const send = Effect.gen(function* () {
-				const picture =
-					contents === undefined
-						? Option.none<Uint8Array>()
-						: yield* contents
-								.snapshot(FEEDBACK_SCREENSHOT_WIDTH)
-								.pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()))
-				return yield* feedback.send({
-					kind: submitted.kind,
-					title,
-					details: submitted.details.trim().slice(0, MAX_FEEDBACK_DETAILS),
-					diagnostics: bug && submitted.diagnostics ? feedbackDiagnostics() : null,
-					screenshot: Option.match(picture, {
-						onNone: () => null,
-						onSome: (jpeg) => Buffer.from(jpeg).toString("base64"),
-					}),
-				})
-			}).pipe(
-				Effect.match({
-					onSuccess: () => {
-						if (overlay === submission) closeOverlay()
-						showToast("SentFeedback")
-					},
-					onFailure: () => {
-						if (overlay !== submission) return
-						overlay = Overlay.cases.Feedback.make({ sending: false, failed: true })
-						publish()
-					},
-				}),
-				Effect.withSpan("Browser.submitFeedback"),
-			)
-			void runFork(send)
-		}
-
-		/** Opens the archived tab again as a Today tab of the active profile, and takes it out of the Archive. */
-		const restoreArchived = (id: ArchivedTabId) => {
-			const owner = profile
-			closeIfShowing("Archive")
-			// Taken out of the Archive only when it can be opened: the window may be closing.
-			if (tearingDown()) return
-			void runFork(
-				archiveStore.take(owner.id, id).pipe(
-					Effect.map(
-						Option.match({
-							onNone: publish,
-							onSome: ({ url, title, favicon }) => {
-								if (tearingDown() || !profiles.includes(owner)) return
-								select(addTab(owner, "Today", { url, title, favicon }).id)
-							},
-						}),
-					),
-				),
-			)
-		}
-
-		const setArchiveAfter = (after: ArchiveAfter) =>
-			void runFork(archiveStore.setAfter(profile.id, after).pipe(Effect.andThen(publishState)))
-
-		/** Opens the sheet that imports from Arc and reads Arc into it, or shows the import that is running. */
-		const openArcImport = () => {
-			openOverlay(Overlay.cases.ArcImport.make({}))
-			arcImport.rescan()
-		}
-
-		/** Opens the sheet that imports from Chrome and its kind and looks for them, or shows the running import. */
-		const openChromiumImport = () => {
-			openOverlay(Overlay.cases.ChromiumImport.make({}))
-			chromiumImport.rescan()
-		}
-
-		/**
-		 * Plays the intro. With `onboarding` it goes on into the first launch's steps, which offer what Arc
-		 * and Chrome and its kind have, so they are read while the mark is built.
-		 */
-		const playIntro = (onboarding: boolean) => {
-			openOverlay(Overlay.cases.Intro.make({ onboarding }))
-			if (onboarding) {
-				arcImport.rescan()
-				chromiumImport.rescan()
-			}
-		}
-
-		/**
-		 * Brings over what the user chose of a profile of Chrome or its kind: its bookmarks as Pinned tabs,
-		 * asleep, in the browser's folder (`placeBookmarks`), skipping addresses the profile has a tab on,
-		 * then its history, joined to the profile's own. Importing again adds only what is new. Each part
-		 * that fails is a problem the sheet lists; the other still comes over.
-		 */
-		const importFromChromium = (selection: ChromiumSelection) => {
-			const scanned = chromiumImport.progress()
-			if (!Predicate.isTagged(scanned, "Ready") || chromiumImport.importing() || profile.private) return
-			const source = scanned.profiles.find(({ id }) => id === selection.profileId)
-			if (source === undefined) return
-			// Everything goes to the profile on screen now, even if another is switched to meanwhile.
-			const target = profile
-			const progress = (step: ChromiumImportStep) =>
-				chromiumImport.setProgress(ChromiumImport.cases.Importing.make({ step }))
-			const present = () => !tearingDown() && profiles.includes(target)
-			const program = Effect.gen(function* () {
-				const problems: Array<string> = []
-				let pinned = 0
-				let skipped = 0
-				let history = 0
-				if (selection.bookmarks && source.bookmarks > 0) {
-					progress("Bookmarks")
-					const bookmarks = yield* chromium.readBookmarks(source.id).pipe(
-						Effect.catchTag("ChromiumImportProblem", ({ message }) => {
-							problems.push(message)
-							return Effect.succeed([])
-						}),
-					)
-					if (present()) {
-						const plan = bookmarksPlan(
-							bookmarks,
-							new Set([...tabs.values()].filter((open) => open.profile === target).map(urlOf)),
-						)
-						const placed = plan.add.map((bookmark) => ({
-							tab: addSleepingTab(target, "Pinned", bookmark),
-							folders: bookmark.folders,
-						}))
-						target.dispatch({
-							_tag: "SetPinned",
-							tree: placeBookmarks(target.pinnedTree, placed, () =>
-								FolderId.make(randomUUID()),
-							),
-						})
-						pinned = plan.add.length
-						skipped = plan.skipped
-					}
-				}
-				if (selection.history && source.history) {
-					progress("History")
-					const imported = yield* chromium.readHistory(source.id).pipe(
-						Effect.catchTag("ChromiumImportProblem", ({ message }) => {
-							problems.push(message)
-							return Effect.succeed([])
-						}),
-					)
-					if (present()) {
-						const before = new Set(target.history.map(({ url }) => url))
-						changeHistory(target, mergeHistory(target.history, imported))
-						history = target.history.filter(({ url }) => !before.has(url)).length
-					}
-				}
-				chromiumImport.setProgress(
-					ChromiumImport.cases.Done.make({
-						browser: source.browser,
-						pinned,
-						skipped,
-						history,
-						problems,
-					}),
-				)
-			}).pipe(Effect.withSpan("Browser.importFromChromium"))
-			chromiumImport.run(program)
-		}
-
-		/**
-		 * Brings over what the user chose from Arc, in this order: a profile for each chosen space that has
-		 * none (`spaceHomes`), in its name, emoji and Arc theme; the cookies, into each profile a space goes
-		 * to, so the tabs open signed in; the extensions, from the Web Store, into each of them; then Arc's
-		 * Favorites as Favorites of the profile on screen and each space's pinned tabs as Pinned of its own
-		 * profile, in the background, skipping what each already has. Each part that fails is a problem the
-		 * sheet lists; the rest still comes over.
-		 */
-		const importFromArc = (selection: ArcSelection) => {
-			const scanned = arcImport.progress()
-			if (!Predicate.isTagged(scanned, "Ready") || arcImport.importing() || profile.private) return
-			const library: ArcLibrary = scanned.library
-			// Favorites, and a space no profile is named after, go to the profile on screen now, even if
-			// another is switched to meanwhile.
-			const target = profile
-			const chosen = library.spaces.filter(
-				(space) => selection.spaceIds.includes(space.id) && space.pinned.length > 0,
-			)
-			const homes = spaceHomes(
-				chosen,
-				profiles.filter((each) => !each.private),
-				target,
-			)
-			const newSpaces = chosen.filter((space) => homes.get(space.id) === null)
-			const made = new Map<string, Profile>()
-			const homeOf = (spaceId: string): Profile => homes.get(spaceId) ?? made.get(spaceId) ?? target
-			const withCookies = selection.cookies && library.cookies !== null
-			const extensionsChosen = library.extensions.filter(({ id }) =>
-				selection.extensionIds.includes(id),
-			)
-			const usesTarget = chosen.length === 0 || (selection.favorites && library.favorites.length > 0)
-			const existingHomes = [
-				...new Set([
-					...(usesTarget ? [target] : []),
-					...chosen.flatMap((space) => homes.get(space.id) ?? []),
-				]),
-			]
-			const total =
-				(withCookies ? 1 : 0) +
-				existingHomes.reduce(
-					(count, owner) =>
-						count + extensionsChosen.filter(({ id }) => !owner.session.extensions.has(id)).length,
-					0,
-				) +
-				newSpaces.length * extensionsChosen.length +
-				1
-			let finished = 0
-			const progress = (step: ArcImportStep) =>
-				arcImport.setProgress(ArcImport.cases.Importing.make({ step, finished, total }))
-			const program = Effect.gen(function* () {
-				const problems: Array<string> = []
-				if (newSpaces.length > 0) {
-					// A new profile wears its space's theme when Arc's file has one, and the next preset when not.
-					const sidebar = yield* arc.sidebarFile
-					const found = Option.isSome(sidebar)
-						? yield* arcThemesIn(sidebar.value).pipe(Effect.orElseSucceed(() => Option.none()))
-						: Option.none()
-					const wanted = new Set(newSpaces.map((space) => arcThemeId(space.id)))
-					const spaceThemes = Option.getOrElse(found, () => []).filter(({ id }) => wanted.has(id))
-					// The Private profile's theme is never kept, so its themes are not changed for it.
-					const themed = target.private ? [] : spaceThemes
-					if (themed.length > 0) {
-						themes = addThemes(themes, themed)
-						saveThemes()
-					}
-					const themedIds = new Set(themed.map(({ id }) => id))
-					for (const space of newSpaces) {
-						if (tearingDown()) break
-						const { owner, ready } = yield* Effect.suspend(() =>
-							startProfile({
-								id: ProfileId.make(randomUUID()),
-								name: space.title,
-								themeId: themedIds.has(arcThemeId(space.id))
-									? arcThemeId(space.id)
-									: nextProfileTheme(profiles.map((each) => each.themeId)),
-								icon:
-									space.icon === null
-										? nextProfileIcon(profiles.map((each) => each.icon))
-										: ProfileIcon.cases.Emoji.make({ emoji: space.icon }),
-							}),
-						).pipe(profileStarts.withPermit)
-						// Its extensions host must be up before extensions are installed into it.
-						yield* Effect.ignore(ready)
-						made.set(space.id, owner)
-					}
-					saveProfiles()
-					publish()
-				}
-				const homesNow = [
-					...new Set([...(usesTarget ? [target] : []), ...chosen.map((space) => homeOf(space.id))]),
-				]
-				let cookies = 0
-				if (withCookies) {
-					progress("Cookies")
-					cookies = yield* arc.importCookies(homesNow.map((owner) => owner.session.setCookie)).pipe(
-						Effect.catchTag("ArcImportProblem", ({ message }) => {
-							problems.push(message)
-							return Effect.succeed(0)
-						}),
-					)
-					finished += 1
-				}
-				const installed = new Set<string>()
-				const failed = new Set<string>()
-				for (const owner of homesNow) {
-					if (tearingDown()) break
-					for (const { id, name } of extensionsChosen) {
-						if (tearingDown()) break
-						if (owner.session.extensions.has(id)) continue
-						progress("Extensions")
-						const ok = yield* owner.session.extensions.install(id).pipe(
-							Effect.as(true),
-							Effect.orElseSucceed(() => false),
-						)
-						if (ok) installed.add(id)
-						else if (!failed.has(id)) {
-							failed.add(id)
-							problems.push(`${name} couldn't be installed from the Chrome Web Store.`)
-						}
-						finished += 1
-					}
-				}
-				progress("Tabs")
-				// Each profile's URLs, once: a space that goes where the Favorites or another space go
-				// skips what they brought too.
-				const taken = new Map<Profile, Set<string>>()
-				const takenOf = (owner: Profile) => {
-					const known = taken.get(owner)
-					if (known !== undefined) return known
-					const urls = new Set(
-						[...tabs.values()]
-							.filter((open) => open.profile === owner && !open.shared)
-							.map(urlOf),
-					)
-					taken.set(owner, urls)
-					return urls
-				}
-				const plan = importPlan(library, selection, (spaceId) =>
-					takenOf(spaceId === null ? target : homeOf(spaceId)),
-				)
-				let favorites = 0
-				let pinned = 0
-				// The window closing, or a profile deleted, while the cookies and extensions came over leaves
-				// nowhere to add its tabs.
-				if (!tearingDown()) {
-					if (profiles.includes(target)) {
-						for (const item of plan.favorites) addSleepingTab(target, "Favorite", item)
-						favorites = plan.favorites.length
-					}
-					// Arc's folders come over as folders, each made when its first tab comes.
-					const folders = new Map<string, FolderId>()
-					for (const { space, pinned: items } of plan.spaces) {
-						const owner = homeOf(space.id)
-						if (!profiles.includes(owner)) continue
-						for (const item of items) {
-							const tab = addSleepingTab(owner, "Pinned", item)
-							owner.dispatch({
-								_tag: "SetPinned",
-								tree: placeInPath(owner.pinnedTree, tab, item.folders, folders, () =>
-									FolderId.make(randomUUID()),
-								),
-							})
-						}
-						pinned += items.length
-					}
-				}
-				arcImport.setProgress(
-					ArcImport.cases.Done.make({
-						favorites,
-						pinned,
-						profiles: made.size,
-						skipped: plan.skipped,
-						cookies,
-						extensions: installed.size,
-						problems,
-					}),
-				)
-			})
-			arcImport.run(program)
-		}
 
 		const run = (command: ShellCommand) =>
 			ShellCommand.match(command, {
-				OpenTab: ({ input }) => {
-					if (openedSettingsPage(input)) return
-					const url = resolve(input)
-					if (!routeToChromium(url)) openTab(profile, url, true, "Today")
+				...downloadBucket.commands,
+				...linkRouting.commands,
+				OpenLittleArc: ({ input }) => {
+					closeIfShowing("Palette")
+					if (!openedSettingsPage(input)) openLittleArc(resolve(input))
 				},
-				SelectTab: ({ id }) => select(id),
-				MoveSharedFavorite: ({ id, index }) => {
-					if (!prefs.shareFavorites || profile.private) return
-					const open = tabs.get(id)
-					if (!open || open.profile.private || open.shared) return
-					const grid = sharedGrid()
-					const from = grid.indexOf(open)
-					if (from < 0 && open.profile !== profile) return
-					if (from >= 0) grid.splice(from, 1)
-					const at = Math.max(0, Math.min(grid.length, index - (from >= 0 && from < index ? 1 : 0)))
-					if (at === from) return
-					// In its own profile it goes before the Favorite of that profile's that follows it here.
-					const next = grid.slice(at).find((tab) => tab.profile === open.profile)
-					const place = open.profile.order
-						.filter((row) => row.zone === "Favorite" && row.id !== id)
-						.findIndex((row) => row.id === next?.id)
-					move(id, "Favorite", place < 0 ? Infinity : place)
-					grid.splice(at, 0, open)
-					changeLayout({ favoriteOrder: grid.map(favoriteKeyOf) })
-				},
+				...shortcuts.commands,
+				PointTabSwitcher: ({ index }) => pointSwitcher(index),
+				EndTabSwitcher: ({ go }) => endSwitcher(go),
+				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),
+				MoveSharedFavorite: ({ id, index, picks }) => moveSharedFavorite(id, index, picks),
 				OpenSharedFavorite: ({ id }) => openSharedFavorite(id),
 				CloseTab: ({ id }) => closeAsking(id, true),
-				RemoveTab: ({ id }) => close(id, true),
+				GoToPinnedPage: ({ id }) => goToPinnedPage(id),
 				ReloadTab: ({ id }) => {
 					const open = tabs.get(id)
 					const contents = open === undefined ? undefined : live(open)
+					linkRouting.stopWatchingPage(contents)
 					contents?.reload()
 				},
 				NavigateTab: ({ id, input }) => {
 					const open = tabs.get(id)
 					if (open === undefined || openedSettingsPage(input)) return
+					// Sent somewhere by the person: no longer on its way anywhere a redirect said.
+					linkRouting.stopWatching(open)
 					const url = resolve(input)
 					if (open.profile === profile && routeToChromium(url)) return
-					if (hybrid && engineOfTab(open) !== engineForAddress(url)) return switchPage(open, url)
+					if (hybrid && engineOfTab(open) !== engineForAddress(open.profile, url))
+						return switchPage(open, url)
 					if (open.view === null) {
 						// A sleeping tab wakes on the new page rather than where it was.
 						open.url = url
@@ -4974,42 +4659,36 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						open.history = null
 						wake(open).page.focus()
 					} else {
+						// Sent elsewhere, it is no longer on its way home; sent home, it is.
+						open.homing = open.pin !== null && samePage(url, open.pin.url)
 						open.view.page.load(url)
 						open.view.page.focus()
 					}
 				},
-				MoveTab: ({ id, zone, index }) => move(id, zone, index),
+				MoveTab: ({ id, zone, index, picks }) => move(id, zone, index, picks),
 				RunAction: ({ id }) => runUserAction(id, "Ui", true),
-				MovePinnedTab: ({ id, folder, index }) => movePinnedTab(id, folder, index),
-				MoveFolder: ({ id, parent, index }) => moveFolder(id, parent, index),
-				CreateFolder: ({ at, add }) => createFolderAt(at, add),
-				ToggleFolderCollapsed: ({ id }) => toggleFolderCollapsed(id),
-				RenameFolder: ({ id, name }) => renameFolder(id, name),
-				ShowFolderMenu: ({ id, x, y }) => folderMenu(id, x, y),
-				EditFolderName: ({ id }) => {
-					if (folderOwner(id) !== undefined) renameFolderLater(id)
-				},
+				...pinnedFolders.commands,
+				ShowFolderMenu: ({ id, x, y }) => tabMenus.folder(id, x, y),
 				RenameTab: ({ id, name }) => renameTab(id, name),
 				EditTabName: ({ id }) => renameTabLater(id),
 				OpenPalette: ({ mode }) => openPalette(mode),
 				OpenSiteControls: ({ anchor }) => openSiteControls(anchor),
 				FindInPage: ({ text, forward }) => findInPage(text, forward),
 				CloseOverlay: closeOverlay,
-				FinishedOverlayExit: finishOverlayExit,
+				FinishedOverlayExit: overlays.finishExit,
 				StartedIntro: startedIntro,
 				ShareSite: ({ x, y }) => shareSite(x, y),
 				CaptureSite: () => void runFork(captureSite),
-				SubmitFeedback: submitFeedback,
-				SetSitePermission: ({ permission, setting }) => setSitePermission(permission, setting),
-				AnswerPermissionPrompt: ({ id, answer }) => answerPrompt(id, answer),
+				SubmitFeedback: feedbackSheet.submit,
+				...sitePermissions.commands,
+				AnswerEnginePrompt: ({ id, answer }) => answerEnginePrompt(id, answer),
 				AnswerSignIn: ({ id, credentials }) => {
 					signIns.answer(id, credentials)
 					syncPrompt()
 				},
 				ToggleSiteMuted: toggleSiteMuted,
-				ToggleTabMuted: ({ id }) => toggleTabMuted(id),
-				ControlMedia: ({ id, action }) => controlMedia(id, action),
-				DismissMedia: ({ id }) => dismissMedia(id),
+				...siteDarkMode.commands,
+				...mediaControls.commands,
 				ZoomSite: ({ direction }) => zoomSite(direction),
 				CreateBoost: createBoost,
 				ChangeBoost: ({ id, change }) => changeBoost(id, change, profile),
@@ -5020,59 +4699,96 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					closeIfShowing("SiteControls")
 					void runFork(
 						activateExtension(action).pipe(
-							Effect.catch((error) => Effect.logWarning("Extension activation failed", error)),
+							Effect.catch((error) =>
+								Effect.logWarning("Extension activation failed", error).pipe(
+									// Why it did nothing, which the engine says (a button only Chrome's toolbar can click).
+									Effect.andThen(
+										notify(
+											"The extension did not open",
+											typeof error.cause === "string"
+												? error.cause
+												: "Its button did nothing.",
+										),
+									),
+								),
+							),
 						),
 					)
 				},
 				ToggleExtensionPinned: ({ id }) => toggleExtensionPinned(id),
 				InstallExtension: ({ id }) => installExtensionFromSettings(id),
 				UninstallExtension: ({ id }) => profile.session.extensions.uninstall(id),
-				BeginSidebarResize: beginResize,
-				ResizeSidebar: ({ width }) => resize(width),
-				EndSidebarResize: endResize,
+				BeginSidebarResize: sidebar.beginResize,
+				ResizeSidebar: ({ width }) => sidebar.resize(width),
+				EndSidebarResize: sidebar.endResize,
+				ShowFloatingSidebar: () => {
+					// The sidebar's own slide away, still under way, ends first: the two share the display's clock.
+					sidebar.finish()
+					floatingSidebar.show()
+				},
+				HideFloatingSidebar: floatingSidebar.hide,
+				HideSidebarByDrag: ({ width }) => sidebar.hideByDrag(width),
 				SelectProfile: ({ id }) => {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
+				},
+				MoveTabsToProfile: ({ ids, profile: to }) => {
+					const target = profileOf(to)
+					if (target !== undefined)
+						moveAcross(ids, target, ([moved]) => moved !== undefined && select(moved))
 				},
 				ShowProfileMenu: ({ id, x, y }) => profileMenu(id, x, y),
 				SetProfileIcon: ({ id, icon }) => setProfileIcon(id, icon),
 				RenameProfile: ({ id, name }) => renameProfile(id, name),
 				EditProfile: ({ id, x, y }) => editProfile(id, x, y),
+				TogglePinnedCollapsed: ({ id }) => {
+					const owner = profileOf(id)
+					// The Private profile's header does not fold, and with nothing pinned there is nothing to.
+					if (owner === undefined || owner.private || owner.pinnedTree.length === 0) return
+					owner.pinnedCollapsed = !owner.pinnedCollapsed
+					saveProfiles()
+					publish()
+				},
 				ShowNewMenu: ({ anchor }) => toggleOverlay(Overlay.cases.NewMenu.make({ anchor })),
-				ShowTabMenu: ({ id, x, y }) => tabMenu(id, x, y),
-				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
-				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
-				EditTheme: ({ backdrop }) => changeThemes(editActiveTheme(themes, backdrop, newThemeId())),
+				ShowTabMenu: ({ id, x, y, picks }) =>
+					picks !== undefined && picks.length > 1 && picks.includes(id)
+						? tabMenus.pickedTabs(id, picks, x, y)
+						: tabMenus.tab(id, x, y),
+				ShowSiteMenu: ({ x, y }) => tabMenus.site(x, y),
+				ShowNavigationMenu: ({ x, y }) => tabMenus.navigation(x, y),
+				SelectTheme: ({ id }) => themeStore.change(selectTheme(themeStore.current(), id)),
+				EditTheme: ({ backdrop }) =>
+					themeStore.change(editActiveTheme(themeStore.current(), backdrop, newThemeId())),
 				PlayHaptic: ({ pattern }) => haptics.play(pattern),
 				SetThemeMode: ({ mode }) =>
-					changeThemes(setActiveThemeMode(themes, appearance(), mode, newThemeId())),
+					themeStore.change(
+						setActiveThemeMode(themeStore.current(), appearance(), mode, newThemeId()),
+					),
 				DeleteTheme: ({ id }) => {
 					// The other profiles in the deleted theme go back to the default one, as the active one does.
 					for (const each of profiles) if (each.themeId === id) each.themeId = DEFAULT_THEME_ID
 					saveProfiles()
-					changeThemes(deleteTheme(themes, id))
+					themeStore.change(deleteTheme(themeStore.current(), id))
 				},
 				OpenArcImport: openArcImport,
 				ImportFromArc: ({ selection }) => importFromArc(selection),
 				OpenChromiumImport: openChromiumImport,
 				ImportFromChromium: ({ selection }) => importFromChromium(selection),
-				OpenDownloads: ({ anchor, expanded }) => openDownloads(anchor, expanded),
-				OpenDownload: ({ id }) => {
-					closeOverlay()
-					downloads.open(id)
-				},
-				RevealDownload: ({ id }) => downloads.reveal(id),
-				CancelDownload: ({ id }) => downloads.cancel(id),
-				RetryDownload: ({ id }) => downloads.retry(id),
-				DragDownload: ({ id }) => downloads.startDrag(id, overlayView.page),
-				ShowDownloadMenu: ({ id }) => downloads.menu(id),
-				OpenDownloadsFolder: () => {
-					closeOverlay()
-					downloads.openFolder()
-				},
+				OpenFolderPreview: ({ id, anchor }) => openFolderPreview(id, anchor),
+				TakeOverlayKeyboard: takeOverlayKeyboard,
 				StopAgents: stopAgents,
-				ToggleGroupCollapsed: ({ id }) => toggleGroupCollapsed(id),
-				CloseGroup: ({ id }) => closeGroup(id, true),
+				DismissUpdatedCard: () => {
+					changeLayout({ updatedCard: null })
+				},
+				// Opened as an address typed in a new tab is, so a route to a profile takes it there.
+				OpenUpdatedCardRow: ({ row }) => {
+					const card = prefs().updatedCard
+					if (card === null) return
+					linkRouting.openInput(updatedCardUrl(row, card))
+					if (row === "Star") changeLayout({ starAsked: true })
+				},
+				ToggleGroupCollapsed: ({ id }) => groups.toggleCollapsed(id),
+				CloseGroup: ({ id }) => groups.closeGroup(id, true),
 				SaveMod: ({ profile: id, manifest }) => {
 					if (profile.id === id && !profile.private) profile.mods.save(manifest)
 				},
@@ -5081,23 +4797,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const entry = modCommand(target?.mods.find(id), command)
 					if (!target || target.private || !entry) return
 					if (detach) {
+						const shown = overlays.current()
 						if (
 							target === profile &&
-							Overlay.guards.Palette(overlay) &&
-							overlay.mod?.id === id &&
-							overlay.mod.command === command
+							Overlay.guards.Palette(shown) &&
+							shown.mod?.id === id &&
+							shown.mod.command === command
 						)
 							closeOverlay()
 						popOutMod(target, id, command, entry.height)
 					} else if (target === profile) {
-						const mode = Overlay.guards.Palette(overlay) ? overlay.mode : "NewTab"
+						const shown = overlays.current()
+						const mode = Overlay.guards.Palette(shown) ? shown.mode : "NewTab"
 						if (mode !== "Split")
 							openOverlay(Overlay.cases.Palette.make({ mode, mod: { id, command } }))
 					}
 				},
 				BackModCommand: () => {
-					if (Overlay.guards.Palette(overlay) && overlay.mod)
-						openOverlay(Overlay.cases.Palette.make({ mode: overlay.mode }))
+					const shown = overlays.current()
+					if (Overlay.guards.Palette(shown) && shown.mod)
+						openOverlay(Overlay.cases.Palette.make({ mode: shown.mode }))
 				},
 				SetModState: ({ profile: owner, id, instance, value }) =>
 					profileOf(owner)?.mods.share(id, instance, value),
@@ -5120,7 +4839,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					)
 					if (!target) return
 					if (request.action === "Install") return installExtensionFromSettings(target.id)
-					if (overlay !== null) closeOverlay()
+					if (overlays.current() !== null) closeOverlay()
 					// Resume setup in place. The extension opens a new welcome tab on every signed-out click.
 					for (const tab of tabs.values()) {
 						if (tab.profile === profile && urlOf(tab).split("?")[0] === target.setupPage)
@@ -5152,13 +4871,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				OpenLiveFolderItem: ({ id, url }) => openLiveFolderItem(id, url),
 				ConnectLiveFolder: () => void runFork(connectLiveFolders),
 				ShowLiveFolderMenu: ({ id, x, y }) => liveFolderMenu(id, x, y),
-				ChooseMenuItem: ({ menu: id, item }) => chooseMenuItem(id, item),
-				DismissMenu: ({ menu: id }) => dismissMenu(id),
-				RestoreArchivedTab: ({ id }) => restoreArchived(id),
-				ForgetArchivedTab: ({ id }) =>
-					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
-				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
-				OpenPeekInTab: openPeekInTab,
+				ChooseMenuItem: ({ menu: id, item }) => menus.choose(id, item),
+				DismissMenu: ({ menu: id }) => menus.dismiss(id),
+				...sleepAndArchive.commands,
+				OpenPeekInTab: ({ inSourceTab }) => openPeekInTab(inSourceTab === true),
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
 				CopyLittleArcUrl: ({ id }) => {
@@ -5166,11 +4882,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (little !== undefined) copyLittleArcUrl(little, "CopiedUrl")
 				},
 				OpenLittleArcInWindow: ({ id }) => openLittleArcInWindow(id),
+				ShowLittleArcMove: ({ id, shown }) => showLittleMove(id, shown),
+				SearchLittleArcMove: ({ id, search }) => searchLittleMove(id, search),
+				MoveLittleArc: ({ id, profile }) => moveLittleArc(id, profile),
 				BeganTabDrag: ({ id }) => beginTabDrag(id),
-				EndedTabDrag: endTabDrag,
-				SplitWithTab: ({ id, side }) => splitWithTab(id, side),
-				SplitWithNewTab: ({ input }) => splitWithNewTab(input),
-				ResizeSplit: ({ id, sizes }) => resizeSplit(id, sizes),
+				EndedTabDrag: () => {
+					forgetDrag()
+					endTabDrag()
+				},
+				...splitView.commands,
 				ShowAppMenu: ({ menu: shown, x, y }) => desktop.popupAppMenu(shown, window, x, y),
 				// As the system's buttons do. In macOS full screen minimize cannot, so the sidebar draws it
 				// disabled, and zoom leaves full screen; elsewhere zoom maximizes or restores the window.
@@ -5189,16 +4909,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					telemetry.setEnabled(enabled)
 					publish()
 				},
+				SetContentBlocking: ({ enabled }) => void runFork(blocking.setEnabled(enabled)),
+				SetBlockingList: ({ id, enabled }) => void runFork(blocking.setList(id, enabled)),
+				UpdateBlockingLists: () => void runFork(blocking.update),
+				ToggleSiteBlocking: toggleSiteBlocking,
 				// Its own window, so it shows over the onboarding as well as over the browser.
 				ShowPrivacyPolicy: () => openLittleArc(PRIVACY_URL),
 				SetAddressBar: ({ place }) => setAddressBar(place),
 				SetWindowOpacity: ({ opacity }) => {
 					if (changeLayout({ windowOpacity: clampWindowOpacity(opacity) }))
-						window.setTranslucent(prefs.windowOpacity < 1)
+						window.setTranslucent(prefs().windowOpacity < 1)
 				},
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
 				SetShareFavorites: ({ enabled }) => {
-					if (enabled === prefs.shareFavorites) return
+					if (enabled === prefs().shareFavorites) return
 					if (enabled)
 						changeLayout({
 							shareFavorites: true,
@@ -5211,7 +4935,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				},
 				SetMemorySaver: ({ mode }) => {
 					// A stricter mode applies now rather than at the next check.
-					if (changeLayout({ memorySaver: mode })) manageTabs()
+					if (changeLayout({ memorySaver: mode })) sleepAndArchive.manage()
 				},
 				SetBetaUpdates: ({ enabled }) => {
 					if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled })) return
@@ -5224,10 +4948,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const kept = keptSearchEngine(engine)
 					if (kept !== undefined) void changeLayout({ searchEngine: kept })
 				},
+				AddSiteSearch: ({ search }) => {
+					const siteSearches = addedSiteSearch(prefs().siteSearches, search)
+					if (siteSearches !== null) void changeLayout({ siteSearches })
+				},
+				SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
+				SuggestSearches: ({ text }) => searchSuggestions.suggest(text),
+				RemoveSiteSearch: ({ keyword }) =>
+					void changeLayout({ siteSearches: removedSiteSearch(prefs().siteSearches, keyword) }),
 				SetAppIcon: ({ icon }) => {
+					if (unsupported.includes("AppIcon")) return
 					if (changeLayout({ appIcon: icon })) showAppIcon()
 				},
 				ClearBrowsingData: ({ data }) => clearBrowsingData(profile, data),
+				DeleteHistoryEntry: ({ url }) => {
+					changeHistory(profile, forgetPage(profile.history, url))
+					// Nor is the page boosted for what was typed to reach it, if it is visited again.
+					changePalette(profile, forgetPicksOf(profile.palette, new Set([url])))
+				},
+				RememberPalettePick: ({ typed, pick }) =>
+					changePalette(
+						profile,
+						PalettePick.match(pick, {
+							Page: ({ url }) => learnPick(profile.palette, typed, url),
+							Action: ({ id }) => noteActionUse(profile.palette, id),
+						}),
+					),
 			})
 
 		const {
@@ -5251,20 +4997,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tearingDown,
 		})
 
-		/** Every profile's downloads go to the one Downloads folder and the one bucket. */
-		const downloads = yield* makeDownloads({
+		/** Every profile's downloads go to the one Downloads folder and the one bucket (`browser/download-bucket.ts`). */
+		const downloadBucket = yield* makeDownloadBucket({
 			window,
-			onChange: publish,
-			// Opening or showing a file takes the user to another app; the bucket has done its job.
-			beforeMenuAction: closeOverlay,
-			// A download the session started has no page.
-			admission: (contents) =>
-				admitDownload === null || contents === undefined || !drivenOrOpenedByDriven(contents)
-					? Option.none()
-					: Option.some(admitDownload(contents)),
+			overlayPage: () => overlayView.page,
+			currentOverlay: overlays.current,
+			openOverlay,
+			closeOverlay,
+			popupMenu,
+			driven: drivenOrOpenedByDriven,
 			sessionOf: (id) =>
 				id === undefined ? profile.session : profiles.find((each) => each.id === id)?.session,
+			publish,
 		})
+		const { downloads } = downloadBucket
 
 		/**
 		 * Clear Browsing Data, as Settings ▸ Privacy confirmed it, for `owner`: its history and the downloads
@@ -5276,6 +5022,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const since = clearedSince(data.range, clock.currentTimeMillisUnsafe())
 			if (data.history) {
 				changeHistory(owner, forgetHistorySince(owner.history, since))
+				// What the palette learned keeps only pages still in the history: a pick, which isn't dated,
+				// to a page cleared, or to one the history no longer has, goes. Switches, by tab and only of
+				// tabs still open, and how often each action ran, name no page and stay.
+				const kept = new Set(owner.history.map(({ url }) => url))
+				const gone = new Set(owner.palette.picks.flatMap(({ url }) => (kept.has(url) ? [] : [url])))
+				changePalette(
+					owner,
+					data.range === "AllTime"
+						? { ...owner.palette, picks: [] }
+						: forgetPicksOf(owner.palette, gone),
+				)
 				if (data.range === "AllTime") {
 					owner.dispatch({ _tag: "ForgetClosed" })
 					for (const open of tabs.values()) {
@@ -5309,7 +5066,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * installs the Web Store and loads its extensions.
 		 */
 		const makeProfile = Effect.fn("Browser.makeProfile")(function* (
-			{ id, name, themeId, icon }: ProfileMeta,
+			{ id, name, themeId, icon, pinnedCollapsed }: ProfileMeta,
 			saved: SavedProfile,
 			isPrivate = false,
 		) {
@@ -5344,6 +5101,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					{
 						profile: id,
 						storage: isPrivate ? "Memory" : "Persistent",
+						profilePath: dir,
 						extensionsPath: isPrivate
 							? join(privateExtensionsRoot(userData), id)
 							: extensionsPathOf({ id, dir }),
@@ -5354,23 +5112,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 								: (extensionsPathOf(lender) ?? join(userData, "Extensions")),
 					},
 					{
-						requestPermission: (request) => requestPermission(owner, request),
-						/**
-						 * A check only reads a permission, and can be answered only yes or no, not "would ask": so a
-						 * permission still at Ask reads as not granted until the site requests it and is allowed.
-						 */
-						checkPermission: ({ page, requestingOrigin, permissions }) => {
-							const origin = originOf(requestingOrigin)
-							const tab = page === undefined ? undefined : tabIdOf(page)
-							return (
-								verdictFor(
-									owner.decisions,
-									origin,
-									permissions,
-									grantedOnceIn(tab, origin),
-								) === "Allow"
-							)
-						},
+						// Only the hybrid engine syncs cookies around a navigation (`hybrid.ts`), and gives its own.
+						beforeNavigation: () => Effect.void,
+						cookiesChanged: () => {},
+						requestPermission: (request) => sitePermissions.request(owner, request),
+						checkPermission: (check) => sitePermissions.check(owner, check),
 						chooseDisplay,
 						chooseDevice,
 						confirmPairing,
@@ -5380,7 +5126,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							createTab: (url, active) => {
 								const open = openTab(owner, url, active, "Today")
 								// The extension acts on the page it gets back, which only a Chromium page can be.
-								if (open.view === null) webKitTabs.delete(open)
+								if (open.view === null) open.engine = "Chromium"
 								return (open.view ?? wake(open)).page
 							},
 							// Called back too when told which of a background profile's tabs is active; an extension
@@ -5407,7 +5153,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				)
 				.pipe(Scope.provide(scope))
+			// Whether Pinned had anything in it at the last change. It starts empty, so restoring the tabs at
+			// launch keeps a saved fold.
+			let hadPinned = false
 			const store = makeBrowserStore((changes) => {
+				settlePins(owner)
+				// Pinned emptied, by any way out (Today, Favorites, the Archive, a folder deleted), is no longer
+				// folded: the next one pinned shows.
+				const hasPinned = store.state.pinnedTree.length > 0
+				if (hadPinned && !hasPinned && owner.pinnedCollapsed) {
+					owner.pinnedCollapsed = false
+					saveProfiles()
+				}
+				hadPinned = hasPinned
 				tabPersistence.changed(owner, changes)
 				publish()
 			})
@@ -5447,12 +5205,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				name,
 				themeId,
 				icon,
+				pinnedCollapsed: pinnedCollapsed ?? false,
 				dir,
 				session: profileSession,
 				extensionInstall: null,
 				scope,
 				liveFolders: saved.liveFolders,
 				history: saved.history,
+				palette: saved.palette,
 				pinned: Option.getOrElse(saved.pinned, (): ReadonlySet<string> => new Set()),
 				decisions: saved.decisions,
 				mods: yield* makeModHost({
@@ -5473,26 +5233,24 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				}).pipe(Scope.provide(scope)),
 				boosts: saved.boosts,
+				siteEngines: saved.siteEngines,
+				darkSites: saved.darkSites,
 				adding: null,
 			}
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
-			if (!isPrivate && engine.capabilities.extensions)
+			if (engine.capabilities.extensions)
 				yield* Stream.runForEach(profileSession.extensions.popups, (popup) =>
-					Effect.sync(() => {
-						for (const listener of popupListeners) listener(profileSession, popup, scope)
-					}),
+					Effect.sync(() => extensionPopups.opened(profileSession, popup, scope, isPrivate)),
 				).pipe(Effect.forkIn(scope))
 			yield* Stream.runForEach(profileSession.extensions.changes, () =>
 				Effect.sync(() => {
 					// An extension removed or turned off takes its side panel with it.
-					const panel = sidePanels.get(owner)
-					if (panel !== undefined && !profileSession.extensions.has(panel.extension))
-						closeSidePanel(owner)
+					sidePanels.extensionsChanged(owner)
 					publish()
 				}),
 			).pipe(Effect.forkIn(scope))
 			yield* Stream.runForEach(profileSession.extensions.sidePanels, (request) =>
-				Effect.sync(() => answerSidePanel(owner, request)),
+				Effect.sync(() => sidePanels.answer(owner, request)),
 			).pipe(Effect.forkIn(scope))
 
 			const ready = Effect.gen(function* () {
@@ -5540,220 +5298,104 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				history: savedHistory.read(
 					yield* storage.load(join(dir, savedHistory.name), savedHistory.readable),
 				),
+				palette: savedPaletteMemory.read(
+					yield* storage.load(join(dir, savedPaletteMemory.name), savedPaletteMemory.readable),
+				),
 				mods: savedMods.read(yield* storage.load(join(dir, savedMods.name), savedMods.readable)),
 				boosts: savedBoosts.read(
 					yield* storage.load(join(dir, savedBoosts.name), savedBoosts.readable),
 				),
+				siteEngines: Option.match(
+					Option.fromUndefinedOr(
+						yield* storage.load(join(dir, savedSiteEngines.name), savedSiteEngines.readable),
+					),
+					{
+						// The default profile starts from the choices all profiles shared before it kept its own.
+						onNone: () => (meta.id === DEFAULT_PROFILE_ID ? sharedSiteEngines : noSiteEngines),
+						onSome: (text) => savedSiteEngines.read(text),
+					},
+				),
+				darkSites: savedDarkSites.read(
+					yield* storage.load(join(dir, savedDarkSites.name), savedDarkSites.readable),
+				),
 			})
 		})
-		/** How many profiles there are but the Private one. */
-		const publicCount = () => profiles.filter((each) => !each.private).length
-		/** One profile is made at a time, so the next one's name, theme and icon follow from it. */
-		const profileStarts = yield* Semaphore.make(1)
-
-		/** A new profile, after the others, in the next theme: on screen at once, with the palette open. */
-		const newProfile = () =>
-			void runFork(
-				Effect.suspend(() =>
-					startProfile({
-						id: ProfileId.make(randomUUID()),
-						name: nextProfileName(profiles.map((each) => each.name)),
-						themeId: nextProfileTheme(profiles.map((each) => each.themeId)),
-						icon: nextProfileIcon(profiles.map((each) => each.icon)),
-					}),
-				).pipe(
-					Effect.map(({ owner, ready }) => {
-						runFork(ready.pipe(Effect.forkIn(owner.scope)))
-						// The window may have started to close while the profile's files were read.
-						if (tearingDown()) return
-						selectProfile(owner)
-						openPalette("NewTab")
-					}),
-					profileStarts.withPermit,
-				),
-			)
-
-		/** The Private profile while it is open; there is one at most. */
-		const privateProfile = () => profiles.find((each) => each.private)
+		/** Profiles coming and going (`browser/profile-lifecycle.ts`). */
+		const profileLifecycle = yield* makeProfileLifecycle({
+			profiles,
+			current: () => profile,
+			publicProfile,
+			userData,
+			start: startProfile,
+			make: makeProfile,
+			runFork,
+			tearingDown,
+			select: selectProfile,
+			openPalette: () => openPalette("NewTab"),
+			overlay: overlays.current,
+			openOverlay,
+			closeOverlay,
+			leave: (target, reopenable) => {
+				for (const { id } of target.order) close(id, reopenable)
+				if (peekCard.current()?.owner === target) closeIfShowing("Peek")
+				sidePanels.close(target)
+				for (const little of Array.from(littleArcs.values()))
+					if (little.owner === target) little.window.close()
+				for (const panel of modWindows.values()) if (panel.owner === target) panel.window.close()
+			},
+			saveProfiles,
+			publish,
+			forgetPrivate: (id) => {
+				downloads.forgetPrivate(id)
+				blocking.forgetPrivate(id)
+			},
+			closeArchive: (id) => archiveStore.close(id),
+			confirmDelete: (target) =>
+				desktop
+					.ask(window, {
+						kind: "Warning",
+						message: `Delete “${target.name}”?`,
+						detail: "Its tabs close, and its cookies, history and extensions are deleted. This cannot be undone.",
+						buttons: ["Delete Profile", "Cancel"],
+						defaultButton: 1,
+						cancelButton: 1,
+					})
+					.pipe(Effect.map((response) => response === 0)),
+			popupMenu,
+			editTheme: () => {
+				if (!Overlay.guards.ThemeEditor(overlays.current())) runFootAction("EditTheme")
+			},
+		})
+		const {
+			publicCount,
+			privateProfile,
+			newProfile,
+			newPrivateProfile,
+			closePrivateProfile,
+			deleteProfile,
+			edit: editProfile,
+			rename: renameProfile,
+			setIcon: setProfileIcon,
+			menu: profileMenu,
+		} = profileLifecycle
+		const profileStarts = profileLifecycle.starts
 
 		/** The Private profile a page or download of `owner`'s belongs to, or `null` for any other. */
 		const privateTo = (owner: Profile) => (owner.private ? owner.id : null)
-
-		/**
-		 * ⇧⌘N: the Private profile, after the others, on screen with the palette open; the one open already
-		 * when there is one. Its directory is sealed before it starts, so nothing can be written there.
-		 */
-		const newPrivateProfile = () => {
-			const open = privateProfile()
-			if (open !== undefined) return selectProfile(open)
-			void runFork(
-				Effect.suspend(() => {
-					// Another ⇧⌘N may have made it while this waited its turn.
-					const made = privateProfile()
-					if (made !== undefined) return Effect.succeed(made)
-					const meta = privateProfileMeta(privateProfileId(randomUUID().slice(0, 8)))
-					storage.seal(profileDir(userData, meta.id))
-					return makeProfile(meta, NOTHING_SAVED, true).pipe(
-						Effect.map(({ owner, ready }) => {
-							runFork(ready.pipe(Effect.forkIn(owner.scope)))
-							return owner
-						}),
-					)
-				}).pipe(
-					Effect.map((owner) => {
-						if (tearingDown()) return
-						selectProfile(owner)
-						openPalette("NewTab")
-					}),
-					profileStarts.withPermit,
-				),
-			)
-		}
-
-		/**
-		 * Takes the profile out of the browser, putting `next` on screen in its place when it is the one on
-		 * screen. Its tabs close, `reopenable` as `close` has it, and its Peek and Little Arcs go too: moved
-		 * into the window later, they would bring it back. Its session's cookies, storage and cache are
-		 * cleared, and its scope closes: Electron keeps the session itself for as long as the app runs, but
-		 * nothing of the browser's listens to it any more.
-		 */
-		const retireProfile = Effect.fn("Browser.retireProfile")(function* (
-			target: Profile,
-			next: Profile | undefined,
-			reopenable: boolean,
-		) {
-			if (Overlay.guards.EditProfile(overlay) && overlay.id === target.id) closeOverlay()
-			if (target === profile && next !== undefined) selectProfile(next)
-			for (const { id } of target.order) close(id, reopenable)
-			if (peek?.owner === target) closeIfShowing("Peek")
-			closeSidePanel(target)
-			for (const little of Array.from(littleArcs.values()))
-				if (little.owner === target) little.window.close()
-			for (const panel of modWindows.values()) if (panel.owner === target) panel.window.close()
-			profiles.splice(profiles.indexOf(target), 1)
-			saveProfiles()
-			publish()
-			yield* target.session
-				.clearData()
-				.pipe(Effect.catch((error) => Effect.logWarning("Could not clear a profile's data", error)))
-			yield* target.session.clearCache.pipe(
-				Effect.catch((error) => Effect.logWarning("Could not clear a profile's cache", error)),
-			)
-			if (target.private)
-				for (const { id } of target.session.extensions.list()) target.session.extensions.uninstall(id)
-			yield* Scope.close(target.scope, Exit.void)
-		})
-
-		/**
-		 * Closes the Private profile without asking: its tabs, Peek and Little Arcs close, its downloads leave
-		 * the list, and its session's cookies, storage and cache are cleared, though they were only in memory.
-		 * The profile shown before it comes back on screen.
-		 */
-		const closePrivateProfile = Effect.fn("Browser.closePrivateProfile")(function* () {
-			const target = privateProfile()
-			if (target === undefined || tearingDown()) return
-			downloads.forgetPrivate(target.id)
-			// What it did is not the user's to bring back with ⇧⌘T.
-			yield* retireProfile(target, publicProfile(), false)
-			yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
-		})
-
-		/**
-		 * Deletes the profile after asking: its tabs close, and its cookies, history and extensions are
-		 * gone from disk. The default profile, whose files are the browser's own, stays, and so does the last
-		 * profile but the Private one.
-		 */
-		const deleteProfile = Effect.fn("Browser.deleteProfile")(function* (target: Profile) {
-			if (target.private) return yield* closePrivateProfile()
-			if (target.id === DEFAULT_PROFILE_ID || publicCount() === 1) return
-			const response = yield* desktop.ask(window, {
-				kind: "Warning",
-				message: `Delete “${target.name}”?`,
-				detail: "Its tabs close, and its cookies, history and extensions are deleted. This cannot be undone.",
-				buttons: ["Delete Profile", "Cancel"],
-				defaultButton: 1,
-				cancelButton: 1,
-			})
-			if (response !== 0 || !profiles.includes(target) || tearingDown()) return
-			const at = profiles.indexOf(target)
-			archiveStore.close(target.id)
-			yield* retireProfile(target, profiles[at - 1] ?? profiles[at + 1], true)
-			yield* storage.removeDirectory(target.dir)
-		})
-
-		/** Opens the profile's name and icon editor over its icon at `x`, `y` in the bottom bar. */
-		const editProfile = (id: ProfileId, x: number, y: number) => {
-			// The Private profile is always called Private, with its own icon.
-			if (profileOf(id)?.private !== false) return
-			openOverlay(Overlay.cases.EditProfile.make({ id, anchor: { x, y, width: 0, height: 0 } }))
-		}
-
-		const renameProfile = (id: ProfileId, name: string) => {
-			const target = profileOf(id)
-			const trimmed = name.trim().slice(0, PROFILE_NAME_MAX)
-			if (target === undefined || target.private || trimmed === "" || trimmed === target.name) return
-			target.name = trimmed
-			saveProfiles()
-			publish()
-		}
-
-		const setProfileIcon = (id: ProfileId, icon: ProfileIcon) => {
-			const target = profileOf(id)
-			if (target === undefined || target.private) return
-			target.icon = icon
-			saveProfiles()
-			publish()
-		}
-
-		/** A profile's own menu, from a right click on its icon: its icon and theme, and deleting it. */
-		const profileMenu = (id: ProfileId, x: number, y: number) => {
-			const target = profileOf(id)
-			if (target === undefined) return
-			if (target.private)
-				return desktop.popup(
-					[
-						MenuItem.Header({ label: target.name }),
-						MenuItem.Separator(),
-						MenuItem.Action({
-							label: "Close Private Profile",
-							run: () => void runFork(closePrivateProfile()),
-						}),
-					],
-					window,
-				)
-			desktop.popup(
-				[
-					MenuItem.Header({ label: target.name }),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Edit Name and Icon…", run: () => editProfile(id, x, y) }),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Edit Theme…",
-						run: () => {
-							selectProfile(target)
-							if (!Overlay.guards.ThemeEditor(overlay)) runFootAction("EditTheme")
-						},
-					}),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Delete Profile…",
-						enabled: target.id !== DEFAULT_PROFILE_ID && publicCount() > 1,
-						run: () => void runFork(deleteProfile(target)),
-					}),
-				],
-				window,
-			)
-		}
 
 		// An adaptive theme follows the system's light and dark mode, and so does Bark's own icon once it is a
 		// picture in the Dock (`dockIconFile`).
 		showAppIcon()
 		yield* Stream.runForEach(desktop.appearanceChanges, () =>
 			Effect.sync(() => {
-				if (prefs.appIcon === "Default") showAppIcon()
+				if (prefs().appIcon === "Default") showAppIcon()
+				// Sites set to Auto are drawn dark in Dark appearance.
+				darkenAll()
 				publish()
 			}),
 		).pipe(Effect.forkScoped)
+		// Settings ▸ Privacy shows blocking's lists as they download, and the site controls whether it is on.
+		yield* Stream.runForEach(blocking.changes, () => Effect.sync(publish)).pipe(Effect.forkScoped)
 		// The update's progress shows at the sidebar's foot.
 		const stopUpdates = updater.onChange(publish)
 		yield* Effect.addFinalizer(() => Effect.sync(stopUpdates))
@@ -5764,7 +5406,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const first = profileOf(savedProfiles.active) ?? started[0]?.owner
 		if (first === undefined) return yield* Effect.die("readProfiles always gives at least one profile")
 		profile = first
-		themes = normalize({ ...themes, themeId: first.themeId })
+		themeStore.show(first.themeId, false)
 		for (const { ready } of started) yield* ready
 
 		/** Whether a message is the UI's: from one of its views, sent by the UI's own document there. */
@@ -5786,7 +5428,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!fromUi(message)) return
 			// A view that loaded again has nothing yet.
 			updates.reset(page)
-			if (page === overlayView.page) sentHistory = null
+			if (page === overlayView.page) {
+				sentHistory = null
+				sentPalette = null
+			}
 			publish()
 		})
 		// BOUNDARY: what the UI sent, decoded before use.
@@ -5815,22 +5460,168 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!profile.private) Option.map(commandUsage(value), telemetry.record)
 			run(value)
 		})
-		// BOUNDARY: a page's own report of its media, from its main frame's preload, decoded before use.
+		// BOUNDARY: a page's own report of its media, from its main frame (`media-page.ts`), decoded before use.
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
 			const open = id === undefined ? undefined : tabs.get(id)
-			if (open === undefined || !fromMainFrame) return
+			if (!fromMainFrame) return
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
+			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy` in `browser/sleep-and-archive.ts`).
+			if (open === undefined) return void pagePlaying.set(page, report.value.playing)
+			const floatedBefore = floatingVideos.floatingNow(open)
 			open.media = report.value
+			open.mediaAt = clock.currentTimeMillisUnsafe()
+			// A page opened in WebKit as its protected media failed goes on from where it was in Chromium.
+			engineAsks.mediaReported(open, report.value)
+			floatingVideos.keepOne(open, floatedBefore)
 			publish()
 		})
-		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-preload.ts`):
-		// Electron leaves the button to the app, so its tab is selected and Bark comes forward.
+		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
+		// (`widevine-page.ts`), decoded before use.
+		yield* onMessages(Channel.widevine, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open === undefined || open.contents !== page || tearingDown()) return
+			const failure = decodeWidevineFailure(payload)
+			if (Option.isSome(failure)) engineAsks.widevineFailed(open, failure.value.origin)
+		})
+		// BOUNDARY: a frame inside a tab's page says whether it plays media a player is for (`media-page.ts`).
+		yield* onMessages(Channel.frameMedia, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const open = id === undefined ? undefined : tabs.get(id)
+			if (open === undefined) return
+			const report = decodeFrameMedia(payload)
+			if (Option.isNone(report)) return
+			const floatedBefore = floatingVideos.floatingNow(open)
+			const said = report.value
+			// A frame with nothing to say any more (its document went) leaves the tab's report.
+			if (!said.lasting && !said.pictureInPicture) open.frameMedia.delete(said.frame)
+			else {
+				// The latest frames, a few at most: a frame says only what changed, so a newcomer is not dropped.
+				open.frameMedia.delete(said.frame)
+				open.frameMedia.set(said.frame, said)
+				for (const oldest of open.frameMedia.keys()) {
+					if (open.frameMedia.size <= 16) break
+					open.frameMedia.delete(oldest)
+				}
+			}
+			floatingVideos.keepOne(open, floatedBefore)
+			publish()
+		})
+		// BOUNDARY: the link under the pointer in any frame of a tab, or a ⇧, ⌥ or ⌥⌘ click on one
+		// (`link-page.ts`), decoded before use. Only Bark's isolated world in the page says these
+		// (`isolated-page.ts`): the page's own scripts cannot reach its line, nor make the trusted events it
+		// takes a click from. Behind that, a click counts only after a person's press on that page, which the
+		// host says and no script can (`PageEvent.MouseDown`, `PRESS_TO_CLICK_MS`), held as the click is, and
+		// it uses the press up. It opens only a web page, only for the keys Bark answers, with nothing over
+		// the page, and at most one a second from a page (`MODIFIED_CLICK_GAP_MS`); a person's click past
+		// those is opened as the engine would have (`linkDefaultOf`). A hover shows only a parsed address, as
+		// the URL parser writes it (an international host in punycode, unprintable and bidi marks escaped).
+		yield* onMessages(Channel.link, ({ page, payload }) => {
+			const id = tabIdOf(page)
+			const report = decodeLinkReport(payload)
+			if (Option.isNone(report) || tearingDown()) return
+			/**
+			 * Whether the shell answers the click (`Answer`), leaves it to be opened as the engine would have,
+			 * the script having taken it from the engine (`AsEngine`: too long after the press, or another
+			 * answered just before), or drops it, with no press of a person's behind it held as it is.
+			 */
+			const clicked = (keys: LinkKeys): "Answer" | "AsEngine" | "Drop" => {
+				const now = clock.currentTimeMillisUnsafe()
+				const last = lastModifiedClick.get(page)
+				const press = pressedAt.get(page)
+				if (
+					!answeredKeys(keys) ||
+					press === undefined ||
+					(["shift", "alt", "meta", "ctrl"] as const).some((key) => press.keys[key] !== keys[key])
+				)
+					return "Drop"
+				pressedAt.delete(page)
+				if (now - press.at > PRESS_TO_CLICK_MS) return "AsEngine"
+				if (last !== undefined && now - last < MODIFIED_CLICK_GAP_MS) return "AsEngine"
+				lastModifiedClick.set(page, now)
+				return "Answer"
+			}
+			/** A click the shell does not answer, opened as the engine would have opened it (`linkDefaultOf`). */
+			const asEngine = (
+				owner: Profile,
+				url: string,
+				keys: LinkKeys,
+				open: (url: string, activate: boolean) => void,
+			) =>
+				Match.value(linkDefaultOf(keys)).pipe(
+					Match.when("Download", () => owner.session.download(url)),
+					Match.when("TabBehind", () => open(url, false)),
+					Match.when("TabInFront", () => open(url, true)),
+					Match.exhaustive,
+				)
+			// Peek, a Little Arc and a side panel are no tab's: a click there opens a tab, as their links do,
+			// a web page only, as from a tab.
+			if (id === undefined) {
+				LinkReport.match(report.value, {
+					Hover: ({ url, top }) =>
+						void pagePointed.set(page, top === true ? (webAddress(url)?.href ?? "") : ""),
+					// Peek, a Little Arc and a side panel are never watched for redirects.
+					Gesture: () => undefined,
+					Click: ({ url, keys, top }) => {
+						const address = webAddress(url)?.href
+						const opener = linkOpeners.get(page)
+						if (address === undefined || opener === undefined) return
+						Match.value(clicked(keys)).pipe(
+							Match.when("Answer", () => opener.open(address, true, keys, top === true)),
+							Match.when("AsEngine", () =>
+								asEngine(opener.owner, address, keys, (target, activate) =>
+									opener.open(target, activate, keys, top === true),
+								),
+							),
+							Match.when("Drop", () => undefined),
+							Match.exhaustive,
+						)
+					},
+				})
+				return
+			}
+			LinkReport.match(report.value, {
+				Hover: ({ url: said, keys }) => {
+					const before = linkHover
+					const url = hoveredAddress(said)
+					// Only a tab on screen has the pointer; another can only end its own.
+					if (url !== null && linkTabShown(id)) linkHover = { tab: id, url, keys }
+					else if (before?.tab === id) linkHover = null
+					if (linkHover === before) return
+					// While an overlay goes, the view is its own: the state still says what is under the pointer.
+					fitToast()
+					publish()
+				},
+				// A key or a form sent in the tab's page: Air Traffic Control stops watching it (`routeRedirect`).
+				Gesture: () => {
+					linkRouting.stopWatching(tabs.get(id))
+				},
+				Click: ({ url, keys }) => {
+					const open = tabs.get(id)
+					const address = webAddress(url)?.href
+					Match.value(clicked(keys)).pipe(
+						Match.when("Answer", () => openModifiedLink(id, url, keys)),
+						Match.when("AsEngine", () => {
+							if (open === undefined || address === undefined) return
+							asEngine(open.profile, address, keys, (target, activate) => {
+								openers.set(openLink(open.profile, target, activate).id, id)
+							})
+						}),
+						Match.when("Drop", () => undefined),
+						Match.exhaustive,
+					)
+				},
+			})
+		})
+		yield* onMessages(Channel.splitLink, splitView.receiveLink)
+		// The Picture in Picture player's back-to-tab button, from any frame of the tab (`media-page.ts`):
+		// WebKit only puts the video back in its page, so its tab is selected and Bark comes forward.
 		yield* onMessages(Channel.backToTab, ({ page }) => {
 			const id = tabIdOf(page)
 			if (id === undefined || !tabs.has(id) || tearingDown()) return
-			autoPictured.delete(id)
+			floatingVideos.forget(id)
 			if (profile.activeTabId !== id || !isShown(id)) select(id)
 			window.activate()
 		})
@@ -5842,22 +5633,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			for (const each of profiles) each.mods.flush()
 			windowClosing = true
 			stopAnimation()
-			overlayDeadline.cancel()
+			floatingSidebar.close()
+			overlays.stop()
 		})
-		/** Leaving Bark floats the video on screen, as leaving its tab does (`floatShownVideos`). */
-		const leftOnBlur = process.platform !== "darwin"
-		window.onResize(layout)
+		/** Leaving Bark floats the video on screen once it is out of sight, as leaving its tab does. */
+		const leftOnBlur = !desktop.reportsAppResignation
+		window.onResize(() => {
+			layout()
+			floatingSidebar.resized()
+			// The preview sits in the page's corner, which moved with the window's size.
+			if (linkHover !== null) fitToast()
+		})
+		// An event may come as soon as this subscribes, while the rest of `make` runs on: every binding the
+		// handler reaches is declared above it (`browser-window-events.test.ts`).
 		yield* forEachEvent(
 			window.events,
 			(event) =>
 				Effect.sync(() =>
 					WindowEvent.$match(event, {
 						// The sidebar draws the window's buttons only in full screen.
-						EnteredFullScreen: publish,
+						EnteredFullScreen: () => {
+							publish()
+							squareChanged()
+						},
 						// Out of the window's full screen (the green button, ⌃⌘F), a page is out of its own full
 						// screen too.
 						LeftFullScreen: () => {
 							publish()
+							squareChanged()
 							const page = fullScreenTab === null ? undefined : tabs.get(fullScreenTab)
 							const contents = page === undefined ? undefined : live(page)
 							fullScreenForPage = false
@@ -5869,15 +5672,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						// Arc, a detached DevTools or the floating player itself taking the focus does not count;
 						// elsewhere, the focus going to no window of Bark's.
 						Blurred: () => {
+							// Away from the window, ⌃ can no longer be let go in it: the switcher goes where it is.
+							endSwitcher(true)
+							// The UI lets the floating sidebar go (`windowKey`).
+							windowKey = false
+							publish()
 							if (leftOnBlur)
 								setImmediate(() => {
-									if (!windowHost.hasFocus()) floatShownVideos()
+									if (!windowHost.hasFocus()) floatingVideos.floatShown()
 								})
 						},
-						Minimized: floatShownVideos,
-						Hidden: floatShownVideos,
+						Minimized: floatingVideos.floatShown,
+						// Hiding Bark (⌘H) is not leaving its tab: the video stays in its page.
+						Hidden: () => undefined,
 						Focused: () => {
-							landShownVideos()
+							windowKey = true
+							publish()
+							floatingVideos.landShown()
 							// Back from another app, the folders catch up on what changed meanwhile.
 							refreshLiveFoldersIfStale()
 							// The user may have changed the default browser in System Settings meanwhile, or
@@ -5885,14 +5696,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							refreshDefaultBrowser()
 						},
 						Maximized: () => undefined,
+						ControlReleased: () => endSwitcher(true),
+						KeysRecorded: ({ keys }) => shortcuts.recorded(keys),
 					}),
 				),
 			"The window's event",
 		).pipe(Effect.forkScoped)
 		if (!leftOnBlur)
-			yield* Stream.runForEach(desktop.resigned, () => Effect.sync(floatShownVideos)).pipe(
-				Effect.forkScoped,
-			)
+			yield* Stream.runForEach(desktop.resigned, () =>
+				Effect.sync(floatingVideos.lookAfterResigning),
+			).pipe(Effect.forkScoped)
 
 		/**
 		 * A page's own certificate that the engine does not trust (expired, self-signed, for another name).
@@ -5972,7 +5785,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Stream.runHead,
 				Effect.andThen(
 					Effect.sync(() =>
-						Overlay.guards.Intro(overlay)
+						Overlay.guards.Intro(overlays.current())
 							? introDeadline.restart(INTRO_START_DEADLINE_MS, Effect.sync(showWindow))
 							: showWindow(),
 					),
@@ -5982,8 +5795,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* ui.ready
 		yield* overlayView.ready
 		uiHost.loadUi(ui)
-		uiHost.loadUi(overlayView, OVERLAY_QUERY)
+		uiHost.loadUi(
+			overlayView,
+			desktop.nativeToasts ? { ...OVERLAY_QUERY, nativeToasts: "1" } : OVERLAY_QUERY,
+		)
 
+		// A site set to Auto is drawn dark in Dark appearance from its first frame, rather than starting light
+		// until the window's first report re-tells it.
+		yield* Effect.timeoutOption(desktop.appearanceKnown, APPEARANCE_WAIT_MS)
 		const incomplete = new Set<ProfileId>()
 		for (const each of profiles) {
 			if (!(yield* tabPersistence.restore(each))) incomplete.add(each.id)
@@ -5993,14 +5812,37 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		tabPersistence.finishRestoring()
 		// The files are written apart, so a crash can leave pages whose sharing or original is gone.
-		if (prefs.shareFavorites) {
+		if (prefs().shareFavorites) {
 			const originals = new Set(sharedGrid().map((open) => open.favoriteKey))
 			for (const { shared } of tabs.values())
 				if (shared && !originals.has(shared.from)) releaseShared(shared.from)
 		} else stopSharing()
-		const whenSettingsOpen = (run: () => void) =>
-			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
-		const sync = yield* makeSync({
+		// The Electron Bark's sign-ins, once, in the background (`electron-sign-ins.ts`): a Chromium page of a
+		// profile that took some, opened before they arrived, loads again with them.
+		yield* electronSignIns
+			.migrate(
+				userData,
+				profiles
+					.filter((each) => !each.private)
+					.map((each) => ({ id: each.id, setCookie: each.session.setCookie })),
+			)
+			.pipe(
+				Effect.tap((signedIn) =>
+					Effect.sync(() => {
+						for (const open of tabs.values())
+							if (
+								signedIn.includes(open.profile.id) &&
+								usesChromium(open) &&
+								open.contents !== null &&
+								/^https?:/.test(open.contents.url())
+							)
+								open.contents.reload()
+					}),
+				),
+				Effect.forkScoped,
+			)
+		/** Sync with the user's other devices, and the requests Settings sends for it (`browser/sync.ts`). */
+		const syncRequests = yield* browserSync.start({
 			root: userData,
 			restored: {
 				sidebarsMissing: incomplete,
@@ -6008,66 +5850,39 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				themes: themesText !== undefined && savedThemes.readable(themesText) === "Whole",
 				layout: layoutText !== undefined && savedLayout.readable(layoutText) === "Whole",
 			},
-			available: () => !profile.private && !tearingDown(),
-			model: () => ({ profiles, tabs, themes: themes.themes, prefs }),
+			tearingDown,
+			model: () => ({ profiles, tabs, themes: themeStore.current().themes, prefs: prefs() }),
+			profileOf,
+			tabs,
+			pin: (owner, url) => addTab(owner, "Pinned", { url }),
 			addProfile: (meta) =>
 				Effect.gen(function* () {
 					const { owner, ready } = yield* startProfile(meta)
 					runFork(ready.pipe(Effect.forkIn(owner.scope)))
 				}).pipe(profileStarts.withPermit),
-			apply: ({ metas, themes: custom, sidebars, prefs: settings }) => {
-				for (const meta of metas) {
-					const owner = profileOf(meta.id)
-					if (!owner || owner.private) continue
-					owner.name = meta.name
-					owner.icon = meta.icon
-					owner.themeId = meta.themeId
-					applySidebar(owner, tabs, sidebars.get(meta.id), (url) =>
-						addTab(owner, "Pinned", { url }),
-					)
-				}
-				const retained = new Set(custom.map((theme) => theme.id))
-				themes = normalize(
-					addThemes(
-						{
-							themeId: profile.themeId,
-							themes: themes.themes.filter((theme) => retained.has(theme.id)),
-						},
-						custom,
+			themes: themeStore,
+			activeThemeId: () => profile.themeId,
+			setAddressBar,
+			setConfirmQuit: (confirmQuit) => changeLayout({ confirmQuit }),
+			persist: Effect.suspend(() => {
+				// Include newly assigned pin ids in ordinary local durability before advancing the checkpoint.
+				const writes = [
+					storage.save(
+						profilesFile,
+						encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
 					),
-				)
-				if (settings.addressBar !== undefined) setAddressBar(settings.addressBar)
-				if (settings.confirmQuit !== undefined) changeLayout({ confirmQuit: settings.confirmQuit })
-				publish()
-			},
-			persist: () =>
-				Effect.suspend(() => {
-					// Include newly assigned pin ids in ordinary local durability before advancing the checkpoint.
-					const writes = [
-						storage.save(
-							profilesFile,
-							encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
-						),
-						storage.save(themesFile, savedThemes.write(themes)),
-						storage.save(layoutFile, savedLayout.write(prefs)),
-					]
-					writes.push(tabPersistence.checkpoint)
-					return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
-				}),
-			publish: (status) => {
-				syncStatus = status
-				whenSettingsOpen(publish)
-			},
+					storage.save(themesFile, savedThemes.write(themeStore.current())),
+					storage.save(layoutFile, savedLayout.write(prefs())),
+				]
+				writes.push(tabPersistence.checkpoint)
+				return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
+			}),
+			settingsOpen: () => Overlay.guards.Settings(overlays.current()),
+			overlayPage: () => overlayView.page,
+			runFork,
+			publish,
 		})
-		const decodeSync = Schema.decodeUnknownOption(SyncRequest)
-		yield* onMessages(Channel.sync, ({ page, fromUiDocument, fromMainFrame, payload }) => {
-			if (page !== overlayView.page || !fromUiDocument || !fromMainFrame || profile.private) return
-			whenSettingsOpen(() => {
-				const request = decodeSync(payload)
-				if (Option.isSome(request)) runFork(sync(request.value))
-			})
-		})
-		yield* sync({ _tag: "Now" }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.forkScoped)
+		yield* onMessages(Channel.sync, syncRequests)
 
 		// A page's edge changes without telling anyone (a header that turns solid on scroll, a theme toggled):
 		// the tabs on screen are looked at again every so often.
@@ -6076,18 +5891,21 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Effect.schedule(Schedule.spaced(EDGE_CHECK_MS)),
 			Effect.forkScoped,
 		)
-		yield* Effect.sync(manageTabs).pipe(
+		yield* Effect.sync(sleepAndArchive.manage).pipe(
 			Effect.schedule(Schedule.spaced(LIFECYCLE_CHECK_MS)),
 			Effect.forkScoped,
 		)
-		yield* Effect.sync(archiveIdleTabs).pipe(
+		yield* Effect.sync(sleepAndArchive.archiveIdle).pipe(
 			Effect.schedule(Schedule.spaced(ARCHIVE_CHECK_MS)),
 			Effect.forkScoped,
 		)
 		// The live folders are read at once, then again every few minutes, for as long as the browser runs.
 		yield* fetchLiveFolders.pipe(Effect.repeat(Schedule.spaced(LIVE_FOLDER_REFRESH)), Effect.forkScoped)
 		desktop.guardQuit(guardDownloads)
+		desktop.guardQuit(guardPages)
 		window.guardClose(guardDownloads)
+		// The window stays while its pages go; once they have, the quit closes it.
+		window.guardClose(() => guardPages() === true)
 		// A change saved on a delay is written before the browser quits.
 		desktop.beforeQuit(() => {
 			tabPersistence.flush()
@@ -6100,8 +5918,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			arcImport.rescan()
 			chromiumImport.rescan()
 		}
-		// Links from other apps, the one that launched Bark first, each in a Little Arc of its own.
-		incomingLinks.take(openLittleArc)
+		// Links from other apps, the one that launched Bark first, each where Air Traffic Control sends it.
+		incomingLinks.take(linkRouting.openIncomingLink)
 
 		const cycle = (step: number) => {
 			const shown = tabsShown()
@@ -6145,7 +5963,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				target === "Pinned" &&
 				(back.folder === null || findFolder(owner.pinnedTree, back.folder) !== undefined)
 			)
-				return movePinnedTab(placed.id, back.folder, back.inFolder)
+				return pinnedFolders.moveTab(placed.id, back.folder, back.inFolder)
 			move(placed.id, target, back.index)
 		}
 
@@ -6154,7 +5972,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * it is hidden.
 		 */
 		const runFootAction = (id: "EditTheme" | "ImportArcThemes" | "ShowDownloads") => {
-			const closing = Match.value({ id, overlay }).pipe(
+			const closing = Match.value({ id, overlay: overlays.current() }).pipe(
 				Match.when({ id: "EditTheme", overlay: { _tag: "ThemeEditor" } }, () => true),
 				Match.when(
 					{ id: "ShowDownloads", overlay: { _tag: "Downloads", expanded: true } },
@@ -6163,11 +5981,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Match.orElse(() => false),
 			)
 			if (closing) return closeOverlay()
-			if (!prefs.sidebarVisible) toggleSidebar()
+			if (!prefs().sidebarVisible) toggleSidebar()
 			Match.value(id).pipe(
 				Match.when("EditTheme", () => openOverlay(Overlay.cases.ThemeEditor.make({}))),
-				Match.when("ImportArcThemes", () => void runFork(importArcThemes)),
-				Match.when("ShowDownloads", () => openDownloads(null, true)),
+				Match.when("ImportArcThemes", () => void runFork(themeStore.importArc)),
+				Match.when("ShowDownloads", () => downloadBucket.open(null, true)),
 				Match.exhaustive,
 			)
 		}
@@ -6179,6 +5997,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * brings back: an agent's are not.
 		 */
 		const runUserAction = (id: ActionId, from: ActionSource, reopenable: boolean): void => {
+			if (!actionSupported(id, { unsupported })) return
 			if (!profile.private) telemetry.record(actionUsage(id, from))
 			const panel = [...modWindows.values()].find((each) => each.window === windowHost.focusedWindow())
 			if (panel) {
@@ -6190,18 +6009,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (little !== undefined) {
 				// ⌘O, as in Arc: the page moves into the main window as a tab.
 				if (id === "OpenInTab") return openLittleArcInWindow(little.id)
+				if (id === "OpenLittleArcIn") return showLittleMove(little.id, little.move === null)
 				if (id === "CopyUrl") return copyLittleArcUrl(little, "CopiedUrl")
 				if (id === "CopyMarkdownUrl") return copyLittleArcUrl(little, "CopiedMarkdownUrl")
 				if (isPageAction(id))
 					return runPageAction(little.view.page, id, () => little.window.close(), little.owner)
 				window.show()
 				window.focus()
-			} else if (Overlay.guards.Peek(overlay) && peek !== null && isPageAction(id)) {
-				return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
+			} else if (Overlay.guards.Peek(overlays.current()) && isPageAction(id)) {
+				const peek = peekCard.current()
+				if (peek !== null) return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
 			}
 			runAction(id, reopenable)
 		}
 
+		/**
+		 * The address a tab's page shows: a page just woken or reopened has not committed yet, and shows the
+		 * tab's own until it does. "" for no page.
+		 */
+		const addressOf = (tab: Page | undefined) => {
+			if (tab === undefined) return ""
+			const id = tabIdOf(tab)
+			const open = id === undefined ? undefined : tabs.get(id)
+			return open === undefined ? tab.url() : urlOf(open)
+		}
 		/**
 		 * What each of the browser's actions does on the main window, given its active tab's page `tab`;
 		 * `reopenable` says whether a tab it closes is one ⇧⌘T brings back.
@@ -6213,23 +6044,30 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (profile.activeTabId !== null) closeAsking(profile.activeTabId, reopenable)
 			},
 			ReopenClosedTab: reopenClosedTab,
-			OpenInTab: openPeekInTab,
+			OpenInTab: () => openPeekInTab(),
+			// A Little Arc's alone (above): the main window has no page to move.
+			OpenLittleArcIn: () => undefined,
 			OpenInOtherEngine: () => {
 				const page = trialPage()
 				if (page) openInOtherEngine(page)
 			},
 			ToggleSiteEngine: toggleSiteEngine,
 			DuplicateTab: (tab) => {
-				if (tab !== undefined) openTab(profile, tab.url(), true, "Today")
+				const url = addressOf(tab)
+				if (url !== "") openTab(profile, url, true, "Today")
 			},
 			CopyUrl: (tab) => {
-				if (tab === undefined) return
-				desktop.writeText(tab.url())
+				const url = addressOf(tab)
+				if (url === "") return
+				desktop.writeText(url)
 				showToast("CopiedUrl")
 			},
 			CopyMarkdownUrl: (tab) => {
-				if (tab === undefined) return
-				desktop.writeText(markdownLink(tab.title(), tab.url()))
+				const url = addressOf(tab)
+				if (tab === undefined || url === "") return
+				const id = tabIdOf(tab)
+				const open = id === undefined ? undefined : tabs.get(id)
+				desktop.writeText(markdownLink(open === undefined ? tab.title() : titleOf(open), url))
 				showToast("CopiedMarkdownUrl")
 			},
 			Reload: (tab) => tab?.reload(),
@@ -6240,10 +6078,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				const page = tab ?? (shown === undefined ? undefined : wake(shown).page)
 				if (page !== undefined) clearCache(profile, page)
 			},
-			GoBack: (tab) => tab?.goBack(),
+			GoBack: (tab, reopenable) => {
+				const id = tab === undefined ? undefined : tabIdOf(tab)
+				const open = id === undefined ? undefined : tabs.get(id)
+				if (open !== undefined) goBackIn(open, reopenable)
+				else tab?.goBack()
+			},
 			GoForward: (tab) => tab?.goForward(),
 			NextTab: () => cycle(1),
 			PreviousTab: () => cycle(-1),
+			RecentTab: () => stepSwitcher(1),
+			RecentTabBackward: () => stepSwitcher(-1),
+			// ⌥⌘N: the palette, whose Enter opens what was typed in a Little Arc of its own.
+			NewLittleArc: () => openPalette("LittleArc"),
+			PasteAndGo: () =>
+				void runFork(
+					desktop.readText.pipe(
+						Effect.map((text) => pasteLine(Option.getOrUndefined(text))),
+						Effect.andThen((line) =>
+							Effect.sync(() => line !== null && linkRouting.openInput(line)),
+						),
+					),
+				),
 			// Cmd+D: pins a Today tab, and sends a Pinned one back to Today.
 			TogglePin: () => toggleActiveZone("Pinned"),
 			ToggleFavorite: () => toggleActiveZone("Favorite"),
@@ -6266,18 +6122,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ToggleSidebar: toggleSidebar,
 			SwitchAddressBar: switchAddressBar,
 			ResetSidebarWidth: () => {
-				resize(SIDEBAR_WIDTH)
+				sidebar.resize(SIDEBAR_WIDTH)
 				saveLayout()
 			},
 			EditTheme: () => runFootAction("EditTheme"),
 			ImportArcThemes: () => runFootAction("ImportArcThemes"),
 			ShowDownloads: () => runFootAction("ShowDownloads"),
 			ToggleFullScreen: () => window.setFullScreen(!window.isFullScreen()),
+			PauseAllMedia: mediaControls.pauseAll,
 			PictureInPicture: (tab) => {
 				if (!engine.capabilities.pictureInPicture) return
 				const id = profile.activeTabId
 				if (tab === undefined || id === null) return
-				autoPictured.delete(id)
+				floatingVideos.forget(id)
 				void runFork(togglePictureInPicture(tab))
 			},
 			OpenDevTools: (tab) => tab?.openDevTools(),
@@ -6287,7 +6144,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ToggleAgentControl: toggleAgentControl,
 			InstallCommandLineTool: installCommandLineTool,
 			NewPullRequestsFolder: () => addLiveFolder(profile, "GitHubPullRequests"),
-			NewFolder: newFolder,
+			NewFolder: pinnedFolders.createNew,
 			PlayIntro: () => playIntro(false),
 			ShowOnboarding: () => playIntro(true),
 			FindInPage: openFind,
@@ -6296,17 +6153,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			MakeDefaultBrowser: makeDefaultBrowser,
 			// The sidebar's foot says how the check goes, or has Restart to Update, so it shows.
 			CheckForUpdates: () => {
-				if (!prefs.sidebarVisible) toggleSidebar()
+				if (!prefs().sidebarVisible) toggleSidebar()
 				updater.check()
 			},
 			// Restarting cancels downloads as quitting does, so it asks about them first.
 			RestartToUpdate: () => afterAskingAboutDownloads(updater.restart),
 			// ⌃⇧=: the palette picks what opens beside the page, a new tab or an open one.
 			SplitView: () => openPalette("Split"),
-			SeparateSplit: () => {
-				const split = profile.activeTabId === null ? undefined : splitWith(profile.activeTabId)
-				if (split !== undefined) separateSplit(profile, split.id)
-			},
+			SeparateSplit: splitView.separateShown,
+			FlipSplit: splitView.flip,
+			ExpandSplitPane: splitView.expandPane,
+			CloseSplitPane: splitView.closePane,
 			ZoomIn: () => zoomShown("In"),
 			ZoomOut: () => zoomShown("Out"),
 			ActualSize: () => zoomShown("Reset"),
@@ -6336,16 +6193,31 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Runs one of the browser's actions on the main window and its active tab. */
 		const runAction = (id: ActionId, reopenable: boolean): void => {
+			// Any other action lets go of the tab switcher where it is.
+			if (id !== "RecentTab" && id !== "RecentTabBackward") endSwitcher(true)
 			if (!actionAvailable(id, state())) return
 			// Any action but the two that open the palette ends it, as picking the action in it would. The
 			// site controls stay, showing what the action did to the site.
 			Match.value(id).pipe(
-				Match.whenOr("NewTab", "OpenLocation", "SplitView", constVoid),
+				Match.whenOr("NewTab", "OpenLocation", "SplitView", "NewLittleArc", constVoid),
 				Match.orElse(() => closeIfShowing("Palette")),
+			)
+			// Back, Forward or a reload of the tab on screen is the person's, not a redirect's.
+			Match.value(id).pipe(
+				Match.whenOr(
+					"GoBack",
+					"GoForward",
+					"Reload",
+					"ReloadWithoutCache",
+					"ClearCacheAndReload",
+					() => linkRouting.stopWatchingPage(active()),
+				),
+				Match.orElse(constVoid),
 			)
 			actions[id](active(), reopenable)
 		}
 
+		shortcuts.ready()
 		telemetry.record(launchUsage(state()))
 		// What kind of process went and why, and nothing of what it showed.
 		yield* forEachEvent(
@@ -6369,6 +6241,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			runAgentAction: (id: ActionId) => runUserAction(id, "Ui", false),
 			/** ⌘Q from the app menu: asks first unless Settings says not to. */
 			requestQuit: () => void runFork(requestQuit),
+			/** Says something the host has to say in a toast, such as a part of its window that failed. */
+			showToast: (kind: ToastKind) => showToast(kind),
 			run,
 			state,
 			/** The state as agents see it: none of the Private profile (`private.ts`). */
@@ -6385,10 +6259,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			isPrivateTab: (id: TabId) => tabs.get(id)?.profile.private === true,
 			window,
 			activateExtension,
-			onPopup: (listener: (session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void) => {
-				popupListeners.add(listener)
-				return () => popupListeners.delete(listener)
-			},
+			/** Where the extension popup on screen is in the window, in points: nothing when none is. */
+			extensionPopupBounds: extensionPopups.bounds,
+			onPopup: extensionPopups.onPopup,
 			/** The session of the profile on screen. */
 			session: () => profile.session,
 			/**
@@ -6409,20 +6282,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			openTab: (url: string, activate: boolean, zone: TabZone) =>
 				openTab(profile, url, activate, zone).id,
 			select,
-			/** Selects the tab at `index` in the sidebar's order, or from its end when negative (⌘1 to ⌘9). */
-			selectTabAt: (index: number) => {
-				const id = tabsShown().at(index)
-				if (id !== undefined) selectShown(id)
-			},
-			/** Shows the profile at `index` in the sidebar's order (⌃1 to ⌃9). */
-			selectProfileAt: (index: number) => {
-				const next = profiles[index]
-				if (next !== undefined) selectProfile(next)
-			},
+			selectTabAt,
+			selectProfileAt,
 			/** An agent's close: its tabs stay out of the ones ⇧⌘T brings back. */
 			close: (id: TabId) => close(id, false),
 			move,
-			setSitePermission,
+			setSitePermission: sitePermissions.set,
 			zoomSite,
 			setSiteMuted,
 			mods: () => profile.mods,
@@ -6438,16 +6303,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			uninstallExtension: (id: string) => profile.session.extensions.uninstall(id),
 			/** What an extension of the profile on screen logged, after entry `since`. */
 			extensionLogs: (id: string, since: number) => profile.session.extensions.logs(id, since),
-			/** Whether a download from this page may go ahead; see `admitDownload`. */
-			onDownload: (gate: (contents: Page) => Effect.Effect<boolean>) => {
-				admitDownload = gate
-			},
+			/** Whether a download from this page may go ahead (`browser/download-bucket.ts`). */
+			onDownload: downloadBucket.admitWith,
 			setAgent,
-			createGroup,
-			addToGroup,
-			ungroup,
+			createGroup: groups.createGroup,
+			addToGroup: groups.addToGroup,
+			ungroup: groups.ungroup,
 			/** An agent's close of a group: its tabs stay out of the ones ⇧⌘T brings back. */
-			closeGroup: (id: GroupId) => closeGroup(id, false),
+			closeGroup: (id: GroupId) => groups.closeGroup(id, false),
 			groupOf,
 			/** Calls `listener` after every change to the state; gives back how to stop. */
 			onChange: (listener: () => void) => {

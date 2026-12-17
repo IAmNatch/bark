@@ -3,6 +3,7 @@ import {
 	DEFAULT_SEARCH_ENGINE,
 	isSearchTemplate,
 	resolveInput,
+	resolvesToAddress,
 	SEARCH_ENGINES,
 	SearchEngine,
 	searchEngineLabel,
@@ -26,11 +27,21 @@ describe("resolveInput", () => {
 		["data:,hello", "data:,hello"],
 		["data:text/plain;charset=utf-8,hi", "data:text/plain;charset=utf-8,hi"],
 		["data:application/pdf;base64,JVBERi0=", "data:application/pdf;base64,JVBERi0="],
+		["münchen.de", "https://münchen.de"],
+		["例え.jp/パス", "https://例え.jp/パス"],
+		["file:///etc/hosts", "file:///etc/hosts"],
 	])("opens %s as %s", (input, url) => {
 		expect(resolveInput(input, google)).toBe(url)
 	})
 
-	it.each([["effect ui"], ["hello"], ["what is example.com"]])("searches for %s", (input) => {
+	it.each([
+		["effect ui"],
+		["hello"],
+		["what is example.com"],
+		["https://"],
+		["http://"],
+		["https:///path"],
+	])("searches for %s", (input) => {
 		expect(resolveInput(input, google)).toBe(googled(input))
 	})
 
@@ -82,6 +93,11 @@ describe("searchUrl", () => {
 		expect(searchUrl(engine, "x y")).toBe("https://example.com/s?q=x%20y&echo=x%20y")
 	})
 
+	// Fable's review of #91: a lone surrogate, pasted or cut in half, threw from encodeURIComponent.
+	it("searches text with a lone surrogate, as U+FFFD", () => {
+		expect(searchUrl(SearchEngine.cases.Google.make({}), "a\uD800")).toBe(googled("a\uFFFD"))
+	})
+
 	it("searches Google with a custom template that cannot search", () => {
 		const engine = SearchEngine.cases.Custom.make({ template: "javascript:alert('%s')" })
 		expect(searchUrl(engine, "x")).toBe(googled("x"))
@@ -114,5 +130,14 @@ describe("searchEngineLabel", () => {
 				SearchEngine.cases.Custom.make({ template: "https://Search.Example.org/?q=%s" }),
 			),
 		).toBe("search.example.org")
+	})
+})
+
+describe("resolvesToAddress", () => {
+	it("tells an address typed from a search, even one that names a site", () => {
+		expect(resolvesToAddress("linear.app", google)).toBe(true)
+		expect(resolvesToAddress("https://linear.app/pricing", google)).toBe(true)
+		expect(resolvesToAddress("linear.app pricing", google)).toBe(false)
+		expect(resolvesToAddress("what is linear", google)).toBe(false)
 	})
 })

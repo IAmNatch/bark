@@ -7,7 +7,7 @@
 import { Context, Data, Effect, FileSystem, Layer, Match } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 
 /** Where the command is linked, which is on the `PATH` of every Mac shell. */
 export const CLI_LINK = "/usr/local/bin/bark"
@@ -145,7 +145,17 @@ export class CommandLineTool extends Context.Service<CommandLineTool>()("bark/Co
 			yield* linkAsUser(binary, state).pipe(Effect.catch(() => linkAsAdmin(binary)))
 		})
 
-		return { install } as const
+		return {
+			install: Effect.fn("CommandLineTool.installBundled")(function* (
+				resources: string,
+				platform: string,
+			) {
+				const binary = join(resources, platform === "win32" ? "bark.exe" : "bark")
+				if (platform !== "darwin") return { linked: false, path: binary }
+				yield* install(binary)
+				return { linked: true, path: CLI_LINK }
+			}),
+		}
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(NodeServices.layer))

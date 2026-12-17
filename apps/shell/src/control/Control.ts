@@ -21,6 +21,7 @@ import {
 	modProblem,
 	resolveInput,
 	type TabId,
+	shortcutOf,
 } from "@bark/protocol"
 import {
 	atLeastLevel,
@@ -72,7 +73,7 @@ import { type CallAnswer, runCode } from "./code.ts"
 import { captureDevices } from "./devices.ts"
 import { fail } from "./errors.ts"
 import { pictureOut } from "./pictures.ts"
-import { dataUrlOf, renderShot } from "./shot/render.ts"
+import { dataUrlOf, makeShotRenderer } from "./shot/render.ts"
 import { deviceNamed, kindOn, type Pictured, type Resolved, styleOf } from "./shot/style.ts"
 import { makePages } from "./pages.ts"
 import { makePopups } from "./popups.ts"
@@ -230,6 +231,7 @@ export const serveControl = Effect.gen(function* () {
 	/** A tab's page, or an extension popup's: page requests take either id as their `tab`. */
 	const contentsOf = (id: TabId) => browser.contentsOf(id) ?? popups.contentsOf(id)
 	const pages = makePages(contentsOf, runFork)
+	const renderShot = yield* makeShotRenderer
 	const profile = desktop.path("userData")
 	const socket = socketPath(profile, process.pid)
 	const logFile = join(profile, "agent-log.ndjson")
@@ -567,7 +569,7 @@ export const serveControl = Effect.gen(function* () {
 					return ACTIONS.map((action) => ({
 						id: action.id,
 						title: action.title,
-						shortcut: action.shortcut,
+						shortcut: shortcutOf(action.id, state.keyBindings),
 						available: actionAvailable(action.id, state),
 					}))
 				}),
@@ -1207,7 +1209,8 @@ export const serveControl = Effect.gen(function* () {
 	const Discovery = Layer.effectDiscard(
 		Effect.gen(function* () {
 			yield* SocketServer.SocketServer
-			yield* fs.chmod(socket, 0o600)
+			// A named pipe is no file (`prepare`).
+			if (process.platform !== "win32") yield* fs.chmod(socket, 0o600)
 			const file = discoveryFile(profile)
 			yield* Effect.acquireRelease(
 				fs.writeFileString(
@@ -1246,29 +1249,32 @@ export const serveControl = Effect.gen(function* () {
 		})
 
 	const server = yield* FiberHandle.make<never, unknown>()
-	const start = Effect.gen(function* () {
+	/**
+	 * Makes the socket's directory the user's alone and clears what a crash left in it. A named pipe on
+	 * Windows (`socketPath`) has no directory: its random name, which only the discovery file in the user's
+	 * profile gives, keeps it, and the pipe goes with the process that made it.
+	 */
+	const prepare = Effect.gen(function* () {
+		if (process.platform === "win32") return
 		const directory = dirname(socket)
-		const prepared = yield* Effect.gen(function* () {
-			yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
-			// A directory that is not the user's own is left alone: it is not made private, nor listened in.
-			if (process.platform !== "win32") {
-				const before = yield* privateDirProblem(directory)
-				if (before !== null && before !== OPEN_TO_OTHERS)
-					return yield* new SocketDirUnsafe({ problem: before })
-			}
-			yield* fs.chmod(directory, 0o700)
-			if (process.platform !== "win32") {
-				const after = yield* privateDirProblem(directory)
-				if (after !== null) return yield* new SocketDirUnsafe({ problem: after })
-			}
-			yield* fs.remove(socket, { force: true })
-			// Sockets of Bark processes that are gone, which a crash leaves behind.
-			for (const file of yield* fs.readDirectory(directory)) {
-				const pid = socketPid(file)
-				if (pid !== null && pid !== process.pid && !alive(pid))
-					yield* fs.remove(join(directory, file), { force: true })
-			}
-		}).pipe(
+		yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+		// A directory that is not the user's own is left alone: it is not made private, nor listened in.
+		const before = yield* privateDirProblem(directory)
+		if (before !== null && before !== OPEN_TO_OTHERS)
+			return yield* new SocketDirUnsafe({ problem: before })
+		yield* fs.chmod(directory, 0o700)
+		const after = yield* privateDirProblem(directory)
+		if (after !== null) return yield* new SocketDirUnsafe({ problem: after })
+		yield* fs.remove(socket, { force: true })
+		// Sockets of Bark processes that are gone, which a crash leaves behind.
+		for (const file of yield* fs.readDirectory(directory)) {
+			const pid = socketPid(file)
+			if (pid !== null && pid !== process.pid && !alive(pid))
+				yield* fs.remove(join(directory, file), { force: true })
+		}
+	})
+	const start = Effect.gen(function* () {
+		const prepared = yield* prepare.pipe(
 			Effect.as(true),
 			Effect.catch((error) =>
 				Effect.logWarning(`Agent control cannot use ${socket}`, error).pipe(Effect.as(false)),

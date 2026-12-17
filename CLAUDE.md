@@ -16,5 +16,12 @@ See `README.md` for the layout and how to run the browser.
 - Format with `bun run format` (oxfmt: tabs, no semicolons, 110 columns).
 - Services are `Context.Service` with an explicit `Layer.effect` layer. Branch on literal unions with
   exhaustive `Match`, not `switch`.
-- The shell's preload runs sandboxed: it imports only `electron`, `@bark/protocol/channels` and what the
-  build bundles. Keep Effect out of it.
+- Agents run Bark only headless: never a visible window, the Dock or the person's focus. Run
+  `bun run dev --smoke` for the smoke run, `bun run dev --headless` (or `bun run start --headless`) to
+  start Bark, `bun run test:rune`, `bun run test:play` and `bun run bench:rune --offscreen`. A run from
+  no terminal, as an agent's is, is headless anyway; `--headless` says so plainly. Headless
+  (`BARK_HEADLESS=1`) means an accessory app that never activates, with every window ordered in at alpha
+  0 and click-through, and input made in the process, never posted to the system or the pointer
+  (`apps/shell/native/macos/Headless.swift`). Show a window only when asked: `--visible` (or
+  `BARK_VISIBLE=1`), as in `bun run dev --smoke --visible`, is for a person who wants to watch.
+  Several smoke runs may share a checkout: each has its own profile and check site, and builds take turns.

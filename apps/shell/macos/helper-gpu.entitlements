@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	bark-rune Helper (GPU).app, Chromium's GPU process, under the hardened runtime: where Metal cannot draw a
+	page's WebGL, SwiftShader (the framework's libvk_swiftshader.dylib) compiles shaders to code it runs, so
+	it needs to JIT, as Chrome's GPU helper does. Library validation stays on. (`scripts/pack-rune.sh`)
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

@@ -16,6 +16,7 @@ import {
 	BrowserState,
 	hasOverlay,
 	Rect,
+	shortcutOf,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
@@ -25,7 +26,7 @@ import { isMac, shortcutKeys } from "./keys.ts"
 import { closeOverlay, finishExit, NEW_MENU_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** The menu's rows in groups, a rule between each; New Tab is last, nearest the plus. */
 const GROUPS: ReadonlyArray<ReadonlyArray<{ readonly id: ActionId; readonly glyph: Glyph }>> = [
@@ -92,9 +93,10 @@ const Row = (h: H, browser: BrowserState, index: number, highlighted: number | n
 	const row = ROWS[index]
 	if (row === undefined) return null
 	const action = actionOf(row.id)
+	const keys = shortcutOf(row.id, browser.keyBindings)
 	const enabled = actionAvailable(row.id, browser)
 	return h.button
-		.class("new-menu-row", highlighted === index && "highlighted")
+		.class(NativeClass.newMenuRow, highlighted === index && "highlighted")
 		.attrs({ role: "menuitem", tabindex: "-1" })
 		.disabled(!enabled)
 		.on("click", NewMenuMessage.ClickedRow({ id: row.id }))
@@ -103,18 +105,18 @@ const Row = (h: H, browser: BrowserState, index: number, highlighted: number | n
 		.children(
 			Icon(h, row.glyph),
 			h.span.class("new-menu-title").children(actionTitle(action, browser)),
-			action.shortcut !== null &&
+			keys !== null &&
 				h.kbd
 					.class("new-menu-shortcut")
-					.children(...shortcutKeys(action.shortcut, isMac(browser)).map((key) => h.span(key))),
+					.children(...shortcutKeys(keys, isMac(browser)).map((key) => h.span(key))),
 		)
 }
 
-const Menu = (h: H, browser: BrowserState, highlighted: number | null) => {
+const Menu = (h: H, browser: BrowserState, highlighted: number | null, leaving: boolean) => {
 	let offset = 0
 	return h.div
-		.class("new-menu")
-		.attrs({ role: "menu", "aria-label": "New" })
+		.class(NativeClass.newMenu)
+		.attrs({ role: "menu", "aria-label": "New", inert: leaving ? "" : undefined })
 		.children(
 			GROUPS.flatMap((group, groupIndex) => {
 				const start = offset
@@ -193,17 +195,12 @@ const NewMenuNoDeps = NewMenuDef.make({
 		const leaving = anchorOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const anchor = anchorOf(browser)
-		if (browser === null || anchor === null) return h.div.class("new-menu-layer")
+		if (browser === null || anchor === null) return h.div.class(NativeClass.newMenuLayer)
 		return h.div
-			.class("new-menu-layer", leaving && "leaving")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x + anchor.width / 2}px`,
-				"--anchor-top": `${anchor.y}px`,
-			})
+			.class(NativeClass.newMenuLayer, leaving && NativeClass.leaving)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", NewMenuMessage.PressedOutside()),
-				Menu(h, browser, leaving ? null : model.highlighted),
+				h.div.class(NativeClass.siteBackdrop).on("pointerdown", NewMenuMessage.PressedOutside()),
+				Menu(h, browser, leaving ? null : model.highlighted, leaving),
 			)
 	},
 })

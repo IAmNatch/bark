@@ -1,9 +1,9 @@
 /**
- * Cookies as both engines give and take them (`CookieDetails`), for carrying a site's sign-in from one to
- * the other when both share the window (`electron/hybrid.ts`). Tested with in-memory jars, without either engine.
+ * Cookies as both engines give and take them (`CookieDetails`): which host each goes to, and what makes two
+ * the same cookie, for Bark's cookie store (`cookie-store.ts`), which both engines' jars are copies of.
  */
-import type { CookieDetails, Session } from "@bark/engine"
-import { Effect, Schema } from "effect"
+import type { CookieDetails } from "@bark/engine"
+import { Schema } from "effect"
 
 const hostOf = (url: string) => (URL.canParse(url) ? new URL(url).hostname : "")
 
@@ -27,16 +27,8 @@ export const cookiesForUrl = (cookies: ReadonlyArray<CookieDetails>, url: string
 	return cookies.filter((cookie) => sendsTo(host, cookie))
 }
 
-/** The cookies of `from` that `into` has none of the same key of: to fill gaps without replacing. */
-export const missingCookies = (
-	from: ReadonlyArray<CookieDetails>,
-	into: ReadonlyArray<CookieDetails>,
-): ReadonlyArray<CookieDetails> => {
-	const present = new Set(into.map(cookieKey))
-	return from.filter((cookie) => !present.has(cookieKey(cookie)))
-}
-
-const Cookie = Schema.Struct({
+/** A cookie as both engines give and take it (`CookieDetails`). */
+export const Cookie = Schema.Struct({
 	url: Schema.String,
 	name: Schema.String,
 	value: Schema.String,
@@ -46,6 +38,7 @@ const Cookie = Schema.Struct({
 	httpOnly: Schema.Boolean,
 	expirationDate: Schema.optionalKey(Schema.Finite),
 	sameSite: Schema.Literals(["unspecified", "no_restriction", "lax", "strict"]),
+	partitioned: Schema.optionalKey(Schema.Boolean),
 })
 /**
  * The cookies in a native reply. A reply that does not read whole fails rather than reading as fewer
@@ -54,31 +47,3 @@ const Cookie = Schema.Struct({
  * BOUNDARY: the WebKit host's reply to `cookies`.
  */
 export const decodeCookies = Schema.decodeUnknownEffect(Schema.Array(Cookie))
-
-/**
- * Copies the cookies the URL's host would get from `from` into `into`: every one, replacing those `into`
- * has (`Replace`), or only those it has none of (`Fill`).
- */
-export const carryCookies = (
-	from: Pick<Session, "cookiesFor">,
-	into: Pick<Session, "cookiesFor" | "setCookie">,
-	url: string,
-	mode: "Replace" | "Fill",
-) =>
-	Effect.gen(function* () {
-		const carried = yield* from.cookiesFor(url)
-		const set = mode === "Replace" ? carried : missingCookies(carried, yield* into.cookiesFor(url))
-		// An engine may refuse one, such as Chromium a `__Host-` cookie it judges invalid: the rest still go.
-		yield* Effect.forEach(
-			set,
-			(cookie) =>
-				into
-					.setCookie(cookie)
-					.pipe(
-						Effect.catch((error) =>
-							Effect.logDebug("Could not carry a cookie", cookie.name, error),
-						),
-					),
-			{ concurrency: 8, discard: true },
-		)
-	})

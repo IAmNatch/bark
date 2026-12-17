@@ -26,7 +26,6 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { RadioButton, SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, titleOf } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -35,6 +34,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -224,16 +224,15 @@ const ArchiveNoDeps = ArchiveDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class("palette-layer", "archive-layer")
+		if (browser === null) return h.div.class(NativeClass.paletteLayer, "archive-layer")
 		const rows = rowsOf(model)
 		const total = browser.archive.tabs.length
 		return h.div
-			.class("palette-layer", "archive-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
+			.class(NativeClass.paletteLayer, "archive-layer", open ? "open" : NativeClass.leaving)
 			.children(
-				h.div.class("palette-backdrop").on("pointerdown", ArchiveMessage.PressedOutside()),
+				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", ArchiveMessage.PressedOutside()),
 				h.div
-					.class("palette", "archive")
+					.class(NativeClass.palette, "archive")
 					.attrs({ role: "dialog", "aria-label": "Archive" })
 					.attr("inert", open ? undefined : "")
 					.children(
@@ -248,7 +247,10 @@ const ArchiveNoDeps = ArchiveDef.make({
 									"aria-autocomplete": "list",
 									"aria-expanded": "true",
 									"aria-controls": "archive-rows",
-									"aria-activedescendant": `archive-row-${model.highlighted}`,
+									"aria-activedescendant":
+										model.highlighted < rows.length
+											? `archive-row-${model.highlighted}`
+											: undefined,
 									placeholder: "Search the Archive…",
 									spellcheck: "false",
 									autocomplete: "off",

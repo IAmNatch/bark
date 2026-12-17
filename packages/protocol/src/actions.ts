@@ -4,80 +4,14 @@
  */
 import { Match, Schema } from "effect"
 import type { BrowserState, Tab } from "./index.ts"
-import { hasOverlay } from "./state.ts"
+import { drawsOwnButtons, hasOverlay, type HostFeature, supports } from "./state.ts"
 import { updateBusy, UpdateStatus } from "./updates.ts"
 import { nextAddressBar, SIDEBAR_WIDTH } from "./sidebar.ts"
 import { clearedToday, MAX_SPLIT_TABS } from "./split.ts"
+import { ActionId } from "./action-id.ts"
 
-export const ActionId = Schema.Literals([
-	"NewTab",
-	"OpenLocation",
-	"CloseTab",
-	"ReopenClosedTab",
-	"DuplicateTab",
-	"CopyUrl",
-	"CopyMarkdownUrl",
-	"OpenInTab",
-	"OpenInOtherEngine",
-	"ToggleSiteEngine",
-	"Reload",
-	"ReloadWithoutCache",
-	"ClearCache",
-	"ClearCacheAndReload",
-	"GoBack",
-	"GoForward",
-	"ZoomIn",
-	"ZoomOut",
-	"ActualSize",
-	"ViewSource",
-	"Print",
-	"TakeScreenshot",
-	"NextTab",
-	"PreviousTab",
-	"TogglePin",
-	"ToggleFavorite",
-	"ClearToday",
-	"ShowArchive",
-	"NewProfile",
-	"NewPrivateProfile",
-	"ClosePrivateProfile",
-	"NextProfile",
-	"PreviousProfile",
-	"ToggleSidebar",
-	"ResetSidebarWidth",
-	"SwitchAddressBar",
-	"EditTheme",
-	"ImportArcThemes",
-	"ShowDownloads",
-	"PlayIntro",
-	"ShowOnboarding",
-	"ShowShortcuts",
-	"SendFeedback",
-	"ShowSettings",
-	"ClearBrowsingData",
-	"ToggleFullScreen",
-	"PictureInPicture",
-	"OpenDevTools",
-	"OpenUiDevTools",
-	"ImportFromArc",
-	"ImportBookmarks",
-	"ToggleAgentControl",
-	"InstallCommandLineTool",
-	"NewPullRequestsFolder",
-	"FindInPage",
-	"FindNext",
-	"FindPrevious",
-	"MakeDefaultBrowser",
-	"NewFolder",
-	"SplitView",
-	"SeparateSplit",
-	"CheckForUpdates",
-	"RestartToUpdate",
-	"AddExtension",
-	"ManageExtensions",
-	"ChangeAppIcon",
-])
-export type ActionId = typeof ActionId.Type
+export { ActionId }
+import { splitOf } from "./tab.ts"
 
 export interface Action {
 	readonly id: ActionId
@@ -98,6 +32,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "OpenInOtherEngine", title: "Open in Other Browser Engine", shortcut: null },
 	{ id: "ToggleSiteEngine", title: "Change Site Engine", shortcut: null },
 	{ id: "OpenInTab", title: "Open in Tab", shortcut: "⌘O" },
+	{ id: "OpenLittleArcIn", title: "Open in…", shortcut: "⇧⌘O" },
 	{ id: "Reload", title: "Reload", shortcut: "⌘R" },
 	{ id: "ReloadWithoutCache", title: "Reload Without Cache", shortcut: "⇧⌘R" },
 	{ id: "ClearCache", title: "Clear Cache", shortcut: null },
@@ -110,11 +45,16 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ViewSource", title: "View Page Source", shortcut: "⌥⌘U" },
 	{ id: "Print", title: "Print…", shortcut: "⌘P" },
 	{ id: "TakeScreenshot", title: "Take Screenshot", shortcut: "⇧⌘2" },
-	{ id: "NextTab", title: "Next Tab", shortcut: "⌃⇥" },
-	{ id: "PreviousTab", title: "Previous Tab", shortcut: "⌃⇧⇥" },
+	// Arc's: ⌥⌘↓ and ⌥⌘↑ go down and up the sidebar, and ⌃⇥ goes back through the tabs last used (`RecentTab`).
+	{ id: "NextTab", title: "Next Tab", shortcut: "⌥⌘↓" },
+	{ id: "PreviousTab", title: "Previous Tab", shortcut: "⌥⌘↑" },
+	{ id: "RecentTab", title: "Recent Tabs", shortcut: "⌃⇥" },
+	{ id: "RecentTabBackward", title: "Recent Tabs Backward", shortcut: "⌃⇧⇥" },
+	{ id: "NewLittleArc", title: "New Little Arc", shortcut: "⌥⌘N" },
+	{ id: "PasteAndGo", title: "Paste and Go", shortcut: "⌥⌘V" },
 	{ id: "TogglePin", title: "Pin or Unpin Tab", shortcut: "⌘D" },
 	{ id: "ToggleFavorite", title: "Add to or Remove from Favorites", shortcut: null },
-	{ id: "ClearToday", title: "Clear Today", shortcut: null },
+	{ id: "ClearToday", title: "Clear Today", shortcut: "⇧⌘K" },
 	{ id: "ShowArchive", title: "Archive", shortcut: null },
 	{ id: "NewProfile", title: "New Profile", shortcut: null },
 	{ id: "NewPrivateProfile", title: "New Private Profile", shortcut: "⇧⌘N" },
@@ -135,6 +75,7 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "ClearBrowsingData", title: "Clear Browsing Data…", shortcut: "⇧⌘⌫" },
 	{ id: "ToggleFullScreen", title: "Toggle Full Screen", shortcut: "⌃⌘F" },
 	{ id: "PictureInPicture", title: "Picture in Picture", shortcut: "⌥⌘P" },
+	{ id: "PauseAllMedia", title: "Pause All Media", shortcut: null },
 	{ id: "OpenDevTools", title: "Developer Tools", shortcut: "⌥⌘I" },
 	{ id: "OpenUiDevTools", title: "Browser UI Developer Tools", shortcut: "⌥⇧⌘I" },
 	{ id: "ImportFromArc", title: "Import from Arc…", shortcut: null },
@@ -146,9 +87,12 @@ export const ACTIONS: ReadonlyArray<Action> = [
 	{ id: "FindNext", title: "Find Next", shortcut: "⌘G" },
 	{ id: "FindPrevious", title: "Find Previous", shortcut: "⇧⌘G" },
 	{ id: "MakeDefaultBrowser", title: "Make Bark the Default Browser", shortcut: null },
-	{ id: "NewFolder", title: "New Folder", shortcut: "⌥⌘N" },
+	{ id: "NewFolder", title: "New Folder", shortcut: null },
 	{ id: "SplitView", title: "Split View with New Tab", shortcut: "⌃⇧=" },
 	{ id: "SeparateSplit", title: "Separate Split View", shortcut: null },
+	{ id: "FlipSplit", title: "Flip Split View", shortcut: null },
+	{ id: "ExpandSplitPane", title: "Expand Current Split", shortcut: null },
+	{ id: "CloseSplitPane", title: "Close Split View Pane", shortcut: "⌃⇧-" },
 	{ id: "CheckForUpdates", title: "Check for Updates…", shortcut: null },
 	{ id: "RestartToUpdate", title: "Restart to Update", shortcut: null },
 	{ id: "AddExtension", title: "Add Chrome Extension…", shortcut: null },
@@ -179,8 +123,35 @@ const splitTabsOf = (state: BrowserState, tab: Tab) =>
 export const privateOnScreen = (state: BrowserState): boolean =>
 	state.profiles.some((each) => each.id === state.activeProfileId && each.private)
 
+/** The actions that are nothing without something a host may lack (`HostFeature`). */
+const ACTION_NEEDS = new Map<ActionId, HostFeature>([
+	["OpenDevTools", "DevTools"],
+	["OpenUiDevTools", "UiDevTools"],
+	["ViewSource", "ViewSource"],
+	["PictureInPicture", "PictureInPicture"],
+	["ToggleAgentControl", "AgentControl"],
+	["InstallCommandLineTool", "AgentControl"],
+	["ChangeAppIcon", "AppIcon"],
+	["CheckForUpdates", "Updates"],
+	["RestartToUpdate", "Updates"],
+	["AddExtension", "Extensions"],
+	["PasteAndGo", "ReadClipboard"],
+])
+
+/**
+ * Whether this host can run the action at all. One it cannot is offered nowhere: not in the palette, the
+ * menus or the shortcuts sheet, where an action that is only unavailable for now still shows.
+ */
+export const actionSupported = (id: ActionId, state: Pick<BrowserState, "unsupported">): boolean => {
+	const needs = ACTION_NEEDS.get(id)
+	return needs === undefined || supports(state, needs)
+}
+
 /** Whether the action can do anything now: most need an active tab, some more than that. */
-export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
+export const actionAvailable = (id: ActionId, state: BrowserState): boolean =>
+	actionSupported(id, state) && availableNow(id, state)
+
+const availableNow = (id: ActionId, state: BrowserState): boolean => {
 	const tab = activeTabOf(state)
 	const inPrivate = privateOnScreen(state)
 	return Match.value(id)
@@ -194,6 +165,7 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"SwitchAddressBar",
 				"ToggleFullScreen",
 				"OpenUiDevTools",
+				"ChangeAppIcon",
 				"ShowDownloads",
 				"ToggleAgentControl",
 				"InstallCommandLineTool",
@@ -205,8 +177,12 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"ClearCache",
 				"NewFolder",
 				"ManageExtensions",
+				"PasteAndGo",
+				"PauseAllMedia",
 				() => true,
 			),
+			// A Little Arc opens in the profile shown before the Private one, so none is offered from it.
+			Match.when("NewLittleArc", () => !inPrivate),
 			Match.whenOr(
 				"CloseTab",
 				"DuplicateTab",
@@ -252,8 +228,6 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 				"ImportBookmarks",
 				"ShowOnboarding",
 				"ShowArchive",
-				// Nothing installed while it is open would stay.
-				"AddExtension",
 				() => !inPrivate,
 			),
 			// Peek's page, kept as a tab; a Little Arc's moves into the main window before this is asked.
@@ -266,7 +240,13 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 					tab.zone !== "Favorite" &&
 					splitTabsOf(state, tab).length < MAX_SPLIT_TABS,
 			),
-			Match.when("SeparateSplit", () => tab !== undefined && splitTabsOf(state, tab).length > 1),
+			Match.whenOr(
+				"SeparateSplit",
+				"FlipSplit",
+				"ExpandSplitPane",
+				"CloseSplitPane",
+				() => tab !== undefined && splitTabsOf(state, tab).length > 1,
+			),
 			Match.when("GoBack", () => tab?.canGoBack === true),
 			Match.when("GoForward", () => tab?.canGoForward === true),
 			Match.whenOr(
@@ -286,17 +266,17 @@ export const actionAvailable = (id: ActionId, state: BrowserState): boolean => {
 			// where Restart to Update is.
 			Match.when("CheckForUpdates", () => !(state.update.manual && updateBusy(state.update.status))),
 			Match.when("RestartToUpdate", () => UpdateStatus.guards.Ready(state.update.status)),
-			// The Dock is macOS's: where the system draws the window's buttons, not Bark.
-			Match.when(
-				"ChangeAppIcon",
-				() => state.windowButtons === "System" || state.windowButtons === "FullScreen",
-			),
 		)
 		.pipe(
+			// A Little Arc's own, which it answers before this is asked.
+			Match.when("OpenLittleArcIn", () => false),
+			// Nothing installed while the Private profile is open would stay.
+			Match.when("AddExtension", () => !inPrivate),
 			Match.when(
 				"ResetSidebarWidth",
 				() => state.sidebarVisible && state.sidebarWidth !== SIDEBAR_WIDTH,
 			),
+			Match.whenOr("RecentTab", "RecentTabBackward", () => tab !== undefined && state.tabs.length > 1),
 			// Another profile's Favorite is removed in that profile.
 			Match.when("ToggleFavorite", () => tab !== undefined && tab.sharedFrom === undefined),
 			// One per profile: a second would show the same pull requests.
@@ -336,7 +316,7 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 		activeTabOf(state)?.zone === "Favorite" ? "Remove from Favorites" : "Add to Favorites",
 	),
 	Match.when("SwitchAddressBar", (_id, _action, state) =>
-		Match.value(nextAddressBar(state.addressBar, state.windowButtons === "Windows")).pipe(
+		Match.value(nextAddressBar(state.addressBar, drawsOwnButtons(state.windowButtons))).pipe(
 			Match.when("Sidebar", () => "Move Address Bar to Sidebar"),
 			Match.when("TopBar", () => "Move Address Bar to Top"),
 			Match.when("Unified", () => "Use Unified Top Bar"),
@@ -345,6 +325,15 @@ export const actionTitle = Match.fn((action: Action, _state: BrowserState) => ac
 	),
 	Match.when("ToggleAgentControl", (_id, _action, state) =>
 		state.agent.enabled ? "Turn Off Agent Control" : "Turn On Agent Control",
+	),
+	// As Arc's toolbar names it: the way the split will sit once flipped.
+	Match.when("FlipSplit", (_id, action, state) =>
+		Match.value(splitOf(state.splits, state.activeTabId)?.orientation).pipe(
+			Match.when("Horizontal", () => "Flip to Vertical Split View"),
+			Match.when("Vertical", () => "Flip to Horizontal Split View"),
+			Match.when(undefined, () => action.title),
+			Match.exhaustive,
+		),
 	),
 	Match.orElse((_, action) => action.title),
 )

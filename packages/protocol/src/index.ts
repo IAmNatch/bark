@@ -1,7 +1,8 @@
 /**
- * What the shell (Electron's main process) and the browser UI (an Effect UI page in its own view) say to
- * each other. The shell owns the tabs and sends versioned `BrowserUpdate` messages, to the sidebar's
- * view and the command palette's; they send `ShellCommand`s back. Both sides decode what they receive with these Schemas.
+ * What the shell (`apps/shell`, Bun) and the browser UI (Effect UI documents that Rune draws, `apps/ui`) say
+ * to each other. The shell owns the tabs and sends versioned `BrowserUpdate` messages to the main window's
+ * document and each overlay's; they send `ShellCommand`s back. Both sides decode what they receive with
+ * these Schemas.
  */
 
 export { TabId } from "./tab-id.ts"
@@ -9,6 +10,7 @@ export * from "./tab.ts"
 export * from "./state.ts"
 export * from "./browser-update.ts"
 export * from "./commands.ts"
+export { BlockingSubscription, ContentBlocking, SiteBlocking } from "./content-blocking.ts"
 
 export {
 	DEFAULT_SEARCH_ENGINE,
@@ -18,8 +20,25 @@ export {
 	SearchEngine,
 	type SearchEngineName,
 	searchEngineLabel,
+	resolvesToAddress,
 	searchUrl,
 } from "./address.ts"
+export {
+	addedSiteSearch,
+	ARC_SITE_SEARCHES,
+	type ChromiumKeyword,
+	isSiteSearchTemplate,
+	joinedSiteSearches,
+	keptSiteSearch,
+	MAX_SITE_SEARCHES,
+	keywordShortcut,
+	offeredSiteSearch,
+	removedSiteSearch,
+	SiteSearch,
+	siteSearchesFromChromium,
+	siteSearchUrl,
+	takesWords,
+} from "./site-search.ts"
 export {
 	BrowsingData,
 	CLEAR_RANGES,
@@ -34,6 +53,7 @@ export {
 	type Action,
 	actionAvailable,
 	ActionId,
+	actionSupported,
 	actionOf,
 	actionTitle,
 	privateOnScreen,
@@ -44,6 +64,7 @@ export {
 	MemorySaver,
 	memorySaverDescription,
 	memorySaverLabel,
+	PageUse,
 } from "./memory-saver.ts"
 export {
 	Archive,
@@ -55,8 +76,15 @@ export {
 	ArchivedTabId,
 	ArchiveReason,
 	DEFAULT_ARCHIVE_AFTER,
+	DEFAULT_LITTLE_ARC_ARCHIVE_AFTER,
+	LITTLE_ARC_ARCHIVE_AFTER,
+	LittleArcArchiveAfter,
+	littleArcArchiveAfterLabel,
+	littleArcArchiveAfterMs,
+	littleArcExpired,
 } from "./archive.ts"
 export {
+	ARC_ARCHIVE_LIMIT,
 	ArcCookies,
 	ArcExtension,
 	ArcFolder,
@@ -66,6 +94,7 @@ export {
 	ArcLibrary,
 	ArcSelection,
 	ArcSpace,
+	ArcSplitPane,
 } from "./arc.ts"
 export {
 	BOOST_COLORS,
@@ -95,6 +124,30 @@ export { Channel } from "./channels.ts"
 export { MenuEntry, MenuId, OpenMenu } from "./menu.ts"
 export { Toast, ToastKind } from "./toast.ts"
 export {
+	actionOnKeys,
+	boundShortcuts,
+	type BoundShortcut,
+	chordOf,
+	chordOfQuery,
+	defaultPriority,
+	KeyBindings,
+	knownBindings,
+	NO_KEY_BINDINGS,
+	PREFER_BARK_BY_DEFAULT,
+	priorityOf,
+	resetShortcut,
+	SHORTCUT_PRIORITIES,
+	shortcutChanged,
+	shortcutMatchesQuery,
+	shortcutOf,
+	ShortcutPriority,
+	shortcutPriorityDescription,
+	shortcutPriorityLabel,
+	unbindableReason,
+	withPriority,
+	withShortcut,
+} from "./shortcuts.ts"
+export {
 	FeedbackDiagnostics,
 	FeedbackFiled,
 	FeedbackKind,
@@ -102,9 +155,10 @@ export {
 	MAX_FEEDBACK_DETAILS,
 	MAX_FEEDBACK_SCREENSHOT,
 	MAX_FEEDBACK_TITLE,
+	MAX_RUNTIME_VERSIONS,
 } from "./feedback.ts"
-export { UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
-export { MediaAction, MediaReport } from "./media.ts"
+export { UpdatedCard, UpdatedCardRow, UpdateState, UpdateStatus, updateBusy, updateShown } from "./updates.ts"
+export { FrameMedia, MediaAction, MediaReport, WidevineFailure, WidevineFailureReason } from "./media.ts"
 export {
 	LITTLE_ARC_TOOLBAR_HEIGHT,
 	LittleArc,
@@ -113,9 +167,33 @@ export {
 	Peek,
 	PEEK_HEADER_HEIGHT,
 } from "./links.ts"
+export {
+	fullAddress,
+	LINK_PREVIEW_BRIGHT,
+	LINK_PREVIEW_DIM,
+	LINK_PREVIEW_FONT_SIZE,
+	LINK_PREVIEW_HEIGHT,
+	LINK_PREVIEW_INSET,
+	LINK_PREVIEW_PADDING,
+	LinkClick,
+	LinkKeys,
+	type LinkPlaces,
+	LinkPreview,
+	answeredKeys,
+	linkClickOf,
+	type LinkDefault,
+	linkDefaultOf,
+	linkPreviewFill,
+	linkPreviewWords,
+	type LinkPreviewWords,
+	LinkReport,
+	NO_LINK_KEYS,
+	shortAddress,
+} from "./link-preview.ts"
 export { SIDE_PANEL_HEADER_HEIGHT, SIDE_PANEL_WIDTH, SidePanel } from "./side-panel.ts"
 export {
 	describeVisit,
+	forgetPage,
 	History,
 	HistoryEntry,
 	isRemembered,
@@ -123,21 +201,67 @@ export {
 	mergeHistory,
 	recordVisit,
 } from "./history.ts"
+export {
+	actionUses,
+	EMPTY_PALETTE_MEMORY,
+	forgetPicksOf,
+	keepSwitchesOf,
+	LEARNED_PICK_BOOST,
+	learnedFor,
+	learnPick,
+	noteActionUse,
+	noteSwitch,
+	PaletteMemory,
+	PalettePick,
+	recentSwitches,
+	switchesOf,
+} from "./palette-memory.ts"
+export {
+	asksSuggestionsFor,
+	MAX_SEARCH_SUGGESTIONS,
+	SearchSuggestions,
+	SuggestedSearches,
+	suggestionsFrom,
+	suggestionsUrl,
+	suggestsSearches,
+} from "./search-suggestions.ts"
 export { FOLDER_NAME_MAX, FolderId, NEW_FOLDER_NAME, PinnedFolder } from "./folders.ts"
 export {
 	clearedToday,
 	dragDivider,
 	evenSizes,
+	expandedSizes,
+	flipped,
 	MAX_SPLIT_TABS,
-	MIN_PANE_WIDTH,
+	MIN_PANE_LENGTH,
+	alongSplit,
+	paneMinimum,
 	normalSizes,
 	paneSpans,
 	type Span,
 	SPLIT_GAP,
 	SplitId,
+	SplitOrientation,
 	SplitSide,
+	swappedTabs,
 	withoutPane,
 } from "./split.ts"
+export {
+	type Box,
+	type DropScene,
+	dropBox,
+	LINK_EDGE_BAND,
+	linkDropTarget,
+	paneBoxes,
+	proposeSplitDrop,
+	SIDEBAR_DROP_BAND,
+	sizesWithPane,
+	SPLIT_LINKS_OFF,
+	SPLIT_LINKS_ON,
+	SplitDropTarget,
+	SplitLink,
+	splitLinksAllowed,
+} from "./split-drop.ts"
 export {
 	isItemTab,
 	LiveFolder,
@@ -217,12 +341,16 @@ export {
 	PermissionPrompt,
 	PermissionSetting,
 	PromptAnswer,
+	EnginePrompt,
+	EnginePromptAnswer,
+	EnginePromptId,
 	PromptId,
 	promptWish,
 	Rect,
 	SignInId,
 	SignInPrompt,
 	Site,
+	SiteDarkMode,
 	SITE_PERMISSIONS,
 	SitePermission,
 	SitePermissions,
@@ -243,8 +371,35 @@ export {
 	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_MAX_WIDTH,
 	SIDEBAR_MIN_WIDTH,
+	SIDEBAR_NARROW_BELOW,
+	SIDEBAR_SNAP_WIDTH,
 	SIDEBAR_WIDTH,
 } from "./sidebar.ts"
+export {
+	FLOATING_EDGE,
+	FLOATING_EDGE_IDLE,
+	FLOATING_HIDE_CURVE,
+	FLOATING_HIDE_MS,
+	FLOATING_MARGIN,
+	FLOATING_RADIUS,
+	FLOATING_RELEASE_WAIT_MS,
+	FLOATING_BESIDE_WAIT_MS,
+	FLOATING_REVEAL_MS,
+	FLOATING_SHADOW,
+	FloatingEdge,
+	type FloatingEdgeContext,
+	type FloatingEdgeEffect,
+	type FloatingEdgeInput,
+	type FloatingFrame,
+	floatingEdgeOut,
+	floatingKeep,
+	floatingOffset,
+	floatingRest,
+	floatingSpringAt,
+	fromSidebarEdge,
+	type SidebarSide,
+	stepFloatingEdge,
+} from "./floating-sidebar.ts"
 export { MOD_STATE_LIMIT } from "./mod-state.ts"
 export {
 	ONE_PASSWORD_MOD,
@@ -263,3 +418,33 @@ export {
 	parseMod,
 } from "./mod.ts"
 export { SyncRequest, SyncStatus, SyncPassphrase } from "./sync.ts"
+export {
+	LITTLE_MOVE_MENU_EMPTY,
+	LITTLE_MOVE_MENU_HEADER,
+	LITTLE_MOVE_MENU_INSET,
+	LITTLE_MOVE_MENU_LIST_MAX,
+	LITTLE_MOVE_MENU_ROW,
+	LITTLE_MOVE_MENU_WIDTH,
+	littleLoadsInPlace,
+	littleMoveAddress,
+	littleMoveListHeight,
+	littleMoveRows,
+} from "./little-arc.ts"
+export { type BackStep, backStep } from "./back-to-referrer.ts"
+export {
+	DEFAULT_LINK_ROUTING,
+	externalLinkDestination,
+	GOOGLE_MEET_ROUTE,
+	keptLinkRouteText,
+	LINK_REDIRECT_GRACE_MS,
+	LinkDestination,
+	type LinkRedirectWatch,
+	LinkRoute,
+	LinkRouteMatch,
+	linkRouteMatchLabel,
+	LinkRouting,
+	MAX_LINK_ROUTE_TEXT,
+	MAX_LINK_ROUTES,
+	routedProfile,
+	stillRedirecting,
+} from "./link-routes.ts"

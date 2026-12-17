@@ -4,11 +4,13 @@
  * buttons and keys. Onboarding's import steps (`Onboarding.ts`) show Arc's tabs as the same tiles, in
  * their own classes, and start the same imports.
  */
+import { tinted } from "./presentation.ts"
 import { type ArcItem, type ArcSelection, type ChromiumSelection, ShellCommand } from "@bark/protocol"
-import type { Renderer } from "@effect/ui"
+
 import { type Html, HtmlSubscription } from "@effect/ui/html"
 import { Icon, Mark } from "./Icon.ts"
 import { send } from "./SendShellCommand.ts"
+import { NativeClass } from "./native-contract.ts"
 
 export const importFromArc = (selection: ArcSelection) =>
 	send(ShellCommand.cases.ImportFromArc.make({ selection }))
@@ -18,6 +20,9 @@ export const importFromChromium = (selection: ChromiumSelection) =>
 
 /** What reads on a card's coloured swatch, unless its colours are light enough to need dark. */
 export const LIGHT_INK = "#ffffff"
+
+/** Bark's cedar and amber (`cedar` and `amber` in `themePaint`), which colour the Favorites' card. */
+export const COVER = ["#c2542d", "#f2a541"] as const
 
 /** What stands in for a missing favicon or emoji: the first letter or digit of the name. */
 export const initialOf = (text: string) => /[\p{L}\p{N}]/u.exec(text)?.[0]?.toUpperCase()
@@ -29,6 +34,7 @@ const Tile = <M>(h: Html.H<M>, item: ArcItem, prefix: "arc" | "ob") =>
 	h.span
 		.key(item.id)
 		.class(`${prefix}-tile`)
+		.attr("data-initial", initialOf(item.title) ?? initialOf(hostOf(item.url)) ?? "·")
 		.children(
 			item.favicon === null
 				? h.span
@@ -149,7 +155,7 @@ export const sheetParts = <M>(titleId: string, pressedEnterOnQuiet: NoInfer<M>) 
 	const Sheet = (
 		h: Html.H<M>,
 		sheet: {
-			readonly ref: Renderer.Ref<HTMLDivElement>
+			readonly ref: ReturnType<typeof Html.ref<"div">>
 			readonly stage: string
 			readonly leaving: boolean
 			readonly importing: boolean
@@ -157,21 +163,25 @@ export const sheetParts = <M>(titleId: string, pressedEnterOnQuiet: NoInfer<M>) 
 			readonly pressedOutside: M
 		},
 	) =>
-		h.div
-			.ref(sheet.ref)
-			.class("arc-sheet", `arc-${sheet.stage.toLowerCase()}`, sheet.importing && "importing")
-			.attrs({ role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" })
-			.style({
-				"--arc-glow-1": sheet.glow[0],
-				"--arc-glow-2": sheet.glow[1],
-				"--arc-glow-3": sheet.glow[2],
-				"--arc-glow-4": sheet.glow[3],
-			})
+		tinted(
+			h.div
+				.ref(sheet.ref)
+				.class(
+					NativeClass.arcSheet,
+					`arc-${sheet.stage.toLowerCase()}`,
+					sheet.importing && "importing",
+				)
+				.attrs({ role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" }),
+			sheet.glow,
+		)
 			.children(h.span.class("arc-glow").attr("aria-hidden", "true"))
 			.forward((dialog) =>
 				h.div
-					.class("arc-layer", sheet.leaving && "leaving")
-					.children(h.div.class("arc-scrim").on("pointerdown", sheet.pressedOutside), dialog),
+					.class("arc-layer", sheet.leaving && NativeClass.leaving)
+					.children(
+						h.div.class(NativeClass.arcScrim).on("pointerdown", sheet.pressedOutside),
+						dialog,
+					),
 			)
 
 	return { Title, Heading, Quiet, Scanning, Sheet }

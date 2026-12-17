@@ -1,25 +1,11 @@
 import { PromptId, SignInId } from "@bark/protocol"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
+import { HtmlLocator } from "@effect/ui/html/testing"
 import { Locator, TestHost } from "@effect/ui/testing"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { expect, it } from "vitest"
-import { overlayHost } from "./test-overlay.ts"
-import { Overlay } from "./Overlay.ts"
-import { TestShell, testBrowser, testShell } from "./test-shell.ts"
-
-const mount = Effect.gen(function* () {
-	const shell = yield* TestShell
-	const play = yield* HtmlPlay.make(Overlay, {})
-	return { play, shell }
-})
-
-const run = <E>(program: Effect.Effect<void, E, Effect.Services<typeof mount>>) =>
-	program.pipe(
-		Effect.scoped,
-		Effect.provide(Layer.mergeAll(overlayHost, testShell(), TestClock.layer())),
-		Effect.runPromise,
-	)
+import { mountOverlay as mount, runPlay as run } from "./test-play.ts"
+import { testBrowser } from "./test-shell.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 
@@ -66,6 +52,19 @@ it("keeps a failed report editable and sends only on explicit retry", () =>
 		}),
 	))
 
+it.each(["document", "field"])("closes the palette once on Escape from the %s", (source) =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
+			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
+			yield* play.expect(field).toExist()
+			yield* source === "document" ? play.keydown("document", "Escape") : play.keydown(field, "Escape")
+			expect(shell.sent).toEqual([{ _tag: "CloseOverlay" }])
+		}),
+	),
+)
+
 it("opens a URL from the palette with Enter", () =>
 	run(
 		Effect.gen(function* () {
@@ -97,7 +96,14 @@ it("renders incoming history and chooses a result by keyboard", () =>
 			yield* play.expect(Locator.text("Documentation guide")).toExist()
 			yield* play.keydown(field, "ArrowDown")
 			yield* play.keydown(field, "Enter")
-			expect(shell.sent).toEqual([{ _tag: "OpenTab", input: "https://example.org/docs" }])
+			expect(shell.sent).toEqual([
+				{
+					_tag: "RememberPalettePick",
+					typed: "documentation",
+					pick: { _tag: "Page", url: "https://example.org/docs" },
+				},
+				{ _tag: "OpenTab", input: "https://example.org/docs" },
+			])
 		}),
 	))
 
@@ -155,7 +161,11 @@ it("dismisses a shortcut search with Escape and ignores a stale exit after reope
 			yield* shell.state(state)
 			const field = Locator.attr("aria-label", "Search shortcuts")
 			yield* play.type(field, "zzznosuchshortcut")
-			yield* play.expect(Locator.text("No matching shortcuts. Try a different action name.")).toExist()
+			yield* play
+				.expect(
+					Locator.text("No matching shortcuts. Try another name, or keys like “shift command k”."),
+				)
+				.toExist()
 			yield* play.keydown("document", "Escape")
 			yield* shell.state(testBrowser)
 			yield* TestHost.settle
@@ -326,5 +336,96 @@ it("imports only the selected Chrome data and shows partial failures", () =>
 			yield* play.expect(Locator.text("One bookmark was unreadable")).toExist()
 			yield* play.click(button("Done"))
 			expect(shell.sent.at(-1)).toEqual({ _tag: "CloseOverlay" })
+		}),
+	))
+
+it("retires the old zoom readout without swallowing a newer toast or painting over a menu", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			for (const zoom of [90, 100, 110, 90]) {
+				yield* shell.state({ ...testBrowser, toast: { id: 1, kind: "Zoomed", zoom } })
+				yield* play.expect(Locator.attr("aria-label", `Zoom ${zoom}%`)).toExist()
+			}
+			yield* shell.state(testBrowser)
+			yield* TestHost.settle
+			yield* TestClock.adjust(80)
+			const label = Locator.text("Copied URL")
+			yield* shell.state({ ...testBrowser, toast: { id: 2, kind: "CopiedUrl" } })
+			yield* play.expect(label).toExist()
+			yield* TestClock.adjust(200)
+			yield* play.expect(label).toExist()
+			yield* shell.state({ ...testBrowser, overlay: { _tag: "Settings", section: "About" } })
+			yield* play.expect(label).toBeAbsent()
+			yield* play.expect(button("Close")).toExist()
+		}),
+	))
+
+it("resets the plus menu's keyboard selection and retires its previous exit on reopen", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			const state = {
+				...testBrowser,
+				overlay: { _tag: "NewMenu" as const, anchor: { x: 20, y: 420, width: 28, height: 28 } },
+			}
+			yield* shell.state(state)
+			yield* play.keydown("document", "ArrowUp")
+			yield* shell.state(testBrowser)
+			yield* TestHost.settle
+			const menu = HtmlLocator.role("menu", { name: "New" })
+			yield* play.expect(menu).toHaveAttribute("inert")
+			yield* TestClock.adjust(60)
+			yield* shell.state(state)
+			yield* play.keydown("document", "Enter")
+			yield* TestClock.adjust(200)
+			yield* play.expect(menu).toExist()
+			expect(shell.sent).toEqual([])
+			yield* play.keydown("document", "ArrowUp")
+			yield* play.keydown("document", "Enter")
+			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "NewTab" }])
+		}),
+	))
+
+it("keeps Find's query on a new request and steps both ways from the keyboard", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const find = { _tag: "Find", request: 1, searched: false, matches: 0, active: 0 } as const
+			const field = Locator.attr("aria-label", "Find in page")
+			yield* shell.state({ ...testBrowser, overlay: find })
+			yield* play.expect(button("Next Match")).toHaveAttribute("disabled")
+			yield* play.type(field, "Bark")
+			yield* play.keydown(field, "Enter", { shift: true })
+			yield* play.keydown(field, "Enter")
+			yield* shell.state({ ...testBrowser, overlay: { ...find, request: 2 } })
+			yield* play.expect(field).toHaveValue("Bark")
+			expect(shell.sent).toEqual(
+				[true, false, true, true].map((forward) => ({ _tag: "FindInPage", text: "Bark", forward })),
+			)
+		}),
+	))
+
+it("submits a proxy sign-in only when Enter finishes outside text composition", () =>
+	run(
+		Effect.gen(function* () {
+			const { shell, play } = yield* mount
+			const id = SignInId.make("proxy")
+			yield* shell.state({
+				...testBrowser,
+				overlay: { _tag: "SignIn" },
+				signIn: { id, host: "proxy.example", realm: "Workspace", proxy: true },
+			})
+			yield* play.expect(Locator.text("“Workspace”")).toExist()
+			const password = Locator.attr("aria-label", "Password")
+			yield* play.type(Locator.attr("aria-label", "Username"), "reader")
+			yield* play.type(password, "example")
+			yield* play.keydown(password, "Enter", { composing: true })
+			yield* play.expectIgnored()
+			expect(shell.sent).toEqual([])
+			yield* play.keydown(password, "Enter")
+			expect(shell.sent).toEqual([
+				{ _tag: "AnswerSignIn", id, credentials: { username: "reader", password: "example" } },
+			])
 		}),
 	))

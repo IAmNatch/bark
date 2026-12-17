@@ -26,7 +26,6 @@ import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -35,6 +34,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -208,7 +208,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class("palette-layer", "feedback-layer")
+		if (browser === null) return h.div.class(NativeClass.paletteLayer, "feedback-layer")
 		const sending = isSending(model.browser)
 		const failed = hasFailed(model.browser)
 		const words = wordsOf(model.kind)
@@ -216,12 +216,11 @@ const FeedbackNoDeps = FeedbackDef.make({
 		const tab = activeTab(browser)
 		const mac = isMac(browser)
 		return h.div
-			.class("palette-layer", "feedback-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
+			.class(NativeClass.paletteLayer, "feedback-layer", open ? "open" : NativeClass.leaving)
 			.children(
-				h.div.class("palette-backdrop").on("pointerdown", FeedbackMessage.PressedOutside()),
+				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", FeedbackMessage.PressedOutside()),
 				h.div
-					.class("palette", "feedback")
+					.class(NativeClass.palette, "feedback")
 					.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": String(sending) })
 					.attr("inert", open ? undefined : "")
 					.children(
@@ -295,7 +294,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 								.on("click", FeedbackMessage.PressedEscape())
 								.children("Cancel"),
 							h.button
-								.class("settings-button", "primary")
+								.class("settings-button", NativeClass.primary)
 								.attrs({ type: "button", disabled: canSend(model) ? undefined : "" })
 								.on("click", FeedbackMessage.PressedSend())
 								.children(sending ? "Sending…" : failed ? "Try Again" : words.send),

@@ -2,7 +2,7 @@
  * The sidebar's order of tabs: one list, grouped by zone, Favorites first, then Pinned, then Today. These
  * are pure so the shell's bookkeeping can be tested without Electron.
  */
-import { GroupColor, type TabId, TabZone } from "@bark/protocol"
+import { GroupColor, SplitOrientation, type TabId, TabZone } from "@bark/protocol"
 import { Schema } from "effect"
 import { SavedFolder } from "./pinned.ts"
 
@@ -139,13 +139,26 @@ const SavedGroup = Schema.Struct({
 })
 
 /**
+ * The page a Favorite or Pinned tab is pinned to, which closing it goes back to, with the title and icon
+ * it had there; `landed` is where a pin that redirects came to rest.
+ */
+export const SavedPin = Schema.Struct({
+	url: Schema.String,
+	title: Schema.String,
+	favicon: Schema.NullOr(Schema.String),
+	landed: Schema.optionalKey(Schema.String),
+})
+export type SavedPin = typeof SavedPin.Type
+
+/**
  * A tab, saved to `sidebar.json` so it comes back on the next launch, as Arc's do. It comes back asleep,
  * so it keeps the title and icon the sidebar shows until it is visited; a file from before they were kept
- * has neither. It keeps its Back and Forward too (`history`), and wakes where it was in them. A Pinned
- * tab in a folder names the folder (`pinned.ts`); one in a split, Pinned or Today, names the split with
- * its share of the width, and a Today tab in a group names the group, so each comes back as one. A Today
- * tab keeps when it was last on screen, so a relaunch does not reset how long it has to go before the
- * Archive. The tab a profile showed is marked `active`, and is the one it shows again.
+ * has neither. A Favorite or Pinned tab keeps the page it is pinned to (`pin`). It keeps its Back and
+ * Forward too (`history`), and wakes where it was in them. A Pinned tab in a folder names the folder
+ * (`pinned.ts`); one in a split, Pinned or Today, names the split with its share of the width, and a
+ * Today tab in a group names the group, so each comes back as one. A Today tab keeps when it was last on
+ * screen, so a relaunch does not reset how long it has to go before the Archive. The tab a profile
+ * showed is marked `active`, and is the one it shows again.
  */
 export const SavedTab = Schema.Struct({
 	/** What a Favorite's place in the shared grid is saved under. */
@@ -161,18 +174,35 @@ export const SavedTab = Schema.Struct({
 	favicon: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	/** The name a Favorite or Pinned tab was given (Rename Tab…), shown in place of its title. */
 	name: Schema.optionalKey(Schema.String),
+	/**
+	 * The page a Favorite or Pinned tab is pinned to. A file from before pins has none: the tab is pinned to
+	 * the page it was saved on.
+	 */
+	pin: Schema.optionalKey(SavedPin),
 	folder: Schema.optionalKey(Schema.String),
-	split: Schema.optionalKey(Schema.Struct({ id: Schema.String, size: Schema.Finite })),
+	/**
+	 * The split the tab is a pane of: its id, the tab's share of the split's length, and which way the
+	 * split's panes sit (absent in files saved before splits could stack, which were all side by side).
+	 */
+	split: Schema.optionalKey(
+		Schema.Struct({
+			id: Schema.String,
+			size: Schema.Finite,
+			orientation: Schema.optionalKey(SplitOrientation),
+		}),
+	),
 	group: Schema.optionalKey(SavedGroup),
 	history: Schema.optionalKey(SavedHistory),
 	lastShown: Schema.optionalKey(Schema.Finite),
+	/** When the tab was last on screen, `null` if it never was (opened in the background). */
+	shownAt: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
 	active: Schema.optionalKey(Schema.Boolean),
 })
 export type SavedTab = typeof SavedTab.Type
 
 /**
  * A closed tab ⇧⌘T can bring back, saved to `closed-tabs.json` so the stack outlasts a relaunch: where
- * it was (its zone, and its place among that zone's tabs) and its Back and Forward.
+ * it was (its zone, and its place among that zone's tabs), its Back and Forward, and its pin.
  */
 export const SavedClosedTab = Schema.Struct({
 	url: Schema.String,
@@ -181,6 +211,8 @@ export const SavedClosedTab = Schema.Struct({
 	title: Schema.optionalKey(Schema.String),
 	favicon: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	history: Schema.optionalKey(SavedHistory),
+	/** A closed Favorite or Pinned tab's pin, so ⇧⌘T brings it back still pinned to its page. */
+	pin: Schema.optionalKey(SavedPin),
 })
 export type SavedClosedTab = typeof SavedClosedTab.Type
 

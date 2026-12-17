@@ -2,6 +2,8 @@
 import {
 	type BrowserState,
 	type History,
+	type PaletteMemory,
+	type SuggestedSearches,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
 	PRESET_THEMES,
@@ -22,6 +24,7 @@ export const testBrowser: BrowserState = {
 			tabs: [],
 			activeTabId: null,
 			private: false,
+			pinnedCollapsed: false,
 		},
 	],
 	activeProfileId: DEFAULT_PROFILE_ID,
@@ -30,6 +33,12 @@ export const testBrowser: BrowserState = {
 	extensions: [],
 	extensionInstall: null,
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: 260,
 	addressBar: "TopBar",
 	overlay: null,
@@ -38,7 +47,6 @@ export const testBrowser: BrowserState = {
 	signIn: null,
 	arcImport: null,
 	chromiumImport: null,
-	supportsExtensions: true,
 	themes: PRESET_THEMES,
 	themeId: DEFAULT_THEME_ID,
 	appearance: "Light",
@@ -46,7 +54,7 @@ export const testBrowser: BrowserState = {
 	groups: [],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 0,
 	folders: [],
 	renamingFolder: null,
@@ -55,6 +63,7 @@ export const testBrowser: BrowserState = {
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [],
@@ -62,8 +71,11 @@ export const testBrowser: BrowserState = {
 	defaultBrowserRoute: "Direct",
 	usageSharing: true,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false },
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 	windowOpacity: 1,
 	windowTranslucency: "Live",
@@ -71,8 +83,15 @@ export const testBrowser: BrowserState = {
 	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" },
+	siteSearches: [],
+	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },
+	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
+	darkenInDarkAppearance: true,
 }
 
 export const TestHtmlHost = Layer.succeed(
@@ -96,6 +115,8 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 			const operations: Array<SyncRequest["_tag"]> = []
 			const states = yield* PubSub.unbounded<BrowserState>({ replay: 1 })
 			const histories = yield* PubSub.unbounded<History>()
+			const memories = yield* PubSub.unbounded<PaletteMemory>()
+			const suggested = yield* PubSub.unbounded<SuggestedSearches>()
 			const sendNow = (command: ShellCommand) => {
 				sent.push(command)
 			}
@@ -104,9 +125,13 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 				operations,
 				state: (state: BrowserState) => PubSub.publish(states, state),
 				history: (history: History) => PubSub.publish(histories, history),
+				paletteMemory: (memory: PaletteMemory) => PubSub.publish(memories, memory),
+				suggestions: (suggestion: SuggestedSearches) => PubSub.publish(suggested, suggestion),
 				bridge: ShellBridge.of({
 					states: Stream.fromPubSub(states),
 					histories: Stream.fromPubSub(histories),
+					paletteMemories: Stream.fromPubSub(memories),
+					suggestedSearches: Stream.fromPubSub(suggested),
 					// Never retain passphrases in a test log.
 					sync: (request) => {
 						operations.push(request._tag)

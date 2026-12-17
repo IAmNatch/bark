@@ -12,17 +12,32 @@ import {
 	clampWindowOpacity,
 	DEFAULT_MEMORY_SAVER,
 	DEFAULT_SEARCH_ENGINE,
+	EMPTY_PALETTE_MEMORY,
 	HistoryEntry,
 	isSearchTemplate,
+	addedSiteSearch,
+	DEFAULT_LINK_ROUTING,
+	LinkDestination,
+	LinkRoute,
+	LinkRouting,
+	MAX_LINK_ROUTES,
+	KeyBindings,
+	knownBindings,
+	NO_KEY_BINDINGS,
 	MemorySaver,
+	PaletteMemory,
 	SearchEngine,
+	SearchSuggestions,
+	ShortcutPriority,
 	type LiveFolder,
 	SIDEBAR_WIDTH,
+	SiteSearch,
+	type SiteDarkMode,
 } from "@bark/protocol"
 import { AGENT_CHOICE_FILE, AgentChoiceJson, agentControlOn } from "@bark/control/paths"
 import { Option, Schema } from "effect"
 import { SavedLiveFolder, SavedLiveFolders } from "./live-folders.ts"
-import { listOf, wholly } from "./recovery.ts"
+import { entryWise, listOf, wholly } from "./recovery.ts"
 import { MAX_CLOSED_TABS, SavedClosedTab, SavedTabs, SavedTabsEntry } from "@bark/browser-state/tabs"
 import { NO_SAVED_THEMES, normalize, SavedThemes } from "./themes.ts"
 
@@ -49,6 +64,13 @@ const LayoutJson = Schema.fromJsonString(
 		betaUpdates: Schema.optionalKey(Schema.Boolean),
 		/** Missing from a layout saved before the search engine could be chosen: Google. */
 		searchEngine: Schema.optionalKey(SearchEngine),
+		/**
+		 * Missing from a layout saved before keywords could be added: none. Each is decoded alone, so one
+		 * edited by hand, or saved by a later Bark, goes without losing the rest of the layout.
+		 */
+		siteSearches: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+		/** A string, so a choice a later Bark added asks again. Missing from a layout saved before: it asks. */
+		searchSuggestions: Schema.optionalKey(Schema.String),
 		/** Off macOS, whether the sidebar draws the window's buttons. Missing from a layout saved before: it does. */
 		windowButtonsShown: Schema.optionalKey(Schema.Boolean),
 		/**
@@ -56,19 +78,44 @@ const LayoutJson = Schema.fromJsonString(
 		 * to Bark's own rather than losing the rest of the layout. Missing from a layout saved before: Bark's.
 		 */
 		appIcon: Schema.optionalKey(Schema.String),
+		/** Missing from a layout saved before the choice: sites set to Auto are darkened in Dark appearance. */
+		darkenInDarkAppearance: Schema.optionalKey(Schema.Boolean),
+		/** Missing from a layout saved before the tip: not shown yet. */
+		sidebarTipShown: Schema.optionalKey(Schema.Boolean),
+		/** Missing from a layout saved before the "Bark updated!" card: some earlier release (`EARLIER_RELEASE`). */
+		ranVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		updatedCard: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		starAsked: Schema.optionalKey(Schema.Boolean),
 	}),
 )
 const decodeLayout = Schema.decodeUnknownOption(LayoutJson)
 const isAppIcon = Schema.is(AppIcon)
 const isMemorySaver = Schema.is(MemorySaver)
+const isSearchSuggestions = Schema.is(SearchSuggestions)
+
+const decodeSiteSearch = Schema.decodeUnknownOption(SiteSearch)
+
+/**
+ * The saved keywords as `AddSiteSearch` keeps them, one by one: one that doesn't decode, or was edited by
+ * hand to search another host, goes; a keyword twice is kept once, and no more than `MAX_SITE_SEARCHES`.
+ */
+const keptSiteSearches = (saved: ReadonlyArray<unknown>): ReadonlyArray<SiteSearch> =>
+	saved.reduce<ReadonlyArray<SiteSearch>>(
+		(kept, each) =>
+			Option.match(decodeSiteSearch(each), {
+				onNone: () => kept,
+				onSome: (search) => addedSiteSearch(kept, search) ?? kept,
+			}),
+		[],
+	)
 const DEFAULT_APP_ICON: AppIcon = "Default"
 
 /**
- * Where the address bar is until it is moved: on macOS at the top of the sidebar, as Arc has it; on Windows
- * and Linux in the unified top bar, which also holds the window's caption buttons.
+ * The version a layout saved before Bark kept one last ran as: older than any release, so the first launch
+ * of a release that keeps it says it was updated. A new install's layout has no version (`null`), and
+ * nothing to say.
  */
-export const defaultAddressBar = (platform: NodeJS.Platform): AddressBarPlace =>
-	platform === "darwin" ? "Sidebar" : "Unified"
+const EARLIER_RELEASE = "0.0.0"
 
 /** A layout saved before there was a choice had the address bar on top of the page, and keeps it there. */
 const ADDRESS_BAR_BEFORE_CHOICE: AddressBarPlace = "TopBar"
@@ -86,20 +133,27 @@ const searchEngineOf = (engine: SearchEngine | undefined): SearchEngine =>
  */
 export const savedLayout = {
 	name: "layout.json",
-	read: (text: string | undefined) =>
+	read: (text: string | undefined, initialAddressBar: AddressBarPlace = "Sidebar") =>
 		Option.match(decodeLayout(text), {
 			onNone: () => ({
 				sidebarWidth: SIDEBAR_WIDTH,
 				sidebarVisible: true,
-				addressBar: defaultAddressBar(process.platform),
+				addressBar: initialAddressBar,
 				windowOpacity: 1,
 				confirmQuit: true,
 				shareFavorites: false,
 				memorySaver: DEFAULT_MEMORY_SAVER,
 				betaUpdates: false,
 				searchEngine: DEFAULT_SEARCH_ENGINE,
+				siteSearches: [],
+				searchSuggestions: "Ask" as const,
 				windowButtonsShown: true,
 				appIcon: DEFAULT_APP_ICON,
+				darkenInDarkAppearance: true,
+				sidebarTipShown: false,
+				ranVersion: null,
+				updatedCard: null,
+				starAsked: false,
 			}),
 			onSome: (layout) => ({
 				...layout,
@@ -114,15 +168,61 @@ export const savedLayout = {
 						: DEFAULT_MEMORY_SAVER,
 				betaUpdates: layout.betaUpdates ?? false,
 				searchEngine: searchEngineOf(layout.searchEngine),
+				siteSearches: keptSiteSearches(layout.siteSearches ?? []),
+				searchSuggestions:
+					layout.searchSuggestions !== undefined && isSearchSuggestions(layout.searchSuggestions)
+						? layout.searchSuggestions
+						: ("Ask" as const),
 				windowButtonsShown: layout.windowButtonsShown ?? true,
 				appIcon:
 					layout.appIcon !== undefined && isAppIcon(layout.appIcon)
 						? layout.appIcon
 						: DEFAULT_APP_ICON,
+				darkenInDarkAppearance: layout.darkenInDarkAppearance ?? true,
+				sidebarTipShown: layout.sidebarTipShown ?? false,
+				ranVersion: layout.ranVersion === undefined ? EARLIER_RELEASE : layout.ranVersion,
+				updatedCard: layout.updatedCard ?? null,
+				starAsked: layout.starAsked ?? false,
 			}),
 		}),
 	readable: wholly(decodeLayout),
 	write: Schema.encodeSync(LayoutJson),
+}
+
+const KeyBindingsJson = Schema.fromJsonString(KeyBindings)
+/** As written, but read with any priority, so one this Bark does not know leaves the rest standing. */
+const decodeKeyBindings = Schema.decodeUnknownOption(
+	Schema.fromJsonString(
+		Schema.Struct({
+			keys: KeyBindings.fields.keys,
+			priorities: Schema.Record(Schema.String, Schema.String),
+		}),
+	),
+)
+const isShortcutPriority = Schema.is(ShortcutPriority)
+
+/**
+ * The user's shortcuts (Settings ▸ Shortcuts), Arc's `keybindings.json`: only what they changed. An action this
+ * Bark does not have, keys it cannot bind or a priority it does not know are left out; a file that is not this
+ * reads as no changes.
+ */
+export const savedKeyBindings = {
+	name: "keybindings.json",
+	read: (text: string | undefined): KeyBindings =>
+		Option.match(decodeKeyBindings(text), {
+			onNone: () => NO_KEY_BINDINGS,
+			onSome: ({ keys, priorities }) =>
+				knownBindings({
+					keys,
+					priorities: Object.fromEntries(
+						Object.entries(priorities).filter((entry): entry is [string, ShortcutPriority] =>
+							isShortcutPriority(entry[1]),
+						),
+					),
+				}),
+		}),
+	readable: wholly(decodeKeyBindings),
+	write: Schema.encodeSync(KeyBindingsJson),
 }
 
 const SeenIntroJson = Schema.fromJsonString(Schema.Struct({ played: Schema.Boolean }))
@@ -270,7 +370,57 @@ export const savedPinnedExtensions = {
 	write: (pinned: ReadonlySet<string>) => encodePinnedExtensions({ pinned: [...pinned] }),
 }
 
+const DarkSitesJson = Schema.fromJsonString(
+	Schema.Struct({
+		/** The sites set to Dark. */
+		sites: Schema.Array(Schema.String),
+		/** The sites set to Light. Missing from a file saved before a site could be: none. */
+		light: Schema.optionalKey(Schema.Array(Schema.String)),
+	}),
+)
+const decodeDarkSites = Schema.decodeUnknownOption(DarkSitesJson)
+const encodeDarkSites = Schema.encodeSync(DarkSitesJson)
+
+/** What a site is set to in its site controls, where it is not `Auto` (`SiteDarkMode`). */
+export type DarkSiteSetting = Exclude<SiteDarkMode, "Auto">
+
+/**
+ * The sites a profile has set to Dark or Light in the site controls (`AutoDarkMode`), each as `boostHostOf`
+ * names it; every other site is `Auto`. A profile that never saved any, or whose file does not read, has
+ * none. A site in both lists is Dark.
+ */
+export const savedDarkSites = {
+	name: "dark-sites.json",
+	read: (text: string | undefined): ReadonlyMap<string, DarkSiteSetting> =>
+		Option.match(decodeDarkSites(text), {
+			onNone: () => new Map(),
+			onSome: ({ sites, light = [] }) =>
+				new Map<string, DarkSiteSetting>([
+					...light.map((site) => [site, "Light"] as const),
+					...sites.map((site) => [site, "Dark"] as const),
+				]),
+		}),
+	readable: wholly(decodeDarkSites),
+	write: (settings: ReadonlyMap<string, DarkSiteSetting>) => {
+		const set = (setting: DarkSiteSetting) =>
+			[...settings].flatMap(([site, each]) => (each === setting ? [site] : [])).toSorted()
+		return encodeDarkSites({ sites: set("Dark"), light: set("Light") })
+	},
+}
+
 const history = listOf(Schema.decodeUnknownOption(HistoryEntry))
+
+const PaletteMemoryJson = Schema.fromJsonString(PaletteMemory)
+const decodePaletteMemory = Schema.decodeUnknownOption(PaletteMemoryJson)
+
+/** What a profile's palette learned (`@bark/protocol`'s `palette-memory.ts`); none until it learns. */
+export const savedPaletteMemory = {
+	name: "palette.json",
+	read: (text: string | undefined): PaletteMemory =>
+		Option.getOrElse(decodePaletteMemory(text), () => EMPTY_PALETTE_MEMORY),
+	readable: wholly(decodePaletteMemory),
+	write: Schema.encodeSync(PaletteMemoryJson),
+}
 
 /** A profile's browsing history, newest first (`@bark/protocol`'s `history.ts`). */
 export const savedHistory = {
@@ -278,4 +428,40 @@ export const savedHistory = {
 	read: (text: string | undefined): ReadonlyArray<HistoryEntry> => history.read(text),
 	readable: history.readable,
 	write: Schema.encodeSync(Schema.fromJsonString(Schema.Array(HistoryEntry))),
+}
+
+const LinkRoutingJson = Schema.fromJsonString(LinkRouting)
+/** Read route by route, so one this Bark cannot read (a later one's) is dropped rather than all of them. */
+const decodeLooseLinkRouting = Schema.decodeUnknownOption(
+	Schema.fromJsonString(
+		Schema.Struct({ routes: Schema.Array(Schema.Unknown), fallback: Schema.optionalKey(Schema.Unknown) }),
+	),
+)
+const decodeLinkRoute = Schema.decodeUnknownOption(LinkRoute)
+const decodeLinkDestination = Schema.decodeUnknownOption(LinkDestination)
+
+/**
+ * Air Traffic Control's routes (Settings ▸ General ▸ Air Traffic Control), for every profile. Before any is saved, Arc's
+ * own: Google Meet in a tab, the rest in a Little Arc; once saved, a route removed stays removed.
+ */
+export const savedLinkRouting = {
+	name: "link-routes.json",
+	read: (text: string | undefined): LinkRouting =>
+		Option.match(decodeLooseLinkRouting(text), {
+			onNone: () => DEFAULT_LINK_ROUTING,
+			onSome: ({ routes, fallback }) => ({
+				routes: routes
+					.flatMap((route) => Option.toArray(decodeLinkRoute(route)))
+					.slice(0, MAX_LINK_ROUTES),
+				fallback: Option.getOrElse(
+					decodeLinkDestination(fallback),
+					() => DEFAULT_LINK_ROUTING.fallback,
+				),
+			}),
+		}),
+	readable: entryWise(
+		(text) => Option.map(decodeLooseLinkRouting(text), ({ routes }) => routes),
+		(route) => Option.isSome(decodeLinkRoute(route)),
+	),
+	write: Schema.encodeSync(LinkRoutingJson),
 }

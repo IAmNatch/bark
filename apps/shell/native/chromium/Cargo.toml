@@ -1,0 +1,21 @@
+[package]
+name = "bark-chromium"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+# One CEF engine, with native window integration selected by the target.
+[dependencies]
+base64 = "0.22"
+cef = { version = "=158.1.1", default-features = false }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+
+[features]
+windows-bootstrap = ["cef/sandbox"]
+# For cross-target cargo check only. Executables need the real CEF distribution.
+check-bindings = ["cef/dox"]
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+bark-desktop = { path = "../desktop" }

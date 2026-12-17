@@ -15,7 +15,7 @@ import { Match } from "effect"
 import { Icon } from "../Icon.ts"
 import { activeWithin, DropSlot, type PinnedRow, slotOnFolder } from "../pinned.ts"
 import { TAB_DRAG } from "../SplitDrop.ts"
-import { AppMessage, FOLDER_DRAG, FolderNameInput, type H } from "./def.ts"
+import { AppMessage, FOLDER_DRAG, FolderNameInput, type H, HoveredFolderHeader } from "./def.ts"
 import {
 	type Box,
 	droppedOn,
@@ -29,6 +29,7 @@ import {
 	splitAmong,
 	SplitRow,
 } from "./TabRows.ts"
+import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
 
 /** The rows of a Pinned folder's children, or of the top of Pinned for `folder` `null`. */
 export const PinnedRows = (
@@ -81,10 +82,11 @@ const FolderHeading = (h: H, folder: PinnedFolder, pane: Pane) => {
 		return [
 			h.button
 				.class("pinned-folder-toggle")
+				.attrs(DRAG_HANDLE)
 				.attrs({ "aria-expanded": String(!folder.collapsed), title: folder.name })
 				.on("click", AppMessage.ClickedFolderHeader({ id: folder.id }))
 				.on("dblclick", AppMessage.DoubleClickedFolderName({ id: folder.id }))
-				.children(glyph, h.span.class("pinned-folder-name").children(folder.name)),
+				.children(glyph, h.span.class(NativeClass.pinnedFolderName).children(folder.name)),
 		]
 	return [
 		h.span.class("pinned-folder-glyph").children(glyph),
@@ -124,6 +126,22 @@ function FolderView(
 ): Row {
 	const into = pane.dropSlot?._tag === "Into" && pane.dropSlot.folder === folder.id
 	const slotAt = (box: Box) => slotOnFolder(folder, index, fractionOf(box))
+	const header = h.div
+		.class("pinned-folder-header", into && "drop-into")
+		.attr("data-folder-header", folder.id)
+		.draggable({ [FOLDER_DRAG]: folder.id }, { effectAllowed: "move" })
+		.on("dragstart", AppMessage.StartedDraggingFolder({ id: folder.id }))
+		.on("dragend", AppMessage.EndedDragging())
+		.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
+		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
+		.on("drop", (box) => droppedOn(box.data, slotAt(box)))
+		.on("contextmenu", ({ x, y }) => AppMessage.RightClickedFolder({ id: folder.id, x, y }), {
+			preventDefault: true,
+		})
+		// Resting on a collapsed folder previews what it holds (`FolderPreview.ts`).
+		.on("mouseenter", AppMessage.EnteredFolderHeader({ id: folder.id }))
+		.on("mouseleave", AppMessage.LeftFolderHeader({ id: folder.id }))
+		.children(FolderHeading(h, folder, pane))
 	return h.li
 		.key(`folder:${folder.id}`)
 		.class(
@@ -132,23 +150,11 @@ function FolderView(
 			pinnedDropClass(pane.dropSlot, folder.parent, index, index === count - 1, folder.id),
 		)
 		.children(
-			h.div
-				.class("pinned-folder-header", into && "drop-into")
-				.draggable({ [FOLDER_DRAG]: folder.id }, { effectAllowed: "move" })
-				.on("dragstart", AppMessage.StartedDraggingFolder({ id: folder.id }))
-				.on("dragend", AppMessage.EndedDragging())
-				.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
-				.on("dragover", (box) => AppMessage.DraggedOver({ slot: slotAt(box) }))
-				.on("drop", (box) => droppedOn(box.data, slotAt(box)))
-				.on("contextmenu", ({ x, y }) => AppMessage.RightClickedFolder({ id: folder.id, x, y }), {
-					preventDefault: true,
-				})
-				.style({ viewTransitionName: pane.named(folder.id) ? `folder-${folder.id}` : "none" })
-				.children(FolderHeading(h, folder, pane)),
+			pane.hoveredFolder === folder.id ? header.ref(HoveredFolderHeader) : header,
 			// What it holds stays drawn while it is collapsed, folded to nothing, so it opens and closes
 			// in place. Folded, it takes no pointer or keyboard, and none of it glides or takes a drop.
 			h.div
-				.class("pinned-folder-body")
+				.class(NativeClass.pinnedFolderBody, folder.collapsed && "folded")
 				.prop("inert", folder.collapsed)
 				.children(
 					h.div
@@ -179,30 +185,38 @@ function FolderView(
 		)
 }
 
-/** What a collapsed folder's hidden rows are drawn with: none of them glides, takes a drop or is renamed. */
+/** What a collapsed folder's hidden rows are drawn with: none of them takes a drop or is renamed. */
 const foldedPane = (pane: Pane): Pane => ({
 	...pane,
 	dropSlot: null,
 	renaming: null,
 	renamingTab: null,
-	named: () => false,
 })
 
 /** A collapsed folder's active tab, which it still shows under its header, as Arc's does. */
 const CollapsedActiveTab = (h: H, children: ReadonlyArray<PinnedRow>, pane: Pane) => {
-	const active = activeWithin(children, pane.activeTabId)
-	if (active === undefined) return false
-	// The active tab's split shows whole, as its row does when the folder is open.
+	const row = OpenPinnedRow(h, children, pane)
+	return row !== undefined && h.ul.class("tabs pinned-folder-children").children(row)
+}
+
+/**
+ * The row of the active tab among `children`, folders and all, as a collapsed folder or collapsed Pinned
+ * shows it: its split whole, as its row is when open. `onto`, when given, is where any drop on it lands.
+ */
+export const OpenPinnedRow = (h: H, children: ReadonlyArray<PinnedRow>, pane: Pane, onto?: DropSlot) => {
+	const active = activeWithin(children, pane.shownTabId)
+	if (active === undefined) return undefined
 	const found = splitAmong(pane, active.tab, tabsIn(children))
-	return h.ul
-		.class("tabs pinned-folder-children")
-		.children(
-			found === undefined
-				? PinnedTabRow(h, active.tab, active.folder, active.index, active.count, pane)
-				: SplitRow(h, found.first, found.members, pane, false, () =>
-						DropSlot.cases.Pinned.make({ folder: active.folder, index: active.index }),
-					),
-		)
+	return found === undefined
+		? PinnedTabRow(h, active.tab, active.folder, active.index, active.count, pane, onto)
+		: SplitRow(
+				h,
+				found.first,
+				found.members,
+				pane,
+				false,
+				() => onto ?? DropSlot.cases.Pinned.make({ folder: active.folder, index: active.index }),
+			)
 }
 
 /** Every tab in the rows, in folders too. */
@@ -273,7 +287,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 						return h.li
 							.key(item.url)
 							.class(
-								"tab",
+								NativeClass.tab,
 								"live-folder-item",
 								item.role === "Reviewer" && "review",
 								active && "active",
@@ -281,7 +295,8 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 							)
 							.children(
 								h.button
-									.class("tab-select")
+									.class(NativeClass.tabSelect)
+									.attrs(DRAG_HANDLE)
 									.attrs({
 										title: `${item.repository} #${item.number}${item.draft ? " (draft)" : ""}${item.role === "Reviewer" ? " · review requested" : ""}`,
 										"aria-current": active ? "page" : undefined,
@@ -294,7 +309,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 										h.span
 											.class("live-folder-item-glyph")
 											.children(Icon(h, "pull-request")),
-										h.span.class("tab-title").children(item.title),
+										h.span.class(NativeClass.tabTitle).children(item.title),
 									),
 							)
 					}),

@@ -9,11 +9,12 @@
  * thing in space takes two more steps between: its face is pictured on its own, and the stage's script
  * is run in the page to draw the thing with that face on it (`stage/main.ts`).
  */
+import { appDirectory } from "../../app-directory.ts"
 import { type ImageFormat, MAX_PICTURE_BYTES, MAX_SHOT_BYTES, type StyledShot } from "@bark/control"
 import { join } from "node:path"
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect"
 import { Engine, type Session } from "@bark/engine"
-import { decode, Evaluated, FrameTree, pictureFrame, send } from "../cdp.ts"
+import { decode, pictureFrame, send } from "../cdp.ts"
 import { fail } from "../errors.ts"
 import { isNamedBackground } from "./backgrounds.ts"
 import { paletteOf } from "./color.ts"
@@ -33,18 +34,12 @@ const PICTURES_READY =
  * The script that draws a thing in space (`stage/main.ts`), which the build puts next to `main.js`. The
  * page loads no script of its own: this one is run in it over the protocol.
  */
-const STAGE_SCRIPT = join(import.meta.dirname, "shot-stage.js")
+const STAGE_SCRIPT = join(appDirectory, "shot-stage.js")
 /** The page is looked at this many pixels a side to tell the stage what room its thing is in. */
 const GLANCE = 48
 /** The largest shot drawn: past it, one frame takes longer to draw and encode than a picture waits. */
 const MAX_MEGAPIXELS = 48
 const MEASURE_SCRIPT = measurePage.toString()
-/**
- * One shot is drawn at a time. A thing in space is drawn on the graphics card, in pictures as large as
- * the shot several times over, and a card asked for several at once runs out and draws none of them.
- */
-const TURN = Semaphore.makeUnsafe(1)
-
 const megabytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
 
 const StageReport = Schema.Struct({ passes: Schema.Int, ms: Schema.Int, drawnBy: Schema.String })
@@ -95,7 +90,15 @@ export const dataUrlOf = (bytes: Uint8Array): string | null => {
 	return type === null ? null : `data:${type};base64,${Buffer.from(bytes).toString("base64")}`
 }
 
-export const renderShot = (render: ShotRender) => TURN.withPermit(drawShot(render))
+/**
+ * What draws shots, one at a time. A thing in space is drawn on the graphics card, in pictures as large as
+ * the shot several times over, and a card asked for several at once runs out and draws none of them. Its
+ * turn is the scope's that makes it: the control server's.
+ */
+export const makeShotRenderer = Effect.map(
+	Semaphore.make(1),
+	(turn) => (render: ShotRender) => turn.withPermit(drawShot(render)),
+)
 
 const drawShot = (render: ShotRender) =>
 	Effect.scoped(
@@ -118,7 +121,13 @@ const drawShot = (render: ShotRender) =>
 			const engine = (yield* Engine).automation
 			if (!engine) return yield* fail("NotAvailable", "This engine does not support automation")
 			const first = style.canvas === "auto" ? { width: 1600, height: 900 } : style.canvas
-			const page = yield* engine.createOffscreenPage(render.session, first)
+			const page = yield* engine
+				.createOffscreenPage(render.session, first)
+				.pipe(
+					Effect.mapError(({ cause }) =>
+						fail("NotAvailable", `Cannot draw the shot: ${String(cause)}`),
+					),
+				)
 			yield* page.loadAndWait("about:blank")
 			if (Option.isNone(page.devTools))
 				return yield* fail("NotAvailable", "Cannot draw the shot: the engine has no DevTools")
@@ -126,24 +135,16 @@ const drawShot = (render: ShotRender) =>
 			yield* client.attach.pipe(
 				Effect.mapError(({ message }) => fail("NotAvailable", `Cannot draw the shot: ${message}`)),
 			)
-			const tree = yield* decode(
-				FrameTree,
-				yield* send(client, "Page.getFrameTree", {}),
-				"Page.getFrameTree",
-			)
+			const tree = yield* send(client, "Page.getFrameTree", {})
 			const frameId = tree.frameTree.frame.id
 			/** Runs `expression` in the page and gives what it settled to. */
 			const evaluate = (expression: string) =>
 				Effect.gen(function* () {
-					const evaluated = yield* decode(
-						Evaluated,
-						yield* send(client, "Runtime.evaluate", {
-							expression,
-							awaitPromise: true,
-							returnByValue: true,
-						}),
-						"the shot's page",
-					)
+					const evaluated = yield* send(client, "Runtime.evaluate", {
+						expression,
+						awaitPromise: true,
+						returnByValue: true,
+					})
 					if (evaluated.exceptionDetails !== undefined)
 						return yield* fail(
 							"PageError",

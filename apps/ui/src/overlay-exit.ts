@@ -4,20 +4,23 @@
  * tells the shell its view can go (`finishExit`). Each overlay keeps its own `CompletedWaitForExit`
  * message, which the wait ends in.
  *
- * Each `*_EXIT_MS` is how long an overlay's exit takes, in milliseconds: the `.leaving` styles it names in
- * `styles.css` are done a frame before it ends, so a change to one is a change to both.
+ * Each `*_EXIT_MS` is how long an overlay's exit takes, in milliseconds. The native host animates the
+ * part it names out on a spring that is done `EXIT_EARLY_MS` sooner (`leaves` in `native/rune/src/motion.rs`),
+ * reading these from the `contract.rs` that `native-contract.ts` writes: there is one number for both.
  */
 import { ShellCommand } from "@bark/protocol"
 import { Command, Component } from "@effect/ui"
 import { Effect, Schema } from "effect"
 import { send } from "./SendShellCommand.ts"
 
+/** How long before its `*_EXIT_MS` is up an overlay's exit is done: about a frame, so its last is drawn. */
+export const EXIT_EARLY_MS = 10
 /** `.palette-layer.leaving`: the palette's, which the archive, feedback, settings and shortcuts borrow. */
 export const PALETTE_EXIT_MS = 120
 /** `.find-layer.leaving`. */
 export const FIND_EXIT_MS = 130
-/** `.bark-menu-layer.leaving`. */
-export const MENU_EXIT_MS = 150
+/** `.bark-menu-layer.leaving`, and a mod's menu of actions. */
+export const MENU_EXIT_MS = 130
 /** `.new-menu-layer.leaving`. */
 export const NEW_MENU_EXIT_MS = 150
 /** `.peek-layer.leaving`. */
@@ -30,6 +33,8 @@ export const ICON_PICKER_EXIT_MS = 150
 export const THEME_EDITOR_EXIT_MS = 150
 /** `.dl-layer.leaving`: the downloads card's. */
 export const DOWNLOADS_EXIT_MS = 160
+/** `.fp-layer.leaving`: the folder preview's, which fades in 80ms. */
+export const FOLDER_PREVIEW_EXIT_MS = 90
 /** `.toast-layer.leaving`. */
 export const TOAST_EXIT_MS = 160
 /** `.arc-layer.leaving`: the Arc import sheet's, which the Chromium import sheet borrows. */

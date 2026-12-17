@@ -6,15 +6,63 @@ The sliders button in the address bar opens a popover over the page, in the same
 palette: share, copy link, screenshot (to the clipboard and Downloads) and developer tools; the extensions,
 each with a pin that decides whether its button also shows in the address bar (`extensions.json` in the
 profile); and the site's camera, microphone, location, notifications and Apps, opening links in other
-apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound and zoom.
+apps on the computer (Ask, Allowed or Blocked per origin, in `site-permissions.json`), sound, Dark Mode,
+the engine and zoom. The engine's row, where Chromium and WebKit share the window, is on while the tab's
+page is WebKit's, and a press moves the site and the tab to the other engine; a site kept in WebKit after its
+Widevine failed is taken back to Chromium here, and stays there ([Protected media in
+WebKit](media.md#protected-media-in-webkit)).
+While [ad and tracker blocking](content-blocking.md) is on, **Block trackers** comes first in its Settings:
+it counts what a Chromium page blocked (a WebKit page shows only that it is on), and turning it off pauses
+blocking on the site and loads the page again.
 Its "…" opens the rest (clearing the site's data, resetting its permissions, actual size, reloading
 without the cache, the page's source) as a menu over the popover. Like a tab's and a folder's menu in the
 sidebar, it is Bark's own (`Menu.ts`), not the system's: the arrow keys, Home, End, Enter and Space move
-through it and its submenus, and Escape, a press outside or the window losing focus close it.
+through it and its submenus, a typed character jumps to the next row that starts with it (not yet in the
+Rune shell, whose document hears only the named keys), and Escape, a press outside or the window losing
+focus close it. A menu taller than the window scrolls, and follows the row the keys reach.
+
+Dark Mode draws the site's pages dark, as Chrome's own dark mode for web contents does: Chromium darkens a
+light page's colours and images itself, and leaves a page that is dark already as it is. A site is in one of
+three states, and a press on the row moves it to the next:
+
+- **Auto** (a site never set, and the row says "Auto (on)" or "Auto (off)"): dark while macOS is in Dark
+  appearance and light in Light appearance, so the web follows the system as Bark's own theme can. Settings ▸
+  Appearance ▸ **Darken sites in Dark appearance** (on by default, `darkenInDarkAppearance` in `layout.json`)
+  turns that off, and then Auto is always light. Every page set to Auto is told again as the appearance or the
+  switch changes, a page on its way somewhere for where it is going. At launch the tabs Bark restores wait
+  (two seconds at most) for the window to say how the system looks, so an Auto site in Dark appearance does
+  not start light.
+- **On**: dark in both appearances.
+- **Off**: light in both appearances.
+
+From Auto, a press goes to the opposite of what Auto draws now (On in Light appearance, Off in Dark), then to
+the other, then back to Auto. On and Off are kept for the site (its host without `www.`, as a
+[boost](boosts.md) is) in `dark-sites.json` in the profile (`sites` for On, `light` for Off; a file from
+before Off reads as its sites On), so every tab of the site follows at once and stays so after a restart; the
+Private profile keeps them until it closes.
+It is Chromium's `Emulation.setAutoDarkModeOverride`, set through each page's DevTools session. A page is
+told before each load Bark sends it on (a new tab, a tab waking or restored, Peek, a Little Arc, a site
+moved from WebKit), so a dark site's first frame is dark; where the page goes by itself (a link, a redirect)
+is known only as it commits, so a light site after a dark one can flash dark for a frame, and the other way
+round. The row is the site's setting: a page the call failed for (its renderer gone) is told again at its next
+load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is no site's
+have no Dark Mode row; a boost's Dark colours (a filter over the page) work in both engines. A boost's Dark
+colours on a site also drawn dark undo each other more or less (a dark page inverted is light again), so use
+one or the other.
+
+What stays light:
+
+- **Another site's frames in the page** (an embedded video, a map, a sign-in button). Chromium draws a
+  cross-site frame in its own process with its own DevTools target, and the override goes to the page's own
+  target only. Reaching them takes auto-attaching to every frame target of a dark page and pausing each one
+  until it is told, which agent control also turns on and off for the page it drives; that is left for later,
+  with a CEF to try it on.
+- **Windows a page opens** (an OAuth sign-in, a payment sheet). Chromium makes them itself, outside the
+  shell's pages, and they are mostly another site's anyway; each draws as it draws itself.
 
 When a site asks for one of those that is still Ask, Bark holds the request and asks, as Arc does: a card
-hangs from the address bar (at the page's top left while it is in the hidden sidebar) with Block, Allow Once and
-Allow. Allow and Block are saved for the origin in `site-permissions.json`; Allow Once lasts until the page
+hangs from the address bar (at the page's top left while it is in the hidden sidebar) with Block, Allow Once
+and Allow. Allow and Block are saved for the origin in `site-permissions.json`; Allow Once lasts until the page
 navigates or closes; Escape or a press outside refuses just that request, and the page is not asked for it
 again until it navigates, so a page that asks again whenever it is refused cannot keep the prompt up. The
 page keeps the keyboard, and the answers take a click only half a second after a request appears, so a

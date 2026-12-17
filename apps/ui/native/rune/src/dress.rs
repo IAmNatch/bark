@@ -1,0 +1,523 @@
+//! Paint and behaviour a recipe asks for by attribute, where a box, a fill and a font are not
+//! enough. Every value comes from the recipe (`apps/ui/src/rune/*.ts`), which takes it from the
+//! CSS rule for the same part, so nothing here names a class. A colour is a role, a literal or
+//! a mix, as `Tree::tint` reads one.
+//!
+//! - `shadows`: a CSS `box-shadow` list, each `x y blur spread colour [inset]`, joined by `;`.
+//! - `linear`: a `linear-gradient` over the fill: its angle in CSS degrees, then `colour stop` pairs.
+//! - `lights`: radial lights joined by `;`, each `colour cx cy rx ry` (the centre as a share of
+//!   the box, the radii in points) fading out at `lightsEnd` of its radius. They are drawn
+//!   `lightsOutset` (`top right bottom left`) past the box and blurred by `lightsBlur` points.
+//!   `lightsFall` is `offset strength` pairs, how a light fades along its radius where that
+//!   is not a straight line: the shape a blur too wide for `lightsBlur` gives a disc.
+//! - `fadeEdges`: `left top right bottom`, how far in from each side the part fades to nothing.
+//! - `scrollFade`: `top bottom`, how far a scrolling part fades what has gone under its edges.
+//! - `shimmer`: `colour from peak to seconds`, a light crossing the part at 100 degrees.
+//! - `words`: JSON `[[text, strong]]`, set as one paragraph; `strong` is `weight colour`. A run
+//!   whose second value is a part's id is a link among the words (`display: inline` on a
+//!   button): strong, underlined, a Tab stop, and pressing it presses that part.
+//! - `balance`: the room a text has, in points. It is set as narrow as takes no more lines
+//!   than that room gives it (`text-wrap: balance`), and a single line is as wide as it is.
+//! - `dot`: `colour size left top`, the bullet of a list item.
+//! - `shift`: `x y`, the part drawn that far from its place, gliding there over `shiftMs`.
+//! - `breathe`: `low seconds`, the part's opacity falling to `low` and back, `breatheDelay`
+//!   seconds after it is drawn.
+//! - `ripple`: seconds after it is drawn, the part grows by a third as it fades out, once.
+//! - `bob`: a share of its height the part dips and comes back by, on Arc's update heart's arrow's
+//!   curve: once as it is drawn, and while the pointer is on the `leans` part it is in.
+//! - `tilt` (`main.rs`): degrees a part drawn anew is turned, settling upright on a spring.
+//! - `hoverFill`, `pressFill`: the fill under the pointer and under a press, where it takes the
+//!   place of the part's own (`:hover { background }`) and is not laid over it. `hoverFillEnd`
+//!   is the foot of a fill that runs top to bottom, as `fillEnd` is of the part's own.
+//! - `givesWay`: beside parts that shrink, this one gives up its room first (`flex-shrink: 1000`):
+//!   it takes what the others leave, up to the width of its own words.
+//! - `pressScale`, `focusRing` (`width offset colour`), `flexWrap`, `selectable`, `pop`.
+use super::contract::rows as forms;
+use super::{Item, Tree, paint, rows};
+use rune::{
+    Beat, Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
+    TextStyle, col, rich, text::measure,
+};
+
+// Arc's update heart's ripple: a heart of its own colour grows to 129 % as it fades from 80 % to
+// nothing, from the 26th to the 107th of its 120 frames at 60 a second.
+const RIPPLE: &[Beat] = &[
+    Beat::new(0.).opacity(0.8),
+    Beat::new(1.35).scale(1.29).opacity(0.),
+];
+
+// Arc's update heart's arrow, as a share of its dip, over its 2 second round of 120 frames: it lifts
+// 10 of the heart's units by frame 15, dips 17.5 by frame 45 and is home by frame 80, each leg on
+// its own curve (`cubic-bezier(0.333, 0, 0.288, 1)`, `(0.522, 0, 0.29, 1)`, `(0.333, 0, 0.066, 1)`),
+// sampled eight times.
+const BOB: &[[f32; 2]] = &[
+    [0.0000, 0.0000], [0.0156, -0.0329], [0.0312, -0.1493], [0.0469, -0.3058], [0.0625, -0.4246],
+    [0.0781, -0.4993], [0.0938, -0.5429], [0.1094, -0.5650], [0.1250, -0.5714], [0.1562, -0.5348],
+    [0.1875, -0.3828], [0.2188, -0.0104], [0.2500, 0.4741], [0.2812, 0.7668], [0.3125, 0.9142],
+    [0.3438, 0.9816], [0.3750, 1.0000], [0.4115, 0.9257], [0.4479, 0.5721], [0.4844, 0.2943],
+    [0.5208, 0.1534], [0.5573, 0.0740], [0.5938, 0.0290], [0.6302, 0.0065], [0.6667, 0.0000],
+    [1.0000, 0.0000],
+];
+
+// `arc-pop`: in from seven tenths on `cubic-bezier(0.3, 1.5, 0.5, 1)`, a little past and back.
+const POP: &[Beat] = &[
+    Beat::new(0.).scale(0.7).opacity(0.),
+    Beat::new(0.18).scale(1.07),
+    Beat::new(0.34).scale(0.99),
+    Beat::new(0.52),
+];
+
+fn numbers<const N: usize>(value: &str) -> Option<[f32; N]> {
+    let mut parts = value.split(' ').map(|v| v.parse::<f32>().ok());
+    let all = std::array::from_fn(|_| parts.next().flatten());
+    all.iter()
+        .all(Option::is_some)
+        .then(|| all.map(Option::unwrap_or_default))
+}
+
+/// One layer of a `box-shadow`: `x y blur spread colour`, then `inset` for an inner one.
+fn shadow(tree: &Tree, layer: &str) -> Option<Shadow> {
+    let mut parts = layer.split(' ');
+    let mut number = || parts.next()?.parse::<f32>().ok();
+    let (x, y, blur, spread) = (number()?, number()?, number()?, number()?);
+    Some(Shadow {
+        x,
+        y,
+        blur,
+        spread,
+        color: tree.tint(parts.next()?)?,
+        inset: parts.next() == Some("inset"),
+    })
+}
+
+/// A light's stops along its radius: `fall`'s `offset strength` pairs (at most the 16 a
+/// gradient takes), or with none a straight fade to nothing at `end`.
+fn falloff(color: Color, end: f32, fall: &[f32]) -> Vec<(f32, Color)> {
+    if fall.len() < 4 {
+        return vec![(0., color), (end, color.alpha(0.))];
+    }
+    fall.as_chunks::<2>()
+        .0
+        .iter()
+        .take(16)
+        .map(|pair| (pair[0], color.alpha(color.a * pair[1].clamp(0., 1.))))
+        .collect()
+}
+
+/// `colour stop` pairs after the first `skip` words.
+fn stops(tree: &Tree, value: &str, skip: usize) -> Vec<(f32, Color)> {
+    let words: Vec<&str> = value.split(' ').skip(skip).collect();
+    words
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|pair| Some((pair[1].parse().ok()?, tree.tint(pair[0])?)))
+        .collect()
+}
+
+// A CSS layout unit: a 64th of a point.
+const UNIT: f32 = 1. / 64.;
+
+/// `text-wrap: balance`: the narrowest width that sets `text` in as few lines as `room` does.
+fn balanced(text: &str, spans: &[Span], font: TextStyle, room: f32) -> f32 {
+    let (wide, _) = measure(text, spans, font, None);
+    if wide <= room {
+        return wide.ceil();
+    }
+    let (_, tall) = measure(text, spans, font, Some(room));
+    // To a layout unit, as Chromium bisects: a whole point of slack is room for a short word
+    // more on the first line, which then is not the line the web breaks.
+    let (mut low, mut high) = (0., room);
+    while high - low > UNIT {
+        let mid = (low + high) / 2.;
+        if measure(text, spans, font, Some(mid)).1 > tall + 0.5 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    (high / UNIT).ceil() * UNIT
+}
+
+/// What, laid over `from`, shows `to`: exact where `to` is more of the same colour.
+fn over(from: Color, to: Color) -> Color {
+    let same = (from.r, from.g, from.b) == (to.r, to.g, to.b);
+    if same && to.a > from.a && from.a < 1. {
+        to.alpha(1. - (1. - to.a) / (1. - from.a))
+    } else {
+        to
+    }
+}
+
+impl Item {
+    pub(super) fn dressed(&self, tree: &Tree, mut el: El, reduced: bool) -> El {
+        let attr = |key: &str| self.attrs.get(key).map(String::as_str);
+        let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
+        if let Some(layers) = attr("shadows") {
+            // CSS paints the first layer of the list on top, Rune the last one added.
+            for layer in layers.rsplit(';').filter_map(|layer| shadow(tree, layer)) {
+                el = el.box_shadow(layer);
+            }
+        }
+        if let Some(gradient) = attr("linear")
+            && let Some(angle) = gradient.split(' ').next().and_then(|v| v.parse::<f32>().ok())
+        {
+            el = el.linear_gradient(angle.to_radians(), stops(tree, gradient, 1));
+        }
+        if let Some(lights) = attr("lights") {
+            let [top, right, bottom, left] =
+                attr("lightsOutset").and_then(numbers).unwrap_or([0.; 4]);
+            let end = number("lightsEnd").unwrap_or(1.);
+            let fall: Vec<f32> = attr("lightsFall")
+                .into_iter()
+                .flat_map(|v| v.split(' '))
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            let mut field = col()
+                .key("lights")
+                .pin(Some(-left), Some(-top), Some(-right), Some(-bottom))
+                .blur(number("lightsBlur").unwrap_or(0.))
+                .inert();
+            for (i, light) in lights.split(';').enumerate() {
+                let Some((color, place)) = light.split_once(' ') else {
+                    continue;
+                };
+                let (Some(color), Some([cx, cy, rx, ry])) = (tree.tint(color), numbers(place))
+                else {
+                    continue;
+                };
+                field = field.child(
+                    col()
+                        .key(format!("light-{i}"))
+                        .absolute(0., 0.)
+                        .w_full()
+                        .h_full()
+                        .radial_gradient([cx, cy], [rx, ry], falloff(color, end, &fall)),
+                );
+            }
+            el = el.child(field);
+        }
+        if let Some([left, top, right, bottom]) = attr("fadeEdges").and_then(numbers) {
+            el = el.clip_fade_linear(left, top, right, bottom);
+        }
+        if let Some([top, bottom]) = attr("scrollFade").and_then(numbers) {
+            el = el.scroll_fade(ScrollFade::feather(top).with_end(ScrollFade::feather(bottom)));
+        }
+        if let Some(light) = attr("shimmer")
+            && !reduced
+            && let Some((color, sweep)) = light.split_once(' ')
+            && let (Some(color), Some([from, peak, to, seconds])) =
+                (tree.tint(color), numbers(sweep))
+        {
+            // With motion reduced the light waits outside the part and never crosses it.
+            el = el.child(
+                col()
+                    .key("shimmer")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .inert()
+                    .a11y_hidden()
+                    .linear_gradient(
+                        100f32.to_radians(),
+                        [(from, color.alpha(0.)), (peak, color), (to, color.alpha(0.))],
+                    )
+                    .looping(
+                        LoopSpec::slide(f64::from(seconds), [-1., 0.], [1., 0.])
+                            .easing(Easing::LINEAR),
+                    ),
+            );
+        }
+        // A paragraph with stronger words in it is one text, so it wraps as one.
+        if let Some(words) = attr("words")
+            && let Ok(words) = serde_json::from_str::<Vec<(String, serde_json::Value)>>(words)
+        {
+            let strong = attr("strong").and_then(|v| v.split_once(' '));
+            let weight = strong.and_then(|(weight, _)| weight.parse::<f32>().ok());
+            let ink = strong.and_then(|(_, color)| tree.tint(color));
+            let mut content = String::new();
+            let mut spans = Vec::new();
+            let mut links = Vec::new();
+            for (word, kind) in words {
+                let start = content.len();
+                content.push_str(&word);
+                let link = kind.as_u64();
+                if link.is_some() || kind == serde_json::Value::Bool(true) {
+                    let mut span = Span::new(start, content.len()).weight(weight.unwrap_or(600.));
+                    span.color = ink;
+                    if link.is_some() {
+                        span.underline = ink.or(Some(Color::BLACK));
+                    }
+                    spans.push(span);
+                }
+                if let Some(id) = link.and_then(|id| super::Id::try_from(id).ok()) {
+                    links.push((start..content.len(), id));
+                }
+            }
+            let room = number("balance").map(|room| balanced(&content, &spans, paint::font(self), room));
+            let mut paragraph = super::fields::breaks(self, rich(content, spans)).key("words");
+            let linked = !links.is_empty();
+            for (range, id) in links {
+                // The keyboard's ring goes round the link's own words, as `:focus-visible` does.
+                let ring = ink.unwrap_or(Color::BLACK).alpha(0.7);
+                // What the part it presses says of itself (`title`) is the link's own tip.
+                let tip = (tree.nodes.get(&id))
+                    .and_then(|part| part.attrs.get("title"))
+                    .cloned();
+                paragraph = paragraph.link(
+                    Link::new(range, id.to_string())
+                        .role("button")
+                        .help(tip.unwrap_or_default())
+                        .focused(LinkPaint::new().bg(Color::TRANSPARENT).ring(ring, 2.)),
+                );
+            }
+            if linked {
+                paragraph = paragraph.on_link(|tree: &mut Tree, id, tx| {
+                    if let Ok(id) = id.parse() {
+                        tree.activate(id);
+                    }
+                    tx.live_only()
+                });
+            }
+            paragraph = match room {
+                Some(width) => paragraph.w(width),
+                None => paragraph.w_full(),
+            };
+            let mut paragraph = paragraph
+                .font(paint::font(self))
+                .color(attr("color").and_then(|v| tree.tint(v)).unwrap_or(Color::BLACK));
+            if attr("selectable").is_some() {
+                paragraph = paragraph.selectable(true);
+            }
+            el = el.child(paragraph);
+        } else if let Some(text) = &self.text {
+            if attr("selectable").is_some() {
+                el = el.selectable(true);
+            }
+            if let Some(room) = number("balance") {
+                el = el.w(balanced(text, &[], paint::font(self), room));
+            }
+        }
+        if let Some((color, place)) = attr("dot").and_then(|v| v.split_once(' '))
+            && let (Some(color), Some([size, left, top])) = (tree.tint(color), numbers(place))
+        {
+            el = el.child(
+                col()
+                    .key("dot")
+                    .absolute(left, top)
+                    .w(size)
+                    .h(size)
+                    .radius(size / 2.)
+                    .fill(color)
+                    .inert(),
+            );
+        }
+        if let Some([x, y]) = attr("shift").and_then(numbers) {
+            el = el.offset(x, y);
+            if !reduced && let Some(ms) = number("shiftMs") {
+                // It glides inside a sheet too, whose other changes land at once.
+                el = el
+                    .offset_motion(Curve::tween(ms / 1000., Easing::cubic(0.32, 0.72, 0., 1.)))
+                    .animated_changes();
+            }
+        }
+        if !reduced && let Some([low, seconds]) = attr("breathe").and_then(numbers) {
+            // `breatheDelay`: seconds before it starts, so parts that breathe alike take turns.
+            let delay = number("breatheDelay").map_or(0., f64::from);
+            el = el.looping(LoopSpec::opacity(f64::from(seconds), delay, low, 1.));
+        }
+        // `bob`: the part slides down that share of its height and back on Arc's heart's arrow's
+        // curve (`BOB`), a quarter second after it is drawn and while the pointer is on its card.
+        // Taken away, it eases home from wherever it got.
+        if !reduced
+            && let Some(travel) = number("bob")
+            && tree.bobbing(self.id)
+        {
+            let round = LoopSpec::slide(2., [0., 0.], [0., travel]).easing(Easing::Piecewise(BOB));
+            el = el.looping(LoopSpec { delay: 0.25, ..round });
+        }
+        // `ripple`: seconds after it is drawn, the part grows and fades out once (`RIPPLE`).
+        if !reduced && let Some(delay) = number("ripple") {
+            el = el.sequence(Sequence::new(RIPPLE).delay(f64::from(delay)));
+        }
+        if !reduced && attr("pop").is_some() {
+            el = el.sequence(Sequence::new(POP));
+        }
+        if !reduced && let Some(scale) = number("pressScale") {
+            el = el.press_scale(scale);
+        }
+        if let Some(ring) = rows::attr::<f32, 2>(forms::FOCUS_RING, attr("focusRing"))
+            && let Some(color) = ring.words.first().and_then(|v| tree.tint(v))
+        {
+            let [width, offset] = ring.all();
+            el = el.focus_ring(width, offset, color);
+        }
+        if let Some(hovered) = attr("hoverFill").and_then(|v| tree.tint(v)) {
+            // The two fills lie under the part's content and trade places with the pointer.
+            let tint = |key: &str| attr(key).and_then(|v| tree.tint(v));
+            let rest = tint("fill");
+            let layer = |key: &'static str, fill: Color, foot: Option<Color>, away: f32, under: f32| {
+                let mut layer = col()
+                    .key(key)
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .inert()
+                    .paint_order(-1)
+                    .group_opacity(away, under);
+                layer = match foot {
+                    Some(foot) => layer.gradient(fill, foot),
+                    None => layer.fill(fill),
+                };
+                match self.corner() {
+                    Some(corner) => corner.on(layer),
+                    None => layer,
+                }
+            };
+            // Its own fill is in the layers. What it casts still stays outside its box.
+            let own = if self.casts() { paint::CLEAR } else { Color::TRANSPARENT };
+            el = super::pseudo::pointer_group(el.fill(own), None);
+            if let Some(rest) = rest {
+                el = el.child(layer("fill", rest, tint("fillEnd"), 1., 0.));
+            }
+            el = el.child(layer("fill-hover", hovered, tint("hoverFillEnd"), 0., 1.));
+            if let Some(pressed) = attr("pressFill").and_then(|v| tree.tint(v)) {
+                el = el.press(over(hovered, pressed));
+            }
+        }
+        if attr("givesWay").is_some() {
+            let words = self.children.iter().filter_map(|id| tree.nodes.get(id));
+            let wide: f32 = words
+                .filter_map(|word| Some(measure(word.text.as_deref()?, &[], paint::font(word), None).0))
+                .sum();
+            el = el.grow(1.).min_w(0.).max_w(wide.ceil());
+        }
+        if attr("flexWrap").is_some() {
+            el = el.flex_wrap();
+        }
+        el
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> Tree {
+        let mut tree = Tree::default();
+        tree.palette.insert("tile".into(), "#5c2c1412".into());
+        tree
+    }
+
+    #[test]
+    fn a_link_among_a_paragraphs_words_presses_its_own_part() {
+        use super::super::{Patch, view};
+        use rune::{Env, Key, KeyEvent, Mods, Runtime};
+        let node = |value: serde_json::Value| serde_json::from_value::<Item>(value).unwrap();
+        let mut tree = Tree::default();
+        tree.apply(Patch {
+            put: vec![
+                node(serde_json::json!({"id":0,"tag":"root","attrs":{},"children":[1]})),
+                node(serde_json::json!({"id":1,"tag":"span","children":[2,3],"attrs":{
+                    "width":"300","size":"13","color":"#000000","strong":"600 #000000",
+                    "words":"[[\"Read \",false],[\"the policy\",3]]"}})),
+                node(serde_json::json!({"id":2,"tag":"text","text":"Read ","children":[],"attrs":{}})),
+                node(serde_json::json!({"id":3,"tag":"button","children":[],
+                    "attrs":{"events":"click keydown","title":"https://example.org"}})),
+            ],
+            drop: vec![],
+        });
+        let mut rt = Runtime::new(tree, view, (320., 240.), Env::new(false, 2.));
+        rt.frame(1. / 60.);
+        let sent = |rt: &mut Runtime<Tree>| std::mem::take(&mut *rt.state.sent.borrow_mut());
+        // Its plain words take no press, its link does.
+        for (x, pressed) in [(10., false), (60., true)] {
+            rt.pointer_move(x, 8.);
+            rt.pointer_down(x, 8.);
+            rt.frame(1. / 60.);
+            rt.pointer_up(x, 8.);
+            rt.frame(1. / 60.);
+            assert_eq!(sent(&mut rt), if pressed { vec!["click 3"] } else { vec![] });
+        }
+        // It is a Tab stop, and Return presses it as it does a button.
+        let key = |key| KeyEvent { key, mods: Mods::default() };
+        rt.key(key(Key::Tab));
+        rt.frame(1. / 60.);
+        rt.key(key(Key::Enter));
+        rt.frame(1. / 60.);
+        assert_eq!(sent(&mut rt), ["click 3"]);
+    }
+
+    #[test]
+    fn a_light_fades_along_the_curve_it_is_given() {
+        let ink = Color::WHITE.alpha(0.5);
+        // With no curve it runs straight to nothing where it ends.
+        let plain = falloff(ink, 0.7, &[]);
+        assert_eq!(plain.len(), 2);
+        assert_eq!((plain[1].0, plain[1].1.a), (0.7, 0.));
+        let curved = falloff(ink, 1., &[0., 1., 0.5, 0.6, 1., 0.]);
+        let shape: Vec<(f32, f32)> = curved.iter().map(|(at, color)| (*at, color.a)).collect();
+        assert_eq!(shape, [(0., 0.5), (0.5, 0.3), (1., 0.)]);
+    }
+
+    #[test]
+    fn a_shadow_layer_is_read_as_css_writes_it() {
+        let tree = tree();
+        let drop = shadow(&tree, "0 1 2 0 #421e0c12").unwrap();
+        assert_eq!((drop.x, drop.y, drop.blur, drop.spread), (0., 1., 2., 0.));
+        assert!(!drop.inset);
+        let rim = shadow(&tree, "0 0 0 0.5 tile inset").unwrap();
+        assert!(rim.inset && rim.spread == 0.5);
+        assert_eq!(rim.color, tree.tint("tile").unwrap());
+        // A layer that names no colour, or too few lengths, draws nothing.
+        assert!(shadow(&tree, "0 1 2 0").is_none());
+        assert!(shadow(&tree, "0 1 #000000").is_none());
+        assert!(shadow(&tree, "0 1 2 0 ink-missing").is_none());
+    }
+
+    #[test]
+    fn gradient_stops_follow_the_angle() {
+        let tree = tree();
+        let read = stops(&tree, "100 #ff000080 0 tile 0.5 #00000000 0.82", 1);
+        assert_eq!(read.len(), 3);
+        assert_eq!(read[1], (0.5, tree.tint("tile").unwrap()));
+        assert_eq!(read[2].0, 0.82);
+        // A stop whose colour is unknown is left out, not drawn black.
+        assert_eq!(stops(&tree, "90 nothing 0 #ffffff 1", 1).len(), 1);
+    }
+
+    #[test]
+    fn balanced_text_is_as_narrow_as_keeps_its_lines() {
+        let font = TextStyle::new(14., 450.).lh(20.3);
+        let text = "Bark looked for a sidebar and did not find one. Open Bark there to bring it over.";
+        let (wide, line) = measure(text, &[], font, None);
+        let room = wide * 0.6;
+        let width = balanced(text, &[], font, room);
+        assert!(width < room - 20., "{width} of {room}");
+        assert_eq!(measure(text, &[], font, Some(width)).1, measure(text, &[], font, Some(room)).1);
+        assert!(measure(text, &[], font, Some(width)).1 > line);
+        // No wider than it has to be: a tenth of a point less and it takes a line more, so no
+        // word the web keeps for the second line has room on the first.
+        let narrower = measure(text, &[], font, Some(width - 0.1)).1;
+        assert!(narrower > measure(text, &[], font, Some(width)).1);
+        // One line keeps its own width and is never squeezed into two.
+        assert_eq!(balanced(text, &[], font, wide + 80.), wide.ceil());
+    }
+
+    #[test]
+    fn a_press_fill_is_what_turns_the_hover_fill_into_it() {
+        let white = |alpha: f32| Color::WHITE.alpha(alpha);
+        // 38% of white with this over it is 54% of white.
+        let laid = over(white(0.38), white(0.54));
+        assert!((1. - (1. - 0.38) * (1. - laid.a) - 0.54).abs() < 1e-6);
+        // Another colour, or less of the same one, cannot be reached and is laid over as it is.
+        assert_eq!(over(white(0.54), white(0.38)), white(0.38));
+        assert_eq!(over(Color::BLACK.alpha(0.1), white(0.5)), white(0.5));
+    }
+
+    #[test]
+    fn numbers_need_every_value() {
+        assert_eq!(numbers::<2>("10 18"), Some([10., 18.]));
+        assert_eq!(numbers::<4>("0 0 0 240"), Some([0., 0., 0., 240.]));
+        assert_eq!(numbers::<3>("10 18"), None);
+        assert_eq!(numbers::<2>("10 wide"), None);
+    }
+}

@@ -8,7 +8,7 @@
 import type { Device, DeviceShot, ImageFormat } from "@bark/control"
 import { Effect, Option } from "effect"
 import { Engine, type Session } from "@bark/engine"
-import { decode, LayoutMetrics, pictureFrame, send } from "./cdp.ts"
+import { pictureFrame, send } from "./cdp.ts"
 import { fail } from "./errors.ts"
 
 /** How many devices render at once: each is a renderer process. */
@@ -41,10 +41,16 @@ const shoot = (capture: DeviceCapture, device: Device) =>
 		Effect.gen(function* () {
 			const engine = (yield* Engine).automation
 			if (!engine) return yield* fail("NotAvailable", "This engine does not support automation")
-			const page = yield* engine.createOffscreenPage(capture.session, {
-				width: device.width,
-				height: device.height,
-			})
+			const page = yield* engine
+				.createOffscreenPage(capture.session, {
+					width: device.width,
+					height: device.height,
+				})
+				.pipe(
+					Effect.mapError(({ cause }) =>
+						fail("NotAvailable", `Cannot emulate ${device.name}: ${String(cause)}`),
+					),
+				)
 			const started = Date.now()
 			const scale = capture.scale ?? device.pixelRatio
 			// The protocol answers only once the page has a document: give it an empty one to emulate on.
@@ -88,11 +94,7 @@ const shoot = (capture: DeviceCapture, device: Device) =>
 			let height = device.height
 			let cut = false
 			if (capture.fullPage) {
-				const metrics = yield* decode(
-					LayoutMetrics,
-					yield* send(client, "Page.getLayoutMetrics", {}),
-					"Page.getLayoutMetrics",
-				)
+				const metrics = yield* send(client, "Page.getLayoutMetrics", {})
 				const content = Math.ceil(metrics.cssContentSize.height)
 				const tallest = Math.min(capture.maxHeight, Math.floor(MAX_SURFACE_PX / scale))
 				height = Math.max(device.height, Math.min(content, tallest))

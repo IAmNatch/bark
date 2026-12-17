@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { ProfileIcon, ProfileId } from "./profile.ts"
 import { FolderId } from "./folders.ts"
 import { ThemeColor, ThemeId } from "./theme.ts"
-import { SplitId } from "./split.ts"
+import { SplitId, SplitOrientation } from "./split.ts"
 import { TabId } from "./tab-id.ts"
 
 /**
@@ -22,6 +22,19 @@ export const PageProblem = Schema.TaggedUnion({
 	Crashed: {},
 })
 export type PageProblem = typeof PageProblem.Type
+
+/**
+ * The page a Favorite or Pinned tab is pinned to, as Arc keeps it: its address, and the title and icon it
+ * had there, which the sidebar shows while the tab is away from it. Closing the tab (Close and Keep
+ * Pinned) takes it back there; "Back to Pinned URL" goes there in place.
+ */
+export const PinnedPage = Schema.Struct({
+	url: Schema.String,
+	title: Schema.String,
+	/** Its icon's URL, as `Tab.favicon` is; `null` when it had none. */
+	favicon: Schema.NullOr(Schema.String),
+})
+export type PinnedPage = typeof PinnedPage.Type
 
 export const Tab = Schema.Struct({
 	/** What a Favorite's place in the shared grid is saved under. */
@@ -63,8 +76,8 @@ export const Tab = Schema.Struct({
 	 */
 	waking: Schema.Boolean,
 	/**
-	 * Whether it has no page now: closed in Favorites or Pinned, put to sleep while idle, or not opened
-	 * since launch. A Pinned row's close button then removes it from Pinned instead.
+	 * Whether it has no page now: closed in Favorites or Pinned (which takes it back to its pinned page),
+	 * put to sleep while idle, or not opened since launch.
 	 */
 	asleep: Schema.Boolean,
 	/** While it wakes, a `bark-snapshot:` URL of what it last looked like, or `null` for none. */
@@ -79,6 +92,19 @@ export const Tab = Schema.Struct({
 	 * for none. Only a Favorite or Pinned tab has one: moved to Today, it goes back to its page's title.
 	 */
 	name: Schema.NullOr(Schema.String),
+	/** The page a Favorite or Pinned tab is pinned to; `null` for a Today tab. */
+	pin: Schema.NullOr(PinnedPage),
+	/**
+	 * Whether it has left its pinned page: its row then shows its icon, a slash and the page it is on, and
+	 * its icon takes it back. Always `false` for a Today tab.
+	 */
+	away: Schema.Boolean,
+	/**
+	 * When it was last on screen (or opened, until it is), in ms since the epoch: the palette lists the tabs
+	 * seen most lately first and lifts them in its results. 0 for a Favorite or Pinned tab not seen since
+	 * launch; absent where the shell does not say.
+	 */
+	lastShown: Schema.optionalKey(Schema.Finite),
 })
 export type Tab = typeof Tab.Type
 
@@ -105,15 +131,29 @@ export const NowPlaying = Schema.Struct({
 	muted: Schema.Boolean,
 	canPrevious: Schema.Boolean,
 	canNext: Schema.Boolean,
+	/** Where it was, in seconds, at `positionAt`: from then on it moves at `rate` while it plays. */
+	position: Schema.Finite,
+	/** When the page last said where it was, in milliseconds since the epoch. */
+	positionAt: Schema.Finite,
+	/** How long its media is, in seconds, or `null` when it has no end to seek to (a live stream). */
+	duration: Schema.NullOr(Schema.Finite),
+	rate: Schema.Finite,
+	/** Whether it is a video, which the player can float in Picture in Picture. */
+	video: Schema.Boolean,
 })
 export type NowPlaying = typeof NowPlaying.Type
 
 export const Extension = Schema.Struct({
+	webKit: Schema.optionalKey(Schema.Literals(["Available", "Unavailable", "Loading", "Failed"])),
 	id: Schema.String,
 	name: Schema.String,
 	version: Schema.String,
 	/** Whether its button also shows in the address bar; every extension is in the site controls. */
 	pinned: Schema.Boolean,
+	/** What its button shows over the tab on screen (`action.setBadgeText`), when it shows anything. */
+	badge: Schema.optionalKey(Schema.Struct({ text: Schema.String, color: Schema.String })),
+	/** Its button's picture, as a `data:` URL, when its manifest names a PNG of one. */
+	icon: Schema.optionalKey(Schema.String),
 })
 export type Extension = typeof Extension.Type
 
@@ -158,6 +198,11 @@ export const Profile = Schema.Struct({
 	 * everything it held when it is closed or Bark quits.
 	 */
 	private: Schema.Boolean,
+	/**
+	 * Whether its Pinned section is collapsed under its name, as a click on a space's name does in Arc:
+	 * only its open Pinned tab still shows, and a tab dropped on the name is pinned.
+	 */
+	pinnedCollapsed: Schema.Boolean,
 })
 export type Profile = typeof Profile.Type
 export const GroupId = Schema.String.pipe(Schema.brand("GroupId"))
@@ -191,15 +236,16 @@ export const TabGroup = Schema.Struct({
 export type TabGroup = typeof TabGroup.Type
 
 /**
- * Tabs shown side by side in Split View (`split.ts`), left to right, with each one's share of the width
- * the panes have between them (the page's less the gaps), adding up to 1. Its tabs are one profile's, in
- * one zone (Pinned or Today, never Favorites), next to each other in the sidebar, which draws them as one
- * row where the first of them is.
+ * Tabs shown together in Split View (`split.ts`), side by side left to right or stacked top to bottom as
+ * `orientation` says, with each one's share of the length the panes have between them (the page's less
+ * the gaps), adding up to 1. Its tabs are one profile's, in one zone (Pinned or Today, never Favorites),
+ * next to each other in the sidebar, which draws them as one row where the first of them is.
  */
 export const Split = Schema.Struct({
 	id: SplitId,
 	tabs: Schema.Array(TabId),
 	sizes: Schema.Array(Schema.Finite),
+	orientation: SplitOrientation,
 })
 export type Split = typeof Split.Type
 

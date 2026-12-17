@@ -1,8 +1,8 @@
 /**
  * Each profile's Archive (`@bark/protocol`'s `archive.ts`): the Today tabs it archived after they went
  * unseen, and those Clear Today swept away, kept in `archive.json` in the profile with how long a tab may
- * go unseen there. It is a store of its own, apart from the sidebar's tabs and the browser's history: the
- * browser hands it tabs and asks for them back.
+ * go unseen there, and how long its Little Arcs may be left alone. It is a store of its own, apart from
+ * the sidebar's tabs and the browser's history: the browser hands it tabs and asks for them back.
  *
  * The rules (what may be archived, what the file holds, how it is capped) are pure, so they are tested
  * without Electron; `ArchiveStore` keeps each profile's Archive in memory and writes it through `Storage`.
@@ -15,6 +15,8 @@ import {
 	ArchivedTabId,
 	type ArchiveReason,
 	DEFAULT_ARCHIVE_AFTER,
+	DEFAULT_LITTLE_ARC_ARCHIVE_AFTER,
+	LittleArcArchiveAfter,
 	type ProfileId,
 	type TabZone,
 } from "@bark/protocol"
@@ -71,24 +73,60 @@ export const withArchived = (
 	return [...fresh, ...tabs.filter(({ url }) => !urls.has(url))].slice(0, ARCHIVE_LIMIT)
 }
 
+/**
+ * Which of the tabs archived elsewhere (another browser's) an Archive of `tabs` takes: the newest of each
+ * address it does not have, newest first, only as many as it has room for. It never lets one of its own
+ * go for them.
+ */
+export const importable = <T extends { readonly url: string; readonly archivedAt: number }>(
+	tabs: ReadonlyArray<{ readonly url: string }>,
+	imported: ReadonlyArray<T>,
+): Array<T> => {
+	const seen = new Set(tabs.map(({ url }) => url))
+	return imported
+		.toSorted((a, b) => b.archivedAt - a.archivedAt)
+		.filter(({ url }) => !seen.has(url) && (seen.add(url), true))
+		.slice(0, Math.max(0, ARCHIVE_LIMIT - tabs.length))
+}
+
+/** The Archive with what it takes of tabs archived elsewhere (`importable`) among its own, newest first. */
+export const withImported = (
+	tabs: ReadonlyArray<ArchivedTab>,
+	imported: ReadonlyArray<ArchivedTab>,
+): Array<ArchivedTab> =>
+	[...tabs, ...importable(tabs, imported)].toSorted((a, b) => b.archivedAt - a.archivedAt)
+
 /** A page with no icon of its own can report the empty `data:,`, which would draw as a broken image. */
 export const iconWorthKeeping = (favicon: string | null) =>
 	favicon === null || favicon === "data:," ? null : favicon
 
-const SavedArchive = Schema.Struct({ after: ArchiveAfter, tabs: Schema.Array(ArchivedTab) })
+const SavedArchive = Schema.Struct({
+	after: ArchiveAfter,
+	littleAfter: LittleArcArchiveAfter,
+	tabs: Schema.Array(ArchivedTab),
+})
 const ArchiveJson = Schema.fromJsonString(SavedArchive)
 /**
  * The file read entry by entry: one this build cannot read (written by a later one, say) is dropped
  * rather than taking the rest of the Archive with it, and a setting it cannot read is the default.
  */
 const LooseArchiveJson = Schema.fromJsonString(
-	Schema.Struct({ after: Schema.optionalKey(Schema.Unknown), tabs: Schema.Array(Schema.Unknown) }),
+	Schema.Struct({
+		after: Schema.optionalKey(Schema.Unknown),
+		littleAfter: Schema.optionalKey(Schema.Unknown),
+		tabs: Schema.Array(Schema.Unknown),
+	}),
 )
 const decodeLooseArchive = Schema.decodeUnknownOption(LooseArchiveJson)
 const decodeAfter = Schema.decodeUnknownOption(ArchiveAfter)
+const decodeLittleAfter = Schema.decodeUnknownOption(LittleArcArchiveAfter)
 const decodeTab = Schema.decodeUnknownOption(ArchivedTab)
 
-const NO_ARCHIVE: Archive = { after: DEFAULT_ARCHIVE_AFTER, tabs: [] }
+const NO_ARCHIVE: Archive = {
+	after: DEFAULT_ARCHIVE_AFTER,
+	littleAfter: DEFAULT_LITTLE_ARC_ARCHIVE_AFTER,
+	tabs: [],
+}
 
 /** A profile's `archive.json`: a missing file, or one that is not what this writes, reads as empty. */
 export const savedArchive = {
@@ -96,16 +134,21 @@ export const savedArchive = {
 	read: (text: string | undefined): Archive =>
 		Option.match(decodeLooseArchive(text), {
 			onNone: () => NO_ARCHIVE,
-			onSome: ({ after, tabs }) => ({
+			onSome: ({ after, littleAfter, tabs }) => ({
 				after: Option.getOrElse(decodeAfter(after), () => DEFAULT_ARCHIVE_AFTER),
+				littleAfter: Option.getOrElse(
+					decodeLittleAfter(littleAfter),
+					() => DEFAULT_LITTLE_ARC_ARCHIVE_AFTER,
+				),
 				tabs: tabs.flatMap((tab) => Option.toArray(decodeTab(tab))).slice(0, ARCHIVE_LIMIT),
 			}),
 		}),
 	readable: (text: string): Readable =>
 		Option.match(decodeLooseArchive(text), {
 			onNone: (): Readable => "Unreadable",
-			onSome: ({ after, tabs }) =>
+			onSome: ({ after, littleAfter, tabs }) =>
 				(after === undefined || Option.isSome(decodeAfter(after))) &&
+				(littleAfter === undefined || Option.isSome(decodeLittleAfter(littleAfter))) &&
 				tabs.every((tab) => Option.isSome(decodeTab(tab)))
 					? "Whole"
 					: "Partial",
@@ -167,6 +210,31 @@ export class ArchiveStore extends Context.Service<ArchiveStore>()("bark/ArchiveS
 					tabs: withArchived(archive.tabs, added),
 				}))
 			}),
+			/**
+			 * Puts tabs archived in another browser among the profile's, by when each was archived, and says
+			 * how many of them it kept: none at an address it has, nor past the room it has left.
+			 */
+			bring: (
+				profile: ProfileId,
+				tabs: ReadonlyArray<
+					ArchivingTab & { readonly archivedAt: number; readonly reason: ArchiveReason }
+				>,
+			) =>
+				Effect.suspend(() => {
+					const imported = tabs.filter(worthKeeping).map((tab): ArchivedTab => ({
+						...tab,
+						favicon: iconWorthKeeping(tab.favicon),
+						id: ArchivedTabId.make(randomUUID()),
+					}))
+					if (imported.length === 0 || !archives.has(profile)) return Effect.succeed(0)
+					const ids = new Set(imported.map(({ id }) => id))
+					let kept = 0
+					return change(profile, (archive) => {
+						const next = withImported(archive.tabs, imported)
+						kept = next.filter(({ id }) => ids.has(id)).length
+						return { ...archive, tabs: next }
+					}).pipe(Effect.map(() => kept))
+				}),
 			/** Takes the tab out of the Archive to be restored, if it is there. */
 			take: (profile: ProfileId, id: ArchivedTabId) =>
 				Effect.suspend(() => {
@@ -184,6 +252,8 @@ export class ArchiveStore extends Context.Service<ArchiveStore>()("bark/ArchiveS
 				})),
 			setAfter: (profile: ProfileId, after: ArchiveAfter) =>
 				change(profile, (archive) => ({ ...archive, after })),
+			setLittleAfter: (profile: ProfileId, littleAfter: LittleArcArchiveAfter) =>
+				change(profile, (archive) => ({ ...archive, littleAfter })),
 			/** Lets go of a deleted profile's Archive; its file goes with the profile's directory. */
 			close: (profile: ProfileId) => void archives.delete(profile),
 		}

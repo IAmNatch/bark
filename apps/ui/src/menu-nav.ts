@@ -102,6 +102,25 @@ export const pressKey = (
 }
 
 /**
+ * A character typed in the menu: it highlights the next row of the deepest column, round it from the
+ * highlighted one, whose label starts with it, whatever its case. With no such row nothing moves.
+ */
+export const typeAhead = (items: ReadonlyArray<MenuEntry>, cursor: MenuCursor, typed: string): MenuCursor => {
+	const rows = columnOf(items, cursor.trail)
+	const starts = (row: MenuEntry | undefined) =>
+		(row?._tag === "Action" || row?._tag === "Submenu") &&
+		row.enabled &&
+		row.label.toLowerCase().startsWith(typed.toLowerCase())
+	const after = (cursor.highlighted ?? -1) + 1
+	const found = rows.map((_, step) => (after + step) % rows.length).find((index) => starts(rows[index]))
+	return found === undefined ? cursor : { ...cursor, highlighted: found }
+}
+
+/** Whether a key is one character to jump by: a letter or a digit typed with no ⌘, ⌃ or ⌥ held. */
+export const isTyped = (key: { key: string; meta: boolean; ctrl: boolean; alt: boolean }) =>
+	[...key.key].length === 1 && key.key !== " " && !(key.meta || key.ctrl || key.alt)
+
+/**
  * The pointer over the row at `index` of the column at `level`: it closes the submenus deeper than that
  * column, highlights the row, and opens it when it is a submenu. A row that cannot be chosen highlights
  * nothing.
@@ -127,7 +146,7 @@ export const isHighlighted = (cursor: MenuCursor, level: number, index: number) 
 		: level === cursor.trail.length && cursor.highlighted === index
 
 /*
- * The menu's measures, which `.bark-menu` in `styles.css` draws at: a column's padding, each kind of row's
+ * The menu's measures, which `.bark-menu` (`rune/Popovers.ts`) draws at: a column's padding, each kind of row's
  * height, the column's width, how far it stays from the window's edges and how much a submenu overlaps
  * the column it opens from.
  */

@@ -1,8 +1,20 @@
 # Updates
 
 As in Arc, Bark updates itself without asking. Half a minute after launch and every four hours it looks
-for a newer release, quietly, and downloads it; then **Restart to Update**, with the new version, waits at
-the sidebar's foot. Click it to relaunch into the update, or leave it: the update installs when Bark quits.
+for a newer release, quietly, and downloads it; then Arc's card waits at the sidebar's foot: **An update is
+ready!**, **Click to restart**, by a heart with a download arrow cut out of it, which pops in as a ripple
+grows from its edge. Both cards are Arc's: white fading across the theme, their words and glyphs in the
+theme's own hue. Click it to relaunch into the
+update (as **Restart to Update** in the Bark menu and the palette does), or leave it: the update installs
+when Bark quits.
+
+The first launch of a newer release shows Arc's other card there: **Bark updated!**, with stars twinkling round it,
+**What's new** (the release's notes on bark-releases) and **Star on GitHub** (Bark's repository). Both open
+in a new tab, as an address typed there would, so a route in Air Traffic Control can send them to another
+profile. Star on GitHub goes from the card once pressed, and no later card asks again. The card stays until
+its ✕ is pressed, or the next update's replaces it; a downloaded update's card takes its place meanwhile.
+Bark keeps the version it last ran as in `layout.json` to know, so a new install shows no card, and the first
+release that keeps it tells a Bark that was already installed it was updated.
 **Check for Updates…** (the Bark menu or the palette) looks at once and says at the sidebar's foot how it
 went: checking, downloading, up to date (with the version running), or what went wrong. A quiet check that
 fails says nothing and tries again later.
@@ -20,10 +32,91 @@ still tries stable and a manual check reports the error. Stable users and local 
 
 ## Update feeds
 
-Electron's `autoUpdater` (Squirrel.Mac, `apps/shell/src/electron-updater.ts`) reads a static feed, so there is
-no server: each release on [bark-releases](https://github.com/Makisuo/bark-releases) carries a feed in
-Squirrel's JSON format and the app zipped, for each arch, and by default Bark reads the latest stable release's feed for its own
-(`releases/latest/download/RELEASES.json` on Apple Silicon, `RELEASES-x64.json` on Intel). Windows and Linux
-read electron-updater's `latest*.yml` from the same folder. Squirrel installs a zip only if its code signature matches the
-running app's. Only a packaged Bark updates, and only from where it can replace itself: run from the disk
-image (or where macOS runs a downloaded app it has not moved), it says to move Bark to Applications.
+There is no update server: each release on [bark-releases](https://github.com/Makisuo/bark-releases)
+carries a feed and the app, zipped, and Bark reads the latest stable release's feed
+(`releases/latest/download/RELEASES.json`). Bark is for Apple Silicon only; releases before the Rune app
+also carried `RELEASES-x64.json` for Intel Macs, which no newer release has. The feed is
+in Squirrel.Mac's JSON format: `currentRelease` names the newest version, and the release of that version
+names its zip (`scripts/pack-rune.sh` writes it, with `apps/shell/scripts/update-feed.ts`).
+
+`apps/shell/src/macos/Updater.ts` downloads the zip when its version is newer than the running one, into
+`~/Library/Caches/dev.bark.browser/Updates`, unpacks it with `ditto`, and installs it only if:
+
+- its code signature is valid, deep and strict, and meets the running app's designated requirement
+  (`codesign -R`): Bark's identifier, `dev.bark.browser`, signed with the same team's Developer ID. An app
+  signed ad hoc, or not at all, has no such requirement and cannot update.
+- its `CFBundleShortVersionString` is the version the feed promised.
+- the zip came over HTTPS (or, with a local feed, from this machine).
+
+Installing waits for Bark's processes to exit, copies the new app beside the old one, swaps them with two
+renames (putting the old one back if the second fails) and, for **Restart to Update**, opens the new one.
+Only a packaged Bark updates, and only from where it can replace itself: run from the disk image (or where
+macOS runs a downloaded app it has not moved), it says to move Bark to Applications, and in a folder it
+cannot write to, it says so.
+
+`BARK_UPDATE_URL` points Bark at a feed on this machine instead, to try an update
+(`http://127.0.0.1:8000/RELEASES.json`); any other address is ignored. `BARK_UPDATES=0` turns updates off.
+
+### From the Electron Bark
+
+The Electron Bark (0.1.34 and earlier) reads the same `RELEASES.json`, and Squirrel.Mac's signature check
+passes for the Rune app, which has the same identifier and team. So the first Rune release updates every
+Electron install into the Rune app, in place. The Rune app keeps its profile in the same folder,
+`~/Library/Application Support/Bark`, and reads the JSON files the Electron app wrote there with the same
+shell code: the sidebar, profiles, themes, layout, boosts, history, the archive, closed tabs, downloads, live
+folders and site permissions carry over.
+
+**Sign-ins carry over too.** The Electron Bark kept each profile's cookies in a Chromium session in the same
+folder: the default profile's in `Partitions/bark`, any other's in `Partitions/bark-<id>` (and the app's own
+session, at the folder's top, with the default profile's). On the first launch, after the tabs are back,
+the Rune app reads each of those `Cookies` databases from a copy, decrypts the cookies still good with the
+key in the login keychain's "Bark Safe Storage" item (account "Bark Key", which Electron made), and sets
+them in the profile of the same id, in Chromium, the browser's engine (its own cookies, under `Chromium/`,
+encrypted with its own key, "Bark Chromium Safe Storage"). A Chromium page already open in such a profile
+loads again, signed in. macOS asks once whether Bark may read the old item; the dialog names `security`,
+the tool Bark asks with. It runs once (`electron-sign-ins.json` in the folder says how it went): when the
+item is not there, macOS's question is refused, or its key opens none of the cookies, it ends with nothing
+brought over and does not ask again. Cookies a site set inside another site's page (partitioned ones) are
+left out, as in the Arc import. Imported cookies go into Bark's own cookie store too, which gives them to
+WebKit (below).
+
+**One cookie store for both engines.** Chromium and WebKit each keep a jar of their own, and Bark keeps the
+one both are copies of: `cookies.sqlite` in each profile's folder (the default profile's in the top of the
+folder, any other's in `profiles/<id>/`), each cookie encrypted with AES-256-GCM under a key in the login
+keychain's "Bark Cookie Store" item, which Bark makes the first time. It is Bark's own item rather than
+Chromium's "Bark Chromium Safe Storage": Chromium made that one, and macOS would ask whether Bark's shell
+may read it. A private profile's store is in memory and gone when it closes, as its jars are; without the
+keychain's key a store is in memory for the run, and the engines keep their cookies on disk meanwhile.
+
+The first launch of this version seeds the store from both jars: Chromium's (the Electron Bark's sign-ins
+among them) and what WebKit already had. On a cookie both have, Chromium's is kept. From then on, Bark reads
+both jars and syncs them with the store (`engine/cookie-sync.ts`):
+
+- Before a WebKit page goes to a site, Bark syncs the site's cookies, and WebKit waits for it (3 seconds at
+  most). That is every main-frame navigation: an address typed, a link, a server's or a page's redirect, a
+  new tab, a window a page opens, and Peek. A subframe goes on at once: WebKit blocks another site's
+  cookies in a frame anyway.
+- Before a tab of either engine opens a page, or changes engine, Bark syncs the site's cookies.
+- A second after a page of either engine finishes loading, or WebKit says its cookies changed (it does not
+  for every store, and Chromium never does), every minute, and as a profile closes, Bark syncs all of them.
+
+A sync takes each engine's changes into the store and then gives each jar the store's cookies, replacing
+the jar's other values (`engine/cookie-store.ts`). Engines do not say when a cookie changed, so Bark compares
+each jar with what it last saw of it, and a change counts from when Bark reads it: **the last writer wins**.
+When both engines changed the same cookie since the last sync, the engine a page is about to load in wins,
+and on a tab moving to the other engine, the engine it leaves. A cookie a site deletes or lets expire in
+either engine (a sign-out) is deleted in the store, which keeps a tombstone for 30 days, and from the other
+engine: it is not written back from the other engine's copy. A cookie an engine refuses (one it judges
+invalid) is not taken for a sign-out. WebKit forgets session cookies (those with no expiry) when it quits,
+which is no sign-out either: the store gives them back. Clearing a site's data, or all browsing data,
+clears the store's cookies for it first, so no sync brings them back. Cookies set in another site's page
+(partitioned ones) are not kept in the store where the engine says which they are: WebKit does, and CEF's
+cookie API does not.
+
+What sites kept in their own storage does not carry over: `Local Storage`, IndexedDB, service workers and
+caches stay in the Electron sessions' folders, and a site that keeps its sign-in there rather than in a
+cookie asks again. They would have to be in Chromium's profile folder before Chromium opens it, which it
+does as the first tabs come back. The Electron Bark's files (`Cookies`, `Local Storage`, `Partitions`,
+caches, `Extensions`) are neither changed nor removed. While an Electron Bark still runs on the folder (its
+`SingletonLock` names a live Electron process), the Rune app refuses to open it and says why, rather than
+both writing the same files.

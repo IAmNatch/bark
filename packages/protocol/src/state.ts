@@ -2,12 +2,19 @@
 import { Predicate, Schema } from "effect"
 import { SyncStatus } from "./sync.ts"
 import { SearchEngine } from "./address.ts"
+import { SearchSuggestions } from "./search-suggestions.ts"
+import { SiteSearch } from "./site-search.ts"
+import { LinkRouting } from "./link-routes.ts"
 import { Archive } from "./archive.ts"
 import { MemorySaver } from "./memory-saver.ts"
+import { KeyBindings } from "./key-bindings.ts"
+import { ActionId } from "./action-id.ts"
 import { ProfileId } from "./profile.ts"
 import { ArcImport } from "./arc.ts"
 import { ChromiumImport } from "./chromium.ts"
+import { ContentBlocking } from "./content-blocking.ts"
 import { Download } from "./downloads.ts"
+import { LinkPreview } from "./link-preview.ts"
 import { LittleArc, Peek } from "./links.ts"
 import { SidePanel } from "./side-panel.ts"
 import { FolderId, PinnedFolder } from "./folders.ts"
@@ -15,21 +22,18 @@ import { AddressBarPlace } from "./sidebar.ts"
 import { ModView } from "./mod.ts"
 import { LiveFolder } from "./live-folders.ts"
 import { OpenMenu } from "./menu.ts"
-import { Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Site } from "./site.ts"
+import { EnginePrompt, Overlay, PaletteMode, PermissionPrompt, SignInPrompt, Site } from "./site.ts"
 import { Scheme, Theme, ThemeId, WindowTranslucency } from "./theme.ts"
 import { TabId } from "./tab-id.ts"
 import { Toast } from "./toast.ts"
-import { UpdateState } from "./updates.ts"
+import { UpdatedCard, UpdateState } from "./updates.ts"
 import { Tab, NowPlaying, Extension, ExtensionInstall, Profile, TabGroup, Split, AgentState } from "./tab.ts"
 
 /** Who draws the window's buttons (`BrowserState.windowButtons`). */
 export const WindowButtons = Schema.Literals(["System", "FullScreen", "Windows", "Hidden"])
 export type WindowButtons = typeof WindowButtons.Type
 
-/**
- * Whether Bark draws the window's buttons itself, off macOS, shown or not: there, and not under macOS's
- * traffic lights, Settings ▸ General offers to hide them, and shortcuts read Ctrl rather than ⌘.
- */
+/** Whether Bark draws the window controls, including when the user has hidden them. */
 export const drawsOwnButtons = (buttons: WindowButtons): boolean =>
 	buttons === "Windows" || buttons === "Hidden"
 
@@ -79,7 +83,48 @@ export const APP_ICONS: ReadonlyArray<{ readonly id: AppIcon; readonly name: str
 export const DefaultBrowserRoute = Schema.Literals(["Direct", "Settings"])
 export type DefaultBrowserRoute = typeof DefaultBrowserRoute.Type
 
+/**
+ * What a host may be unable to do, each offered somewhere in the UI. A host names the ones it lacks
+ * (`BrowserState.unsupported`) and the UI then leaves them out, rather than show a control that does nothing.
+ *
+ * - `DevTools`: the page inspector.
+ * - `UiDevTools`: an inspector for the browser UI, independent of the page engine.
+ * - `ViewSource`: `view-source:` pages.
+ * - `PictureInPicture`: floating a page's video.
+ * - `Sound`: muting a page.
+ * - `AutoDarkMode`: drawing a site's light pages dark, as Chrome's own dark mode for web contents does.
+ * - `SitePermissions`: asking the browser before a page uses the camera, the location and the rest, so
+ *   what the site controls would set is never consulted.
+ * - `WebNotifications`: showing a page's notifications, so whether a site may is not asked.
+ * - `AgentControl`: the control server agents connect to, and the `bark` command that speaks to it.
+ * - `QuitConfirmation`: being asked before ⌘Q quits.
+ * - `AppIcon`: changing the icon in the Dock.
+ * - `Updates`: checking for a newer Bark and installing it.
+ * - `Extensions`: Chrome extensions: adding them, their buttons, and bringing them over from Arc.
+ */
+export const HostFeature = Schema.Literals([
+	"DevTools",
+	"UiDevTools",
+	"ViewSource",
+	"PictureInPicture",
+	"Sound",
+	"AutoDarkMode",
+	"SitePermissions",
+	"WebNotifications",
+	"AgentControl",
+	"QuitConfirmation",
+	"AppIcon",
+	"Updates",
+	"Extensions",
+	/** Reading the clipboard's text, which Paste and Go (⌥⌘V) opens. */
+	"ReadClipboard",
+])
+export type HostFeature = typeof HostFeature.Type
+
 export const BrowserState = Schema.Struct({
+	/** Desktop conventions stay the same when the user changes the window layout. */
+	platform: Schema.String,
+	revealLabel: Schema.String,
 	sync: Schema.optional(SyncStatus),
 	/** Every profile, in the order they sit side by side in the sidebar. */
 	profiles: Schema.Array(Profile),
@@ -87,12 +132,41 @@ export const BrowserState = Schema.Struct({
 	activeProfileId: ProfileId,
 	tabs: Schema.Array(Tab),
 	activeTabId: Schema.NullOr(TabId),
+	/**
+	 * The last tab a link opened behind the page (⌘-click, middle click) in the profile on screen. The
+	 * sidebar brings its row into view, as Arc does, when it changes.
+	 */
+	openedBehind: Schema.optionalKey(Schema.NullOr(TabId)),
 	mods: Schema.Array(ModView),
 	extensions: Schema.Array(Extension),
 	/** The extension Settings is installing, or the last one it could not, or `null`. */
 	extensionInstall: Schema.NullOr(ExtensionInstall),
 	/** Whether the sidebar shows; when it is hidden (Cmd+S) the active tab takes the whole window. */
 	sidebarVisible: Schema.Boolean,
+	/**
+	 * Whether the hidden sidebar is out over the page, brought by the pointer at the window's edge
+	 * (`floating-sidebar.ts`). Never while `sidebarVisible`.
+	 */
+	sidebarFloating: Schema.Boolean,
+	/**
+	 * Whether the pointer at the window's edge can bring the hidden sidebar out here: the host lets it
+	 * through the native pages over the UI (`floatsSidebar`), as macOS's does.
+	 */
+	sidebarFloats: Schema.Boolean,
+	/**
+	 * Whether an extension's toolbar popup is open. A native page over the window, it holds the floating
+	 * sidebar it opened from out, as a menu does.
+	 */
+	extensionPopupShown: Schema.Boolean,
+	/** Whether the page fills the full screen, square, with the sidebar hidden: nothing insets it. */
+	pageSquare: Schema.Boolean,
+	/**
+	 * Whether a page fills the screen in its own full screen (a video's): the hidden sidebar doesn't come out
+	 * over it.
+	 */
+	pageFullScreen: Schema.Boolean,
+	/** Whether the window is key: one that isn't brings the hidden sidebar out at no edge, and lets it go. */
+	windowKey: Schema.Boolean,
 	/** The sidebar's width in CSS pixels, between `SIDEBAR_MIN_WIDTH` and `SIDEBAR_MAX_WIDTH`. */
 	sidebarWidth: Schema.Int,
 	/** Where navigation and the address are: the sidebar's top, as Arc's, or a bar on the page, as Dia's. */
@@ -111,7 +185,14 @@ export const BrowserState = Schema.Struct({
 	 * `SignIn` overlay for it, before any permission prompt: the page shows nothing until it is answered.
 	 */
 	signIn: Schema.NullOr(SignInPrompt),
-	supportsExtensions: Schema.Boolean,
+	/**
+	 * The shown tab's question whether to open its page in WebKit, once its protected media failed in
+	 * Chromium; absent when it has none. The shell opens the `EnginePrompt` overlay for it when nothing
+	 * else is over the page.
+	 */
+	enginePrompt: Schema.optionalKey(EnginePrompt),
+	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
+	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
 	/**
 	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
 	 * standalone trial's separate windows.
@@ -169,6 +250,8 @@ export const BrowserState = Schema.Struct({
 	nowPlaying: Schema.Array(NowPlaying),
 	/** The page in Peek while `overlay` is `Peek`, or `null`. */
 	peek: Schema.NullOr(Peek),
+	/** The link under the pointer in a page on screen, for the capsule at the page's bottom left, or `null`. */
+	linkPreview: Schema.NullOr(LinkPreview),
 	/** The extension's side panel docked beside the page, while the profile on screen has one open. */
 	sidePanel: Schema.NullOr(SidePanel),
 	/** The browser's own menu that is open (`menu.ts`), drawn in the overlay's view, or `null`. */
@@ -181,6 +264,8 @@ export const BrowserState = Schema.Struct({
 	defaultBrowserRoute: DefaultBrowserRoute,
 	/** Bark's version and how its update is going (`updates.ts`). */
 	update: UpdateState,
+	/** The "Bark updated!" card after a relaunch into a newer version, until it is dismissed, or `null`. */
+	updatedCard: Schema.NullOr(UpdatedCard),
 	/** Include prereleases when checking for updates (Settings ▸ About). */
 	betaUpdates: Schema.Boolean,
 	/**
@@ -190,6 +275,8 @@ export const BrowserState = Schema.Struct({
 	usageSharing: Schema.Boolean,
 	/** Whether the user has chosen whether to share usage, on the onboarding's welcome or in Settings. */
 	usageAsked: Schema.Boolean,
+	/** Bark's own ad and tracker blocking (Settings ▸ Privacy). */
+	contentBlocking: ContentBlocking,
 	/**
 	 * The toast over the bottom of the page, or `null`. It is only set while the overlay's view is fitted
 	 * to it (`toastBounds` in the shell), so an overlay that covers the window takes its place.
@@ -218,8 +305,26 @@ export const BrowserState = Schema.Struct({
 	memorySaver: MemorySaver,
 	/** Where the address field searches what is not an address (Settings ▸ General). */
 	searchEngine: SearchEngine,
+	/**
+	 * The user's site searches and shortcuts, which the palette's keywords name (Settings ▸ General), on top
+	 * of Arc's own sites (`ARC_SITE_SEARCHES`).
+	 */
+	siteSearches: Schema.Array(SiteSearch),
+	/** Air Traffic Control: where links from other apps open, by their address (Settings ▸ General ▸ Air Traffic Control). */
+	linkRouting: LinkRouting,
+	/** Whether the palette shows the search engine's suggestions, which it asks before it first does. */
+	searchSuggestions: SearchSuggestions,
 	/** Bark's icon in the Dock, on macOS (Settings ▸ Appearance). */
 	appIcon: AppIcon,
+	/** The user's changes to Bark's shortcuts and who gets their keys first (Settings ▸ Shortcuts). */
+	keyBindings: KeyBindings,
+	/** The action whose new keys Settings ▸ Shortcuts is listening for, or `null`. */
+	recordingShortcut: Schema.NullOr(ActionId),
+	/**
+	 * Whether a site set to `Auto` in its site controls is drawn dark while the system is in Dark appearance
+	 * (Settings ▸ Appearance), on an engine that can (`AutoDarkMode`).
+	 */
+	darkenInDarkAppearance: Schema.Boolean,
 })
 export type BrowserState = typeof BrowserState.Type
 
@@ -229,6 +334,12 @@ export const hasOverlay = <Tag extends Overlay["_tag"]>(
 	tag: Tag,
 ): state is BrowserState & { readonly overlay: Extract<Overlay, { _tag: Tag }> } =>
 	Predicate.isTagged(state?.overlay, tag)
+
+/** Whether this host can do `feature`: every host can, but one that says it cannot. */
+export const supports = (
+	state: Pick<BrowserState, "unsupported"> | null | undefined,
+	feature: HostFeature,
+): boolean => state?.unsupported?.includes(feature) !== true
 
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>

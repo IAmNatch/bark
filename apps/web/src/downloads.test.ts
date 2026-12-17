@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { detectPlatform, downloadsFor, macChipOf, offerLabelFor } from "./downloads.ts"
+import { detectPlatform, downloadsFor, offerLabelFor } from "./downloads.ts"
 import { VERSION } from "./release.ts"
 
 const MAC =
@@ -56,47 +56,17 @@ describe("downloadsFor", () => {
 		])
 	})
 
-	it("offers a Mac the disk image for its chip first, and the other under it", () => {
+	it("offers a Mac the one disk image, for Apple silicon", () => {
 		const base = `https://github.com/Makisuo/bark-releases/releases/download/v${VERSION}`
-		expect(downloadsFor("Mac", "Versioned", "Intel").primary.href).toBe(`${base}/Bark-${VERSION}-x64.dmg`)
-		expect(downloadsFor("Mac", "Versioned", "Intel").others[0]?.href).toBe(
-			`${base}/Bark-${VERSION}-arm64.dmg`,
-		)
-		expect(downloadsFor("Mac", "Versioned").others[0]?.href).toBe(`${base}/Bark-${VERSION}-x64.dmg`)
-	})
-})
-
-describe("macChipOf", () => {
-	it("believes Chromium's architecture", () => {
-		expect(macChipOf({ architecture: "arm", renderer: undefined })).toBe("AppleSilicon")
-		expect(macChipOf({ architecture: "x86", renderer: "Apple M1" })).toBe("Intel")
-	})
-
-	it("reads the graphics card WebGL names when there is no architecture", () => {
-		expect(macChipOf({ architecture: undefined, renderer: "Apple M2 Pro" })).toBe("AppleSilicon")
-		expect(macChipOf({ architecture: undefined, renderer: "Intel(R) Iris(TM) Plus Graphics 655" })).toBe(
-			"Intel",
-		)
-		expect(macChipOf({ architecture: undefined, renderer: "AMD Radeon Pro 5500M OpenGL Engine" })).toBe(
-			"Intel",
-		)
-	})
-
-	it("does not guess when the browser hides the card, as Safari does", () => {
-		expect(macChipOf({ architecture: undefined, renderer: "Apple GPU" })).toBe("Unknown")
-		expect(macChipOf({ architecture: "", renderer: undefined })).toBe("Unknown")
+		expect(downloadsFor("Mac", "Versioned").primary.href).toBe(`${base}/Bark-${VERSION}-arm64.dmg`)
+		expect(downloadsFor("Mac", "Versioned").others).toEqual([])
 	})
 })
 
 describe("offerLabelFor", () => {
-	it("says which Macs the disk image is for until it knows the chip", () => {
-		expect(offerLabelFor("Mac", "Unknown")).toBe("Download for Apple silicon")
-		expect(offerLabelFor("Mac", "AppleSilicon")).toBe("Download for Mac")
-		expect(offerLabelFor("Mac", "Intel")).toBe("Download for Intel Mac")
-	})
-
-	it("offers Windows and Linux theirs whatever the chip", () => {
-		expect(offerLabelFor("Windows", "Intel")).toBe("Download for Windows")
-		expect(offerLabelFor("Linux", "Unknown")).toBe("Download for Linux")
+	it("names the platform", () => {
+		expect(offerLabelFor("Mac")).toBe("Download for Mac")
+		expect(offerLabelFor("Windows")).toBe("Download for Windows")
+		expect(offerLabelFor("Linux")).toBe("Download for Linux")
 	})
 })

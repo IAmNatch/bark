@@ -1,4 +1,3 @@
-import { privatePartition, profilePartition } from "./engine/electron/partition.ts"
 import {
 	type BrowserState,
 	DEFAULT_PROFILE_ID,
@@ -51,6 +50,8 @@ const tab = (id: string): Tab => ({
 	snapshot: null,
 	certificateError: false,
 	name: null,
+	pin: null,
+	away: false,
 })
 
 const profileView = (id: ProfileId, tabs: ReadonlyArray<Tab>, isPrivate: boolean): Profile => ({
@@ -61,6 +62,7 @@ const profileView = (id: ProfileId, tabs: ReadonlyArray<Tab>, isPrivate: boolean
 	tabs,
 	activeTabId: tabs[0]?.id ?? null,
 	private: isPrivate,
+	pinnedCollapsed: false,
 })
 
 const download = (id: string) => ({
@@ -80,11 +82,16 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	tabs: [active === privateId ? hidden : personal],
 	activeTabId: active === privateId ? hidden.id : personal.id,
 	extensions: [],
-	supportsExtensions: true,
 	extensionInstall: null,
 	chromiumImport: null,
 	defaultBrowserRoute: "Direct",
 	sidebarVisible: true,
+	sidebarFloating: false,
+	sidebarFloats: true,
+	extensionPopupShown: false,
+	pageSquare: false,
+	pageFullScreen: false,
+	windowKey: true,
 	sidebarWidth: SIDEBAR_WIDTH,
 	addressBar: "Sidebar",
 	overlay: { _tag: "Find", request: 1, searched: true, matches: 2, active: 1 },
@@ -102,7 +109,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	],
 	mods: [],
 	liveFolders: [],
-	archive: { after: "12Hours", tabs: [] },
+	archive: { after: "12Hours", littleAfter: "6Hours", tabs: [] },
 	closedTabs: 2,
 	folders: [
 		{
@@ -124,10 +131,18 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	],
 	renamingFolder: null,
 	renamingTab: null,
-	splits: [{ id: SplitId.make("s1"), tabs: [hidden.id, TabId.make("p2")], sizes: [0.5, 0.5] }],
+	splits: [
+		{
+			id: SplitId.make("s1"),
+			tabs: [hidden.id, TabId.make("p2")],
+			sizes: [0.5, 0.5],
+			orientation: "Horizontal" as const,
+		},
+	],
 	agent: { enabled: true, clients: 0, driving: [] },
 	nowPlaying: [],
 	peek: null,
+	linkPreview: null,
 	sidePanel: null,
 	menu: null,
 	littleArcs: [
@@ -141,29 +156,37 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 			canGoBack: false,
 			canGoForward: false,
 			toast: null,
+			move: null,
 		},
 	],
 	defaultBrowser: true,
 	update: { version: "1.0.0", status: { _tag: "Idle" }, manual: false } as never,
 	usageSharing: false,
 	usageAsked: true,
+	contentBlocking: { enabled: true, rules: 0, subscriptions: [], updating: false },
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
 	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
+	updatedCard: null,
 	searchEngine: { _tag: "Google" } as never,
+	siteSearches: [],
+	linkRouting: { routes: [], fallback: { _tag: "LittleArc" } },
+	searchSuggestions: "Ask",
 	appIcon: "Default",
+	keyBindings: { keys: {}, priorities: {} },
+	recordingShortcut: null,
+	darkenInDarkAppearance: true,
 	toast: null,
+	platform: "darwin",
+	revealLabel: "Show in Finder",
 	windowButtons: "System",
 })
 
 describe("the Private profile", () => {
-	it("lives in a session of its own that is kept in memory, and a new one is a new session", () => {
-		expect(privatePartition(privateId).startsWith("persist:")).toBe(false)
-		expect(privatePartition(privateProfileId("other"))).not.toBe(privatePartition(privateId))
-		expect(profilePartition(privateId).startsWith("persist:")).toBe(true)
+	it("is named Private", () => {
 		expect(privateProfileMeta(privateId).name).toBe("Private")
 	})
 

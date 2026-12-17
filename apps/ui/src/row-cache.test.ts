@@ -1,7 +1,7 @@
 import { hexOf, type Tab, TabId } from "@bark/protocol"
 import { describe, expect, it } from "vitest"
 import { makeRowCache, sameTab } from "./row-cache.ts"
-import { displayAddress } from "./tabs.ts"
+import { displayAddress, firstGlyph } from "./tabs.ts"
 
 const tab = (overrides: Partial<Tab> = {}): Tab => ({
 	id: TabId.make("a"),
@@ -23,6 +23,8 @@ const tab = (overrides: Partial<Tab> = {}): Tab => ({
 	snapshot: null,
 	certificateError: false,
 	name: null,
+	pin: null,
+	away: false,
 	...overrides,
 })
 
@@ -36,6 +38,15 @@ describe("sameTab", () => {
 		expect(sameTab(tab(), tab({ loading: true }))).toBe(false)
 		expect(sameTab(tab(), tab({ favicon: "bark-icon:1" }))).toBe(false)
 		expect(sameTab(tab(), tab({ tint: hexOf({ r: 29, g: 155, b: 240 }) }))).toBe(false)
+	})
+
+	it("fails when a Pinned tab moves away from its pinned page, or its pin changes", () => {
+		const pin = { url: "https://pin.example/", title: "Pin", favicon: null }
+		expect(sameTab(tab({ pin }), tab({ pin: { ...pin } }))).toBe(true)
+		expect(sameTab(tab({ pin }), tab({ pin, away: true }))).toBe(false)
+		expect(sameTab(tab({ pin }), tab({ pin: { ...pin, url: "https://other.example/" } }))).toBe(false)
+		expect(sameTab(tab({ pin }), tab({ pin: { ...pin, title: "Renamed" } }))).toBe(false)
+		expect(sameTab(tab(), tab({ pin }))).toBe(false)
 	})
 })
 
@@ -66,5 +77,15 @@ describe("displayAddress", () => {
 		expect(displayAddress("chrome://extensions")).toBe("chrome://extensions")
 		expect(displayAddress("about:blank")).toBe("")
 		expect(displayAddress("not a url")).toBe("not a url")
+	})
+})
+
+describe("firstGlyph", () => {
+	it("takes a whole character, however many code units it is", () => {
+		expect(firstGlyph("Bark")).toBe("B")
+		expect(firstGlyph("🎉 Party")).toBe("🎉")
+		expect(firstGlyph("👩‍💻 Work")).toBe("👩‍💻")
+		expect(firstGlyph("日本語")).toBe("日")
+		expect(firstGlyph("")).toBe("")
 	})
 })

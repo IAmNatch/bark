@@ -1,6 +1,7 @@
 /**
  * The keyboard shortcuts sheet (⌘/, or Help ▸ Keyboard Shortcuts): every shortcut, by what it acts on
- * (`shortcut-list.ts`), with a field to search them by name. Escape, ⌘/ again or a press outside closes it.
+ * (`shortcut-list.ts`) with the user's keys, and a field to search them by name or by their keys spelled out
+ * ("command e" finds ⌘E). Escape, ⌘/ again or a press outside closes it. Settings ▸ Shortcuts changes them.
  *
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`, as a panel like the
  * command palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
@@ -15,7 +16,6 @@ import { SendShellCommand } from "./SendShellCommand.ts"
 import { SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { type ShortcutRow, type ShortcutSection, shortcutMatches } from "./shortcut-list.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import {
 	closeOverlay,
 	finishExit,
@@ -24,6 +24,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -116,15 +117,14 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class("palette-layer", "shortcuts-layer")
-		const sections = shortcutMatches(model.query)
+		if (browser === null) return h.div.class(NativeClass.paletteLayer, "shortcuts-layer")
+		const sections = shortcutMatches(model.query, browser)
 		return h.div
-			.class("palette-layer", "shortcuts-layer", open ? "open" : "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
+			.class(NativeClass.paletteLayer, "shortcuts-layer", open ? "open" : NativeClass.leaving)
 			.children(
-				h.div.class("palette-backdrop").on("pointerdown", ShortcutsMessage.PressedOutside()),
+				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", ShortcutsMessage.PressedOutside()),
 				h.div
-					.class("palette", "shortcuts")
+					.class(NativeClass.palette, "shortcuts")
 					.attrs({ role: "dialog", "aria-label": "Keyboard Shortcuts" })
 					.attr("inert", open ? undefined : "")
 					.children(
@@ -135,7 +135,7 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 								.attrs({
 									type: "text",
 									"aria-label": "Search shortcuts",
-									placeholder: "Search keyboard shortcuts…",
+									placeholder: "Search by name or keys, like “command e”…",
 									spellcheck: "false",
 									autocomplete: "off",
 								})
@@ -146,7 +146,9 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 						sections.length === 0
 							? h.div
 									.class("archive-empty")
-									.children("No matching shortcuts. Try a different action name.")
+									.children(
+										"No matching shortcuts. Try another name, or keys like “shift command k”.",
+									)
 							: h.div
 									.class("palette-results", "shortcuts-results")
 									.children(sections.map((section) => Section(h, section, isMac(browser)))),

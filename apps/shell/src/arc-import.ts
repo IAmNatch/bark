@@ -6,7 +6,7 @@ import type { CookieDetails } from "@bark/engine"
  * Its cookies come over on macOS alone, where the Keychain has their key.
  */
 import { type ArcCookies, ArcImport } from "@bark/protocol"
-import { Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
+import { Clock, Context, Data, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { createHash } from "node:crypto"
@@ -14,13 +14,13 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { parseArcSidebar } from "./arc.ts"
+import { type ArcArchived, parseArcArchive, parseArcSidebar } from "./arc.ts"
 import { arcDirectoriesOf, placesFrom } from "./places.ts"
 import {
 	arcExtensions,
 	cookieDetails,
 	cookieKey,
-	CookieRow,
+	cookieRowsIn,
 	decryptCookie,
 	expiresAt,
 	siteOf,
@@ -28,6 +28,8 @@ import {
 
 /** Arc's sidebar file in the folder where Arc keeps its sidebar, the icons of what is in it, and its profile. */
 const sidebarFileIn = (arcDir: string) => join(arcDir, "StorableSidebar.json")
+/** Arc's Archive, beside its sidebar, with its tabs' icons in `ArchiveItemsFaviconCache`. */
+const archiveFileIn = (arcDir: string) => join(arcDir, "StorableArchiveItems.json")
 const profileDirIn = (arcDir: string) => join(arcDir, "User Data", "Default")
 
 /**
@@ -43,15 +45,33 @@ const readBytes = (file: string): Buffer | null => {
 	}
 }
 
-/** An Arc item's cached icon (named by the MD5 of its id) as a data URL, or `null` when Arc has none. */
+/**
+ * The biggest icon an import keeps of a sidebar tab: most are a few KB, a site's big touch icon about 16 KB,
+ * and each is kept in the profile.
+ */
+const MAX_SIDEBAR_ICON_BYTES = 32 * 1024
+/** The biggest icon an import keeps of an archived tab: a profile's Archive may hold 500 of them. */
+const MAX_ARCHIVED_ICON_BYTES = 8 * 1024
+
+/**
+ * An Arc item's icon from `cache` (each named by the MD5 of its item's id) as a data URL, or `null` when
+ * Arc has none or keeps one bigger than `maxBytes`.
+ */
 const arcFavicon =
-	(arcDir: string) =>
+	(arcDir: string, cache: "SidebarItemsFaviconCache" | "ArchiveItemsFaviconCache", maxBytes: number) =>
 	(id: string): string | null => {
-		const bytes = readBytes(
-			join(arcDir, "SidebarItemsFaviconCache", createHash("md5").update(id).digest("hex")),
-		)
-		return bytes === null ? null : `data:image/png;base64,${bytes.toString("base64")}`
+		const bytes = readBytes(join(arcDir, cache, createHash("md5").update(id).digest("hex")))
+		return bytes === null || bytes.length > maxBytes
+			? null
+			: `data:image/png;base64,${bytes.toString("base64")}`
 	}
+
+/** A pinned or Today tab's icon, from Arc's sidebar cache. */
+export const sidebarFavicon = (arcDir: string) =>
+	arcFavicon(arcDir, "SidebarItemsFaviconCache", MAX_SIDEBAR_ICON_BYTES)
+/** An archived tab's icon, from Arc's Archive cache. */
+export const archivedFavicon = (arcDir: string) =>
+	arcFavicon(arcDir, "ArchiveItemsFaviconCache", MAX_ARCHIVED_ICON_BYTES)
 
 /** Arc's sidebar file could not be read: `missing` when Arc is not on this Mac. */
 class ArcUnreadable extends Data.TaggedError("ArcUnreadable")<{
@@ -64,15 +84,6 @@ class ArcKeychainRefused extends Data.TaggedError("ArcKeychainRefused")<{}> {}
 
 /** Something the import could not bring over, said as the sheet shows it. */
 class ArcImportProblem extends Data.TaggedError("ArcImportProblem")<{ readonly message: string }> {}
-
-const decodeRow = Schema.decodeUnknownOption(CookieRow)
-const decodeVersion = Schema.decodeUnknownOption(Schema.Struct({ value: Schema.String }))
-
-const COOKIES_QUERY = `
-	SELECT host_key, name, value, encrypted_value, path, expires_utc / 1000000 AS expires,
-		is_secure, is_httponly, has_expires, samesite
-	FROM cookies
-	WHERE top_frame_site_key = ''`
 
 const cookiesProblem = (error: { readonly message: string }) =>
 	new ArcImportProblem({ message: `Couldn't read Arc's cookies (${error.message}).` })
@@ -126,16 +137,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 				Effect.try(() => new DatabaseSync(copy, { readOnly: true })),
 				(opened) => Effect.sync(() => opened.close()),
 			)
-			return yield* Effect.try(() => {
-				const version = decodeVersion(
-					database.prepare("SELECT value FROM meta WHERE key = 'version'").get(),
-				)
-				const rows = database
-					.prepare(COOKIES_QUERY)
-					.all()
-					.flatMap((row) => Option.toArray(decodeRow(row)))
-				return { rows, version: Option.isSome(version) ? Number(version.value.value) : 0 }
-			})
+			return yield* Effect.try(() => cookieRowsIn(database))
 		}).pipe(Effect.scoped, Effect.mapError(cookiesProblem), Effect.withSpan("Arc.readCookieRows"))
 
 		/**
@@ -171,12 +173,34 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 				),
 			)
 
+		/**
+		 * Arc's archived tabs that can come over, newest first, and the icon Arc keeps of each by its id; none
+		 * when Arc has no Archive or it cannot be read.
+		 */
+		const readArchive: Effect.Effect<{
+			readonly tabs: ReadonlyArray<ArcArchived>
+			readonly faviconFor: (id: string) => string | null
+		}> = Effect.gen(function* () {
+			const arcDir = yield* directory
+			if (Option.isNone(arcDir)) return { tabs: [], faviconFor: () => null }
+			const text = yield* fs
+				.readFileString(archiveFileIn(arcDir.value))
+				.pipe(Effect.orElseSucceed(() => ""))
+			return {
+				tabs: parseArcArchive(text, yield* Clock.currentTimeMillis) ?? [],
+				faviconFor: archivedFavicon(arcDir.value),
+			}
+		}).pipe(Effect.withSpan("Arc.readArchive"))
+
 		/** What the import sheet shows once Arc is read: the library, or why there is none. */
 		const readLibrary = Effect.fn("Arc.readLibrary")(
 			function* (installedExtensions: ReadonlySet<string>) {
 				const arcDir = yield* directory
 				if (Option.isNone(arcDir)) return ArcImport.cases.NotFound.make({})
-				const sidebar = parseArcSidebar(yield* readSidebar(arcDir.value), arcFavicon(arcDir.value))
+				const sidebar = parseArcSidebar(
+					yield* readSidebar(arcDir.value),
+					sidebarFavicon(arcDir.value),
+				)
 				if (sidebar === null)
 					return ArcImport.cases.Failed.make({
 						reason: "Arc's sidebar is in a format Bark doesn't know.",
@@ -192,7 +216,11 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 								(path) => readBytes(join(profileDir, "Extensions", path)),
 								installedExtensions,
 							)
-				return ArcImport.cases.Ready.make({ library: { ...sidebar, cookies, extensions } })
+				// How many archived tabs would land depends on the profiles, so the browser counts them, reading
+				// the Archive once (`archiveLanding`).
+				return ArcImport.cases.Ready.make({
+					library: { ...sidebar, cookies, extensions, archived: 0 },
+				})
 			},
 			Effect.catchTag("ArcUnreadable", ({ missing, reason }) =>
 				Effect.succeed(
@@ -273,7 +301,7 @@ export class Arc extends Context.Service<Arc>()("bark/Arc", {
 			return Math.max(0, ...counts)
 		})
 
-		return { directory, sidebarFile, readLibrary, importCookies }
+		return { directory, sidebarFile, readLibrary, readArchive, importCookies }
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(NodeServices.layer))

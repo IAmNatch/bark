@@ -2,9 +2,11 @@
  * The browser UI's root component as its parts see it (`App.ts`): its messages, its Model, its definition
  * and the `h` its views take, and the elements its Commands find by ref.
  */
+import { SidebarResize } from "../sidebar-resize.ts"
 import {
 	AppMenu,
 	BrowserState,
+	FloatingEdge,
 	FolderId,
 	GroupId,
 	LiveFolderId,
@@ -12,6 +14,7 @@ import {
 	Rect,
 	SplitId,
 	TabId,
+	UpdatedCardRow,
 	WindowButton,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
@@ -31,19 +34,24 @@ export const AppMessage = UiSchema.TaggedEnum({
 	CompletedWaitAfterCopy: {},
 	ClickedSiteControls: {},
 	CompletedMeasureSiteControls: { anchor: Schema.NullOr(Rect) },
+	ClickedPinnedExtension: { id: Schema.String },
+	CompletedMeasurePinnedExtension: { id: Schema.String, anchor: Schema.NullOr(Rect) },
 	ClickedTab: { id: TabId },
 	ClickedSharedFavorite: { id: TabId },
+	StartedDraggingSharedFavorite: { id: TabId },
+	/** ⌘-click on a tab: picks it or lets it go, with the open tab picked too when picking starts. */
+	CommandClickedTab: { id: TabId },
+	/** ⇧-click on a tab: picks every row from the last one picked to it. */
+	ShiftClickedTab: { id: TabId },
+	/** Escape while tabs are picked, which lets them go. */
+	PressedEscapeWithPicks: {},
 	ExpiredSelecting: {},
 	ClickedCloseTab: { id: TabId },
 	ClickedRemoveTab: { id: TabId },
+	ClickedPinHome: { id: TabId },
+	EnteredPinHome: { id: TabId },
+	LeftPinHome: { id: TabId },
 	ClickedTabSound: { id: TabId },
-	ClickedMediaPlayer: { id: TabId },
-	ClickedMediaPlay: { id: TabId },
-	ClickedMediaPause: { id: TabId },
-	ClickedMediaPrevious: { id: TabId },
-	ClickedMediaNext: { id: TabId },
-	ClickedMediaSound: { id: TabId },
-	ClickedMediaClose: { id: TabId },
 	MiddleClickedTab: { id: TabId },
 	RightClickedTab: { id: TabId, x: Schema.Finite, y: Schema.Finite },
 	ClickedNewTab: {},
@@ -51,23 +59,44 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedNew: {},
 	CompletedMeasureNew: { anchor: Schema.NullOr(Rect) },
 	RightClickedProfile: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
-	ClickedProfileName: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
+	ClickedProfileHeader: { id: ProfileId },
+	DoubleClickedProfileName: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
+	CompletedHeaderClick: {},
+	PressedEnterOnProfileHeader: { id: ProfileId },
+	PressedRenameOnProfileHeader: { id: ProfileId },
+	CompletedMeasureProfileHeader: { id: ProfileId, anchor: Schema.NullOr(Rect) },
 	SwipedToProfile: { id: ProfileId },
+	/** A mouse wheel turned sideways, or with Shift, over the sidebar went past a line (`space-switch.ts`). */
+	TurnedWheelToProfile: { id: ProfileId },
+	/** A dragged tab is over the sidebar's left (`Previous`) or right (`Next`) edge. */
+	DraggedToSidebarEdge: { edge: Schema.Literals(["Previous", "Next"]) },
+	/** The dragged tab stayed at the sidebar's edge for `EDGE_HOLD_MS`. */
+	CompletedWaitAtSidebarEdge: {},
+	/** The drag left every place in the sidebar that takes it, for the page or past the window. */
+	DraggedOverNothing: {},
+	/** A dragged tab is over a profile's icon in the bottom bar, which takes it there. */
+	DraggedOverProfile: { id: ProfileId },
+	/** A tab was dropped on a profile's icon in the bottom bar. */
+	DroppedOnProfile: { id: ProfileId, tab: TabId },
 	ClickedClearToday: {},
 	ClickedToggleSidebar: {},
-	PressedSidebarEdge: {},
-	DraggedSidebarEdge: { dx: Schema.Finite },
+	PressedSidebarEdge: { at: Schema.Finite },
+	DraggedSidebarEdge: { dx: Schema.Finite, at: Schema.Finite },
 	ReleasedSidebarEdge: {},
 	DoubleClickedSidebarEdge: {},
 	ClickedBack: {},
 	ClickedForward: {},
 	ClickedReload: {},
+	/** A narrow sidebar's "…", at the pointer. */
+	ClickedNavigationMore: { x: Schema.Finite, y: Schema.Finite },
 	ClickedWindowButton: { button: WindowButton },
 	/** One of the unified top bar's menus, or its menu button (`null`) while the window is too narrow. */
 	ClickedAppMenu: { menu: Schema.NullOr(AppMenu) },
 	CompletedMeasureAppMenu: { menu: Schema.NullOr(AppMenu), anchor: Schema.NullOr(Rect) },
 	ClickedStopAgents: {},
 	ClickedRestartToUpdate: {},
+	ClickedDismissUpdatedCard: {},
+	ClickedUpdatedCardRow: { row: UpdatedCardRow },
 	ClickedGroupHeader: { id: GroupId },
 	ClickedCloseGroup: { id: GroupId },
 	ClickedModCommand: { profile: ProfileId, id: Schema.String, command: Schema.String },
@@ -106,13 +135,27 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedBucket: {},
 	ClickedFeedback: {},
 	CompletedMeasureBucket: { anchor: Schema.NullOr(Rect), expanded: Schema.Boolean },
-	ScrolledTabs: { offScreen: Schema.Array(Schema.String) },
+	EnteredFolderHeader: { id: FolderId },
+	LeftFolderHeader: { id: FolderId },
+	CompletedFolderHoverIntent: {},
+	CompletedMeasureFolderHeader: { id: FolderId, anchor: Schema.NullOr(Rect) },
 	PressedSplitDivider: { id: SplitId, index: Schema.Int },
 	DraggedSplitDivider: { dx: Schema.Finite, room: Schema.Finite },
 	ReleasedSplitDivider: {},
 	DoubleClickedSplitDivider: { id: SplitId },
 	ClickedReloadTab: { id: TabId },
 	ClickedCloseSidePanel: {},
+	/** The pointer came into the strip at the hidden sidebar's edge of the window (`floating-sidebar.ts`). */
+	EnteredSidebarStrip: {},
+	LeftSidebarStrip: { x: Schema.Finite, y: Schema.Finite },
+	/** The pointer came into the window, or left it, while the sidebar is hidden: where it was then. */
+	EnteredWindow: { x: Schema.Finite, y: Schema.Finite },
+	LeftWindow: { x: Schema.Finite, y: Schema.Finite },
+	/** The pointer came back over the floating sidebar or its slack, or went off them. */
+	EnteredFloatingSidebar: {},
+	LeftFloatingSidebar: { x: Schema.Finite, y: Schema.Finite },
+	/** The pointer rested at the hidden sidebar's edge, or beside it, for the wait it asked for. */
+	CompletedWaitAtHiddenEdge: {},
 })
 
 export type AppMessage = typeof AppMessage.Type
@@ -121,6 +164,8 @@ export type AppMessage = typeof AppMessage.Type
 export const SiteControlsButton = Html.ref("App.siteControls", "button")
 
 export const NewMenuButton = Html.ref("App.newMenu", "button")
+/** A profile's name above its Pinned tabs, which the name and icon editor stands beside. */
+export const profileHeaderButton = (id: string) => Html.ref(`App.profileHeader.${id}`, "button")
 
 /**
  * The unified top bar's menus, each opened under its own button, and the one button for all of them. A ref
@@ -129,6 +174,9 @@ export const NewMenuButton = Html.ref("App.newMenu", "button")
 export const appMenuButton = (menu: AppMenu) => Html.ref(`App.appMenu.${menu}`, "button")
 
 export const AllMenusButton = Html.ref("App.appMenu", "button")
+
+/** A pinned extension's button in the address bar, whose popup hangs from it. */
+export const pinnedExtensionButton = (id: string) => Html.ref(`App.extension.${id}`, "button")
 
 /** The Pinned folder's name being typed, which the sidebar edits in place of the name. */
 export const FolderNameInput = Html.ref("App.folderName", "input")
@@ -142,8 +190,8 @@ export const AppModel = Schema.Struct({
 	dragging: Schema.NullOr(Dragged),
 	/** Where the dragged tab would land, drawn as a line between tabs. */
 	dropSlot: Schema.NullOr(DropSlot),
-	/** The sidebar's width when its edge was pressed, while the edge is dragged. */
-	resizeFrom: Schema.NullOr(Schema.Int),
+	/** A drag of the sidebar's edge underway (`sidebar-resize.ts`). */
+	resize: Schema.NullOr(SidebarResize),
 	/** The split whose divider right of pane `index` is being dragged, and its shares when it was pressed. */
 	splitResize: Schema.NullOr(
 		Schema.Struct({ id: SplitId, index: Schema.Int, from: Schema.Array(Schema.Finite) }),
@@ -154,11 +202,13 @@ export const AppModel = Schema.Struct({
 	reloads: Schema.Int,
 	/** Whether the pointer is on the bucket, which peeks at the downloads once it has rested there. */
 	hoveringBucket: Schema.Boolean,
+	/** The Pinned folder whose header the pointer is on, which previews it once it has rested there. */
+	hoveredFolder: Schema.NullOr(FolderId),
 	/**
-	 * The active pane's listed tabs well out of view, which don't glide when the arrangement changes
-	 * (`TrackOffScreenTabs`). Favorites and tabs not measured yet do.
+	 * The folder whose rest is being timed: only one collapsed when the pointer came onto it, and no longer
+	 * once its header is pressed, so a click that collapses an open folder does not pop its preview.
 	 */
-	offScreen: Schema.Array(Schema.String),
+	folderIntent: Schema.NullOr(FolderId),
 	/**
 	 * The tab just clicked, drawn selected at once rather than a round trip to the shell later, until the
 	 * shell's state selects it too (or it is gone).
@@ -179,6 +229,35 @@ export const AppModel = Schema.Struct({
 	tabName: Schema.NullOr(Schema.String),
 	/** The tab whose new name was just sent: not edited again until the shell stops naming it. */
 	renamedTab: Schema.NullOr(TabId),
+	/**
+	 * The Pinned tab away from its pinned page whose icon the pointer is on: its row shows the pinned page's
+	 * icon and "Back to Pinned URL" under its title, as Arc's does.
+	 */
+	pinHover: Schema.NullOr(TabId),
+	/**
+	 * The Pinned and Today tabs picked with ⌘-click and ⇧-click (`picks.ts`), which drag together and share
+	 * one menu, and the row a ⇧-click extends from.
+	 */
+	picks: Schema.Struct({ ids: Schema.Array(TabId), anchor: Schema.NullOr(TabId) }),
+	/**
+	 * The picks a drag carries, in the sidebar's order, from when it started: they go along even once the
+	 * drag has gone over to another profile, whose picks they are not.
+	 */
+	dragPicks: Schema.Array(TabId),
+	/** The profile a dragged tab came from: its icon takes no drop, and its tabs fold only with their own. */
+	dragFrom: Schema.NullOr(ProfileId),
+	/** The sidebar edge a dragged tab is held at, which goes to the profile beside it after `EDGE_HOLD_MS`. */
+	edgeHold: Schema.NullOr(Schema.Literals(["Previous", "Next"])),
+	/** The profile's icon a dragged tab is over, which lights to say a drop there moves it. */
+	dropProfile: Schema.NullOr(ProfileId),
+	/**
+	 * The profile whose header was clicked a moment ago. A lone click (`quiet` false) folds Pinned once no
+	 * second click has made it a double-click; after a second click or a double-click (`quiet` true) more
+	 * clicks are ignored for as long, so a triple-click does not fold Pinned under the name editor.
+	 */
+	headerClick: Schema.NullOr(Schema.Struct({ id: ProfileId, quiet: Schema.Boolean })),
+	/** Where the pointer has the hidden sidebar's edge: waiting to bring it out, or keeping it out. */
+	edge: FloatingEdge,
 })
 
 export type AppModel = typeof AppModel.Type
@@ -189,3 +268,6 @@ export type H = Component.Helper<typeof AppDef>
 
 /** The downloads' bucket at the sidebar's foot, where the downloads peek out from. */
 export const BucketButton = Html.ref("App.bucket", "button")
+
+/** The header of the folder the pointer is on (`hoveredFolder`), where its preview opens from. */
+export const HoveredFolderHeader = Html.ref("App.folderHeader", "div")

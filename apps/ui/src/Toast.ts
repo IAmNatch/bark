@@ -17,8 +17,9 @@ import { Html } from "@effect/ui/html"
 import { Match, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
+import { isMac, shortcutText } from "./keys.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -35,20 +36,54 @@ type ToastModel = typeof ToastModel.Type
 const ToastDef = Html.component({ name: "Toast", model: ToastModel, message: ToastMessage })
 type H = Component.Helper<typeof ToastDef>
 
-/** What a toast says, and its glyph; a Little Arc's toolbar says the same (`LittleArc.ts`). */
-export const wordsOf = ({ kind, zoom }: ToastState): { readonly glyph: Glyph; readonly text: string } =>
+/** What Pause All Media says it did. */
+const pausedText = (count: number) =>
+	count === 0 ? "Nothing Is Playing" : count === 1 ? "Paused 1 Tab" : `Paused ${count} Tabs`
+
+/**
+ * What a toast says, and its glyph; a Little Arc's toolbar says the same (`LittleArc.ts`). Keys are written as
+ * the platform writes them (`mac`): ⌘W on macOS, Ctrl+W elsewhere.
+ */
+export const wordsOf = (
+	{ kind, zoom, keys, title, count }: ToastState,
+	mac = true,
+): { readonly glyph: Glyph; readonly text: string } =>
 	Match.value(kind).pipe(
 		Match.when("OpeningChromium", () => ({ glyph: "expand" as const, text: "Opening in Chromium…" })),
 		Match.when("OpeningWebKit", () => ({ glyph: "expand" as const, text: "Opening in WebKit…" })),
 		Match.when("CopiedUrl", () => ({ glyph: "link" as const, text: "Copied URL" })),
 		Match.when("CopiedMarkdownUrl", () => ({ glyph: "link" as const, text: "Copied URL as Markdown" })),
+		Match.when("CopiedLinks", () => ({ glyph: "link" as const, text: "Copied Links" })),
 		Match.when("CopiedScreenshot", () => ({
 			glyph: "camera" as const,
 			text: "Copied and Saved Screenshot",
 		})),
 		Match.when("ClearedCache", () => ({ glyph: "clear" as const, text: "Cleared Cache" })),
 		Match.when("SentFeedback", () => ({ glyph: "chat" as const, text: "Thanks, Feedback Sent" })),
+		Match.when("PausedMedia", () => ({ glyph: "pause-solid" as const, text: pausedText(count ?? 0) })),
+		Match.when("HidSidebar", () => ({
+			glyph: "sidebar" as const,
+			// Arc says "You can use ⌘S to easily show and hide your Sidebar!", which overflows the toast. The
+			// keys are Toggle Sidebar's as bound (`keys`); with none bound, its menu still has it.
+			text:
+				keys === undefined
+					? "The View menu shows the Sidebar"
+					: `${shortcutText(keys, mac)} shows and hides the Sidebar`,
+		})),
 		Match.when("Zoomed", () => ({ glyph: "zoom" as const, text: `${zoom ?? 100}%` })),
+		// A Use Both shortcut the page kept: its next press is Bark's while this shows.
+		Match.when("PressAgain", () => ({
+			glyph: "key" as const,
+			text: `Press ${shortcutText(keys ?? "", mac)} again to ${title ?? ""}`,
+		})),
+		Match.when("RoutedTab", () => ({
+			glyph: "new-tab" as const,
+			text: `New Tab Created in ${title ?? ""}`,
+		})),
+		Match.when("WindowFailed", () => ({
+			glyph: "reload" as const,
+			text: "Something went wrong. Restart Bark to fix it",
+		})),
 		Match.exhaustive,
 	)
 
@@ -85,7 +120,6 @@ const ZoomDigits = (h: H, zoom: number) => {
 					.children(
 						h.span
 							.class("toast-wheel-digits")
-							.style({ transform: `translateY(-${Number(digit) * 10}%)` })
 							.children(...DIGITS.map((each) => h.span.children(each))),
 					),
 			),
@@ -112,39 +146,38 @@ const ToastNoDeps = ToastDef.make({
 		const browser = open ? model.browser : model.leaving
 		const toast: ToastState | null = browser?.toast ?? null
 		if (browser === null || toast === null) return h.div.class("toast-layer")
-		const { glyph, text } = wordsOf(toast)
+		const { glyph, text } = wordsOf(toast, isMac(browser))
 		const zoom = toast.kind === "Zoomed"
-		return h.div
-			.class("toast-layer", !open && "leaving")
-			.style(themeStyle(shownTheme(browser).backdrop))
-			.children(
-				h.div
-					.class("toast", zoom && "zoom")
-					.attrs({
-						role: "status",
-						"aria-live": "polite",
-						"aria-label": zoom ? `Zoom ${text}` : undefined,
-					})
-					.children(
-						// Keyed by the toast, so the same words again rise again.
-						h.div
-							.key(String(toast.id))
-							.class("toast-pill")
-							.children(
-								// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
-								// readout says a state rather than a deed, so it has none.
-								h.span
-									.class("toast-glyph")
-									.children(
-										Icon(h, glyph),
-										!zoom && h.span.class("toast-check").children(Icon(h, "check")),
-									),
-								zoom
-									? ZoomDigits(h, toast.zoom ?? 100)
-									: h.span.class("toast-text").children(text),
-							),
-					),
-			)
+		// Zoom says a state and Press Again asks for a key, rather than saying a deed: neither has the check.
+		const deed = !zoom && toast.kind !== "PressAgain"
+		return h.div.class("toast-layer", !open && NativeClass.leaving).children(
+			h.div
+				.class("toast", zoom && "zoom")
+				.attrs({
+					role: "status",
+					"aria-live": "polite",
+					"aria-label": zoom ? `Zoom ${text}` : undefined,
+				})
+				.children(
+					// Keyed by the toast, so the same words again rise again.
+					h.div
+						.key(String(toast.id))
+						.class("toast-pill")
+						.children(
+							// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
+							// readout says a state rather than a deed, so it has none.
+							h.span
+								.class("toast-glyph")
+								.children(
+									Icon(h, glyph),
+									deed && h.span.class("toast-check").children(Icon(h, "check")),
+								),
+							zoom
+								? ZoomDigits(h, toast.zoom ?? 100)
+								: h.span.class("toast-text").children(text),
+						),
+				),
+		)
 	},
 })
 

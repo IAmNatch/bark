@@ -175,7 +175,7 @@ export const api = {
 	Subscription,
 	UiSchema,
 	View,
-	kit,
+	kit: <Msg>(h: Html.H<Msg>) => kit(h, (percent) => h.div.style({ width: percent + "%" })),
 	root,
 	render,
 	data: () => legacyData(SubscriptionRef.getUnsafe(ref)),

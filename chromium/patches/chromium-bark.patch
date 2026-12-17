@@ -1,0 +1,237 @@
+diff --git a/chrome/browser/ui/browser.cc b/chrome/browser/ui/browser.cc
+--- a/chrome/browser/ui/browser.cc
++++ b/chrome/browser/ui/browser.cc
+@@ -517,6 +517,19 @@ bool Browser::IsNormalBrowser() const {
+   return BrowserWindowFeatures::IsNormalBrowser(this);
+ }
+ 
++bool Browser::IsEmbedderWindow() const {
++#if BUILDFLAG(ENABLE_CEF)
++  // Bark: a window given to the Browser is otherwise a test's
++  // (BrowserWindowCreateParams::window). With CEF's params it is an
++  // embedder's own (cef/libcef/browser/chrome/bark/bark_tabs.mm).
++  const BrowserWindowCreateParams& params =
++      BrowserInitState::From(this)->create_params();
++  return params.window && params.cef_params;
++#else
++  return false;
++#endif
++}
++
+ std::vector<tabs::TabInterface*> Browser::GetAllTabInterfaces() {
+   std::vector<tabs::TabInterface*> results;
+   results.reserve(tab_strip_model_->count());
+diff --git a/chrome/browser/ui/browser.h b/chrome/browser/ui/browser.h
+--- a/chrome/browser/ui/browser.h
++++ b/chrome/browser/ui/browser.h
+@@ -164,6 +164,7 @@ class Browser : public TabStripModelObserver,
+   Type GetType() const override;
+   std::vector<tabs::TabInterface*> GetAllTabInterfaces() override;
+   bool IsNormalBrowser() const override;
++  bool IsEmbedderWindow() const override;
+   bool IsTabModalPopup() const override;
+   void SetIsTabModalPopup(
+       bool is_tab_modal_popup,
+diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -1155,7 +1155,13 @@ void BrowserWindowFeatures::InitPostBrowserViewConstruction(
+ void BrowserWindowFeatures::InitPostTabModelConstruction(
+     BrowserWindowInterface* interface) {
+   auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
+-  CHECK(browser_view);
++  if (!browser_view) {
++    // Bark: an embedder's window is no BrowserView, and has no Chrome toolbar
++    // for these (BrowserWindowInterface::IsEmbedderWindow). Any other window
++    // still must be one.
++    CHECK(interface->IsEmbedderWindow());
++    return;
++  }
+ 
+   auto* browser = browser_view->browser();
+   const bool supports_toolbar = IsNormalBrowser(browser);
+@@ -1175,10 +1181,8 @@ void BrowserWindowFeatures::OnWebContentsCreated(
+     BrowserWindowInterface* interface,
+     content::WebContents* target_contents) {
+ #if BUILDFLAG(ENABLE_CEF)
+-  auto* browser_view = BrowserView::GetBrowserViewForBrowser(interface);
+-  CHECK(browser_view);
+-
+-  if (auto cef_delegate = browser_view->browser()->cef_delegate()) {
++  // Bark: a CEF embedder's window may be no BrowserView (bark_browser_window.h).
++  if (auto cef_delegate = interface->cef_delegate()) {
+     cef_delegate->OnWebContentsCreated(target_contents);
+   }
+ #endif
+diff --git a/chrome/browser/ui/browser_window/public/browser_window_interface.h b/chrome/browser/ui/browser_window/public/browser_window_interface.h
+--- a/chrome/browser/ui/browser_window/public/browser_window_interface.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_interface.h
+@@ -328,6 +328,13 @@ class BrowserWindowInterface : public content::PageNavigator {
+   // BrowserWindowFeatures::IsNormalBrowser.
+   virtual bool IsNormalBrowser() const = 0;
+ 
++  // Bark: true for a window an embedder made with a BrowserWindow of its own
++  // (CEF's bark::BarkBrowserWindow) rather than Chrome's BrowserView. It has no
++  // side panel, toolbar or toast anchor, so it takes paths Chrome otherwise
++  // takes only in tests, which assert that with CHECK_IS_TEST; those sites
++  // allow this window too.
++  virtual bool IsEmbedderWindow() const { return false; }
++
+ #if BUILDFLAG(ENABLE_CEF)
+   virtual cef::BrowserDelegate* cef_delegate() const { return nullptr; }
+ #endif
+diff --git a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+--- a/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
++++ b/chrome/browser/ui/read_anything/read_anything_side_panel_controller.cc
+@@ -184,7 +184,10 @@ void ReadAnythingSidePanelController::TabWillDetach(
+   if (!side_panel_ui) {
+     // TODO(webium): create a SidePanelCoordinator for WebUIBrowser.
+     // This is a temporary solution to avoid a crash.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
++    // Bark: an embedder's window has no side panel either
++    // (BrowserWindowInterface::IsEmbedderWindow).
++    if (!webui_browser::IsWebUIBrowserEnabled() &&
++        !browser_window_interface->IsEmbedderWindow()) {
+       CHECK_IS_TEST();
+     }
+     return;  // IN-TEST
+diff --git a/chrome/browser/ui/sad_tab_controller.cc b/chrome/browser/ui/sad_tab_controller.cc
+--- a/chrome/browser/ui/sad_tab_controller.cc
++++ b/chrome/browser/ui/sad_tab_controller.cc
+@@ -29,7 +29,12 @@ ContentsWebView* FindContentsWebView(content::WebContents* web_contents) {
+     return nullptr;
+   }
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  CHECK(browser_view, base::NotFatalUntil::M162);
++  // Bark: a tab in an embedder's window (CEF's, `BarkBrowserWindow`) has no
++  // BrowserView to put the sad tab in; the embedder shows the crash itself.
++  // The CHECK is not fatal before M162, so it went on to use the null view.
++  if (!browser_view) {
++    return nullptr;
++  }
+ 
+   for (auto* contents_view : browser_view->GetAllVisibleContentsWebViews()) {
+     if (contents_view->web_contents() == web_contents) {
+diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
+--- a/chrome/browser/ui/toasts/toast_controller.cc
++++ b/chrome/browser/ui/toasts/toast_controller.cc
+@@ -336,7 +336,11 @@ void ToastController::CreateToast(ToastParams params,
+   if (!anchor_view) {
+     // Don't actually create the toast in unit tests
+     // TODO(webium): show toast in webui browser.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
++    // Bark: nor in an embedder's window, which has no view to anchor it to
++    // (BrowserWindowInterface::IsEmbedderWindow).
++    if (!webui_browser::IsWebUIBrowserEnabled() &&
++        !(browser_window_interface_ &&
++          browser_window_interface_->IsEmbedderWindow())) {
+       CHECK_IS_TEST();
+     }
+     return;
+diff --git a/content/browser/devtools/devtools_agent_host_impl.cc b/content/browser/devtools/devtools_agent_host_impl.cc
+--- a/content/browser/devtools/devtools_agent_host_impl.cc
++++ b/content/browser/devtools/devtools_agent_host_impl.cc
+@@ -380,6 +380,14 @@ bool DevToolsAgentHostImpl::IsAttached() {
+   return !sessions_.empty();
+ }
+ 
++bool DevToolsAgentHostImpl::IsPausingClientAttached() {
++  for (DevToolsSession* session : sessions_) {
++    if (session->GetClient()->MayPauseRenderer())
++      return true;
++  }
++  return false;
++}
++
+ void DevToolsAgentHostImpl::InspectElement(RenderFrameHost* frame_host,
+                                            int x,
+                                            int y) {}
+diff --git a/content/browser/devtools/devtools_agent_host_impl.h b/content/browser/devtools/devtools_agent_host_impl.h
+--- a/content/browser/devtools/devtools_agent_host_impl.h
++++ b/content/browser/devtools/devtools_agent_host_impl.h
+@@ -49,6 +49,8 @@ class CONTENT_EXPORT DevToolsAgentHostImpl : public DevToolsAgentHost {
+   void DispatchProtocolMessage(DevToolsAgentHostClient* client,
+                                base::span<const uint8_t> message) override;
+   bool IsAttached() override;
++  // True when an attached client may pause the renderer.
++  bool IsPausingClientAttached();
+   void InspectElement(RenderFrameHost* frame_host, int x, int y) override;
+   std::string GetId() override;
+   std::string CreateIOStreamFromData(
+diff --git a/content/browser/devtools/render_frame_devtools_agent_host.cc b/content/browser/devtools/render_frame_devtools_agent_host.cc
+--- a/content/browser/devtools/render_frame_devtools_agent_host.cc
++++ b/content/browser/devtools/render_frame_devtools_agent_host.cc
+@@ -286,7 +286,7 @@ bool RenderFrameDevToolsAgentHost::IsDebuggerAttached(
+   FrameTreeNode* node =
+       static_cast<WebContentsImpl*>(web_contents)->GetPrimaryFrameTree().root();
+   RenderFrameDevToolsAgentHost* host = node ? FindAgentHost(node) : nullptr;
+-  return host && host->IsAttached();
++  return host && host->IsPausingClientAttached();
+ }
+ 
+ // static
+diff --git a/content/browser/devtools/web_contents_devtools_agent_host.cc b/content/browser/devtools/web_contents_devtools_agent_host.cc
+--- a/content/browser/devtools/web_contents_devtools_agent_host.cc
++++ b/content/browser/devtools/web_contents_devtools_agent_host.cc
+@@ -154,7 +154,7 @@ WebContentsDevToolsAgentHost* WebContentsDevToolsAgentHost::GetOrCreateFor(
+ bool WebContentsDevToolsAgentHost::IsDebuggerAttached(
+     WebContents* web_contents) {
+   WebContentsDevToolsAgentHost* host = FindAgentHost(web_contents);
+-  return host && host->IsAttached();
++  return host && host->IsPausingClientAttached();
+ }
+ 
+ // static
+diff --git a/content/browser/renderer_host/render_frame_host_manager.cc b/content/browser/renderer_host/render_frame_host_manager.cc
+--- a/content/browser/renderer_host/render_frame_host_manager.cc
++++ b/content/browser/renderer_host/render_frame_host_manager.cc
+@@ -1875,6 +1875,20 @@ void RenderFrameHostManager::PerformEarlyRenderFrameHostSwapIfNeeded(
+   request->SetAssociatedRFHType(
+       NavigationRequest::AssociatedRenderFrameHostType::CURRENT);
+ 
++  // Bark: the frame swapped in is current and active now, before its document
++  // commits, and its renderer may already run script (an embedder's DevTools
++  // `Runtime.evaluate`) that opens a window or adds a frame. Those copy the
++  // opener's RuntimeFeatureStateDocumentData and CHECK that it has one
++  // (SetOriginDependentStateOfNewFrame), which only a committed document
++  // otherwise has. It is given the default, as a main frame reused after a
++  // crash is (InitializeMainRenderFrameForImmediateUse), until its document
++  // commits and replaces it (DidCommitNewDocument).
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(
++          render_frame_host_.get())) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        render_frame_host_.get(), blink::RuntimeFeatureStateContext());
++  }
++
+   request->set_early_render_frame_host_swap_type(early_swap_type);
+ }
+ 
+diff --git a/content/public/browser/devtools_agent_host_client.cc b/content/public/browser/devtools_agent_host_client.cc
+--- a/content/public/browser/devtools_agent_host_client.cc
++++ b/content/public/browser/devtools_agent_host_client.cc
+@@ -30,6 +30,10 @@ bool DevToolsAgentHostClient::MayWriteLocalFiles() {
+   return true;
+ }
+ 
++bool DevToolsAgentHostClient::MayPauseRenderer() {
++  return true;
++}
++
+ bool DevToolsAgentHostClient::UsesBinaryProtocol() {
+   return false;
+ }
+diff --git a/content/public/browser/devtools_agent_host_client.h b/content/public/browser/devtools_agent_host_client.h
+--- a/content/public/browser/devtools_agent_host_client.h
++++ b/content/public/browser/devtools_agent_host_client.h
+@@ -57,6 +57,11 @@ class CONTENT_EXPORT DevToolsAgentHostClient {
+   // manipulate browser altogether.
+   virtual bool IsTrusted();
+ 
++  // Returns true if the client may pause the renderer, as a person at a
++  // debugger can. A host whose clients cannot is not treated as a debugger
++  // attached, so its hung renderer is still reported.
++  virtual bool MayPauseRenderer();
++
+   // Returns true if the client is allowed to read local files over the
+   // protocol. Example would be exposing file content to the page under debug.
+   virtual bool MayReadLocalFiles();

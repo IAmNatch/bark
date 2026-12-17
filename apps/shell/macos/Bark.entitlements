@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	Bark.app's launcher and its native process (bark-rune), under the hardened runtime: what a page may ask
+	for, the camera, the microphone and the location, each of which macOS then asks the person about with
+	the app's usage descriptions (its Info.plist). Pages run in WebKit's own processes, which need nothing
+	more of the app. (`scripts/pack-rune.sh`)
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+</dict>
+</plist>

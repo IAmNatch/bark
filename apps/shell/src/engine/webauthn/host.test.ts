@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { securityKeys } from "./host.ts"
+import { securityKeyDevice, securityKeys } from "./host.ts"
 
 const origin = "https://signin.aws.amazon.com"
 describe("security key requests", () => {
 	it("rejects untrusted origins, malformed messages and oversized requests before invoking USB", async () => {
-		const reader = securityKeys(async () => "unexpected")
+		const reader = securityKeys(securityKeyDevice(), async () => "unexpected")
 		for (const site of [
 			"null",
 			"http://example.org",
@@ -20,11 +20,12 @@ describe("security key requests", () => {
 	it("isolates concurrent pages and drops a late result after navigation", async () => {
 		const delayed = Promise.withResolvers<string>()
 		let deviceSignal: AbortSignal | undefined
-		const a = securityKeys((_site, _request, signal) => {
+		const device = securityKeyDevice()
+		const a = securityKeys(device, (_site, _request, signal) => {
 			deviceSignal = signal
 			return delayed.promise
 		})
-		const b = securityKeys(async (site, request) => site + request)
+		const b = securityKeys(device, async (site, request) => site + request)
 		const pending = a.request(origin, "one")
 		expect(await b.request(origin, "two")).toBe("null")
 		b.cancel()
@@ -36,7 +37,7 @@ describe("security key requests", () => {
 		expect(await b.request(origin, "three")).toBe(origin + "three")
 	})
 	it("cancels the native prompt when the document aborts and allows retry", async () => {
-		const reader = securityKeys((_site, request, signal) =>
+		const reader = securityKeys(securityKeyDevice(), (_site, request, signal) =>
 			request === "retry"
 				? Promise.resolve("ok")
 				: new Promise((resolve) => signal.addEventListener("abort", () => resolve("null"))),

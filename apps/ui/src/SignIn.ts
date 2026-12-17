@@ -7,7 +7,7 @@
  * typed; Escape, Cancel or a press outside cancels, and the page shows what the server sends for that.
  *
  * It leaves as the permission prompt does: it keeps showing what it last showed, with `leaving` on its
- * layer, until `styles.css` has animated it away, then tells the shell.
+ * layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
  */
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
@@ -16,8 +16,8 @@ import { Layer, Schema, Stream } from "effect"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
 import { addressAnchor } from "./top-bar.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -106,7 +106,7 @@ const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 			.children(
 				h.button.class("prompt-button").on("click", SignInMessage.ClickedCancel()).children("Cancel"),
 				h.button
-					.class("prompt-button", "primary")
+					.class("prompt-button", NativeClass.primary)
 					.on("click", SignInMessage.ClickedSignIn())
 					.children("Sign In"),
 			),
@@ -179,16 +179,16 @@ const SignInNoDeps = SignInDef.make({
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				"--anchor-x": `${anchor.x}px`,
-				"--anchor-bottom": `${anchor.bottom}px`,
-			})
+			.class(
+				"site-layer",
+				"prompt-layer",
+				leaving && NativeClass.leaving,
+				anchor.detached && "detached",
+			)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", SignInMessage.PressedOutside()),
+				h.div.class(NativeClass.siteBackdrop).on("pointerdown", SignInMessage.PressedOutside()),
 				h.div
-					.class("site-popover", "prompt-popover")
+					.class(NativeClass.sitePopover, "prompt-popover")
 					.attrs({ role: "dialog", "aria-label": "Sign In" })
 					.children(
 						h.span.class("site-arrow").attr("aria-hidden", "true"),

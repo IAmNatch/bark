@@ -3,15 +3,16 @@ import { describe, expect, it } from "vitest"
 import {
 	compareVersions,
 	DEFAULT_FEED_URL,
-	feedFolderOf,
+	designatedRequirementOf,
 	feedUrlOf,
-	type Installation,
 	installProblem,
-	isReadOnlyError,
+	launchedAs,
+	offeredUpdate,
 	releasesFeed,
-	routeOf,
 	stepUpdate,
 	type UpdateEvent,
+	updatedCardOf,
+	updatedCardUrl,
 	zipUrlOf,
 } from "./updates.ts"
 
@@ -78,6 +79,50 @@ describe("stepUpdate", () => {
 	})
 })
 
+describe("launchedAs", () => {
+	it("announces a release newer than the one that last ran here, until it is dismissed", () => {
+		const updated = launchedAs({ ranVersion: "0.2.0", updatedCard: null }, "0.2.1")
+		expect(updated).toEqual({ ranVersion: "0.2.1", updatedCard: "0.2.1" })
+		// The next launch of the same release keeps the card; once dismissed it does not come back.
+		expect(launchedAs(updated, "0.2.1")).toEqual(updated)
+		expect(launchedAs({ ...updated, updatedCard: null }, "0.2.1").updatedCard).toBeNull()
+	})
+
+	it("replaces a card not yet dismissed with the next update's", () => {
+		expect(launchedAs({ ranVersion: "0.2.1", updatedCard: "0.2.1" }, "0.3.0").updatedCard).toBe("0.3.0")
+	})
+
+	it("says nothing on a new install, an older release or a development build", () => {
+		expect(launchedAs({ ranVersion: null, updatedCard: null }, "0.2.1")).toEqual({
+			ranVersion: "0.2.1",
+			updatedCard: null,
+		})
+		expect(launchedAs({ ranVersion: "0.3.0", updatedCard: "0.3.0" }, "0.2.1").updatedCard).toBeNull()
+		const kept = { ranVersion: "0.2.1", updatedCard: "0.2.1" }
+		expect(launchedAs(kept, "dev")).toBe(kept)
+	})
+
+	it("announces the first release that keeps a version to a layout from before", () => {
+		expect(launchedAs({ ranVersion: "0.0.0", updatedCard: null }, "0.2.1").updatedCard).toBe("0.2.1")
+	})
+})
+
+describe("updatedCardOf", () => {
+	it("asks for a star until the row was pressed", () => {
+		const prefs = { ranVersion: "0.2.1", updatedCard: "0.2.1", starAsked: false }
+		expect(updatedCardOf(prefs)).toEqual({ version: "0.2.1", rows: ["WhatsNew", "Star"] })
+		expect(updatedCardOf({ ...prefs, starAsked: true })?.rows).toEqual(["WhatsNew"])
+		expect(updatedCardOf({ ...prefs, updatedCard: null })).toBeNull()
+	})
+
+	it("opens the release's notes and Bark's repository", () => {
+		expect(updatedCardUrl("WhatsNew", "0.2.1")).toBe(
+			"https://github.com/Makisuo/bark-releases/releases/tag/v0.2.1",
+		)
+		expect(updatedCardUrl("Star", "0.2.1")).toBe("https://github.com/Makisuo/bark")
+	})
+})
+
 describe("compareVersions", () => {
 	it("compares each part as a number", () => {
 		expect(compareVersions("0.1.10", "0.1.9")).toBeGreaterThan(0)
@@ -102,94 +147,40 @@ describe("installProblem", () => {
 		expect(installProblem("/Applications/Bark.app/Contents/Resources/app")).toBeUndefined()
 		expect(installProblem("/Users/ada/Applications/Bark.app/Contents/Resources/app")).toBeUndefined()
 	})
-
-	it("recognizes Squirrel's read-only volume error", () => {
-		expect(isReadOnlyError("Cannot update while running on a read-only volume")).toBe(true)
-		expect(isReadOnlyError("The network connection was lost.")).toBe(false)
-	})
 })
 
 describe("feedUrlOf", () => {
 	it("reads the latest release's feed unless told otherwise", () => {
-		expect(feedUrlOf({}, "arm64")).toBe(DEFAULT_FEED_URL)
-		expect(feedUrlOf({ BARK_UPDATE_URL: " " }, "arm64")).toBe(DEFAULT_FEED_URL)
-		expect(feedUrlOf({ BARK_UPDATE_URL: "http://localhost:8000/RELEASES.json" }, "x64")).toBe(
+		expect(feedUrlOf({})).toBe(DEFAULT_FEED_URL)
+		expect(feedUrlOf({ BARK_UPDATE_URL: " " })).toBe(DEFAULT_FEED_URL)
+		expect(feedUrlOf({ BARK_UPDATE_URL: "http://localhost:8000/RELEASES.json" })).toBe(
 			"http://localhost:8000/RELEASES.json",
 		)
-		expect(
-			feedUrlOf({ BARK_UPDATES: "0", BARK_UPDATE_URL: "http://localhost:8000/x" }, "arm64"),
-		).toBeUndefined()
+		expect(feedUrlOf({ BARK_UPDATES: "0", BARK_UPDATE_URL: "http://localhost:8000/x" })).toBeUndefined()
 	})
 
-	it("reads an Intel Mac's own feed, and Apple Silicon's under the name it always had", () => {
-		// The Apple Silicon Barks already installed read this one.
-		expect(feedUrlOf({}, "arm64")).toBe(
+	it("reads the feed under the name it always had", () => {
+		// The Barks already installed read this one.
+		expect(feedUrlOf({})).toBe(
 			"https://github.com/Makisuo/bark-releases/releases/latest/download/RELEASES.json",
-		)
-		expect(feedUrlOf({}, "x64")).toBe(
-			"https://github.com/Makisuo/bark-releases/releases/latest/download/RELEASES-x64.json",
 		)
 	})
 
 	it("takes a feed from the environment only when it is on this machine", () => {
-		expect(feedUrlOf({ BARK_UPDATE_URL: "http://127.0.0.1:8000/RELEASES.json" }, "arm64")).toBe(
+		expect(feedUrlOf({ BARK_UPDATE_URL: "http://127.0.0.1:8000/RELEASES.json" })).toBe(
 			"http://127.0.0.1:8000/RELEASES.json",
 		)
-		expect(feedUrlOf({ BARK_UPDATE_URL: "https://updates.example/RELEASES.json" }, "arm64")).toBe(
+		expect(feedUrlOf({ BARK_UPDATE_URL: "https://updates.example/RELEASES.json" })).toBe(DEFAULT_FEED_URL)
+		expect(feedUrlOf({ BARK_UPDATE_URL: "http://localhost.example/RELEASES.json" })).toBe(
 			DEFAULT_FEED_URL,
 		)
-		expect(feedUrlOf({ BARK_UPDATE_URL: "http://localhost.example/RELEASES.json" }, "arm64")).toBe(
-			DEFAULT_FEED_URL,
-		)
-		expect(feedUrlOf({ BARK_UPDATE_URL: "file:///tmp/RELEASES.json" }, "arm64")).toBe(DEFAULT_FEED_URL)
-	})
-})
-
-describe("feedFolderOf", () => {
-	it("reads electron-updater's feeds from the folder the Mac's is in", () => {
-		expect(feedFolderOf(DEFAULT_FEED_URL)).toBe(
-			"https://github.com/Makisuo/bark-releases/releases/latest/download/",
-		)
-		expect(feedFolderOf("http://localhost:8000/RELEASES.json")).toBe("http://localhost:8000/")
-	})
-})
-
-describe("routeOf", () => {
-	const at = (where: Partial<Installation>): Installation => ({
-		platform: "linux",
-		appImage: undefined,
-		packageType: undefined,
-		installed: false,
-		...where,
-	})
-
-	it("updates the Mac app with Squirrel", () => {
-		expect(routeOf(at({ platform: "darwin" }))._tag).toBe("Squirrel")
-	})
-
-	it("updates Windows only where the installer put Bark", () => {
-		expect(routeOf(at({ platform: "win32", installed: true }))._tag).toBe("Nsis")
-		expect(routeOf(at({ platform: "win32" }))).toEqual({
-			_tag: "Cannot",
-			message: expect.stringMatching(/portable/),
-		})
-	})
-
-	it("updates an AppImage, or Bark installed from the .deb, but not the tarball", () => {
-		expect(routeOf(at({ appImage: "/home/ada/Bark.AppImage" }))._tag).toBe("AppImage")
-		// An AppImage's Bark is updated as one, whatever else it says.
-		expect(routeOf(at({ appImage: "/home/ada/Bark.AppImage", packageType: "deb" }))._tag).toBe("AppImage")
-		expect(routeOf(at({ packageType: "deb" }))._tag).toBe("Deb")
-		expect(routeOf(at({ appImage: "" }))).toEqual({
-			_tag: "Cannot",
-			message: expect.stringMatching(/tarball/),
-		})
+		expect(feedUrlOf({ BARK_UPDATE_URL: "file:///tmp/RELEASES.json" })).toBe(DEFAULT_FEED_URL)
 	})
 })
 
 describe("releasesFeed", () => {
-	it("names the release Squirrel.Mac should update to, with its zip", () => {
-		const url = zipUrlOf("Makisuo/bark-releases", "0.1.3", "arm64")
+	it("names the release to update to, with its zip, as Squirrel.Mac reads it", () => {
+		const url = zipUrlOf("Makisuo/bark-releases", "0.1.3")
 		const feed = releasesFeed("0.1.3", url, new Date("2026-12-03T10:00:00Z"), "Faster tabs")
 		expect(url).toBe(
 			"https://github.com/Makisuo/bark-releases/releases/download/v0.1.3/Bark-0.1.3-arm64.zip",
@@ -205,13 +196,47 @@ describe("releasesFeed", () => {
 		})
 	})
 
-	it("names the Intel zip in the Intel feed", () => {
-		expect(zipUrlOf("Makisuo/bark-releases", "0.1.3", "x64")).toBe(
-			"https://github.com/Makisuo/bark-releases/releases/download/v0.1.3/Bark-0.1.3-x64.zip",
+	it("refuses a version Squirrel could not compare", () => {
+		expect(() => releasesFeed("0.1", "https://example.com/a.zip", new Date(0), "")).toThrow(/0\.1/)
+	})
+})
+
+describe("offeredUpdate", () => {
+	const url = zipUrlOf("Makisuo/bark-releases", "0.1.3")
+	const feed = releasesFeed("0.1.3", url, new Date("2026-12-03T10:00:00Z"), "")
+
+	it("offers the feed's release when it is newer than the running Bark", () => {
+		expect(offeredUpdate(feed, "0.1.2", DEFAULT_FEED_URL)).toEqual({ version: "0.1.3", url })
+		expect(offeredUpdate(feed, "0.1.3", DEFAULT_FEED_URL)).toBeUndefined()
+		expect(offeredUpdate(feed, "0.2.0", DEFAULT_FEED_URL)).toBeUndefined()
+	})
+
+	it("offers nothing when the feed names no release of its own version", () => {
+		expect(offeredUpdate({ ...feed, currentRelease: "0.1.4" }, "0.1.2", DEFAULT_FEED_URL)).toBeUndefined()
+	})
+
+	it("downloads over HTTPS, or from this machine only with a feed on it", () => {
+		const local = releasesFeed("0.1.3", "http://127.0.0.1:8000/Bark-0.1.3-arm64.zip", new Date(0), "")
+		const plain = releasesFeed("0.1.3", "http://example.com/Bark.zip", new Date(0), "")
+		expect(offeredUpdate(local, "0.1.2", "http://127.0.0.1:8000/RELEASES.json")?.url).toBe(
+			"http://127.0.0.1:8000/Bark-0.1.3-arm64.zip",
+		)
+		expect(offeredUpdate(local, "0.1.2", DEFAULT_FEED_URL)).toBeUndefined()
+		expect(offeredUpdate(plain, "0.1.2", "http://127.0.0.1:8000/RELEASES.json")).toBeUndefined()
+	})
+})
+
+describe("designatedRequirementOf", () => {
+	it("reads the requirement codesign prints for a Developer ID app", () => {
+		const printed =
+			'designated => identifier "dev.bark.browser" and anchor apple generic and certificate leaf[subject.OU] = S6GNBR7Z39\n'
+		expect(designatedRequirementOf(printed)).toBe(
+			'identifier "dev.bark.browser" and anchor apple generic and certificate leaf[subject.OU] = S6GNBR7Z39',
 		)
 	})
 
-	it("refuses a version Squirrel could not compare", () => {
-		expect(() => releasesFeed("0.1", "https://example.com/a.zip", new Date(0), "")).toThrow(/0\.1/)
+	it("has none for an app signed ad hoc, or not at all", () => {
+		expect(designatedRequirementOf('designated => cdhash H"0123abcd"\n')).toBeUndefined()
+		expect(designatedRequirementOf("")).toBeUndefined()
 	})
 })

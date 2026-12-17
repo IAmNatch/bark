@@ -6,15 +6,14 @@ serves `ControlRpcs` (`packages/control`) on a Unix socket only its user can ope
 `control.json` in the profile. A socket that would be too long for the profile goes in a directory of its
 own under the temp directory, which Bark refuses to listen in unless it is the user's own, not a link, and
 private to them. On Windows it is a named pipe whose name ends in a random part, new for each launch, that
-only `control.json` says. Agent control is off until it is turned on in Settings ▸ Agents (or **Allow or
-Stop Agent Control** in the View menu or the palette), which opens the socket; turning it off closes it.
+only `control.json` says. Agent control is off until it is turned on in Settings ▸ Agents (or **Turn On Agent
+Control** in the View menu or the palette), which opens the socket; turning it off closes it.
 `agent.json` keeps the choice; `BARK_CONTROL=0` or `=1` turns it off or on for one launch without saving.
 When no Bark answers, `bark` says to turn agent control on; `bark launch` with it off opens Bark in front
 and says the same instead of waiting.
 
-**Getting `bark`.** Bark carries it in `Bark.app/Contents/Resources/bark` on macOS and
-`resources/bark(.exe)` in Windows and Linux installs. On macOS, **Install Command Line Tool…** (the View
-menu or the palette) links it to `/usr/local/bin/bark`, asking for an administrator's password when that
+**Getting `bark`.** The app carries it in `Bark.app/Contents/Resources/bark`. On macOS, **Install
+Command Line Tool…** (the View menu or the palette) links it to `/usr/local/bin/bark`, asking for an administrator's password when that
 folder is not yours to write, and offers to copy the command that gives Claude Code Bark's tools:
 `claude mcp add bark -- bark mcp`. Bark must be in Applications first, not run from its disk image. In this
 workspace, run it from source (`bun apps/cli/src/main.ts`) or build it (`bun run build` in `apps/cli`, to
@@ -55,8 +54,10 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   `mobile`, `mobile-small`, `mobile-landscape`, `tablet`, `tablet-landscape`, `laptop`, `desktop`,
   `desktop-wide` (also `iphone`, `ipad`, `macbook`), or sizes of your own. Each renders in a hidden
   offscreen window of the tab's session (so signed in) that emulates the device's viewport, pixel ratio,
-  touch and user agent before the page loads; they run side by side, about 400 ms for four. JPEG by
-  default at one image pixel per CSS pixel, or PNG or WebP; full pages are cut at `maxHeight`, or at 16384 image pixels, the most Chromium draws in one frame.
+  touch and user agent before the page loads; they run side by side, about 600 ms for four on the Rune
+  app (each device about 450 ms; Chromium took about 400 ms for all four). JPEG by default at one image
+  pixel per CSS pixel, or PNG; WebP only where the engine writes it, which WebKit does not. Full pages are
+  cut at `maxHeight`, or at 16384 image pixels.
 - **Styled shots**: `screenshot_styled` (`bark shot`) makes a picture to post rather than one to read: the
   shot in a frame, on a background, shadowed, on a canvas the size the place it is going shows best. With no
   options it is the tab in a browser window, with the page's host in its address bar and the bar in the
@@ -115,7 +116,7 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
       is only saved under a picture's name: `-o notes.txt` is refused, not written over.
 - **Code mode**: `run_code` (`bark run`, `bark mcp --code`) runs an agent's script with
   `bark.<request>(payload)` for every request, so opening, grouping and picturing twenty tabs is one call.
-  The script runs in Bark in a hidden sandboxed renderer whose own network is refused; each call is the
+  The script runs in Bark in a hidden page of its own, in memory, that loads nothing; each call is the
   agent's request, logged and asked about like any other. Pictures in what it returns come back as
   images. The MCP tool's description carries the API as TypeScript, made from the requests' schemas.
 - **Groups**: `group_create` and friends put tabs in a named, coloured group the sidebar draws as one
@@ -124,7 +125,9 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
 - **Refs** come from a snapshot and name one element of one page. They are never reused in a tab, so a ref
   from before a navigation fails with `StaleRef` instead of naming another element.
 - **Pages are read and acted on** from an isolated world and the tab's own DevTools protocol client, so no
-  debugging port is opened. A tab an agent acts on keeps rendering in the background.
+  debugging port is opened. A tab an agent acts on keeps rendering in the background. On the Rune app
+  that client is Chromium's own protocol in a Chromium tab, and WebKit's equivalents of the commands
+  agent control sends in a WebKit tab (see [below](#on-the-rune-app)).
 - **Frames**: a snapshot shows what is in every iframe, cross-origin and out-of-process ones too, indented
   under it, with refs that work like any other. `text` and `wait --text` read the main frame only.
 - **Asking first**: running JavaScript (`eval`), uploading files, typing into password or card fields
@@ -143,14 +146,57 @@ app `--app` or `BARK_APP` names, else the app that `bark` came with, else this w
   has Stop, which disconnects every agent. Every request is logged to `agent-log.ndjson` in the profile.
 - **[Bark mods](mods.md)** let an agent add live sidebar rows, palette links and site changes.
   Use `bark mcp --caps manage` for `mod_list`, `mod_save` and `mod_delete`. Each save or removal asks first. Allow Until Stopped covers later saves of the same mod that reach no further.
-- **Extension popups**: `bark popup <extension id>` opens an extension's toolbar popup over the active
+- **Extension popups** (not on the Rune app, which has no extensions yet): `bark popup <extension id>` opens an extension's toolbar popup over the active
   tab, as clicking its button does, and gives the popup an id that every page command takes as `--tab`
   (`bark --tab p6 snapshot -i`). `bark popups` lists the open ones, including those the user opened, and
   `bark close-popup p6` closes one. A popup an agent works in stays open when it loses focus, until the
   agent closes it, leaves it alone for ten minutes or the user presses Stop.
-- **Extension logs**: `bark extension-logs <extension id>` prints what the extension logged since Bark
+- **Extension logs** (likewise not on the Rune app): `bark extension-logs <extension id>` prints what the extension logged since Bark
   started, in its service worker, its own pages and the content scripts it put in pages, the newest 2000
   kept; `--level warning` leaves out the chatter and `-f` follows along. The MCP tool `extension_logs`
   takes `since`, the last `seq` it was given, to read what came after. A password manager's logs ask first.
 - **JavaScript dialogs** (`alert`, `confirm`, `prompt`) a click opens are reported in its status and
   answered with `bark dialog accept|dismiss`.
+
+## On the Rune app
+
+The Rune app serves agents as the Electron app did, through the same control server
+(`apps/shell/src/control`), in a tab of either engine.
+
+**A Chromium tab** speaks the DevTools protocol itself. Each command agent control sends goes down the
+native line to `bark-chromium` (`apps/shell/src/engine/chromium/devtools.ts`, natively `agent` in
+`apps/shell/native/chromium/src/lib.rs`), which hands it to the page's own DevTools agent
+(`send_dev_tools_message`), in the session of the frame it is for, and sends Chromium's answer back.
+While an agent drives the tab, the page's protocol events come back too (`Protocol` on the line), with
+their sessions, so out-of-process frames attach as they did in the Electron build. The page's DevTools
+agent is the one the shell's own requests use (scripts, snapshots, the media player): letting go turns
+off what agent control turned on in it (its frames' sessions, focus emulation) rather than detaching.
+A JavaScript dialog waits for `bark dialog` instead of showing as a sheet, and is answered through the
+callback CEF holds for it, until the agent lets go, when it shows. Input, screenshots of a background
+tab, `--full` and `upload` are Chromium's own.
+
+**A WebKit tab** has no such protocol, so the commands are done with what WebKit has instead
+(`apps/shell/src/engine/webkit/devtools.ts`, natively `apps/shell/native/webkit/Agent.swift`):
+
+- The page script runs in a `WKContentWorld` of Bark's own, in each frame through WebKit's frame tree,
+  so snapshots reach cross-origin frames as they did.
+- Clicks, keys and scrolling are `NSEvent`s sent to the page's view itself, and typing is an input
+  method's text: the page sees them as trusted, in a tab in the background too.
+- Screenshots are `takeSnapshot`s. A full page, or an element below the fold, makes the view as tall as
+  it needs for a moment and puts it back, scrolled where it was, as Chromium's `captureBeyondViewport`
+  does; a page with `100vh` sections lays out at that height while it is pictured.
+- A JavaScript dialog in a tab an agent drives waits for `bark dialog` instead of showing on the
+  window, until the agent lets go of the tab.
+- `upload` stages the files and clicks the input: its file panel is given them instead of opening.
+- Pictures are PNG or JPEG: asking for WebP fails, saying so.
+
+Devices, styled shots and `run_code` render in pages agent control makes for itself, which are WebKit's
+in either case (Chromium makes none: `automates` in `transport.ts`), in a hidden window off the screen.
+WebKit has no touch emulation, so a phone or tablet's page is told it has touch (`ontouchstart`,
+`maxTouchPoints`, `matchMedia` for a coarse pointer); CSS `@media (pointer: coarse)` still sees the Mac's
+pointer. A build with Chromium alone drives its tabs, and says those three are unavailable.
+
+Timings measured on an M5 Max against a local page, through the CLI, in a WebKit tab: `snapshot -i` about 130 ms, a screenshot of a
+background tab about 170 ms (a full page about 270 ms), four devices about 600 ms, a flat styled shot
+about half a second and one on a 3D device about two seconds. In a Chromium tab a screenshot takes about
+170 ms, and two devices about 500 ms.

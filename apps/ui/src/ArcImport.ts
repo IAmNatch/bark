@@ -10,6 +10,7 @@
  * Closed, it sinks away before it goes, as the other overlays do (`SiteControls.ts`): it keeps drawing
  * what it last showed, with `leaving` on its layer, and then tells the shell the overlay's view can go.
  */
+import { tinted } from "./presentation.ts"
 import {
 	ArcImport as ArcImportStage,
 	type ArcExtension,
@@ -37,11 +38,13 @@ import {
 	plural,
 	selectionOf,
 	signInsOf,
+	spaceTabsOf,
 	skippedLineOf,
 	STEP_LINES,
 } from "./arc-library.ts"
 import { Icon } from "./Icon.ts"
 import {
+	COVER,
 	Emblem,
 	EmptyLayer,
 	importFromArc,
@@ -62,6 +65,7 @@ const ArcImportMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	ClickedFavorites: {},
 	ClickedSpace: { id: Schema.String },
+	ClickedArchive: {},
 	ClickedSignIns: {},
 	ClickedExtensions: {},
 	ClickedExtension: { id: Schema.String },
@@ -84,8 +88,9 @@ const ArcImportModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** Everything comes along unless it is unticked, so the sheet keeps what was: whether the Favorites were, */
 	leftFavorites: Schema.Boolean,
-	/** and the ids of the spaces that were. */
+	/** the ids of the spaces that were, whether the Archive was, */
 	leftSpaces: Schema.Array(Schema.String),
+	leftArchive: Schema.Boolean,
 	/** whether the sign-ins were, and the ids of the extensions that were. */
 	leftCookies: Schema.Boolean,
 	leftExtensions: Schema.Array(Schema.String),
@@ -168,20 +173,26 @@ const glowOf = (model: ArcImportModel, library: ArcLibrary | null) => {
 		library === null
 			? []
 			: library.spaces
-					.filter((space) => space.pinned.length > 0 && !model.leftSpaces.includes(space.id))
+					.filter((space) => spaceTabsOf(space) > 0 && !model.leftSpaces.includes(space.id))
 					.flatMap((space) => space.colors.filter((color) => HEX_COLOR.test(color)).slice(0, 2))
 	return [...new Set(chosen), ...BARK_COLORS].slice(0, 4)
 }
+
+const SIGN_IN_COLORS = ["#2f8f7b", "#8fd0a2"] as const
+const ARCHIVE_COLORS = ["#8a6d4b", "#d2b48c"] as const
+const EXTENSION_COLORS = ["#5867d8", "#a48df0"] as const
 
 const FAVORITE_TILES = 12
 const SPACE_TILES = 5
 
 const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<ArcItem>) =>
-	h.button
-		.key("favorites")
-		.class("arc-card arc-favorites")
-		.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) })
-		.style({ "--arc-from": "var(--cedar)", "--arc-to": "var(--amber)", "--arc-ink": LIGHT_INK })
+	tinted(
+		h.button
+			.key("favorites")
+			.class("arc-card arc-favorites")
+			.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) }),
+		COVER,
+	)
 		.on("click", ArcImportMessage.ClickedFavorites())
 		.children(
 			h.span.class("arc-swatch").children(Icon(h, "star")),
@@ -195,26 +206,23 @@ const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<Arc
 			Tiles(h, favorites, FAVORITE_TILES, "arc"),
 		)
 
-const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) => {
-	const empty = space.pinned.length === 0
+const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
+	const empty = spaceTabsOf(space) === 0
 	const colors = colorsOf(space)
 	const folders = folderCountOf(space)
-	return h.button
-		.key(space.id)
-		.class("arc-card arc-space")
-		.attrs({
-			type: "button",
-			"aria-pressed": String(!empty && !model.leftSpaces.includes(space.id)),
-			title: space.title,
-		})
-		.disabled(empty)
-		.style({
-			"--arc-from": colors.from,
-			"--arc-to": colors.to,
-			"--arc-ink": colors.ink,
-			"--arc-paper": colors.ink === DARK_INK ? "white" : "black",
-			"--arc-index": String(Math.min(index, 10)),
-		})
+	const paper = colors.ink === DARK_INK ? "white" : "black"
+	return tinted(
+		h.button
+			.key(space.id)
+			.class("arc-card arc-space")
+			.attrs({
+				type: "button",
+				"aria-pressed": String(!empty && !model.leftSpaces.includes(space.id)),
+				title: space.title,
+			})
+			.disabled(empty),
+		[colors.from, colors.to, colors.ink, paper],
+	)
 		.on("click", ArcImportMessage.ClickedSpace({ id: space.id }))
 		.children(
 			h.span
@@ -229,24 +237,58 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace, index: number) 
 						.class("arc-card-meta")
 						.children(
 							empty
-								? "Nothing pinned"
+								? "No tabs"
 								: [
-										plural(space.pinned.length, "pinned tab", "pinned tabs"),
-										folders > 0 && ` · ${plural(folders, "folder", "folders")}`,
-									],
+										space.pinned.length > 0
+											? plural(space.pinned.length, "pinned tab", "pinned tabs")
+											: "",
+										folders > 0 ? plural(folders, "folder", "folders") : "",
+										space.today.length > 0
+											? plural(space.today.length, "Today tab", "Today tabs")
+											: "",
+									]
+										.filter((part) => part !== "")
+										.join(" · "),
 						),
 				),
-			Tiles(h, space.pinned, SPACE_TILES, "arc"),
+			Tiles(h, [...space.pinned, ...space.today], SPACE_TILES, "arc"),
 			Tick(h),
 		)
 }
 
+/** Arc's Archive: its archived tabs, which go to the Archive of the profile their space goes to. */
+const ArchiveCard = (h: H, model: ArcImportModel, archived: number) =>
+	tinted(
+		h.button
+			.key("archive")
+			.class("arc-card arc-archive")
+			.attrs({ type: "button", "aria-pressed": String(!model.leftArchive) }),
+		ARCHIVE_COLORS,
+	)
+		.on("click", ArcImportMessage.ClickedArchive())
+		.children(
+			h.span.class("arc-swatch").children(Icon(h, "archive")),
+			h.span
+				.class("arc-card-text")
+				.children(
+					h.span.class("arc-card-title").children("Archive"),
+					h.span
+						.class("arc-card-meta")
+						.children(
+							`${plural(archived, "archived tab", "archived tabs")}, to find again later`,
+						),
+				),
+			Tick(h),
+		)
+
 const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
-	h.button
-		.key("sign-ins")
-		.class("arc-card arc-signins")
-		.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) })
-		.style({ "--arc-from": "#2f8f7b", "--arc-to": "#8fd0a2", "--arc-ink": LIGHT_INK })
+	tinted(
+		h.button
+			.key("sign-ins")
+			.class("arc-card arc-signins")
+			.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) }),
+		SIGN_IN_COLORS,
+	)
 		.on("click", ArcImportMessage.ClickedSignIns())
 		.children(
 			h.span.class("arc-swatch").children(Icon(h, "key")),
@@ -279,13 +321,14 @@ const ExtensionChip = (h: H, model: ArcImportModel, extension: ArcExtension) => 
 		.disabled(extension.installed)
 		.on("click", ArcImportMessage.ClickedExtension({ id: extension.id }))
 		.children(
-			h.span
-				.class("arc-tile")
-				.children(
-					extension.icon === null
-						? h.span.class("arc-tile-letter").children(initialOf(extension.name) ?? "·")
-						: h.img.attrs({ src: extension.icon, alt: "", draggable: "false" }),
-				),
+			h.span.class("arc-tile").children(
+				extension.icon === null
+					? h.span
+							.class("arc-tile-letter")
+							.attr("aria-hidden", "true")
+							.children(initialOf(extension.name) ?? "·")
+					: h.img.attrs({ src: extension.icon, alt: "", draggable: "false" }),
+			),
 			h.span.class("arc-chip-name").children(extension.name),
 			h.span.class("arc-chip-mark").attr("aria-hidden", "true").children(Icon(h, "check")),
 		)
@@ -300,44 +343,45 @@ const ExtensionsCard = (h: H, model: ArcImportModel, extensions: ReadonlyArray<A
 	const chosen = open.filter((extension) => !model.leftExtensions.includes(extension.id))
 	const installed = extensions.length - open.length
 	const pressed = chosen.length === 0 ? "false" : chosen.length === open.length ? "true" : "mixed"
-	return h.div
-		.key("extensions")
-		.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off")
-		.style({ "--arc-from": "#5867d8", "--arc-to": "#a48df0", "--arc-ink": LIGHT_INK })
-		.children(
-			h.button
-				.class("arc-card-head")
-				.attrs({ type: "button", "aria-pressed": open.length === 0 ? undefined : pressed })
-				.disabled(open.length === 0)
-				.on("click", ArcImportMessage.ClickedExtensions())
-				.children(
-					h.span.class("arc-swatch").children(Icon(h, "puzzle")),
-					h.span
-						.class("arc-card-text")
-						.children(
-							h.span.class("arc-card-title").children("Extensions"),
-							h.span
-								.class("arc-card-meta")
-								.children(
-									open.length === 0
-										? "All already in Bark"
-										: [
-												pressed === "mixed"
-													? `${chosen.length} of ${plural(open.length, "extension", "extensions")}`
-													: `${plural(open.length, "extension", "extensions")} from the Chrome Web Store`,
-												installed > 0 &&
-													pressed === "mixed" &&
-													` · ${installed} already in Bark`,
-											],
-								),
-						),
-					Tick(h, pressed === "mixed"),
-				),
-			h.div
-				.class("arc-chips")
-				.attrs({ role: "group", "aria-label": "Extensions" })
-				.children(extensions.map((extension) => ExtensionChip(h, model, extension))),
-		)
+	return tinted(
+		h.div
+			.key("extensions")
+			.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off"),
+		EXTENSION_COLORS,
+	).children(
+		h.button
+			.class("arc-card-head")
+			.attrs({ type: "button", "aria-pressed": open.length === 0 ? undefined : pressed })
+			.disabled(open.length === 0)
+			.on("click", ArcImportMessage.ClickedExtensions())
+			.children(
+				h.span.class("arc-swatch").children(Icon(h, "puzzle")),
+				h.span
+					.class("arc-card-text")
+					.children(
+						h.span.class("arc-card-title").children("Extensions"),
+						h.span
+							.class("arc-card-meta")
+							.children(
+								open.length === 0
+									? "All already in Bark"
+									: [
+											pressed === "mixed"
+												? `${chosen.length} of ${plural(open.length, "extension", "extensions")}`
+												: `${plural(open.length, "extension", "extensions")} from the Chrome Web Store`,
+											installed > 0 &&
+												pressed === "mixed" &&
+												` · ${installed} already in Bark`,
+										],
+							),
+					),
+				Tick(h, pressed === "mixed"),
+			),
+		h.div
+			.class("arc-chips")
+			.attrs({ role: "group", "aria-label": "Extensions" })
+			.children(extensions.map((extension) => ExtensionChip(h, model, extension))),
+	)
 }
 
 const {
@@ -371,9 +415,10 @@ const Ready = (h: H, model: ArcImportModel, library: ArcLibrary) => {
 			.children(
 				library.favorites.length > 0 && FavoritesCard(h, model, library.favorites),
 				library.spaces.length > 0 && h.h2.key("spaces").class("arc-label").children("Spaces"),
-				library.spaces.map((space, index) => SpaceCard(h, model, space, index)),
-				(signIns !== null || library.extensions.length > 0) &&
+				library.spaces.map((space) => SpaceCard(h, model, space)),
+				(library.archived > 0 || signIns !== null || library.extensions.length > 0) &&
 					h.h2.key("profile").class("arc-label").children("Also from Arc"),
+				library.archived > 0 && ArchiveCard(h, model, library.archived),
 				signIns !== null && SignInsCard(h, model, signIns.sites),
 				library.extensions.length > 0 && ExtensionsCard(h, model, library.extensions),
 			),
@@ -410,9 +455,7 @@ const Importing = (h: H, step: ArcImportStep, finished: number, total: number) =
 				})
 				.children(
 					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("arc-bar-fill").style({
-						transform: `translateX(${(Math.max(fraction, 0.04) - 1) * 100}%)`,
-					}),
+					h.span.class("arc-bar-fill").attr("data-fraction", String(Math.max(fraction, 0.04))),
 				),
 			h.p
 				.class("arc-step")
@@ -541,6 +584,7 @@ const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { sta
 			leaving: null,
 			leftFavorites: false,
 			leftSpaces: [],
+			leftArchive: false,
 			leftCookies: false,
 			leftExtensions: [],
 			importing: false,
@@ -554,7 +598,7 @@ const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { sta
 			? $.evolve({ browser: state }).viewTransition(["arc"])
 			: $.evolve({ browser: state })
 	}
-	// The sheet grows or shrinks to what it shows next rather than jumping (`arc` in `styles.css`).
+	// The sheet grows or shrinks to what it shows next rather than jumping (the `arc` view transition).
 	return $.evolve({ browser: state, importing: false }).viewTransition(["arc"]).run(focusSheet)
 })
 
@@ -572,6 +616,7 @@ const ArcImportNoDeps = ArcImportDef.make({
 		leaving: null,
 		leftFavorites: false,
 		leftSpaces: [],
+		leftArchive: false,
 		leftCookies: false,
 		leftExtensions: [],
 		importing: false,
@@ -586,6 +631,7 @@ const ArcImportNoDeps = ArcImportDef.make({
 						leftSpaces: (left) =>
 							left.includes(id) ? left.filter((each) => each !== id) : [...left, id],
 					}),
+		ClickedArchive: ($) => ($.model.importing ? $.model : $.evolve({ leftArchive: (left) => !left })),
 		ClickedSignIns: ($) => ($.model.importing ? $.model : $.evolve({ leftCookies: (left) => !left })),
 		ClickedExtensions: ($) => {
 			const library = libraryOf($.model.browser)

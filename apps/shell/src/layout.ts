@@ -1,10 +1,18 @@
+import { Match } from "effect"
 import {
+	alongSplit,
 	CONTENT_INSET,
+	LINK_PREVIEW_HEIGHT,
+	LINK_PREVIEW_INSET,
+	LINK_PREVIEW_PADDING,
+	type LinkPreview,
+	linkPreviewWords,
 	PEEK_HEADER_HEIGHT,
 	paneSpans,
 	SIDE_PANEL_HEADER_HEIGHT,
 	SIDE_PANEL_WIDTH,
 	SPLIT_GAP,
+	type SplitOrientation,
 	type WindowButtons,
 } from "@bark/protocol"
 
@@ -32,17 +40,39 @@ export interface Bounds {
 /**
  * Where the active tab sits in a window of this content size when its left edge is at `left`: the
  * sidebar's width when it shows, the inset when it is hidden, and in between while it animates. Its top
- * is at `top`, under the top bar when there is one (`pageTopOf`).
+ * is at `top`, under the top bar when there is one (`pageTopOf`). Square (`squarePage`), it runs to the
+ * window's right and bottom edges.
  */
-export const tabBounds = (width: number, height: number, left: number, top: number): Bounds => {
+export const tabBounds = (
+	width: number,
+	height: number,
+	left: number,
+	top: number,
+	inset: number = CONTENT_INSET,
+): Bounds => {
 	const x = Math.round(left)
 	return {
 		x,
 		y: top,
-		width: Math.max(0, width - x - CONTENT_INSET),
-		height: Math.max(0, height - top - CONTENT_INSET),
+		width: Math.max(0, width - x - inset),
+		height: Math.max(0, height - top - inset),
 	}
 }
+
+/** A tab's page's corners, within the window's inset. */
+export const PAGE_RADIUS = 10
+
+/**
+ * In full screen with the sidebar hidden, the page fills the screen, square, as Arc's does: no inset
+ * around it, and no rounded corners. Under a top bar it still starts below the bar.
+ */
+export const squarePage = (fullScreen: boolean, sidebarVisible: boolean) => fullScreen && !sidebarVisible
+
+/** Where the page's left edge rests with the sidebar hidden: at the screen's edge in full screen. */
+export const hiddenLeft = (fullScreen: boolean) => (fullScreen ? 0 : CONTENT_INSET)
+
+/** The page's top, given the address bar's (`pageTopOf`): square, the inset above it goes. */
+export const squareTop = (top: number, square: boolean) => (square && top === CONTENT_INSET ? 0 : top)
 
 /**
  * The page's place `area` shared with an extension's side panel, docked at its right, `SIDE_PANEL_WIDTH`
@@ -115,6 +145,25 @@ export const toastBounds = (tab: Bounds): Bounds => {
 		width,
 		height,
 	}
+}
+
+/** About how wide a character of the link preview's 12 point medium text is, to fit its view around it. */
+const LINK_PREVIEW_CHARACTER = 7
+
+/**
+ * Where the overlay's view goes while it draws the link preview, on a host that does not draw it itself:
+ * just around the capsule in the bottom left corner of the page it is over, so the rest of the page keeps
+ * the pointer. Its words are measured roughly, and the capsule cuts them short in the middle where the
+ * page is too narrow for them.
+ */
+export const linkPreviewBounds = (preview: LinkPreview): Bounds => {
+	const { lead, emphasis, trail } = linkPreviewWords(preview)
+	const { frame } = preview
+	const words = (lead.length + emphasis.length + trail.length) * LINK_PREVIEW_CHARACTER
+	const room = Math.max(0, frame.width - LINK_PREVIEW_INSET * 2)
+	const width = Math.min(room, words + LINK_PREVIEW_PADDING * 2) + LINK_PREVIEW_INSET * 2
+	const height = LINK_PREVIEW_HEIGHT + LINK_PREVIEW_INSET * 2
+	return { x: frame.x, y: frame.y + frame.height - height, width: Math.round(width), height }
 }
 
 /** The zoom readout's size in CSS pixels, as `.toast.zoom` in the UI's `styles.css` draws it at its widest. */
@@ -207,16 +256,38 @@ export const littleArcGrowth = (
 })
 
 /**
- * Where each pane of a split sits in the page's `area`, left to right, by its share of the width: the
- * same boxes the UI draws the dividers and the focused pane's ring between (`.split-panes`).
+ * Where each pane of a split sits in the page's `area`, by its share of the length: left to right in a
+ * `Horizontal` split, top to bottom in a `Vertical` one. The same boxes the UI draws the dividers and the
+ * focused pane's ring between (`.split-panes`).
  */
-export const splitBounds = (area: Bounds, sizes: ReadonlyArray<number>): Array<Bounds> =>
-	paneSpans(area.x, area.width, sizes, SPLIT_GAP).map(({ x, width }) => ({
-		x,
-		y: area.y,
-		width,
-		height: area.height,
-	}))
+export const splitBounds = (
+	area: Bounds,
+	sizes: ReadonlyArray<number>,
+	orientation: SplitOrientation,
+): Array<Bounds> =>
+	Match.value(orientation).pipe(
+		Match.when("Horizontal", () =>
+			paneSpans(area.x, area.width, sizes, SPLIT_GAP).map(({ x, width }) => ({
+				x,
+				y: area.y,
+				width,
+				height: area.height,
+			})),
+		),
+		Match.when("Vertical", () =>
+			paneSpans(area.y, area.height, sizes, SPLIT_GAP).map(({ x: y, width: height }) => ({
+				x: area.x,
+				y,
+				width: area.width,
+				height,
+			})),
+		),
+		Match.exhaustive,
+	)
+
+/** The length a split's panes share along it in the page's `area`: its width or height, less the gaps. */
+export const splitRoom = (area: Bounds, count: number, orientation: SplitOrientation): number =>
+	Math.max(0, alongSplit(orientation, area.width, area.height) - SPLIT_GAP * Math.max(0, count - 1))
 
 /**
  * CSS's `cubic-bezier(x1, y1, x2, y2)` as a function of time in [0, 1], so the shell can move the tab on

@@ -18,7 +18,6 @@ import {
 	DownloadId,
 	downloadProgress,
 	isActive,
-	type Rect,
 	ShellCommand,
 	thumbnailUrl,
 } from "@bark/protocol"
@@ -27,11 +26,10 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { detailOf, kindOf } from "./download-text.ts"
 import { type Glyph, Icon } from "./Icon.ts"
-import { isMac } from "./keys.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { shownTheme, themeStyle } from "./theme.ts"
+import { NativeClass, DRAG_HANDLE } from "./native-contract.ts"
 
 /** How many the peek shows; the big view shows them all. */
 const PEEK_COUNT = 5
@@ -60,7 +58,7 @@ const DownloadsMessage = UiSchema.TaggedEnum({
 	ClickedCancel: { id: DownloadId },
 	ClickedRetry: { id: DownloadId },
 	DraggedDownload: { id: DownloadId },
-	RightClickedDownload: { id: DownloadId },
+	RightClickedDownload: { id: DownloadId, x: Schema.Finite, y: Schema.Finite },
 })
 type DownloadsMessage = typeof DownloadsMessage.Type
 
@@ -113,7 +111,7 @@ const Thumbnail = (h: H, download: Download, size: number) => {
 			isActive(download) &&
 				h.span
 					.class("dl-ring", progress === null && "indeterminate")
-					.style({ "--progress": `${(progress ?? 0.25) * 360}deg` }),
+					.attr("data-progress", String(progress ?? 0.25)),
 		)
 }
 
@@ -125,7 +123,7 @@ const RoundButton = (h: H, glyph: Glyph, label: string, message: DownloadsMessag
 		.children(Icon(h, glyph))
 
 /** What every download is, in either view: open it, drag it out, or right-click it. */
-const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile", mac: boolean) => {
+const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile", reveal: string) => {
 	const active = isActive(download)
 	const failed = download.state === "Cancelled" || download.state === "Interrupted"
 	const progress = downloadProgress(download)
@@ -133,26 +131,26 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 		.class(`dl-${kind}`, active && "active", failed && "failed")
 		.attrs({ draggable: "true" })
 		.on("dragstart", DownloadsMessage.DraggedDownload({ id: download.id }), { preventDefault: true })
-		.on("contextmenu", DownloadsMessage.RightClickedDownload({ id: download.id }), {
+		.on("contextmenu", ({ x, y }) => DownloadsMessage.RightClickedDownload({ id: download.id, x, y }), {
 			preventDefault: true,
 		})
 		.children(
 			h.button
 				.class("dl-open")
+				.attrs(DRAG_HANDLE)
 				.attrs({ title: download.name })
 				.on("click", DownloadsMessage.ClickedDownload({ id: download.id }))
 				.children(
 					Thumbnail(h, download, kind === "row" ? PEEK_THUMBNAIL : TILE_THUMBNAIL),
-					h.span
-						.class("dl-text")
-						.children(
-							h.span.class("dl-name").children(download.name),
-							h.span.class("dl-detail").children(detailOf(download, now)),
-							active &&
-								h.span
-									.class("dl-bar", progress === null && "indeterminate")
-									.children(h.span.style({ width: `${(progress ?? 0.3) * 100}%` })),
-						),
+					h.span.class("dl-text").children(
+						h.span.class("dl-name").children(download.name),
+						h.span.class("dl-detail").children(detailOf(download, now)),
+						active &&
+							h.span
+								.class("dl-bar", progress === null && "indeterminate")
+								.attr("data-progress", String((progress ?? 0) * 100))
+								.children(h.span.class("dl-bar-fill")),
+					),
 				),
 			active
 				? RoundButton(
@@ -163,12 +161,7 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 					)
 				: canRetry(download)
 					? RoundButton(h, "reload", "Retry", DownloadsMessage.ClickedRetry({ id: download.id }))
-					: RoundButton(
-							h,
-							"search",
-							mac ? "Show in Finder" : "Show in Folder",
-							DownloadsMessage.ClickedReveal({ id: download.id }),
-						),
+					: RoundButton(h, "search", reveal, DownloadsMessage.ClickedReveal({ id: download.id })),
 		)
 }
 
@@ -177,11 +170,12 @@ const Empty = (h: H) =>
 
 const Peek = (h: H, browser: BrowserState, now: number) => {
 	const shown = browser.downloads.slice(0, PEEK_COUNT)
-	const mac = isMac(browser)
 	return [
 		shown.length === 0
 			? Empty(h)
-			: h.ul.class("dl-list").children(shown.map((each) => DownloadItem(h, each, now, "row", mac))),
+			: h.ul
+					.class("dl-list")
+					.children(shown.map((each) => DownloadItem(h, each, now, "row", browser.revealLabel))),
 		h.footer.class("dl-peek-footer").children(
 			h.button
 				.class("dl-show-all")
@@ -197,7 +191,6 @@ const Peek = (h: H, browser: BrowserState, now: number) => {
 }
 
 const Big = (h: H, browser: BrowserState, now: number) => {
-	const mac = isMac(browser)
 	return [
 		h.header
 			.class("dl-header")
@@ -215,21 +208,19 @@ const Big = (h: H, browser: BrowserState, now: number) => {
 			? Empty(h)
 			: h.ul
 					.class("dl-grid")
-					.children(browser.downloads.map((each) => DownloadItem(h, each, now, "tile", mac))),
+					.children(
+						browser.downloads.map((each) =>
+							DownloadItem(h, each, now, "tile", browser.revealLabel),
+						),
+					),
 	]
 }
 
 /** The bucket's stand-in over the sidebar's own, which the overlay's view covers while the card is up. */
-const Bucket = (h: H, anchor: Rect) =>
+const Bucket = (h: H) =>
 	h.button
 		.class("dl-bucket")
 		.attrs({ "aria-label": "Downloads", title: "Downloads" })
-		.style({
-			left: `${anchor.x}px`,
-			top: `${anchor.y}px`,
-			width: `${anchor.width}px`,
-			height: `${anchor.height}px`,
-		})
 		.on("mouseenter", DownloadsMessage.EnteredCard())
 		.on("mouseleave", DownloadsMessage.LeftCard())
 		.on("click", DownloadsMessage.ClickedBucket())
@@ -243,12 +234,15 @@ const DownloadsNoDeps = DownloadsDef.make({
 			// Open, or opened again mid-exit, which turns the exit around from wherever it got to. A peek
 			// opens because the pointer is on the bucket.
 			if (openOf(state) !== null) {
-				return $.evolve({
+				const next = $.evolve({
 					browser: state,
 					leaving: null,
 					now,
 					hovered: wasOpen ? $.model.hovered : true,
 				})
+				// A row's menu held the peek open; once it goes, a pointer that left is waited on again.
+				const menuWent = $.model.browser?.menu != null && state.menu === null
+				return menuWent && !$.model.hovered ? next.run(WaitToClose.make({})) : next
 			}
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser, now }).run(
@@ -259,7 +253,9 @@ const DownloadsNoDeps = DownloadsDef.make({
 		EnteredCard: ($) => $.evolve({ hovered: true }),
 		LeftCard: ($) => $.evolve({ hovered: false }).run(WaitToClose.make({})),
 		CompletedWaitToClose: ($) =>
-			openOf($.model.browser)?.expanded === false && !$.model.hovered ? $.run(closeOverlay) : $.model,
+			openOf($.model.browser)?.expanded === false && !$.model.hovered && $.model.browser?.menu === null
+				? $.run(closeOverlay)
+				: $.model,
 		PressedOutside: ($) => {
 			if (openOf($.model.browser) !== null) return $.run(closeOverlay)
 			// A press while it animates away is meant for the page: the exit ends now, so the next one lands.
@@ -299,7 +295,8 @@ const DownloadsNoDeps = DownloadsDef.make({
 		ClickedCancel: ($, { id }) => $.run(send(ShellCommand.cases.CancelDownload.make({ id }))),
 		ClickedRetry: ($, { id }) => $.run(send(ShellCommand.cases.RetryDownload.make({ id }))),
 		DraggedDownload: ($, { id }) => $.run(send(ShellCommand.cases.DragDownload.make({ id }))),
-		RightClickedDownload: ($, { id }) => $.run(send(ShellCommand.cases.ShowDownloadMenu.make({ id }))),
+		RightClickedDownload: ($, { id, x, y }) =>
+			$.run(send(ShellCommand.cases.ShowDownloadMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
 	},
 	subscriptions: ({ model }) => [
 		Subscription.make(
@@ -313,7 +310,9 @@ const DownloadsNoDeps = DownloadsDef.make({
 				),
 			),
 		),
+		// A row's menu open over the card takes Escape for itself.
 		openOf(model.browser) !== null &&
+			model.browser?.menu === null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>
 				key === "Escape" ? DownloadsMessage.PressedEscape() : undefined,
 			),
@@ -325,27 +324,20 @@ const DownloadsNoDeps = DownloadsDef.make({
 		if (browser === null || open === null) return h.div.class("dl-layer")
 		const peek = !open.expanded
 		const shown = Math.min(PEEK_COUNT, browser.downloads.length)
-		return h.div
-			.class("dl-layer", open.expanded && "expanded", leaving && "leaving")
-			.style({
-				...themeStyle(shownTheme(browser).backdrop),
-				// The peek is as wide as the sidebar it lies over.
-				"--sidebar-width": `${browser.sidebarWidth}px`,
-			})
-			.children(
-				h.div
-					.class("dl-outside")
-					.on("pointerdown", DownloadsMessage.PressedOutside())
-					.on("mouseenter", DownloadsMessage.LeftCard()),
-				open.anchor !== null && Bucket(h, open.anchor),
-				h.div
-					.class("dl-card", peek ? "peek" : "big")
-					.attrs({ role: "dialog", "aria-label": "Downloads" })
-					.style(peek ? { height: `${peekHeight(shown)}px` } : {})
-					.on("mouseenter", DownloadsMessage.EnteredCard())
-					.on("mouseleave", DownloadsMessage.LeftCard())
-					.children(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)),
-			)
+		return h.div.class("dl-layer", open.expanded && "expanded", leaving && NativeClass.leaving).children(
+			h.div
+				.class(NativeClass.dlOutside)
+				.on("pointerdown", DownloadsMessage.PressedOutside())
+				.on("mouseenter", DownloadsMessage.LeftCard()),
+			open.anchor !== null && Bucket(h),
+			h.div
+				.class(NativeClass.dlCard, peek ? "peek" : "big")
+				.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
+				.attrs({ role: "dialog", "aria-label": "Downloads" })
+				.on("mouseenter", DownloadsMessage.EnteredCard())
+				.on("mouseleave", DownloadsMessage.LeftCard())
+				.children(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)),
+		)
 	},
 })
 

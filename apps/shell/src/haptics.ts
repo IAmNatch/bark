@@ -3,6 +3,8 @@
  * built next to `main.js`) plays a pattern for each line it reads. It starts with the layer and is fed
  * from a queue, so playing one never waits. On a Mac without the helper, or off macOS, nothing plays.
  */
+import { appDirectory } from "./app-directory.ts"
+import { headless } from "./env.ts"
 import type { HapticPattern } from "@bark/protocol"
 import { Context, Effect, Layer, Match, Queue, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -13,7 +15,7 @@ import { join, sep } from "node:path"
  * In a release `main.js` is inside `app.asar`, and the helper is kept out of it, in `app.asar.unpacked`
  * (`scripts/pack-mac.sh`): Electron reads files in an archive, but only a real file can be spawned.
  */
-const HELPER = join(import.meta.dirname, "haptics").replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
+const HELPER = join(appDirectory, "haptics").replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
 
 /** A drag plays many ticks a second; past this many waiting, the oldest are dropped, as they are late. */
 const BACKLOG = 4
@@ -32,7 +34,8 @@ export class Haptics extends Context.Service<Haptics>()("bark/Haptics", {
 		const queue = yield* Queue.sliding<HapticPattern>(BACKLOG)
 		const encoder = new TextEncoder()
 
-		if (process.platform === "darwin") {
+		// A headless run is beside a person's work, whose trackpad it leaves alone.
+		if (process.platform === "darwin" && !headless) {
 			yield* spawner
 				.exitCode(
 					ChildProcess.make(HELPER, [], {

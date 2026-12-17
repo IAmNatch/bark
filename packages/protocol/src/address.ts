@@ -75,7 +75,11 @@ export const searchEngineLabel = (engine: SearchEngine): string =>
 
 /** Where a search for `text` goes with `engine`. */
 export const searchUrl = (engine: SearchEngine, text: string): string =>
-	templateOf(engine).replaceAll("%s", encodeURIComponent(text.trim()))
+	templateOf(engine).replaceAll("%s", () => encodeURIComponent(wellFormed(text.trim())))
+
+/** `text` with each lone surrogate, which `encodeURIComponent` throws on, as U+FFFD. */
+export const wellFormed = (text: string): string =>
+	text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD")
 
 /**
  * Script in an address, which a typed or pasted one must never run: `javascript://x%0Aalert(1)` reads as
@@ -85,7 +89,10 @@ const SCRIPT = /^(javascript|vbscript):/i
 
 /** `https://…`, `chrome-extension://…`, or a scheme with no authority (`about:`, `data:`, `mailto:`). */
 const SCHEME = /^([a-z][a-z0-9+.-]*:\/\/|(about|data|mailto|blob|view-source):)/i
-const HOST_LIKE = /^(localhost|[\w-]+(\.[\w-]+)+|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i
+/** An address with an authority but no host in it (`https://`, `http:///x`): `file:///` alone may have none. */
+const NO_HOST = /^(?!file:)[a-z][a-z0-9+.-]*:\/\/([/?#]|$)/i
+/** A host, its labels in any script (`münchen.de`, `例え.jp`), with a port and a path or not. */
+const HOST_LIKE = /^(localhost|[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)+|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/iu
 
 /**
  * The types a typed or pasted `data:` URL may open as: pictures, sound, video, plain text and PDFs. A
@@ -120,7 +127,8 @@ export const resolveInput = (input: string, engine: SearchEngine): string => {
 	if (text === "") return "about:blank"
 	const url = parsedText(text)
 	if (SCRIPT.test(url)) return searchUrl(engine, text)
-	if (SCHEME.test(url) && !url.includes(" ")) {
+	// A scheme with nothing a URL can be made of after it (`https://`) is text to search for.
+	if (SCHEME.test(url) && !url.includes(" ") && !NO_HOST.test(url)) {
 		const data = url.slice(0, "data:".length).toLowerCase() === "data:"
 		if (!data || SAFE_DATA.test(dataTypeOf(url))) return url
 		return searchUrl(engine, text)
@@ -131,3 +139,10 @@ export const resolveInput = (input: string, engine: SearchEngine): string => {
 	}
 	return searchUrl(engine, text)
 }
+
+/**
+ * Whether what was typed opened as an address rather than a search: `linear.app pricing` is a search, even
+ * though the search's own address has `linear.app` in it.
+ */
+export const resolvesToAddress = (input: string, engine: SearchEngine) =>
+	resolveInput(input, engine) !== searchUrl(engine, input.trim())
