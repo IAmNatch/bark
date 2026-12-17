@@ -13,7 +13,7 @@ chromium	DownloadHandler.on_before_download	trial checkDownloads; play apps/ui/s
 chromium	DownloadHandler.on_download_updated	trial checkDownloads	hidden	a download's progress, its end and its failure
 chromium	FindHandler.on_find_result	trial checkPages	hidden	Find in page: its count and its active match
 chromium	FocusHandler.on_got_focus	trial checkPageKeys	hidden	a page taking the keyboard from a click
-chromium	JsdialogHandler.on_before_unload_dialog	gap: a tab's close disposes its page at once (portable view.ts drops close's askFirst), so the dialog never shows; checkLeavePage checks only that the page's handler runs and its tab goes	-	"Leave this page?" before a page that asks (beforeunload) is closed
+chromium	JsdialogHandler.on_before_unload_dialog	trial checkLeavePage	hidden	"Leave this page?" before a page that asks (beforeunload) is closed
 chromium	JsdialogHandler.on_jsdialog	trial checkPages; trial checkAgent	hidden	alert, confirm and prompt, as a sheet over the window
 chromium	JsdialogHandler.on_reset_dialog_state	gap: no check navigates or closes a page while its dialog shows	-	a page's dialogs dropped as it goes
 chromium	KeyboardHandler.on_pre_key_event	gap: Linux and Windows only, where no trial check types a key yet; macOS takes keys in AppKit (checkPageKeys)	-	a key before the page sees it: Bark's shortcuts

@@ -141,6 +141,12 @@ const KNOWN_LINES: ReadonlyArray<RegExp> = [
 	/:ERROR:base\/process\/process_mac\.cc\(?\d*\)?:?\d*\] task_policy_set TASK_(CATEGORY|SUPPRESSION)_POLICY/,
 	// Chrome's in-product help, which CEF's browser never initialises.
 	/:ERROR:chrome\/browser\/ui\/views\/user_education\/.*IPH will not be shown/,
+	// Chromium's on-device AI service, which it starts by itself a few minutes in to rate the Mac (no page
+	// asks for it, and Bark downloads no model): on a Mac with no GPU it can use, as CI's, it says so.
+	/:ERROR:services\/on_device_model\/ml\/gpu_blocklist\.cc\(?\d*\)?:?\d*\] Unable to get gpu adapter/,
+	/:ERROR:services\/on_device_model\/public\/cpp\/service_client\.cc\(?\d*\)?:?\d*\] Unexpected on_device_model service disconnect; reason: \d+, description: Error loading backend/,
+	// The renderer the crash check ends itself, as it is asked to (`chrome://kill`, `trial/pages.ts`).
+	/:ERROR:third_party\/blink\/common\/chrome_debug_urls\.cc\(?\d*\)?:?\d*\] Intentionally terminating current process because user navigated to chrome:\/\/kill\//,
 ]
 
 /**
@@ -152,6 +158,8 @@ const LASTING_HELPERS: ReadonlyArray<RegExp> = [
 	/ utility audio\.mojom\.AudioService$/,
 	// Started by the first page that asks for a camera, and kept for the next.
 	/ utility video_capture\.mojom\.VideoCaptureService$/,
+	// Started by Chromium itself a few minutes in, to rate the Mac for on-device AI, and kept until idle.
+	/ utility on_device_model\.mojom\.OnDeviceModelService$/,
 	// WebKit's one networking and one GPU process, started by the first page that needs them (the Widevine
 	// handoff's, in a Chromium run) and kept for the app's life. Its web content processes are counted.
 	/^com\.apple\.WebKit\.(Networking|GPU)$/,

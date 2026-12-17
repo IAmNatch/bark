@@ -6,7 +6,7 @@
  * which names the test that covers it or says why none does:
  *
  *     trial checkPages                       a check of the trial run (`apps/shell/src/engine/trial`)
- *     smoke "what it logs"                   a step of the smoke run in `apps/shell/src/rune/Rune.ts`
+ *     smoke "what it logs"                   a step of the smoke run in `apps/shell/src/smoke/RuneSmoke.ts`
  *     play apps/ui/src/Downloads.play.test.ts::name   an Effect UI Play test
  *     rune apps/ui/src/rune/x.test.ts::name  a Rune flow
  *     unit apps/shell/src/x.test.ts::name    a unit test
@@ -182,10 +182,10 @@ export const problems = (rows: ReadonlyArray<Row>, sources: Sources) => {
 }
 
 const TRIAL = "apps/shell/src/engine/trial"
-const RUNE = "apps/shell/src/rune/Rune.ts"
+const RUNE = "apps/shell/src/smoke/RuneSmoke.ts"
 const TRIAL_FILES = ["agent.ts", "downloads.ts", "pages.ts", "features.ts"]
 
-/** Where Rune.ts reaches a check: a site that runs, however Bark is shown if one does; else why none runs. */
+/** Where RuneSmoke.ts reaches a check: a site that runs, however Bark is shown if one does; else why none runs. */
 const reached = (sites: ReadonlyArray<Site>, what: string) => {
 	if (sites.length === 0) return `${RUNE} never reaches ${what}`
 	const runs = sites.filter((site) => site.unreachable === undefined)
