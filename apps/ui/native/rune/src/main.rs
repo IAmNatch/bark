@@ -57,6 +57,7 @@ unsafe extern "C" {
     fn bark_attach(view: *mut c_void, driver: surface::Driver, reader: reader::Read);
     fn bark_command(json: *const c_char);
     fn bark_ask_now(json: *const c_char) -> i32;
+    fn bark_hold(dir: *const c_char) -> i32;
     fn bark_listen_links();
     fn bark_headless();
     fn bark_own_app() -> i32;
@@ -2004,6 +2005,14 @@ fn main() {
         unsafe { std::env::set_var("BARK_HEADLESS", "1") };
         // SAFETY: on the main thread, before any other AppKit call.
         unsafe { bark_headless() };
+    }
+    // `--hold <dir>`: the stand-in that keeps the window's last frame on screen while an update installs
+    // and the new Bark starts (`Handoff.swift`), run from the old app's executable by its installer.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--hold") {
+        let dir = CString::new(std::env::args().nth(2).unwrap_or_default()).unwrap_or_default();
+        // SAFETY: Swift reads the string synchronously, on this, the main thread, and runs the app.
+        std::process::exit(unsafe { bark_hold(dir.as_ptr()) });
     }
     // `--ask <message>`: an alert that blocks its asker until it is answered (`askNow` in
     // `rune/Desktop.ts`), shown by a process of its own. It prints the button pressed.

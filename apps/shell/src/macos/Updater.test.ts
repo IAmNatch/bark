@@ -5,12 +5,57 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { INSTALL_SCRIPT } from "./Updater.ts"
 
-/** Runs the installer as Bark's quit does, and gives how long it took, in milliseconds. */
-const install = (bark: number, update: string, app: string) => {
+/**
+ * Runs the installer as Bark's quit does, and gives how long it took, in milliseconds. `held` is a restart's
+ * kept frame: its folder and the executable that shows it.
+ */
+const install = (bark: number, update: string, app: string, held?: { dir: string; binary: string }) => {
 	const started = performance.now()
-	const ran = spawnSync("/bin/sh", ["-c", INSTALL_SCRIPT, "bark-update", String(bark), update, app, "0"])
+	const ran = spawnSync("/bin/sh", [
+		"-c",
+		INSTALL_SCRIPT,
+		"bark-update",
+		String(bark),
+		update,
+		app,
+		"0",
+		...(held ? [held.dir, held.binary] : []),
+	])
 	return { status: ran.status, ms: performance.now() - started }
 }
+
+/**
+ * An old app whose native executable stands in as `--hold` does: it says its process and what it was asked
+ * in the folder, and stays until it is ended. Its arguments name the old app, as the real one's do.
+ */
+const appWithStandIn = (root: string) => {
+	const app = join(root, "Applications", "Bark.app")
+	const binary = join(app, "Contents", "MacOS", "bark-rune")
+	const dir = join(root, "Handoff")
+	mkdirSync(join(app, "Contents", "MacOS"), { recursive: true })
+	mkdirSync(dir)
+	writeFileSync(binary, '#!/bin/sh\necho "$$ $1" > "$2/held"\nwhile :; do sleep 0.1; done\n', {
+		mode: 0o755,
+	})
+	writeFileSync(join(app, "version"), "old")
+	return { app, binary, dir }
+}
+
+/** The stand-in's process, once it has said it. */
+const standIn = (dir: string) => {
+	const [pid, asked] = readFileSync(join(dir, "held"), "utf8").trim().split(" ")
+	return { pid: Number(pid), asked }
+}
+
+const running = (pid: number) => spawnSync("/bin/kill", ["-0", String(pid)]).status === 0
+
+/** A Bark that takes half a second to quit, started apart from this process as the system starts Bark. */
+const quitting = () =>
+	Number(
+		spawnSync("/bin/sh", ["-c", "sleep 0.5 >/dev/null 2>&1 & echo $!"], {
+			encoding: "utf8",
+		}).stdout.trim(),
+	)
 
 // Exercise the real ditto copy and app swap in the macOS CI job.
 describe.runIf(process.platform === "darwin")("the update's installer", () => {
@@ -37,6 +82,45 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(ms).toBeGreaterThan(900)
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
 		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("swaps the app while the stand-in shows the old window, and ends it after", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		try {
+			const { app, binary, dir } = appWithStandIn(root)
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			const { status } = install(quitting(), update, app, { dir, binary })
+			expect(status).toBe(0)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
+			const { pid, asked } = standIn(dir)
+			expect(asked).toBe("--hold")
+			// Nothing was to open: the stand-in has nothing to stand in for.
+			expect(running(pid)).toBe(false)
+		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("ends the stand-in when the update cannot install", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const { app, binary, dir } = appWithStandIn(root)
+		const reopened = spawn("/bin/sh", ["-c", "sleep 5; true", join(app, "Contents", "MacOS", "Bark")], {
+			stdio: "ignore",
+		})
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			const { status } = install(quitting(), update, app, { dir, binary })
+			expect(status).toBe(1)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
+			expect(running(standIn(dir).pid)).toBe(false)
+		} finally {
+			reopened.kill()
 			rmSync(root, { recursive: true, force: true })
 		}
 	})

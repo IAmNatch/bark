@@ -1,5 +1,6 @@
 import { appDirectory } from "../app-directory.ts"
 import { ProfileFailed, ProfileLock } from "./profile.ts"
+import { RuneHandoff, revealAccent, selectedTabDrawn } from "./Handoff.ts"
 import { webAddress } from "../web-address.ts"
 import { readFileSync } from "node:fs"
 import { runeDocument } from "@bark/ui/rune/Document"
@@ -546,6 +547,25 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					else browser.openTab(start.href, true, "Today")
 				}
 				if (browser.state().overlay?._tag !== "Intro") browser.window.activate()
+				// After Restart to Update: the old window's last frame ripples away once this one has drawn.
+				if (native.handedOff)
+					yield* selectedTabDrawn(() => {
+						const id = browser.activeTabId()
+						return id ? browser.contentsOf(id) : undefined
+					}).pipe(
+						Effect.andThen(
+							Effect.sync(() =>
+								write(
+									JSON.stringify({
+										op: "handoffReveal",
+										id: 0,
+										value: revealAccent(browser.state()),
+									}),
+								),
+							),
+						),
+						Effect.forkScoped,
+					)
 				return yield* Effect.never
 			} else {
 				const wait = (ready: () => boolean) =>
@@ -1391,9 +1411,11 @@ export const runRune = (layer: Layer.Layer<RunePlatform>) =>
 				}).pipe(
 					Effect.scoped,
 					Effect.provide(
-						Layer.mergeAll(RuneSupervisor.layer, ProfileLock.layer(smoke)).pipe(
-							Layer.provideMerge(CrashReports.layer(smoke)),
-						),
+						Layer.mergeAll(
+							RuneSupervisor.layer,
+							ProfileLock.layer(smoke),
+							RuneHandoff.layer,
+						).pipe(Layer.provideMerge(CrashReports.layer(smoke))),
 					),
 				),
 			)

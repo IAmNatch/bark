@@ -80,6 +80,12 @@ export interface DesktopDefinition {
 	readonly memory?: () => SystemMemory | undefined
 	/** The memory each of the host's processes holds now, in bytes, by process id, when it can measure it. */
 	readonly processMemory?: () => ReadonlyMap<number, number>
+	/**
+	 * Keeps the main window's last frame, where it is on screen and where the pointer is in it, in `dir`, for
+	 * an update's restart to show until the new app has drawn (`Handoff.swift`). False where the host cannot,
+	 * or there is no frame to keep (the window is hidden, or full screen).
+	 */
+	readonly holdFrame?: (dir: string) => Effect.Effect<boolean>
 	/** Shows the menu at the pointer, or at `x`, `y` in `window`. */
 	readonly popup: (items: ReadonlyArray<MenuItem>, window?: HostWindow, x?: number, y?: number) => void
 	/**

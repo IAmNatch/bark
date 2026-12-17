@@ -156,6 +156,8 @@ private func placeOnActiveScreen(_ window: NSWindow) {
     let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
       ?? NSScreen.main
   else { return }
+  // The window an update's new Bark opens stays where the old one was (`Handoff`).
+  if Handoff.isCovering { return }
   let room = screen.visibleFrame
   if window.screen == screen && room.contains(window.frame) { return }
   var frame = window.frame
@@ -297,6 +299,8 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
   renderer = ui
   pageHost = pages
   pageLeftKey = afterPage
+  // The new Bark an update opened: the old one's last frame covers its window until it has drawn.
+  if let window = content.window { Handoff.coverAtLaunch(window) }
   // Another app became the active one, or Bark was hidden: the shell looks at what of its window is still in
   // sight (`sight`) before a video playing on screen floats on.
   Sight.install()
