@@ -39,6 +39,7 @@ import { makeLinkRouting } from "./browser/link-routing.ts"
 import { makeMediaControls } from "./browser/media-controls.ts"
 import { makeSplitView } from "./browser/split-view.ts"
 import { makeFeedbackSheet } from "./browser/feedback-sheet.ts"
+import { makeSiteDarkMode } from "./browser/site-dark-mode.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -123,7 +124,6 @@ import {
 	type SearchEngine,
 	PalettePick,
 	type Site,
-	type SiteDarkMode,
 	type SitePermission,
 	type ZoomDirection,
 	zoomed,
@@ -280,7 +280,6 @@ import {
 } from "./profiles.ts"
 import {
 	savedAgent,
-	type DarkSiteSetting,
 	savedDarkSites,
 	savedHistory,
 	savedPaletteMemory,
@@ -1396,46 +1395,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return playing.map((tab) => nowPlayingOf(tab, artwork))
 		}
 
-		/** What `owner` has the site of `url` set to in its site controls (`SiteDarkMode`). */
-		const darkModeSettingOf = (owner: Profile, site: string): SiteDarkMode =>
-			owner.darkSites.get(site) ?? "Auto"
-		/** Whether a site set to Auto is drawn dark now: in Dark appearance, unless Settings turned it off. */
-		const autoIsDark = () => prefs().darkenInDarkAppearance && appearance() === "Dark"
-
-		/** Whether `owner` has the site of `url` drawn dark now: never a page that is no site's. */
-		const isDark = (owner: Profile, url: string) => {
-			const site = boostHostOf(url)
-			if (site === null) return false
-			return Match.value(darkModeSettingOf(owner, site)).pipe(
-				Match.when("Dark", () => true),
-				Match.when("Light", () => false),
-				Match.when("Auto", autoIsDark),
-				Match.exhaustive,
-			)
+		/** Every page open now, with its profile: tabs (split panes among them), Little Arcs and Peek. */
+		const openPages = () => {
+			const peek = peekCard.current()
+			return [
+				...[...tabs.values()].map((open) => {
+					const page = live(open)
+					return page === undefined ? undefined : { owner: open.profile, page }
+				}),
+				...[...littleArcs.values()].map((little) => ({
+					owner: little.owner,
+					page: little.view.page,
+				})),
+				peek === null ? undefined : { owner: peek.owner, page: peek.view.page },
+			].filter((each) => each !== undefined)
 		}
 
-		/**
-		 * Gives the page `owner`'s sites drawn dark, which it is told of before each load it is sent on (so a
-		 * dark site's first frame is dark) and at each commit, and is told again of where it is now.
-		 */
-		const darken = (owner: Profile, contents: Page) => {
-			if (Option.isSome(contents.setAutoDarkMode))
-				contents.setAutoDarkMode.value((address) => isDark(owner, address))
-		}
-
-		/**
-		 * Whether the page is drawn dark, and what its site is set to, or `null` for both when it cannot be: it
-		 * has no site, or its engine cannot.
-		 */
-		const darkModeOf = (contents: Page) => {
-			const site = boostHostOf(contents.url())
-			return Option.isNone(contents.setAutoDarkMode) || site === null
-				? { darkMode: null, darkModeSetting: null }
-				: {
-						darkMode: isDark(ownerOf(contents), contents.url()),
-						darkModeSetting: darkModeSettingOf(ownerOf(contents), site),
-					}
-		}
+		/** Sites drawn dark (`browser/site-dark-mode.ts`). */
+		const siteDarkMode = makeSiteDarkMode({
+			darkenInDarkAppearance: () => prefs().darkenInDarkAppearance,
+			setDarkenInDarkAppearance: (enabled) => changeLayout({ darkenInDarkAppearance: enabled }),
+			darkAppearance: () => appearance() === "Dark",
+			active: () => active(),
+			ownerOf: (contents) => ownerOf(contents),
+			openPages,
+			save: (owner, next) => write(darkSitesFile(owner), savedDarkSites.write(next)),
+			publish: () => publish(),
+		})
+		const { darken, darkenAll } = siteDarkMode
 
 		/** How many requests each tab's page had blocked since it last loaded a document. */
 		const blockedCounts = new Map<TabId, number>()
@@ -1459,7 +1446,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				origin,
 				permissions: permissionsFor(profile.decisions, origin),
 				muted: contents.isMuted(),
-				...darkModeOf(contents),
+				...siteDarkMode.of(contents),
 				zoom: Math.round(contents.zoom() * 100),
 				boostHost: boostHostOf(url),
 				boost: boostFor(ownerOf(contents).boosts, url) ?? null,
@@ -4107,55 +4094,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (contents !== undefined) setSiteMuted(contents, !contents.isMuted())
 		}
 
-		/** Every page open now, with its profile: tabs (split panes among them), Little Arcs and Peek. */
-		const openPages = () => {
-			const peek = peekCard.current()
-			return [
-				...[...tabs.values()].map((open) => {
-					const page = live(open)
-					return page === undefined ? undefined : { owner: open.profile, page }
-				}),
-				...[...littleArcs.values()].map((little) => ({
-					owner: little.owner,
-					page: little.view.page,
-				})),
-				peek === null ? undefined : { owner: peek.owner, page: peek.view.page },
-			].filter((each) => each !== undefined)
-		}
-
-		/** Tells every open page again whether it is drawn dark: what Auto draws changed. */
-		const darkenAll = () => {
-			for (const { owner, page } of openPages()) darken(owner, page)
-		}
-
-		/**
-		 * Sets the active tab's site to the next of Auto, the opposite of what Auto draws now, and the other, in
-		 * every page of the profile that shows it now. Every other page asks the profile's sites (`darken`)
-		 * before each load and as each commits.
-		 */
-		const toggleSiteDarkMode = () => {
-			const contents = active()
-			const site = contents === undefined ? null : boostHostOf(contents.url())
-			if (contents === undefined || Option.isNone(contents.setAutoDarkMode) || site === null) return
-			const owner = ownerOf(contents)
-			const against: DarkSiteSetting = autoIsDark() ? "Light" : "Dark"
-			// Auto, then `against`, then the other one, then Auto again.
-			const setting: SiteDarkMode = Match.value(darkModeSettingOf(owner, site)).pipe(
-				Match.when("Auto", () => against),
-				Match.when("Dark", () => (against === "Dark" ? "Light" : "Auto")),
-				Match.when("Light", () => (against === "Light" ? "Dark" : "Auto")),
-				Match.exhaustive,
-			)
-			const next = new Map(owner.darkSites)
-			if (setting === "Auto") next.delete(site)
-			else next.set(site, setting)
-			owner.darkSites = next
-			if (!owner.private) write(darkSitesFile(owner), savedDarkSites.write(next))
-			for (const each of openPages())
-				if (each.owner === owner && boostHostOf(each.page.url()) === site) darken(owner, each.page)
-			publish()
-		}
-
 		/** The media player's buttons and Pause All Media (`browser/media-controls.ts`). */
 		const mediaControls = makeMediaControls({
 			tabs,
@@ -5466,10 +5404,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					syncPrompt()
 				},
 				ToggleSiteMuted: toggleSiteMuted,
-				ToggleSiteDarkMode: toggleSiteDarkMode,
-				SetDarkenInDarkAppearance: ({ enabled }) => {
-					if (changeLayout({ darkenInDarkAppearance: enabled })) darkenAll()
-				},
+				...siteDarkMode.commands,
 				...mediaControls.commands,
 				ZoomSite: ({ direction }) => zoomSite(direction),
 				CreateBoost: createBoost,
