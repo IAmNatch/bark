@@ -30,6 +30,7 @@ import { makeMenus } from "./browser/menus.ts"
 import { makeOverlay, takesNoKeyboard } from "./browser/overlay.ts"
 import { makeThemeStore } from "./browser/theme-store.ts"
 import { makeToast, TOAST_MS } from "./browser/toast.ts"
+import { makeExtensionPopups } from "./browser/extension-popups.ts"
 import { makeFind } from "./browser/find.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
@@ -210,7 +211,6 @@ import { join } from "node:path"
 import { arcThemeId } from "./arc-themes.ts"
 import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
-import { popupBounds } from "./extension-popup.ts"
 import { providerTarget, withProviderState } from "./mod-provider.ts"
 import { makeModHost, savedMods } from "./mods.ts"
 import { pageMods, savedBoosts } from "./boosts.ts"
@@ -422,7 +422,6 @@ import {
 	EngineTrial,
 	UiHost,
 	type ExtensionAction,
-	type ExtensionPopup,
 	type ExtensionInstallRequest,
 	forEachEvent,
 	type PermissionRequest,
@@ -1111,18 +1110,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const profilesText = yield* storage.load(profilesFile, readableProfiles)
 		const savedProfiles = readProfiles(profilesText, initialThemes.themeId)
 		const profiles: Array<Profile> = []
-		const popupListeners = new Set<
-			(session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void
-		>()
 		const activateExtension = (action: ExtensionAction) =>
 			profile.session.extensions.activate(ui.page, action)
-		/**
-		 * The extension popup the browser shows over its window (`ExtensionPopup.shown`), until it closes
-		 * itself, its button is clicked again, or the person presses a page or goes to another tab.
-		 */
-		let extensionPopup:
-			| { readonly popup: ExtensionPopup; readonly view: View; readonly bounds: Rect }
-			| undefined
+		/** The extension popup over the window (`browser/extension-popups.ts`). */
+		const extensionPopups = makeExtensionPopups({
+			cell,
+			content: () => window.contentSize(),
+			watch: (page, handle) => watch(page, handle),
+			layout: () => layout(),
+			tearingDown: () => tearingDown(),
+		})
 		/** The profile on screen. Set once the profiles are made below, before anything reads it. */
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
@@ -1216,7 +1213,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			closing: tearingDown,
 			publish: () => publish(),
 			whole: () => [
-				...(extensionPopup === undefined ? [] : [extensionPopup.bounds]),
+				...[extensionPopups.bounds()].filter((bounds) => bounds !== undefined),
 				// Peek, over the window from a link in the slack, takes the pointer whole.
 				...(peekCard.current() === null ? [] : [peekPlace()]),
 			],
@@ -1759,7 +1756,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			sidebarVisible: prefs.sidebarVisible,
 			sidebarFloating: floatingSidebar.floating(),
 			sidebarFloats: desktop.floatsSidebar,
-			extensionPopupShown: extensionPopup !== undefined,
+			extensionPopupShown: extensionPopups.view() !== undefined,
 			pageSquare: squarePage(window.isFullScreen(), prefs.sidebarVisible),
 			pageFullScreen: fullScreenTab !== null,
 			windowKey,
@@ -2823,7 +2820,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
 					sidePanel: sidePanels.of(profile)?.view,
 					peek: peekCard.current()?.view,
-					popup: extensionPopup?.view,
+					popup: extensionPopups.view(),
 					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
 					overlayShown:
 						overlays.current() !== null ||
@@ -2868,38 +2865,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			floatingSidebar.resized()
 		}
 
-		/** The popup on screen loses the focus: it closes, unless an agent holds it (`ExtensionPopup.hold`). */
-		const dismissExtensionPopup = () => extensionPopup?.popup.shown?.dismiss()
-
-		/** Puts the popup over the window, hanging from its button within the window (`popupBounds`). */
-		const showExtensionPopup = (popup: ExtensionPopup) => {
-			const shown = popup.shown
-			if (shown === undefined || tearingDown()) return
-			const before = extensionPopup
-			extensionPopup = undefined
-			if (before !== undefined && before.popup !== popup) before.popup.close()
-			const { view, anchor, alignment, size } = shown
-			view.setBorderRadius(10)
-			const bounds = popupBounds({ anchor, alignment, size, content: window.contentSize() })
-			view.setBounds(bounds)
-			extensionPopup = { popup, view, bounds }
-			watch(view.page, (event) =>
-				Effect.sync(() => {
-					// It closed itself (`window.close()`), or its button closed it.
-					if (Predicate.isTagged(event, "Destroyed") && extensionPopup?.view === view) {
-						extensionPopup = undefined
-						layout()
-						floatingSidebar.resized()
-						publish()
-					}
-				}),
-			)
-			layout()
-			// Over the floating sidebar it opened from, it is not cut, and it holds the sidebar out.
-			floatingSidebar.resized()
-			publish()
-			view.page.focus()
-		}
+		const dismissExtensionPopup = extensionPopups.dismiss
 
 		const stopAnimation = () => {
 			finishSidebar = undefined
@@ -7424,11 +7390,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			yield* tabPersistence.register(owner).pipe(Scope.provide(scope))
 			if (engine.capabilities.extensions)
 				yield* Stream.runForEach(profileSession.extensions.popups, (popup) =>
-					Effect.sync(() => {
-						showExtensionPopup(popup)
-						if (isPrivate) return
-						for (const listener of popupListeners) listener(profileSession, popup, scope)
-					}),
+					Effect.sync(() => extensionPopups.opened(profileSession, popup, scope, isPrivate)),
 				).pipe(Effect.forkIn(scope))
 			yield* Stream.runForEach(profileSession.extensions.changes, () =>
 				Effect.sync(() => {
@@ -8640,11 +8602,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			window,
 			activateExtension,
 			/** Where the extension popup on screen is in the window, in points: nothing when none is. */
-			extensionPopupBounds: (): Rect | undefined => extensionPopup?.bounds,
-			onPopup: (listener: (session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void) => {
-				popupListeners.add(listener)
-				return () => popupListeners.delete(listener)
-			},
+			extensionPopupBounds: extensionPopups.bounds,
+			onPopup: extensionPopups.onPopup,
 			/** The session of the profile on screen. */
 			session: () => profile.session,
 			/**
