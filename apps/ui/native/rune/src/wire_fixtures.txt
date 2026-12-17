@@ -6,3 +6,18 @@ sidebar 12.5	sidebar 12.5
 sidebar none	sidebar end
 floating -40	floating -40
 click 9	click 9
+row pin 0,0,-,0|	row pin 0 0 - 0
+row tucked 3,6|	row tucked 3 6
+row card 6,6,6,10|	row card 6 6 6 10
+row radii 10,10,0,0|	row radii 10 10 0 0
+row meter 23.35,0,100|	row meter 23.35 0 100
+row focusRing 2,-2|bar-accent	row focusRing 2 -2 bar-accent
+row focusRing 2,0|	row focusRing 2 0
+row metal 1.5,9,1|ink-accent	row metal 1.5 9 1 ink-accent
+row after -3.5,-3.5,-3.5,-3.5,-,-,15.5|-,1.5,ink-text	row after -3.5 -3.5 -3.5 -3.5 - - 15.5 - 1.5 ink-text
+refused	row pin 0 wide 0 0
+refused	row tucked 3 -
+refused	row pile 10 18
+refused	row tucked 3 6 9
+refused	row meter NaN 0 1
+refused	row arrow 4 5 x

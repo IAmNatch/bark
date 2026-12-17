@@ -140,6 +140,55 @@ export interface NativeAttributes {
 	readonly divider?: true
 }
 
+/** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */
+export interface RowFormat {
+	/** How many numbers it has. */
+	readonly numbers: number
+	/** Whether one may be left out, written `-`, or by the row ending early. */
+	readonly free?: true
+	/** How many words, such as a colour, may follow the numbers. */
+	readonly words?: number
+}
+
+/**
+ * The attributes that are rows of numbers, and each one's form. `numberRow` (`Wire.ts`) writes them, and Rust
+ * reads them by the forms `contract.rs` carries (`contract::rows`), refusing a row that does not fit.
+ */
+export const NumberRow = {
+	/** "left top right bottom": out of flow, this far from each edge of its parent, `-` for a free one. */
+	pin: { numbers: 4, free: true },
+	/** "right slide": the address's buttons, tucked this far from its end, and how far they glide in. */
+	tucked: { numbers: 2 },
+	/** "top right bottom radius": the frame that casts the page's shadow round the bar and the page. */
+	card: { numbers: 4 },
+	/** "top-left top-right bottom-right bottom-left": a radius for each corner. */
+	radii: { numbers: 4 },
+	/** "left right chevron": a select's room before its label and after it, and where its chevron is. */
+	select: { numbers: 3 },
+	/** "now min max": a slider's or a progress bar's value between its ends, for a reader. */
+	meter: { numbers: 3 },
+	/** "card peek gap": a pile of cards, each this tall, this much of each behind showing, this far apart. */
+	pile: { numbers: 3 },
+	/** "track thumb": a slider's track's height and its thumb's side. */
+	slider: { numbers: 2 },
+	/** "x y": where a placed panel opens from, in units of its own box. */
+	pivot: { numbers: 2 },
+	/** "left top": where a panel's arrow is. */
+	arrow: { numbers: 2 },
+	/** "width offset", and a colour: the ring while the keyboard is in the part (the focus colour if none). */
+	focusRing: { numbers: 2, words: 1 },
+	/** "outset radius width", and a colour: the metal ring round a part. */
+	metal: { numbers: 3, words: 1 },
+	/** "left top right bottom width height radius", and fill, border width, border colour and elevation. */
+	before: { numbers: 7, free: true, words: 4 },
+	after: { numbers: 7, free: true, words: 4 },
+	groupBox: { numbers: 7, free: true, words: 4 },
+	/** The same box, on every such part but the first in its parent (`a + a::before`). */
+	between: { numbers: 7, free: true, words: 4 },
+	/** "scale degrees": a child of a `hot` row, drawn so while the pointer is on the row. */
+	hotPose: { numbers: 2 },
+} as const satisfies Record<string, RowFormat>
+
 /** The prefix a declared attribute (`NativeAttributes`) carries in the component's DOM. */
 export const DECLARED = "data-rune-"
 

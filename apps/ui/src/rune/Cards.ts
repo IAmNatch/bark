@@ -9,6 +9,7 @@ import type { Node } from "./Host.ts"
 import { mixSrgb } from "./mix.ts"
 import { FIELD_INKS } from "./Popovers.ts"
 import { backdropPaint, nativeStyle, type ShellStyle, themePaint } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
@@ -68,12 +69,15 @@ const recipes = new Map<string, Attrs>(
 		"te-swatch": part(
 			{ ...centred, width: 24, height: 24, radius: 12 },
 			// `inset 0 0 0 0.5px`, over the theme's picture.
-			{ after: "0 0 0 0 - - 12 - 0.5 #00000024|#ffffff2e", hoverScale: "1.12" },
+			{
+				after: numberRow("after", [0, 0, 0, 0, null, null, 12], "-", "0.5", "#00000024|#ffffff2e"),
+				hoverScale: "1.12",
+			},
 		),
 		// `top: -5px; right: -5px`, shown while the pointer is on its theme.
 		"te-theme-delete": part(
 			{ ...centred, width: 14, height: 14, radius: 7, background: "palette", foreground: "text" },
-			{ pin: "- -5 -5 -", shadows: "0 1 3 0 #00000040", reveal: "1" },
+			{ pin: numberRow("pin", [null, -5, -5, null]), shadows: "0 1 3 0 #00000040", reveal: "1" },
 		),
 		"te-dials": part({ layout: "row", gap: DIALS.gap, inset: [4, DIALS.right, 8, DIALS.left] }),
 		"te-wave": part({ expand: true, height: 52 }),
@@ -83,7 +87,7 @@ const recipes = new Map<string, Attrs>(
 		"icon-grid": part({ gap: 2 }, { columns: "8" }),
 		"icon-choice": part(
 			{ ...centred, height: CHOICE, radius: 8, foreground: "muted", hover: "tile-hover" },
-			{ pressScale: "0.9", hoverGroup: "1", focusRing: "2 -2 ink-text" },
+			{ pressScale: "0.9", hoverGroup: "1", focusRing: numberRow("focusRing", [2, -2], "ink-text") },
 		),
 		"icon-picker-rule": part({ height: 1, margin: [8, 2, 8, 2], background: "line" }),
 		// The downloads card (`.dl-*`).
@@ -155,7 +159,7 @@ const recipes = new Map<string, Attrs>(
 		"feedback-attachments": part({ gap: 2 }),
 		"feedback-check": part(
 			{ layout: "row", gap: 8, inset: [4, 2, 4, 2], radius: 6, size: 12, foreground: "muted" },
-			{ focusRing: "2 1 ink-accent" },
+			{ focusRing: numberRow("focusRing", [2, 1], "ink-accent") },
 		),
 		"feedback-box": part(
 			{ ...centred, width: 14, height: 14, radius: 4, background: "card", foreground: "palette" },
@@ -590,7 +594,11 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 			left: String(inner * Number(get("data-x")) - whole / 2),
 			top: String(EDITOR.pad * Number(get("data-y")) - whole / 2),
 			fill: "#ffffff",
-			after: `${ring} ${ring} ${ring} ${ring} - - ${side / 2} ${get("title") ?? "ink-accent"}`,
+			after: numberRow(
+				"after",
+				[ring, ring, ring, ring, null, null, side / 2],
+				get("title") ?? "ink-accent",
+			),
 			// `0 3px <blur> rgb(0 0 0 / 35%)` of the colour's own box, which is the ring's width smaller.
 			shadows: `0 3 ${blur} ${-ring} #00000059`,
 			inert: "1",
@@ -616,7 +624,8 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 				a.noise = [grainOpacity(backdrop.grain), 60, averageColor(blendedColors(backdrop))].join(" ")
 		}
 		// `0 0 0 2px var(--palette), 0 0 0 3.5px var(--text)`: a ring 1.5 thick, 2 clear of the swatch.
-		if (parent?.has("selected")) a.after = "-3.5 -3.5 -3.5 -3.5 - - 15.5 - 1.5 ink-text"
+		if (parent?.has("selected"))
+			a.after = numberRow("after", [-3.5, -3.5, -3.5, -3.5, null, null, 15.5], "-", "1.5", "ink-text")
 		if (has("te-import")) {
 			delete a.after
 			delete a.hoverScale
@@ -635,7 +644,7 @@ function themeEditor(n: Node, a: Attrs, { width: w, height: h }: Size, state: Br
 			range: get("aria-valuenow") ?? "0",
 			label: "Grain",
 			dial: within(n, "te-popover")?.has("dark") ? "dark" : "light",
-			focusRing: "2 0 ink-accent",
+			focusRing: numberRow("focusRing", [2, 0], "ink-accent"),
 		})
 	}
 }
@@ -763,7 +772,7 @@ function downloads(n: Node, a: Attrs, { width: w, height: h }: Size, state: Brow
 		if (!parent?.has("active") && !parent?.has("dl-header")) a.reveal = "1"
 		if (tile)
 			Object.assign(a, {
-				pin: "- 14 14 -",
+				pin: numberRow("pin", [null, 14, 14, null]),
 				fill: surface(),
 				hover: "ink-palette",
 				shadows: "0 1 3 0 #0000002e",

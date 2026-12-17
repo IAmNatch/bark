@@ -37,6 +37,7 @@ import { dressPage, pageRecipes, stylePage } from "./Page.ts"
 import type { Part as TabPart } from "./Tabs.ts"
 import type { Part as FootPart } from "./Foot.ts"
 import { always, cascade, type Part, rule, type Rule, selector } from "./rules.ts"
+import { numberRow } from "./Wire.ts"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
 /**
@@ -342,7 +343,7 @@ export const nativeStyle = (style: ShellStyle, bar: boolean): Attributes => {
 	set("hover", hover && role(hover))
 	set("press", press && role(press))
 	set("hoverColor", hoverForeground && role(hoverForeground))
-	set("radii", radii?.join(" "))
+	set("radii", radii && numberRow("radii", radii))
 	set("corners", corners)
 	set("width", width)
 	set("height", fullHeight ? "100%" : height)
@@ -672,7 +673,7 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(
 		".content",
 		({ env }, a) => {
-			a.card = `${CONTENT_INSET} ${env.inset} ${env.inset} ${env.square ? 0 : 10}`
+			a.card = numberRow("card", [CONTENT_INSET, env.inset, env.inset, env.square ? 0 : 10])
 		},
 		top,
 	),
@@ -692,7 +693,7 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	// `.top-bar .address-actions`: out of flow 3 from the address's end until the pointer is on it,
 	// and 6 further along (`translate: 6px 0`).
 	dress(".address-actions", (_, a) => {
-		if (a.reveal) a.tucked = "3 6"
+		if (a.reveal) a.tucked = numberRow("tucked", [3, 6])
 	}),
 	dress(".address.loading", { loadingBar: "bar-accent" }, top),
 	dress(".address.loading", { shine: "ink-shine" }, sidebar),
@@ -702,7 +703,7 @@ const DRESSES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 /** What the attributes say over what the part inherits. */
 const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	// `--focus` in the bar is the bar's own ink, which reads on any page colour.
-	dress("button", { focusRing: "2 -2 bar-accent" }, ({ bar }) => bar),
+	dress("button", { focusRing: numberRow("focusRing", [2, -2], "bar-accent") }, ({ bar }) => bar),
 	// `.address.editing`: the focus colour rings the card while the palette edits it.
 	dress(".editing.address", ({ bar }, a) => {
 		a.shadows = `0 0 0 2 ${bar ? "bar" : "ink"}-accent`
@@ -716,8 +717,8 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	dress(".sidebar-edge", { top: "0", height: "100%", width: "6" }),
 	// `.sidebar-edge-drop`: out of flow down either side of the tab list while a tab is dragged, and lit
 	// while the tab is held there, on its way to the profile beside it.
-	dress(".sidebar-edge-drop.previous", { pin: "0 0 - 0", width: "6" }),
-	dress(".sidebar-edge-drop:not(.previous)", { pin: "- 0 0 0", width: "6" }),
+	dress(".sidebar-edge-drop.previous", { pin: numberRow("pin", [0, 0, null, 0]), width: "6" }),
+	dress(".sidebar-edge-drop:not(.previous)", { pin: numberRow("pin", [null, 0, 0, 0]), width: "6" }),
 	dress(".sidebar-edge-drop.held", { fill: "ink-accent@0.35", radius: "3" }),
 	// `.edge-zone`: where the pointer brings the hidden sidebar out (`EdgeZones`), from the window's edge:
 	// the strip along it over everything, and the slack, as wide as all that keeps the floating sidebar

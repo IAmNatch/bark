@@ -1,5 +1,5 @@
 use super::contract::{EXIT_EARLY_MS, cls, exit_ms};
-use super::{Item, Patch, Tree};
+use super::{Item, Patch, Tree, rows};
 use rune::{Beat, Curve, Easing, Effect, El, LoopSpec, Spring, SpringPair, Transition, Vec2};
 
 // A critically damped spring is the nearest Rune curve to a CSS transition. It follows
@@ -138,8 +138,9 @@ impl Item {
         let number = |key: &str| self.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
         // Where the part hangs from, in its own unit coordinates: the tip of the arrow the web draws.
         let pivot = || {
-            let (x, y) = self.attrs.get("pivot")?.split_once(' ')?;
-            Some((x.parse().ok()?, y.parse().ok()?))
+            let pivot = self.attrs.get("pivot").map(String::as_str);
+            let [x, y] = rows::attr::<f32, 2>(super::contract::rows::PIVOT, pivot)?.all();
+            Some((x, y))
         };
         let size = (number("width").unwrap_or(1.), number("height").unwrap_or(1.));
         Some(if class(cls::PALETTE) && class(cls::SETTINGS) {

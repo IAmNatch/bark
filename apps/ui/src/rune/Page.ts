@@ -7,6 +7,7 @@
 import { SPLIT_GAP } from "@bark/protocol"
 import type { Part } from "./Foot.ts"
 import type { ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Attributes = Record<string, string>
 type Recipe = { -readonly [K in keyof ShellStyle]: ShellStyle[K] }
@@ -106,7 +107,7 @@ export const stylePage = ({ tag, has, inside, top }: Part, recipe: Recipe) => {
 export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) => {
 	// `.split-divider::after`: a grip in the middle of the gap, shown under the pointer.
 	if (has("split-divider")) attrs.grip = inside("vertical") ? "36 2 ink-muted" : "2 36 ink-muted"
-	if (has("split-drop-full")) attrs.pin = "0 0 0 0"
+	if (has("split-drop-full")) attrs.pin = numberRow("pin", [0, 0, 0, 0])
 	// A pill round one line of the 13 point face at the root's 1.3, padded by 8 and 14.
 	if (tag === "text" && inside("split-drop-full"))
 		Object.assign(attrs, {
@@ -137,10 +138,13 @@ export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 	// A sleeping or failed page lies under a tint of the ink (`color-mix(var(--text) 5%)`).
 	if (has("page-waking") || has("page-problem")) attrs.fill = "ink-text@0.05"
 	if (has("page-waking")) attrs.clip = "1"
-	if (has("page-waking-snapshot")) Object.assign(attrs, { pin: "0 0 0 0" })
+	if (has("page-waking-snapshot")) Object.assign(attrs, { pin: numberRow("pin", [0, 0, 0, 0]) })
 	// `.page-waking-line`: a light that crosses the top edge while the page comes back.
 	if (has("page-waking-line"))
-		Object.assign(attrs, { pin: "0 0 0 -", shimmer: `${ink}accent 0.25 0.5 0.75 1.1` })
+		Object.assign(attrs, {
+			pin: numberRow("pin", [0, 0, 0, null]),
+			shimmer: `${ink}accent 0.25 0.5 0.75 1.1`,
+		})
 	if (tag === "text" && inside("page-problem-title")) Object.assign(attrs, { wrap: "1", centerText: "1" })
 	// `max-width: 36ch`: 36 of the 13 point face's zero, which the web sets 8.425 wide.
 	if (tag === "text" && inside("page-problem-detail"))
@@ -148,5 +152,8 @@ export const dressPage = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 	if (tag === "text" && inside("page-problem-code"))
 		Object.assign(attrs, { wrap: "1", centerText: "1", anywhere: "1", family: "mono" })
 	if (has("page-problem-button"))
-		Object.assign(attrs, { pressScale: "0.97", focusRing: "2 -2 ink-palette" })
+		Object.assign(attrs, {
+			pressScale: "0.97",
+			focusRing: numberRow("focusRing", [2, -2], "ink-palette"),
+		})
 }

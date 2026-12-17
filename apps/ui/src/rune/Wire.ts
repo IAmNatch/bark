@@ -3,9 +3,11 @@
  * and what follows it. The Rust host reads the same lines (`read` in `native/rune/src/main.rs`) into serde
  * types of the same shape (`Item`, `Patch`); `wireFixtures` are lines this module writes, which the Rust test
  * `reads_the_lines_the_shell_writes` decodes (`bun run contract:rune` writes them, `bun run typecheck` checks
- * they are current). Every attribute is a string, as Rust reads it.
+ * they are current). Every attribute is a string, as Rust reads it; one that is a row of numbers (`NumberRow`)
+ * is written by `numberRow`, and the same fixtures check that Rust reads each row as it was written.
  */
 import { Match, Schema } from "effect"
+import { NumberRow, type RowFormat } from "../native-contract.ts"
 
 /** A part of the tree, as the native host draws it: its tag, its text, its attributes and its children's ids. */
 export const Item = Schema.Struct({
@@ -54,6 +56,44 @@ export const encodeLine = (line: HostLine): string =>
 		Click: ({ id }) => "click " + id,
 	})
 
+type Tuple<N extends number, T, Out extends ReadonlyArray<T> = readonly []> = Out["length"] extends N
+	? Out
+	: Tuple<N, T, readonly [...Out, T]>
+type NumberRows = typeof NumberRow
+/** The numbers of the row `K`, `null` for one left out where it may be. */
+export type RowNumbers<K extends keyof NumberRows> = Tuple<
+	NumberRows[K]["numbers"],
+	NumberRows[K] extends { readonly free: true } ? number | null : number
+> &
+	ReadonlyArray<number | null>
+/** Why `numberRow` refused a row: a part that would not write one Rust reads. */
+export class RowError extends Error {}
+
+const writeRow = (
+	name: string,
+	form: RowFormat,
+	numbers: ReadonlyArray<number | null>,
+	words: ReadonlyArray<string>,
+) => {
+	if (numbers.length !== form.numbers)
+		throw new RowError(`${name} has ${form.numbers} numbers, not ${numbers.length}`)
+	if (words.length > (form.words ?? 0))
+		throw new RowError(`${name} takes ${form.words ?? 0} words, not ${words.length}`)
+	for (const number of numbers)
+		if (number === null ? form.free !== true : !Number.isFinite(number))
+			throw new RowError(`${name} cannot hold ${number}`)
+	for (const word of words)
+		if (word === "" || word.includes(" ")) throw new RowError(`${name} cannot hold the word "${word}"`)
+	return [...numbers.map((number) => (number === null ? "-" : String(number))), ...words].join(" ")
+}
+
+/** The attribute `name`, a row of numbers (`NumberRow`), as the native host reads it: then any words after. */
+export const numberRow = <K extends keyof NumberRows>(
+	name: K,
+	numbers: RowNumbers<K>,
+	...words: ReadonlyArray<string>
+) => writeRow(name, NumberRow[name], numbers, words)
+
 const ids = (list: ReadonlyArray<number>) => list.join(",")
 const summary = (patch: Patch) =>
 	[
@@ -99,6 +139,32 @@ const samples: ReadonlyArray<HostLine> = [
 
 const encodeChecked = Schema.encodeSync(HostLine)
 
+/** A row `numberRow` writes, and what Rust should read it as: its numbers, `-` for one left out, and its words. */
+const sample = <K extends keyof NumberRows>(
+	name: K,
+	numbers: RowNumbers<K>,
+	...words: ReadonlyArray<string>
+) =>
+	`row ${name} ${numbers.map((n) => (n === null ? "-" : String(n))).join(",")}|${words.join(",")}` +
+	`\trow ${name} ${numberRow(name, numbers, ...words)}`
+const rows: ReadonlyArray<string> = [
+	sample("pin", [0, 0, null, 0]),
+	sample("tucked", [3, 6]),
+	sample("card", [6, 6, 6, 10]),
+	sample("radii", [10, 10, 0, 0]),
+	sample("meter", [23.35, 0, 100]),
+	sample("focusRing", [2, -2], "bar-accent"),
+	sample("focusRing", [2, 0]),
+	sample("metal", [1.5, 9, 1], "ink-accent"),
+	sample("after", [-3.5, -3.5, -3.5, -3.5, null, null, 15.5], "-", "1.5", "ink-text"),
+]
+/** Rows that do not fit their form, which `numberRow` would not write and Rust refuses. */
+const refused = ["pin 0 wide 0 0", "tucked 3 -", "pile 10 18", "tucked 3 6 9", "meter NaN 0 1", "arrow 4 5 x"]
+
 /** `native/rune/src/wire_fixtures.txt`: each sample's expected reading, a tab, and its line. */
 export const wireFixtures = () =>
-	samples.map((line) => expected(line) + "\t" + encodeLine(encodeChecked(line))).join("\n") + "\n"
+	[
+		...samples.map((line) => expected(line) + "\t" + encodeLine(encodeChecked(line))),
+		...rows,
+		...refused.map((row) => "refused\trow " + row),
+	].join("\n") + "\n"

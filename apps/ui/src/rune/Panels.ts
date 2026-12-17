@@ -15,6 +15,7 @@ import { littleMoveStyle } from "./LittleMove.ts"
 import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { always, cascade, type Part, rule, type Rule } from "./rules.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 export interface Surface {
@@ -200,7 +201,10 @@ const panel = (
 }
 // The window point a placed panel hangs from, in units of its own box: it opens about it.
 const pivot = (a: Attributes, x: number, y: number) => {
-	a.pivot = (x - Number(a.left)) / Number(a.width) + " " + (y - Number(a.top)) / Number(a.height)
+	a.pivot = numberRow("pivot", [
+		(x - Number(a.left)) / Number(a.width),
+		(y - Number(a.top)) / Number(a.height),
+	])
 }
 
 /** The surfaces' own rules, from the web's: buttons, key caps, rows picked, the palette's box and fields. */
@@ -280,7 +284,7 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 		Object.assign(a, { panel: "1", fill: "new-menu", color: NEW_MENU_TEXT })
 		at(a, left, top)
 		// A 12 point square on its corner, 5 below the card, over the plus.
-		a.arrow = middle - left - 6 + " " + (height - 7)
+		a.arrow = numberRow("arrow", [middle - left - 6, height - 7])
 		pivot(a, middle, top + height + 8)
 	}),
 	part("input[role=combobox]", { navigate: "1" }),
