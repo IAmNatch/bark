@@ -28,6 +28,7 @@ import { makeCells } from "./browser/cell.ts"
 import { makeGroups } from "./browser/groups.ts"
 import { makeMenus } from "./browser/menus.ts"
 import { makeOverlay, takesNoKeyboard } from "./browser/overlay.ts"
+import { makeThemeStore } from "./browser/theme-store.ts"
 import { makeToast, TOAST_MS } from "./browser/toast.ts"
 import { makeFind } from "./browser/find.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
@@ -89,8 +90,6 @@ import {
 	type SyncStatus,
 	Channel,
 	ExtensionInstall,
-	MenuId,
-	type OpenMenu,
 	Overlay,
 	type PaletteMode,
 	type PageUse,
@@ -208,7 +207,7 @@ import { constVoid } from "effect/Function"
 import { randomUUID } from "node:crypto"
 import { release } from "node:os"
 import { join } from "node:path"
-import { arcThemeId, arcThemes } from "./arc-themes.ts"
+import { arcThemeId } from "./arc-themes.ts"
 import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
 import { popupBounds } from "./extension-popup.ts"
@@ -231,7 +230,6 @@ import { SearchSuggest } from "./search-suggest.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
 import { ARCHIVE_CHECK_MS, ARCHIVE_LIMIT, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
-import { buildMenu } from "./bark-menus.ts"
 import {
 	atPin,
 	historyGoingTo,
@@ -382,7 +380,6 @@ import {
 	deleteTheme,
 	editActiveTheme,
 	normalize,
-	type SavedThemes,
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
@@ -589,8 +586,6 @@ const decodeSplitLink = Schema.decodeUnknownOption(SplitLink)
 const dockIconsIn = (packaged: boolean, resourcesPath: string) =>
 	packaged ? join(resourcesPath, DOCK_ICONS_DIR) : join(appDirectory, DOCK_ICONS_DIR)
 
-/** Dragging on the theme editor edits the theme many times a second; it is written once it rests. */
-const THEME_SAVE_DELAY_MS = 300
 /**
  * The UI is sent the state at most once in this long. A burst of changes (pages loading at launch, an
  * import adding a hundred tabs) goes as one state, and a lone change still goes at once.
@@ -1111,11 +1106,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let looks: Fiber.Fiber<void> | undefined
 		/** Every theme, and in `themeId` the active profile's: the one the window shows. */
 		const themesText = yield* storage.load(themesFile, savedThemes.readable)
-		let themes = savedThemes.read(themesText)
-		const themesSave = yield* makeTimer
+		const initialThemes = savedThemes.read(themesText)
 		const appearance = (): Scheme => desktop.appearance()
 		const profilesText = yield* storage.load(profilesFile, readableProfiles)
-		const savedProfiles = readProfiles(profilesText, themes.themeId)
+		const savedProfiles = readProfiles(profilesText, initialThemes.themeId)
 		const profiles: Array<Profile> = []
 		const popupListeners = new Set<
 			(session: Session, popup: ExtensionPopup, scope: Scope.Scope) => void
@@ -1133,6 +1127,35 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let profile!: Profile
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
 		let lastPublic: ProfileId = savedProfiles.active
+		/** The themes, and which one shows (`browser/theme-store.ts`). */
+		const themeStore = makeThemeStore({
+			cell,
+			timer: yield* makeTimer,
+			initial: initialThemes,
+			save: (text) => storage.save(themesFile, text),
+			read: storage.read,
+			wearsPrivate: () => profile.private,
+			wear: (id) => {
+				if (profile.themeId === id) return
+				profile.themeId = id
+				saveProfiles()
+			},
+			arcSidebar: arc.sidebarFile,
+			pickArcSidebar: desktop
+				.pickFile(window, {
+					title: "Import Themes from Arc",
+					message:
+						"Arc isn't installed here. Choose Arc's StorableSidebar.json, from ~/Library/Application Support/Arc on a Mac that has it.",
+					button: "Import",
+					filter: { name: "Arc sidebar", extensions: ["json"] },
+				})
+				.pipe(Effect.map(Option.getOrUndefined)),
+			notify: (message, detail) => notify(message, detail),
+			openEditor: () => {
+				if (!Overlay.guards.ThemeEditor(overlays.current()))
+					openOverlay(Overlay.cases.ThemeEditor.make({}))
+			},
+		})
 		/** The import from Arc, its sheet and the onboarding's step (`imports.ts`). */
 		const arcImport = yield* makeImportSheet<ArcImport>({
 			tag: "ArcImport",
@@ -1764,8 +1787,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			downloads: downloads.list(),
 			// Left out by a host that can do everything, so its state is as it always was.
 			...(unsupported.length > 0 && { unsupported }),
-			themes: allThemes(themes),
-			themeId: activeTheme(themes).id,
+			themes: allThemes(themeStore.current()),
+			themeId: activeTheme(themeStore.current()).id,
 			appearance: appearance(),
 			arcImport: shownArcImport(arcImport.progress()),
 			chromiumImport: chromiumImport.progress(),
@@ -3633,40 +3656,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const findAgain = find.again
 		const stopFinding = find.stop
 
-		const saveThemes = () => {
-			themesSave.restart(
-				THEME_SAVE_DELAY_MS,
-				Effect.suspend(() => storage.save(themesFile, savedThemes.write(themes))),
-			)
-		}
-
-		/**
-		 * The themes changed. What the window shows is the active profile's theme, so a preset's edited
-		 * copy, or the default after its theme was deleted, is the profile's theme from now on.
-		 */
-		const changeThemes = (next: SavedThemes) => {
-			// The Private profile always wears the Private theme.
-			if (profile.private) return
-			themes = next
-			saveThemes()
-			if (profile.themeId !== themes.themeId) {
-				profile.themeId = themes.themeId
-				saveProfiles()
-			}
-			publish()
-		}
-
 		/** Puts `next` on screen as the active profile, in its own theme. */
 		const showProfile = (next: Profile) => {
 			const shown = overlays.current()
 			if (Overlay.guards.Palette(shown) && shown.mod) closeOverlay()
 			profile = next
-			themes = normalize({ ...themes, themeId: next.themeId })
 			// `themes.json` keeps which theme shows, and the Private profile's is never kept.
-			if (!next.private) {
-				lastPublic = next.id
-				saveThemes()
-			}
+			themeStore.show(next.themeId, !next.private)
+			if (!next.private) lastPublic = next.id
 			saveProfiles()
 		}
 
@@ -3723,49 +3720,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					}),
 				),
 			)
-
-		/** Arc's themes in the file, or none when it is missing or is not Arc's sidebar. */
-		const arcThemesIn = (file: string) =>
-			storage
-				.read(file)
-				.pipe(Effect.map((text) => (text === undefined ? Option.none() : arcThemes(text))))
-
-		/** The `StorableSidebar.json` the user picks, copied from a Mac that has Arc; none when they cancel. */
-		const pickArcSidebar = desktop
-			.pickFile(window, {
-				title: "Import Themes from Arc",
-				message:
-					"Arc isn't installed here. Choose Arc's StorableSidebar.json, from ~/Library/Application Support/Arc on a Mac that has it.",
-				button: "Import",
-				filter: { name: "Arc sidebar", extensions: ["json"] },
-			})
-			.pipe(Effect.map(Option.getOrUndefined))
-
-		/**
-		 * Imports the themes of Arc's spaces from Arc's own files on this computer. Without Arc here, the user
-		 * can pick a `StorableSidebar.json` copied from another one. Importing again replaces those themes.
-		 */
-		const importArcThemes = Effect.gen(function* () {
-			const installed = yield* arc.sidebarFile
-			let found = Option.isSome(installed) ? yield* arcThemesIn(installed.value) : Option.none()
-			if (Option.isNone(found)) {
-				const file = yield* pickArcSidebar
-				if (file === undefined) return
-				found = yield* arcThemesIn(file)
-				if (Option.isNone(found)) {
-					return yield* notify(
-						"That isn't Arc's sidebar file",
-						"Choose Arc's StorableSidebar.json, from the folder Arc keeps its files in.",
-					)
-				}
-			}
-			if (found.value.length === 0) {
-				return yield* notify("No themes to import", "None of your Arc spaces has a theme.")
-			}
-			if (!Overlay.guards.ThemeEditor(overlays.current()))
-				openOverlay(Overlay.cases.ThemeEditor.make({}))
-			changeThemes(addThemes(themes, found.value))
-		}).pipe(Effect.asVoid, Effect.withSpan("Browser.importArcThemes"))
 
 		/**
 		 * Peeks at the downloads, or shows them all. A peek opens only over nothing else, so hovering the
@@ -6513,15 +6467,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// A new profile wears its space's theme when Arc's file has one, and the next preset when not.
 					const sidebar = yield* arc.sidebarFile
 					const found = Option.isSome(sidebar)
-						? yield* arcThemesIn(sidebar.value).pipe(Effect.orElseSucceed(() => Option.none()))
+						? yield* themeStore
+								.arcThemesIn(sidebar.value)
+								.pipe(Effect.orElseSucceed(() => Option.none()))
 						: Option.none()
 					const wanted = new Set(newSpaces.map((space) => arcThemeId(space.id)))
 					const spaceThemes = Option.getOrElse(found, () => []).filter(({ id }) => wanted.has(id))
 					// The Private profile's theme is never kept, so its themes are not changed for it.
 					const themed = target.private ? [] : spaceThemes
 					if (themed.length > 0) {
-						themes = addThemes(themes, themed)
-						saveThemes()
+						themeStore.add(themed)
 					}
 					const themedIds = new Set(themed.map(({ id }) => id))
 					for (const space of newSpaces) {
@@ -6971,16 +6926,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						: tabMenu(id, x, y),
 				ShowSiteMenu: ({ x, y }) => siteMenu(x, y),
 				ShowNavigationMenu: ({ x, y }) => navigationMenu(x, y),
-				SelectTheme: ({ id }) => changeThemes(selectTheme(themes, id)),
-				EditTheme: ({ backdrop }) => changeThemes(editActiveTheme(themes, backdrop, newThemeId())),
+				SelectTheme: ({ id }) => themeStore.change(selectTheme(themeStore.current(), id)),
+				EditTheme: ({ backdrop }) =>
+					themeStore.change(editActiveTheme(themeStore.current(), backdrop, newThemeId())),
 				PlayHaptic: ({ pattern }) => haptics.play(pattern),
 				SetThemeMode: ({ mode }) =>
-					changeThemes(setActiveThemeMode(themes, appearance(), mode, newThemeId())),
+					themeStore.change(
+						setActiveThemeMode(themeStore.current(), appearance(), mode, newThemeId()),
+					),
 				DeleteTheme: ({ id }) => {
 					// The other profiles in the deleted theme go back to the default one, as the active one does.
 					for (const each of profiles) if (each.themeId === id) each.themeId = DEFAULT_THEME_ID
 					saveProfiles()
-					changeThemes(deleteTheme(themes, id))
+					themeStore.change(deleteTheme(themeStore.current(), id))
 				},
 				OpenArcImport: openArcImport,
 				ImportFromArc: ({ selection }) => importFromArc(selection),
@@ -7778,7 +7736,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const first = profileOf(savedProfiles.active) ?? started[0]?.owner
 		if (first === undefined) return yield* Effect.die("readProfiles always gives at least one profile")
 		profile = first
-		themes = normalize({ ...themes, themeId: first.themeId })
+		themeStore.show(first.themeId, false)
 		for (const { ready } of started) yield* ready
 
 		/** Whether a message is the UI's: from one of its views, sent by the UI's own document there. */
@@ -8247,7 +8205,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				layout: layoutText !== undefined && savedLayout.readable(layoutText) === "Whole",
 			},
 			available: () => !profile.private && !tearingDown(),
-			model: () => ({ profiles, tabs, themes: themes.themes, prefs }),
+			model: () => ({ profiles, tabs, themes: themeStore.current().themes, prefs }),
 			addProfile: (meta) =>
 				Effect.gen(function* () {
 					const { owner, ready } = yield* startProfile(meta)
@@ -8265,13 +8223,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					)
 				}
 				const retained = new Set(custom.map((theme) => theme.id))
-				themes = normalize(
-					addThemes(
-						{
-							themeId: profile.themeId,
-							themes: themes.themes.filter((theme) => retained.has(theme.id)),
-						},
-						custom,
+				themeStore.replace(
+					normalize(
+						addThemes(
+							{
+								themeId: profile.themeId,
+								themes: themeStore.current().themes.filter((theme) => retained.has(theme.id)),
+							},
+							custom,
+						),
 					),
 				)
 				if (settings.addressBar !== undefined) setAddressBar(settings.addressBar)
@@ -8286,7 +8246,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							profilesFile,
 							encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
 						),
-						storage.save(themesFile, savedThemes.write(themes)),
+						storage.save(themesFile, savedThemes.write(themeStore.current())),
 						storage.save(layoutFile, savedLayout.write(prefs)),
 					]
 					writes.push(tabPersistence.checkpoint)
@@ -8403,7 +8363,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!prefs.sidebarVisible) toggleSidebar()
 			Match.value(id).pipe(
 				Match.when("EditTheme", () => openOverlay(Overlay.cases.ThemeEditor.make({}))),
-				Match.when("ImportArcThemes", () => void runFork(importArcThemes)),
+				Match.when("ImportArcThemes", () => void runFork(themeStore.importArc)),
 				Match.when("ShowDownloads", () => openDownloads(null, true)),
 				Match.exhaustive,
 			)
