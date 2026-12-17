@@ -223,7 +223,7 @@ wrap_load_handler! {
             let kind = sys::cef_transition_type_t::from(transition_type) as u32;
             let moved = kind & sys::cef_transition_type_t::TT_FORWARD_BACK_FLAG as u32 != 0;
             let mut event = stepped(id, &browser, moved);
-            with(|state| {
+            let restore_dark = with(|state| {
                 state.pages.get_mut(&id).map(|page| {
                     page.commits += 1;
                     page.url = url.clone();
@@ -238,10 +238,16 @@ wrap_load_handler! {
                     {
                         page.failed = None;
                     }
-                    // A new document has none of the last one's worlds.
+                    // A new document has none of the last one's worlds or native-dark detection.
                     page.worlds.clear();
+                    std::mem::replace(&mut page.native_dark, false) && page.dark
                 })
-            });
+            })
+            .flatten()
+            .unwrap_or(false);
+            if restore_dark {
+                apply_dark_override(id);
+            }
             discard_session_script(id);
             event["url"] = url.into();
             emit("Commit", id, event);

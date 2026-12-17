@@ -169,10 +169,10 @@ pub(crate) fn run_isolated(id: i64, script: String) {
     );
 }
 
-/// What Bark's isolated world said (`isolated-page.ts`): the link under the pointer, or a click Bark
-/// answers itself (`link-page.ts`), or a link a person dropped at the page's edge for Split View
-/// (`split-link-page.ts`, which says it from the main frame alone), as the page's `Message` on the shell's
-/// channel for it.
+/// What Bark's isolated world said (`isolated-page.ts`): the link under the pointer, a click Bark
+/// answers itself (`link-page.ts`), a link a person dropped at the page's edge for Split View
+/// (`split-link-page.ts`, which says it from the main frame alone), or whether the document already
+/// draws a dark surface (`dark-page.ts`, main frame alone, handled here in Chromium).
 pub(crate) fn isolated_said(id: i64, said: &str) {
     if said.len() > MEDIA_REPORT_LIMIT {
         return;
@@ -183,6 +183,12 @@ pub(crate) fn isolated_said(id: i64, said: &str) {
     let channel = match said.get("channel").and_then(Value::as_str) {
         Some("link") => "bark:link",
         Some("splitLink") => "bark:split-link",
+        Some("dark") => {
+            if let Some(native) = said.pointer("/payload/nativeDark").and_then(Value::as_bool) {
+                set_native_dark(id, native);
+            }
+            return;
+        }
         _ => return,
     };
     if let Some(report) = said.get("payload").filter(|report| report.is_object()) {

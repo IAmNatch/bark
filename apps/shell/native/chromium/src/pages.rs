@@ -300,6 +300,7 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     blocking_again: false,
                     blocking_reload: None,
                     dark: false,
+                    native_dark: false,
                     attaching: false,
                     frames: HashSet::new(),
                     _observer: observer,
@@ -567,12 +568,25 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
         }
         Command::Navigate { url, offset } => {
             let offset = offset.unwrap_or(0);
-            let abandoned = with(|state| {
+            let (abandoned, restore_dark) = with(|state| {
                 let page = state.pages.get_mut(&id)?;
                 page.navigated = true;
-                page.preparing_session.take()
-            });
+                // A navigation to another document clears the last document's native-dark state
+                // before the load starts, so a light site after a natively dark one draws dark on
+                // its first frame. A fragment change stays on the same document.
+                fn base(address: &str) -> &str {
+                    address.split('#').next().unwrap_or(address)
+                }
+                let new_document = page.url.is_empty() || base(&page.url) != base(url);
+                let restore = new_document && std::mem::replace(&mut page.native_dark, false) && page.dark;
+                Some((page.preparing_session.take(), restore))
+            })
+            .flatten()
+            .unwrap_or((None, false));
             drop(abandoned);
+            if restore_dark {
+                apply_dark_override(id);
+            }
             // A step along its own Back and Forward, when the entry there is the one the shell means;
             // otherwise the address is loaded.
             let now = trail(browser);
@@ -617,44 +631,11 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
                 host.set_zoom_level(level(*factor))
             }
         }
-        // The site controls' Dark Mode: Chrome's own dark mode for web contents, which darkens a light page's
-        // colours and images, for this page alone. Set through its DevTools session, which keeps it for every
-        // document the page loads after, in this renderer or another; turned off, the override is cleared.
-        // The override reaches only the page's own renderer: a frame in another process (an extension's,
-        // such as 1Password's inline menu, or another site's) is told in its own session (`dark_frame`).
-        Command::AutoDark { dark } => {
-            let dark = *dark;
-            let driven = driven(id);
-            // Whether to turn attaching on or off: on while drawn dark, off once light again unless an
-            // agent drives the page, whose frames it attaches itself.
-            let (frames, attach) = with(|state| {
-                let page = state.pages.get_mut(&id)?;
-                page.dark = dark;
-                let attach = if dark && !page.attaching {
-                    Some(true)
-                } else if !dark && page.attaching && !driven {
-                    Some(false)
-                } else {
-                    None
-                };
-                if let Some(on) = attach {
-                    page.attaching = on;
-                }
-                Some((page.frames.iter().cloned().collect::<Vec<_>>(), attach))
-            })
-            .flatten()
-            .unwrap_or_default();
-            darken(id, None, dark);
-            for session in frames {
-                darken(id, Some(&session), dark);
-            }
-            // Turned off, Chromium detaches the frames, which are heard going (`frame_event`).
-            match attach {
-                Some(true) => devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored()),
-                Some(false) => devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored()),
-                None => {}
-            }
-        }
+        // The site controls' Dark Mode: prefers-color-scheme: dark first so sites with a native dark
+        // theme use it even in Light appearance, plus Chrome's own dark mode for web contents on
+        // light documents and their frames in other processes (`set_auto_dark`). When the document
+        // already paints a dark surface (`dark-page.ts`), the override backs off (`set_native_dark`).
+        Command::AutoDark { dark } => set_auto_dark(id, *dark),
         Command::Mute { muted } => {
             if let Some(host) = host {
                 host.set_audio_muted((*muted).into())

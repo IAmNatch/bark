@@ -40,21 +40,24 @@ the other, then back to Auto. On and Off are kept for the site (its host without
 [boost](boosts.md) is) in `dark-sites.json` in the profile (`sites` for On, `light` for Off; a file from
 before Off reads as its sites On), so every tab of the site follows at once and stays so after a restart; the
 Private profile keeps them until it closes.
-It is Chromium's `Emulation.setAutoDarkModeOverride`, set through each page's DevTools session. A page is
+It is Chromium's `Emulation.setEmulatedMedia` (`prefers-color-scheme: dark`) paired with
+`Emulation.setAutoDarkModeOverride`, set through each page's DevTools session. Telling the page it prefers dark
+first lets a site with its own dark theme use it even when macOS is in Light appearance; Chromium's override
+only backs off on its own for pages that declare `color-scheme: dark`, so Bark's isolated world (`dark-page.ts`)
+also checks the page's computed surfaces and clears the override whenever the document already draws itself dark
+(such as Material Design 3 Google apps that omit `color-scheme`, whose light tonal buttons with dark text
+Chromium would otherwise invert to pale-on-pale) and turns it back on if the page switches to light. A page is
 told before each load Bark sends it on (a new tab, a tab waking or restored, Peek, a Little Arc, a site
 moved from WebKit), so a dark site's first frame is dark; where the page goes by itself (a link, a redirect)
 is known only as it commits, so a light site after a dark one can flash dark for a frame, and the other way
-round. The row is the site's setting: a page the call failed for (its renderer gone) is told again at its next
-load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is no site's
-have no Dark Mode row.
+round. While the override is active on a light page, Bark also attaches to cross-process frames so embedded
+frames (such as 1Password's inline menus) match its scheme; when a page already draws itself dark, those frames
+are left alone too. The row is the site's setting: a page the call failed for (its renderer gone) is told again
+at its next load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is
+no site's have no Dark Mode row.
 
 What stays light:
 
-- **Another site's frames in the page** (an embedded video, a map, a sign-in button). Chromium draws a
-  cross-site frame in its own process with its own DevTools target, and the override goes to the page's own
-  target only. Reaching them takes auto-attaching to every frame target of a dark page and pausing each one
-  until it is told, which agent control also turns on and off for the page it drives; that is left for later,
-  with a CEF to try it on.
 - **Windows a page opens** (an OAuth sign-in, a payment sheet). Chromium makes them itself, outside the
   shell's pages, and they are mostly another site's anyway; each draws as it draws itself.
 

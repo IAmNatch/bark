@@ -12,6 +12,7 @@ import { isolatedScript } from "../isolated-page.ts"
 import { installMedia } from "../media-page.ts"
 import { installActivity } from "../activity-page.ts"
 import { installSound } from "./sound-page.ts"
+import { darkPageScript } from "./dark-page.ts"
 import { installWebAuthn } from "./webauthn-page.ts"
 import { installWidevine, WIDEVINE_KEY_SYSTEMS } from "./widevine-page.ts"
 import type { NativeEngine } from "../portable/native.ts"
@@ -148,10 +149,12 @@ const mediaScript = `(() => { const ran = Symbol.for("bark.mediaScript"); const 
 
 /**
  * Bark's isolated world's scripts (`isolated-page.ts`), told through the binding Chromium gives that world
- * alone (`Runtime.addBinding` with its name), which the page's own scripts cannot call.
+ * alone (`Runtime.addBinding` with its name), which the page's own scripts cannot call, along with
+ * Chromium's native-dark detector (`dark-page.ts`).
  */
 const linkScript = isolatedScript(
 	`((send) => typeof send === "function" ? (channel, payload) => send(JSON.stringify({ channel, payload })) : undefined)(window.__barkIsolated)`,
+	[darkPageScript("post")],
 )
 
 /**
