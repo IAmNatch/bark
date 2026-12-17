@@ -239,6 +239,7 @@ export {
 	normalSizes,
 	paneSpans,
 	type Span,
+	todayBelow,
 	SPLIT_GAP,
 	SplitId,
 	SplitOrientation,
