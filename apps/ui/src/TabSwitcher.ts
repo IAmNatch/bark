@@ -124,10 +124,10 @@ export const TabSwitcher = TabSwitcherDef.make({
 	],
 	view: (h, model) => {
 		const { browser } = model
-		if (!hasOverlay(browser, "TabSwitcher")) return h.div.class("tab-switcher-layer")
+		if (!hasOverlay(browser, "TabSwitcher")) return h.div
 		const { tabs, index } = browser.overlay
 		const selected = tabs[index]
-		return h.div.class("tab-switcher-layer", "open").children(
+		return h.div.class("open").children(
 			h.div.class("tab-switcher-backdrop").on("pointerdown", TabSwitcherMessage.PressedOutside()),
 			h.div
 				.class("tab-switcher")

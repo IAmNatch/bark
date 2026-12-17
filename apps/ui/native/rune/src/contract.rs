@@ -78,9 +78,6 @@ pub mod cls {
     pub const PROFILE_VIEWPORT: &str = "profile-viewport";
     pub const REPLACE: &str = "replace";
     pub const SETTINGS: &str = "settings";
-    pub const SETTINGS_SWITCH: &str = "settings-switch";
-    pub const SETTINGS_SWITCH_KNOB: &str = "settings-switch-knob";
-    pub const SETTINGS_THEME_SWATCH: &str = "settings-theme-swatch";
     pub const SETTLED: &str = "settled";
     pub const SIDEBAR: &str = "sidebar";
     pub const SIDEBAR_EDGE: &str = "sidebar-edge";

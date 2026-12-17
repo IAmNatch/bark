@@ -25,7 +25,6 @@ impl Gradients {
             }
             // A part that names its `backdrop` shows a theme at the size of a swatch too.
             let swatch = item.class(cls::OB_SWATCH)
-                || item.class(cls::SETTINGS_THEME_SWATCH)
                 || item.class(cls::TE_SWATCH)
                 || item.attrs.contains_key("backdrop");
             if !swatch
@@ -567,8 +566,9 @@ mod tests {
         assert!(with("app", "0", None).is_none());
         assert!(with("mod-window", "0.11", None).is_none());
         assert!(with("ob-window", "0.11", None).is_none());
-        assert!(with("settings-nav", "0.11", Some("0.4")).is_some_and(|film| film.light));
-        assert!(with("settings-theme-swatch", "0.11", Some("1")).is_none());
+        // Settings' navigation, in its theme at 0.4, and a theme swatch, at full strength.
+        assert!(with("", "0.11", Some("0.4")).is_some_and(|film| film.light));
+        assert!(with("", "0.11", Some("1")).is_none());
     }
 
     #[test]

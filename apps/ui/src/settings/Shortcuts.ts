@@ -20,11 +20,11 @@ import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import { Icon } from "../Icon.ts"
 import { isMac } from "../keys.ts"
-import { NativeClass } from "../native-contract.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { Shortcut } from "../SheetControls.ts"
 import { shortcutMatches } from "../shortcut-list.ts"
 import { Group, Page, Row } from "./parts.ts"
+import { settingsPart } from "./part.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	PressedShortcutSearch: {},
@@ -60,22 +60,22 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 	const keys = shortcutOf(id, browser.keyBindings)
 	const priority = priorityOf(id, browser.keyBindings)
 	return h.div
-		.class("settings-row", "settings-shortcut")
+		.attrs(settingsPart("settings-row"))
 		.attr("data-action", id)
 		.children(
 			h.div
-				.class("settings-row-text")
+				.attrs(settingsPart("settings-row-text"))
 				.children(
-					h.span.class("settings-row-label").children(title),
+					h.span.attrs(settingsPart("settings-row-label")).children(title),
 					listening &&
 						h.span
-							.class("settings-row-detail")
+							.attrs(settingsPart("settings-row-detail"))
 							.attr("role", "status")
 							.children("Press the new keys. Delete removes them, Escape keeps them."),
 				),
-			h.div.class("settings-row-control").children(
+			h.div.attrs(settingsPart("settings-row-control")).children(
 				h.button
-					.class("settings-button", "settings-shortcut-keys", listening && NativeClass.primary)
+					.attrs(settingsPart("settings-button", { primary: listening }))
 					.attrs({
 						"aria-label": `${title} shortcut`,
 						"aria-pressed": String(listening),
@@ -83,7 +83,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 					.on("click", ShortcutsMessage.ClickedRecordShortcut({ id }))
 					.children(listening ? "Type Shortcut…" : keys === null ? "None" : Shortcut(h, keys, mac)),
 				h.select
-					.class("settings-select", "settings-shortcut-priority")
+					.attrs(settingsPart("settings-select"))
 					.attr("aria-label", `${title} priority`)
 					.attr("title", shortcutPriorityDescription(priority))
 					.disabled(keys === null)
@@ -101,7 +101,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 					),
 				shortcutChanged(id, browser.keyBindings) &&
 					h.button
-						.class("settings-button")
+						.attrs(settingsPart("settings-button"))
 						.attr("aria-label", `Reset ${title} shortcut`)
 						.on("click", ShortcutsMessage.ClickedResetShortcut({ id }))
 						.children("Reset"),
@@ -146,11 +146,11 @@ export const ShortcutsSettings = ShortcutsDef.make({
 			Object.keys(browser.keyBindings.keys).length + Object.keys(browser.keyBindings.priorities).length
 		return Page(h).children(
 			h.p
-				.class("settings-intro")
+				.attrs(settingsPart("settings-intro"))
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",
 				),
-			h.div.class("palette-field", "settings-shortcut-search").children(
+			h.div.class("palette-field").children(
 				Icon(h, "search"),
 				h.input
 					.attrs({
@@ -166,7 +166,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 					.on("input", ({ value }) => ShortcutsMessage.UpdatedShortcutQuery({ value })),
 			),
 			...(sections.length === 0
-				? [h.p.class("settings-empty").children("No shortcuts match.")]
+				? [h.p.attrs(settingsPart("settings-empty")).children("No shortcuts match.")]
 				: sections.map((section) =>
 						Group(
 							h,
@@ -180,7 +180,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 					"Reset all shortcuts",
 					"Use Bark’s keys and priorities for every action.",
 					h.button
-						.class("settings-button")
+						.attrs(settingsPart("settings-button"))
 						.disabled(changed === 0)
 						.on("click", ShortcutsMessage.ClickedResetShortcut({ id: null }))
 						.children("Reset All"),

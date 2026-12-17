@@ -6,10 +6,13 @@
  * - `contract.rs` is not what the registry writes, or `wire_fixtures.txt` what `Wire.ts` writes;
  * - a Rust source checks a class by a literal (`class("…")`) instead of by `cls::…`, which the registry does
  *   not know of;
- * - a class in the registry is one no component writes any more, which the native host would wait for in vain.
+ * - a class in the registry is one no component writes any more, which the native host would wait for in vain;
+ * - a Settings part (`settings/part.ts`) is one no component writes, or one that neither a style in `rune/`
+ *   nor the smoke run reads.
  */
 import { readdirSync } from "node:fs"
 import { NativeClass } from "../src/native-contract.ts"
+import { SETTINGS_PARTS } from "../src/settings/part.ts"
 import { renderRustContract } from "../src/rune/native-contract-rust.ts"
 import { wireFixtures } from "../src/rune/Wire.ts"
 
@@ -54,6 +57,24 @@ for (const [key, name] of keys) {
 	const forms = [`NativeClass.${key}`, `"${name}"`, `"${name} `, ` ${name}"`, ` ${name} `, `\`${name}\``]
 	if (!forms.some((form) => components.includes(form)))
 		problems.push(`No component writes the class "${name}" (NativeClass.${key}) any more.`)
+}
+
+const styles = new URL("../src/rune/", import.meta.url)
+const rune = (
+	await Promise.all(
+		readdirSync(styles)
+			.filter((file) => file.endsWith(".ts") && !file.includes(".test."))
+			.map((file) => Bun.file(new URL(file, styles)).text()),
+	)
+).join("\n")
+const smoke = await Bun.file(new URL("../../shell/src/smoke/RuneSmoke.ts", import.meta.url)).text()
+for (const name of SETTINGS_PARTS) {
+	if (!components.includes(`settingsPart("${name}"`))
+		problems.push(`No component writes the Settings part "${name}": take it out of SETTINGS_PARTS.`)
+	if (!rune.includes(`"${name}"`) && !smoke.includes(`"${name}"`))
+		problems.push(
+			`Nothing in rune/ or the smoke run reads the Settings part "${name}": style it, or take it out.`,
+		)
 }
 
 if (problems.length > 0) {

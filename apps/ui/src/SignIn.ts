@@ -61,7 +61,7 @@ const reply = (model: SignInModel, signIn: boolean) => {
 }
 
 const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
-	h.div.class("prompt-card").children(
+	h.div.children(
 		h.p
 			.class("prompt-text")
 			.children(

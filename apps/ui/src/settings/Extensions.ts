@@ -26,12 +26,12 @@ import { Html } from "@effect/ui/html"
 import { Match, Result, Schema } from "effect"
 import { Icon } from "../Icon.ts"
 import { listingFor, searchStore, storeManifest } from "../mods/store.ts"
-import { NativeClass } from "../native-contract.ts"
 import { closeOverlay } from "../overlay-exit.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { firstGlyph } from "../tabs.ts"
 import { activeProfileOf, Page, Segmented, Switch } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { settingsPart } from "./part.ts"
 
 /** Where the Chrome Web Store's extensions begin, which Settings opens in a new tab. */
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
@@ -184,7 +184,7 @@ const installTyped = (browser: BrowserState, model: ExtensionsModel) => {
 /** A tile with the extension's first letter, while Settings has no icon for it. */
 const LetterTile = (h: H, name: string, tint: string) =>
 	h.span
-		.class("settings-tile", `tile-${tint}`, "settings-letter")
+		.attrs(settingsPart("settings-tile", { letter: true }, { tint }))
 		.attr("aria-hidden", "true")
 		.children(firstGlyph(name.trim()).toUpperCase())
 
@@ -213,18 +213,18 @@ const running = (extension: Extension) =>
 	extension.runtimes?.filter((each) => each.status === "Available" || each.status === "Loading") ?? []
 
 const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
-	h.div.class("settings-row", "settings-extension").children(
+	h.div.attrs(settingsPart("settings-row", { "extension-row": true })).children(
 		LetterTile(h, extension.name, tintOf(extension.id)),
 		h.div
-			.class("settings-row-text")
+			.attrs(settingsPart("settings-row-text"))
 			.children(
-				h.span.class("settings-row-label").children(extension.name),
+				h.span.attrs(settingsPart("settings-row-label")).children(extension.name),
 				h.span
-					.class("settings-row-detail")
+					.attrs(settingsPart("settings-row-detail"))
 					.children(`Version ${extension.version}${extensionEngines(extension)}`),
 			),
-		h.div.class("settings-row-control").children(
-			h.span.class("settings-row-detail").children("In address bar"),
+		h.div.attrs(settingsPart("settings-row-control")).children(
+			h.span.attrs(settingsPart("settings-row-detail")).children("In address bar"),
 			Switch(
 				h,
 				`Show ${extension.name} in the address bar`,
@@ -232,18 +232,18 @@ const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 				ExtensionsMessage.ClickedExtensionPin({ id: extension.id }),
 			),
 			removing === extension.id
-				? h.span.class("settings-confirm").children(
+				? h.span.attrs(settingsPart("settings-confirm")).children(
 						h.button
-							.class("settings-button", "danger")
+							.attrs(settingsPart("settings-button", { danger: true }))
 							.on("click", ExtensionsMessage.ClickedConfirmRemove({ id: extension.id }))
 							.children("Remove"),
 						h.button
-							.class("settings-button", "quiet")
+							.attrs(settingsPart("settings-button", { quiet: true }))
 							.on("click", ExtensionsMessage.ClickedCancelRemove())
 							.children("Keep"),
 					)
 				: h.button
-						.class("settings-icon-button")
+						.attrs(settingsPart("settings-icon-button"))
 						.attrs({
 							"aria-label": `Remove ${extension.name}`,
 							title: `Remove ${extension.name}`,
@@ -253,13 +253,16 @@ const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 		),
 	)
 
+/** How an install note reads: under way, refused, ready, or already done. */
+type InstallTone = "busy" | "error" | "ready" | "done"
+
 /** What the field under the store's card says about what was typed, or how the install goes. */
-const installNote = (browser: BrowserState, input: string): { text: string; tone: string } | null => {
+const installNote = (browser: BrowserState, input: string): { text: string; tone: InstallTone } | null => {
 	const install = browser.extensionInstall
 	if (install !== null)
 		return ExtensionInstall.match(install, {
-			Installing: () => ({ text: "Installing from the Chrome Web Store…", tone: "busy" }),
-			Failed: ({ message }) => ({ text: `Could not install it: ${message}`, tone: "error" }),
+			Installing: () => ({ text: "Installing from the Chrome Web Store…", tone: "busy" as const }),
+			Failed: ({ message }) => ({ text: `Could not install it: ${message}`, tone: "error" as const }),
 		})
 	if (input.trim() === "") return null
 	const id = extensionIdOf(input)
@@ -274,18 +277,18 @@ const PopularCard = (h: H, browser: BrowserState, pick: (typeof POPULAR_EXTENSIO
 	const installed = browser.extensions.some((each) => each.id === pick.id)
 	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
 	const installing = busy && browser.extensionInstall.id === pick.id
-	return h.li.class("settings-popular").children(
+	return h.li.attrs(settingsPart("settings-popular")).children(
 		LetterTile(h, pick.name, pick.tint),
 		h.div
-			.class("settings-row-text")
+			.attrs(settingsPart("settings-row-text"))
 			.children(
-				h.span.class("settings-row-label").children(pick.name),
-				h.span.class("settings-row-detail").children(pick.blurb),
+				h.span.attrs(settingsPart("settings-row-label")).children(pick.name),
+				h.span.attrs(settingsPart("settings-row-detail")).children(pick.blurb),
 			),
 		installed
-			? h.span.class("settings-status").children(Icon(h, "check"), "Added")
+			? h.span.attrs(settingsPart("settings-status")).children(Icon(h, "check"), "Added")
 			: h.button
-					.class("settings-button")
+					.attrs(settingsPart("settings-button"))
 					.disabled(busy)
 					.attr("aria-label", `Install ${pick.name}`)
 					.on("click", ExtensionsMessage.ClickedInstallPopular({ id: pick.id }))
@@ -325,46 +328,51 @@ const ModEditor = (h: H, browser: BrowserState, draft: string) => {
 		? result.failure.message.slice(0, 180)
 		: modProblem(result.success)
 	const replacing = browser.mods.find((mod) => mod.manifest.id === manifest?.id)
-	return h.div.class("settings-card", "mod-editor").children(
-		h.div
-			.class("settings-row-control")
-			.children(h.span.class("settings-row-text").children("Manifest JSON")),
-		h.textarea
-			.class("boost-code-field")
-			.attrs({
-				"aria-label": "Bark mod manifest",
-				spellcheck: "false",
-				autocomplete: "off",
-				placeholder: "Paste a Bark mod manifest from your agent or write your own",
-			})
-			.value(draft)
-			.on("input", ({ value }) => ExtensionsMessage.EditedMod({ value })),
-		draft !== "" &&
-			h.span
-				.class("settings-row-detail", "settings-store-note", problem !== null && "tone-error")
-				.attr("role", "status")
-				.children(problem ?? (manifest && modDetails(manifest))),
-		!problem &&
-			replacing?.manifest.ui?.state === "profile" &&
-			h.span
-				.class("settings-row-detail")
-				.children(
-					manifest?.ui?.state === "profile"
-						? "The replacement can read this mod’s saved data."
-						: "Replacing this mod will clear its saved data.",
-				),
-		h.div.class("settings-row-control").children(
-			h.button
-				.class("settings-button", "quiet")
-				.on("click", ExtensionsMessage.EditedMod({ value: null }))
-				.children("Cancel"),
-			h.button
-				.class("settings-button", NativeClass.primary)
-				.disabled(problem !== null)
-				.on("click", ExtensionsMessage.ClickedSaveMod())
-				.children(replacing ? `Replace ${manifest?.id}` : "Add mod"),
-		),
-	)
+	return h.div
+		.class("mod-editor")
+		.attrs(settingsPart("settings-card"))
+		.children(
+			h.div
+				.attrs(settingsPart("settings-row-control"))
+				.children(h.span.attrs(settingsPart("settings-row-text")).children("Manifest JSON")),
+			h.textarea
+				.class("boost-code-field")
+				.attrs({
+					"aria-label": "Bark mod manifest",
+					spellcheck: "false",
+					autocomplete: "off",
+					placeholder: "Paste a Bark mod manifest from your agent or write your own",
+				})
+				.value(draft)
+				.on("input", ({ value }) => ExtensionsMessage.EditedMod({ value })),
+			draft !== "" &&
+				h.span
+					.attrs(
+						settingsPart("settings-row-detail", { note: true, "tone-error": problem !== null }),
+					)
+					.attr("role", "status")
+					.children(problem ?? (manifest && modDetails(manifest))),
+			!problem &&
+				replacing?.manifest.ui?.state === "profile" &&
+				h.span
+					.attrs(settingsPart("settings-row-detail"))
+					.children(
+						manifest?.ui?.state === "profile"
+							? "The replacement can read this mod’s saved data."
+							: "Replacing this mod will clear its saved data.",
+					),
+			h.div.attrs(settingsPart("settings-row-control")).children(
+				h.button
+					.attrs(settingsPart("settings-button", { quiet: true }))
+					.on("click", ExtensionsMessage.EditedMod({ value: null }))
+					.children("Cancel"),
+				h.button
+					.attrs(settingsPart("settings-button", { primary: true }))
+					.disabled(problem !== null)
+					.on("click", ExtensionsMessage.ClickedSaveMod())
+					.children(replacing ? `Replace ${manifest?.id}` : "Add mod"),
+			),
+		)
 }
 
 const surfaceNames = {
@@ -377,127 +385,133 @@ const surfaceNames = {
 
 const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const profile = browser.activeProfileId
-	return h.section.class("settings-group", "mod-settings").children(
-		h.h3.class("settings-group-title").children("Installed Bark mods"),
-		browser.mods.length === 0 &&
-			h.div.class("settings-empty", "mod-empty").children(
-				Icon(h, "puzzle"),
-				h.span.children("Add a mod to customize this profile."),
-				h.button
-					.class("settings-button")
-					.on("click", ExtensionsMessage.ChangedExtensionPage({ page: "Store" }))
-					.children("Browse Bark Store"),
-			),
-		h.div.class("settings-card").children(
-			browser.mods.map((mod) => {
-				const { manifest, enabled } = mod
-				const control = providerControl(mod)
-				const id = manifest.id
-				const removing = model.removing === `mod:${id}`
-				const listing = listingFor(id)
-				return h.div.class("settings-row").children(
-					listing
-						? h.span
-								.class("settings-tile", `tile-${listing.tint}`)
-								.children(Icon(h, listing.glyph))
-						: LetterTile(h, manifest.name, tintOf(id)),
-					h.div.class("settings-row-text").children(
-						h.span.class("settings-row-label").children(manifest.name),
-						h.span
-							.class("settings-row-detail")
-							.children(
-								manifest.provider
-									? mod.providerVersion
-										? `Extension ${mod.providerVersion} · Sidebar and palette`
-										: "Requires the official browser extension"
-									: modDetails(manifest, true),
-							),
-						(manifest.ui || manifest.commands) &&
-							h.div.class("mod-surfaces").children(
-								ModSurface.literals.map((surface) => {
-									if (!hasModSurface(manifest, surface)) return null
-									const visible = !mod.hidden?.includes(surface)
-									return h.button
-										.class("mod-surface")
-										.attrs({
-											"aria-pressed": String(visible),
-											"aria-label": surfaceNames[surface] + " for " + manifest.name,
-											title: (visible ? "Hide " : "Show ") + surfaceNames[surface],
-										})
-										.on(
-											"click",
-											ExtensionsMessage.ToggledSurface({
-												profile,
-												id,
-												surface,
-												visible: !visible,
-											}),
-										)
-										.children(Icon(h, "check"), surfaceNames[surface])
-								}),
-							),
+	return h.section
+		.class("mod-settings")
+		.attrs(settingsPart("settings-group"))
+		.children(
+			h.h3.attrs(settingsPart("settings-group-title")).children("Installed Bark mods"),
+			browser.mods.length === 0 &&
+				h.div
+					.class("mod-empty")
+					.attrs(settingsPart("settings-empty"))
+					.children(
+						Icon(h, "puzzle"),
+						h.span.children("Add a mod to customize this profile."),
+						h.button
+							.attrs(settingsPart("settings-button"))
+							.on("click", ExtensionsMessage.ChangedExtensionPage({ page: "Store" }))
+							.children("Browse Bark Store"),
 					),
-					h.div.class("settings-row-control").children(
-						removing
+			h.div.attrs(settingsPart("settings-card")).children(
+				browser.mods.map((mod) => {
+					const { manifest, enabled } = mod
+					const control = providerControl(mod)
+					const id = manifest.id
+					const removing = model.removing === `mod:${id}`
+					const listing = listingFor(id)
+					return h.div.attrs(settingsPart("settings-row")).children(
+						listing
 							? h.span
-									.class("settings-confirm")
-									.children(
+									.attrs(settingsPart("settings-tile", undefined, { tint: listing.tint }))
+									.children(Icon(h, listing.glyph))
+							: LetterTile(h, manifest.name, tintOf(id)),
+						h.div.attrs(settingsPart("settings-row-text")).children(
+							h.span.attrs(settingsPart("settings-row-label")).children(manifest.name),
+							h.span
+								.attrs(settingsPart("settings-row-detail"))
+								.children(
+									manifest.provider
+										? mod.providerVersion
+											? `Extension ${mod.providerVersion} · Sidebar and palette`
+											: "Requires the official browser extension"
+										: modDetails(manifest, true),
+								),
+							(manifest.ui || manifest.commands) &&
+								h.div.class("mod-surfaces").children(
+									ModSurface.literals.map((surface) => {
+										if (!hasModSurface(manifest, surface)) return null
+										const visible = !mod.hidden?.includes(surface)
+										return h.button
+											.class("mod-surface")
+											.attrs({
+												"aria-pressed": String(visible),
+												"aria-label": surfaceNames[surface] + " for " + manifest.name,
+												title: (visible ? "Hide " : "Show ") + surfaceNames[surface],
+											})
+											.on(
+												"click",
+												ExtensionsMessage.ToggledSurface({
+													profile,
+													id,
+													surface,
+													visible: !visible,
+												}),
+											)
+											.children(Icon(h, "check"), surfaceNames[surface])
+									}),
+								),
+						),
+						h.div.attrs(settingsPart("settings-row-control")).children(
+							removing
+								? h.span.attrs(settingsPart("settings-confirm")).children(
 										h.button
-											.class("settings-button", "danger")
+											.attrs(settingsPart("settings-button", { danger: true }))
 											.on("click", ExtensionsMessage.RemovedMod({ profile, id }))
 											.children("Remove"),
 										h.button
-											.class("settings-button", "quiet")
+											.attrs(settingsPart("settings-button", { quiet: true }))
 											.on("click", ExtensionsMessage.ClickedCancelRemove())
 											.children("Keep"),
 									)
-							: [
-									Switch(
-										h,
-										`Enable ${manifest.name}`,
-										enabled,
-										ExtensionsMessage.ToggledMod({ profile, id, enabled: !enabled }),
-									),
-									control?.action
-										? h.button
-												.class("settings-button")
-												.on(
-													"click",
-													ExtensionsMessage.ClickedProvider({
-														profile,
-														id,
-														action: control.action,
-													}),
-												)
-												.children(control.action === "Open" ? "Open" : "Install…")
-										: manifest.provider
-											? null
-											: h.button
-													.class("settings-button", "quiet")
+								: [
+										Switch(
+											h,
+											`Enable ${manifest.name}`,
+											enabled,
+											ExtensionsMessage.ToggledMod({ profile, id, enabled: !enabled }),
+										),
+										control?.action
+											? h.button
+													.attrs(settingsPart("settings-button"))
 													.on(
 														"click",
-														ExtensionsMessage.EditedMod({
-															value: JSON.stringify(manifest, null, 2),
+														ExtensionsMessage.ClickedProvider({
+															profile,
+															id,
+															action: control.action,
 														}),
 													)
-													.children("Edit"),
-									h.button
-										.class("settings-icon-button")
-										.attrs({
-											"aria-label": `Remove ${manifest.name}`,
-											title: "Remove mod",
-										})
-										.on(
-											"click",
-											ExtensionsMessage.ClickedRemoveExtension({ id: `mod:${id}` }),
-										)
-										.children(Icon(h, "close")),
-								],
-					),
-				)
-			}),
-		),
-	)
+													.children(control.action === "Open" ? "Open" : "Install…")
+											: manifest.provider
+												? null
+												: h.button
+														.attrs(
+															settingsPart("settings-button", { quiet: true }),
+														)
+														.on(
+															"click",
+															ExtensionsMessage.EditedMod({
+																value: JSON.stringify(manifest, null, 2),
+															}),
+														)
+														.children("Edit"),
+										h.button
+											.attrs(settingsPart("settings-icon-button"))
+											.attrs({
+												"aria-label": `Remove ${manifest.name}`,
+												title: "Remove mod",
+											})
+											.on(
+												"click",
+												ExtensionsMessage.ClickedRemoveExtension({ id: `mod:${id}` }),
+											)
+											.children(Icon(h, "close")),
+									],
+						),
+					)
+				}),
+			),
+		)
 }
 
 const ExtensionTabs = (h: H, browser: BrowserState, model: ExtensionsModel) =>
@@ -516,7 +530,8 @@ const ExtensionTabs = (h: H, browser: BrowserState, model: ExtensionsModel) =>
 		),
 		model.extensionPage !== "Chrome" &&
 			h.button
-				.class("settings-button", "mod-custom")
+				.class("mod-custom")
+				.attrs(settingsPart("settings-button"))
 				.on("click", ExtensionsMessage.EditedMod({ value: "" }))
 				.children(Icon(h, "code"), "Custom mod"),
 	)
@@ -524,36 +539,39 @@ const ExtensionTabs = (h: H, browser: BrowserState, model: ExtensionsModel) =>
 const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const listings = searchStore(model.storeQuery)
 	return h.section.class("mod-settings").children(
-		h.label.class("settings-store-field", "mod-search").children(
-			Icon(h, "search"),
-			h.input
-				.attrs({
-					type: "text",
-					"aria-label": "Search Bark Store",
-					placeholder: "Search mods",
-					spellcheck: "false",
-					autocomplete: "off",
-				})
-				.value(model.storeQuery)
-				.on("input", ({ value }) => ExtensionsMessage.SearchedMods({ value })),
-			model.storeQuery !== "" &&
-				h.button
-					.class("settings-icon-button")
-					.attr("aria-label", "Clear search")
-					.on("click", ExtensionsMessage.SearchedMods({ value: "" }))
-					.children(Icon(h, "close")),
-		),
+		h.label
+			.class("mod-search")
+			.attrs(settingsPart("settings-store-field"))
+			.children(
+				Icon(h, "search"),
+				h.input
+					.attrs({
+						type: "text",
+						"aria-label": "Search Bark Store",
+						placeholder: "Search mods",
+						spellcheck: "false",
+						autocomplete: "off",
+					})
+					.value(model.storeQuery)
+					.on("input", ({ value }) => ExtensionsMessage.SearchedMods({ value })),
+				model.storeQuery !== "" &&
+					h.button
+						.attrs(settingsPart("settings-icon-button"))
+						.attr("aria-label", "Clear search")
+						.on("click", ExtensionsMessage.SearchedMods({ value: "" }))
+						.children(Icon(h, "close")),
+			),
 		h.div
 			.class("mod-section-line")
 			.children(
 				h.h3
-					.class("settings-group-title")
+					.attrs(settingsPart("settings-group-title"))
 					.children(model.storeQuery.trim() ? "Search results" : "Made for Bark"),
 				h.span.children("No Chrome extensions required"),
 			),
 		listings.length === 0
 			? h.div
-					.class("settings-empty")
+					.attrs(settingsPart("settings-empty"))
 					.attr("role", "status")
 					.children("No matching mods. Try a site, sidebar or palette search.")
 			: h.div.class("mod-catalog").children(
@@ -570,12 +588,14 @@ const Store = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 									: ExtensionsMessage.ViewedListing({ id: manifest.id }),
 							)
 							.children(
-								h.span.class("settings-tile", `tile-${tint}`).children(Icon(h, glyph)),
+								h.span
+									.attrs(settingsPart("settings-tile", undefined, { tint }))
+									.children(Icon(h, glyph)),
 								h.span
 									.class("mod-copy")
 									.children(
 										h.span.class("mod-name").children(manifest.name),
-										h.span.class("settings-row-detail").children(summary),
+										h.span.attrs(settingsPart("settings-row-detail")).children(summary),
 									),
 								h.span
 									.class("mod-listing-action", added && "installed")
@@ -596,73 +616,78 @@ const StoreDetail = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 	const installed = browser.mods.some((mod) => mod.manifest.id === manifest.id)
 	return h.section.class("mod-settings").children(
 		h.button
-			.class("settings-button", "quiet", "mod-back")
+			.class("mod-back")
+			.attrs(settingsPart("settings-button", { quiet: true }))
 			.on("click", ExtensionsMessage.ViewedListing({ id: null }))
 			.children(Icon(h, "chevron-left"), "Bark Store"),
-		h.div.class("settings-card", "mod-detail").children(
-			h.div.class("settings-store-head").children(
-				h.span
-					.class("settings-tile", "large", `tile-${listing.tint}`)
-					.children(Icon(h, listing.glyph)),
+		h.div
+			.class("mod-detail")
+			.attrs(settingsPart("settings-card"))
+			.children(
+				h.div.attrs(settingsPart("settings-store-head")).children(
+					h.span
+						.attrs(settingsPart("settings-tile", { large: true }, { tint: listing.tint }))
+						.children(Icon(h, listing.glyph)),
+					h.div
+						.attrs(settingsPart("settings-store-text"))
+						.children(
+							h.h3.attrs(settingsPart("settings-store-title")).children(manifest.name),
+							h.span
+								.attrs(settingsPart("settings-row-detail"))
+								.children(`For ${profile?.name ?? "this profile"} · By Bark`),
+						),
+					h.button
+						.attrs(settingsPart("settings-button", { primary: true }))
+						.disabled(problem !== null || installed)
+						.on(
+							"click",
+							ExtensionsMessage.InstalledListing({
+								profile: browser.activeProfileId,
+								id: manifest.id,
+							}),
+						)
+						.children(installed ? "Installed" : "Add mod"),
+				),
+				h.p.class("mod-description").children(listing.detail),
+				manifest.content &&
+					h.label.class("mod-site").children(
+						"Apply to site",
+						h.span.attrs(settingsPart("settings-store-field")).children(
+							Icon(h, "globe"),
+							h.input
+								.attrs({
+									"aria-label": "Site domain",
+									type: "text",
+									placeholder: "example.com",
+									autocomplete: "off",
+									spellcheck: "false",
+								})
+								.value(model.modHost)
+								.on("input", ({ value }) => ExtensionsMessage.ChangedModHost({ value })),
+						),
+					),
 				h.div
-					.class("settings-store-text")
+					.class("mod-access")
 					.children(
-						h.h3.class("settings-store-title").children(manifest.name),
-						h.span
-							.class("settings-row-detail")
-							.children(`For ${profile?.name ?? "this profile"} · By Bark`),
+						Icon(h, manifest.content?.js ? "code" : "sliders"),
+						h.span.attr("role", "status").children(problem ?? modDetails(manifest)),
 					),
+				manifest.commands?.map((command) =>
+					h.div.class("mod-command").children(Icon(h, "link"), command.title),
+				),
+				manifest.content?.js &&
+					h.span
+						.attrs(settingsPart("settings-row-detail"))
+						.children(
+							"Page scripts run when a document opens. Reload open pages after disabling to clear their changes.",
+						),
 				h.button
-					.class("settings-button", NativeClass.primary)
+					.class("mod-source")
+					.attrs(settingsPart("settings-button"))
 					.disabled(problem !== null || installed)
-					.on(
-						"click",
-						ExtensionsMessage.InstalledListing({
-							profile: browser.activeProfileId,
-							id: manifest.id,
-						}),
-					)
-					.children(installed ? "Installed" : "Add mod"),
+					.on("click", ExtensionsMessage.EditedMod({ value: JSON.stringify(manifest, null, 2) }))
+					.children(Icon(h, "code"), "Review or edit manifest"),
 			),
-			h.p.class("mod-description").children(listing.detail),
-			manifest.content &&
-				h.label.class("mod-site").children(
-					"Apply to site",
-					h.span.class("settings-store-field").children(
-						Icon(h, "globe"),
-						h.input
-							.attrs({
-								"aria-label": "Site domain",
-								type: "text",
-								placeholder: "example.com",
-								autocomplete: "off",
-								spellcheck: "false",
-							})
-							.value(model.modHost)
-							.on("input", ({ value }) => ExtensionsMessage.ChangedModHost({ value })),
-					),
-				),
-			h.div
-				.class("mod-access")
-				.children(
-					Icon(h, manifest.content?.js ? "code" : "sliders"),
-					h.span.attr("role", "status").children(problem ?? modDetails(manifest)),
-				),
-			manifest.commands?.map((command) =>
-				h.div.class("mod-command").children(Icon(h, "link"), command.title),
-			),
-			manifest.content?.js &&
-				h.span
-					.class("settings-row-detail")
-					.children(
-						"Page scripts run when a document opens. Reload open pages after disabling to clear their changes.",
-					),
-			h.button
-				.class("settings-button", "mod-source")
-				.disabled(problem !== null || installed)
-				.on("click", ExtensionsMessage.EditedMod({ value: JSON.stringify(manifest, null, 2) }))
-				.children(Icon(h, "code"), "Review or edit manifest"),
-		),
 	)
 }
 
@@ -689,29 +714,29 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 	const typedId = extensionIdOf(model.extensionInput)
 	const busy = ExtensionInstall.guards.Installing(browser.extensionInstall)
 	return [
-		h.div.class("settings-store").children(
-			h.div
-				.class("settings-store-head")
-				.children(
-					h.span.class("settings-tile", "tile-green", "large").children(Icon(h, "puzzle")),
-					h.div
-						.class("settings-store-text")
-						.children(
-							h.span.class("settings-store-title").children("Add extensions"),
-							h.span
-								.class("settings-store-detail")
-								.children(
-									profile?.private === true
-										? "Extensions added here are removed when you close the Private profile."
-										: `Chrome extensions will be added to ${profile?.name ?? "this profile"}.`,
-								),
-						),
-					h.button
-						.class("settings-button", NativeClass.primary)
-						.on("click", ExtensionsMessage.ClickedWebStore())
-						.children("Open Chrome Web Store"),
-				),
-			h.label.class("settings-store-field").children(
+		h.div.attrs(settingsPart("settings-store")).children(
+			h.div.attrs(settingsPart("settings-store-head")).children(
+				h.span
+					.attrs(settingsPart("settings-tile", { large: true }, { tint: "green" }))
+					.children(Icon(h, "puzzle")),
+				h.div
+					.attrs(settingsPart("settings-store-text"))
+					.children(
+						h.span.attrs(settingsPart("settings-store-title")).children("Add extensions"),
+						h.span
+							.attrs(settingsPart("settings-store-detail"))
+							.children(
+								profile?.private === true
+									? "Extensions added here are removed when you close the Private profile."
+									: `Chrome extensions will be added to ${profile?.name ?? "this profile"}.`,
+							),
+					),
+				h.button
+					.attrs(settingsPart("settings-button", { primary: true }))
+					.on("click", ExtensionsMessage.ClickedWebStore())
+					.children("Open Chrome Web Store"),
+			),
+			h.label.attrs(settingsPart("settings-store-field")).children(
 				Icon(h, "link"),
 				h.input
 					.attrs({
@@ -729,7 +754,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 							: undefined,
 					),
 				h.button
-					.class("settings-button", NativeClass.primary)
+					.attrs(settingsPart("settings-button", { primary: true }))
 					.disabled(
 						typedId === null || busy || browser.extensions.some((each) => each.id === typedId),
 					)
@@ -739,7 +764,13 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 			note === null
 				? null
 				: h.p
-						.class("settings-store-note", `tone-${note.tone}`)
+						.attrs(
+							settingsPart("settings-store-note", {
+								"tone-error": note.tone === "error",
+								"tone-ready": note.tone === "ready",
+								"tone-done": note.tone === "done",
+							}),
+						)
 						.attr("role", "status")
 						.children(note.text),
 		),
@@ -748,13 +779,15 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 			h.div.class("mod-companion").children(
 				Icon(h, "key"),
 				h.span
-					.class("settings-row-text")
+					.attrs(settingsPart("settings-row-text"))
 					.children(
-						h.span.class("settings-row-label").children("1Password shortcut"),
-						h.span.class("settings-row-detail").children("Requires the Chrome extension."),
+						h.span.attrs(settingsPart("settings-row-label")).children("1Password shortcut"),
+						h.span
+							.attrs(settingsPart("settings-row-detail"))
+							.children("Requires the Chrome extension."),
 					),
 				h.button
-					.class("settings-button")
+					.attrs(settingsPart("settings-button"))
 					.on(
 						"click",
 						ExtensionsMessage.EditedMod({ value: JSON.stringify(ONE_PASSWORD_MOD, null, 2) }),
@@ -762,19 +795,21 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 					.children("Add shortcut…"),
 			),
 		h.section
-			.class("settings-group")
+			.attrs(settingsPart("settings-group"))
 			.children(
 				h.h3
-					.class("settings-group-title")
+					.attrs(settingsPart("settings-group-title"))
 					.children(
 						browser.extensions.length === 0
 							? "Installed"
 							: `Installed · ${browser.extensions.length}`,
 					),
 				browser.extensions.length === 0
-					? h.div.class("settings-empty").children("Extensions you install will appear here.")
+					? h.div
+							.attrs(settingsPart("settings-empty"))
+							.children("Extensions you install will appear here.")
 					: h.div
-							.class("settings-card")
+							.attrs(settingsPart("settings-card"))
 							.children(
 								browser.extensions.map((extension) =>
 									ExtensionRow(h, extension, model.removing),
@@ -782,7 +817,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 							),
 				browser.extensions.some((each) => running(each).length > 1) &&
 					h.p
-						.class("settings-store-note")
+						.attrs(settingsPart("settings-store-note"))
 						.children("Extension settings can differ between engines."),
 				browser.extensions.some(
 					(each) =>
@@ -790,15 +825,15 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 						running(each).some((runtime) => runtime.engine === "WebKit"),
 				) &&
 					h.p
-						.class("settings-store-note")
+						.attrs(settingsPart("settings-store-note"))
 						.children(
 							"On startup, WebKit may load pages before uBlock Origin Lite starts blocking.",
 						),
 			),
-		h.section.class("settings-group").children(
-			h.h3.class("settings-group-title").children("Popular"),
+		h.section.attrs(settingsPart("settings-group")).children(
+			h.h3.attrs(settingsPart("settings-group-title")).children("Popular"),
 			h.ul
-				.class("settings-popular-grid")
+				.attrs(settingsPart("settings-popular-grid"))
 				.attr("aria-label", "Popular extensions")
 				.children(POPULAR_EXTENSIONS.map((pick) => PopularCard(h, browser, pick))),
 		),

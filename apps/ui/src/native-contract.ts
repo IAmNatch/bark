@@ -84,9 +84,6 @@ export const NativeClass = {
 	profileViewport: "profile-viewport",
 	replace: "replace",
 	settings: "settings",
-	settingsSwitch: "settings-switch",
-	settingsSwitchKnob: "settings-switch-knob",
-	settingsThemeSwatch: "settings-theme-swatch",
 	settled: "settled",
 	sidebar: "sidebar",
 	sidebarEdge: "sidebar-edge",
@@ -157,6 +154,10 @@ export interface NativeAttributes {
 	 * glide to their rows, where a drag that changed them on the way would jump them about.
 	 */
 	readonly columnsAt?: string
+	/** A switch: its knob glides from end to end when it flips, and it arrives without a transition. */
+	readonly glidingSwitch?: true
+	/** A switch's knob, which has no transition of its own: the switch moves it. */
+	readonly glidingKnob?: true
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */

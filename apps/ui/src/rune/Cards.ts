@@ -464,7 +464,7 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 	}
 	if (has("feedback-check")) a.shrink = "1"
 	// The kinds are fixed while the report is sent, and look as they did: no rule dims them.
-	if (has("settings-segment") && disabled && within(n, "feedback")) delete a.opacity
+	if (n.part === "settings-segment" && disabled && within(n, "feedback")) delete a.opacity
 	if (has("feedback-box") && parent?.has("on")) {
 		a.fill = "ink-accent"
 		delete a.shadows

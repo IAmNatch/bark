@@ -61,7 +61,7 @@ export const WindowButtons = (h: H) =>
  * would be, rather than the system's over the page's top right.
  */
 export const CaptionButtons = (h: H) =>
-	h.div.class("caption-buttons").children(
+	h.div.children(
 		h.button
 			.class("caption-button", NativeClass.minimize)
 			.attrs({ title: "Minimize", "aria-label": "Minimize" })
@@ -83,25 +83,22 @@ export const CaptionButtons = (h: H) =>
  * system's, with their shortcuts (`ShowAppMenu`).
  */
 const AppMenus = (h: H) =>
-	h.nav
-		.class("app-menus")
-		.attr("aria-label", "Menu")
-		.children(
+	h.nav.attr("aria-label", "Menu").children(
+		h.button
+			.ref(AllMenusButton)
+			.class("icon-button")
+			.attrs({ "aria-label": "Menu", title: "Menu", "aria-haspopup": "menu" })
+			.on("click", AppMessage.ClickedAppMenu({ menu: null }))
+			.children(Icon(h, "more")),
+		...APP_MENUS.map((menu) =>
 			h.button
-				.ref(AllMenusButton)
-				.class("icon-button", "app-menus-all")
-				.attrs({ "aria-label": "Menu", title: "Menu", "aria-haspopup": "menu" })
-				.on("click", AppMessage.ClickedAppMenu({ menu: null }))
-				.children(Icon(h, "more")),
-			...APP_MENUS.map((menu) =>
-				h.button
-					.ref(appMenuButton(menu))
-					.class(NativeClass.appMenu)
-					.attr("aria-haspopup", "menu")
-					.on("click", AppMessage.ClickedAppMenu({ menu }))
-					.children(menu),
-			),
-		)
+				.ref(appMenuButton(menu))
+				.class(NativeClass.appMenu)
+				.attr("aria-haspopup", "menu")
+				.on("click", AppMessage.ClickedAppMenu({ menu }))
+				.children(menu),
+		),
+	)
 
 /**
  * The unified top chrome bar (Windows and Linux): a full-width strip in the window's theme colour carrying
@@ -114,25 +111,19 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 	const tab = activeTab(browser)
 	const controlling = hasOverlay(browser, "SiteControls")
 	return h.header.class(NativeClass.unifiedBar).children(
-		h.div.class("unified-bar-start").children(AppMenus(h), ...NavButtons(h, browser)),
-		h.div
-			.class("unified-bar-center")
-			.children(
-				Address(h, browser, "Unified").children(
-					h.div
-						.class("unified-address-start")
-						.children(tab !== undefined && SiteControlsOpener(h, controlling)),
-					AddressSite(h, tab, "Unified"),
-					h.div
-						.class("unified-address-end")
-						.children(
-							tab !== undefined && CopyLinkButton(h, model.copiedLink, "unified-copy"),
-							ReloadButton(h, model, "address-button"),
-						),
-					AddressShine(h),
+		h.div.children(AppMenus(h), ...NavButtons(h, browser)),
+		h.div.children(
+			Address(h, browser, "Unified").children(
+				h.div.children(tab !== undefined && SiteControlsOpener(h, controlling)),
+				AddressSite(h, tab, "Unified"),
+				h.div.children(
+					tab !== undefined && CopyLinkButton(h, model.copiedLink, "unified-copy"),
+					ReloadButton(h, model, "address-button"),
 				),
+				AddressShine(h),
 			),
-		h.div.class("unified-bar-end").children(
+		),
+		h.div.children(
 			browser !== null && PinnedExtensions(h, browser),
 			Match.value(browser?.windowButtons ?? "Windows").pipe(
 				Match.whenOr("System", "FullScreen", "Windows", () => CaptionButtons(h)),
@@ -258,7 +249,6 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 const Address = (h: H, browser: BrowserState | null, place: AddressBarPlace) =>
 	h.div.class(
 		NativeClass.address,
-		place === "Unified" && "unified-address",
 		browser !== null && paletteModeOf(browser) === "CurrentTab" && "editing",
 		activeTab(browser)?.loading === true && "loading",
 	)

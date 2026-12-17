@@ -38,6 +38,7 @@ import type { Part as TabPart } from "./Tabs.ts"
 import type { Part as FootPart } from "./Foot.ts"
 import { always, cascade, type Part, rule, type Rule, selector } from "./rules.ts"
 import { numberRow } from "./Wire.ts"
+import { PART, STATES, statesOf } from "../part.ts"
 
 type Insets = readonly [top: number, right: number, bottom: number, left: number]
 /**
@@ -372,6 +373,8 @@ interface Element {
 interface Computed {
 	/** Its tag, which a rule for the parts in it reads (`button > text`). The root has none. */
 	tag?: string
+	/** The part it is (`part.ts`), if a component declared one. */
+	part?: string
 	attrs: Attributes
 	classes: string[]
 	bar: boolean
@@ -757,7 +760,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	// The plus turns into a cross while its menu is open.
 	dress(".new-button.open > .icon", { turn: "135" }),
 	dress(".new-button:not(.open) > .icon", { turn: "0" }),
-	dress(".live-folder-spinner, .settings-spinner", { spinner: "1" }),
+	dress(".live-folder-spinner", { spinner: "1" }),
 	dress(".loading", { loading: "1" }),
 	dress(".icon, .close-morph, .mark", (part, a) => {
 		const glyph = part.classes.find(
@@ -785,7 +788,7 @@ const FINISHES: ReadonlyArray<Rule<StylePart, Attributes>> = [
 	}),
 	everyDress(dressFoot),
 	everyDress(dressPage),
-	dress(".backdrops, .address-shine, .profile-pane:not(.active), [inert]", { hidden: "1" }),
+	dress(".address-shine, .profile-pane:not(.active), [inert]", { hidden: "1" }),
 	dress(".sidebar:not(.floating), .sidebar-edge", { hidden: "1" }, ({ env }) => env.hidden),
 ]
 
@@ -809,6 +812,8 @@ export const compileStyles = ({
 		const key = [
 			el.tag,
 			names,
+			el.attrs.get(PART),
+			el.attrs.get(STATES),
 			el.attrs.has("disabled"),
 			el.attrs.has("inert"),
 			el.attrs.get("bark-style"),
@@ -817,7 +822,8 @@ export const compileStyles = ({
 		const siblings = cache.get(parent) ?? new Map<string, Computed>()
 		const existing = siblings.get(key)
 		if (existing) return existing
-		const classes = names.split(" ")
+		// A part's states are read as its classes are, by the shared rules (`.selected`, `button.primary`).
+		const classes = [...names.split(" "), ...statesOf(el.attrs)]
 		const has = (c: string) => classes.includes(c)
 		const bar = has("top-bar") || has("empty-page") || parent.bar
 		const part: StylePart = {
@@ -850,7 +856,16 @@ export const compileStyles = ({
 		if (parent.attrs.hoverColor && (inherited.includes("color") || !attrs.color))
 			attrs.hoverColor = parent.attrs.hoverColor
 		cascade(FINISHES, part, attrs)
-		const result = { tag: el.tag, attrs, classes, bar, inherited, up: parent, tint }
+		const result = {
+			tag: el.tag,
+			part: el.attrs.get(PART),
+			attrs,
+			classes,
+			bar,
+			inherited,
+			up: parent,
+			tint,
+		}
 		siblings.set(key, result)
 		cache.set(parent, siblings)
 		return result
