@@ -10,6 +10,7 @@ import type { Node } from "./Host.ts"
 import { backdropPaint, nativeStyle, type ShellStyle } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
 import { isSettingsPart, type SettingsPart, type SettingsRecipes } from "../settings/part.ts"
+import { sheetOf } from "../palette-part.ts"
 
 type Size = { width: number; height: number }
 type Attributes = Record<string, string>
@@ -30,7 +31,7 @@ export const BOX = [
 	"grow",
 ]
 
-// The sheet's own tokens (`.palette.settings`). `light|dark` is CSS `light-dark()`, `a+b@n` its
+// The sheet's own tokens (the palette as the Settings sheet). `light|dark` is CSS `light-dark()`, `a+b@n` its
 // `color-mix`, and `shadows` is a `box-shadow` list, each `x y blur spread colour [inset]`.
 // A light theme's cards are white with a little of its palette, which a theme of a stronger tint shows.
 const SURFACE = "ink-palette+#ffffff@0.4|ink-palette+#ffffff@0.95"
@@ -430,7 +431,7 @@ export function settingsStyle(
 	}
 	for (const each of own) Object.assign(a, each)
 
-	if (has("palette") && has("settings")) {
+	if (n.part === "palette" && sheetOf(n.attrs) === "settings") {
 		unpad()
 		style({ layout: "row", align: "stretch", width: frame.width, height: frame.height, radius: 22 })
 		style({ background: "palette", shadow: "palette" })

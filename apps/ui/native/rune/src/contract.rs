@@ -64,9 +64,6 @@ pub mod cls {
     pub const OB_WINDOW: &str = "ob-window";
     pub const OVERLAY: &str = "overlay";
     pub const PAGE_WAKING_SNAPSHOT: &str = "page-waking-snapshot";
-    pub const PALETTE: &str = "palette";
-    pub const PALETTE_BACKDROP: &str = "palette-backdrop";
-    pub const PALETTE_LAYER: &str = "palette-layer";
     pub const PEEK_CARD: &str = "peek-card";
     pub const PEEK_SCRIM: &str = "peek-scrim";
     pub const PINNED_FOLDER_BODY: &str = "pinned-folder-body";
@@ -77,7 +74,6 @@ pub mod cls {
     pub const PROFILE_TRACK: &str = "profile-track";
     pub const PROFILE_VIEWPORT: &str = "profile-viewport";
     pub const REPLACE: &str = "replace";
-    pub const SETTINGS: &str = "settings";
     pub const SETTLED: &str = "settled";
     pub const SIDEBAR: &str = "sidebar";
     pub const SIDEBAR_EDGE: &str = "sidebar-edge";

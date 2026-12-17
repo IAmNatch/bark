@@ -162,11 +162,13 @@ impl Item {
             Some((x, y))
         };
         let size = (number("width").unwrap_or(1.), number("height").unwrap_or(1.));
-        Some(if class(cls::PALETTE) && class(cls::SETTINGS) {
+        // What the part declares of itself (`surfaceMotion`), then what its class says.
+        let declared = self.attrs.get("surfaceMotion").map(String::as_str);
+        Some(if declared == Some("sheet") {
             (pose(0.96, CENTER, 0.), enters(200., 140.), FADE, leaves(exit_ms::PALETTE))
-        } else if class(cls::PALETTE) {
+        } else if declared == Some("palette") {
             (pose(0.96, (0.5, 0.), 0.), enters(200., 140.), FADE, leaves(exit_ms::PALETTE))
-        } else if class(cls::PALETTE_BACKDROP) {
+        } else if declared == Some("scrim") {
             (FADE, Spring::new(fade(180.), 0.), FADE, leaves(exit_ms::PALETTE))
         } else if class(cls::SITE_POPOVER) {
             let from = pivot().unwrap_or((0.5, 0.));
@@ -402,7 +404,7 @@ impl Tree {
         let composited = patch.put.iter().any(|item| {
             item.class(cls::INTRO_LAYER)
                 || item.class(cls::INTRO)
-                || (item.class(cls::PALETTE_LAYER) && item.class(cls::LEAVING))
+                || item.attrs.contains_key("pictureExit")
         });
         let pace = if composited {
             Pace::Still
@@ -894,7 +896,10 @@ mod tests {
     // opens about, how long the open takes, the scale and rise it closes to, and the
     // `*_EXIT_MS` after which the shell takes its view away.
     struct Rule {
+        // What names it in an assertion, and the class it has unless it declares its motion.
         class: &'static str,
+        // The motion it declares (`surfaceMotion`), in place of a class.
+        surface_motion: Option<&'static str>,
         pivot: Option<&'static str>,
         from: (f32, f32),
         origin: (f32, f32),
@@ -905,6 +910,7 @@ mod tests {
     const RULES: &[Rule] = &[
         Rule {
             class: "palette",
+            surface_motion: Some("palette"),
             pivot: None,
             from: (0.96, 0.),
             origin: (0.5, 0.),
@@ -914,6 +920,7 @@ mod tests {
         },
         Rule {
             class: "palette settings",
+            surface_motion: Some("sheet"),
             pivot: None,
             from: (0.96, 0.),
             origin: (0.5, 0.5),
@@ -923,6 +930,7 @@ mod tests {
         },
         Rule {
             class: "site-popover",
+            surface_motion: None,
             pivot: Some("0.25 -0.14"),
             from: (0.92, 0.),
             origin: (0.25, -0.14),
@@ -932,6 +940,7 @@ mod tests {
         },
         Rule {
             class: "icon-picker",
+            surface_motion: None,
             pivot: None,
             from: (0.9, 0.),
             origin: (0.06, 0.5),
@@ -941,6 +950,7 @@ mod tests {
         },
         Rule {
             class: "new-menu",
+            surface_motion: None,
             pivot: Some("0.9 1.08"),
             from: (0.85, 0.),
             origin: (0.9, 1.08),
@@ -950,6 +960,7 @@ mod tests {
         },
         Rule {
             class: "bark-menu",
+            surface_motion: None,
             pivot: None,
             from: (0.96, 0.),
             origin: (0., 0.),
@@ -959,6 +970,7 @@ mod tests {
         },
         Rule {
             class: "dl-card",
+            surface_motion: None,
             pivot: None,
             from: (0.94, 6.),
             origin: (0.07, 1.22),
@@ -968,6 +980,7 @@ mod tests {
         },
         Rule {
             class: "te-popover",
+            surface_motion: None,
             pivot: None,
             from: (0.96, 6.),
             origin: (0.2, 1.),
@@ -977,6 +990,7 @@ mod tests {
         },
         Rule {
             class: "find-bar",
+            surface_motion: None,
             pivot: None,
             from: (0.97, -6.),
             origin: (0.5, 0.),
@@ -986,6 +1000,7 @@ mod tests {
         },
         Rule {
             class: "peek-card",
+            surface_motion: None,
             pivot: None,
             from: (0.98, 12.),
             origin: (0.5, 0.5),
@@ -995,6 +1010,7 @@ mod tests {
         },
         Rule {
             class: "arc-sheet",
+            surface_motion: None,
             pivot: None,
             from: (0.965, 16.),
             origin: (0.5, 0.5),
@@ -1014,7 +1030,10 @@ mod tests {
             vec![item(1, &attrs, &[2])]
         };
         let mut attrs = vec![
-            ("class", rule.class),
+            match rule.surface_motion {
+                Some(motion) => ("surfaceMotion", motion),
+                None => ("class", rule.class),
+            },
             ("panel", "1"),
             ("absolute", "1"),
             ("left", "60"),
@@ -1136,7 +1155,7 @@ mod tests {
         let (mut rt, layer) = surface(&RULES[0], false);
         send(&mut rt, layer(true));
         advance(&mut rt, 90);
-        let mut wider = item(2, &[("class", "palette"), ("panel", "1"), ("absolute", "1")], &[3]);
+        let mut wider = item(2, &[("surfaceMotion", "palette"), ("panel", "1"), ("absolute", "1")], &[3]);
         for (key, value) in [("left", "20"), ("top", "30"), ("width", "260"), ("height", "140")] {
             wider.attrs.insert(key.into(), value.into());
         }
@@ -1555,7 +1574,7 @@ mod tests {
                     item(1, &[("layer", "1")], &[2]),
                     item(
                         2,
-                        &[("class", "palette settings"), ("panel", "1"), ("width", "200")],
+                        &[("surfaceMotion", "sheet"), ("panel", "1"), ("width", "200")],
                         &[3],
                     ),
                     indicator("0 0"),
@@ -1599,7 +1618,7 @@ mod tests {
                     item(1, &[("layer", "1")], &[2]),
                     item(
                         2,
-                        &[("class", "palette settings"), ("panel", "1"), ("width", "200")],
+                        &[("surfaceMotion", "sheet"), ("panel", "1"), ("width", "200")],
                         &[3],
                     ),
                     switch(false),

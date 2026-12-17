@@ -15,7 +15,7 @@ import { send } from "./SendShellCommand.ts"
 
 /** How long before its `*_EXIT_MS` is up an overlay's exit is done: about a frame, so its last is drawn. */
 export const EXIT_EARLY_MS = 10
-/** `.palette-layer.leaving`: the palette's, which the archive, feedback, settings and shortcuts borrow. */
+/** The leaving palette layer's: the palette's, which the archive, feedback, settings and shortcuts borrow. */
 export const PALETTE_EXIT_MS = 120
 /** The find bar's. */
 export const FIND_EXIT_MS = 130

@@ -14,7 +14,8 @@ import { linkPreviewStyle } from "./LinkPreview.ts"
 import { littleMoveStyle } from "./LittleMove.ts"
 import type { Node } from "./Host.ts"
 import { INHERITED, nativeStyle, type ShellStyle } from "./Styles.ts"
-import { always, cascade, type Part, rule, type Rule } from "./rules.ts"
+import { always, cascade, type Part, rule, type Rule, where } from "./rules.ts"
+import { isPalettePart, type PalettePart, type PaletteRecipes, sheetOf } from "../palette-part.ts"
 import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
@@ -32,7 +33,7 @@ const button: ShellStyle = {
 	hover: "key",
 	press: "line",
 }
-// A sheet in the palette colour (`--palette` under `--palette-shadow`): the palette and what borrows it.
+// A sheet in the palette colour under the palette's shadow: the palette and what borrows it.
 const card: ShellStyle = { background: "palette", radius: 14, shadow: "palette", padding: 10, gap: 6 }
 // A small heading over a group of rows.
 const eyebrow: ShellStyle = { foreground: "muted", size: 11, weight: 600 }
@@ -45,26 +46,29 @@ function group(names: string, style: ShellStyle) {
 }
 group("spacer", { expand: true })
 const PALETTE_FIELD = 52
-// The command palette, from the `.palette-*` rules. The Archive and the shortcuts sheet borrow its
-// field, rows and headings, as they do on the web.
-group("palette-field", {
-	...row,
-	gap: 12,
-	height: PALETTE_FIELD,
-	inset: [0, 16, 0, 16],
-})
-group("palette-input new-menu-title", { expand: true })
-// `padding: 2px 8px 8px` under a 1px rule, which is drawn inside the native box.
-group("palette-results", { inset: [3, 8, 8, 8] })
-group("palette-heading", { ...eyebrow, tracking: 0.22, inset: [10, 10, 4, 10] })
-group("palette-row", { ...row, gap: 12, height: 40, inset: [0, 10, 0, 10], radius: 9, size: 14 })
-group("palette-detail", { expand: true, foreground: "muted", size: 13, weight: 400 })
-// One line of inline content: its words, then the glyph a mod's view row ends with.
-group("palette-hint", { layout: "row", gap: 0, foreground: "muted", size: 12 })
-group("palette-keys", { ...row, gap: 3 })
-// What Tab would narrow to, at the field's end ("Search Tabs  Tab"), and the pill a scope puts before it.
-group("palette-scope-hint", { ...row, gap: 6, foreground: "muted", size: 13 })
-group("palette-scope-pill", { ...row, height: 24, inset: [0, 8, 0, 8], radius: 6, size: 13, weight: 600 })
+// The command palette's parts. The Archive and the shortcuts sheet borrow its field, rows and headings.
+const paletteRecipes: PaletteRecipes<Record<string, string>> = {
+	"palette-field": nativeStyle({ ...row, gap: 12, height: PALETTE_FIELD, inset: [0, 16, 0, 16] }, false),
+	"palette-input": nativeStyle({ expand: true }, false),
+	// 2 above, 8 at the sides and below, under a 1 point rule drawn inside the box.
+	"palette-results": nativeStyle({ inset: [3, 8, 8, 8] }, false),
+	"palette-heading": nativeStyle({ ...eyebrow, tracking: 0.22, inset: [10, 10, 4, 10] }, false),
+	"palette-row": nativeStyle(
+		{ ...row, gap: 12, height: 40, inset: [0, 10, 0, 10], radius: 9, size: 14 },
+		false,
+	),
+	"palette-detail": nativeStyle({ expand: true, foreground: "muted", size: 13, weight: 400 }, false),
+	// One line of inline content: its words, then the glyph a mod's view row ends with.
+	"palette-hint": nativeStyle({ layout: "row", gap: 0, foreground: "muted", size: 12 }, false),
+	"palette-keys": nativeStyle({ ...row, gap: 3 }, false),
+	// What Tab would narrow to, at the field's end ("Search Tabs  Tab"), and the pill a scope puts before it.
+	"palette-scope-hint": nativeStyle({ ...row, gap: 6, foreground: "muted", size: 13 }, false),
+	"palette-scope-pill": nativeStyle(
+		{ ...row, height: 24, inset: [0, 8, 0, 8], radius: 6, size: 13, weight: 600 },
+		false,
+	),
+}
+group("new-menu-title", { expand: true })
 // The plus menu, from the `.new-menu-*` rules: always dark, whatever the theme's scheme.
 group("new-menu-row", { ...row, gap: 12, height: 38, inset: [0, 10, 0, 10], radius: 9, weight: 600 })
 group("new-menu-shortcut", { ...row, gap: 3, weight: 500 })
@@ -112,8 +116,8 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 			(n.parent?.tag === "strong" && !n.parent.parent?.has("mod-command-header"))
 		)
 			a.wrap = "1"
-		// `.palette-completion { white-space: pre }`: every space typed holds its place under the field's.
-		if (n.parent?.has("palette-typed") || n.parent?.has("palette-rest")) a.pre = "1"
+		// The completion keeps every space: each one typed holds its place under the field's.
+		if (n.parent?.part === "palette-typed" || n.parent?.part === "palette-rest") a.pre = "1"
 		return
 	}
 	const fraction = n.attrs.get("data-fraction")
@@ -130,7 +134,8 @@ function partStyle(n: Node, a: Attributes, size: Size, state: BrowserState | nul
 		a.layer = "1"
 		at(a, 0, 0)
 		full(a)
-		if (!n.children.length || has("leaving") || (has("palette-layer") && !has("open"))) a.hidden = "1"
+		if (!n.children.length || has("leaving") || (n.part === "palette-layer" && !n.in("open")))
+			a.hidden = "1"
 		return
 	}
 	if (splitDragStyle(n, a, w, h, state)) return
@@ -179,6 +184,22 @@ const partOf = (
 }
 const part = rule<PanelPart, Attributes>
 const every = always<PanelPart, Attributes>
+const on = where<PanelPart, Attributes>
+/** Whether it is the palette part `name`, in every one of `states`. */
+const is =
+	(name: PalettePart, ...states: ReadonlyArray<string>) =>
+	({ n }: PanelPart) =>
+		n.part === name && states.every((state) => n.in(state))
+/** Whether the part it is in is the palette part `name`, in every one of `states`. */
+const under =
+	(name: PalettePart, ...states: ReadonlyArray<string>) =>
+	({ n }: PanelPart) =>
+		n.parent?.part === name && states.every((state) => n.parent?.in(state) === true)
+const both =
+	(...tests: ReadonlyArray<(part: PanelPart) => boolean>) =>
+	(part: PanelPart) =>
+		tests.every((test) => test(part))
+const icon = ({ has }: PanelPart) => has("icon")
 const style = (a: Attributes, s: ShellStyle) => Object.assign(a, nativeStyle(s, false))
 const at = (a: Attributes, x: number, y: number) =>
 	Object.assign(a, { absolute: "1", left: String(x), top: String(y) })
@@ -210,7 +231,8 @@ const pivot = (a: Attributes, x: number, y: number) => {
 /** The surfaces' own rules, from the web's: buttons, key caps, rows picked, the palette's box and fields. */
 const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 	part("button:not(.icon-button):not(.mod-expand)", buttonAttrs),
-	every(({ classes }, a) => {
+	every(({ n, classes }, a) => {
+		if (isPalettePart(n.part)) Object.assign(a, paletteRecipes[n.part])
 		for (const name of classes) {
 			const recipe = recipes.get(name)
 			if (recipe) Object.assign(a, recipe)
@@ -242,35 +264,43 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 	// Only a picked icon takes the accent, and a primary button inverts.
 	part(".chosen", { color: "ink-accent" }),
 	part("button.primary", (_, a) => style(a, { background: "text", foreground: "palette" })),
-	part(".palette-backdrop, .site-backdrop, .te-outside, .dl-outside, .bark-menu-backdrop", (_, a) => {
+	part(".site-backdrop, .te-outside, .dl-outside, .bark-menu-backdrop", (_, a) => {
 		at(a, 0, 0)
 		full(a)
 	}),
-	part(".palette-backdrop", { fill: "scrim" }),
-	// `Settings.ts` sizes and places the Settings sheet.
-	part(".palette.settings", { panel: "1" }),
-	part(".palette:not(.settings)", (p, a) => {
-		const { n, w, h } = p
-		if (n.children.some((c) => c.has("mod-command-header"))) {
-			// A mod's command: its header over the box the manifest asked for, edge to edge as on the web.
-			const box = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
-			panel(a, p, 600, 48 + (Number.isFinite(box) ? box : 0), (w - 600) / 2, h * 0.15, {
-				...card,
-				padding: 0,
-				gap: 0,
-			})
-			a.clip = "1"
-		} else {
-			// `.palette`: 18vh down and as tall as what it lists, up to a limit its borrowers raise.
-			const width = Math.max(1, Math.min(640, w - 48))
-			const limit = p.has("archive") ? 600 : p.has("shortcuts") ? 640 : 520
-			style(a, { ...card, padding: 0, gap: 0, radius: 18, width })
-			a.panel = "1"
-			at(a, (w - width) / 2, h * 0.18)
-			a.maxHeight = String(Math.max(1, Math.min(limit, h * 0.82 - 24)))
-			a.clip = "1"
-		}
+	on(is("palette-backdrop"), (_, a) => {
+		at(a, 0, 0)
+		full(a)
+		a.fill = "scrim"
 	}),
+	// `Settings.ts` sizes and places the Settings sheet.
+	on(({ n }) => n.part === "palette" && sheetOf(n.attrs) === "settings", { panel: "1" }),
+	on(
+		({ n }) => n.part === "palette" && sheetOf(n.attrs) !== "settings",
+		(p, a) => {
+			const { n, w, h } = p
+			if (n.children.some((c) => c.has("mod-command-header"))) {
+				// A mod's command: its header over the box the manifest asked for, edge to edge as on the web.
+				const box = Number(n.children.find((c) => c.has("mod-widget"))?.attrs.get("data-height"))
+				panel(a, p, 600, 48 + (Number.isFinite(box) ? box : 0), (w - 600) / 2, h * 0.15, {
+					...card,
+					padding: 0,
+					gap: 0,
+				})
+				a.clip = "1"
+			} else {
+				// 18% of the window down, and as tall as what it lists, up to a limit its borrowers raise.
+				const width = Math.max(1, Math.min(640, w - 48))
+				const sheet = sheetOf(n.attrs)
+				const limit = sheet === "archive" ? 600 : sheet === "shortcuts" ? 640 : 520
+				style(a, { ...card, padding: 0, gap: 0, radius: 18, width })
+				a.panel = "1"
+				at(a, (w - width) / 2, h * 0.18)
+				a.maxHeight = String(Math.max(1, Math.min(limit, h * 0.82 - 24)))
+				a.clip = "1"
+			}
+		},
+	),
 	// `.new-menu`: its right edge 22 past the plus's middle, kept 8 inside the window, and its
 	// arrow's tip 4 above the plus. The web never moves it down, so neither does this.
 	part(".new-menu", ({ n, w, h, state }, a) => {
@@ -291,7 +321,13 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 	// The palette's own field takes ⌃J/K/N/P (`fields.rs`), and Tab while it offers a scope to narrow to,
 	// and reports where it is with its keys, where an extension's popup hangs from; the Archive's search
 	// keeps Tab for moving focus.
-	part(".palette-input > input[role=combobox]", { palette: "1", anchor: "1" }),
+	on(
+		both(under("palette-input"), ({ tag, attr }) => tag === "input" && attr("role") === "combobox"),
+		{
+			palette: "1",
+			anchor: "1",
+		},
+	),
 	part("input[role=combobox]", ({ attr }, a) => {
 		if (attr("data-scope")) a.scope = "1"
 		const suffix = attr("data-completion")
@@ -313,7 +349,7 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 			return
 		}
 		style(a, { height: tag === "textarea" ? 105 : 32, justify: "center", radius: 6, foreground: "text" })
-		if (n.parent?.has("palette-input")) a.width = "100%"
+		if (n.parent?.part === "palette-input") a.width = "100%"
 		else if (n.parent?.item?.attrs.axis === "row") a.grow = "1"
 		if (type === "range") {
 			a.range = attr("value") ?? "0"
@@ -321,8 +357,9 @@ const PARTS: ReadonlyArray<Rule<PanelPart, Attributes>> = [
 			a.step = attr("step") ?? "1"
 			return
 		}
-		const plain = n.parent?.has("palette-input") || n.parent?.has("find-bar")
-		if (plain || n.parent?.has("palette-field") || attr("autocomplete") === "username") a.autofocus = "1"
+		const plain = n.parent?.part === "palette-input" || n.parent?.has("find-bar")
+		if (plain || n.parent?.part === "palette-field" || attr("autocomplete") === "username")
+			a.autofocus = "1"
 		if (tag === "textarea") style(a, { background: "key", padding: 8 })
 		else if (!plain) style(a, { background: "key", inset: [8, 7, 8, 7] })
 		else style(a, { inset: [8, 0, 8, 0] })
@@ -334,75 +371,99 @@ const NEW_MENU_WIDTH = 248
 const NEW_MENU_TEXT = "#fbf3ee"
 
 /**
- * The command palette's parts, from the `.palette-*` rules: the query in its own larger type, the
- * results under a rule, and rows whose title, detail and hint share the line as the web's do.
+ * The command palette's parts: the query in its own larger type, the results under a rule, and rows whose
+ * title, detail and hint share the line.
  */
 const PALETTE: ReadonlyArray<Rule<PanelPart, Attributes>> = [
-	part(".palette-input", { height: "100%", justify: "center", clip: "1" }),
-	// `.palette-field input`: the field's full height, with no box of its own.
-	part(".palette-input > input, .palette-field > input", (_, a) => {
-		// Rune sets a field's line at the top of its box, so the padding centres it.
-		const pad = (PALETTE_FIELD - 17 * 1.3) / 2
-		for (const side of ["right", "left"]) delete a["padding-" + side]
-		style(a, { height: PALETTE_FIELD, size: 17, weight: 400, tracking: -0.17, inset: [pad, 0, pad, 0] })
-		delete a.fill
-		Object.assign(a, {
-			caret: "ink-accent",
-			selection: "ink-accent",
-			selectionInk: "ink-palette",
-			placeholderInk: "ink-muted",
-		})
-	}),
+	on(is("palette-input"), { height: "100%", justify: "center", clip: "1" }),
+	// The field's input: the field's full height, with no box of its own.
+	on(
+		both(
+			({ tag }) => tag === "input",
+			(p) => under("palette-input")(p) || under("palette-field")(p),
+		),
+		(_, a) => {
+			// Rune sets a field's line at the top of its box, so the padding centres it.
+			const pad = (PALETTE_FIELD - 17 * 1.3) / 2
+			for (const side of ["right", "left"]) delete a["padding-" + side]
+			style(a, {
+				height: PALETTE_FIELD,
+				size: 17,
+				weight: 400,
+				tracking: -0.17,
+				inset: [pad, 0, pad, 0],
+			})
+			delete a.fill
+			Object.assign(a, {
+				caret: "ink-accent",
+				selection: "ink-accent",
+				selectionInk: "ink-palette",
+				placeholderInk: "ink-muted",
+			})
+		},
+	),
 	// The completion lies over the query in the same type: the typed part, unseen, holds its place.
-	part(".palette-completion", (_, a) => {
+	on(is("palette-completion"), (_, a) => {
 		style(a, { layout: "row", gap: 0, size: 17, weight: 400, tracking: -0.17 })
 		Object.assign(a, { absolute: "1", left: "0", top: "0", width: "100%", height: "100%", inert: "1" })
 	}),
-	part(".palette-typed", { opacity: "0" }),
+	on(is("palette-typed"), { opacity: "0" }),
 	// A site's pill in the site's colour, as Arc's; the Tabs and Actions pills in the accent.
-	part(".palette-scope-pill", ({ attr }, a) =>
+	on(is("palette-scope-pill"), ({ attr }, a) =>
 		Object.assign(a, { fill: attr("data-color") ?? "ink-accent", color: "#ffffff" }),
 	),
-	part(".palette-rest", { fill: "ink-accent@0.3", shrink: "1" }),
-	// `scroll-padding: 8px` under a rule. Empty, it and its rule are not drawn.
-	part(".palette-results", ({ n }, a) => {
+	on(is("palette-rest"), { fill: "ink-accent@0.3", shrink: "1" }),
+	// It scrolls with 8 of room at its ends, under a rule. Empty, it and its rule are not drawn.
+	on(is("palette-results"), ({ n }, a) => {
 		Object.assign(a, { scroll: "1", scrollMargin: "8", ruleTop: "ink-line", shrink: "1" })
 		if (!n.children.length) a.hidden = "1"
 	}),
 	// A row reports where it is with its click, where a picked extension's popup hangs from.
-	part(".palette-row", { anchor: "1" }),
-	part(".palette-row.highlighted", {
+	on(is("palette-row"), { anchor: "1" }),
+	on(is("palette-row", "highlighted"), {
 		fill: "ink-accent+ink-palette@0.16",
 		ring: "ink-accent@0.15",
 		ringWidth: "1",
 	}),
-	// `.palette-field` is muted and its input is not: only the glyph takes the field's colour.
-	part(".palette-field > .icon", { color: "ink-muted" }),
-	part(".palette-row.highlighted > .icon, .palette-row.highlighted > .palette-hint", { color: "ink-text" }),
-	part(".palette-row:not(.highlighted) > .icon", { color: "ink-muted" }),
-	// `flex-shrink: 0; max-width: 62%` of the row inside its padding and the list's.
-	part(".palette-row > .palette-title", ({ w }, a) =>
+	// The field is muted and its input is not: only the glyph takes the field's colour.
+	on(both(icon, under("palette-field")), { color: "ink-muted" }),
+	on(
+		both(under("palette-row", "highlighted"), (p) => icon(p) || is("palette-hint")(p)),
+		{ color: "ink-text" },
+	),
+	on(
+		both(icon, under("palette-row"), ({ n }) => n.parent?.in("highlighted") !== true),
+		{
+			color: "ink-muted",
+		},
+	),
+	// It keeps its width, up to 62% of the row inside its padding and the list's.
+	on(both(is("palette-title"), under("palette-row")), ({ w }, a) =>
 		Object.assign(a, { maxWidth: String((Math.min(640, w - 48) - 36) * 0.62), clip: "1" }),
 	),
-	part(
-		[".palette-row", ".palette-field", ".new-menu-row"]
-			.flatMap((row) => [row + " > .icon", row + " > .favicon"])
-			.join(),
+	on(
+		both(
+			({ has }) => has("icon") || has("favicon"),
+			(p) => under("palette-row")(p) || under("palette-field")(p) || p.inside("new-menu-row"),
+		),
 		{ width: "18", height: "18" },
 	),
-	// `.palette-keys kbd`: a size up from the other surfaces' caps, with an edge and a lip.
-	part(".palette-keys > kbd", ({ n }, a) => {
-		style(a, { height: 22, inset: [0, 5, 0, 5], radius: 6, size: 12 })
-		const on = n.parent?.parent?.has("highlighted")
-		Object.assign(a, {
-			minWidth: "22",
-			fill: on ? "ink-card" : "ink-text@0.04",
-			color: on ? "ink-text" : "ink-muted",
-			ring: "ink-line",
-			ringWidth: "1",
-			lip: "ink-line",
-		})
-	}),
+	// A row's key caps: a size up from the other surfaces' caps, with an edge and a lip.
+	on(
+		both(({ tag }) => tag === "kbd", under("palette-keys")),
+		({ n }, a) => {
+			style(a, { height: 22, inset: [0, 5, 0, 5], radius: 6, size: 12 })
+			const on = n.parent?.parent?.in("highlighted") === true
+			Object.assign(a, {
+				minWidth: "22",
+				fill: on ? "ink-card" : "ink-text@0.04",
+				color: on ? "ink-text" : "ink-muted",
+				ring: "ink-line",
+				ringWidth: "1",
+				lip: "ink-line",
+			})
+		},
+	),
 ]
 
 /** The plus menu's rows (`.new-menu-*`). The pointer and the arrow keys both move `highlighted`: no hover of its own. */

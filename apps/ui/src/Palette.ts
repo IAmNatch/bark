@@ -64,6 +64,7 @@ import {
 	waitForExit,
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
+import { palettePart } from "./palette-part.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -589,89 +590,99 @@ const ItemContent = (h: H, item: PaletteItem, browser: BrowserState) => {
 	return PaletteItem.$match(item, {
 		Go: ({ input, url }) => [
 			Icon(h, "globe"),
-			h.span.class("palette-title").children(input),
-			h.span.class("palette-detail").children(url === input ? "" : url),
-			h.span.class("palette-hint").children(destination),
+			h.span.attrs(palettePart("palette-title")).children(input),
+			h.span.attrs(palettePart("palette-detail")).children(url === input ? "" : url),
+			h.span.attrs(palettePart("palette-hint")).children(destination),
 		],
 		Search: ({ input }) => [
 			Icon(h, "search"),
-			h.span.class("palette-title").children(input),
-			h.span.class("palette-detail").children(`Search ${searchEngineLabel(browser.searchEngine)}`),
-			h.span.class("palette-hint").children(destination),
+			h.span.attrs(palettePart("palette-title")).children(input),
+			h.span
+				.attrs(palettePart("palette-detail"))
+				.children(`Search ${searchEngineLabel(browser.searchEngine)}`),
+			h.span.attrs(palettePart("palette-hint")).children(destination),
 		],
 		Shortcut: ({ site, url }) => [
 			Icon(h, "globe"),
-			h.span.class("palette-title").children(site.name),
-			h.span.class("palette-detail").children(displayAddress(url)),
-			h.span.class("palette-hint").children(destination),
+			h.span.attrs(palettePart("palette-title")).children(site.name),
+			h.span.attrs(palettePart("palette-detail")).children(displayAddress(url)),
+			h.span.attrs(palettePart("palette-hint")).children(destination),
 		],
 		SiteSearch: ({ site, input }) => [
 			Icon(h, "search"),
-			h.span.class("palette-title").children(input),
-			h.span.class("palette-detail").children(`Search ${site.name}`),
-			h.span.class("palette-hint").children(destination),
+			h.span.attrs(palettePart("palette-title")).children(input),
+			h.span.attrs(palettePart("palette-detail")).children(`Search ${site.name}`),
+			h.span.attrs(palettePart("palette-hint")).children(destination),
 		],
 		SwitchTab: ({ tab }) => [
 			Favicon(h, tab),
-			h.span.class("palette-title").children(titleOf(tab)),
-			h.span.class("palette-detail").children(displayAddress(tab.url)),
-			h.span.class("palette-hint").children(mode === "Split" ? "Add to Split View" : "Switch to Tab"),
+			h.span.attrs(palettePart("palette-title")).children(titleOf(tab)),
+			h.span.attrs(palettePart("palette-detail")).children(displayAddress(tab.url)),
+			h.span
+				.attrs(palettePart("palette-hint"))
+				.children(mode === "Split" ? "Add to Split View" : "Switch to Tab"),
 		],
 		RestoreTab: ({ tab }) => [
 			Favicon(h, tab),
-			h.span.class("palette-title").children(titleOf(tab)),
-			h.span.class("palette-detail").children(displayAddress(tab.url)),
-			h.span.class("palette-hint").children("Restore from Archive"),
+			h.span.attrs(palettePart("palette-title")).children(titleOf(tab)),
+			h.span.attrs(palettePart("palette-detail")).children(displayAddress(tab.url)),
+			h.span.attrs(palettePart("palette-hint")).children("Restore from Archive"),
 		],
 		OpenHistory: ({ entry }) => [
 			Favicon(h, entry),
-			h.span.class("palette-title").children(titleOf(entry)),
-			h.span.class("palette-detail").children(displayAddress(entry.url)),
-			h.span.class("palette-hint").children(destination),
+			h.span.attrs(palettePart("palette-title")).children(titleOf(entry)),
+			h.span.attrs(palettePart("palette-detail")).children(displayAddress(entry.url)),
+			h.span.attrs(palettePart("palette-hint")).children(destination),
 		],
 		ModProvider: ({ title }) => [
 			Icon(h, "key"),
-			h.span.class("palette-title").children(title),
-			h.span.class("palette-detail"),
-			h.span.class("palette-hint").children("Browser extension"),
+			h.span.attrs(palettePart("palette-title")).children(title),
+			h.span.attrs(palettePart("palette-detail")),
+			h.span.attrs(palettePart("palette-hint")).children("Browser extension"),
 		],
 		ModView: ({ title, name }) => [
 			Icon(h, "puzzle"),
-			h.span.class("palette-title").children(title),
-			h.span.class("palette-detail").children(name),
-			h.span.class("palette-hint").children("Open command", Icon(h, "chevron-right")),
+			h.span.attrs(palettePart("palette-title")).children(title),
+			h.span.attrs(palettePart("palette-detail")).children(name),
+			h.span.attrs(palettePart("palette-hint")).children("Open command", Icon(h, "chevron-right")),
 		],
 		ModCommand: ({ title, name, url }) => [
 			Icon(h, "puzzle"),
-			h.span.class("palette-title").children(title),
-			h.span.class("palette-detail").children(displayAddress(url)),
-			h.span.class("palette-hint").children(name),
+			h.span.attrs(palettePart("palette-title")).children(title),
+			h.span.attrs(palettePart("palette-detail")).children(displayAddress(url)),
+			h.span.attrs(palettePart("palette-hint")).children(name),
 		],
 		RunAction: ({ action, title }) => [
 			Icon(h, GLYPHS[action.id]),
-			h.span.class("palette-title").children(title),
-			h.span.class("palette-detail"),
+			h.span.attrs(palettePart("palette-title")).children(title),
+			h.span.attrs(palettePart("palette-detail")),
 			ShortcutChip(h, shortcutOf(action.id, browser.keyBindings), isMac(browser)),
 		],
 		RunExtension: ({ extension }) => [
 			Icon(h, "puzzle"),
-			h.span.class("palette-title").children(extensionTitle(extension)),
-			h.span.class("palette-detail"),
-			h.span.class("palette-hint").children("Extension"),
+			h.span.attrs(palettePart("palette-title")).children(extensionTitle(extension)),
+			h.span.attrs(palettePart("palette-detail")),
+			h.span.attrs(palettePart("palette-hint")).children("Extension"),
 		],
 		SuggestionsNotice: ({ answer, engine }) =>
 			answer === "On"
 				? [
 						Icon(h, "search"),
-						h.span.class("palette-title").children(`Show suggestions from ${engine}`),
-						h.span.class("palette-detail").children(`Sends what you type to ${engine}.`),
-						h.span.class("palette-hint").children("Turn On"),
+						h.span
+							.attrs(palettePart("palette-title"))
+							.children(`Show suggestions from ${engine}`),
+						h.span
+							.attrs(palettePart("palette-detail"))
+							.children(`Sends what you type to ${engine}.`),
+						h.span.attrs(palettePart("palette-hint")).children("Turn On"),
 					]
 				: [
 						Icon(h, "close"),
-						h.span.class("palette-title").children("Don’t show search suggestions"),
-						h.span.class("palette-detail").children("Change it in Settings ▸ General."),
-						h.span.class("palette-hint").children("Turn Off"),
+						h.span.attrs(palettePart("palette-title")).children("Don’t show search suggestions"),
+						h.span
+							.attrs(palettePart("palette-detail"))
+							.children("Change it in Settings ▸ General."),
+						h.span.attrs(palettePart("palette-hint")).children("Turn Off"),
 					],
 	})
 }
@@ -682,18 +693,18 @@ const Results = (h: H, model: PaletteModel, browser: BrowserState) => {
 	const sections = sectionsOf(model)
 	let index = 0
 	return h.div
-		.class("palette-results")
+		.attrs(palettePart("palette-results"))
 		.attrs({ id: "palette-results", role: "listbox", "aria-label": "Results" })
 		.children(
 			sections.map((section, at) =>
 				(at === 0 ? h.section.ref(FirstSection) : h.section).children(
-					h.h2.class("palette-heading").children(section.title),
+					h.h2.attrs(palettePart("palette-heading")).children(section.title),
 					h.ul.attr("role", "group").children(
 						section.items.map((item) => {
 							const at = index++
 							return h.li
 								.ref(ResultRow.at(String(at)))
-								.class("palette-row", at === model.highlighted && "highlighted")
+								.attrs(palettePart("palette-row", { highlighted: at === model.highlighted }))
 								.attrs({
 									id: `palette-result-${at}`,
 									role: "option",
@@ -719,7 +730,7 @@ const NewTabViews = (h: H, browser: BrowserState) => {
 			h.section
 				.key(mod.manifest.id)
 				.children(
-					h.h2.class("palette-heading").children(mod.manifest.name),
+					h.h2.attrs(palettePart("palette-heading")).children(mod.manifest.name),
 					ModFrame(h, browser.activeProfileId, mod, "newTab", { height: view.height }),
 				),
 		]
@@ -826,13 +837,13 @@ const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Com
 			: null
 	const hint = offered === null ? null : scopeHint(offered)
 	const scope = model.scope
-	return h.label.class("palette-field").children(
+	return h.label.attrs(palettePart("palette-field")).children(
 		Icon(h, "search"),
 		// Keyed, as the field's parts appear and go before it: unkeyed, the field would be made anew.
 		scope !== null &&
 			h.span
 				.key("pill")
-				.class("palette-scope-pill")
+				.attrs(palettePart("palette-scope-pill"))
 				.attrs({
 					"data-color": scope._tag === "Site" ? (scope.site.color ?? undefined) : undefined,
 					"aria-label": `Searching ${scopeName(scope)}`,
@@ -840,15 +851,17 @@ const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Com
 				.children(scopeName(scope)),
 		h.span
 			.key("input")
-			.class("palette-input")
+			.attrs(palettePart("palette-input"))
 			.children(
 				completion !== null &&
 					h.span
-						.class("palette-completion")
+						.attrs(palettePart("palette-completion"))
 						.attr("aria-hidden", "true")
 						.children(
-							h.span.class("palette-typed").children(model.query),
-							h.span.class("palette-rest").children(completion.text.slice(model.query.length)),
+							h.span.attrs(palettePart("palette-typed")).children(model.query),
+							h.span
+								.attrs(palettePart("palette-rest"))
+								.children(completion.text.slice(model.query.length)),
 						),
 				// Keyed: unkeyed siblings are matched by position, so the completion appearing before it would
 				// take its place and a new, unfocused input would be made mid-typing.
@@ -890,7 +903,7 @@ const Field = (h: H, model: PaletteModel, browser: BrowserState, completion: Com
 		hint !== null &&
 			h.span
 				.key("hint")
-				.class("palette-scope-hint")
+				.attrs(palettePart("palette-scope-hint"))
 				.attr("aria-hidden", "true")
 				.children(hint, h.kbd.children("Tab")),
 	)
@@ -1032,14 +1045,14 @@ export const PaletteNoDeps = PaletteDef.make({
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
 		return h.div
-			.class(NativeClass.paletteLayer, open ? "open" : model.leaving !== null && NativeClass.leaving)
+			.attrs(palettePart("palette-layer", { open: open, leaving: !open && model.leaving !== null }))
 			.children(
 				browser !== null && [
 					h.div
-						.class(NativeClass.paletteBackdrop)
+						.attrs(palettePart("palette-backdrop"))
 						.on("pointerdown", PaletteMessage.PressedOutside()),
 					h.div
-						.class(NativeClass.palette)
+						.attrs(palettePart("palette", undefined, { sheet: "command" }))
 						.attrs({ role: "dialog", "aria-label": "Command Bar" })
 						.attr("inert", open ? undefined : "")
 						.children(
