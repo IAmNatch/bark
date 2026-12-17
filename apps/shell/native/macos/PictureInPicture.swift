@@ -59,6 +59,8 @@ public final class PictureInPicturePlayer: NSObject {
   private var frames = 0
   /// Whether the player has asked AVKit to float this video.
   private var started = false
+  /// Keeps the layer the size of the player's window as the person resizes it (`fill`).
+  private var resizing: NSObjectProtocol?
 
   /// Floats `video`, `size` points at first, in the player. A video already there leaves it, closed.
   public func open(_ video: PictureInPictureVideo, size: CGSize) {
@@ -255,6 +257,8 @@ public final class PictureInPicturePlayer: NSObject {
     if video != nil { say("end") }
     video = nil
     possible = nil
+    if let resizing { NotificationCenter.default.removeObserver(resizing) }
+    resizing = nil
     if let controller, controller.isPictureInPictureActive { controller.stopPictureInPicture() }
     controller?.delegate = nil
     controller = nil
@@ -264,6 +268,33 @@ public final class PictureInPicturePlayer: NSObject {
     host = nil
     timebase = nil
     format = nil
+  }
+
+  /// AVKit on macOS 26 shows the layer at the layer's own size, in the bottom-left of the player's window,
+  /// not scaled to it (Apple FB22411168). The player's window is a panel of AVKit's in this process: the
+  /// layer takes its size, and keeps it as the person resizes the player. If AVKit names it otherwise, the
+  /// picture is only smaller.
+  private func fill() {
+    guard
+      let content = NSApp.windows.last(where: {
+        $0.isVisible && String(describing: type(of: $0)).contains("PIPPanel")
+      })?.contentView
+    else { return say("fill: no player window") }
+    content.postsFrameChangedNotifications = true
+    let follow = { [weak self, weak content] in
+      guard let self, let size = content?.bounds.size, size.width > 0, size.height > 0 else { return }
+      say("fill \(Int(size.width))x\(Int(size.height))")
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      self.host?.setContentSize(size)
+      self.layer?.frame = CGRect(origin: .zero, size: size)
+      CATransaction.commit()
+    }
+    follow()
+    if let resizing { NotificationCenter.default.removeObserver(resizing) }
+    resizing = NotificationCenter.default.addObserver(
+      forName: NSView.frameDidChangeNotification, object: content, queue: .main
+    ) { _ in follow() }
   }
 
   private func pixelBuffer(_ width: Int, _ height: Int) -> CVPixelBuffer? {
@@ -346,6 +377,7 @@ extension PictureInPicturePlayer: AVPictureInPictureControllerDelegate {
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     say("active")
+    fill()
   }
 
   public func pictureInPictureControllerDidStopPictureInPicture(
