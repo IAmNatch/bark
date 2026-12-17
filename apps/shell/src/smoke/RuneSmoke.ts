@@ -561,8 +561,10 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 		browser.runUserAction("ShowSettings", "Ui")
 		yield* check("settings")
 		yield* check("settings-select")
-		// Settings is a sheet too. A reader finds its sections and a switch, and works the switch.
-		const toggle = overlay.find("Show sidebar")
+		// Settings is a sheet too. A reader finds its sections and a switch, and works the switch. The switch
+		// is one near the top of General: a reader meets only what the sheet shows, and Chromium's General has
+		// rows of its own that push the Layout group's below it.
+		const toggle = overlay.find("Show search suggestions")
 		yield* meets((now) => {
 			now.modal(surface)
 			now.part(surface, overlay.find("Appearance"), {
@@ -570,12 +572,20 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 				subrole: "AXTabButton",
 				name: "Appearance",
 			})
-			now.part(surface, toggle, { role: "AXCheckBox", subrole: "AXSwitch", name: "Show sidebar" })
+			now.part(surface, toggle, {
+				role: "AXCheckBox",
+				subrole: "AXSwitch",
+				name: "Show search suggestions",
+			})
 		})
+		const suggestions = browser.state().searchSuggestions
 		yield* act(toggle, "press")
-		yield* until(() => !browser.state().sidebarVisible)
+		yield* until(() => browser.state().searchSuggestions !== suggestions)
+		const pressed = browser.state().searchSuggestions
 		yield* act(toggle, "press")
-		yield* until(() => browser.state().sidebarVisible && !launch.sliding())
+		yield* until(() => browser.state().searchSuggestions !== pressed)
+		browser.run(ShellCommand.cases.SetSearchSuggestions.make({ mode: suggestions }))
+		yield* until(() => browser.state().searchSuggestions === suggestions)
 		overlay.key("Escape")
 		yield* until(() => browser.state().overlay === null)
 		yield* meets((now) => now.closed(surface))

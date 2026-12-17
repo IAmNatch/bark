@@ -58,6 +58,15 @@ const EASE_OUT: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
+// The card a drag carries squashes between a row and a Favorite's tile and lands a little past
+// it, as Arc's does: its size, corners and hold on the pointer together, and its icon gliding to
+// the middle.
+const MORPH: Spring = Spring::new(0.42, 0.3);
+// How far the card stands off the sidebar while it is held: a row a touch, a tile more, as a
+// Favorite lifts when it is taken up.
+const LIFT_ROW: f32 = 1.025;
+const LIFT_TILE: f32 = 1.06;
+const LIFT: Spring = Spring::new(0.34, 0.35);
 // `.dl-bar > span`: `width 200ms var(--ease-out)`.
 pub(super) const PROGRESS: Spring = Spring::new(glide(200.), 0.);
 // `.profile-track`: `transform 460ms cubic-bezier(0.22, 1, 0.36, 1)`, 0.53 of it as a spring.
@@ -413,6 +422,9 @@ impl Tree {
             if item.attrs.contains_key("bob") {
                 self.bobs.push(item.id);
             }
+            if item.attrs.contains_key("matched") {
+                self.arrivals.borrow_mut().push(item.id);
+            }
         }
         self.apply(patch);
     }
@@ -458,6 +470,10 @@ impl Tree {
         patch.put.iter().any(|next| {
             let prev = self.nodes.get(&next.id);
             next.attrs.contains_key("settle")
+                // A grid that takes another number of columns, as the Favorites do as the sidebar
+                // is sized, moves its tiles to their new rows rather than landing them there.
+                || (next.attrs.contains_key("columns")
+                    && prev.is_some_and(|old| old.attrs.get("columns") != next.attrs.get("columns")))
                 || (next.class(cls::SETTINGS_SWITCH)
                     && prev.is_some_and(|old| old.attrs.get("justify") != next.attrs.get("justify")))
                 || (next.presence()
@@ -473,13 +489,23 @@ impl Tree {
                     next.attrs.contains_key(key)
                         && prev.is_some_and(|old| old.attrs.get(key) != next.attrs.get(key))
                 })
+                // The room the Favorites make for a carried tab opens, and the tiles spring aside.
+                || (next.class(cls::FAVORITE_GAP) && prev.is_none())
+                // The card a drag carries comes up, changes its look and goes on its own springs.
+                || (next.class(cls::DRAG_GHOST)
+                    && prev.is_none_or(|old| {
+                        ["class", "width", "height"].iter().any(|&key| old.attrs.get(key) != next.attrs.get(key))
+                    }))
                 // A part that says how long its shift takes glides to the new one.
                 || (next.attrs.contains_key("shiftMs")
                     && prev.is_some_and(|old| old.attrs.get("shift") != next.attrs.get("shift")))
-        }) || patch
-            .drop
-            .iter()
-            .any(|id| self.nodes.get(id).is_some_and(Item::presence))
+        }) || patch.drop.iter().any(|id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|old| {
+                    old.presence() || old.class(cls::DRAG_GHOST) || old.class(cls::FAVORITE_GAP)
+                })
+        })
     }
 }
 
@@ -492,6 +518,22 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     while tree.replay.front().is_some_and(|(at, _)| *at <= now) {
         let (_, patch) = tree.replay.pop_front().unwrap();
         tree.receive(patch);
+    }
+    while let Some(&(at, pose)) = tree.carries.front()
+        && at <= now
+    {
+        tree.carries.pop_front();
+        match pose {
+            Some([x, y, gx, gy]) => {
+                tree.carry.to([x, y]);
+                tree.carry.take_up([gx, gy]);
+            }
+            // Built again and laid out where it was drawn, at once, as the drag's own release is.
+            None => {
+                tree.carry.let_go();
+                tree.moving = Some(tree.moving.unwrap_or(Pace::Still).max(Pace::Still));
+            }
+        }
     }
     // Rune tells nobody where the keyboard went, and a row that holds it opens as a hovered one.
     let keyed = tree.refocus(tx.focused().and_then(|key| key.parse().ok()), tx.focus_visible());
@@ -622,6 +664,51 @@ pub(super) fn burst(ink: rune::Color, reduced: bool) -> El {
         );
     }
     overlay.child(rays.key("rays").sequence(rune::Sequence::new(SPARK)))
+}
+
+/// What a part that flew in (`matched`) draws outside its box, which its flight would cut: it
+/// fades in once the flight has landed (the tabs' glide, `GLIDE`).
+pub(super) fn after_flight(el: El) -> El {
+    el.transition(Transition {
+        insertion: FADE,
+        removal: Effect::IDENTITY,
+        pop_layout: false,
+        springs: SpringPair::new(Spring::new(fade(160.), 0.), Spring::NONE),
+    })
+    .enter_delay(glide(320.) + 0.06)
+}
+
+/// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, growing a touch
+/// past its size as it comes up, squashes between a row and a tile on a bouncy spring as it goes
+/// over Favorites and back, and shrinks away as it is let go. The frames that show, change or take
+/// it away move (`Tree::moves`). Under Reduce Motion it changes at once and only fades.
+pub(super) fn carried(el: El, tile: bool, reduced: bool) -> El {
+    let rise = Effect {
+        opacity: 0.,
+        scale: 0.94,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        ..Effect::IDENTITY
+    };
+    let away = Effect {
+        opacity: 0.,
+        scale: 0.8,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        small_scale: true,
+        ..Effect::IDENTITY
+    };
+    let el = el.transition(Transition {
+        insertion: rise,
+        removal: away,
+        pop_layout: false,
+        springs: SpringPair::new(Spring::new(0.26, 0.2), settles(180.)),
+    });
+    if reduced {
+        return el.instant_changes();
+    }
+    el.scale(if tile { LIFT_TILE } else { LIFT_ROW })
+        .scale_motion(LIFT)
+        .animated_changes()
+        .motion(MORPH)
 }
 
 #[cfg(test)]

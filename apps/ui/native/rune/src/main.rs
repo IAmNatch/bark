@@ -277,6 +277,9 @@ struct Tree {
     // (`Tx::clock`): a row opened as they do, or just after, waits for them to stop.
     wheeled: Option<f64>,
     dragging: bool,
+    // Where the pointer carrying a tab is, which its card follows (`drag.rs`), and where in the part it
+    // was pressed on the pointer took it up.
+    carry: drag::Carry,
     // A drag of the sidebar's edge is held: the edge stays drawn while a drag under 82 hides the
     // sidebar, so the same drag can bring it back.
     resizing: bool,
@@ -291,6 +294,12 @@ struct Tree {
     targets: RefCell<Vec<(Id, Rect)>>,
     revision: usize,
     replay: std::collections::VecDeque<(f64, Patch)>,
+    // A tab's parts (`matched`) a patch just brought, which may fly in: what they draw outside their
+    // box, as the open Favorite's ring, waits for them to land (`pseudo.rs`). Cleared once drawn.
+    arrivals: RefCell<Vec<Id>>,
+    // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken
+    // up. `None` lets the drag go.
+    carries: std::collections::VecDeque<(f64, Option<[f32; 4]>)>,
     moving: Option<motion::Pace>,
     turning: Vec<Id>,
     // How many of `turning` have been drawn turned back, and go round on the next frame.
@@ -1131,6 +1140,12 @@ impl Tree {
             el = el.pixels(pad)
         }
         el = item.with_motion(el, env.reduced_motion);
+        // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
+        // change, the new one flies from where it was (`matched`), keeping its contents their size
+        // as it changes shape.
+        if let Some(tab) = attr("matched") {
+            el = el.matched(format!("tab:{tab}")).matched_crop();
+        }
         if attr("clip").is_some() {
             // Children are cut to the part's own corners, so a picture never pokes past them.
             // With none it is cut square, as `overflow: hidden` cuts a box.
@@ -1757,8 +1772,10 @@ impl Tree {
                 }
                 Phase::Move if !s.dragging && d.dx.hypot(d.dy) < 4. => tx.live_only(),
                 Phase::Move => {
+                    s.carry.to(d.window_point());
                     if !s.dragging {
                         s.dragging = true;
+                        s.carry.take_up([d.start_x, d.start_y]);
                         s.event(source, "dragstart");
                         tx.instant()
                     } else {
@@ -1767,6 +1784,7 @@ impl Tree {
                     }
                 }
                 Phase::Up if s.dragging => {
+                    s.carry.let_go();
                     s.down_on = None;
                     s.held_press = None;
                     if !on_down {
@@ -1883,6 +1901,10 @@ impl Tree {
                     .thumb(ink.alpha(0.3))
                     .thumb_hover(ink.alpha(0.5)),
             );
+        }
+        // The card a drag carries is drawn over the window, on the pointer, not where it sits.
+        if class(cls::DRAG_GHOST) {
+            return self.carried(el, item, id, env.reduced_motion);
         }
         el
     }
@@ -2001,6 +2023,8 @@ fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
                 reduced_motion: cx.is_reduced_motion(),
             },
         );
+        // Their rings were built with the wait they arrive on.
+        tree.arrivals.borrow_mut().clear();
         // After everything else, so a float draws over the window and takes its presses first.
         root.children(tree.floats.borrow_mut().drain(..))
     } else {
@@ -2102,6 +2126,29 @@ fn main() {
                 // `floating <x>` poses the floating sidebar's slide, as the shell's clock does.
                 if let Some(left) = line.strip_prefix("floating ") {
                     tree.floating_left = left.trim().parse::<f32>().ok();
+                    continue;
+                }
+                // `carry <x> <y> <grab x> <grab y>` poses a drag's pointer, which the card it
+                // carries follows (`drag.rs`), and where in its part it was taken up; `carry let-go`
+                // lets it go.
+                if line == "carry let-go" {
+                    match at {
+                        Some(at) => tree.carries.push_back((at, None)),
+                        None => tree.carry.let_go(),
+                    }
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("carry ") {
+                    let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+                    if let [x, y, gx, gy] = n[..] {
+                        match at {
+                            Some(at) => tree.carries.push_back((at, Some([x, y, gx, gy]))),
+                            None => {
+                                tree.carry.to([x, y]);
+                                tree.carry.take_up([gx, gy]);
+                            }
+                        }
+                    }
                     continue;
                 }
                 let patch = gradients.decode(&line).expect("fixture patch");

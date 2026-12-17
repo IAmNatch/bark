@@ -67,10 +67,13 @@ jobs:
         outputs:
             # Whether the engine check failed and `allow_old_engine` let the release through.
             old_engine: ${{ steps.engine.outputs.old_engine }}
+            # Whether the Rune workflow's smoke run already passed on the commit this release builds.
+            smoked: ${{ steps.smoked.outputs.smoked }}
         # The engine check may fetch a few of Chromium's branch logs (commits only) on a cold cache.
         timeout-minutes: 20
         permissions:
             contents: write
+            actions: read
         steps:
             - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
               with:
@@ -97,6 +100,27 @@ jobs:
                     tagged=$(git show "$TAG:apps/shell/package.json" | bun -e 'const pkg = await Bun.stdin.json(); console.log(pkg.version, pkg.beta ?? false)')
                     [[ $tagged == "$VERSION $BETA" ]] || { echo "$TAG has a different version or channel"; exit 1; }
                     echo "tagged=true" >> "$GITHUB_OUTPUT"
+                  fi
+            # The release commit only bumps apps/shell/package.json, so the commit under it is the code that
+            # ships. When the Rune workflow's Smoke step passed on it (on the same macOS image, with the same
+            # CEF), the macOS job packs without smoking it again; otherwise (a beta from a branch, or Rune not
+            # done or failed) it runs the smoke itself, as before.
+            - name: Look for a passed smoke run of this commit
+              id: smoked
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  TAGGED: ${{ steps.check.outputs.tagged }}
+              run: |
+                  if [[ $TAGGED == true ]]; then sha=$(git rev-parse "$TAG^"); else sha=$(git rev-parse HEAD); fi
+                  passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/rune.yaml/runs?head_sha=$sha&per_page=20" \
+                    --jq '.workflow_runs[].jobs_url' | while read -r jobs; do
+                      gh api "$jobs" --jq '.jobs[] | select(.name == "rune") | .steps[] | select(.name == "Smoke" and .conclusion == "success") | .name'
+                    done | head -1)
+                  if [[ -n $passed ]]; then
+                    echo "Rune's smoke run passed on $sha: the macOS job skips its own"
+                    echo "smoked=true" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "No passed Rune smoke run on $sha: the macOS job runs it"
                   fi
             # Chromium's commit messages, as the Engine updates workflow keeps them.
             - name: Name this week's cache
@@ -163,8 +187,6 @@ jobs:
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
             # The app icon is an Icon Composer document (assets/brand/Bark.icon), which only Xcode 26's
             # actool compiles, and Rune's Swift host builds against the macOS 26 SDK.
             - name: Select Xcode 26
@@ -174,9 +196,44 @@ jobs:
                   rustup toolchain install stable --profile minimal
                   rustup default stable
                   rustup target add aarch64-apple-darwin
+                  echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> $GITHUB_ENV
+            # A cold Rust build of the host and its helpers is most of a release's build time. The release's
+            # own cache comes first; on its first run it starts from the Rune workflow's cache of main (the
+            # same host, built with the `offscreen` feature as well, so only Bark's own crates rebuild).
+            - name: Cache Bun packages
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+                  restore-keys: bun-${{ runner.os }}-
+            - name: Cache Cargo
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: |
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                      apps/shell/dist/rune/release
+                      apps/shell/dist/rune/aarch64-apple-darwin
+                      apps/shell/dist/keys
+                  key: release-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
+                  restore-keys: |
+                      release-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+                      cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+            - name: Cache Chromium
+              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+              with:
+                  path: apps/shell/dist/rune/cef
+                  key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock') }}
+                  restore-keys: cef-${{ runner.os }}-${{ runner.arch }}-
+            - name: Install dependencies
+              run: bun install --frozen-lockfile
             # Nothing is packed that fails the smoke run, with the Chromium Embedded Framework the app
-            # ships (scripts/fetch-cef.sh): a beta from a branch has run no other workflow's checks.
+            # ships (scripts/fetch-cef.sh). The Rune workflow's passed smoke run of the same commit counts
+            # (the Bump and tag job looks); a beta from a branch has run no other workflow's checks, and
+            # smokes here.
             - name: Smoke
+              if: needs.prepare.outputs.smoked != 'true'
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke

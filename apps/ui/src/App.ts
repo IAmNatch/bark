@@ -92,9 +92,12 @@ import {
 	TabNameInput,
 } from "./app/def.ts"
 import {
+	DragGhost,
 	droppedOn,
+	FavoriteGap,
 	DropZone,
 	FavoriteTile,
+	carriedAs,
 	type Pane,
 	SharedFavoriteTile,
 	TabNameField,
@@ -184,6 +187,26 @@ class WaitAtSidebarEdge extends Command.Service<WaitAtSidebarEdge>()("tabs/WaitA
 	static readonly layer = this.toLayer(
 		Effect.succeed(() =>
 			Effect.sleep(`${EDGE_HOLD_MS} millis`).pipe(Effect.as(AppMessage.CompletedWaitAtSidebarEdge())),
+		),
+	)
+}
+
+/**
+ * How long a dropped tab's card waits at the pointer for the shell to answer with the moved tab, whose new
+ * row or tile flies from it. Past it the card goes on its own, as one dropped where nothing changed.
+ */
+const LANDING_MS = 400
+
+/** Waits out the shell's answer to a dropped tab's move (`LANDING_MS`). */
+class WaitForLanding extends Command.Service<WaitForLanding>()("tabs/WaitForLanding", {
+	args: {},
+	success: AppMessage,
+	// Each drop waits for its own answer.
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(`${LANDING_MS} millis`).pipe(Effect.as(AppMessage.CompletedWaitForLanding())),
 		),
 	)
 }
@@ -360,6 +383,80 @@ const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
 	)
 }
 
+/** Whether `profile` shows every regular profile's Favorites, in the one grid they share. */
+const sharesGrid = (browser: BrowserState, profile: Profile) => browser.shareFavorites && !profile.private
+
+/** Every regular profile's Favorites in the order they share, each with the profile it is from. */
+const sharedGrid = (browser: BrowserState) => {
+	const sources = new Map<TabId, { tab: Tab; owner: Profile }>()
+	for (const owner of browser.profiles) {
+		if (owner.private) continue
+		const rows = owner.id === browser.activeProfileId ? browser.tabs : owner.tabs
+		for (const tab of rows)
+			if (tab.zone === "Favorite" && !tab.sharedFrom) sources.set(tab.id, { tab, owner })
+	}
+	const order = browser.sharedFavoriteOrder ?? [...sources.keys()]
+	return order.flatMap((id) => sources.get(id) ?? [])
+}
+
+/** The Favorites the active profile's grid shows: its own, or every regular profile's while they are shared. */
+const gridShown = (browser: BrowserState): ReadonlyArray<Tab> => {
+	const active = browser.profiles.find((each) => each.id === browser.activeProfileId)
+	return active !== undefined && sharesGrid(browser, active)
+		? sharedGrid(browser).map(({ tab }) => tab)
+		: inZone(browser, "Favorite").filter((tab) => !tab.sharedFrom)
+}
+
+/**
+ * Where the active profile's Favorites make room for the tab a drag carries: its place among them while it
+ * is over them, when it is not one of them already (a Favorite moved among the others shows a line).
+ */
+const roomFor = (model: AppModel, active: boolean, favorites: ReadonlyArray<Tab>) => {
+	const carried = carriedOf(model)
+	const slot = carried?.slot
+	if (!active || carried === null || slot?._tag !== "Zone" || slot.zone !== "Favorite") return null
+	if (favorites.length === 0 || favorites.some((each) => each.id === carried.id)) return null
+	return Math.min(Math.max(0, slot.index), favorites.length)
+}
+
+/**
+ * The tab on the pointer's card, where it would land and the tabs it carries: the one dragged, or, once
+ * dropped, the one whose move the shell has yet to answer (`landing`).
+ */
+const carriedOf = (model: AppModel) => {
+	const id = model.dragging?._tag === "Tab" ? model.dragging.id : model.draggingShared
+	if (id !== null)
+		return { id, slot: model.dropSlot, lifted: model.dragPicks.length > 1 ? model.dragPicks : [id] }
+	return model.dragging === null ? model.landing : null
+}
+
+/** The tabs a drag carries: the picks it took along, or the one tab. */
+const liftedOf = (model: AppModel): ReadonlyArray<TabId> => carriedOf(model)?.lifted ?? []
+
+/**
+ * The tab a drag carries, drawn under the pointer (`DragGhost`). A tab carried over to another profile is
+ * that profile's by now, so every profile's tabs are looked in.
+ */
+const CarriedTab = (h: H, model: AppModel) => {
+	const carried = carriedOf(model)
+	if (carried === null) return null
+	const id = carried.id
+	const browser = model.browser
+	const tab =
+		browser?.tabs.find((each) => each.id === id) ??
+		browser?.profiles.flatMap((profile) => profile.tabs).find((each) => each.id === id)
+	if (tab === undefined) return null
+	// Its tile is as wide as the active profile's grid would make it with the tab among its Favorites.
+	const shown = browser === null ? [] : gridShown(browser)
+	return DragGhost(
+		h,
+		tab,
+		carriedAs(carried.slot, tab.zone),
+		carried.lifted.length,
+		shown.some((each) => each.id === id) ? shown.length : shown.length + 1,
+	)
+}
+
 /** The picks a drag of `id` carries, when it started from one of two or more. */
 const carried = (model: AppModel, id: TabId): ReadonlyArray<TabId> | undefined =>
 	model.dragPicks.length > 1 && model.dragPicks.includes(id) ? model.dragPicks : undefined
@@ -411,15 +508,25 @@ const pickedTab = (mode: PickMode) =>
  */
 const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 	const released = releasedEdge($.model, { ...$.model, dragging: null })
-	const cleared = $.evolve({
+	const ended = {
 		dragging: null,
+		draggingShared: null,
 		dropSlot: null,
 		dragPicks: [],
 		dragFrom: null,
 		edgeHold: null,
 		dropProfile: null,
 		edge: released.edge,
-	}).run(...released.commands)
+	}
+	const cleared = $.evolve(ended).run(...released.commands)
+	// A tab sent to move keeps its card where it was let go until the shell answers (`landing`).
+	const landing = item._tag === "Tab" ? { id: item.id, slot, lifted: liftedOf($.model) } : null
+	const sent = (command: ReturnType<typeof send>) =>
+		landing === null
+			? cleared.run(command)
+			: $.evolve({ ...ended, landing })
+					.run(...released.commands)
+					.run(command, WaitForLanding.make({}))
 	const splits = $.model.browser?.splits ?? []
 	// A picked tab takes every pick along, each with its split, in the sidebar's order: those it started with,
 	// which are another profile's once the drag has gone over to this one.
@@ -439,24 +546,32 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 		// A split's tab moves the split, as one.
 		const moving = item._tag === "Tab" ? withSplits(picks ?? [item.id]) : [item.id]
 		const at = pinnedIndex(activePinned($.model.browser), folder, index, moving)
-		return at === null ? cleared : cleared.run(moveTo(folder, at))
+		return at === null ? cleared : sent(moveTo(folder, at))
 	}
 	return Match.valueTags(slot, {
 		Zone: ({ zone, index }) => {
 			if (item._tag === "Folder") return cleared
 			const browser = $.model.browser
-			if (
-				zone === "Favorite" &&
-				browser?.shareFavorites &&
-				browser.profiles.some((owner) => owner.id === browser.activeProfileId && !owner.private)
-			)
-				return cleared.run(
+			const owner = browser?.profiles.find((each) => each.id === browser.activeProfileId)
+			if (zone === "Favorite" && browser && owner && sharesGrid(browser, owner)) {
+				const shown = gridShown(browser).map((tab) => tab.id)
+				const moving = picks ?? [item.id]
+				const stays = (id: TabId) => !moving.includes(id)
+				const landed = [
+					...shown.slice(0, index).filter(stays),
+					...moving,
+					...shown.slice(index).filter(stays),
+				]
+				// Let go where it was, nothing answers, so no card waits for it.
+				if (landed.length === shown.length && landed.every((id, i) => id === shown[i])) return cleared
+				return sent(
 					send(
 						picks === undefined
 							? ShellCommand.cases.MoveSharedFavorite.make({ id: item.id, index })
 							: ShellCommand.cases.MoveSharedFavorite.make({ id: item.id, index, picks }),
 					),
 				)
+			}
 			const tabs = inZone($.model.browser, zone)
 			// A tab in a split takes the split along, except into Favorites, where it goes alone. The shell
 			// counts the index among the zone's tabs that are not moving.
@@ -469,7 +584,7 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 			const inPlace = there.length === moving.length && there.every((tab, i) => tab.id === moving[i])
 			if (from === at && from !== -1 && inPlace) return cleared
 			const moved = { id: item.id, zone, index: at }
-			return cleared.run(
+			return sent(
 				send(
 					picks === undefined
 						? ShellCommand.cases.MoveTab.make(moved)
@@ -483,13 +598,13 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 			// A tab brought over from another profile cannot fold in with this one's: it moves (after asking).
 			const here = $.model.browser?.tabs.some((each) => each.id === item.id) === true
 			if (picks === undefined && here)
-				return cleared.run(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
+				return sent(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
 			// Picks dropped on a tab go where it is, together; on one of their own they stay.
 			if (picks?.includes(tab) === true) return cleared
 			const place = pinnedPlaceOf(activePinned($.model.browser), tab)
 			return place === undefined ? cleared : toPinned(place.folder, place.index)
 		},
-		Into: ({ folder }) => (item.id === folder ? cleared : cleared.run(moveTo(folder, 0))),
+		Into: ({ folder }) => (item.id === folder ? cleared : sent(moveTo(folder, 0))),
 	})
 })
 
@@ -541,30 +656,18 @@ const NewButton = (h: H, open: boolean) =>
 		.children(Icon(h, "plus"))
 
 /** Local and remote tiles use the same positions, including drop targets. */
-const sharedFavorites = (
+const sharedTiles = (
 	h: H,
-	browser: BrowserState,
+	grid: ReturnType<typeof sharedGrid>,
 	profile: Profile,
 	favorites: ReadonlyArray<Tab>,
 	pane: Pane,
-) => {
-	const sources = new Map<TabId, { tab: Tab; owner: Profile }>()
-	for (const owner of browser.profiles) {
-		if (owner.private) continue
-		const rows = owner.id === browser.activeProfileId ? browser.tabs : owner.tabs
-		for (const tab of rows)
-			if (tab.zone === "Favorite" && !tab.sharedFrom) sources.set(tab.id, { tab, owner })
-	}
-	const order = browser.sharedFavoriteOrder ?? [...sources.keys()]
-	return order.flatMap((id, index) => {
-		const source = sources.get(id)
-		if (!source) return []
-		const { tab, owner } = source
-		if (owner.id === profile.id) return [FavoriteTile(h, tab, index, order.length, pane)]
+) =>
+	grid.map(({ tab, owner }, index) => {
+		if (owner.id === profile.id) return FavoriteTile(h, tab, index, grid.length, pane)
 		const local = favorites.find((each) => each.sharedFrom && each.sharedFrom === tab.favoriteKey)
-		return [SharedFavoriteTile(h, tab, index, order.length, pane, owner.name, local?.id)]
+		return SharedFavoriteTile(h, tab, index, grid.length, pane, owner.name, local?.id)
 	})
-}
 
 /**
  * One profile's tabs: Favorites, the profile's name, Pinned, the divider, New Tab and Today. Only the
@@ -600,15 +703,12 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 		driving: model.browser?.agent.driving ?? [],
 		splits: model.browser?.splits ?? [],
 		picks: active ? model.picks.ids : [],
+		lifted: active ? liftedOf(model) : [],
 		// One tab dragged within its own profile folds onto another; picks, or a tab from elsewhere, land beside.
 		folds: model.dragPicks.length < 2 && model.dragFrom === profile.id,
 		hoveredFolder: active ? model.hoveredFolder : null,
 		openedBehind: active ? (model.browser?.openedBehind ?? null) : null,
 	}
-	const tiles =
-		Math.abs(offset) <= 1 && model.browser?.shareFavorites && !profile.private
-			? sharedFavorites(h, model.browser, profile, allFavorites, pane)
-			: favorites.map((each, index) => FavoriteTile(h, each, index, favorites.length, pane))
 	// The profile's name, just above Pinned, takes a drop as the top of Pinned: a tab carried up past the
 	// first row, a folder's header above all, still lands first.
 	const topOfPinned = DropSlot.cases.Pinned.make({ folder: null, index: 0 })
@@ -637,6 +737,20 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 		) ||
 		dragging
 	const clearable = clearedToday(today, model.browser?.splits ?? [], profile.activeTabId).length > 0
+	// A tab carried over Favorites from elsewhere has room made for it where it would land: the tiles
+	// spring aside for an empty one, and show no line.
+	const grid =
+		Math.abs(offset) <= 1 && model.browser !== null && sharesGrid(model.browser, profile)
+			? sharedGrid(model.browser)
+			: null
+	const room = roomFor(model, active, grid?.map(({ tab }) => tab) ?? favorites)
+	const tilePane = room === null ? pane : { ...pane, dropSlot: null }
+	const tiles =
+		grid === null
+			? favorites.map((each, index) => FavoriteTile(h, each, index, favorites.length, tilePane))
+			: sharedTiles(h, grid, profile, allFavorites, tilePane)
+	if (room !== null)
+		tiles.splice(room, 0, FavoriteGap(h, DropSlot.cases.Zone.make({ zone: "Favorite", index: room })))
 	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
 	// elements: a row rebuilt under the pointer would lose the drag it started.
 	return h.div
@@ -653,7 +767,19 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 				).children(
 					tiles.length === 0
 						? h.span.class("zone-hint").children("Drop here to add to Favorites")
-						: h.ul.class("favorites").children(tiles),
+						: h.ul
+								.class("favorites")
+								.attrs(
+									nativeAttributes({
+										settle: room !== null || undefined,
+										// Sized by its edge, the sidebar keeps the columns it had until let go.
+										columnsAt:
+											active && model.resize !== null
+												? String(model.resize.start)
+												: undefined,
+									}),
+								)
+								.children(tiles),
 				),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.
 			favorites
@@ -1059,6 +1185,8 @@ const Sidebar = (h: H, model: AppModel) => {
 				),
 			NewButton(h, hasOverlay(browser, "NewMenu")),
 		),
+		// Last, so the parts before it keep their elements as it comes and goes with a drag.
+		CarriedTab(h, model),
 	)
 }
 
@@ -1229,6 +1357,7 @@ const AppNoDeps = AppDef.make({
 	init: () => ({
 		browser: null,
 		dragging: null,
+		draggingShared: null,
 		dropSlot: null,
 		resize: null,
 		splitResize: null,
@@ -1250,6 +1379,7 @@ const AppNoDeps = AppDef.make({
 		dragFrom: null,
 		edgeHold: null,
 		dropProfile: null,
+		landing: null,
 		headerClick: null,
 		edge: FLOATING_EDGE_IDLE,
 	}),
@@ -1280,8 +1410,16 @@ const AppNoDeps = AppDef.make({
 			const blurred = before?.windowKey !== false && !state.windowKey
 			const left = blurred ? edgeStepped({ ...after, edge: released.edge }, { _tag: "Blurred" }) : null
 			const edge = left?.edge ?? released.edge
+			// A dropped tab's card goes once the tabs are arranged anew, as its row or tile comes in to fly from it.
+			const landing =
+				before !== null &&
+				sameProfile(before, state) &&
+				arrangementOf(before) === arrangementOf(state)
+					? $.model.landing
+					: null
 			const browsing = dropped
 				? $.evolve({
+						landing,
 						browser: state,
 						selecting,
 						pinHover,
@@ -1294,7 +1432,7 @@ const AppNoDeps = AppDef.make({
 						dropProfile: null,
 						edge,
 					})
-				: $.evolve({ browser: state, selecting, pinHover, picks, edge })
+				: $.evolve({ browser: state, selecting, pinHover, picks, edge, landing })
 			const evolved = browsing.run(...released.commands, ...(left?.commands ?? []))
 			// Rows rearranged in the profile on screen glide to their places.
 			const arranged =
@@ -1392,7 +1530,9 @@ const AppNoDeps = AppDef.make({
 			$.evolve({ picks: NO_PICKS }).run(send(ShellCommand.cases.OpenSharedFavorite.make({ id }))),
 		// The press that began the drag opened its page; the shell takes that back.
 		StartedDraggingSharedFavorite: ($, { id }) =>
-			$.run(send(ShellCommand.cases.BeganTabDrag.make({ id }))),
+			$.evolve({ draggingShared: id, landing: null }).run(
+				send(ShellCommand.cases.BeganTabDrag.make({ id })),
+			),
 		CommandClickedTab: pickedTab("Toggle"),
 		ShiftClickedTab: pickedTab("Range"),
 		PressedEscapeWithPicks: ($) => $.evolve({ picks: NO_PICKS }),
@@ -1485,6 +1625,7 @@ const AppNoDeps = AppDef.make({
 				: $.evolve({ edgeHold: edge, dropSlot: null, dropProfile: null }).run(
 						WaitAtSidebarEdge.make({}),
 					),
+		CompletedWaitForLanding: ($) => $.evolve({ landing: null }),
 		CompletedWaitAtSidebarEdge: ($) => {
 			const edge = $.model.edgeHold
 			const next =
@@ -1608,6 +1749,7 @@ const AppNoDeps = AppDef.make({
 		StartedDraggingTab: ($, { id }) =>
 			$.evolve({
 				dragging: Dragged.cases.Tab.make({ id }),
+				landing: null,
 				dragPicks: pickedWith($.model.picks, pickOrder($.model.browser), id) ?? [],
 				dragFrom: $.model.browser?.activeProfileId ?? null,
 			}).run(send(ShellCommand.cases.BeganTabDrag.make({ id }))),
@@ -1623,6 +1765,7 @@ const AppNoDeps = AppDef.make({
 			const { edge, commands } = releasedEdge($.model, { ...$.model, dragging: null })
 			return $.evolve({
 				dragging: null,
+				draggingShared: null,
 				dropSlot: null,
 				dragPicks: [],
 				dragFrom: null,
@@ -1789,6 +1932,7 @@ export const App = AppNoDeps.pipe(
 			WaitForHoverIntent.layer,
 			WaitForFolderPreview.layer,
 			WaitAtSidebarEdge.layer,
+			WaitForLanding.layer,
 			WaitForDoubleClick.layer,
 			WaitAtHiddenEdge.layer,
 			ExpireSelecting.layer,

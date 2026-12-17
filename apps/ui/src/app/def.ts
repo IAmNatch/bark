@@ -72,6 +72,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	DraggedToSidebarEdge: { edge: Schema.Literals(["Previous", "Next"]) },
 	/** The dragged tab stayed at the sidebar's edge for `EDGE_HOLD_MS`. */
 	CompletedWaitAtSidebarEdge: {},
+	/** The shell has not answered a dropped tab's move in `LANDING_MS`, so its card goes on its own. */
+	CompletedWaitForLanding: {},
 	/** The drag left every place in the sidebar that takes it, for the page or past the window. */
 	DraggedOverNothing: {},
 	/** A dragged tab is over a profile's icon in the bottom bar, which takes it there. */
@@ -188,6 +190,8 @@ export const AppModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 	/** The tab or folder being dragged around the sidebar, which shows the empty zones it could land in. */
 	dragging: Schema.NullOr(Dragged),
+	/** Another profile's Favorite being dragged, which only Favorites take: no other place opens up for it. */
+	draggingShared: Schema.NullOr(TabId),
 	/** Where the dragged tab would land, drawn as a line between tabs. */
 	dropSlot: Schema.NullOr(DropSlot),
 	/** A drag of the sidebar's edge underway (`sidebar-resize.ts`). */
@@ -250,6 +254,11 @@ export const AppModel = Schema.Struct({
 	edgeHold: Schema.NullOr(Schema.Literals(["Previous", "Next"])),
 	/** The profile's icon a dragged tab is over, which lights to say a drop there moves it. */
 	dropProfile: Schema.NullOr(ProfileId),
+	/**
+	 * A dropped tab whose move the shell has yet to answer: its card stays where it was let go, in the shape
+	 * it had over `slot`, until the tab's new row or tile comes in to fly from it.
+	 */
+	landing: Schema.NullOr(Schema.Struct({ id: TabId, slot: DropSlot, lifted: Schema.Array(TabId) })),
 	/**
 	 * The profile whose header was clicked a moment ago. A lone click (`quiet` false) folds Pinned once no
 	 * second click has made it a double-click; after a second click or a double-click (`quiet` true) more

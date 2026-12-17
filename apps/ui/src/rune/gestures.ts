@@ -172,12 +172,13 @@ try {
 	assert.equal(heard("splitEnd")?.x, 14)
 	assert.equal(heard("splitEnd")?.width, 552)
 	assert.equal(heard("swipe")?.x, 45)
+	// A plain press chooses its tab as the button goes down, so each drag of the tab chooses it first.
 	const clicks = events.filter((e) => e.kind === "click")
 	assert.deepEqual(
 		clicks.map((e) => e.id),
-		[Number(key("New")), Number(key("Document 2"))],
+		[Number(tab), Number(key("New")), Number(key("Document 2")), Number(tab)],
 	)
-	assert.deepEqual(clicks[0]?.rect, [222, 610, 28, 28])
+	assert.deepEqual(clicks[1]?.rect, [222, 610, 28, 28])
 	console.log(
 		"Rune hit testing passed for tab menus, middle clicks, reordering, sidebar resizing, menu anchors, crowded sidebars, fullscreen controls, swipes, split dividers and drag-to-split",
 	)

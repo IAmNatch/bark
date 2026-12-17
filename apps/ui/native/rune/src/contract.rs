@@ -21,11 +21,14 @@ pub mod cls {
     pub const DARK: &str = "dark";
     pub const DL_CARD: &str = "dl-card";
     pub const DL_OUTSIDE: &str = "dl-outside";
+    pub const DRAG_GHOST: &str = "drag-ghost";
+    pub const DRAG_GHOST_TILE: &str = "drag-ghost-tile";
     pub const DRAGGING: &str = "dragging";
     pub const EDGE_WINDOW: &str = "edge-window";
     pub const EMPTY: &str = "empty";
     pub const EMPTY_START: &str = "empty-start";
     pub const FAVICON: &str = "favicon";
+    pub const FAVORITE_GAP: &str = "favorite-gap";
     pub const FAVORITE_SELECT: &str = "favorite-select";
     pub const FAVORITES_ZONE: &str = "favorites-zone";
     pub const FIND_BAR: &str = "find-bar";
