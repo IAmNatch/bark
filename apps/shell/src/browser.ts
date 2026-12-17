@@ -42,6 +42,7 @@ import { makeFeedbackSheet } from "./browser/feedback-sheet.ts"
 import { makeSiteDarkMode } from "./browser/site-dark-mode.ts"
 import { makeSitePermissions } from "./browser/site-permissions.ts"
 import { makePinnedFolders } from "./browser/pinned-folders.ts"
+import { makeSleepAndArchive } from "./browser/sleep-and-archive.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -57,11 +58,6 @@ import {
 	actionAvailable,
 	updateBusy,
 	modCommand,
-	type ArchiveAfter,
-	type LittleArcArchiveAfter,
-	littleArcExpired,
-	type ArchivedTabId,
-	type ArchiveReason,
 	ArcImport,
 	type Boost,
 	boostFor,
@@ -94,7 +90,6 @@ import {
 	ExtensionInstall,
 	Overlay,
 	type PaletteMode,
-	type PageUse,
 	PageProblem,
 	PRIVACY_URL,
 	type SignInPrompt,
@@ -178,7 +173,7 @@ import { Chromium } from "./chromium-import.ts"
 import { SearchSuggest } from "./search-suggest.ts"
 import { ElectronSignIns } from "./electron-sign-ins.ts"
 import { DOCK_ICONS_DIR, dockIconFile } from "./app-icon.ts"
-import { ARCHIVE_CHECK_MS, archivable, ArchiveStore, type ArchivingTab } from "./archive.ts"
+import { ARCHIVE_CHECK_MS, ArchiveStore } from "./archive.ts"
 import {
 	atPin,
 	historyGoingTo,
@@ -205,9 +200,6 @@ import {
 	titleOf,
 	urlOf,
 	thaw,
-	thawTab,
-	freezeTab,
-	isFrozen,
 } from "./browser-model.ts"
 import { makeFloatingSidebar } from "./floating-sidebar.ts"
 import { installWarnings } from "@bark/engine/extension-manifest"
@@ -294,16 +286,6 @@ import {
 	selectTheme,
 	setActiveThemeMode,
 } from "./themes.ts"
-import {
-	type AwakeReason,
-	awakeReasons,
-	holding,
-	type LifecycleTab,
-	lifecyclePolicy,
-	planTabLifecycle,
-	REFUSAL_BACKOFF,
-	refusal,
-} from "./tab-lifecycle.ts"
 import { makeViewReconciler } from "./view-reconciler.ts"
 import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
@@ -4664,163 +4646,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			} else swap()
 		}
 
-		/** Puts the tab to sleep: its page closes, and it keeps its place, URL, title, icon and history. */
-		const sleep = (open: OpenTab) => {
-			const contents = live(open)
-			if (contents === undefined) return
-			open.url = urlOf(open)
-			open.title = titleOf(open)
-			open.history = historyOf(open)
-			tabPersistence.changed(open.profile)
-			closePage(open)
-		}
-
-		/**
-		 * Why the tab's page stays awake, by what the browser knows of it; both automatic sleep and the Archive
-		 * spare such a page. What the page itself is in the middle of is asked just before (`askToLetGo`).
-		 */
-		const awakeOf = (open: OpenTab, page: Page): ReadonlyArray<AwakeReason> =>
-			awakeReasons({
-				driven: isDriven(open.id),
-				closing: unloading.has(open.id) || leavingForQuit.has(open.id),
-				loading: page.isLoading(),
-				waking: open.waking !== null,
-				playing: open.media?.playing === true || page.isAudible(),
-				devTools:
-					page.isDevToolsOpen() || Option.exists(page.devTools, (client) => client.isAttached()),
-				pictured: autoPictured.has(open.id),
-				// Slack and Gmail keep notifying while they are awake.
-				notifications:
-					permissionsFor(open.profile.decisions, originOf(page.url())).Notifications === "Allow",
-			})
-
-		/** What keeps a tab from the Archive: not what only keeps its page from sleeping for now (its load). */
-		const keepsFromArchive = (reason: AwakeReason) => reason !== "Loading" && reason !== "Waking"
-
-		/** What still holds the tab's page awake now: its soft reasons give way to pressure and disuse (`holding`). */
-		const holdsFor =
-			(open: OpenTab) =>
-			<R extends AwakeReason | "NoReply">(reasons: ReadonlyArray<R>) =>
-				holding(
-					reasons,
-					lifecyclePolicy(desktop.memory?.(), prefs().memorySaver).pressed,
-					clock.currentTimeMillisUnsafe() - open.lastShown,
-				)
-
-		/** The tabs whose page is being asked what it is in the middle of (`askToLetGo`). */
-		const askingToLetGo = new Set<TabId>()
-
-		/**
-		 * Asks the tab's page, just before it would sleep or go to the Archive, what it is in the middle of
-		 * (`Page.inUse`): typed text, its own `onbeforeunload`, a call, capture, a device or
-		 * Picture in Picture. A page in the middle of any, or that does not answer in time, is kept and not asked again
-		 * for a while (`REFUSAL_BACKOFF`); any other is let go (`then`), unless it came on screen, or started
-		 * to be in use as the browser knows it, while it answered.
-		 */
-		const askToLetGo = (
-			open: OpenTab,
-			then: () => void,
-			keeps: (reason: AwakeReason) => boolean = () => true,
-		) => {
-			const contents = live(open)
-			if (contents === undefined || askingToLetGo.has(open.id)) return
-			const holds = holdsFor(open)
-			const letGo = () => {
-				if (live(open) !== contents || isShown(open.id) || holds(awakeOf(open, contents)).some(keeps))
-					return
-				then()
-			}
-			askingToLetGo.add(open.id)
-			void runFork(
-				contents.inUse.pipe(
-					// A page that cannot be asked (its renderer went, or its script failed) holds nothing to lose.
-					Effect.catchTag("ScriptFailed", () => Effect.succeed<ReadonlyArray<PageUse>>([])),
-					Effect.option,
-					Effect.map((answer) => {
-						if (holds(refusal(Option.getOrUndefined(answer))).length === 0) return letGo()
-						// A page that went meanwhile refused nothing.
-						if (live(open) === contents) open.refusedAt = clock.currentTimeMillisUnsafe()
-					}),
-					Effect.ensuring(Effect.sync(() => askingToLetGo.delete(open.id))),
-					Effect.withSpan("Browser.askToLetGo"),
-				),
-			)
-		}
-
-		const manageTabs = () => {
-			if (tearingDown()) return
-			const current = new Set(profiles.flatMap(shownIdsOf))
-			const pages = [...tabs.values()].flatMap((open) => {
-				const page = live(open)
-				return page ? [{ open, page, pid: page.processId() }] : []
-			})
-			// Pages of one site can share a renderer: each is given an even share of its process's memory.
-			const held = desktop.processMemory?.() ?? new Map<number, number>()
-			const sharing = new Map<number, number>()
-			for (const { pid } of pages) if (pid !== undefined) sharing.set(pid, (sharing.get(pid) ?? 0) + 1)
-			const shareOf = (pid: number | undefined) => {
-				const bytes = pid === undefined ? undefined : held.get(pid)
-				return bytes === undefined || pid === undefined ? undefined : bytes / (sharing.get(pid) ?? 1)
-			}
-			const candidates: Array<LifecycleTab> = pages.map(({ open, page, pid }) => {
-				const active = current.has(open.id) || isDriven(open.id)
-				return {
-					id: open.id,
-					state: active ? "Active" : isFrozen(page) ? "Frozen" : "Background",
-					lastShown: open.lastShown,
-					awake: active ? [] : awakeOf(open, page),
-					refusedAt: open.refusedAt ?? undefined,
-					canFreeze: Option.isSome(page.freezing),
-					memory: shareOf(pid),
-				}
-			})
-			const plan = planTabLifecycle(
-				candidates,
-				clock.currentTimeMillisUnsafe(),
-				desktop.memory?.(),
-				prefs().memorySaver,
-			)
-			for (const id of plan.resume) thawTab(tabs.get(id))
-			for (const id of plan.freeze) freezeTab(tabs.get(id))
-			for (const id of plan.sleep) {
-				const open = tabs.get(id)
-				if (open)
-					askToLetGo(open, () => {
-						sleep(open)
-						publish()
-					})
-			}
-		}
-
-		/** What the Archive keeps of a tab: where it was, and the title and icon it showed. */
-		const archivingOf = (open: OpenTab): ArchivingTab => ({
-			url: urlOf(open),
-			title: titleOf(open),
-			favicon: open.favicon,
+		/** Tabs put to sleep and sent to the Archive (`browser/sleep-and-archive.ts`). */
+		const sleepAndArchive = yield* makeSleepAndArchive({
+			profile: () => profile,
+			profiles,
+			tabs,
+			littleArcs,
+			now: () => clock.currentTimeMillisUnsafe(),
+			tearingDown,
+			memory: () => desktop.memory?.(),
+			processMemory: () => desktop.processMemory?.(),
+			memorySaver: () => prefs().memorySaver,
+			isShown,
+			isDriven,
+			closing: (id) => unloading.has(id) || leavingForQuit.has(id),
+			pictured: (id) => autoPictured.has(id),
+			playing: (contents) => pagePlaying.get(contents) === true,
+			focused: (little) => little.window === windowHost.focusedWindow(),
+			closePage: (open) => closePage(open),
+			closeAll,
+			closeArchive: () => closeIfShowing("Archive"),
+			select,
+			addTab,
+			changed: tabPersistence.changed,
+			runFork,
+			publish,
+			publishState,
 		})
-
-		/** Puts the tabs in their profile's Archive and closes them; `reopenable` as `close` has it. */
-		const archive = (
-			owner: Profile,
-			ids: ReadonlyArray<TabId>,
-			reason: ArchiveReason,
-			reopenable: boolean,
-		) => {
-			const leaving = ids.flatMap((id) => {
-				const open = tabs.get(id)
-				return open === undefined ? [] : [archivingOf(open)]
-			})
-			closeAll(ids, reopenable)
-			// The Private profile has no Archive: its tabs are let go.
-			if (!owner.private)
-				void runFork(archiveStore.add(owner.id, leaving, reason).pipe(Effect.andThen(publishState)))
-		}
-
-		/** The ✕ on a Pinned row: the tab goes to the Archive, out of Pinned, as Arc's Archive this tab. */
-		const removeTab = (id: TabId) => {
-			const open = tabs.get(id)
-			if (open !== undefined) archive(open.profile, [id], "Archived", true)
-		}
+		const { archive } = sleepAndArchive
 
 		/**
 		 * Back to Pinned URL: a Favorite or Pinned tab that left its pinned page goes there, as a new page
@@ -4855,102 +4708,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			select(id)
 		}
 
-		/** The Archive keeps its own deadline, including time a Today tab spent asleep. */
-		const archiveIdleTabs = () => {
-			if (tearingDown()) return
-			const now = clock.currentTimeMillisUnsafe()
-			const shown = new Set(profiles.flatMap(shownIdsOf))
-			for (const owner of profiles) {
-				const { after } = archiveStore.of(owner.id)
-				const idle = owner.order.flatMap(({ id, zone }) => {
-					const open = tabs.get(id)
-					if (open === undefined) return []
-					const contents = live(open)
-					const refused = open.refusedAt !== null && now - open.refusedAt < REFUSAL_BACKOFF
-					// What only keeps a page from sleeping for now (its load) does not keep its tab from the Archive.
-					const busy =
-						refused ||
-						(contents !== undefined &&
-							holdsFor(open)(awakeOf(open, contents)).some(keepsFromArchive))
-					const current = shown.has(id)
-					return archivable({ zone, current, busy, lastShown: open.lastShown }, after, now)
-						? [id]
-						: []
-				})
-				// The user did not close them, so ⇧⌘T leaves them be. A live page is asked first, as sleep asks.
-				for (const id of idle) {
-					const open = tabs.get(id)
-					if (open === undefined) continue
-					// Still a Today tab of this profile once its page answered: it may have been pinned meanwhile.
-					const stillIdle = () =>
-						owner.order.some((place) => place.id === id && place.zone === "Today")
-					if (live(open) === undefined) archive(owner, [id], "Archived", false)
-					else
-						askToLetGo(
-							open,
-							() => {
-								if (stillIdle()) archive(owner, [id], "Archived", false)
-							},
-							keepsFromArchive,
-						)
-				}
-			}
-			archiveIdleLittleArcs(now)
-		}
-
-		/**
-		 * Closes each Little Arc left alone longer than its profile allows (Settings ▸ Archive Little Arcs
-		 * after), as Arc does, its page kept at the top of the Archive. The one with the keyboard stays, and so
-		 * does one whose page plays sound or media (a call), or that says it is in the middle of something
-		 * when asked, as a Today tab's is (`askToLetGo`): typed text, its own `onbeforeunload`, a device.
-		 */
-		const archiveIdleLittleArcs = (now: number) => {
-			const focused = windowHost.focusedWindow()
-			for (const little of Array.from(littleArcs.values())) {
-				const { littleAfter } = archiveStore.of(little.owner.id)
-				const alone = { lastUsed: little.lastUsed, focused: little.window === focused }
-				if (little.growth !== undefined || little.asking === true) continue
-				if (!littleArcExpired(alone, littleAfter, now)) continue
-				if (little.refusedAt !== undefined && now - little.refusedAt < REFUSAL_BACKOFF) continue
-				const contents = little.view.page
-				if (contents.isDestroyed() || littleArcBusy(contents)) continue
-				const archiveIt = () => {
-					// Gone, or back in use, while its page answered.
-					if (
-						littleArcs.get(little.id) !== little ||
-						contents.isDestroyed() ||
-						littleArcBusy(contents)
-					)
-						return
-					if (!littleArcExpired(alone, littleAfter, clock.currentTimeMillisUnsafe())) return
-					const page = { url: contents.url(), title: contents.title(), favicon: little.favicon }
-					runFork(
-						archiveStore
-							.add(little.owner.id, [page], "Archived")
-							.pipe(Effect.andThen(publishState)),
-					)
-					if (!little.window.isDestroyed()) little.window.close()
-				}
-				little.asking = true
-				void runFork(
-					contents.inUse.pipe(
-						// A page that cannot be asked (its renderer went, or its script failed) holds nothing to lose.
-						Effect.catchTag("ScriptFailed", () => Effect.succeed<ReadonlyArray<PageUse>>([])),
-						Effect.option,
-						Effect.map((answer) => {
-							if (refusal(Option.getOrUndefined(answer)).length === 0) return archiveIt()
-							little.refusedAt = clock.currentTimeMillisUnsafe()
-						}),
-						Effect.ensuring(Effect.sync(() => (little.asking = false))),
-						Effect.withSpan("Browser.askLittleArcToLetGo"),
-					),
-				)
-			}
-		}
-
-		/** A Little Arc's page that is heard, or plays media (a call), which the archive leaves open. */
-		const littleArcBusy = (contents: Page) => contents.isAudible() || pagePlaying.get(contents) === true
-
 		/** The feedback sheet's send (`browser/feedback-sheet.ts`). */
 		const feedbackSheet = yield* makeFeedbackSheet({
 			about: {
@@ -4967,32 +4724,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			sent: () => showToast("SentFeedback"),
 			runFork,
 		})
-
-		/** Opens the archived tab again as a Today tab of the active profile, and takes it out of the Archive. */
-		const restoreArchived = (id: ArchivedTabId) => {
-			const owner = profile
-			closeIfShowing("Archive")
-			// Taken out of the Archive only when it can be opened: the window may be closing.
-			if (tearingDown()) return
-			void runFork(
-				archiveStore.take(owner.id, id).pipe(
-					Effect.map(
-						Option.match({
-							onNone: publish,
-							onSome: ({ url, title, favicon }) => {
-								if (tearingDown() || !profiles.includes(owner)) return
-								select(addTab(owner, "Today", { url, title, favicon }).id)
-							},
-						}),
-					),
-				),
-			)
-		}
-
-		const setArchiveAfter = (after: ArchiveAfter) =>
-			void runFork(archiveStore.setAfter(profile.id, after).pipe(Effect.andThen(publishState)))
-		const setLittleArcArchiveAfter = (after: LittleArcArchiveAfter) =>
-			void runFork(archiveStore.setLittleAfter(profile.id, after).pipe(Effect.andThen(publishState)))
 
 		/** Importing from Arc and from Chrome and its kind (`browser/import-runs.ts`). */
 		const { openArcImport, openChromiumImport, playIntro, importFromChromium, importFromArc } =
@@ -5041,7 +4772,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				EndTabSwitcher: ({ go }) => endSwitcher(go),
 				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),
 				CloseTab: ({ id }) => closeAsking(id, true),
-				RemoveTab: ({ id }) => removeTab(id),
 				GoToPinnedPage: ({ id }) => goToPinnedPage(id),
 				ReloadTab: ({ id }) => {
 					const open = tabs.get(id)
@@ -5269,11 +4999,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ShowLiveFolderMenu: ({ id, x, y }) => liveFolderMenu(id, x, y),
 				ChooseMenuItem: ({ menu: id, item }) => menus.choose(id, item),
 				DismissMenu: ({ menu: id }) => menus.dismiss(id),
-				RestoreArchivedTab: ({ id }) => restoreArchived(id),
-				ForgetArchivedTab: ({ id }) =>
-					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
-				SetArchiveAfter: ({ after }) => setArchiveAfter(after),
-				SetLittleArcArchiveAfter: ({ after }) => setLittleArcArchiveAfter(after),
+				...sleepAndArchive.commands,
 				OpenPeekInTab: ({ inSourceTab }) => openPeekInTab(inSourceTab === true),
 				CloseSidePanel: closeShownSidePanel,
 				NavigateLittleArc: ({ id, navigation }) => navigateLittleArc(id, navigation),
@@ -5323,7 +5049,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
 				SetMemorySaver: ({ mode }) => {
 					// A stricter mode applies now rather than at the next check.
-					if (changeLayout({ memorySaver: mode })) manageTabs()
+					if (changeLayout({ memorySaver: mode })) sleepAndArchive.manage()
 				},
 				SetBetaUpdates: ({ enabled }) => {
 					if (updateBusy(updater.state().status) || !changeLayout({ betaUpdates: enabled })) return
@@ -5864,7 +5590,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!fromMainFrame) return
 			const report = decodeMediaReport(payload)
 			if (Option.isNone(report)) return
-			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy`).
+			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy` in `browser/sleep-and-archive.ts`).
 			if (open === undefined) return void pagePlaying.set(page, report.value.playing)
 			const floatedBefore = floatingNow(open)
 			open.media = report.value
@@ -6282,11 +6008,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Effect.schedule(Schedule.spaced(EDGE_CHECK_MS)),
 			Effect.forkScoped,
 		)
-		yield* Effect.sync(manageTabs).pipe(
+		yield* Effect.sync(sleepAndArchive.manage).pipe(
 			Effect.schedule(Schedule.spaced(LIFECYCLE_CHECK_MS)),
 			Effect.forkScoped,
 		)
-		yield* Effect.sync(archiveIdleTabs).pipe(
+		yield* Effect.sync(sleepAndArchive.archiveIdle).pipe(
 			Effect.schedule(Schedule.spaced(ARCHIVE_CHECK_MS)),
 			Effect.forkScoped,
 		)
