@@ -211,6 +211,10 @@ const arcCard = (ink: string) => ({
 	heart: `${ink}accent+#ffffff@0.62|${ink}accent+#ffffff@0.72`,
 	star: `${ink}accent|${ink}accent+#ffffff@0.6`,
 	tile: "#000000@0.025|#ffffff@0.04",
+	// The wash under the pointer and under a press on the ✕ and the rows: a share of the theme on a light
+	// card, a little more white on a dark one.
+	hover: `${ink}accent@0.1|#ffffff@0.07`,
+	press: `${ink}accent@0.16|#ffffff@0.11`,
 })
 
 /**
@@ -292,11 +296,22 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 			})
 		}
 	}
+	// The ✕ and each row light under the pointer and darken to a press, in a wash the card shows (the
+	// sidebar's own `hover` is lost on it); each is its own hover group, so its ink darkens with it.
+	if (has("update-card-close"))
+		Object.assign(attrs, { hover: arc.hover, press: arc.press, pressScale: "0.92", hoverGroup: "1" })
 	if (has("icon") && inside("update-card-close"))
 		Object.assign(attrs, { width: "12", height: "12", color: arc.close, hoverColor: arc.title })
 	// A row's words, and the arrow after them, darken under the pointer; so does its glyph.
 	if (has("update-card-row"))
-		Object.assign(attrs, { color: arc.secondary, hoverColor: arc.title, pressScale: "0.98" })
+		Object.assign(attrs, {
+			color: arc.secondary,
+			hoverColor: arc.title,
+			hover: arc.hover,
+			press: arc.press,
+			pressScale: "0.98",
+			hoverGroup: "1",
+		})
 	if (has("update-card-tile")) attrs.fill = arc.tile
 	if (has("icon") && inside("update-card-tile"))
 		Object.assign(attrs, { width: "12.75", height: "12.75", color: arc.icon, hoverColor: arc.hoverIcon })
