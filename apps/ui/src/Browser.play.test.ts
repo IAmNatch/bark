@@ -471,9 +471,8 @@ it("switches to an unopened shared Favorite from the palette, renames it from it
 			const second = browser.state().activeProfileId
 			const today = browser.openTab("https://today.example/", true, "Today")
 			yield* publish
-			// Search for the unopened shared Favorite in the palette and switch to it.
-			browser.runUserAction("NewTab", "Ui")
-			yield* publish
+			// A new profile opens on the command bar: search it for the unopened shared Favorite and switch to it.
+			expect(browser.state().overlay).toEqual({ _tag: "Palette", mode: "NewTab" })
 			yield* play.type(HtmlLocator.role("combobox"), "linear")
 			yield* publish
 			yield* play.click(HtmlLocator.role("option", { name: /linear\.example/ }))
