@@ -26,6 +26,8 @@ import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
 import { frames, hostFrames } from "./browser/animation.ts"
 import { makeCells } from "./browser/cell.ts"
 import { makeGroups } from "./browser/groups.ts"
+import { makeMenus } from "./browser/menus.ts"
+import { makeOverlay, takesNoKeyboard } from "./browser/overlay.ts"
 import { makeToast, TOAST_MS } from "./browser/toast.ts"
 import { makeFind } from "./browser/find.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
@@ -460,12 +462,6 @@ const shownAt = (context: PageMenuContext, params: ContextMenuRequest) =>
 /** The UI's build draws the overlays instead of the sidebar when it is loaded with this. */
 const OVERLAY_QUERY = { view: "overlay" }
 /**
- * How long a closed overlay's view may stay over the page waiting for the UI to say its exit is over
- * (`FinishedOverlayExit`, some 150ms in). Past it the view goes anyway, so a UI that never answers
- * cannot keep the page from being clicked.
- */
-const OVERLAY_EXIT_DEADLINE_MS = 500
-/**
  * How long a closing page's `beforeunload` may take to answer, or to go once the person said Leave, before
  * the tab closes anyway. A page that asks "Leave site?" waits for the person.
  */
@@ -519,11 +515,6 @@ const SPLIT_LINK_GAP_MS = 1_000
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
 /**
- * The intro's opening is longer than the other overlays' exits (`INTRO_BEATS` in the UI's
- * `introBeats.ts`), so its view may stay that much longer before it goes unasked.
- */
-const INTRO_EXIT_DEADLINE_MS = 1500
-/**
  * At launch the window waits for the intro's cover to be drawn before it shows. A UI that never says so
  * (`StartedIntro`) must not leave the browser without a window: past this it shows anyway.
  */
@@ -575,7 +566,6 @@ const decodeCommand = Schema.decodeUnknownOption(ShellCommand)
 const showsArchive = Overlay.isAnyOf(["Archive", "Palette"])
 const leavesPageFocused = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt", "SplitDrop"])
 /** The prompts, which never take the keyboard, so they leave it wherever it is as they close. */
-const takesNoKeyboard = Overlay.isAnyOf(["PermissionPrompt", "EnginePrompt"])
 const modCommandFromUi = ShellCommand.isAnyOf(["SetModState", "OpenModCommand"])
 const keepsPaletteOpen = ShellCommand.isAnyOf([
 	"FinishedOverlayExit",
@@ -784,11 +774,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 			select: (id) => select(id),
 			hasTab: (id) => tabs.has(id),
-			overlay: () => overlay,
-			setOverlay: (next) => {
-				overlay = next
-				publish()
-			},
+			overlay: () => overlays.current(),
+			setOverlay: (next) => overlays.replace(next),
 			openOverlay: (next) => openOverlay(next),
 			closeOverlay: () => closeOverlay(),
 			keysChanged: () => switcherKeys(),
@@ -1034,27 +1021,72 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const toasts = makeToast({
 			cell,
 			timer: yield* makeTimer,
-			overlayOpen: () => overlay !== null,
-			fitted: () => overlayFits === "Toast",
+			overlayOpen: () => overlays.current() !== null,
+			fitted: () => overlays.fits() === "Toast",
 			fit: () => fitToast(),
 			layout: () => layout(),
 		})
 		const showToast = toasts.show
 		const showZoom = toasts.showZoom
 		const hideToast = toasts.hide
-		let overlay: Overlay | null = introduces ? Overlay.cases.Intro.make({ onboarding: true }) : null
-		/** Set from an overlay's close until its view is off the page: the UI is animating it away. */
-		let overlayExiting = false
-		/** Takes a closed overlay's view off the page when the UI has not said its exit is over in time. */
-		const overlayDeadline = yield* makeTimer
-		/**
-		 * Whether the overlay's view covers the window, or only the find bar at the tab's top right
-		 * (`findBounds`), so the page keeps the pointer. It stays fitted to the bar while the bar animates
-		 * away, and covers the window again once that is over.
-		 */
-		let overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview" = "Window"
-		/** Whether the overlay's view took the keyboard as it opened: a peek, or the prompt, leaves it. */
-		let overlayKeyboard = false
+		/** The overlay and its view (`browser/overlay.ts`). */
+		const overlays = makeOverlay({
+			cell,
+			deadline: yield* makeTimer,
+			initial: introduces ? Overlay.cases.Intro.make({ onboarding: true }) : null,
+			ends: {
+				find: () => stopFinding(),
+				peek: () => dropPeek(),
+				suggestions: () => stopSuggesting(),
+				switcher: () => dropSwitcher(),
+				recording: () => stopRecording(),
+				menu: () => menus.drop(),
+				toast: () => toasts.drop(),
+			},
+			focus: () => overlayView.page.focus(),
+			focusPage: () => (active() ?? ui.page).focus(),
+			giveBackKeyboard: () => giveBackKeyboard(),
+			idleFits: () =>
+				toasts.current() !== null
+					? "Toast"
+					: !desktop.nativeToasts && linkHover !== null && linkFromShown(linkHover.tab)
+						? "LinkPreview"
+						: "Window",
+			toastExiting: toasts.exiting,
+			exited: () => {
+				arcImport.forget()
+				chromiumImport.forget()
+			},
+			syncPrompt: () => syncPrompt(),
+			layout: () => layout(),
+			publish: () => publish(),
+			tearingDown: () => tearingDown(),
+		})
+		const openOverlay = overlays.open
+		const closeOverlay = overlays.close
+		const toggleOverlay = overlays.toggle
+		const closeIfShowing = overlays.closeIfShowing
+		const fitToast = overlays.fitIdle
+		/** The keyboard goes back to where an overlay that did not take it left it: Peek's page, or the tab. */
+		const giveBackKeyboard = () => (peekCard.current()?.view.page ?? active() ?? ui.page).focus()
+		/** The browser's own menus (`browser/menus.ts`). */
+		const menus = makeMenus({
+			cell,
+			overlay: overlays.current,
+			overlayKeyboard: overlays.keyboard,
+			openOverlay: (next) => openOverlay(next),
+			closeOverlay,
+			focus: () => overlayView.page.focus(),
+			giveBackKeyboard,
+			viewport: () => {
+				const { width, height } = window.contentSize()
+				return { width, height }
+			},
+			drawsMenus: () => desktop.drawsMenus === true,
+			popup: (items) => desktop.popup(items, window),
+		})
+		const showMenu = menus.show
+		const popupMenu = menus.popup
 		/** Shows a window still waiting for the intro's cover (`INTRO_START_DEADLINE_MS`). */
 		const introDeadline = yield* makeTimer
 		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
@@ -1130,8 +1162,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					},
 				})
 			}),
-			overlay: () => overlay,
-			overlayExiting: () => overlayExiting,
+			overlay: overlays.current,
+			overlayExiting: overlays.exiting,
 			publish: () => publish(),
 		})
 		/** The import from Chrome and its kind, as `arcImport` is Arc's. */
@@ -1139,8 +1171,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tag: "ChromiumImport",
 			scanning: ChromiumImport.cases.Scanning.make({}),
 			scan: chromium.scan,
-			overlay: () => overlay,
-			overlayExiting: () => overlayExiting,
+			overlay: overlays.current,
+			overlayExiting: overlays.exiting,
 			publish: () => publish(),
 		})
 		/**
@@ -1263,7 +1295,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tearingDown: () => tearingDown(),
 			has: (owner) => profiles.includes(owner),
 			profile: () => profile,
-			covered: () => overlay !== null || fullScreenTab !== null,
+			covered: () => overlays.current() !== null || fullScreenTab !== null,
 			// An extension's page, which only Chromium runs.
 			createView: (owner) => tabEngines.createView(owner.session, "Chromium"),
 			isWebLink: (url) => isWebLink(url),
@@ -1285,12 +1317,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publish()
 			},
 		})
-		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
-		let menu: OpenMenu | null = null
-		let menuRuns: ReadonlyMap<number, () => void> = new Map()
-		/** The menu, drawn over an overlay that had left the keyboard where it was, took it for itself. */
-		let menuKeyboard = false
-		let lastMenuId = 0
 		/** The open Little Arc windows. */
 		/** Little Arcs (`browser/little-arcs.ts`). */
 		const littleArcWindows = makeLittleArcs({
@@ -1716,7 +1742,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			windowKey,
 			sidebarWidth: prefs.sidebarWidth,
 			addressBar: prefs.addressBar,
-			overlay,
+			overlay: overlays.current(),
 			site: activeSite(),
 			prompt: promptShown(),
 			signIn: signInShown(),
@@ -1759,7 +1785,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			peek: peekShown(),
 			linkPreview: linkPreviewShown(),
 			sidePanel: sidePanelShown(),
-			menu,
+			menu: menus.current(),
 			littleArcs: [...littleArcs.values()].map(littleArcOf),
 			defaultBrowser,
 			defaultBrowserRoute: desktop.defaultBrowserRoute,
@@ -1780,7 +1806,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			keyBindings,
 			recordingShortcut: recording,
 			darkenInDarkAppearance: prefs.darkenInDarkAppearance,
-			toast: overlayFits === "Toast" ? toasts.current() : null,
+			toast: overlays.fits() === "Toast" ? toasts.current() : null,
 			platform: desktop.platform,
 			revealLabel: desktop.revealLabel,
 			windowButtons: windowButtonsOf({
@@ -1796,7 +1822,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const archiveShown = () => {
 			const { after, littleAfter, tabs: archived } = archiveStore.of(profile.id)
-			const showing = overlay !== null && showsArchive(overlay)
+			const shown = overlays.current()
+			const showing = shown !== null && showsArchive(shown)
 			return {
 				after,
 				littleAfter,
@@ -1809,7 +1836,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The page in Peek and its card, as the overlay's view draws the card's frame around it. */
 		const peekShown = (): Peek | null => {
 			const peek = peekCard.current()
-			if (!Overlay.guards.Peek(overlay) || peek === null) return null
+			if (!Overlay.guards.Peek(overlays.current()) || peek === null) return null
 			const contents = peek.view.page
 			if (contents.isDestroyed()) return null
 			const { width, height } = window.contentSize()
@@ -1852,7 +1879,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * overlay view draws it, which a toast has while it shows and while it goes.
 		 */
 		const linkPreviewRoom = () =>
-			desktop.nativeToasts || (toasts.current() === null && overlayFits !== "Toast")
+			desktop.nativeToasts || (toasts.current() === null && overlays.fits() !== "Toast")
 		/** Whether the pointer can be over a link in the tab: the tab on screen, showing its page. */
 		const linkTabShown = (id: TabId) => {
 			const open = tabs.get(id)
@@ -1864,7 +1891,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 		}
 		/** Whether the preview of a link in the tab can show: nothing over the page. */
-		const linkFromShown = (id: TabId) => linkTabShown(id) && overlay === null && !overlayExiting
+		const linkFromShown = (id: TabId) =>
+			linkTabShown(id) && overlays.current() === null && !overlays.exiting()
 		const linkPreviewShown = (): LinkPreview | null => {
 			if (linkHover === null || !linkHoverShown()) return null
 			const { tab, url, keys } = linkHover
@@ -1903,7 +1931,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const url = webAddress(address)?.href
 			// A tab off screen has no pointer over it, nor one under an overlay: the click is not the person's.
 			if (open === undefined || url === undefined || tearingDown() || !linkTabShown(id)) return
-			if (overlay !== null || overlayExiting) return
+			if (overlays.current() !== null || overlays.exiting()) return
 			const owner = open.profile
 			linkHover = null
 			Match.value(linkClickOf(url, keys, linkPlacesOf(id))).pipe(
@@ -2055,11 +2083,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 			// The palette searches the history, which goes to its view alone, before the state that opens it, and
 			// again only once it changed.
-			if (Overlay.guards.Palette(overlay) && sentHistory !== profile.history) {
+			if (Overlay.guards.Palette(overlays.current()) && sentHistory !== profile.history) {
 				sentHistory = profile.history
 				overlayView.page.send(Channel.history, encodeHistory(profile.history))
 			}
-			if (Overlay.guards.Palette(overlay) && sentPalette !== profile.palette) {
+			if (Overlay.guards.Palette(overlays.current()) && sentPalette !== profile.palette) {
 				sentPalette = profile.palette
 				overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(profile.palette))
 			}
@@ -2390,8 +2418,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * its drops (`split-link-page.ts`).
 		 */
 		const splitLinksFit = (id: TabId) =>
-			overlay === null &&
-			!overlayExiting &&
+			overlays.current() === null &&
+			!overlays.exiting() &&
 			fullScreenTab === null &&
 			isShown(id) &&
 			placeOf(id)?.zone !== "Favorite" &&
@@ -2584,7 +2612,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				select(choice.replaced)
 			const shown = shownIdsOf(profile)
 			const anchor = shown[0]
-			if (overlay !== null || fullScreenTab !== null || anchor === undefined) return
+			if (overlays.current() !== null || fullScreenTab !== null || anchor === undefined) return
 			if (tabs.get(id)?.profile !== profile || (shown.length === 1 && anchor === id)) return
 			if (placeOf(id)?.zone === "Favorite" || placeOf(anchor)?.zone === "Favorite") return
 			openOverlay(Overlay.cases.SplitDrop.make({ tab: id, target: null }), false)
@@ -2592,9 +2620,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Where the dragged tab would land now, which the page shows; only a change is published. */
 		const hoverSplitDrop = (target: SplitDropTarget | null) => {
-			if (!Overlay.guards.SplitDrop(overlay) || Equal.equals(overlay.target, target)) return
-			overlay = Overlay.cases.SplitDrop.make({ tab: overlay.tab, target })
-			publish()
+			const shown = overlays.current()
+			if (!Overlay.guards.SplitDrop(shown) || Equal.equals(shown.target, target)) return
+			overlays.replace(Overlay.cases.SplitDrop.make({ tab: shown.tab, target }))
 		}
 
 		/**
@@ -2619,13 +2647,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The drag is over: the drop targets go at once, with no exit to play. */
 		const endTabDrag = () => {
-			if (!Overlay.guards.SplitDrop(overlay)) return
-			overlayDeadline.cancel()
-			overlay = null
-			overlayExiting = false
-
-			layout()
-			publish()
+			if (Overlay.guards.SplitDrop(overlays.current())) overlays.drop()
 		}
 
 		/**
@@ -2781,13 +2803,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					popup: extensionPopup?.view,
 					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
 					overlayShown:
-						overlay !== null ||
-						overlayExiting ||
+						overlays.current() !== null ||
+						overlays.exiting() ||
 						(!desktop.nativeToasts &&
-							(overlayFits === "Toast" || (overlayFits === "LinkPreview" && preview))),
-					overlayFits,
+							(overlays.fits() === "Toast" || (overlays.fits() === "LinkPreview" && preview))),
+					overlayFits: overlays.fits(),
 					linkPreview: linkPreviewShown,
-					splitDrop: Overlay.guards.SplitDrop(overlay),
+					splitDrop: Overlay.guards.SplitDrop(overlays.current()),
 					findTab: find.tab(),
 					cornerToast: toasts.inCorner(),
 					left: tabLeft,
@@ -2971,7 +2993,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const endResize = () => {
 			// The first time a drag hides the sidebar, a tip says how to get it back; an overlay holds the
 			// toast back, and the tip with it till a drag it can show for.
-			if (hiddenByDrag && !prefs.sidebarVisible && !prefs.sidebarTipShown && overlay === null) {
+			if (
+				hiddenByDrag &&
+				!prefs.sidebarVisible &&
+				!prefs.sidebarTipShown &&
+				overlays.current() === null
+			) {
 				// It names Toggle Sidebar's keys as the person bound them, or none if they took them away.
 				const keys = shortcutOf("ToggleSidebar", keyBindings)
 				showToast("HidSidebar", keys === null ? {} : { keys })
@@ -3007,7 +3034,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const view = next.view ?? wake(next)
 			profile.session.extensions.tabSelected(view.page)
 			// The prompt and the page's drop targets leave the keyboard to the page; anything else over it keeps it.
-			if (overlay === null || leavesPageFocused(overlay)) view.page.focus()
+			const over = overlays.current()
+			if (over === null || leavesPageFocused(over)) view.page.focus()
 			// A request the tab made in the background is asked now that it shows.
 			syncPrompt()
 			publish()
@@ -3385,196 +3413,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/**
-		 * Forgets the open menu, without closing anything it was opened over. Whether the menu had taken the
-		 * keyboard, which is then for the caller to give back.
-		 */
-		const dropMenu = () => {
-			menu = null
-			menuRuns = new Map()
-			const took = menuKeyboard
-			menuKeyboard = false
-			return took
-		}
-
-		/** The keyboard goes back to where an overlay that did not take it left it: Peek's page, or the tab. */
-		const giveBackKeyboard = () => (peekCard.current()?.view.page ?? active() ?? ui.page).focus()
-
-		/**
-		 * Lays the overlay's view over the window and gives it the keyboard, unless it is only peeking (the
-		 * downloads on hover), when the page keeps it.
-		 */
-		const openOverlay = (next: Overlay, focus = true) => {
-			// Opened while the last one animates away: the view stays, and the UI turns the exit around.
-			overlayDeadline.cancel()
-			overlayExiting = false
-			// Another overlay in the find bar's place ends its search.
-			const find = Overlay.guards.Find(next)
-			if (!find && Overlay.guards.Find(overlay)) stopFinding()
-			if (!Overlay.guards.Peek(next)) dropPeek()
-			if (!Overlay.guards.Palette(next)) stopSuggesting()
-			if (!Overlay.guards.TabSwitcher(next)) dropSwitcher()
-			// Settings opened at another section (Clear Browsing Data…) leaves Shortcuts, and its listening, too.
-			if (!Overlay.guards.Settings(next) || (next.section !== null && next.section !== "Shortcuts"))
-				stopRecording()
-			// Another overlay takes the menu's place, or the place of the popover it was opened from; one that
-			// leaves the keyboard where it is leaves it where it was before the menu.
-			if (!Overlay.guards.Menu(next) && dropMenu() && !focus) giveBackKeyboard()
-			overlay = next
-			overlayKeyboard = focus
-			overlayFits = find ? "FindBar" : "Window"
-			// A toast showing gives the view up to the overlay, and goes.
-			toasts.drop()
-
-			layout()
-			if (focus) overlayView.page.focus()
-			publish()
-		}
-
-		/** Lowers the overlay's view under the UI's once its exit is over; the page gets the pointer back. */
-		const finishOverlayExit = () => {
-			if (overlay !== null || !overlayExiting || tearingDown()) return
-			overlayDeadline.cancel()
-			overlayExiting = false
-			arcImport.forget()
-			chromiumImport.forget()
-			// Lowered under the UI's view, it covers the window again, ready for the next overlay.
-			if (overlayFits === "FindBar") overlayFits = "Window"
-			layout()
-			// A toast, or the link preview, that waited for the overlay shows now.
-			fitToast()
-		}
-
-		/**
-		 * Fits the overlay's view around the toast while there is one and nothing else is over the page, and
-		 * lowers it again once there is not. An overlay that opens takes the view, and with it the toast. On a
-		 * host that draws neither itself, the link preview has the view while there is no toast.
-		 */
-		const fitToast = () => {
-			if (tearingDown() || overlay !== null || overlayExiting || toasts.exiting()) return
-			const fits =
-				toasts.current() !== null
-					? "Toast"
-					: !desktop.nativeToasts && linkHover !== null && linkFromShown(linkHover.tab)
-						? "LinkPreview"
-						: "Window"
-			// The preview's view follows its words from one link to the next.
-			if (fits === overlayFits && fits !== "LinkPreview") return publish()
-			overlayFits = fits
-
-			layout()
-			publish()
-		}
-
-		/**
-		 * Opens one of the browser's own menus at `x`, `y` in the window, drawn by the UI in the overlay's
-		 * view (`Menu.ts`). Opened from the site controls, it shows over them; anywhere else it is the
-		 * overlay. A row chosen comes back as `ChooseMenuItem`, and only then is what it does run.
-		 */
-		const showMenu = (
-			label: string,
-			items: ReadonlyArray<MenuItem>,
-			x: number,
-			y: number,
-			over = false,
-		) => {
-			const built = buildMenu(items)
-			const { width, height } = window.contentSize()
-			lastMenuId += 1
-			const next: OpenMenu = {
-				id: MenuId.make(lastMenuId),
-				label,
-				x,
-				y,
-				viewport: { width, height },
-				items: built.entries,
-			}
-			menu = next
-			menuRuns = built.runs
-			if (!Overlay.guards.SiteControls(overlay) && !(over && overlay !== null))
-				return openOverlay(Overlay.cases.Menu.make({}))
-			// Over an overlay that left the keyboard with the page (a peek, the prompt), the menu takes it,
-			// as the overlay it would otherwise be does, until it closes.
-			if (!overlayKeyboard && !menuKeyboard) {
-				menuKeyboard = true
-				overlayView.page.focus()
-			}
-			publish()
-		}
-
-		/**
-		 * A menu the system pops up at the pointer, where it has one to show. A host that has none draws it
-		 * as one of the browser's own, at `x`, `y` in the window, and as the system's would be, over
-		 * whatever is open (Settings' profiles, the downloads) rather than in its place.
-		 */
-		const popupMenu = (label: string, items: ReadonlyArray<MenuItem>, x: number, y: number) =>
-			desktop.drawsMenus === true ? showMenu(label, items, x, y, true) : desktop.popup(items, window)
-
-		/** Closes the open menu: the overlay with it when the menu was the overlay. */
-		const closeMenu = () => {
-			if (menu === null) return
-			const took = dropMenu()
-			Match.value(overlay).pipe(
-				Match.tag("Menu", closeOverlay),
-				Match.orElse(() => {
-					if (took) giveBackKeyboard()
-					publish()
-				}),
-			)
-		}
-
-		/** Runs the row the menu `id` was asked for, once the menu is closed; a menu since gone runs nothing. */
-		const chooseMenuItem = (id: MenuId, item: number) => {
-			if (menu?.id !== id) return
-			const run = menuRuns.get(item)
-			closeMenu()
-			run?.()
-		}
-
-		const dismissMenu = (id: MenuId) => {
-			if (menu?.id === id) closeMenu()
-		}
-
-		/**
-		 * Closes the overlay. The page has the keyboard at once, and the overlay's view stays over it
-		 * until the UI has animated the overlay away and says so, or the deadline passes.
-		 */
-		const closeOverlay = () => {
-			if (overlay === null) return
-			// Settings ▸ Shortcuts stops listening for keys as it goes.
-			if (Overlay.guards.Settings(overlay)) stopRecording()
-			// A menu opened from the popover goes with it, and gives back the keyboard if it took it.
-			const menuTook = dropMenu()
-			const deadline = Overlay.guards.Intro(overlay) ? INTRO_EXIT_DEADLINE_MS : OVERLAY_EXIT_DEADLINE_MS
-			// Peek's page goes at once, while its frame fades in the overlay's view.
-			Overlay.matchOrElse(
-				overlay,
-				{ Find: stopFinding, Peek: dropPeek, Palette: stopSuggesting, TabSwitcher: dropSwitcher },
-				constVoid,
-			)
-			// The prompts never had the keyboard, so they leave it wherever it is (the page, or the sidebar), as
-			// does a folder preview that never took it.
-			const hadKeyboard =
-				menuTook ||
-				(Overlay.guards.FolderPreview(overlay) ? overlayKeyboard : !takesNoKeyboard(overlay))
-			overlay = null
-			overlayExiting = true
-			overlayDeadline.restart(deadline, Effect.sync(finishOverlayExit))
-			if (hadKeyboard) (active() ?? ui.page).focus()
-			// The palette or a popover opened over a prompt; closed, it gives the prompt back.
-			syncPrompt()
-			publish()
-		}
-
-		const toggleOverlay = (next: Overlay) =>
-			Match.value(overlay).pipe(
-				Match.tag(next._tag, closeOverlay),
-				Match.orElse(() => openOverlay(next)),
-			)
-
-		const closeIfShowing = (tag: Overlay["_tag"], ...others: Overlay["_tag"][]) =>
-			Match.value(overlay).pipe(Match.tag(tag, ...others, closeOverlay), Match.orElse(constVoid))
-
-		/**
 		 * Opens the prompt while the shown tab has a request waiting and nothing else is over the page, and
 		 * closes it once the tab waits for nothing. Another overlay opened over the prompt takes its place
 		 * and leaves the request waiting, which `closeOverlay` brings back.
@@ -3589,12 +3427,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const askingEngine = !waiting && engineAsks.shown() !== null
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
 			// prompt, and takes the keyboard to be typed in.
-			if (signing && (overlay === null || takesNoKeyboard(overlay)))
+			const over = overlays.current()
+			if (signing && (over === null || takesNoKeyboard(over)))
 				return openOverlay(Overlay.cases.SignIn.make({}))
 			// A permission prompt must not take the keyboard mid-typing.
 			const ask = () => openOverlay(Overlay.cases.PermissionPrompt.make({}), false)
 			const askEngine = () => openOverlay(Overlay.cases.EnginePrompt.make({}), false)
-			Match.value(overlay).pipe(
+			Match.value(overlays.current()).pipe(
 				Match.when(null, waiting ? ask : askingEngine ? askEngine : publish),
 				Match.tag("SignIn", signing ? publish : closeOverlay),
 				Match.tag("PermissionPrompt", waiting ? publish : closeOverlay),
@@ -3727,7 +3566,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** The intro's cover is up: a window that waited for it shows, and a key pressed now skips it. */
 		const startedIntro = () => {
 			showWindow()
-			if (Overlay.guards.Intro(overlay)) overlayView.page.focus()
+			if (Overlay.guards.Intro(overlays.current())) overlayView.page.focus()
 		}
 
 		/** One auxiliary window per command and profile. Only Bark controls create windows. */
@@ -3769,7 +3608,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 		/** Opens the palette; the same shortcut again closes it. */
 		const openPalette = (mode: PaletteMode) =>
-			Match.value(overlay).pipe(
+			Match.value(overlays.current()).pipe(
 				Match.when({ _tag: "Palette", mode }, closeOverlay),
 				Match.orElse(() => openOverlay(Overlay.cases.Palette.make({ mode }))),
 			)
@@ -3782,11 +3621,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Find in page (`browser/find.ts`). */
 		const find = makeFind({
-			overlay: () => overlay,
-			setOverlay: (next) => {
-				overlay = next
-				publish()
-			},
+			overlay: overlays.current,
+			setOverlay: overlays.replace,
 			openOverlay: (next) => openOverlay(next),
 			focusOverlay: () => overlayView.page.focus(),
 			activeTab: () => profile.activeTabId,
@@ -3822,7 +3658,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Puts `next` on screen as the active profile, in its own theme. */
 		const showProfile = (next: Profile) => {
-			if (Overlay.guards.Palette(overlay) && overlay.mod) closeOverlay()
+			const shown = overlays.current()
+			if (Overlay.guards.Palette(shown) && shown.mod) closeOverlay()
 			profile = next
 			themes = normalize({ ...themes, themeId: next.themeId })
 			// `themes.json` keeps which theme shows, and the Private profile's is never kept.
@@ -3925,7 +3762,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (found.value.length === 0) {
 				return yield* notify("No themes to import", "None of your Arc spaces has a theme.")
 			}
-			if (!Overlay.guards.ThemeEditor(overlay)) openOverlay(Overlay.cases.ThemeEditor.make({}))
+			if (!Overlay.guards.ThemeEditor(overlays.current()))
+				openOverlay(Overlay.cases.ThemeEditor.make({}))
 			changeThemes(addThemes(themes, found.value))
 		}).pipe(Effect.asVoid, Effect.withSpan("Browser.importArcThemes"))
 
@@ -3934,9 +3772,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * bucket never takes the place of the palette or a popover; showing them all again closes them.
 		 */
 		const openDownloads = (anchor: Rect | null, expanded: boolean) => {
-			const open = Overlay.guards.Downloads(overlay) ? overlay : null
+			const shown = overlays.current()
+			const open = Overlay.guards.Downloads(shown) ? shown : null
 			if (!expanded) {
-				if (overlay === null) openOverlay(Overlay.cases.Downloads.make({ anchor, expanded }), false)
+				if (overlays.current() === null)
+					openOverlay(Overlay.cases.Downloads.make({ anchor, expanded }), false)
 				return
 			}
 			if (open?.expanded === true) return closeOverlay()
@@ -3961,7 +3801,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * else is over the page.
 		 */
 		const openFolderPreview = (id: FolderId, anchor: Rect) => {
-			if (overlay !== null || !prefs.sidebarVisible) return
+			if (overlays.current() !== null || !prefs.sidebarVisible) return
 			const order = folderPreviewOrder(id)
 			// It leaves the keyboard where it is: a pointer resting on a folder must not take the typing.
 			if (order !== undefined)
@@ -3973,22 +3813,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * folder's menu), and lists the tabs it holds now when they change.
 		 */
 		const settleFolderPreview = () => {
-			const preview = overlay
+			const preview = overlays.current()
 			if (!Overlay.guards.FolderPreview(preview)) return
 			const order = folderPreviewOrder(preview.folder)
 			if (order === undefined) return closeOverlay()
 			// The same tabs shown in another order are listed again too.
 			const same =
 				order.length === preview.order.length && order.every((id, at) => preview.order[at] === id)
-			if (!same) overlay = Overlay.cases.FolderPreview.make({ ...preview, order })
+			if (!same) overlays.replace(Overlay.cases.FolderPreview.make({ ...preview, order }))
 		}
 
 		/** The preview's card takes the keyboard, once the pointer is on it or its field is pressed. */
 		const takeOverlayKeyboard = () => {
-			if (!Overlay.guards.FolderPreview(overlay) || overlayKeyboard) return
-			overlayKeyboard = true
-			overlayView.page.focus()
-			publish()
+			if (Overlay.guards.FolderPreview(overlays.current())) overlays.takeKeyboard()
 		}
 
 		/** Opens the site controls under their button, when there is a site to control. */
@@ -4293,12 +4130,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * tab (not beside the page) on a profile that isn't Private, and `text` is a search, not an address
 		 * or a shortcut (`asksSuggestionsFor`). The palette asks only then; this holds whatever it asks.
 		 */
-		const sendsForSuggestions = (text: string, engine: SearchEngine) =>
-			prefs.searchSuggestions === "On" &&
-			!profile.private &&
-			Overlay.guards.Palette(overlay) &&
-			overlay.mode !== "Split" &&
-			asksSuggestionsFor(text, engine, prefs.siteSearches)
+		const sendsForSuggestions = (text: string, engine: SearchEngine) => {
+			const shown = overlays.current()
+			return (
+				prefs.searchSuggestions === "On" &&
+				!profile.private &&
+				Overlay.guards.Palette(shown) &&
+				shown.mode !== "Split" &&
+				asksSuggestionsFor(text, engine, prefs.siteSearches)
+			)
+		}
 
 		/**
 		 * Asks the search engine what it suggests for the palette's text and sends the palette's view the
@@ -4431,7 +4272,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (isDriven(id)) agent = { ...agent, driving: agent.driving.filter((each) => each !== id) }
 			openers.delete(id)
 			// A dragged tab that closes takes the page's drop targets with it: its `dragend` may never come.
-			if (Overlay.guards.SplitDrop(overlay) && overlay.tab === id) endTabDrag()
+			const shown = overlays.current()
+			if (Overlay.guards.SplitDrop(shown) && shown.tab === id) endTabDrag()
 			if (draggedTab === id) forgetDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
@@ -5630,7 +5472,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				(zone === "Favorite" || zone === "Pinned") &&
 				open.profile === profile &&
 				profile.activeTabId === open.id &&
-				overlay === null &&
+				overlays.current() === null &&
 				isWebLink(target) &&
 				!drivenOrOpenedByDriven(contents)
 			)
@@ -5693,7 +5535,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				// The page keeps the keyboard while its prompt shows, so Escape there dismisses the prompt.
 				keyDown: (key) => {
 					if (key !== "Escape") return false
-					if (!Overlay.guards.PermissionPrompt(overlay) || shownTab() !== open) return false
+					if (!Overlay.guards.PermissionPrompt(overlays.current()) || shownTab() !== open)
+						return false
 					const request = prompts.first(open.id)
 					if (request === undefined) return false
 					answerPrompt(request.id, "Dismiss")
@@ -6400,11 +6243,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			readonly diagnostics: boolean
 		}) => {
 			const title = submitted.title.trim().slice(0, MAX_FEEDBACK_TITLE)
-			if (!Overlay.guards.Feedback(overlay) || overlay.sending || title === "") return
+			const shown = overlays.current()
+			if (!Overlay.guards.Feedback(shown) || shown.sending || title === "") return
 			// A later sheet can have the same tag, even another submission in flight.
 			const submission = Overlay.cases.Feedback.make({ sending: true, failed: false })
-			overlay = submission
-			publish()
+			overlays.replace(submission)
 			const bug = submitted.kind === "Bug"
 			// The tab under the sheet, as the user saw it while they wrote.
 			const contents = bug && submitted.screenshot ? active() : undefined
@@ -6428,13 +6271,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}).pipe(
 				Effect.match({
 					onSuccess: () => {
-						if (overlay === submission) closeOverlay()
+						if (overlays.current() === submission) closeOverlay()
 						showToast("SentFeedback")
 					},
 					onFailure: () => {
-						if (overlay !== submission) return
-						overlay = Overlay.cases.Feedback.make({ sending: false, failed: true })
-						publish()
+						if (overlays.current() !== submission) return
+						overlays.replace(Overlay.cases.Feedback.make({ sending: false, failed: true }))
 					},
 				}),
 				Effect.withSpan("Browser.submitFeedback"),
@@ -7040,7 +6882,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				OpenSiteControls: ({ anchor }) => openSiteControls(anchor),
 				FindInPage: ({ text, forward }) => findInPage(text, forward),
 				CloseOverlay: closeOverlay,
-				FinishedOverlayExit: finishOverlayExit,
+				FinishedOverlayExit: overlays.finishExit,
 				StartedIntro: startedIntro,
 				ShareSite: ({ x, y }) => shareSite(x, y),
 				CaptureSite: () => void runFork(captureSite),
@@ -7171,23 +7013,26 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					const entry = modCommand(target?.mods.find(id), command)
 					if (!target || target.private || !entry) return
 					if (detach) {
+						const shown = overlays.current()
 						if (
 							target === profile &&
-							Overlay.guards.Palette(overlay) &&
-							overlay.mod?.id === id &&
-							overlay.mod.command === command
+							Overlay.guards.Palette(shown) &&
+							shown.mod?.id === id &&
+							shown.mod.command === command
 						)
 							closeOverlay()
 						popOutMod(target, id, command, entry.height)
 					} else if (target === profile) {
-						const mode = Overlay.guards.Palette(overlay) ? overlay.mode : "NewTab"
+						const shown = overlays.current()
+						const mode = Overlay.guards.Palette(shown) ? shown.mode : "NewTab"
 						if (mode !== "Split")
 							openOverlay(Overlay.cases.Palette.make({ mode, mod: { id, command } }))
 					}
 				},
 				BackModCommand: () => {
-					if (Overlay.guards.Palette(overlay) && overlay.mod)
-						openOverlay(Overlay.cases.Palette.make({ mode: overlay.mode }))
+					const shown = overlays.current()
+					if (Overlay.guards.Palette(shown) && shown.mod)
+						openOverlay(Overlay.cases.Palette.make({ mode: shown.mode }))
 				},
 				SetModState: ({ profile: owner, id, instance, value }) =>
 					profileOf(owner)?.mods.share(id, instance, value),
@@ -7210,7 +7055,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					)
 					if (!target) return
 					if (request.action === "Install") return installExtensionFromSettings(target.id)
-					if (overlay !== null) closeOverlay()
+					if (overlays.current() !== null) closeOverlay()
 					// Resume setup in place. The extension opens a new welcome tab on every signed-out click.
 					for (const tab of tabs.values()) {
 						if (tab.profile === profile && urlOf(tab).split("?")[0] === target.setupPage)
@@ -7242,8 +7087,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				OpenLiveFolderItem: ({ id, url }) => openLiveFolderItem(id, url),
 				ConnectLiveFolder: () => void runFork(connectLiveFolders),
 				ShowLiveFolderMenu: ({ id, x, y }) => liveFolderMenu(id, x, y),
-				ChooseMenuItem: ({ menu: id, item }) => chooseMenuItem(id, item),
-				DismissMenu: ({ menu: id }) => dismissMenu(id),
+				ChooseMenuItem: ({ menu: id, item }) => menus.choose(id, item),
+				DismissMenu: ({ menu: id }) => menus.dismiss(id),
 				RestoreArchivedTab: ({ id }) => restoreArchived(id),
 				ForgetArchivedTab: ({ id }) =>
 					void runFork(archiveStore.forget(profile.id, id).pipe(Effect.andThen(publishState))),
@@ -7781,7 +7626,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			next: Profile | undefined,
 			reopenable: boolean,
 		) {
-			if (Overlay.guards.EditProfile(overlay) && overlay.id === target.id) closeOverlay()
+			const shown = overlays.current()
+			if (Overlay.guards.EditProfile(shown) && shown.id === target.id) closeOverlay()
 			if (target === profile && next !== undefined) selectProfile(next)
 			for (const { id } of target.order) close(id, reopenable)
 			if (peekCard.current()?.owner === target) closeIfShowing("Peek")
@@ -7894,7 +7740,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						label: "Edit Theme…",
 						run: () => {
 							selectProfile(target)
-							if (!Overlay.guards.ThemeEditor(overlay)) runFootAction("EditTheme")
+							if (!Overlay.guards.ThemeEditor(overlays.current())) runFootAction("EditTheme")
 						},
 					}),
 					MenuItem.Separator(),
@@ -8191,7 +8037,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			windowClosing = true
 			stopAnimation()
 			floatingSidebar.close()
-			overlayDeadline.cancel()
+			overlays.stop()
 		})
 		/** Leaving Bark floats the video on screen once it is out of sight, as leaving its tab does. */
 		const leftOnBlur = !desktop.reportsAppResignation
@@ -8340,7 +8186,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Stream.runHead,
 				Effect.andThen(
 					Effect.sync(() =>
-						Overlay.guards.Intro(overlay)
+						Overlay.guards.Intro(overlays.current())
 							? introDeadline.restart(INTRO_START_DEADLINE_MS, Effect.sync(showWindow))
 							: showWindow(),
 					),
@@ -8391,7 +8237,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Effect.forkScoped,
 			)
 		const whenSettingsOpen = (run: () => void) =>
-			Match.value(overlay).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
+			Match.value(overlays.current()).pipe(Match.tag("Settings", run), Match.orElse(constVoid))
 		const sync = yield* makeSync({
 			root: userData,
 			restored: {
@@ -8545,7 +8391,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * it is hidden.
 		 */
 		const runFootAction = (id: "EditTheme" | "ImportArcThemes" | "ShowDownloads") => {
-			const closing = Match.value({ id, overlay }).pipe(
+			const closing = Match.value({ id, overlay: overlays.current() }).pipe(
 				Match.when({ id: "EditTheme", overlay: { _tag: "ThemeEditor" } }, () => true),
 				Match.when(
 					{ id: "ShowDownloads", overlay: { _tag: "Downloads", expanded: true } },
@@ -8589,7 +8435,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					return runPageAction(little.view.page, id, () => little.window.close(), little.owner)
 				window.show()
 				window.focus()
-			} else if (Overlay.guards.Peek(overlay) && isPageAction(id)) {
+			} else if (Overlay.guards.Peek(overlays.current()) && isPageAction(id)) {
 				const peek = peekCard.current()
 				if (peek !== null) return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
 			}
