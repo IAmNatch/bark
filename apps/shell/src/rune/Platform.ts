@@ -20,6 +20,11 @@ export class RunePlatform extends Context.Service<
 		readonly binary: string
 		readonly incoming: ReturnType<typeof linkInbox>
 		readonly profile: string
+		/**
+		 * Where an update's old Bark leaves its window's last frame (`macos/handoff.ts`), which the first native
+		 * process of the new one opens behind (`RuneHandoff`). Only where the app updates itself.
+		 */
+		readonly handoff?: string
 		readonly receiveLinks?: (root: string) => Effect.Effect<void, never, Scope.Scope>
 		readonly checkProfile?: (root: string) => void
 		readonly engines: readonly [NativeEngine, ...Array<NativeEngine>]

@@ -212,6 +212,49 @@ it("uses the source payload and the lower half of a tab as a drop after that tab
 		expect(shell.sent).toContainEqual({ _tag: "MoveTab", id: state.tabs[0]!.id, zone: "Today", index: 1 })
 	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("3 seconds"), Effect.runPromise))
 
+it("holds a dropped tab's card where it was let go until the shell moves the tab, or a while", () =>
+	Effect.gen(function* () {
+		const shell = yield* TestShell
+		const patches: Array<Patch> = []
+		const input = yield* mountShell((patch) => {
+			patches.push(patch)
+		})
+		const state = sidebar(3)
+		yield* shell.state(state)
+		yield* Effect.promise(() =>
+			waitFor(() => expect(patches.some((p) => p.put.some((i) => i.attrs.virtual))).toBe(true)),
+		)
+		const ids = patches.flatMap((p) => p.put).find((i) => i.attrs.virtual)!.children
+		const ghost = () =>
+			patches.flatMap((p) => p.put).find((i) => i.attrs.class?.split(" ").includes("drag-ghost"))
+		const gone = (id: number) => patches.some((p) => p.drop.includes(id))
+		const target = { id: ids[1]!, rect: [8, 231, 244, 36] as const, x: 60, y: 30 }
+		const drop = () => {
+			input({ kind: "dragstart", id: ids[0]! })
+			input({ kind: "dragover", ...target })
+			input({ kind: "drop", ...target })
+			input({ kind: "dragend", id: ids[0]! })
+		}
+
+		// Nothing answers: the card waits at the pointer, then goes on its own.
+		drop()
+		const unanswered = yield* Effect.promise(() => waitFor(() => ghost()!.id))
+		yield* Effect.sleep(150)
+		expect(gone(unanswered)).toBe(false)
+		yield* Effect.promise(() => waitFor(() => expect(gone(unanswered)).toBe(true), 1000))
+
+		// The shell moves the tab: the card goes in the patch that moves its row, which flies from it.
+		patches.length = 0
+		drop()
+		const answered = yield* Effect.promise(() => waitFor(() => ghost()!.id))
+		yield* Effect.sleep(30)
+		expect(gone(answered)).toBe(false)
+		yield* shell.state({ ...state, tabs: [state.tabs[1]!, state.tabs[0]!, state.tabs[2]!] })
+		yield* Effect.promise(() => waitFor(() => expect(gone(answered)).toBe(true), 300))
+		const moved = patches.find((p) => p.drop.includes(answered))!
+		expect(moved.put.find((i) => i.attrs.virtual)?.children.slice(0, 2)).toEqual([ids[1], ids[0]])
+	}).pipe(Effect.scoped, Effect.provide(testShell()), Effect.timeout("4 seconds"), Effect.runPromise))
+
 it("ticks each time a drag in the sidebar would drop somewhere new, and not where it began", () =>
 	Effect.gen(function* () {
 		const shell = yield* TestShell

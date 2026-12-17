@@ -1,16 +1,70 @@
 import { describe, expect, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { INSTALL_SCRIPT } from "./Updater.ts"
 
-/** Runs the installer as Bark's quit does, and gives how long it took, in milliseconds. */
-const install = (bark: number, update: string, app: string) => {
+/**
+ * Runs the installer as Bark's quit does, and gives how long it took, in milliseconds. `held` is a restart's
+ * kept frame: its folder and the stand-in's process.
+ */
+const install = (bark: number, update: string, app: string, held?: { dir: string; pid: number }) => {
 	const started = performance.now()
-	const ran = spawnSync("/bin/sh", ["-c", INSTALL_SCRIPT, "bark-update", String(bark), update, app, "0"])
+	const ran = spawnSync("/bin/sh", [
+		"-c",
+		INSTALL_SCRIPT,
+		"bark-update",
+		String(bark),
+		update,
+		app,
+		"0",
+		...(held ? [held.dir, String(held.pid)] : []),
+	])
 	return { status: ran.status, ms: performance.now() - started }
 }
+
+/**
+ * An old app with a stand-in on screen, as Restart to Update starts it (`--hold`): a process of the old
+ * app's native executable that writes `held` in the folder and stays until that goes. Its arguments name
+ * the old app, as the real one's do.
+ */
+const appWithStandIn = (root: string) => {
+	const app = join(root, "Applications", "Bark.app")
+	const binary = join(app, "Contents", "MacOS", "bark-rune")
+	const dir = join(root, "Handoff")
+	mkdirSync(join(app, "Contents", "MacOS"), { recursive: true })
+	mkdirSync(dir)
+	writeFileSync(binary, '#!/bin/sh\ntouch "$2/held"\nwhile [ -e "$2/held" ]; do sleep 0.05; done\n', {
+		mode: 0o755,
+	})
+	writeFileSync(join(app, "version"), "old")
+	const standIn = spawn(binary, ["--hold", dir], { detached: true, stdio: "ignore" })
+	standIn.unref()
+	for (let tries = 0; tries < 40 && !existsSync(join(dir, "held")); tries++)
+		spawnSync("/bin/sleep", ["0.05"])
+	return { app, dir, pid: standIn.pid ?? 0 }
+}
+
+/** Whether `pid` runs: a stand-in this test started, once it exits, is a zombie until the test reaps it. */
+const running = (pid: number) => {
+	const state = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim()
+	return state !== "" && !state.startsWith("Z")
+}
+
+/** Whether `pid` has gone within a few of the stand-in's looks at its folder. */
+const goneSoon = (pid: number) => {
+	for (let tries = 0; tries < 20 && running(pid); tries++) spawnSync("/bin/sleep", ["0.05"])
+	return !running(pid)
+}
+
+/** A Bark that takes half a second to quit, started apart from this process as the system starts Bark. */
+const quitting = () =>
+	Number(
+		spawnSync("/bin/sh", ["-c", "sleep 0.5 >/dev/null 2>&1 & echo $!"], {
+			encoding: "utf8",
+		}).stdout.trim(),
+	)
 
 // Exercise the real ditto copy and app swap in the macOS CI job.
 describe.runIf(process.platform === "darwin")("the update's installer", () => {
@@ -37,6 +91,46 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(ms).toBeGreaterThan(900)
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
 		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("swaps the app while the stand-in shows the old window, and ends it after", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		try {
+			const { app, dir, pid } = appWithStandIn(root)
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			expect(running(pid)).toBe(true)
+			const { status } = install(quitting(), update, app, { dir, pid })
+			expect(status).toBe(0)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
+			// Nothing was to open: the folder goes, and the stand-in, with nothing to stand in for, with it.
+			expect(existsSync(dir)).toBe(false)
+			expect(goneSoon(pid)).toBe(true)
+		} finally {
+			rmSync(root, { recursive: true, force: true })
+		}
+	})
+
+	it("ends the stand-in when the update cannot install", () => {
+		const root = mkdtempSync(join(tmpdir(), "bark-update-"))
+		const { app, dir, pid } = appWithStandIn(root)
+		const reopened = spawn("/bin/sh", ["-c", "sleep 5; true", join(app, "Contents", "MacOS", "Bark")], {
+			stdio: "ignore",
+		})
+		try {
+			const update = join(root, "Updates", "1", "Bark.app")
+			mkdirSync(update, { recursive: true })
+			writeFileSync(join(update, "version"), "new")
+			const { status } = install(quitting(), update, app, { dir, pid })
+			expect(status).toBe(1)
+			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
+			expect(existsSync(dir)).toBe(false)
+			expect(goneSoon(pid)).toBe(true)
+		} finally {
+			reopened.kill()
 			rmSync(root, { recursive: true, force: true })
 		}
 	})

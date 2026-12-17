@@ -190,6 +190,26 @@ class WaitAtSidebarEdge extends Command.Service<WaitAtSidebarEdge>()("tabs/WaitA
 	)
 }
 
+/**
+ * How long a dropped tab's card waits at the pointer for the shell to answer with the moved tab, whose new
+ * row or tile flies from it. Past it the card goes on its own, as one dropped where nothing changed.
+ */
+const LANDING_MS = 400
+
+/** Waits out the shell's answer to a dropped tab's move (`LANDING_MS`). */
+class WaitForLanding extends Command.Service<WaitForLanding>()("tabs/WaitForLanding", {
+	args: {},
+	success: AppMessage,
+	// Each drop waits for its own answer.
+	mode: "switch",
+}) {
+	static readonly layer = this.toLayer(
+		Effect.succeed(() =>
+			Effect.sleep(`${LANDING_MS} millis`).pipe(Effect.as(AppMessage.CompletedWaitForLanding())),
+		),
+	)
+}
+
 /** Waits out the pointer's rest at the hidden sidebar's edge (`floating-sidebar.ts`). */
 class WaitAtHiddenEdge extends Command.Service<WaitAtHiddenEdge>()("sidebar/WaitAtHiddenEdge", {
 	args: { ms: Schema.Finite },
@@ -366,24 +386,39 @@ const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
  * is over them, when it is not one of them already (a Favorite moved among the others shows a line).
  */
 const roomFor = (model: AppModel, active: boolean, favorites: ReadonlyArray<Tab>) => {
-	const slot = model.dropSlot
-	const carried = model.dragging
-	if (!active || carried?._tag !== "Tab" || slot?._tag !== "Zone" || slot.zone !== "Favorite") return null
+	const carried = carriedOf(model)
+	const slot = carried?.slot
+	if (!active || carried === null || slot?._tag !== "Zone" || slot.zone !== "Favorite") return null
 	if (favorites.length === 0 || favorites.some((each) => each.id === carried.id)) return null
 	return Math.min(Math.max(0, slot.index), favorites.length)
 }
 
+/**
+ * The tab on the pointer's card, where it would land and the tabs it carries: the one dragged, or, once
+ * dropped, the one whose move the shell has yet to answer (`landing`).
+ */
+const carriedOf = (model: AppModel) =>
+	model.dragging?._tag === "Tab"
+		? {
+				id: model.dragging.id,
+				slot: model.dropSlot,
+				lifted: model.dragPicks.length > 1 ? model.dragPicks : [model.dragging.id],
+			}
+		: model.dragging === null
+			? model.landing
+			: null
+
 /** The tabs a drag carries: the picks it took along, or the one tab. */
-const liftedOf = (model: AppModel): ReadonlyArray<TabId> =>
-	model.dragging?._tag !== "Tab" ? [] : model.dragPicks.length > 1 ? model.dragPicks : [model.dragging.id]
+const liftedOf = (model: AppModel): ReadonlyArray<TabId> => carriedOf(model)?.lifted ?? []
 
 /**
  * The tab a drag carries, drawn under the pointer (`DragGhost`). A tab carried over to another profile is
  * that profile's by now, so every profile's tabs are looked in.
  */
 const CarriedTab = (h: H, model: AppModel) => {
-	if (model.dragging?._tag !== "Tab") return null
-	const id = model.dragging.id
+	const carried = carriedOf(model)
+	if (carried === null) return null
+	const id = carried.id
 	const browser = model.browser
 	const tab =
 		browser?.tabs.find((each) => each.id === id) ??
@@ -394,8 +429,8 @@ const CarriedTab = (h: H, model: AppModel) => {
 	return DragGhost(
 		h,
 		tab,
-		carriedAs(model.dropSlot, tab.zone),
-		liftedOf(model).length,
+		carriedAs(carried.slot, tab.zone),
+		carried.lifted.length,
 		tab.zone === "Favorite" ? favorites : favorites + 1,
 	)
 }
@@ -451,7 +486,7 @@ const pickedTab = (mode: PickMode) =>
  */
 const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 	const released = releasedEdge($.model, { ...$.model, dragging: null })
-	const cleared = $.evolve({
+	const ended = {
 		dragging: null,
 		dropSlot: null,
 		dragPicks: [],
@@ -459,7 +494,16 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 		edgeHold: null,
 		dropProfile: null,
 		edge: released.edge,
-	}).run(...released.commands)
+	}
+	const cleared = $.evolve(ended).run(...released.commands)
+	// A tab sent to move keeps its card where it was let go until the shell answers (`landing`).
+	const landing = item._tag === "Tab" ? { id: item.id, slot, lifted: liftedOf($.model) } : null
+	const sent = (command: ReturnType<typeof send>) =>
+		landing === null
+			? cleared.run(command)
+			: $.evolve({ ...ended, landing })
+					.run(...released.commands)
+					.run(command, WaitForLanding.make({}))
 	const splits = $.model.browser?.splits ?? []
 	// A picked tab takes every pick along, each with its split, in the sidebar's order: those it started with,
 	// which are another profile's once the drag has gone over to this one.
@@ -479,7 +523,7 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 		// A split's tab moves the split, as one.
 		const moving = item._tag === "Tab" ? withSplits(picks ?? [item.id]) : [item.id]
 		const at = pinnedIndex(activePinned($.model.browser), folder, index, moving)
-		return at === null ? cleared : cleared.run(moveTo(folder, at))
+		return at === null ? cleared : sent(moveTo(folder, at))
 	}
 	return Match.valueTags(slot, {
 		Zone: ({ zone, index }) => {
@@ -496,7 +540,7 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 			const inPlace = there.length === moving.length && there.every((tab, i) => tab.id === moving[i])
 			if (from === at && from !== -1 && inPlace) return cleared
 			const moved = { id: item.id, zone, index: at }
-			return cleared.run(
+			return sent(
 				send(
 					picks === undefined
 						? ShellCommand.cases.MoveTab.make(moved)
@@ -510,13 +554,13 @@ const dropped = AppDef.update("Dropped", ($, { item, slot }) => {
 			// A tab brought over from another profile cannot fold in with this one's: it moves (after asking).
 			const here = $.model.browser?.tabs.some((each) => each.id === item.id) === true
 			if (picks === undefined && here)
-				return cleared.run(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
+				return sent(send(ShellCommand.cases.CreateFolder.make({ at: tab, add: item.id })))
 			// Picks dropped on a tab go where it is, together; on one of their own they stay.
 			if (picks?.includes(tab) === true) return cleared
 			const place = pinnedPlaceOf(activePinned($.model.browser), tab)
 			return place === undefined ? cleared : toPinned(place.folder, place.index)
 		},
-		Into: ({ folder }) => (item.id === folder ? cleared : cleared.run(moveTo(folder, 0))),
+		Into: ({ folder }) => (item.id === folder ? cleared : sent(moveTo(folder, 0))),
 	})
 })
 
@@ -1267,6 +1311,7 @@ const AppNoDeps = AppDef.make({
 		dragFrom: null,
 		edgeHold: null,
 		dropProfile: null,
+		landing: null,
 		headerClick: null,
 		edge: FLOATING_EDGE_IDLE,
 	}),
@@ -1297,8 +1342,16 @@ const AppNoDeps = AppDef.make({
 			const blurred = before?.windowKey !== false && !state.windowKey
 			const left = blurred ? edgeStepped({ ...after, edge: released.edge }, { _tag: "Blurred" }) : null
 			const edge = left?.edge ?? released.edge
+			// A dropped tab's card goes once the tabs are arranged anew, as its row or tile comes in to fly from it.
+			const landing =
+				before !== null &&
+				sameProfile(before, state) &&
+				arrangementOf(before) === arrangementOf(state)
+					? $.model.landing
+					: null
 			const browsing = dropped
 				? $.evolve({
+						landing,
 						browser: state,
 						selecting,
 						pinHover,
@@ -1311,7 +1364,7 @@ const AppNoDeps = AppDef.make({
 						dropProfile: null,
 						edge,
 					})
-				: $.evolve({ browser: state, selecting, pinHover, picks, edge })
+				: $.evolve({ browser: state, selecting, pinHover, picks, edge, landing })
 			const evolved = browsing.run(...released.commands, ...(left?.commands ?? []))
 			// Rows rearranged in the profile on screen glide to their places.
 			const arranged =
@@ -1497,6 +1550,7 @@ const AppNoDeps = AppDef.make({
 				: $.evolve({ edgeHold: edge, dropSlot: null, dropProfile: null }).run(
 						WaitAtSidebarEdge.make({}),
 					),
+		CompletedWaitForLanding: ($) => $.evolve({ landing: null }),
 		CompletedWaitAtSidebarEdge: ($) => {
 			const edge = $.model.edgeHold
 			const next =
@@ -1620,6 +1674,7 @@ const AppNoDeps = AppDef.make({
 		StartedDraggingTab: ($, { id }) =>
 			$.evolve({
 				dragging: Dragged.cases.Tab.make({ id }),
+				landing: null,
 				dragPicks: pickedWith($.model.picks, pickOrder($.model.browser), id) ?? [],
 				dragFrom: $.model.browser?.activeProfileId ?? null,
 			}).run(send(ShellCommand.cases.BeganTabDrag.make({ id }))),
@@ -1801,6 +1856,7 @@ export const App = AppNoDeps.pipe(
 			WaitForHoverIntent.layer,
 			WaitForFolderPreview.layer,
 			WaitAtSidebarEdge.layer,
+			WaitForLanding.layer,
 			WaitForDoubleClick.layer,
 			WaitAtHiddenEdge.layer,
 			ExpireSelecting.layer,
