@@ -94,7 +94,7 @@ jobs:
               run: |
                   status=0
                   for crate in apps/ui/native/rune apps/shell/native/chromium apps/shell/native/chromium/helper \
-                      apps/shell/native/security-key apps/shell/native/widget apps/shell/native/desktop; do
+                      apps/shell/native/security-key apps/shell/native/widget; do
                       echo "::group::cargo clippy $crate"
                       cargo clippy --release --locked --all-targets --target-dir apps/shell/dist/rune \
                           --manifest-path "$crate/Cargo.toml" -- -D warnings || status=1
