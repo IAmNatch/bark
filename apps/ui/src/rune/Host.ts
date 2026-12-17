@@ -274,6 +274,8 @@ export const runeHost = (
 	// draws, so the native side glides their rows to their new places instead of landing them.
 	let glide: number | undefined
 	let glides = 0
+	/** The state the paint and style environments were last worked out from. */
+	let seen: BrowserState | null | undefined
 	/** The next commit puts every live part, as a snapshot (`resync`). */
 	let whole = false
 	const commit = () => {
@@ -286,8 +288,12 @@ export const runeHost = (
 			width = state?.sidebarWidth
 			geometry.forEach((node) => dirty.add(node))
 		}
-		const inputs = paintEnvironment(state)
-		if (!Equal.equals(inputs, colors)) {
+		// The theme's paint and the styles' environment come from the state alone: a commit for input, with
+		// the state unchanged, works neither out again.
+		const fresh = state !== seen
+		seen = state
+		const inputs = fresh ? paintEnvironment(state) : colors
+		if (fresh && !Equal.equals(inputs, colors)) {
 			// Grain is a texture opacity. Keep the existing contrast-checked roles
 			// during a drag, even when the state contains a new colours array.
 			const grainOnly =
@@ -307,8 +313,8 @@ export const runeHost = (
 		// And some read the system's appearance too, which a theme of one scheme does not show.
 		if (surface && state?.appearance !== appearance) refresh()
 		appearance = state?.appearance
-		const next = styleEnvironment(state)
-		if (!Equal.equals(next, environment)) {
+		const next = fresh ? styleEnvironment(state) : environment
+		if (fresh && !Equal.equals(next, environment)) {
 			environment = next
 			compute = compileStyles(next)
 			dirty.add(root)
