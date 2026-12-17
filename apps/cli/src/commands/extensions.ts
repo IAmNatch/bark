@@ -1,7 +1,7 @@
 /** Chrome extensions: installing, pinning, their popups and their logs. */
 import { type ExtensionLog, ExtensionLogLevel } from "@bark/control"
 import { TabId } from "@bark/protocol"
-import { Console, Effect, Option } from "effect"
+import { Console, Effect, Option, Schedule } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { bark, run, print } from "./shared.ts"
 
@@ -95,14 +95,22 @@ export const extensionCommands = {
 						Effect.forEach(batch, (entry) =>
 							Console.log(root.json ? JSON.stringify(entry) : logLine(entry)),
 						)
+					// Bark has no stream of an extension's log: what is new is asked for every half second.
 					let since = 0
-					let batch = entries
-					while (true) {
-						yield* show(batch)
-						since = batch.at(-1)?.seq ?? since
-						yield* Effect.sleep("500 millis")
-						batch = yield* read(since)
-					}
+					const shown = (batch: ReadonlyArray<ExtensionLog>) =>
+						show(batch).pipe(
+							Effect.tap(() =>
+								Effect.sync(() => {
+									since = batch.at(-1)?.seq ?? since
+								}),
+							),
+						)
+					yield* shown(entries)
+					return yield* Effect.suspend(() => read(since)).pipe(
+						Effect.flatMap(shown),
+						// Each read half a second after the last, the first too.
+						Effect.schedule(Schedule.spaced("500 millis")),
+					)
 				}),
 			),
 	).pipe(

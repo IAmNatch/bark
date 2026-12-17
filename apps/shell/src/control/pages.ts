@@ -35,6 +35,8 @@ const PAGE_SCRIPT = runPage.toString()
 const SNAPSHOT_MAX_CHARS = 40_000
 const TEXT_MAX_CHARS = 40_000
 const DEFAULT_TIMEOUT_MS = 10_000
+/** How often `wait` looks at the page again for text or an element, which say nothing as they change. */
+const CHECK_EVERY_MS = 100
 /** How long an action is retried while its element is hidden, covered or disabled. */
 const ACTIONABLE_TIMEOUT_MS = 5_000
 
@@ -136,7 +138,36 @@ interface TabControl {
 	 * refs from the same start in different frames, and screenshots at once come out the wrong size.
 	 */
 	readonly lock: Semaphore.Semaphore
+	/** What waits on the tab (`whenReady`), told whenever something it waits on may have changed. */
+	readonly waiters: Set<() => void>
 }
+
+/** Tells each of the tab's waiters that something it waits on may have changed. */
+const changed = (control: TabControl) => wake(control.waiters)
+
+/** Tells each waiter (`whenReady`) that something it waits on may have changed. */
+export const wake = (waiters: ReadonlySet<() => void>) => {
+	for (const waiter of [...waiters]) waiter()
+}
+
+/**
+ * Waits, without polling, until `ready` holds: it is asked at once, and again each time the waiters are
+ * woken (`wake`), as a tab's are by each of its events (its loads and navigations, a dialog opening, the
+ * tab going).
+ */
+export const whenReady = (waiters: Set<() => void>, ready: () => boolean) =>
+	Effect.callback<void>((resume) => {
+		if (ready()) return resume(Effect.void)
+		const waiter = () => {
+			if (!ready()) return
+			waiters.delete(waiter)
+			resume(Effect.void)
+		}
+		waiters.add(waiter)
+		return Effect.sync(() => {
+			waiters.delete(waiter)
+		})
+	})
 
 export interface Pages {
 	/** Starts following the tab: its navigations and dialogs, from now on. */
@@ -299,6 +330,7 @@ export const makePages = (
 			dialog: null,
 			debugging: false,
 			lock: Semaphore.makeUnsafe(1),
+			waiters: new Set(),
 		}
 		controls.set(id, control)
 		runFork(
@@ -306,13 +338,22 @@ export const makePages = (
 				tab.events,
 				(event) =>
 					Effect.sync(() => {
-						if (!PageEvent.$is("Navigated")(event)) return
-						control.navigations++
-						// Every document of the page is new: what refs named is gone, and they fail as stale.
-						control.refs.clear()
+						if (PageEvent.$is("Navigated")(event)) {
+							control.navigations++
+							// Every document of the page is new: what refs named is gone, and they fail as stale.
+							control.refs.clear()
+						}
+						changed(control)
 					}),
 				"A driven tab's event",
-			).pipe(Effect.ensuring(Effect.sync(() => controls.delete(id)))),
+			).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						controls.delete(id)
+						changed(control)
+					}),
+				),
+			),
 		)
 		if (Option.isNone(tab.devTools)) return control
 		const client = tab.devTools.value
@@ -326,6 +367,7 @@ export const makePages = (
 								control.debugging = false
 								control.dialog = null
 								control.sessions.clear()
+								changed(control)
 							},
 							Message: (message) => {
 								const attached = devToolsEvent("Target.attachedToTarget", message)
@@ -350,6 +392,7 @@ export const makePages = (
 										text: `${opening.value.type}: ${opening.value.message}`,
 										session: message.sessionId,
 									}
+									changed(control)
 								}
 								if (Option.isSome(devToolsEvent("Page.javascriptDialogClosed", message)))
 									control.dialog = null
@@ -582,24 +625,33 @@ export const makePages = (
 			}),
 		)
 
+	/**
+	 * Waits for what an action set off to finish: a navigation or load that starts within a moment of it,
+	 * as the tab's events say, until it stops, a dialog opens or `timeoutMs` passes.
+	 */
 	const settle = (id: TabId, timeoutMs: number) =>
-		Effect.gen(function* () {
+		Effect.suspend(() => {
+			const tab = contentsOf(id)
+			if (tab === undefined) return Effect.void
+			const control = controlOf(id, tab)
+			const over = () => tab.isDestroyed() || control.dialog !== null
 			// Long enough for a click's navigation or fetch to start.
-			yield* Effect.sleep(150)
-			const started = Date.now()
-			while (Date.now() - started < timeoutMs) {
-				const tab = contentsOf(id)
-				if (tab === undefined || !tab.isLoading()) return
-				if (controls.get(id)?.dialog != null) return
-				yield* Effect.sleep(100)
-			}
+			return whenReady(control.waiters, () => over() || tab.isLoading()).pipe(
+				Effect.timeoutOrElse({ duration: 150, orElse: () => Effect.void }),
+				Effect.andThen(whenReady(control.waiters, () => over() || !tab.isLoading())),
+				Effect.timeoutOrElse({ duration: 150 + timeoutMs, orElse: () => Effect.void }),
+			)
 		})
 
-	/** Waits until the tab shows a JavaScript dialog. */
+	/** Waits until the tab shows a JavaScript dialog; never, for a tab that is gone. */
 	const dialogOpened = (id: TabId) =>
-		Effect.gen(function* () {
-			while (controls.get(id)?.dialog == null) yield* Effect.sleep(50)
-		})
+		contents(id).pipe(
+			Effect.flatMap((tab) => {
+				const control = controlOf(id, tab)
+				return whenReady(control.waiters, () => control.dialog !== null)
+			}),
+			Effect.catch(() => Effect.never),
+		)
 
 	/**
 	 * Sends input to the page. It goes to the tab, which hands it to the frame under the pointer or with
@@ -893,7 +945,6 @@ export const makePages = (
 			}),
 		wait: (id, until, timeoutMs) =>
 			Effect.gen(function* () {
-				const started = Date.now()
 				const ref = until.ref === null ? null : yield* parseRef(until.ref)
 				// Text is looked for in the main frame only, like `text`; a ref is checked in its own frame.
 				const textCheck: PageRequest = {
@@ -919,13 +970,22 @@ export const makePages = (
 						() => Effect.succeed(false),
 					),
 				)
-				while (Date.now() - started < timeoutMs) {
-					const tab = yield* contents(id)
-					const loaded = !until.load || !tab.isLoading()
-					const done = yield* check
-					if (loaded && done) return
-					yield* Effect.sleep(100)
-				}
+				const control = controlOf(id, yield* contents(id))
+				// The load is waited for as the tab says it stops; the page's text and elements have no event,
+				// and are looked at again a little later.
+				const loaded = contents(id).pipe(
+					Effect.flatMap((tab) =>
+						until.load
+							? whenReady(control.waiters, () => tab.isDestroyed() || !tab.isLoading())
+							: Effect.void,
+					),
+				)
+				const done = yield* loaded.pipe(
+					Effect.andThen(check),
+					Effect.repeat({ schedule: Schedule.spaced(CHECK_EVERY_MS), until: (done) => done }),
+					Effect.timeoutOption(timeoutMs),
+				)
+				if (Option.isSome(done)) return
 				const awaited = [
 					...(until.text === null ? [] : [`the text ${JSON.stringify(until.text)} to show`]),
 					...(until.textGone === null ? [] : [`the text ${JSON.stringify(until.textGone)} to go`]),
