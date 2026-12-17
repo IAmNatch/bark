@@ -6092,7 +6092,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			 * `createGroup` before its first tab arrives (which `groupsShown()` omits from the sidebar).
 			 */
 			hasAgentGroup: (id: GroupId) => {
-				const group = groups.find((each) => each.id === id)
+				const group = groups.all().find((each) => each.id === id)
 				return (
 					group !== undefined && !group.tabs.some((tab) => tabs.get(tab)?.profile.private === true)
 				)
