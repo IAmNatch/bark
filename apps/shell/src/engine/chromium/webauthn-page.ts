@@ -21,32 +21,57 @@ export const installWebAuthn = () => () => {
 	const credentials = typeof navigator === "undefined" ? undefined : navigator.credentials
 	if (!credentials || typeof PublicKeyCredential === "undefined") return
 	const message = "Bark cannot show the passkey dialog for this page."
+	const abortOf = (signal: AbortSignal) =>
+		signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
 	const refuse = (signal: AbortSignal | null | undefined) =>
 		Promise.reject(
-			signal?.aborted === true ? signal.reason : new DOMException(message, "NotAllowedError"),
+			signal?.aborted === true ? abortOf(signal) : new DOMException(message, "NotAllowedError"),
 		)
 	/** Settles only when the page aborts it, as an autofill request that finds no passkey. */
 	const wait = (signal: AbortSignal | null | undefined) =>
 		new Promise<never>((_, reject) => {
 			if (!signal) return
-			if (signal.aborted) return reject(signal.reason)
-			signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+			if (signal.aborted) return reject(abortOf(signal))
+			signal.addEventListener("abort", () => reject(abortOf(signal)), { once: true })
 		})
 
-	const get = credentials.get.bind(credentials)
-	const create = credentials.create.bind(credentials)
-	credentials.get = (options) => {
-		if (!options?.publicKey) return get(options)
-		return options.mediation === "conditional" ? wait(options.signal) : refuse(options.signal)
-	}
-	credentials.create = (options) => (options?.publicKey ? refuse(options.signal) : create(options))
+	// Wrap on CredentialsContainer.prototype when present, using Proxies so native names and source text stay
+	// intact and prototype `.call(...)` invocations are covered too.
+	const host = typeof CredentialsContainer === "undefined" ? credentials : CredentialsContainer.prototype
+	host.get = new Proxy(host.get, {
+		apply: (target, self: CredentialsContainer, args: [CredentialRequestOptions?]) => {
+			const [options] = args
+			if (!options?.publicKey) return target.apply(self, args)
+			return options.mediation === "conditional" ? wait(options.signal) : refuse(options.signal)
+		},
+	})
+	host.create = new Proxy(host.create, {
+		apply: (target, self: CredentialsContainer, args: [CredentialCreationOptions?]) => {
+			const [options] = args
+			return options?.publicKey ? refuse(options.signal) : target.apply(self, args)
+		},
+	})
 
+	const wrapStatic = <T>(name: string, original: (() => Promise<T>) | undefined, run: () => Promise<T>) => {
+		const value = typeof original === "function" ? new Proxy(original, { apply: () => run() }) : run
+		Object.defineProperty(PublicKeyCredential, name, { value, configurable: true, writable: true })
+	}
 	const none = () => Promise.resolve(false)
-	const unavailable = {
-		isUserVerifyingPlatformAuthenticatorAvailable: none,
-		isConditionalMediationAvailable: none,
-		...("getClientCapabilities" in PublicKeyCredential && {
-			getClientCapabilities: () =>
+	wrapStatic(
+		"isUserVerifyingPlatformAuthenticatorAvailable",
+		PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable,
+		none,
+	)
+	wrapStatic("isConditionalMediationAvailable", PublicKeyCredential.isConditionalMediationAvailable, none)
+	if ("getClientCapabilities" in PublicKeyCredential) {
+		const capabilities = Object.getOwnPropertyDescriptor(
+			PublicKeyCredential,
+			"getClientCapabilities",
+		)?.value
+		wrapStatic(
+			"getClientCapabilities",
+			typeof capabilities === "function" ? capabilities : undefined,
+			() =>
 				Promise.resolve({
 					conditionalCreate: false,
 					conditionalGet: false,
@@ -54,8 +79,6 @@ export const installWebAuthn = () => () => {
 					passkeyPlatformAuthenticator: false,
 					userVerifyingPlatformAuthenticator: false,
 				}),
-		}),
+		)
 	}
-	for (const [name, value] of Object.entries(unavailable))
-		Object.defineProperty(PublicKeyCredential, name, { value, configurable: true, writable: true })
 }

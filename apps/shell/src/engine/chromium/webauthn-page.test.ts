@@ -142,4 +142,45 @@ describe("Chromium WebAuthn without a dialog", () => {
 		const { PublicKeyCredential } = page(false)
 		expect("getClientCapabilities" in PublicKeyCredential).toBe(false)
 	})
+
+	it("wraps CredentialsContainer.prototype with Proxies when present", async () => {
+		const native: Array<string> = []
+		class CredentialsContainer {
+			async get(_options?: CredentialRequestOptions) {
+				native.push("get")
+				return null
+			}
+			async create(_options?: CredentialCreationOptions) {
+				native.push("create")
+				return null
+			}
+		}
+		class PublicKeyCredential {
+			static async isUserVerifyingPlatformAuthenticatorAvailable() {
+				native.push("platform")
+				return true
+			}
+			static async isConditionalMediationAvailable() {
+				native.push("conditional")
+				return true
+			}
+		}
+		const credentials = new CredentialsContainer()
+		runInNewContext(`(${installWebAuthn.toString()})()()`, {
+			navigator: { credentials },
+			CredentialsContainer,
+			PublicKeyCredential,
+			DOMException,
+			Promise,
+			Proxy,
+		})
+		expect(CredentialsContainer.prototype.get.name).toBe("get")
+		expect(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable.name).toBe(
+			"isUserVerifyingPlatformAuthenticatorAvailable",
+		)
+		await expect(CredentialsContainer.prototype.get.call(credentials, signIn)).rejects.toMatchObject({
+			name: "NotAllowedError",
+		})
+		expect(native).toEqual([])
+	})
 })
