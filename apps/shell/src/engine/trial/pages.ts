@@ -1074,6 +1074,16 @@ export const checkContentBlocking = Effect.fn("Trial.checkContentBlocking")(func
 	const others = (on: boolean) =>
 		Effect.gen(function* () {
 			const want = on ? "failed" : "loaded"
+			// Chromium's path rule is script-only. A fetch of the very same URL must still succeed.
+			if (site()?.counted) {
+				const script = yield* tracker("the script on the page's own host", "barkTyped")
+				if (script !== want) return yield* Effect.die(`Unexpected script result ${String(script)}`)
+				const fetched = yield* blocking.run(
+					`fetch("${CHECK_BLOCKING.typed}").then(r => r.ok)`,
+					"await",
+				)
+				if (fetched !== true) return yield* Effect.die("A script rule blocked a fetch")
+			}
 			const redirected = yield* tracker("the redirected tracker", "barkRedirect")
 			if (redirected !== want)
 				return yield* Effect.die(

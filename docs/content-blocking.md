@@ -6,11 +6,10 @@ trackers turns it off for every site, and a site's controls pause it for that si
 
 ## What it blocks
 
-A request is blocked when its host, or a domain above it, is on a list, unless an exception allows it.
-Pages always load: only what a page asks for from another site is blocked. A request to a
-listed domain from a page under the same listed domain is the site's own and loads. So `ads.example` can
-use its own scripts while every other site is stopped from loading them (`verdictOf` in
-`blocking/filters.ts`).
+The bundled list blocks requests to a listed host and its subdomains. A listed site can load
+its own resources, and top-level navigations always load. Optional lists can add exceptions,
+hiding rules and scriptlets. On Chromium they can also block by URL path, resource type,
+HTTP method and the initiating frame's site, including requests to the page's own host.
 
 Bark ships one list in the app (`blocking/bundled-list.ts`): about 22,500 domains from
 [AdAway's hosts file](https://github.com/AdAway/adaway.github.io) and
@@ -33,16 +32,16 @@ and does not compile them again when the copies' rules follow. The rules that fo
 lists too, so the next launch finds both written and compiled. Copies are kept
 in `content-blocking/lists/` in the app's data, and the settings are in `content-blocking.json`.
 
-The parser (`parseFilterList`) reads hosts files, plain domain lists, and Adblock Plus and uBlock Origin
-filters:
+The shared parser (`parseFilterList`) reads hosts files, plain domain lists, and Adblock Plus and
+uBlock Origin filters. It selects conditional branches, keeps network lines for Chromium and builds
+the following domain and exception rules for WebKit. Both engines use its page rules.
 
 - `||host^` and `||host^$third-party` block, and `@@||host^` allows. A file-like name in a hosts file
   (`_chartbeat.js`) is no domain and is skipped.
 - `@@` exceptions with an address pattern (`@@||host/path^`, `*`, `|`), with `$domain=` naming the
   sites they hold on (`~site` for one they don't), let those requests through. `$third-party` is taken
-  as holding always, as Bark blocks only what a page loads from another site; that is close, not exact, as
-  Bark counts a request as the page's own by the listed domain, not the registrable one. Bark does not tell
-  a request's kind or party apart, so an exception narrowed to one (`$script`, `$xmlhttprequest`,
+  as holding always because WebKit blocks only third-party requests. The shared parser does not
+  distinguish resource types, so an exception narrowed to one (`$script`, `$xmlhttprequest`,
   `$object`, `$popup`, `$~third-party`, `$1p`, …) holds for every kind when its address or the sites it
   names keep it narrow (`@@||ads.example/v1/player$xmlhttprequest,domain=example.com`). One with no sites
   must name a host and a path on it: one for a whole host (`@@||ads.example^$popup`,
@@ -65,8 +64,8 @@ filters:
   would test every element and is skipped.
 - A hosts file's `## Heading` and `#### ####` lines are comments; `###id` hides an id.
 
-Rules it cannot honour (blocking path patterns, most `$` options, regular expressions) are skipped and
-counted.
+Settings shows the shared parser's rule counts. A line skipped by that parser can still match
+in Chromium, including a path, regular expression or type-specific rule.
 
 ## How each engine blocks
 
@@ -75,18 +74,20 @@ the exceptions, the sites each profile paused, and the two scripts pages run at 
 launch and again on every change. When only the paused sites changed, it sends those alone
 (`blockingPaused`), so no list or script is sent, compiled or added again.
 
-- **Chromium.** Each profile's request context has a handler (`BarkContext` in `native/chromium/src/lib.rs`)
-  that the crate checks every request in, a page's and a Service Worker's or shared worker's alike, with
-  the same rules as `verdictOf` (`native/chromium/src/blocking.rs`). It cancels a blocked request before it
-  leaves (`OnBeforeResourceLoad`), and sends a redirect to a blocked address nowhere
-  (`OnResourceRedirect` makes it `data:,`, which Chromium refuses to redirect to). Every page has both
-  scripts, made for the sites its profile paused: each checks first whether its document's page (the top
-  one's, by the frame's ancestors' origins) is on a paused site, and does nothing if so. The sites stay in
-  the script's own scope, out of the page's reach. A page's scripts are made again only when the scripts
-  or its profile's paused sites change, and the reload pausing asks for waits for them; a navigation is
-  never held. A worker's request is judged by the worker's origin. It skips main frames, so a
-  page itself is never blocked, and a browser extension's own pages. It tells the shell of each request a
-  page had blocked (`Blocked`), so the site's controls count them. It needs no patch to CEF.
+- **Chromium.** The Chromium adapter sends the bundled hosts, the enabled subscriptions' network
+  lines, and whole-document exceptions to [Brave's adblock-rust](https://github.com/brave/adblock-rust)
+  in [blocking.rs](../apps/shell/native/chromium/src/blocking.rs). The first client shares the compiled
+  host rules with later clients. Large subscriptions compile together on a background thread.
+  The bundled rules stay active at launch and the last compiled subscriptions stay active during
+  refreshes. The subscription matcher can exempt a request
+  blocked by the bundled matcher. Bark uses the block decision only. It does not substitute redirect
+  resources, rewrite parameters or inject CSP headers.
+  Each profile's request context (`BarkContext` in `native/chromium/src/handlers.rs`) checks page and
+  worker requests before loading and again at redirects. The top-level page controls pauses, document
+  exemptions and the bundled hosts' first-party policy. The initiating frame's origin determines
+  subscription domain and third-party matches. Workers without a page use their own origin.
+  The handler skips main frames, downloads and extension pages. It reports blocked page requests
+  to the shell for the site counter. Pausing a site updates its profile's scripts before reload.
 - **WebKit.** The shell compiles the rules into `WKContentRuleList` JSON (`engine/webkit/content-rules.ts`). Each
   list has at most 70,000 rules, and every split list ends with all the exceptions
   (`ignore-previous-rules`). Each list is named by a hash of its rules and kept compiled in WebKit's own
@@ -132,9 +133,9 @@ Types scriptlets and `replace-node-text` are not ported.
 ### Where the engines differ
 
 - **First party.** WebKit counts a load as first-party by its registrable domain (`load-type: third-party`).
-  Chromium and the shell count a page as first-party only when it is under the listed domain. So a listed
+  For the bundled list Chromium counts a page as first-party only when it is under the listed domain. So a listed
   tracker subdomain of the page's own site (`metrics.news.example` on `www.news.example`) is blocked on
-  Chromium and loads on WebKit.
+  Chromium and loads on WebKit. Subscription rules on Chromium use Brave’s domain resolver.
 - **Popup windows.** A WebKit popup window keeps the lists its opener had when it opened.
 - **WebSockets.** Neither engine's check covers a WebSocket (`ws:`, `wss:`): CEF asks the request handler
   nothing of one, and the WebKit lists do not name the scheme.
@@ -166,8 +167,8 @@ then loads again, so what was blocked loads. Turning it on again blocks it again
   when its window closes), that a pause sends the paused sites alone, the provisional rules at launch, a
   download that is no list, and turning blocking and a downloaded list on and off. A fake network checks
   that a download is refused in the clear at any redirect, past five redirects, and past 20 MB.
-- `cargo test blocking` in `native/chromium` checks that the crate decides as the shell does, exceptions
-  and per-profile pauses included, and that a profile's request context gives every request, a worker's
+- `cargo test blocking` in `native/chromium` checks paths, resource types, request methods, frame origins,
+  exceptions and per-profile pauses, and that a profile's request context gives every request, a worker's
   too, the blocking handler. CI runs it (`rune.yaml`).
 - The Play tests `SiteControls.play.test.ts` and `SettingsJourneys.play.test.ts` cover the site toggle and
   its count, and Settings ▸ Privacy.
@@ -180,4 +181,5 @@ then loads again, so what was blocked loads. Turning it on again blocks it again
   check. It goes from another site through a redirect to the paused one, and checks that page ran no
   blocking scripts. With blocking on, the scripts and the fetch are
   blocked and the page rules apply. With the site paused, both load as written. Resuming blocks them again
-  (`checkContentBlocking` in `engine/trial/pages.ts`).
+  (`checkContentBlocking` in `engine/trial/pages.ts`). On Chromium the trial also checks
+  `/ads/cbr.js$script` against a script and a fetch of the same URL on the page's own host.

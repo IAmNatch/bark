@@ -717,16 +717,44 @@ pub(crate) fn elsewhere(disposition: WindowOpenDisposition) -> Option<&'static s
     }
 }
 
+fn resource_kind(resource: ResourceType) -> Option<&'static str> {
+    use ResourceType as R;
+    Some(match resource {
+        R::MAIN_FRAME | R::NAVIGATION_PRELOAD_MAIN_FRAME => return None,
+        R::SUB_FRAME | R::NAVIGATION_PRELOAD_SUB_FRAME => "subdocument",
+        R::SCRIPT | R::WORKER | R::SHARED_WORKER | R::SERVICE_WORKER => "script",
+        R::STYLESHEET => "stylesheet",
+        R::IMAGE | R::FAVICON => "image",
+        R::FONT_RESOURCE => "font",
+        R::OBJECT | R::PLUGIN_RESOURCE => "object",
+        R::MEDIA => "media",
+        R::XHR => "xhr",
+        R::PING => "ping",
+        R::CSP_REPORT => "csp_report",
+        _ => "other",
+    })
+}
+
 /// What blocking asks of a request: whether it is blocked, and for the page it was blocked in, that it was
 /// (`Blocked`). The page's address is its main frame's; a request no page makes (a Service Worker's, a
 /// shared worker's) is the worker's origin's.
-pub(crate) fn blocked(browser: Option<&mut Browser>, url: &str, initiator: &str, profile: &str) -> bool {
+fn blocked(
+    browser: Option<&mut Browser>,
+    request: &Request,
+    url: &str,
+    initiator: &str,
+    profile: &str,
+) -> bool {
+    let Some(kind) = resource_kind(request.resource_type()) else {
+        return false;
+    };
+    let method = CefString::from(&request.method()).to_string();
     let page = browser
         .as_ref()
         .and_then(|browser| browser.main_frame())
         .map(|frame| CefString::from(&frame.url()).to_string())
         .unwrap_or_else(|| initiator.to_owned());
-    if !blocking::blocks(url, &page, profile) {
+    if !blocking::blocks(url, &page, profile, initiator, kind, &method) {
         return false;
     }
     if let Some(browser) = browser {
@@ -764,11 +792,8 @@ wrap_resource_request_handler! {
             let Some(request) = request else {
                 return ReturnValue::CONTINUE;
             };
-            if request.resource_type() == ResourceType::MAIN_FRAME {
-                return ReturnValue::CONTINUE;
-            }
             let url = CefString::from(&request.url()).to_string();
-            if blocked(browser, &url, &self.initiator, &self.profile) {
+            if blocked(browser, request, &url, &self.initiator, &self.profile) {
                 ReturnValue::CANCEL
             } else {
                 ReturnValue::CONTINUE
@@ -789,11 +814,7 @@ wrap_resource_request_handler! {
                 return;
             };
             let url = new_url.to_string();
-            // A main frame's redirect is the page's own navigation, which the rules never block.
-            if request.resource_type() == ResourceType::MAIN_FRAME {
-                return;
-            }
-            if blocked(browser, &url, &self.initiator, &self.profile) {
+            if blocked(browser, request, &url, &self.initiator, &self.profile) {
                 *new_url = CefString::from(BLOCKED_REDIRECT);
             }
         }

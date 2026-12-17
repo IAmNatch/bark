@@ -1,5 +1,12 @@
 # Third-party notices for Bark's ad and tracker blocking
 
+## Chromium network matcher
+
+Bark uses Brave's [adblock-rust 0.13.7](https://crates.io/crates/adblock/0.13.7) under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
+The [unmodified source and license](https://crates.io/api/v1/crates/adblock/0.13.7/download)
+are available from crates.io.
+
 ## The bundled domain list
 
 `bundled-list.ts` is what Bark blocks with no list downloaded. `scripts/blocklist.ts` made it on 2026-12-16

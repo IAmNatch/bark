@@ -80,6 +80,16 @@ const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 	},
 	// Its resource request handler cancels what the rules block and says so (`bark-chromium`'s `blocking.rs`).
 	countsBlocked: true,
+	// The domain-only projection would lose paths and widen type-specific exceptions.
+	contentRules: ({ network, paused, pageScript, isolatedScript, provisional }) => ({
+		blocked: network?.bundled ?? [],
+		filters: network?.filters ?? "",
+		documents: network?.documents ?? [],
+		paused,
+		pageScript,
+		isolatedScript,
+		provisional,
+	}),
 	extensions: ({ options, handlers, root, request, createView, runFork }) => {
 		state.openers.set(options.profile, (url) => {
 			handlers.createTab(url, true)

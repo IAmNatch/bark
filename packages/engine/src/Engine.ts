@@ -1015,6 +1015,12 @@ export interface ContentException {
  * empty.
  */
 export interface ContentRules {
+	/** For native network matchers. Keep the bundled hosts separate from subscriptions with ABP options. */
+	readonly network?: {
+		readonly bundled: ReadonlyArray<string>
+		readonly filters: string
+		readonly documents: ReadonlyArray<string>
+	}
 	readonly blocked: ReadonlyArray<string>
 	readonly allowed: ReadonlyArray<string>
 	readonly exceptions: ReadonlyArray<ContentException>
