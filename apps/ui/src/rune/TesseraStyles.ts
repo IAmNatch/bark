@@ -316,11 +316,11 @@ function boxPart(n: Node, a: Attributes) {
 		})
 		const completion = n.attrs.get("data-completion")
 		if (completion) a.completion = completion
-		// The keys the screen asks of it: ⌃J/K/N/P and the arrows move its row (`fields.rs`), and Tab narrows
-		// while there is a scope to narrow to. It reports where it is, where an extension's popup hangs from.
+		// The keys the screen asks of it: ⌃J/K/N/P move its row (`fields.rs`, which then keeps them from the
+		// field's own editing), the arrows do, and Tab narrows while there is a scope to narrow to. A field
+		// taking ⌃ chords reports where it is, where an extension's popup hangs from.
 		const keys = n.attrs.get("data-keys")?.split(" ") ?? []
-		if (keys.some((key) => key.startsWith("ctrl+") || key === "ArrowDown"))
-			Object.assign(a, { palette: "1", anchor: "1" })
+		if (keys.some((key) => key.startsWith("ctrl+"))) Object.assign(a, { palette: "1", anchor: "1" })
 		if (keys.includes("ArrowDown")) a.navigate = "1"
 		if (keys.includes("Tab")) a.scope = "1"
 		return

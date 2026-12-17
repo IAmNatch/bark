@@ -9,6 +9,7 @@ import type { Html } from "@effect/ui/html"
 import type { UI } from "@mapletechlabs/tessera"
 import * as Revisions from "@mapletechlabs/tessera/native/revisions"
 import { Schema } from "effect"
+import { steppedChoice } from "../SheetControls.ts"
 import { extensions } from "./extensions.ts"
 
 /** A listener on one of a primitive's parts: the host's payload in, whether it dispatched. */
@@ -267,9 +268,14 @@ const searchField: Make = (kit, key) => {
 			} else kit.append(outer, child, ref)
 			return true
 		},
-		// Beside a listbox it is its combobox: the listbox under its nearest ancestor that has one.
+		// Beside a listbox it is its combobox: the listbox under its nearest ancestor that has one, short of
+		// its own sheet's edge, so another sheet's list (a closed palette's) is never its.
 		sync: () => {
-			const mine = [...kit.ancestors(outer)]
+			const sheets = new Set<typeof outer>()
+			for (const each of kit.primitives()) if (each.key === "sheet") sheets.add(each.outer)
+			const above = [...kit.ancestors(outer)]
+			const edge = above.findIndex((each) => sheets.has(each))
+			const mine = edge < 0 ? above : above.slice(0, edge + 1)
 			let found: { depth: number; list: Primitive<typeof outer> } | undefined
 			for (const each of kit.primitives()) {
 				if (each.listbox?.() === undefined) continue
@@ -531,18 +537,21 @@ const box =
 /** A button: its icon, then its label, which names it either way. */
 const button: Make = (kit, key) => {
 	const outer = kit.el("button", { "data-ts": key, type: "button" })
-	const label = kit.text("")
 	let icon: typeof outer | undefined
 	let words = ""
 	let iconOnly = false
 	// Its words, or none: an icon-only button holds no text node, which a host would draw as an empty run.
-	let shown = false
+	// Words that come back get a new node, as a host may keep what it knew of a removed one.
+	let label: typeof outer | undefined
 	const drawn = () => {
 		const text = iconOnly ? "" : words
-		kit.setText(label, text)
-		if (text === "" && shown) kit.remove(label)
-		else if (text !== "" && !shown) kit.append(outer, label)
-		shown = text !== ""
+		if (text === "") {
+			if (label !== undefined) kit.remove(label)
+			label = undefined
+		} else if (label === undefined) {
+			label = kit.text(text)
+			kit.append(outer, label)
+		} else kit.setText(label, text)
 	}
 	const self: Primitive<typeof outer> = {
 		key,
@@ -559,6 +568,7 @@ const button: Make = (kit, key) => {
 			} else if (name === "icon") {
 				if (icon !== undefined) kit.remove(icon)
 				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
+				// Before its words, or last while it has none.
 				if (icon !== undefined) kit.append(outer, icon, label)
 			} else if (name === "iconOnly") {
 				iconOnly = value === true
@@ -637,17 +647,38 @@ const choiceGroup: Make = (kit, key) => {
 						click: (_payload, onMessage) =>
 							kit.fire(self, "change", { selected: [each.value] }, onMessage),
 						mousedown: () => false,
+						// The arrows step the pick round the group, as a radio group's do.
+						keydown: (payload, onMessage) => {
+							const decoded = decodeKey(payload)
+							if (decoded._tag === "None") return false
+							const values = options.map((option) => option.value)
+							const next = steppedChoice(
+								values,
+								values.find((value) => selected.has(value)) ?? each.value,
+								decoded.value.key,
+							)
+							if (next === undefined) return false
+							const taken =
+								onMessage === undefined
+									? undefined
+									: (eventOptions: View.EventOptions) =>
+											onMessage({ ...eventOptions, preventDefault: true })
+							return kit.fire(self, "change", { selected: [next] }, taken)
+						},
 					},
-					HOLD_FOCUS,
+					{ ...HOLD_FOCUS, keydown: { preventDefault: true } },
 				)
 				kit.append(choices, choice)
 				return { value: each.value, node: choice }
 			})
 		}
+		// One Tab stop for the group: the pick, or the first choice while nothing is picked.
+		const stop = options.find((each) => selected.has(each.value))?.value ?? options[0]?.value
 		for (const [at, each] of options.entries()) {
 			const choice = drawn[at]?.node
 			if (choice === undefined) continue
 			const on = selected.has(each.value)
+			kit.attr(choice, "tabindex", each.value === stop ? "0" : "-1")
 			kit.attr(choice, "aria-checked", on ? "true" : "false")
 			kit.attr(choice, "data-selected", on ? "" : undefined)
 		}
@@ -687,7 +718,17 @@ const emptyState: Make = (kit, key) => {
 const slot: Make = (kit, key, props) => {
 	const name = textOf(props.name)
 	const outer = kit.el("div", { "data-ts": key, "data-ts-slot": name })
-	return { key, outer, content: outer, slot: name, events: undefined, set: () => {} }
+	// What an item offers is reached by the pointer and its shortcut, not by Tab: each row's button would
+	// otherwise be a stop, hidden ones too.
+	const place =
+		name === "actions"
+			? (child: typeof outer, ref: typeof outer | undefined) => {
+					kit.append(outer, child, ref)
+					kit.attr(child, "tabindex", "-1")
+					return true
+				}
+			: undefined
+	return { key, outer, content: outer, slot: name, events: undefined, set: () => {}, place }
 }
 
 /**
