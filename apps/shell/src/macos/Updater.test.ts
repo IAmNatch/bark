@@ -31,7 +31,7 @@ const install = (bark: number, update: string, app: string, held?: { dir: string
  */
 const appWithStandIn = (root: string) => {
 	const app = join(root, "Applications", "Bark.app")
-	const binary = join(app, "Contents", "MacOS", "bark-rune")
+	const binary = join(app, "Contents", "MacOS", "Bark")
 	const dir = join(root, "Handoff")
 	mkdirSync(join(app, "Contents", "MacOS"), { recursive: true })
 	mkdirSync(dir)

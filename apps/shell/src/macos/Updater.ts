@@ -377,7 +377,7 @@ export const MacUpdater = Layer.effect(
 								return yield* fs.remove(HANDOFF_DIR, { recursive: true, force: true })
 							// Apart from Bark, which it outlives; it is the shown frame's until the new Bark has drawn.
 							const holding = spawn(
-								join(app, "Contents", "MacOS", "bark-rune"),
+								join(app, "Contents", "MacOS", "Bark"),
 								["--hold", HANDOFF_DIR],
 								{
 									detached: true,

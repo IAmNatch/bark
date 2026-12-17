@@ -8,8 +8,8 @@ import { join } from "node:path"
 
 export const appBundle = /^(.+\.app)\/Contents\/Resources\/app$/.exec(appDirectory)?.[1]
 
-/** The native process: `Contents/MacOS/bark-rune` in the app, `dist/rune/release/bark-rune` in the workspace. */
+/** The native process: `Contents/MacOS/Bark` in the app, `dist/rune/release/bark-rune` in the workspace. */
 export const nativeBinary =
 	appBundle === undefined
 		? join(appDirectory, "release/bark-rune")
-		: join(appBundle, "Contents", "MacOS", "bark-rune")
+		: join(appBundle, "Contents", "MacOS", "Bark")

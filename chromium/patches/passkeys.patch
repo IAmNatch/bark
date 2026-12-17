@@ -1,0 +1,182 @@
+Bark: support real passkeys and web-modal dialogs in embedded macOS Chromium windows.
+Positions macOS ModalType::kChild web-modal dialogs in screen coordinates when hosted by an
+embedder's AppKit window, attaches them as AppKit child windows of that NSWindow so they stay
+above and move with it, and sets Chrome's Touch ID keychain access group to match Bark.app's
+signed keychain-access-groups entitlement (S6GNBR7Z39.dev.bark.browser.webauthn).
+
+Upstream-Status: Inappropriate (Bark macOS AppKit embedder window parenting and Bark keychain group)
+Owner: bark-chromium
+Remove-When: CEF hosts macOS web-modal dialogs over external AppKit windows and reads the Touch ID keychain group from the host app's entitlements
+
+diff --git a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+--- a/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
++++ b/chrome/browser/webauthn/chrome_web_authentication_delegate.cc
+@@ -391,8 +391,9 @@
+ ChromeWebAuthenticationDelegate::TouchIdAuthenticatorConfig
+ ChromeWebAuthenticationDelegate::TouchIdAuthenticatorConfigForProfile(
+     Profile* profile) {
+-  constexpr char kKeychainAccessGroup[] =
+-      MAC_TEAM_IDENTIFIER_STRING "." MAC_BUNDLE_IDENTIFIER_STRING ".webauthn";
++  // Bark: match the keychain-access-groups entitlement Bark.app and bark-rune
++  // are signed with (apps/shell/macos/Bark.provisionprofile, scripts/pack-rune.sh).
++  constexpr char kKeychainAccessGroup[] = "S6GNBR7Z39.dev.bark.browser.webauthn";
+ 
+   std::string metadata_secret = profile->GetPrefs()->GetString(
+       webauthn::pref_names::kWebAuthnTouchIdMetadataSecretPrefName);
+diff --git a/components/constrained_window/constrained_window_views.cc b/components/constrained_window/constrained_window_views.cc
+--- a/components/constrained_window/constrained_window_views.cc
++++ b/components/constrained_window/constrained_window_views.cc
+@@ -162,7 +162,16 @@
+   // ConstrainedWindowSheetController instance.
+   if (!host_widget) {
+ #if BUILDFLAG(IS_MAC)
+-    widget->SetSize(size);
++    // Bark: web-modal dialogs (ModalType::kChild) hosted in an embedder's
++    // AppKit window are positioned in screen coordinates by the host rather
++    // than by Cocoa's sheet controller.
++    if (widget->widget_delegate() &&
++        widget->widget_delegate()->GetModalType() ==
++            ui::mojom::ModalType::kChild) {
++      widget->SetBounds(gfx::Rect(dialog_host->GetDialogPosition(size), size));
++    } else {
++      widget->SetSize(size);
++    }
+ #elif BUILDFLAG(IS_POSIX)
+     // Set the bounds here instead of relying on the default behavior of
+     // DesktopWindowTreeHostPlatform::CenterWindow which incorrectly centers
+diff --git a/ui/views/widget/native_widget_mac.mm b/ui/views/widget/native_widget_mac.mm
+--- a/ui/views/widget/native_widget_mac.mm
++++ b/ui/views/widget/native_widget_mac.mm
+@@ -8,6 +8,7 @@
+ #import <Cocoa/Cocoa.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ 
++#include <map>
+ #include <optional>
+ #include <utility>
+ #include <vector>
+@@ -136,6 +137,53 @@
+   }
+ };
+ 
++// Bark: when a views::Widget (such as a web-modal dialog) is parented to an
++// embedder's AppKit NSView that has no NativeWidgetMacNSWindowHost, remember
++// its NSWindow weakly so the dialog attaches as an AppKit child window above it
++// and moves with it.
++struct ExternalParentWindow {
++  NSWindow* __weak window = nil;
++};
++
++std::map<const NativeWidgetMac*, ExternalParentWindow>&
++ExternalParentWindows() {
++  static base::NoDestructor<
++      std::map<const NativeWidgetMac*, ExternalParentWindow>>
++      parents;
++  return *parents;
++}
++
++void DetachExternalParent(NativeWidgetMac* widget) {
++  if (!widget || !ExternalParentWindows().contains(widget) ||
++      !widget->GetNativeWindow()) {
++    return;
++  }
++  NSWindow* dialog_window = widget->GetNativeWindow().GetNativeNSWindow();
++  if (dialog_window && dialog_window.parentWindow) {
++    [dialog_window.parentWindow removeChildWindow:dialog_window];
++  }
++}
++
++void AttachExternalParentIfVisible(NativeWidgetMac* widget) {
++  auto it = ExternalParentWindows().find(widget);
++  if (it == ExternalParentWindows().end()) {
++    return;
++  }
++  NSWindow* parent_window = it->second.window;
++  NSWindow* dialog_window = widget->GetNativeWindow().GetNativeNSWindow();
++  if (!parent_window || !dialog_window || ![parent_window isVisible] ||
++      ![dialog_window isVisible]) {
++    return;
++  }
++  if (dialog_window.parentWindow &&
++      dialog_window.parentWindow != parent_window) {
++    [dialog_window.parentWindow removeChildWindow:dialog_window];
++  }
++  if (dialog_window.parentWindow != parent_window) {
++    [parent_window addChildWindow:dialog_window ordered:NSWindowAbove];
++  }
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ // NativeWidgetMac:
+ 
+@@ -146,6 +192,8 @@
+       ns_window_host_(new NativeWidgetMacNSWindowHost(this)) {}
+ 
+ NativeWidgetMac::~NativeWidgetMac() {
++  DetachExternalParent(this);
++  ExternalParentWindows().erase(this);
+   if (ownership_ == Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET) {
+     owned_delegate_.reset();
+   } else {
+@@ -327,6 +375,11 @@
+   }
+ 
+   ns_window_host_->SetParent(parent_host);
++  if (!parent_host && params.parent) {
++    if (NSWindow* external_parent = params.parent.GetNativeNSView().window) {
++      ExternalParentWindows()[this].window = external_parent;
++    }
++  }
+   ns_window_host_->InitWindow(params,
+                               ConvertBoundsToScreenIfNeeded(params.bounds));
+ 
+@@ -419,6 +472,18 @@
+   }
+ 
+   child_window_host->SetParent(new_parent_window_host);
++  if (NativeWidgetMac* child_widget = child_window_host->native_widget_mac()) {
++    if (new_parent_window_host) {
++      ExternalParentWindows().erase(child_widget);
++    } else if (new_parent && new_parent.GetNativeNSView().window) {
++      ExternalParentWindows()[child_widget].window =
++          new_parent.GetNativeNSView().window;
++      AttachExternalParentIfVisible(child_widget);
++    } else {
++      DetachExternalParent(child_widget);
++      ExternalParentWindows().erase(child_widget);
++    }
++  }
+ 
+   // And now, notify them that they have a brand new parent.
+   for (Widget* widget : widgets) {
+@@ -755,12 +820,14 @@
+ }
+ 
+ void NativeWidgetMac::Close() {
++  DetachExternalParent(this);
+   if (GetNSWindowMojo()) {
+     GetNSWindowMojo()->CloseWindow();
+   }
+ }
+ 
+ void NativeWidgetMac::CloseNow() {
++  DetachExternalParent(this);
+   if (ns_window_host_) {
+     ns_window_host_->CloseWindowNow();
+   }
+@@ -799,6 +866,7 @@
+                        : WindowVisibilityState::kShowInactive;
+   }
+   GetNSWindowHost()->SetVisibilityState(window_state);
++  AttachExternalParentIfVisible(this);
+ 
+   // Ignore the SetInitialFocus() result. BridgedContentView should get
+   // firstResponder status regardless.
+@@ -809,6 +877,7 @@
+   if (!GetNSWindowHost()) {
+     return;
+   }
++  DetachExternalParent(this);
+   GetNSWindowHost()->SetVisibilityState(WindowVisibilityState::kHideWindow);
+ }
+ 

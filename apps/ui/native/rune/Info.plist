@@ -8,5 +8,7 @@
 	<string>A website you visit in Bark wants to use your camera.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>A website you visit in Bark wants to use your microphone.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A website you visit in Bark wants to use Bluetooth to sign in with a passkey on another device.</string>
 </dict>
 </plist>

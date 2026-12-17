@@ -64,6 +64,7 @@ unsafe extern "C" {
     fn bark_listen_links();
     fn bark_headless();
     fn bark_own_app() -> i32;
+    fn bark_launch() -> !;
 }
 
 /// Whether this run is headless (`BARK_HEADLESS=1`, `Headless.swift`): a smoke run, a test or an agent's,
@@ -2084,9 +2085,25 @@ fn main() {
     #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--ask") {
         let message = CString::new(std::env::args().nth(2).unwrap_or_default()).unwrap_or_default();
-        // SAFETY: Swift reads the string synchronously, on this, the main thread.
+        // SAFETY: Swift reads the string synchronously, on this, the main thread, and runs the app.
         println!("{}", unsafe { bark_ask_now(message.as_ptr()) });
         return;
+    }
+    // Installed Bark.app's single bundle executable (`Contents/MacOS/Bark`): when opened by macOS
+    // directly (without `BARK_RUNE_NATIVE=1` from `bark-shell`), run the launcher (`Launcher.swift`)
+    // so AMFI associates `Contents/embedded.provisionprofile` with the Rune/Chromium process itself.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("BARK_RUNE_NATIVE").is_none()
+        && std::env::current_exe()
+            .ok()
+            .and_then(|exe| {
+                exe.parent()
+                    .map(|dir| dir.join("../Resources/app/bark-shell").exists())
+            })
+            .unwrap_or(false)
+    {
+        // SAFETY: on the main thread before AppKit starts; never returns.
+        unsafe { bark_launch() };
     }
     // Rune ends the process without unwinding (`fast_exit`): Chromium closes its pages and shuts down
     // last, when it was started.
