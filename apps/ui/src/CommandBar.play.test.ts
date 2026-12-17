@@ -508,3 +508,62 @@ it("never asks for suggestions in the Private profile", () =>
 			expect(shell.sent).toEqual([])
 		}),
 	))
+
+it("leaves an empty field empty on Backspace once its scope is gone", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.expect(pill("Tabs")).toExist()
+			yield* play.keydown(field, "Escape")
+			yield* play.expect(pill("Tabs")).toBeAbsent()
+			yield* play.expect(field).toHaveValue("")
+			// No scope to leave: what was typed before the scope does not come back.
+			yield* play.keydown(field, "Backspace")
+			yield* play.expectIgnored()
+			yield* play.expect(field).toHaveValue("")
+		}),
+	))
+
+it("picks the highlighted row with Return under any modifier", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			yield* play.type(field, "%")
+			yield* play.keydown(field, "Tab")
+			yield* play.type(field, "notes")
+			yield* play.expect(highlighted("Old notes")).toExist()
+			yield* play.keydown(field, "Enter", { meta: true })
+			expect(shell.sent).toContainEqual({ _tag: "SelectTab", id: "1" })
+		}),
+	))
+
+it("gives a row that changes from a page to a search the search's glyph", () =>
+	run(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mount
+			yield* shell.state(browser())
+			// With nothing typed the first row is a tab, under its letter's tile.
+			yield* play
+				.expect(
+					Locator.inside(
+						Locator.attr("aria-selected", "true"),
+						Locator.attr("class", "favicon placeholder"),
+					),
+				)
+				.toExist()
+			yield* play.type(field, "zzzzqq")
+			yield* play.expect(highlighted("zzzzqq")).toExist()
+			yield* play
+				.expect(
+					Locator.inside(
+						Locator.attr("aria-selected", "true"),
+						Locator.attr("class", "favicon placeholder"),
+					),
+				)
+				.toBeAbsent()
+		}),
+	))

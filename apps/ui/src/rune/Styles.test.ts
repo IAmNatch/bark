@@ -276,7 +276,7 @@ it("hands colour and font down and records which of them a part did not set itse
 	expect(compute(part("icon-button", "button"), app).inherited).not.toContain("color")
 })
 
-it("sizes the mod chrome from the web rules: header, rows, sign-in, toolbar strip, command and window", () => {
+it("sizes the mod chrome from the web rules: header, rows, sign-in, toolbar strip and window", () => {
 	const compute = compileStyles(styleEnvironment(null))
 	const part = (name: string, tag = "div", extra: ReadonlyArray<readonly [string, string]> = []) => ({
 		tag,
@@ -329,28 +329,12 @@ it("sizes the mod chrome from the web rules: header, rows, sign-in, toolbar stri
 	expect(expand.attrs.width).toBeUndefined()
 	expect(compute(part("icon icon-chevron-down", "span"), expand).attrs.width).toBe("13")
 
-	const command = compute(part("mod-command-header"))
-	expect(command.attrs).toMatchObject({ "padding-left": "12", ruleBottom: "ink-line" })
-	expect(compute(part("icon icon-chevron-left", "span"), command).attrs).toMatchObject({
-		width: "12",
-		color: "ink-muted",
-	})
-	expect(compute(part("", "strong"), command).attrs).toMatchObject({ weight: "700", shrink: "1" })
-	expect(compute(part("mod-command-owner", "span"), command).attrs).toMatchObject({
-		color: "ink-muted",
-		shrink: "1",
-	})
 	expect(compute(part("mod-titlebar")).attrs).toMatchObject({
 		height: "44",
 		"padding-left": "84",
 		size: "12",
 		weight: "600",
 		drag: "drag",
-	})
-	expect(compute(part("new-tab-mods")).attrs).toMatchObject({
-		ruleTop: "ink-line",
-		maxHeight: "185",
-		scroll: "1",
 	})
 })
 

@@ -446,7 +446,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			Effect.gen(function* () {
 				browser.run(ShellCommand.cases.CloseOverlay.make({}))
 				yield* until(
-					() => browser.state().overlay === null && overlay.find("palette-input") === undefined,
+					() =>
+						browser.state().overlay === null &&
+						overlay.find("ts-searchField-input") === undefined,
 				)
 			})
 		const shortcut = (key: string, code: number, modifiers = "⌘") =>
@@ -506,7 +508,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			if (focused?.id !== String(field) && !(focused?.role === "AXStaticText" && focused.selected))
 				throw new Error("Neither the palette's field nor its highlighted row is focused")
 			now.part(surface, overlay.find("Results"), { role: "AXList", name: "Results" })
-			if (!nameOf(now.part(surface, overlay.find("palette-row"), { role: "AXStaticText" })))
+			if (!nameOf(now.part(surface, overlay.find("ts-item-control"), { role: "AXStaticText" })))
 				throw new Error("A palette row has no name")
 		})
 		yield* act(field, "value", "ax.test")
