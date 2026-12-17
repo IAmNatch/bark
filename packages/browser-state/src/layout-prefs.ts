@@ -2,8 +2,8 @@
  * What the user chose about the window's layout and its settings, kept across launches in `layout.json`
  * (`saved.ts`): the sidebar's width and whether it shows, where the address bar is, how solid the window
  * is, whether ⌘Q asks, how eagerly tabs sleep, where the address field searches and the keywords that
- * search a site, whether the drawn window buttons show, the Dock's icon, and whether sites set to Auto are
- * darkened in Dark appearance.
+ * search a site, whether the drawn window buttons show, the Dock's icon, whether sites set to Auto are
+ * darkened in Dark appearance, and what the "Bark updated!" card needs to know.
  */
 import {
 	type AddressBarPlace,
@@ -47,6 +47,15 @@ export interface LayoutPrefs {
 	readonly darkenInDarkAppearance: boolean
 	/** Whether the tip that ⌘S shows the sidebar was shown, the first time a drag of its edge hid it. */
 	readonly sidebarTipShown: boolean
+	/**
+	 * The release Bark last launched as, so a launch of a newer one knows it was updated; `null` before a
+	 * release has run here.
+	 */
+	readonly ranVersion: string | null
+	/** The version the "Bark updated!" card announces, until its ✕ is pressed, or `null`. */
+	readonly updatedCard: string | null
+	/** Whether the card's Star on GitHub row was pressed, after which no card asks again. */
+	readonly starAsked: boolean
 }
 
 /** Whether two search engines search in the same place. */
@@ -75,7 +84,10 @@ const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.windowButtonsShown === b.windowButtonsShown &&
 	a.appIcon === b.appIcon &&
 	a.darkenInDarkAppearance === b.darkenInDarkAppearance &&
-	a.sidebarTipShown === b.sidebarTipShown
+	a.sidebarTipShown === b.sidebarTipShown &&
+	a.ranVersion === b.ranVersion &&
+	a.updatedCard === b.updatedCard &&
+	a.starAsked === b.starAsked
 
 /** The prefs with `patch` applied, or `undefined` when it changes none of them. */
 export const changedLayout = (prefs: LayoutPrefs, patch: Partial<LayoutPrefs>): LayoutPrefs | undefined => {

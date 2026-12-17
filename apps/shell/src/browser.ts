@@ -198,6 +198,7 @@ import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
+import { launchedAs, updatedCardOf, updatedCardUrl } from "./updates.ts"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
 import { exitPageFullScreen, togglePictureInPicture } from "./media.ts"
@@ -1571,6 +1572,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			defaultBrowser,
 			defaultBrowserRoute: desktop.defaultBrowserRoute,
 			update: updater.state(),
+			updatedCard: updatedCardOf(prefs()),
 			betaUpdates: prefs().betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
@@ -1803,6 +1805,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			write(profilesFile, encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)))
 
 		const saveLayout = () => write(layoutFile, savedLayout.write(prefs()))
+
+		// A launch of a newer release than last ran here says so, as Arc's "Arc updated!" card does.
+		const launched = changedLayout(prefs(), launchedAs(prefs(), desktop.version))
+		if (launched !== undefined) {
+			layoutPrefs.set(launched)
+			saveLayout()
+		}
 
 		/**
 		 * Applies `patch` to the layout and, when it changed anything, sends the UI the state and saves it;
@@ -4584,6 +4593,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				OpenFolderPreview: ({ id, anchor }) => openFolderPreview(id, anchor),
 				TakeOverlayKeyboard: takeOverlayKeyboard,
 				StopAgents: stopAgents,
+				DismissUpdatedCard: () => {
+					changeLayout({ updatedCard: null })
+				},
+				// Opened as an address typed in a new tab is, so a route to a profile takes it there.
+				OpenUpdatedCardRow: ({ row }) => {
+					const card = prefs().updatedCard
+					if (card === null) return
+					linkRouting.openInput(updatedCardUrl(row, card))
+					if (row === "Star") changeLayout({ starAsked: true })
+				},
 				ToggleGroupCollapsed: ({ id }) => groups.toggleCollapsed(id),
 				CloseGroup: ({ id }) => groups.closeGroup(id, true),
 				SaveMod: ({ profile: id, manifest }) => {

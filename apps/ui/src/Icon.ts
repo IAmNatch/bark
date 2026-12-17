@@ -79,6 +79,12 @@ export type Glyph =
 	| "private"
 	| "chat"
 	| "slash"
+	| "heart"
+	| "update-heart-rim"
+	| "update-arrow-strip"
+	| "heart-ring"
+	| "twinkle"
+	| "arrow-right"
 
 export const Icon = <M>(h: Html.H<M>, glyph: Glyph) =>
 	h.span.class("icon", `icon-${glyph}`).attr("aria-hidden", "true")

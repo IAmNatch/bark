@@ -43,6 +43,8 @@ import {
 	type TabGroup,
 	TabId,
 	TabZone,
+	type UpdatedCard,
+	type UpdatedCardRow,
 	type UpdateState,
 	updateShown,
 } from "@bark/protocol"
@@ -972,7 +974,7 @@ const Sidebar = (h: H, model: AppModel) => {
 				),
 		),
 		AgentBar(h, model),
-		browser !== null && UpdateBar(h, browser.update),
+		browser !== null && (UpdateBar(h, browser.update) ?? UpdatedCardView(h, browser.updatedCard)),
 		browser !== null &&
 			browser.nowPlaying.length > 0 &&
 			MediaPlayers(h, {
@@ -1049,8 +1051,9 @@ const AgentBar = (h: H, model: AppModel) => {
 }
 
 /**
- * Bark's update, as Arc shows it at the sidebar's foot: Restart to Update once one is downloaded, and how
- * a check the user asked for goes. A quiet check shows nothing until its update is ready.
+ * Bark's update, as Arc shows it at the sidebar's foot: once one is downloaded, Arc's card that restarts
+ * into it ("An update is ready!" by a heart with a download arrow cut out of it), and how a check the user
+ * asked for goes. A quiet check shows nothing until its update is ready.
  */
 const UpdateBar = (h: H, update: UpdateState) => {
 	const shown = updateShown(update)
@@ -1069,17 +1072,86 @@ const UpdateBar = (h: H, update: UpdateState) => {
 			Failed: ({ message }) => line(null, message, "failed"),
 			Ready: ({ version }) =>
 				h.button
-					.class("update-bar", "ready")
-					.attr("title", `Restart Bark to update to ${version}`)
+					.class("update-card", "ready")
+					.attrs({
+						title: `Restart Bark to update to ${version}`,
+						"aria-label": `Restart to Update to ${version}`,
+					})
 					.on("click", AppMessage.ClickedRestartToUpdate())
 					.children(
-						Icon(h, "sparkle"),
-						h.span.class("update-label").children("Restart to Update"),
-						h.span.class("update-version").children(version),
+						h.div
+							.class("update-card-text")
+							.children(
+								h.span.class("update-card-title").children("An update is ready!"),
+								h.span.class("update-card-subtitle").children("Click to restart"),
+							),
+						// Arc's heart: a ripple grows from under its edge as the card comes in, and its arrow, cut
+						// out of it, lifts, dips and springs home, then again while the pointer is on the card.
+						// The arrow slides in a window of the heart, on a strip of the heart's colour.
+						h.span
+							.class("update-heart")
+							.attr("aria-hidden", "true")
+							.children(
+								Icon(h, "heart-ring"),
+								h.span
+									.class("update-heart-body")
+									.children(
+										Icon(h, "update-heart-rim"),
+										h.span
+											.class("update-arrow-window")
+											.children(Icon(h, "update-arrow-strip")),
+									),
+							),
 					),
 		}),
 	)
 }
+
+/** A row of the "Bark updated!" card: its glyph on a faint tile, and its words. */
+const UPDATED_ROWS = {
+	WhatsNew: { glyph: "heart", text: "What’s new" },
+	Star: { glyph: "star", text: "Star on GitHub" },
+} as const satisfies Record<UpdatedCardRow, { readonly glyph: Glyph; readonly text: string }>
+
+/** Arc's stars round the updated card's title, from its largest, each twinkling in its own turn. */
+const UPDATED_STARS = ["star-0", "star-1", "star-2", "star-3", "star-4"] as const
+
+/**
+ * Arc's card after an update, at the sidebar's foot once Bark relaunched into a newer version: "Bark
+ * updated!" with stars twinkling round it, its ✕, and a row each to the release's notes and to Bark's
+ * repository, each a link with an arrow. It pops in, and stays until the ✕ is pressed.
+ */
+const UpdatedCardView = (h: H, card: UpdatedCard | null) =>
+	card === null
+		? null
+		: h.div
+				.class("update-card", "updated")
+				.attrs({ role: "group", "aria-label": `Bark updated to ${card.version}` })
+				.children(
+					h.div.class("update-card-head").children(
+						h.span.class("update-card-name").children(
+							h.span.class("update-card-title").children("Bark updated!"),
+							UPDATED_STARS.map((star) =>
+								h.span.class("icon", "icon-twinkle", star).attr("aria-hidden", "true"),
+							),
+						),
+						h.button
+							.class("update-card-close")
+							.attrs({ title: "Dismiss", "aria-label": "Dismiss" })
+							.on("click", AppMessage.ClickedDismissUpdatedCard())
+							.children(Icon(h, "close")),
+					),
+					...card.rows.map((row) =>
+						h.button
+							.class("update-card-row")
+							.on("click", AppMessage.ClickedUpdatedCardRow({ row }))
+							.children(
+								h.span.class("update-card-tile").children(Icon(h, UPDATED_ROWS[row].glyph)),
+								h.span.class("update-card-label").children(UPDATED_ROWS[row].text),
+								Icon(h, "arrow-right"),
+							),
+					),
+				)
 
 /**
  * The pointer at the hidden sidebar's edge (`floating-sidebar.ts`). Bark's sidebar is on the left, so where
@@ -1457,6 +1529,9 @@ const AppNoDeps = AppDef.make({
 					),
 		ClickedStopAgents: ($) => $.run(send(ShellCommand.cases.StopAgents.make({}))),
 		ClickedRestartToUpdate: ($) => $.run(runAction("RestartToUpdate")),
+		ClickedDismissUpdatedCard: ($) => $.run(send(ShellCommand.cases.DismissUpdatedCard.make({}))),
+		ClickedUpdatedCardRow: ($, { row }) =>
+			$.run(send(ShellCommand.cases.OpenUpdatedCardRow.make({ row }))),
 		ClickedModCommand: ($, { profile, id, command }) =>
 			$.run(send(ShellCommand.cases.OpenModCommand.make({ profile, id, command, detach: false }))),
 		ClickedModProvider: ($, { profile, id, action }) =>

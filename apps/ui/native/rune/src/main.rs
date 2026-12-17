@@ -299,6 +299,10 @@ struct Tree {
     hot: Option<Id>,
     // The `leans` part the pointer is on, whose `hoverTurn` glyph is turned.
     leaning: Option<Id>,
+    // `bob` parts drawn anew, which play once from the next frame.
+    bobs: Vec<Id>,
+    // `bob` parts playing their once, and when it is over.
+    bobbing: HashMap<Id, f64>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -802,9 +806,7 @@ impl Tree {
         let class = item.tokens("class");
         let handles = item.tokens("events");
         let number = |k: &str| attr(k).and_then(|v| v.parse::<f32>().ok());
-        let ink = |k: &str| {
-            attr(k).map(|name| self.palette.get(name).map(String::as_str).unwrap_or(name))
-        };
+        let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
         let film = item.film(env.grain_scale);
@@ -928,12 +930,14 @@ impl Tree {
             && let Some(cache) = &self.images
         {
             let line = ink("line");
-            let rest = ink("color").unwrap_or_else(ink_text);
+            let rest = ink("color").unwrap_or_else(|| ink_text().to_owned());
             let width = number("width").unwrap_or(16.);
-            let drawn = self.glyph(cache, svg, width, rest, line);
+            let drawn = self.glyph(cache, svg, width, &rest, line.as_deref());
             // `:hover { color }` reaches a glyph as its other ink, shown while its group is hovered.
             let inked = match ink("hoverColor").filter(|over| *over != rest) {
-                Some(over) => shell::crossfade(&drawn, &self.glyph(cache, svg, width, over, line)),
+                Some(over) => {
+                    shell::crossfade(&drawn, &self.glyph(cache, svg, width, &over, line.as_deref()))
+                }
                 None => col().pixels(&drawn),
             };
             // `hoverTurn`: it leans so many degrees while the pointer is on the `leans` part it
@@ -1341,6 +1345,9 @@ impl Tree {
         };
         if !env.reduced_motion && attr("reload").is_some() {
             el = motion::turned(el, self.turning.contains(&id));
+        }
+        if !env.reduced_motion && let Some(degrees) = number("tilt") {
+            el = motion::tilted(el, degrees, self.turning.contains(&id));
         }
         if attr("glyph").is_some() {
             el = el.a11y_hidden()

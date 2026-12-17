@@ -1,8 +1,20 @@
 # Updates
 
 As in Arc, Bark updates itself without asking. Half a minute after launch and every four hours it looks
-for a newer release, quietly, and downloads it; then **Restart to Update**, with the new version, waits at
-the sidebar's foot. Click it to relaunch into the update, or leave it: the update installs when Bark quits.
+for a newer release, quietly, and downloads it; then Arc's card waits at the sidebar's foot: **An update is
+ready!**, **Click to restart**, by a heart with a download arrow cut out of it, which pops in as a ripple
+grows from its edge. Both cards are Arc's: white fading across the theme, their words and glyphs in the
+theme's own hue. Click it to relaunch into the
+update (as **Restart to Update** in the Bark menu and the palette does), or leave it: the update installs
+when Bark quits.
+
+The first launch of a newer release shows Arc's other card there: **Bark updated!**, with stars twinkling round it,
+**What's new** (the release's notes on bark-releases) and **Star on GitHub** (Bark's repository). Both open
+in a new tab, as an address typed there would, so a route in Air Traffic Control can send them to another
+profile. Star on GitHub goes from the card once pressed, and no later card asks again. The card stays until
+its ✕ is pressed, or the next update's replaces it; a downloaded update's card takes its place meanwhile.
+Bark keeps the version it last ran as in `layout.json` to know, so a new install shows no card, and the first
+release that keeps it tells a Bark that was already installed it was updated.
 **Check for Updates…** (the Bark menu or the palette) looks at once and says at the sidebar's foot how it
 went: checking, downloading, up to date (with the version running), or what went wrong. A quiet check that
 fails says nothing and tries again later.

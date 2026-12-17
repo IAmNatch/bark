@@ -1,6 +1,6 @@
 /**
- * The sidebar's foot (`App.ts`, `app/Media.ts`): the agent's bar, the update's line, the media players
- * and the bottom bar, a recipe for each part.
+ * The sidebar's foot (`App.ts`, `app/Media.ts`): the agent's bar, the update's line and cards, the media
+ * players and the bottom bar, a recipe for each part.
  * `Styles.ts` adds the recipes to its own and calls `styleFoot` and `dressFoot` for each part.
  */
 import type { ShellStyle } from "./Styles.ts"
@@ -76,7 +76,31 @@ export const footRecipes = {
 		size: 12,
 	},
 	"update-label": { expand: true },
-	"update-version": { foreground: "muted", weight: 400, numeric: "tabular" },
+	// Arc's update cards (`ARC_CARD` paints them), 11 round over the theme.
+	"update-card": { margin: [4, 0, 4, 0], radius: 11 },
+	// "An update is ready!" 11.5 down and "Click to restart" 30.5 down, 10 in; the heart 10 from the right.
+	"update-card-text": { expand: true, gap: 2 },
+	"update-card-title": { size: 13, weight: 600, leading: 17 / 13 },
+	"update-card-subtitle": { size: 11, leading: 15 / 11 },
+	"update-heart": { width: 40, height: 37 },
+	"update-heart-body": { width: 40, height: 37 },
+	// "Bark updated!" centred 18.5 down, 12 in, and the ✕ 17 from the right; then the rows, centred
+	// 49.4 down and 31.7 apart, which make Arc's card 102 tall with two.
+	"update-card-head": { layout: "row", height: 34.4, inset: [2.6, 7, 0, 12], justify: "between" },
+	"update-card-name": { layout: "row" },
+	"update-card-close": { ...button, width: 22, height: 22, radius: 11 },
+	// The row is the link: a 21 tile 8.6 in, the words 38 in, then the arrow.
+	"update-card-row": {
+		layout: "row",
+		height: 30,
+		gap: 8.4,
+		inset: [0, 8, 0, 4.6],
+		margin: [0, 4, 1.7, 4],
+		radius: 7,
+		size: 13,
+		weight: 500,
+	},
+	"update-card-tile": { layout: "row", width: 21, height: 21, radius: 5, justify: "center" },
 	"media-stack": { margin: [4, 0, 4, 0] },
 	// The head, the timeline and the controls, 40, 14 and 30 tall, inside 10 of padding.
 	"media-player": { gap: 6, padding: 10, height: 116, radius: 12, shadow: "card" },
@@ -122,16 +146,19 @@ export const styleFoot = ({ tag, has, inside, closest }: Part, recipe: Recipe) =
 	// A sidebar under 212 (`.narrow-sidebar`) has no room for the track buttons under the card's middle
 	// and mute at its edge: they give mute its room instead.
 	if (has("media-controls") && closest("narrow-sidebar", 16)) recipe.inset = [0, 34, 0, 0]
-	// `.update-bar.ready`: Restart to Update is a card to press.
-	if (has("update-bar") && has("ready"))
+	// `.update-card.ready`: the whole card is the button that restarts into the update.
+	if (has("update-card") && has("ready"))
 		Object.assign(recipe, {
-			background: "card",
-			shadow: "card",
-			foreground: "text",
-			weight: 600,
-			hover: "hover",
-			press: "pressed",
+			layout: "row",
+			height: 56,
+			gap: 6,
+			inset: [0, 10, 0, 10],
 		} satisfies ShellStyle)
+	if (has("update-card") && has("updated"))
+		Object.assign(recipe, { inset: [0, 0, 4.2, 0] } satisfies ShellStyle)
+	// The updated card's title is Arc's, a size up and lighter than the ready card's.
+	if (has("update-card-title") && closest("update-card-head", 2))
+		Object.assign(recipe, { size: 14, weight: 500 })
 	if (has("update-bar") && has("failed")) recipe.inset = [7, 10, 7, 10]
 	if (has("media-button") && has("primary"))
 		Object.assign(recipe, { width: 30, radius: 15, foreground: "text" })
@@ -166,6 +193,50 @@ export const footContext = ({ has, inside }: Part): string | undefined => {
 	return undefined
 }
 
+/**
+ * Arc's update cards, in the theme's hue as Arc's take their space's (light | dark). The card is white,
+ * 94 % at its top left fading to 58 % at its bottom right (a faint white on a dark theme); its words a
+ * deep shade of the theme, the second line and the rows lighter; the heart a pale tint of it; the stars
+ * and the rows' glyphs the theme itself, deeper under the pointer.
+ */
+const arcCard = (ink: string) => ({
+	fill: "115 #ffffff@0.94|#ffffff@0.12 0 #ffffff@0.58|#ffffff@0.07 1",
+	hoverFill: "#ffffff@0.3|#ffffff@0.05",
+	title: `${ink}accent+#000000@0.26|${ink}text`,
+	secondary: `${ink}accent+#000000@0.6|${ink}muted`,
+	close: `${ink}accent+#ffffff@0.45|${ink}muted`,
+	icon: `${ink}accent+#000000@0.9|${ink}accent+#ffffff@0.7`,
+	hoverIcon: `${ink}accent+#000000@0.68|${ink}accent+#ffffff@0.45`,
+	// Solid, so the arrow's strip laid over the rim's cut edge draws no seam.
+	heart: `${ink}accent+#ffffff@0.62|${ink}accent+#ffffff@0.72`,
+	star: `${ink}accent|${ink}accent+#ffffff@0.6`,
+	tile: "#000000@0.025|#ffffff@0.04",
+})
+
+/**
+ * Arc's stars round "Bark updated!": `left top size delay`, from the title's top left, in points. The
+ * largest sits just past its last letter; the rest are glints above and below its words, each
+ * twinkling on its own beat.
+ */
+const ARC_STARS = {
+	"star-0": [96, -3.6, 8, 0],
+	"star-1": [-2.6, 21.8, 2.5, 0.5],
+	"star-2": [38, -4.8, 2, 0.9],
+	"star-3": [60, 21, 1.8, 1.3],
+	"star-4": [18, -5, 1.6, 0.25],
+} as const satisfies Record<string, readonly [number, number, number, number]>
+
+/**
+ * The arrow's window in the heart and the strip that slides in it (`icon-update-heart-rim`,
+ * `icon-update-arrow-strip`), in points of the 40 point heart: the window's `left top width height`, and
+ * where the strip is in it. The window reaches a point past the rim's hole above and below (6.5 of the
+ * heart's 247 units), so a window whose clip lands on whole pixels still covers the hole's soft edge at
+ * 1x. The strip is a square 169.75 units a side, and the arrow dips 17.5 of them (`bob`, a share of the
+ * strip) and lifts 10: either way it still covers the window.
+ */
+const ARROW_WINDOW = "12.146 7.530 15.709 22.996"
+const ARROW_STRIP = { left: "-5.891", top: "-2.834", size: "27.490", travel: "0.10309" }
+
 /** What a recipe cannot say: mixes of the ink, places out of flow, and motion. */
 export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) => {
 	const tint = (share: number) => `${ink}text@${share}`
@@ -181,6 +252,55 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 			else attrs.turns = "1.2"
 		}
 	}
+	const arc = arcCard(ink)
+	if (has("update-card")) Object.assign(attrs, { linear: arc.fill, color: arc.title })
+	// The ready card brightens under the pointer and gives a little to a press, as Arc's does; the pointer
+	// on it sets the heart's arrow going (`leans`).
+	if (has("update-card") && has("ready"))
+		Object.assign(attrs, { hoverFill: arc.hoverFill, pressScale: "0.98", leans: "1" })
+	// The updated card pops in with a slight tilt that settles, as Arc's is caught mid-entrance.
+	if (has("update-card") && has("updated")) Object.assign(attrs, { pop: "1", tilt: "-3" })
+	if (has("update-card-subtitle")) attrs.color = arc.secondary
+	// The heart pops in with the card, and a heart of its colour ripples out from under its edge.
+	if (has("update-heart-body")) Object.assign(attrs, { pin: "0 0 - -", pop: "1" })
+	if (has("icon-heart-ring") || has("icon-update-heart-rim"))
+		Object.assign(attrs, { width: "40", height: "37", pin: "0 0 - -", color: arc.heart })
+	if (has("icon-heart-ring")) attrs.ripple = "0.43"
+	if (has("update-arrow-window")) {
+		const [left, top, width, height] = ARROW_WINDOW.split(" ")
+		Object.assign(attrs, { pin: `${left} ${top} - -`, width, height, clip: "1" })
+	}
+	if (has("icon-update-arrow-strip"))
+		Object.assign(attrs, {
+			width: ARROW_STRIP.size,
+			height: ARROW_STRIP.size,
+			pin: `${ARROW_STRIP.left} ${ARROW_STRIP.top} - -`,
+			color: arc.heart,
+			bob: ARROW_STRIP.travel,
+		})
+	if (has("icon-twinkle") && inside("update-card-name")) {
+		const star = Object.entries(ARC_STARS).find(([name]) => has(name))?.[1]
+		if (star !== undefined) {
+			const [left, top, size, delay] = star
+			Object.assign(attrs, {
+				width: String(size),
+				height: String(size),
+				pin: `${left} ${top} - -`,
+				color: arc.star,
+				breathe: "0.55 1.6",
+				breatheDelay: String(delay),
+			})
+		}
+	}
+	if (has("icon") && inside("update-card-close"))
+		Object.assign(attrs, { width: "12", height: "12", color: arc.close, hoverColor: arc.title })
+	// A row's words, and the arrow after them, darken under the pointer; so does its glyph.
+	if (has("update-card-row"))
+		Object.assign(attrs, { color: arc.secondary, hoverColor: arc.title, pressScale: "0.98" })
+	if (has("update-card-tile")) attrs.fill = arc.tile
+	if (has("icon") && inside("update-card-tile"))
+		Object.assign(attrs, { width: "12.75", height: "12.75", color: arc.icon, hoverColor: arc.hoverIcon })
+	if (has("icon-arrow-right") && inside("update-card-row")) attrs.width = attrs.height = "12"
 	// What went wrong is a sentence to read, not a label: it wraps.
 	if (tag === "text" && inside("update-label") && inside("failed"))
 		Object.assign(attrs, { wrap: "1", leading: "1.35" })

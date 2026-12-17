@@ -20,7 +20,12 @@
 //!   than that room gives it (`text-wrap: balance`), and a single line is as wide as it is.
 //! - `dot`: `colour size left top`, the bullet of a list item.
 //! - `shift`: `x y`, the part drawn that far from its place, gliding there over `shiftMs`.
-//! - `breathe`: `low seconds`, the part's opacity falling to `low` and back.
+//! - `breathe`: `low seconds`, the part's opacity falling to `low` and back, `breatheDelay`
+//!   seconds after it is drawn.
+//! - `ripple`: seconds after it is drawn, the part grows by a third as it fades out, once.
+//! - `bob`: a share of its height the part dips and comes back by, on Arc's update heart's arrow's
+//!   curve: once as it is drawn, and while the pointer is on the `leans` part it is in.
+//! - `tilt` (`main.rs`): degrees a part drawn anew is turned, settling upright on a spring.
 //! - `hoverFill`, `pressFill`: the fill under the pointer and under a press, where it takes the
 //!   place of the part's own (`:hover { background }`) and is not laid over it. `hoverFillEnd`
 //!   is the foot of a fill that runs top to bottom, as `fillEnd` is of the part's own.
@@ -33,6 +38,26 @@ use rune::{
     Beat, Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
     TextStyle, col, rich, text::measure,
 };
+
+// Arc's update heart's ripple: a heart of its own colour grows to 129 % as it fades from 80 % to
+// nothing, from the 26th to the 107th of its 120 frames at 60 a second.
+const RIPPLE: &[Beat] = &[
+    Beat::new(0.).opacity(0.8),
+    Beat::new(1.35).scale(1.29).opacity(0.),
+];
+
+// Arc's update heart's arrow, as a share of its dip, over its 2 second round of 120 frames: it lifts
+// 10 of the heart's units by frame 15, dips 17.5 by frame 45 and is home by frame 80, each leg on
+// its own curve (`cubic-bezier(0.333, 0, 0.288, 1)`, `(0.522, 0, 0.29, 1)`, `(0.333, 0, 0.066, 1)`),
+// sampled eight times.
+const BOB: &[[f32; 2]] = &[
+    [0.0000, 0.0000], [0.0156, -0.0329], [0.0312, -0.1493], [0.0469, -0.3058], [0.0625, -0.4246],
+    [0.0781, -0.4993], [0.0938, -0.5429], [0.1094, -0.5650], [0.1250, -0.5714], [0.1562, -0.5348],
+    [0.1875, -0.3828], [0.2188, -0.0104], [0.2500, 0.4741], [0.2812, 0.7668], [0.3125, 0.9142],
+    [0.3438, 0.9816], [0.3750, 1.0000], [0.4115, 0.9257], [0.4479, 0.5721], [0.4844, 0.2943],
+    [0.5208, 0.1534], [0.5573, 0.0740], [0.5938, 0.0290], [0.6302, 0.0065], [0.6667, 0.0000],
+    [1.0000, 0.0000],
+];
 
 // `arc-pop`: in from seven tenths on `cubic-bezier(0.3, 1.5, 0.5, 1)`, a little past and back.
 const POP: &[Beat] = &[
@@ -297,7 +322,23 @@ impl Item {
             }
         }
         if !reduced && let Some([low, seconds]) = attr("breathe").and_then(numbers) {
-            el = el.looping(LoopSpec::opacity(f64::from(seconds), 0., low, 1.));
+            // `breatheDelay`: seconds before it starts, so parts that breathe alike take turns.
+            let delay = number("breatheDelay").map_or(0., f64::from);
+            el = el.looping(LoopSpec::opacity(f64::from(seconds), delay, low, 1.));
+        }
+        // `bob`: the part slides down that share of its height and back on Arc's heart's arrow's
+        // curve (`BOB`), a quarter second after it is drawn and while the pointer is on its card.
+        // Taken away, it eases home from wherever it got.
+        if !reduced
+            && let Some(travel) = number("bob")
+            && tree.bobbing(self.id)
+        {
+            let round = LoopSpec::slide(2., [0., 0.], [0., travel]).easing(Easing::Piecewise(BOB));
+            el = el.looping(LoopSpec { delay: 0.25, ..round });
+        }
+        // `ripple`: seconds after it is drawn, the part grows and fades out once (`RIPPLE`).
+        if !reduced && let Some(delay) = number("ripple") {
+            el = el.sequence(Sequence::new(RIPPLE).delay(f64::from(delay)));
         }
         if !reduced && attr("pop").is_some() {
             el = el.sequence(Sequence::new(POP));
