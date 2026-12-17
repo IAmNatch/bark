@@ -82,6 +82,31 @@ it("offers an extension's pin half there under the pointer, and keeps a pinned o
 	}
 })
 
+it("shows each extension's icon on its tile, or a puzzle glyph when it has none", async () => {
+	const icon = "bark-icon://abcdef0123456789abcd"
+	const { doc, patches } = documentFixture("view=overlay", {
+		...sidebar(1),
+		overlay: { _tag: "SiteControls", anchor: { x: 650, y: 20, width: 28, height: 28 } },
+		extensions: [
+			{ id: "a", name: "Blocker", version: "1", pinned: true, icon },
+			{ id: "b", name: "Reader", version: "1", pinned: false },
+		],
+		site,
+	})
+	try {
+		await waitFor(() => expect(doc.find("site-extension")).toBeDefined())
+		const items = projected(patches)
+		const tiles = [...items.values()].filter((item) => item.attrs.class === "site-tile")
+		const blockerChild = items.get(tiles[0]!.children[0]!)!
+		const readerChild = items.get(tiles[1]!.children[0]!)!
+		expect(blockerChild.tag).toBe("img")
+		expect(blockerChild.attrs).toMatchObject({ src: icon, width: "20", height: "20" })
+		expect(readerChild.attrs.glyph).toBe("icon-puzzle")
+	} finally {
+		doc.dispose()
+	}
+})
+
 it("draws a prompt with no arrow when its address is in the hidden sidebar", async () => {
 	const prompt: NonNullable<BrowserState["prompt"]> = {
 		id: PromptId.make("p1"),
