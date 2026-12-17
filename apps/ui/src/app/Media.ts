@@ -12,7 +12,7 @@ import { Html } from "@effect/ui/html"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "../Icon.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass } from "../native-contract.ts"
 
 /** How far the skip buttons go, in seconds, for a page with no tracks to skip to. */
 const SKIP_SECONDS = 10

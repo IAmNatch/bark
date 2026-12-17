@@ -6,7 +6,7 @@
  *
  * Each `*_EXIT_MS` is how long an overlay's exit takes, in milliseconds. The native host animates the
  * part it names out on a spring that is done `EXIT_EARLY_MS` sooner (`leaves` in `native/rune/src/motion.rs`),
- * reading these from the `contract.rs` that `rune/native-contract.ts` writes: there is one number for both.
+ * reading these from the `contract.rs` that `native-contract.ts` writes: there is one number for both.
  */
 import { ShellCommand } from "@bark/protocol"
 import { Command, Component } from "@effect/ui"

@@ -14,7 +14,7 @@ import {
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { type Glyph, Icon } from "../Icon.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass } from "../native-contract.ts"
 import { RadioButton } from "../SheetControls.ts"
 
 /**

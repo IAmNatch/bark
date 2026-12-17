@@ -3,8 +3,8 @@
  * virtualize parts: the contract between the shell's components that write them, the Rune projection
  * (`Host.ts`, `Styles.ts`) and Rust, in one place.
  *
- * Rust reads them from `native/rune/src/contract.rs`, which `native-contract-rust.ts` writes
- * (`bun run contract:rune`) with the overlays' exit timings, and `NativeContract.test.ts` checks is current.
+ * Rust reads them from `native/rune/src/contract.rs`, which `rune/native-contract-rust.ts` writes
+ * (`bun run contract:rune`) with the overlays' exit timings, and `bun run typecheck` checks is current (`scripts/contract-rune.ts --check`).
  * A class Rust checks that is not here does not compile there, one renamed here is a compile error in the
  * components that write it, and one no component writes any more fails the test.
  */
@@ -153,3 +153,9 @@ export const nativeAttributes = (attributes: NativeAttributes) => {
 
 /** A part that starts the drag of the row it is in (`NativeAttributes.dragHandle`). */
 export const DRAG_HANDLE = nativeAttributes({ dragHandle: true })
+
+/**
+ * How far round the bucket's ring a download has got (`NativeAttributes.arc`), from `data-progress`, which is
+ * the node's own and so not the cached style's to read.
+ */
+export const bucketRing = (progress: string | undefined) => String(Number(progress ?? 25) / 100)

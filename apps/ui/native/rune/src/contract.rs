@@ -1,5 +1,5 @@
 // Generated from apps/ui/src/rune/native-contract-rust.ts by `bun run contract:rune`. Do not edit:
-// `NativeContract.test.ts` fails while this differs from what it writes.
+// `bun run typecheck` fails while this differs from what it writes.
 #![allow(dead_code)]
 
 /// The class names the host reads (`NativeClass`).

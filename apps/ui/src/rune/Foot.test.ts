@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
-import { bucketRing } from "./Foot.ts"
+import { bucketRing } from "../native-contract.ts"
 import { compileStyles, sidebarGeometry, styleEnvironment, themePaint } from "./Styles.ts"
 
 const part = (name: string, tag = "div") => ({ tag, attrs: new Map([["class", name]]) })

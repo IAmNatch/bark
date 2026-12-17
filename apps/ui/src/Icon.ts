@@ -6,7 +6,7 @@
 import type { ArchivedTab, Profile, ProfileIcon, Tab } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"
 import { firstGlyph, titleOf } from "./tabs.ts"
-import { NativeClass, nativeAttributes } from "./rune/native-contract.ts"
+import { NativeClass, nativeAttributes } from "./native-contract.ts"
 
 export type Glyph =
 	| "sidebar"

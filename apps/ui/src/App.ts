@@ -15,7 +15,6 @@
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
 import { endedSplitDrop, keptPinHover, renameStep, sameProfile, stillRenaming } from "./app/reconcile.ts"
-import { bucketRing } from "./rune/Foot.ts"
 import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
@@ -105,7 +104,7 @@ import {
 } from "./app/Bars.ts"
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
-import { NativeClass, nativeAttributes } from "./rune/native-contract.ts"
+import { bucketRing, NativeClass, nativeAttributes } from "./native-contract.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {

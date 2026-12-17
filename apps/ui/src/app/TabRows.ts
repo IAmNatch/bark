@@ -24,7 +24,7 @@ import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
 import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
-import { NativeClass, DRAG_HANDLE } from "../rune/native-contract.ts"
+import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {

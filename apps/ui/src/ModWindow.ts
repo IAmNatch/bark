@@ -4,7 +4,7 @@ import { Html } from "@effect/ui/html"
 import { Schema, Stream } from "effect"
 import { ModFrame } from "./app/Widget.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const Message = UiSchema.TaggedEnum({ Changed: { state: BrowserState } })
 

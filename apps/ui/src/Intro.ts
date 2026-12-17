@@ -16,7 +16,7 @@ import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const IntroMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

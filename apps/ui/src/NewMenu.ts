@@ -26,7 +26,7 @@ import { isMac, shortcutKeys } from "./keys.ts"
 import { closeOverlay, finishExit, NEW_MENU_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { runAction, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** The menu's rows in groups, a rule between each; New Tab is last, nearest the plus. */
 const GROUPS: ReadonlyArray<ReadonlyArray<{ readonly id: ActionId; readonly glyph: Glyph }>> = [

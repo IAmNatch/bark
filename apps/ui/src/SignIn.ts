@@ -17,7 +17,7 @@ import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./ov
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

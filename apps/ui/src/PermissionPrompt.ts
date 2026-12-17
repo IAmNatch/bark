@@ -26,7 +26,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
 import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

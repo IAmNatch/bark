@@ -30,7 +30,7 @@ import {
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { titleOf } from "./tabs.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** The keys the card takes from its search field: the arrows move the light, Enter opens, Escape closes. */
 const PreviewKey = Schema.Literals(["ArrowDown", "ArrowUp", "Enter", "Escape"])

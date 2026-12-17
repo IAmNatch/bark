@@ -18,7 +18,7 @@ import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress } from "./tabs.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const PeekMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

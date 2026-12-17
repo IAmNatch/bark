@@ -20,7 +20,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, FIND_EXIT_MS, finishExit, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const FindBarMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

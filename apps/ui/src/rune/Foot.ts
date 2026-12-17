@@ -263,9 +263,3 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		else delete attrs.opacity
 	}
 }
-
-/**
- * How far round the bucket's ring a download has got, from `data-progress`, which is the node's
- * own and so not the cached style's to read.
- */
-export const bucketRing = (progress: string | undefined) => String(Number(progress ?? 25) / 100)

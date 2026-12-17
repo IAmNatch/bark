@@ -19,7 +19,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },

@@ -29,7 +29,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass, DRAG_HANDLE } from "./rune/native-contract.ts"
+import { NativeClass, DRAG_HANDLE } from "./native-contract.ts"
 
 /** How many the peek shows; the big view shows them all. */
 const PEEK_COUNT = 5

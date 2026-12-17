@@ -104,7 +104,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass } from "./native-contract.ts"
 import { AboutSettings } from "./settings/About.ts"
 import { AgentsSettings } from "./settings/Agents.ts"
 import { AppearanceSettings } from "./settings/Appearance.ts"

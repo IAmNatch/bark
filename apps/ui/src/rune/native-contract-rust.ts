@@ -15,7 +15,7 @@ import {
 	TOAST_EXIT_MS,
 } from "../overlay-exit.ts"
 
-import { NativeClass } from "./native-contract.ts"
+import { NativeClass } from "../native-contract.ts"
 
 /** Each overlay's exit, in milliseconds, by the name Rust's `exit_ms` gives it. */
 export const NativeExit = {
@@ -40,7 +40,7 @@ const float = (ms: number) => (Number.isInteger(ms) ? ms + "." : String(ms))
 export const renderRustContract = () =>
 	[
 		"// Generated from apps/ui/src/rune/native-contract-rust.ts by `bun run contract:rune`. Do not edit:",
-		"// `NativeContract.test.ts` fails while this differs from what it writes.",
+		"// `bun run typecheck` fails while this differs from what it writes.",
 		"#![allow(dead_code)]",
 		"",
 		"/// The class names the host reads (`NativeClass`).",

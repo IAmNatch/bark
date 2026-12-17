@@ -15,7 +15,7 @@ import {
 	themePaint,
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
-import { DECLARED, NativeClass } from "./native-contract.ts"
+import { DECLARED, NativeClass } from "../native-contract.ts"
 import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
