@@ -45,7 +45,7 @@ import { nativeLayers } from "../engine/portable/platform.ts"
 import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
-import { RunePlatform } from "./Platform.ts"
+import { connectEngine, RuneEngines, RunePlatform } from "./Platform.ts"
 import { smoke } from "../engine/trial/window.ts"
 import { headless } from "../env.ts"
 import { SmokeSeam, type SmokeProbe } from "./SmokeSeam.ts"
@@ -61,7 +61,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		/** A smoke run's checks, which only its entry point provides (`SmokeSeam`). */
 		const seam = yield* Effect.serviceOption(SmokeSeam)
 		const platform = yield* RunePlatform
-		const { engines, binary, incoming } = platform
+		const { binary, incoming } = platform
+		const engines = yield* RuneEngines
 		const reports = yield* CrashReports
 		const supervisor = yield* RuneSupervisor
 		const profile = yield* ProfileLock
@@ -158,10 +159,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			probe?.heard(said)
 		}
 		const { exit, write, dispatch, listen, ask } = native
-		/** Each engine's pages, on a channel of the native line of its own, the browser's engine first. */
+		/** Resolve each registration for this launch, with the default engine first. */
 		const [browserEngine, ...otherEngines] = engines
-		const browserPages = native.pages(browserEngine, profile.directory)
-		const otherPages = otherEngines.map((engine) => native.pages(engine, profile.directory))
+		const browserPages = connectEngine(browserEngine, native, profile.directory)
+		const otherPages = otherEngines.map((engine) => connectEngine(engine, native, profile.directory))
 		/** The smoke run's checks of this run, when it is one. */
 		const probe: SmokeProbe | undefined = Option.getOrUndefined(seam)?.attach({
 			binary,
@@ -269,7 +270,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				return
 			}
 			const { text, glyph } = wordsOf(toast, state.platform === "darwin")
-			// The toast's own colours on the web (`.toast-pill`): the theme's inks on the site surface.
+			// The toast's colours: the theme's inks on the site surface.
 			const paint = themePaint(paintEnvironment(state))
 			const next = JSON.stringify({
 				...base,
@@ -578,10 +579,10 @@ interface Running {
 
 /**
  * Bark on Rune, with the pages of each engine the platform has on the native process's line. The platform
- * entry point provides the engine list through RunePlatform. A smoke run's entry point also gives its
+ * entry point provides the engine list through RuneEngines. A smoke run's entry point also gives its
  * checks (`SmokeSeam`), which run in place of the browser's own start.
  */
-export const runRune = (layer: Layer.Layer<RunePlatform>, checks?: Layer.Layer<SmokeSeam>) =>
+export const runRune = (layer: Layer.Layer<RunePlatform | RuneEngines>, checks?: Layer.Layer<SmokeSeam>) =>
 	Effect.runPromise(
 		Effect.gen(function* () {
 			const platform = yield* RunePlatform

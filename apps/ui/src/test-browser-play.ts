@@ -140,7 +140,7 @@ const runSteps =
 
 export const withBrowserPlay = <E>(
 	steps: PlaySteps<E>,
-	/** `Hybrid` runs Chromium's and WebKit's pages side by side, as the Rune host does (`engine/hybrid.ts`). */
+	/** `Hybrid` runs Chromium's and WebKit's pages side by side, as the Rune host does (`content/compose.ts`). */
 	mode: "Memory" | "Hybrid" | "FirstLaunch" = "Memory",
 	{ services, storage = "Memory", runtime, afterRestart, flush, ...options }: PlayOptions<E> = {},
 ) =>

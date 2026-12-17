@@ -288,7 +288,7 @@ class WebKitTests(unittest.TestCase):
 
         installed = send("extensions", action="load", path=str(self.path))
         store_id = next(x["id"] for x in installed if x["name"] == manifest["name"])
-        send("create", "Ready", popup="1")
+        send("create", "Ready", popup=True)
         send("navigate", "Finish", url=f"chrome-extension://{store_id}/manifest.json")
         reference = send("script", code=code, awaitPromise=True)
         copy, _ = worker_copy(self.path, manifest, self.proc.home, self.server.key, compat=True)

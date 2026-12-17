@@ -18,7 +18,12 @@ function projected(patches: readonly string[]) {
 		for (const item of patch.put) items.set(item.id, item)
 	}
 	const all = [...items.values()]
-	const named = (name: string) => all.filter((item) => item.attrs.class?.split(" ").includes(name))
+	const named = (name: string) =>
+		all.filter(
+			(item) =>
+				item.attrs.part === name ||
+				[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+		)
 	const tagged = (tag: string) => all.filter((item) => item.tag === tag)
 	return { named, tagged }
 }

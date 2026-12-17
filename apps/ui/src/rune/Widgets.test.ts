@@ -692,7 +692,11 @@ const modWindow = (mod: ModView) =>
 	hosted({ view: "mod", id: mod.manifest.id, command: "run" }, { ...testBrowser, mods: [mod] })
 
 const classed = (items: ReadonlyArray<Patch["put"][number]>, name: string) =>
-	items.filter((item) => item.attrs.class?.split(" ").includes(name))
+	items.filter(
+		(item) =>
+			item.attrs.part === name ||
+			[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+	)
 
 it("sizes the palette to a command's header and the box its manifest asked for", async () => {
 	vi.useRealTimers()

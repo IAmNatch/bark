@@ -52,6 +52,43 @@ const site = {
 } satisfies NonNullable<BrowserState["site"]>
 const controls: BrowserState = { ...sidebar(1), overlay: { _tag: "SiteControls", anchor }, site }
 
+it("offers installed actions only on tabs whose engine can run them", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			const id = "reader"
+			const show = (current: string) =>
+				shell.state({
+					...controls,
+					engineTrial: {
+						current,
+						next: current === "Servo" ? "WebKit" : "Servo",
+						sameWindow: true,
+						origin: null,
+						siteEngine: null,
+						nextSite: null,
+					},
+					extensions: [
+						{
+							id,
+							name: "Reader",
+							version: "1",
+							pinned: true,
+							runtimes: [
+								{ engine: "Servo", status: "Available" },
+								{ engine: "WebKit", status: "Unavailable" },
+							],
+						},
+					],
+				})
+			yield* show("WebKit")
+			yield* play.expect(button(/^Reader$/)).toBeAbsent()
+			yield* show("Servo")
+			yield* play.click(button(/^Reader$/))
+			expect(shell.sent).toMatchObject([{ _tag: "ActivateExtension", id }])
+		}),
+	))
+
 it("draws the site dark from its row, says whether it follows the system, and has no row where the engine cannot", () =>
 	runPlay(
 		Effect.gen(function* () {

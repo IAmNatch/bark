@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { type Seal, sealedCookieKey } from "./cookie-key.ts"
-import { CookieKey } from "./cookie-store.ts"
+import { CookieKey } from "../content/profile-store.ts"
 
 /** A store that seals by reversing the text, and counts what it was asked. */
 const reversing = () => {

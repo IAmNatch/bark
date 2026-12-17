@@ -1,9 +1,6 @@
 /**
- * Which engine a site's pages open in when Bark runs Chromium and WebKit in one window (`engine/hybrid.ts`).
- * Chromium is the default. Streaming services whose DRM plays at full quality only through FairPlay open in
- * WebKit, a page whose Widevine fails in Chromium is offered WebKit (`widevineOffer`), and the person can
- * move any site either way; each profile keeps its choices in its own `site-engines.json`, and the Private
- * profile keeps none. Pure, so it is tested without either engine.
+ * Each profile saves site choices by stable adapter name. Unavailable adapters fall back to the
+ * first installed engine. The shipping Chromium/WebKit combination also has a FairPlay policy.
  */
 import { EngineName } from "@bark/engine"
 import { Option, Schema } from "effect"
@@ -81,7 +78,8 @@ const MIXED_SITES: ReadonlyArray<{ readonly host: string; readonly except: Reado
 
 const SiteEnginesJson = Schema.fromJsonString(
 	Schema.Struct({
-		sites: Schema.Record(Schema.String, EngineName),
+		// Keys are hosts (including bracketed IPv6) or site rules without a scheme.
+		sites: Schema.Record(Schema.String.check(Schema.isPattern(/^[^:]+$|^\[.+\]$/)), EngineName),
 		/** The sites among `sites` kept by Always (`alwaysInWebKit`) rather than chosen by hand. */
 		asked: Schema.optionalKey(Schema.Array(Schema.String)),
 	}),
@@ -115,7 +113,7 @@ export const savedSiteEngines = {
 		Schema.encodeSync(SiteEnginesJson)({ sites: Object.fromEntries(choices), asked: [...asked] }),
 }
 
-/** Both engines, Chromium the browser's: a platform that moves a site between them has both. */
+/** The default media policy for builds with Chromium and WebKit. */
 export const bothEngines = ["Chromium", "WebKit"] as const
 
 /** The address's host and path, lower-cased, of a web address; `undefined` for anything else. */
@@ -192,26 +190,36 @@ export const engineOf = (
 	url: string,
 	available: readonly [EngineName, ...Array<EngineName>],
 ): EngineName => {
-	const wanted = choiceOf(choices, url) ?? defaultEngineOf(url)
+	const wanted =
+		choiceOf(choices, url) ?? (available[0] === "Chromium" ? defaultEngineOf(url) : available[0])
 	return available.includes(wanted) ? wanted : available[0]
 }
 
 /**
- * The choices with the address's site moved to the other engine. A listed site moved back to WebKit goes
- * back to its default; a site moved to Chromium is kept there, so its Widevine failing does not ask again
- * (`widevineOffer`).
+ * Tab and site actions cycle independently in registration order.
  */
-export const toggledEngine = (engines: SiteEngines, url: string): SiteEngines => {
+export const nextEngine = (available: readonly [EngineName, ...Array<EngineName>], current: EngineName) =>
+	available[available.indexOf(current) + 1] ?? available[0]
+
+export const toggledEngine = (
+	engines: SiteEngines,
+	url: string,
+	available: readonly [EngineName, ...Array<EngineName>] = bothEngines,
+): SiteEngines => {
 	const site = siteOf(url)
 	if (site === "") return engines
 	const choices = new Map(engines.choices)
 	const asked = new Set(engines.asked)
-	const chosen: EngineName =
-		engineOf(engines.choices, url, bothEngines) === "WebKit" ? "Chromium" : "WebKit"
+	const chosen = nextEngine(available, engineOf(engines.choices, url, available))
 	// Chosen by hand now, whatever kept it before.
 	choices.delete(site)
 	asked.delete(site)
-	if (chosen === "WebKit" && defaultEngineOf(url) === "WebKit") return { choices, asked }
+	if (
+		chosen === "WebKit" &&
+		engineOf(noSiteEngines.choices, url, available) === "WebKit" &&
+		drmRuleOf(url) !== undefined
+	)
+		return { choices, asked }
 	choices.set(site, chosen)
 	return capped({ choices, asked }, site)
 }

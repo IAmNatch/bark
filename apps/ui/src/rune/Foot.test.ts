@@ -136,6 +136,15 @@ it("draws the updated card as Arc's: a title a size up, stars round it and rows 
 		radius: "7",
 		hoverColor: "ink-accent+#000000@0.26|ink-text",
 	})
+	// The rows and the ✕ light under the pointer in a wash the card shows, and each is the hover group
+	// its ink darkens in.
+	const wash = {
+		hover: "ink-accent@0.1|#ffffff@0.07",
+		press: "ink-accent@0.16|#ffffff@0.11",
+		hoverGroup: "1",
+	}
+	expect(attrs(...row)).toMatchObject(wash)
+	expect(attrs(...head, "button.update-card-close")).toMatchObject(wash)
 	expect(attrs(...row, "span.update-card-tile")).toMatchObject({
 		width: "21",
 		fill: "#000000@0.025|#ffffff@0.04",

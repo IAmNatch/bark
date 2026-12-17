@@ -4,7 +4,7 @@
  * as a Today tab, and choose how long Today tabs may go unseen before they are archived.
  *
  * It is drawn in the overlay's view while `BrowserState.overlay` is `Archive`, as a panel like the command
- * palette's (it borrows its look from `.palette-layer`), and fades away as the palette does.
+ * palette's (it borrows its look from the palette layer), and fades away as the palette does.
  */
 import {
 	ARCHIVE_AFTER,
@@ -35,6 +35,7 @@ import {
 	waitForExit,
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
+import { palettePart } from "./palette-part.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -96,15 +97,15 @@ const HANDLED_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", "Escape"])
 const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 	h.li
 		.ref(Row.at(String(at)))
-		.class("palette-row", "archive-row", at === model.highlighted && "highlighted")
+		.attrs(palettePart("palette-row", { "archive-row": true, highlighted: at === model.highlighted }))
 		.attrs({ id: `archive-row-${at}`, role: "option", "aria-selected": String(at === model.highlighted) })
 		.on("mouseenter", ({ x, y }) => ArchiveMessage.HoveredRow({ index: at, at: { x, y } }))
 		.on("click", ArchiveMessage.ClickedRow({ id: tab.id }))
 		.children(
 			Favicon(h, tab),
-			h.span.class("palette-title").children(titleOf(tab)),
+			h.span.attrs(palettePart("palette-title")).children(titleOf(tab)),
 			h.span
-				.class("palette-detail")
+				.attrs(palettePart("palette-detail"))
 				.children(
 					[
 						displayAddress(tab.url),
@@ -115,7 +116,7 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 						.join(" · "),
 				),
 			h.button
-				.class("archive-forget")
+				.attrs(palettePart("archive-forget"))
 				.attrs({ "aria-label": "Remove from Archive", title: "Remove from Archive", tabindex: "-1" })
 				.on("mousedown", keepFocus, { preventDefault: "always" })
 				.on("click", ArchiveMessage.ClickedForget({ id: tab.id }))
@@ -124,17 +125,21 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 
 /** How long Today tabs may go unseen before they are archived, as a row of four choices. */
 const AfterPicker = (h: H, browser: BrowserState) =>
-	h.div.class("archive-after").children(
-		h.span.class("archive-after-label").children("Archive inactive Today tabs after"),
+	h.div.attrs(palettePart("archive-after")).children(
+		h.span.attrs(palettePart("archive-after-label")).children("Archive inactive Today tabs after"),
 		h.div
-			.class("archive-after-choices")
+			.attrs(palettePart("archive-after-choices"))
 			.attrs({ role: "radiogroup", "aria-label": "Archive inactive Today tabs after" })
 			.children(
 				ARCHIVE_AFTER.map((after) =>
 					RadioButton(h, ARCHIVE_AFTER, after, browser.archive.after, (value) =>
 						ArchiveMessage.ClickedAfter({ after: value }),
 					)
-						.class("archive-after-choice", after === browser.archive.after && "selected")
+						.attrs(
+							palettePart("archive-after-choice", {
+								selected: after === browser.archive.after,
+							}),
+						)
 						.on("mousedown", keepFocus, { preventDefault: "always" })
 						.children(archiveAfterLabel(after)),
 				),
@@ -224,69 +229,69 @@ const ArchiveNoDeps = ArchiveDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class(NativeClass.paletteLayer, "archive-layer")
+		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
 		const rows = rowsOf(model)
 		const total = browser.archive.tabs.length
-		return h.div
-			.class(NativeClass.paletteLayer, "archive-layer", open ? "open" : NativeClass.leaving)
-			.children(
-				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", ArchiveMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.palette, "archive")
-					.attrs({ role: "dialog", "aria-label": "Archive" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						h.div.class("palette-field").children(
-							Icon(h, "archive"),
-							h.input
-								.ref(QueryInput)
-								.attrs({
-									type: "text",
-									role: "combobox",
-									"aria-label": "Search the Archive",
-									"aria-autocomplete": "list",
-									"aria-expanded": "true",
-									"aria-controls": "archive-rows",
-									"aria-activedescendant":
-										model.highlighted < rows.length
-											? `archive-row-${model.highlighted}`
-											: undefined,
-									placeholder: "Search the Archive…",
-									spellcheck: "false",
-									autocomplete: "off",
-								})
-								.value(model.query)
-								.on("input", ({ value }) => ArchiveMessage.UpdatedQuery({ value }))
-								.on(
-									"keydown",
-									({ key, composing }) =>
-										HANDLED_KEYS.has(key) && !composing
-											? ArchiveMessage.PressedKey({ key })
-											: undefined,
-									{ preventDefault: true },
-								),
-							h.span.class("palette-hint").children(total === 1 ? "1 tab" : `${total} tabs`),
-							SheetClose(h, ArchiveMessage.ClickedClose()),
-						),
-						AfterPicker(h, browser),
-						rows.length === 0
-							? h.div
-									.class("archive-empty")
-									.children(
-										total === 0
-											? "Inactive tabs and tabs you clear from Today will appear here."
-											: "No matching tabs. Try a different title or address.",
-									)
-							: h.ul
-									.class("palette-results", "archive-rows")
-									.attrs({
-										id: "archive-rows",
-										role: "listbox",
-										"aria-label": "Archived tabs",
-									})
-									.children(rows.map((tab, at) => ArchiveRow(h, tab, at, model))),
+		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
+			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", ArchiveMessage.PressedOutside()),
+			h.div
+				.attrs(palettePart("palette", undefined, { sheet: "archive" }))
+				.attrs({ role: "dialog", "aria-label": "Archive" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					h.div.attrs(palettePart("palette-field")).children(
+						Icon(h, "archive"),
+						h.input
+							.ref(QueryInput)
+							.attrs({
+								type: "text",
+								role: "combobox",
+								"aria-label": "Search the Archive",
+								"aria-autocomplete": "list",
+								"aria-expanded": "true",
+								"aria-controls": "archive-rows",
+								"aria-activedescendant":
+									model.highlighted < rows.length
+										? `archive-row-${model.highlighted}`
+										: undefined,
+								placeholder: "Search the Archive…",
+								spellcheck: "false",
+								autocomplete: "off",
+							})
+							.value(model.query)
+							.on("input", ({ value }) => ArchiveMessage.UpdatedQuery({ value }))
+							.on(
+								"keydown",
+								({ key, composing }) =>
+									HANDLED_KEYS.has(key) && !composing
+										? ArchiveMessage.PressedKey({ key })
+										: undefined,
+								{ preventDefault: true },
+							),
+						h.span
+							.attrs(palettePart("palette-hint"))
+							.children(total === 1 ? "1 tab" : `${total} tabs`),
+						SheetClose(h, ArchiveMessage.ClickedClose()),
 					),
-			)
+					AfterPicker(h, browser),
+					rows.length === 0
+						? h.div
+								.attrs(palettePart("archive-empty"))
+								.children(
+									total === 0
+										? "Inactive tabs and tabs you clear from Today will appear here."
+										: "No matching tabs. Try a different title or address.",
+								)
+						: h.ul
+								.attrs(palettePart("palette-results"))
+								.attrs({
+									id: "archive-rows",
+									role: "listbox",
+									"aria-label": "Archived tabs",
+								})
+								.children(rows.map((tab, at) => ArchiveRow(h, tab, at, model))),
+				),
+		)
 	},
 })
 

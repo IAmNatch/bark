@@ -15,6 +15,7 @@ import { Schema } from "effect"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { ActionButton, Group, Page, Row, Switch } from "./parts.ts"
+import { settingsPart } from "./part.ts"
 
 const AboutMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -53,17 +54,17 @@ export const AboutSettings = Html.component({
 			const shortcuts = shortcutOf("ShowShortcuts", browser.keyBindings)
 			return Page(h).children(
 				h.div
-					.class("settings-about")
+					.attrs(settingsPart("settings-about"))
 					.children(
 						h.span
-							.class("settings-about-mark")
+							.attrs(settingsPart("settings-about-mark"))
 							.children(h.span.class("mark").attr("aria-hidden", "true")),
 						h.div
-							.class("settings-about-text")
+							.attrs(settingsPart("settings-about-text"))
 							.children(
-								h.span.class("settings-about-name").children("Bark"),
+								h.span.attrs(settingsPart("settings-about-name")).children("Bark"),
 								h.span
-									.class("settings-row-detail")
+									.attrs(settingsPart("settings-row-detail"))
 									.children(`Version ${browser.update.version}`),
 							),
 					),

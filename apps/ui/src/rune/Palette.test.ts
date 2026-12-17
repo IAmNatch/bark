@@ -16,13 +16,18 @@ function projected(patches: readonly string[]) {
 		for (const item of patch.put) items.set(item.id, item)
 	}
 	const all = [...items.values()]
-	const named = (name: string) => all.filter((item) => item.attrs.class?.split(" ").includes(name))
+	const named = (name: string) =>
+		all.filter(
+			(item) =>
+				item.attrs.part === name ||
+				[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+		)
 	const inside = (item: Item | undefined, tag: string) =>
 		item?.children.map((id) => items.get(id)).find((child) => child?.tag === tag)
 	return { all, named, inside }
 }
 
-it("lays the palette out as the `.palette` rules do", async () => {
+it("lays the palette out as its parts say", async () => {
 	const { doc, patches } = documentFixture("view=overlay", {
 		...sidebar(3),
 		overlay: { _tag: "Palette", mode: "NewTab" },
@@ -63,7 +68,8 @@ it("lays the palette out as the `.palette` rules do", async () => {
 		})
 		const [lit, plain] = named("palette-row")
 		expect(lit?.attrs).toMatchObject({
-			class: "palette-row highlighted",
+			part: "palette-row",
+			states: "highlighted",
 			height: "40",
 			radius: "9",
 			fill: "ink-accent+ink-palette@0.16",

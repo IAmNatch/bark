@@ -141,6 +141,41 @@ export const runsFor = (covered: string) => {
 export const problems = (rows: ReadonlyArray<Row>, sources: Sources) => {
 	const found: Array<string> = []
 	const seen = new Set<string>()
+	const files = new Map<string, string | undefined>()
+	const read = (file: string) => {
+		if (!files.has(file)) files.set(file, sources.read(file))
+		return files.get(file)
+	}
+	const calls = new Map<string, ReturnType<typeof callSites>>()
+	const strings = new Map<string, ReturnType<typeof stringSites>>()
+	const tests = new Map<string, ReturnType<typeof runningTests>>()
+	const cache: CheckCache = {
+		read,
+		calls: (file) => {
+			let entry = calls.get(file)
+			if (entry === undefined) {
+				entry = callSites(file, read(file) ?? "")
+				calls.set(file, entry)
+			}
+			return entry
+		},
+		strings: (file) => {
+			let entry = strings.get(file)
+			if (entry === undefined) {
+				entry = stringSites(file, read(file) ?? "")
+				strings.set(file, entry)
+			}
+			return entry
+		},
+		tests: (file, source) => {
+			let entry = tests.get(file)
+			if (entry === undefined) {
+				entry = runningTests(file, source)
+				tests.set(file, entry)
+			}
+			return entry
+		},
+	}
 	for (const row of rows) {
 		const key = `${row.engine} ${row.callback}`
 		if (seen.has(key)) found.push(`line ${row.line}: ${key} has two rows`)
@@ -164,7 +199,7 @@ export const problems = (rows: ReadonlyArray<Row>, sources: Sources) => {
 			)
 		const shown: Array<boolean> = []
 		for (const test of testsOf(row.covered)) {
-			const checked = checkOf(test, sources.read)
+			const checked = checkOf(test, cache)
 			if (typeof checked === "string") found.push(`line ${row.line}: ${key}: ${checked}`)
 			else if (checked) shown.push(checked.shownOnly)
 		}
@@ -179,6 +214,13 @@ export const problems = (rows: ReadonlyArray<Row>, sources: Sources) => {
 			if (!seen.has(`${engine} ${callback}`))
 				found.push(`${engine} ${callback} is implemented but has no row in tests/page-features.tsv`)
 	return found
+}
+
+interface CheckCache {
+	readonly read: Sources["read"]
+	readonly calls: (file: string) => ReturnType<typeof callSites>
+	readonly strings: (file: string) => ReturnType<typeof stringSites>
+	readonly tests: (file: string, source: string) => ReturnType<typeof runningTests>
 }
 
 const TRIAL = "apps/shell/src/engine/trial"
@@ -198,34 +240,34 @@ const reached = (sites: ReadonlyArray<Site>, what: string) => {
  * Why a test a row names is not there or never runs; else, for a check of the trial's, where it runs, or
  * nothing for a test file's.
  */
-const checkOf = (test: string, read: Sources["read"]): string | Site | undefined => {
+const checkOf = (test: string, cache: CheckCache): string | Site | undefined => {
 	const [kind = "", reference = ""] = test.split(/\s+(.*)/s)
 	if (kind === "trial") {
 		const defined = TRIAL_FILES.some((file) =>
 			new RegExp(`export const ${reference.replace(/\W/g, "\\$&")}\\b`).test(
-				read(`${TRIAL}/${file}`) ?? "",
+				cache.read(`${TRIAL}/${file}`) ?? "",
 			),
 		)
 		if (!defined) return `no trial check ${reference} in ${TRIAL}`
 		// A check nothing runs proves nothing.
-		return reached(callSites(RUNE, read(RUNE) ?? "").get(reference) ?? [], `the trial check ${reference}`)
+		return reached(cache.calls(RUNE).get(reference) ?? [], `the trial check ${reference}`)
 	}
 	if (kind === "smoke") {
 		const said = /^"(.+)"$/.exec(reference)?.[1]
 		if (!said) return `smoke ${reference} names no step: quote what it logs`
 		return reached(
-			stringSites(RUNE, read(RUNE) ?? "").filter((each) => each.text.includes(said)),
+			cache.strings(RUNE).filter((each) => each.text.includes(said)),
 			`a step that logs "${said}"`,
 		)
 	}
 	if (kind === "play" || kind === "rune" || kind === "unit") {
 		const [file = "", name = ""] = reference.split("::")
-		const source = read(file)
+		const source = cache.read(file)
 		if (source === undefined) return `no file ${file}`
 		if (kind === "play" && !file.endsWith(".play.test.ts")) return `${file} is no Play test`
 		if (!/\.test\.ts$/.test(file)) return `${file} is no test file`
 		// A test skipped, or in a `describe` skipped, proves nothing.
-		if (!name || !runningTests(file, source).has(name))
+		if (!name || !cache.tests(file, source).has(name))
 			return `no test that runs named "${name}" in ${file}`
 		return undefined
 	}

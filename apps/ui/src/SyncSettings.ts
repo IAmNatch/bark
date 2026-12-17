@@ -3,7 +3,7 @@ import { Command, Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Match, Redacted, Schema } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./native-contract.ts"
+import { settingsPart } from "./settings/part.ts"
 
 const Secret = Schema.Redacted(Schema.String)
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
@@ -65,7 +65,7 @@ export const SyncSettings = Html.component({
 			const disabled = value.trim().length < 12 || value.length > 1024 || mismatch
 			const button = (label: string, message: typeof Message.Type, primary = false, inactive = false) =>
 				h.button
-					.class("settings-button", primary && NativeClass.primary)
+					.attrs(settingsPart("settings-button", { primary }))
 					.disabled(busy || inactive)
 					.on("click", message)
 					.children(label)
@@ -75,7 +75,7 @@ export const SyncSettings = Html.component({
 					: create
 						? "New passphrase · at least 12 characters"
 						: "Sync passphrase"
-				return h.label.class("settings-store-field").children(
+				return h.label.attrs(settingsPart("settings-store-field")).children(
 					h.input
 						.attrs({
 							type: "password",
@@ -115,43 +115,41 @@ export const SyncSettings = Html.component({
 							button("Set up sync", Message.Begin({ mode: "Create" }), true),
 							button("Join existing sync", Message.Begin({ mode: "Join" })),
 						]
-			const summary = h.div
-				.class("settings-row-text")
-				.children(
-					h.span.class("settings-row-label").attr("role", "status").children(status),
-					h.span.class("settings-row-detail").children(detail),
-					problem &&
-						h.span
-							.class("settings-store-note", "tone-error")
-							.attr("role", "alert")
-							.children(problem),
-				)
+			const summary = h.div.attrs(settingsPart("settings-row-text")).children(
+				h.span.attrs(settingsPart("settings-row-label")).attr("role", "status").children(status),
+				h.span.attrs(settingsPart("settings-row-detail")).children(detail),
+				problem &&
+					h.span
+						.attrs(settingsPart("settings-store-note", { "tone-error": true }))
+						.attr("role", "alert")
+						.children(problem),
+			)
 			const setup =
 				!busy &&
 				mode &&
 				!connected &&
 				h.div
-					.class("settings-row-text")
+					.attrs(settingsPart("settings-row-text"))
 					.children(
-						h.span.class("settings-row-detail").children(instructions),
+						h.span.attrs(settingsPart("settings-row-detail")).children(instructions),
 						field(false),
 						create && field(true),
 						mismatch &&
 							Redacted.value(confirmation) &&
 							h.span
-								.class("settings-store-note", "tone-error")
+								.attrs(settingsPart("settings-store-note", { "tone-error": true }))
 								.children("Passphrases don’t match."),
 					)
 			return h.section
-				.class("settings-group")
+				.attrs(settingsPart("settings-group"))
 				.children(
-					h.h3.class("settings-group-title").children("Encrypted folder sync"),
+					h.h3.attrs(settingsPart("settings-group-title")).children("Encrypted folder sync"),
 					h.div
-						.class("settings-card")
+						.attrs(settingsPart("settings-card"))
 						.children(
-							h.div.class("settings-row").children(summary),
-							setup && h.div.class("settings-row").children(setup),
-							h.div.class("settings-row").children(...controls),
+							h.div.attrs(settingsPart("settings-row")).children(summary),
+							setup && h.div.attrs(settingsPart("settings-row")).children(setup),
+							h.div.attrs(settingsPart("settings-row")).children(...controls),
 						),
 				)
 		},

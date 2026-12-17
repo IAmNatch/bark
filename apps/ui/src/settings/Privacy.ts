@@ -16,10 +16,12 @@ import {
 import { Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { bytes } from "../download-text.ts"
 import { Icon } from "../Icon.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { settingsPart } from "./part.ts"
 
 /** What of browsing a switch in Settings ▸ Privacy forgets. */
 const ClearKind = Schema.Literals(["history", "cookies", "cache", "downloads"])
@@ -40,12 +42,14 @@ const PrivacyMessage = UiSchema.TaggedEnum({
 	ClickedClear: {},
 	ClickedConfirmClear: {},
 	ClickedCancelClear: {},
+	ClickedStorage: {},
 })
 
 const PrivacyModel = Schema.Struct({
 	/** What Clear Browsing Data will forget, chosen before it is confirmed. */
 	clearing: BrowsingData,
 	clearStep: ClearStep,
+	storageShown: Schema.Int,
 })
 type PrivacyModel = typeof PrivacyModel.Type
 
@@ -124,46 +128,40 @@ const BrowsingDataGroup = (h: H, browser: BrowserState, model: PrivacyModel) => 
 	const { clearing } = model
 	const foot =
 		model.clearStep === "Confirming"
-			? h.div
-					.class("settings-group-foot", "settings-clear-foot")
-					.children(
-						h.span
-							.class("settings-row-detail")
-							.attr("role", "status")
-							.children(clearSummary(clearing)),
-						h.span
-							.class("settings-confirm")
-							.children(
-								h.button
-									.class("settings-button", "danger")
-									.on("click", PrivacyMessage.ClickedConfirmClear())
-									.children("Clear"),
-								h.button
-									.class("settings-button", "quiet")
-									.on("click", PrivacyMessage.ClickedCancelClear())
-									.children("Cancel"),
-							),
-					)
-			: h.div
-					.class("settings-group-foot", "settings-clear-foot")
-					.children(
-						model.clearStep === "Cleared" &&
-							h.span
-								.class("settings-status")
-								.attr("role", "status")
-								.children(Icon(h, "check"), "Cleared"),
+			? h.div.attrs(settingsPart("settings-group-foot", { "clear-foot": true })).children(
+					h.span
+						.attrs(settingsPart("settings-row-detail"))
+						.attr("role", "status")
+						.children(clearSummary(clearing)),
+					h.span.attrs(settingsPart("settings-confirm")).children(
 						h.button
-							.class("settings-button", "destructive")
-							.disabled(!clearsAnything(clearing))
-							.on("click", PrivacyMessage.ClickedClear())
-							.children("Clear browsing data…"),
-					)
-	return h.section.class("settings-group").children(
-		h.h3.class("settings-group-title").children("Clear browsing data"),
+							.attrs(settingsPart("settings-button", { danger: true }))
+							.on("click", PrivacyMessage.ClickedConfirmClear())
+							.children("Clear"),
+						h.button
+							.attrs(settingsPart("settings-button", { quiet: true }))
+							.on("click", PrivacyMessage.ClickedCancelClear())
+							.children("Cancel"),
+					),
+				)
+			: h.div.attrs(settingsPart("settings-group-foot", { "clear-foot": true })).children(
+					model.clearStep === "Cleared" &&
+						h.span
+							.attrs(settingsPart("settings-status"))
+							.attr("role", "status")
+							.children(Icon(h, "check"), "Cleared"),
+					h.button
+						.attrs(settingsPart("settings-button", { destructive: true }))
+						.disabled(!clearsAnything(clearing))
+						.on("click", PrivacyMessage.ClickedClear())
+						.children("Clear browsing data…"),
+				)
+	return h.section.attrs(settingsPart("settings-group")).children(
+		h.h3.attrs(settingsPart("settings-group-title")).children("Clear browsing data"),
 		h.p
-			.class("settings-intro")
+			.attrs(settingsPart("settings-intro"))
 			.children(`Only data in ${profile?.name ?? "this profile"} will be cleared.`),
-		h.div.class("settings-card").children(
+		h.div.attrs(settingsPart("settings-card")).children(
 			Row(
 				h,
 				"Time range",
@@ -243,7 +241,7 @@ const BlockingGroup = (h: H, browser: BrowserState) => {
 						"Update lists",
 						"Bark updates enabled lists from their publishers when they’re a day old at launch or a week old while Bark runs.",
 						h.button
-							.class("settings-button")
+							.attrs(settingsPart("settings-button"))
 							.attr("type", "button")
 							.disabled(!anyList || blocking.updating)
 							.on("click", PrivacyMessage.ClickedUpdateBlockingLists())
@@ -273,28 +271,83 @@ const UsageGroup = (h: H, browser: BrowserState) =>
 			"Privacy policy",
 			"See what Bark shares and what stays on this computer.",
 			h.button
-				.class("settings-button")
+				.attrs(settingsPart("settings-button"))
 				.attr("type", "button")
 				.on("click", PrivacyMessage.ClickedPrivacyPolicy())
 				.children("Read"),
 		),
 	])
 
+const storageNames = {
+	LocalStorage: "Local storage",
+	IndexedDB: "IndexedDB",
+	ServiceWorker: "Service workers",
+	CacheStorage: "Cache storage",
+	FileSystem: "Private files",
+}
+
+const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: number) => {
+	if (!store) return null
+	return Group(h, "Website storage", [
+		Row(
+			h,
+			"Saved by Bark",
+			"Encrypted copies of local storage for this profile.",
+			h.span
+				.attrs(settingsPart("settings-row-detail"))
+				.children(`${bytes(store.mirrorBytes)} of ${bytes(store.budget)}`),
+		),
+		shown > 0 && !store.locations.length && Row(h, "No website storage observed", null, null),
+		...store.locations
+			.slice(0, shown)
+			.map(({ origin, engine, kinds, usage, quota, partition, persisted }) =>
+				Row(
+					h,
+					origin + " · " + engine,
+					[
+						...kinds.map((kind) => storageNames[kind]),
+						...(partition !== null
+							? [
+									partition.startsWith("embedded:")
+										? "Embedded on " + partition.slice(9)
+										: "Partitioned",
+								]
+							: []),
+						...(persisted ? ["Persistent"] : []),
+					].join(" · ") || "Site data",
+					usage !== undefined
+						? h.span
+								.attrs(settingsPart("settings-row-detail"))
+								.children(
+									`~${bytes(usage)}${quota !== undefined ? " of " + bytes(quota) : ""}`,
+								)
+						: null,
+				),
+			),
+		(!shown || shown < store.locations.length) &&
+			h.button
+				.attrs(settingsPart("settings-button"))
+				.on("click", PrivacyMessage.ClickedStorage())
+				.children(shown ? "Show more sites" : "Show site storage"),
+	])
+}
+
 const Privacy = (h: H, browser: BrowserState, model: PrivacyModel) => [
 	BlockingGroup(h, browser),
 	UsageGroup(h, browser),
 	BrowsingDataGroup(h, browser, model),
+	StorageGroup(h, browser, model.storageShown),
 ]
 
 export const PrivacySettings = PrivacyDef.make({
-	init: () => ({ clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
+	init: () => ({ storageShown: 0, clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
 	update: {
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
 				// What to clear stays chosen; a Clear asked to confirm, or done, starts over.
-				OpenedSheet: () => evolve($, { clearStep: "Choosing" }),
+				OpenedSheet: () => evolve($, { clearStep: "Choosing", storageShown: 0 }),
 				ClosedSheet: () => $.model,
-				SwitchedProfile: () => $.model,
+				SwitchedProfile: () => $.evolve({ storageShown: 0 }),
 				ReceivedExtensions: () => $.model,
 				PressedEscape: ({ page }) =>
 					page === "Privacy" ? evolve($, { clearStep: "Choosing" }) : $.model,
@@ -322,6 +375,12 @@ export const PrivacySettings = PrivacyDef.make({
 				: evolve($, { clearStep: "Cleared" }).run(
 						send(ShellCommand.cases.ClearBrowsingData.make({ data: $.model.clearing })),
 					),
+		ClickedStorage: ($) => {
+			const next = $.evolve({ storageShown: $.model.storageShown + 10 })
+			return $.model.storageShown
+				? next
+				: next.run(send(ShellCommand.cases.RefreshWebsiteStorage.make({})))
+		},
 		ClickedCancelClear: ($) => evolve($, { clearStep: "Choosing" }),
 	},
 	subscriptions: () => [sheetSignals((signal) => PrivacyMessage.Signaled({ signal }))],

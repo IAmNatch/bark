@@ -9,7 +9,7 @@ import { Effect } from "effect"
 import type { Timer } from "../timers.ts"
 import type { Cell } from "./cell.ts"
 
-/** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
+/** How long a toast shows, and how long its exit has before its view goes. */
 export const TOAST_MS = 2000
 const TOAST_EXIT_MS = 200
 

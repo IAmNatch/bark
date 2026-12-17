@@ -34,9 +34,18 @@ const isolatedScript = isolated(
 /** Only this adapter knows what WebKit implements and how it reports native failures. */
 export const webKit: NativeEngine<"WebKit"> = {
 	name: "WebKit",
+	downloadsWithoutPage: true,
 	isolatedWorlds: true,
 	keepsPages: true,
-	hooks: { ...webKitEngine(), extensionRuntime: webKitExtensions },
+	hooks: {
+		...webKitEngine(),
+		cookies: "changes",
+		localStorage: true,
+		inspectStorage: true,
+		sessionStorage: true,
+		extensionTab: true,
+		extensionRuntime: webKitExtensions,
+	},
 	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
 	automates: true,

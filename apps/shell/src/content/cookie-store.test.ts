@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import type { CookieDetails } from "@bark/engine"
 import { Effect, Exit, Layer } from "effect"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
@@ -5,16 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { cookieKey } from "./cookies.ts"
-import {
-	capture,
-	CookieKey,
-	CookieKeyFailed,
-	type CookieRecord,
-	CookieStore,
-	type Fingerprint,
-	openStore,
-	plan,
-} from "./cookie-store.ts"
+import { capture, type CookieRecord, type Fingerprint, plan } from "./cookie-store.ts"
+import { CookieKey, CookieKeyFailed, ProfileStore, openStore } from "./profile-store.ts"
 
 const NOW = 1_800_000_000
 const DAY = 86_400
@@ -168,20 +161,20 @@ describe("The store on disk", () => {
 			const store = openStore(file, key(), NOW)
 			const secret = cookie({ value: "a-very-secret-session-token" })
 			const records = recordsOf(record(secret), record(cookie({ name: "gone" }), { deleted: true }))
-			yield* store.commit(
+			yield* store.cookies.commit(
 				records,
-				{ WebKit: new Map([[cookieKey(secret), store.fingerprint(secret)]]) },
+				{ WebKit: new Map([[cookieKey(secret), store.cookies.fingerprint(secret)]]) },
 				true,
 			)
 			store.close()
 			expect(readFileSync(file).includes("a-very-secret-session-token")).toBe(false)
 			const reopened = openStore(file, key(), NOW)
-			expect(reopened.records()).toEqual(records)
-			expect(reopened.seen("WebKit")).toEqual(
-				new Map([[cookieKey(secret), reopened.fingerprint(secret)]]),
+			expect(reopened.cookies.records()).toEqual(records)
+			expect(reopened.cookies.seen("WebKit")).toEqual(
+				new Map([[cookieKey(secret), reopened.cookies.fingerprint(secret)]]),
 			)
-			expect(reopened.seen("Chromium").size).toBe(0)
-			expect(reopened.seeded()).toBe(true)
+			expect(reopened.cookies.seen("Chromium").size).toBe(0)
+			expect(reopened.cookies.seeded()).toBe(true)
 			reopened.close()
 		}).pipe(Effect.runPromise))
 
@@ -189,10 +182,10 @@ describe("The store on disk", () => {
 		const store = openStore(undefined, key(), NOW)
 		const other = openStore(undefined, new Uint8Array(32).fill(9), NOW)
 		const each = cookie({ value: "token" })
-		expect(store.fingerprint(each)).not.toContain("token")
-		expect(store.fingerprint(each)).not.toBe(other.fingerprint(each))
-		expect(store.fingerprint(each)).not.toBe(
-			store.fingerprint(cookie({ value: "token", expirationDate: NOW })),
+		expect(store.cookies.fingerprint(each)).not.toContain("token")
+		expect(store.cookies.fingerprint(each)).not.toBe(other.cookies.fingerprint(each))
+		expect(store.cookies.fingerprint(each)).not.toBe(
+			store.cookies.fingerprint(cookie({ value: "token", expirationDate: NOW })),
 		)
 	})
 
@@ -201,11 +194,11 @@ describe("The store on disk", () => {
 			const dir = folder()
 			const file = join(dir, "cookies.sqlite")
 			const store = openStore(file, key(), NOW)
-			yield* store.commit(recordsOf(record(cookie({}))), {}, true)
+			yield* store.cookies.commit(recordsOf(record(cookie({}))), {}, true)
 			store.close()
 			const other = openStore(file, new Uint8Array(32).fill(1), NOW)
-			expect(other.records().size).toBe(0)
-			expect(other.seeded()).toBe(false)
+			expect(other.cookies.records().size).toBe(0)
+			expect(other.cookies.seeded()).toBe(false)
 			other.close()
 			expect(readdirSync(dir)).toContain("cookies.sqlite.unreadable")
 		}).pipe(Effect.runPromise))
@@ -217,16 +210,16 @@ describe("The store on disk", () => {
 			const session = cookie({ name: "session", expirationDate: undefined })
 			const lasting = cookie({ name: "lasting" })
 			const old = record(cookie({ name: "old" }), { deleted: true, modified: NOW - 31 * DAY })
-			yield* store.commit(recordsOf(record(session), record(lasting), old), {
+			yield* store.cookies.commit(recordsOf(record(session), record(lasting), old), {
 				WebKit: seenOf(session, lasting),
 			})
 			store.close()
 			const reopened = openStore(file, key(), NOW)
-			expect([...reopened.records().keys()].toSorted()).toEqual(
+			expect([...reopened.cookies.records().keys()].toSorted()).toEqual(
 				[cookieKey(lasting), cookieKey(session)].toSorted(),
 			)
 			// WebKit drops session cookies as it quits: that is no sign-out, and the store gives them back.
-			expect([...reopened.seen("WebKit").keys()]).toEqual([cookieKey(lasting)])
+			expect([...reopened.cookies.seen("WebKit").keys()]).toEqual([cookieKey(lasting)])
 			reopened.close()
 		}).pipe(Effect.runPromise))
 
@@ -238,14 +231,14 @@ describe("The store on disk", () => {
 			})
 			const kept = yield* Effect.scoped(
 				Effect.gen(function* () {
-					const stores = yield* CookieStore
+					const stores = yield* ProfileStore
 					const memory = yield* stores.open(undefined)
-					yield* memory.commit(recordsOf(record(cookie({}))), {})
+					yield* memory.cookies.commit(recordsOf(record(cookie({}))), {})
 					const keyless = yield* stores.open(join(dir, "cookies.sqlite"))
-					yield* keyless.commit(recordsOf(record(cookie({}))), {})
-					return memory.records().size + keyless.records().size
+					yield* keyless.cookies.commit(recordsOf(record(cookie({}))), {})
+					return memory.cookies.records().size + keyless.cookies.records().size
 				}),
-			).pipe(Effect.provide(CookieStore.layer.pipe(Layer.provide(failing))))
+			).pipe(Effect.provide(ProfileStore.layer.pipe(Layer.provide(failing))))
 			expect(kept).toBe(2)
 			expect(readdirSync(dir)).toEqual([])
 		}).pipe(Effect.runPromise))
@@ -254,19 +247,46 @@ describe("The store on disk", () => {
 		const file = join(folder(), "cookies.sqlite")
 		const exit = await Effect.scoped(
 			Effect.gen(function* () {
-				const stores = yield* CookieStore
+				const stores = yield* ProfileStore
 				const store = yield* stores.open(file)
-				yield* store.commit(recordsOf(record(cookie({}))), {})
+				yield* store.cookies.commit(recordsOf(record(cookie({}))), {})
 			}),
 		).pipe(
-			Effect.provide(CookieStore.layer.pipe(Layer.provide(CookieKey.fixed(key())))),
+			Effect.provide(ProfileStore.layer.pipe(Layer.provide(CookieKey.fixed(key())))),
 			Effect.runPromiseExit,
 		)
 		expect(Exit.isSuccess(exit)).toBe(true)
 		expect(existsSync(file)).toBe(true)
 		// Closed again, as Windows deletes no file that is open.
 		const reopened = openStore(file, key(), NOW)
-		expect(reopened.records().size).toBe(1)
+		expect(reopened.cookies.records().size).toBe(1)
 		reopened.close()
 	})
 })
+
+it("backfills existing profiles and rolls back the log, records and checkpoints together", () =>
+	Effect.gen(function* () {
+		const file = join(folder(), "cookies.sqlite")
+		const initial = openStore(file, key(), NOW)
+		const saved = recordsOf(record(cookie()))
+		yield* initial.cookies.commit(saved, { Servo: seenOf(cookie()) }, true)
+		initial.close()
+		const db = new DatabaseSync(file)
+		db.exec("DROP TABLE changes")
+		const store = openStore(file, key(), NOW)
+		const batch = store.cookies.changesSince(0)
+		expect(batch.records).toEqual(saved)
+		db.exec(
+			"CREATE TRIGGER reject_cookie BEFORE INSERT ON cookies BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+		)
+		expect(
+			yield* Effect.isFailure(
+				store.cookies.commit(recordsOf(record(cookie({ value: "2" }))), { Servo: new Map() }),
+			),
+		).toBe(true)
+		expect(store.cookies.records()).toEqual(saved)
+		expect(store.cookies.seen("Servo")).toEqual(seenOf(cookie()))
+		expect(store.cookies.changesSince(batch.revision).records.size).toBe(0)
+		db.close()
+		store.close()
+	}).pipe(Effect.runPromise))

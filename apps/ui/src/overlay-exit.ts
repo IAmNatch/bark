@@ -15,27 +15,27 @@ import { send } from "./SendShellCommand.ts"
 
 /** How long before its `*_EXIT_MS` is up an overlay's exit is done: about a frame, so its last is drawn. */
 export const EXIT_EARLY_MS = 10
-/** `.palette-layer.leaving`: the palette's, which the archive, feedback, settings and shortcuts borrow. */
+/** The leaving palette layer's: the palette's, which the archive, feedback, settings and shortcuts borrow. */
 export const PALETTE_EXIT_MS = 120
-/** `.find-layer.leaving`. */
+/** The find bar's. */
 export const FIND_EXIT_MS = 130
 /** `.bark-menu-layer.leaving`, and a mod's menu of actions. */
 export const MENU_EXIT_MS = 130
 /** `.new-menu-layer.leaving`. */
 export const NEW_MENU_EXIT_MS = 150
-/** `.peek-layer.leaving`. */
+/** Peek's. */
 export const PEEK_EXIT_MS = 150
 /** `.site-layer.leaving`: the site controls', which the permission prompt and sign-in borrow. */
 export const SITE_EXIT_MS = 150
 /** `.icon-picker-layer.leaving`: the profile editor's. */
 export const ICON_PICKER_EXIT_MS = 150
-/** `.te-layer.leaving`: the theme editor's. */
+/** The theme editor's. */
 export const THEME_EDITOR_EXIT_MS = 150
-/** `.dl-layer.leaving`: the downloads card's. */
+/** The downloads card's. */
 export const DOWNLOADS_EXIT_MS = 160
-/** `.fp-layer.leaving`: the folder preview's, which fades in 80ms. */
+/** The folder preview's, which fades in 80ms. */
 export const FOLDER_PREVIEW_EXIT_MS = 90
-/** `.toast-layer.leaving`. */
+/** The toast's. */
 export const TOAST_EXIT_MS = 160
 /** `.arc-layer.leaving`: the Arc import sheet's, which the Chromium import sheet borrows. */
 export const SHEET_EXIT_MS = 170

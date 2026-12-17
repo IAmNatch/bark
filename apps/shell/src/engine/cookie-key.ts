@@ -19,7 +19,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
-import { CookieKey, CookieKeyFailed } from "./cookie-store.ts"
+import { CookieKey, CookieKeyFailed } from "../content/profile-store.ts"
 
 const ITEM = ["-s", "Bark Cookie Store", "-a", "Bark"] as const
 
@@ -80,7 +80,7 @@ export interface Seal {
  * The key from `file`, which holds it as `seal` sealed it, so only this user on this system opens it
  * (`desktop.ps1` and `desktop.py`, the Windows and Linux hosts' helpers). Bark makes it the first time and
  * keeps it once the store gives it back. A file the store will not open is left as it is, so the cookies
- * it keeps are not lost to a new key: the store is in memory for that run (`CookieStore`).
+ * it keeps are not lost to a new key: the store is in memory for that run (`ProfileStore`).
  */
 export const sealedCookieKey = (file: string, seal: Seal) =>
 	Layer.effect(

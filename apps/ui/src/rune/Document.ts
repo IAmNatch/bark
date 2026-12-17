@@ -21,7 +21,7 @@ type Outgoing =
 	| [channel: typeof Channel.command, payload: typeof ShellCommand.Encoded]
 	| [channel: typeof Channel.sync, payload: SyncRequest]
 
-// The overlays that draw in a `.palette-layer`. Their exit is a fade in place, which AppKit
+// The overlays that draw in a palette layer. Their exit is a fade in place, which AppKit
 // plays on the last frame they drew.
 const PALETTE_LAYERS: ReadonlySet<string> = new Set([
 	"Palette",

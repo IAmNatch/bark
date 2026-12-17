@@ -149,7 +149,7 @@ const DownloadItem = (h: H, download: Download, now: number, kind: "row" | "tile
 							h.span
 								.class("dl-bar", progress === null && "indeterminate")
 								.attr("data-progress", String((progress ?? 0) * 100))
-								.children(h.span.class("dl-bar-fill")),
+								.children(h.span),
 					),
 				),
 			active
@@ -321,10 +321,10 @@ const DownloadsNoDeps = DownloadsDef.make({
 		const leaving = openOf(model.browser) === null
 		const browser = leaving ? model.leaving : model.browser
 		const open = openOf(browser)
-		if (browser === null || open === null) return h.div.class("dl-layer")
+		if (browser === null || open === null) return h.div
 		const peek = !open.expanded
 		const shown = Math.min(PEEK_COUNT, browser.downloads.length)
-		return h.div.class("dl-layer", open.expanded && "expanded", leaving && NativeClass.leaving).children(
+		return h.div.class(open.expanded && "expanded", leaving && NativeClass.leaving).children(
 			h.div
 				.class(NativeClass.dlOutside)
 				.on("pointerdown", DownloadsMessage.PressedOutside())

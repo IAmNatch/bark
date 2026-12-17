@@ -83,7 +83,7 @@ const stayingWords = (names: ReadonlyArray<string>): string | null => {
 
 const Card = (h: H, prompt: Prompt, armed: boolean) => {
 	const staying = stayingWords(prompt.staying)
-	return h.div.class("prompt-card").children(
+	return h.div.children(
 		h.div.class("prompt-glyphs").children(h.span.class("site-row-icon").children(Icon(h, "switch"))),
 		h.p
 			.class("prompt-text")

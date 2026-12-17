@@ -121,7 +121,35 @@ export const HostFeature = Schema.Literals([
 ])
 export type HostFeature = typeof HostFeature.Type
 
+/** Metadata only. Partitions are scoped to one engine and profile. */
+export const StorageKind = Schema.Literals([
+	"LocalStorage",
+	"IndexedDB",
+	"ServiceWorker",
+	"CacheStorage",
+	"FileSystem",
+])
+export type StorageKind = typeof StorageKind.Type
+export const StorageLocation = Schema.Struct({
+	engine: Schema.String,
+	origin: Schema.String,
+	partition: Schema.NullOr(Schema.String),
+	kinds: Schema.Array(StorageKind),
+	usage: Schema.optionalKey(Schema.Finite),
+	quota: Schema.optionalKey(Schema.Finite),
+	persisted: Schema.optionalKey(Schema.Boolean),
+})
+export type StorageLocation = typeof StorageLocation.Type
+
 export const BrowserState = Schema.Struct({
+	/** Only the active profile, and only while Settings is open. */
+	websiteStorage: Schema.optionalKey(
+		Schema.Struct({
+			locations: Schema.Array(StorageLocation),
+			mirrorBytes: Schema.Finite,
+			budget: Schema.Finite,
+		}),
+	),
 	/** Desktop conventions stay the same when the user changes the window layout. */
 	platform: Schema.String,
 	revealLabel: Schema.String,
@@ -194,18 +222,21 @@ export const BrowserState = Schema.Struct({
 	/** Present on a host that lacks some of what the UI offers, naming each (`HostFeature`). */
 	unsupported: Schema.optionalKey(Schema.Array(HostFeature)),
 	/**
-	 * Present when pages can open in WebKit as well as Chromium: in one window on macOS, or in the
+	 * Present when pages can open in multiple engines: in one window on macOS, or in the
 	 * standalone trial's separate windows.
 	 */
 	engineTrial: Schema.optionalKey(
 		Schema.Struct({
 			/** The shown tab's engine. */
-			current: Schema.Literals(["WebKit", "Chromium"]),
+			current: Schema.String,
+			/** Destinations for moving the tab once and changing its site rule. */
+			next: Schema.String,
+			nextSite: Schema.NullOr(Schema.String),
 			sameWindow: Schema.Boolean,
 			/** The shown page's origin, when it is a web page whose engine can change. */
 			origin: Schema.NullOr(Schema.String),
 			/** The engine the origin's pages open in. */
-			siteEngine: Schema.NullOr(Schema.Literals(["WebKit", "Chromium"])),
+			siteEngine: Schema.NullOr(Schema.String),
 		}),
 	),
 	/** Every theme to choose from: the presets, then the user's own and those imported from Arc. */
@@ -336,6 +367,19 @@ export const supports = (
 	state: Pick<BrowserState, "unsupported"> | null | undefined,
 	feature: HostFeature,
 ): boolean => state?.unsupported?.includes(feature) !== true
+
+/** Settings shows the full catalog. Page actions require a runtime on the active tab. */
+export const runnableExtensions = (browser: BrowserState) => {
+	const current = browser.engineTrial?.current
+	return browser.extensions.filter(
+		({ runtimes }) =>
+			runtimes === undefined ||
+			runtimes.some(
+				({ engine, status }) =>
+					(current === undefined || current === engine) && status === "Available",
+			),
+	)
+}
 
 /** How the command palette is open, or `null` while it is not. */
 export const paletteModeOf = (state: BrowserState): PaletteMode | null =>

@@ -179,8 +179,8 @@ const FindBarNoDeps = FindBarDef.make({
 		const open = findOf(model.browser) !== null
 		const browser = open ? model.browser : model.leaving
 		const found = findOf(browser)
-		if (browser === null || found === null) return h.div.class("find-layer")
-		return h.div.class("find-layer", !open && NativeClass.leaving).children(Bar(h, model, found))
+		if (browser === null || found === null) return h.div
+		return h.div.class(!open && NativeClass.leaving).children(Bar(h, model, found))
 	},
 })
 

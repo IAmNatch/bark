@@ -220,6 +220,8 @@ const cefFramework = (stock: string) => {
  * (`--fixture`, `--stream`: the `offscreen` feature). Every other build has them.
  */
 const ship = process.argv.includes("--ship")
+// A shipped build embeds no Info.plist of its own beside the bundle's (`build.rs`).
+process.env.BARK_RUNE_SHIP = ship ? "1" : "0"
 const features = [
 	...(process.platform === "win32" ? ["windows-bootstrap"] : []),
 	...(ship ? [] : ["offscreen"]),

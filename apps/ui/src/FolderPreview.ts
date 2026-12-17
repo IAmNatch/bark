@@ -267,10 +267,10 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 		const leaving = openOf(model.browser) === null
 		const browser = shownOf(model)
 		const preview = openOf(browser)
-		if (browser === null || preview === null) return h.div.class("fp-layer")
+		if (browser === null || preview === null) return h.div
 		const rows = rowsOf(model)
 		const name = browser.folders.find((each) => each.id === preview.folder)?.name ?? "Folder"
-		return h.div.class("fp-layer", leaving && NativeClass.leaving).children(
+		return h.div.class(leaving && NativeClass.leaving).children(
 			h.div
 				.class("fp-outside")
 				.on("pointerdown", FolderPreviewMessage.PressedOutside())

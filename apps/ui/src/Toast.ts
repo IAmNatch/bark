@@ -110,18 +110,13 @@ const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
 const ZoomDigits = (h: H, zoom: number) => {
 	const digits = [...String(zoom)]
 	return h.span
-		.class("toast-text", "toast-digits")
+		.class("toast-text")
 		.attrs({ "aria-hidden": "true" })
 		.children(
 			...digits.map((digit, index) =>
 				h.span
 					.key(`place-${digits.length - index}`)
-					.class("toast-wheel")
-					.children(
-						h.span
-							.class("toast-wheel-digits")
-							.children(...DIGITS.map((each) => h.span.children(each))),
-					),
+					.children(h.span.children(...DIGITS.map((each) => h.span.children(each)))),
 			),
 			h.span.key("percent").children("%"),
 		)
@@ -145,12 +140,12 @@ const ToastNoDeps = ToastDef.make({
 		const open = model.browser?.toast != null
 		const browser = open ? model.browser : model.leaving
 		const toast: ToastState | null = browser?.toast ?? null
-		if (browser === null || toast === null) return h.div.class("toast-layer")
+		if (browser === null || toast === null) return h.div
 		const { glyph, text } = wordsOf(toast, isMac(browser))
 		const zoom = toast.kind === "Zoomed"
 		// Zoom says a state and Press Again asks for a key, rather than saying a deed: neither has the check.
 		const deed = !zoom && toast.kind !== "PressAgain"
-		return h.div.class("toast-layer", !open && NativeClass.leaving).children(
+		return h.div.class(!open && NativeClass.leaving).children(
 			h.div
 				.class("toast", zoom && "zoom")
 				.attrs({
@@ -160,22 +155,12 @@ const ToastNoDeps = ToastDef.make({
 				})
 				.children(
 					// Keyed by the toast, so the same words again rise again.
-					h.div
-						.key(String(toast.id))
-						.class("toast-pill")
-						.children(
-							// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
-							// readout says a state rather than a deed, so it has none.
-							h.span
-								.class("toast-glyph")
-								.children(
-									Icon(h, glyph),
-									deed && h.span.class("toast-check").children(Icon(h, "check")),
-								),
-							zoom
-								? ZoomDigits(h, toast.zoom ?? 100)
-								: h.span.class("toast-text").children(text),
-						),
+					h.div.key(String(toast.id)).children(
+						// The kind's glyph, with a check that pops onto its corner once the pill lands; the zoom
+						// readout says a state rather than a deed, so it has none.
+						h.span.children(Icon(h, glyph), deed && h.span.children(Icon(h, "check"))),
+						zoom ? ZoomDigits(h, toast.zoom ?? 100) : h.span.class("toast-text").children(text),
+					),
 				),
 		)
 	},

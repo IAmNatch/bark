@@ -12,4 +12,4 @@ export const Spark = <M>(h: Html.H<M>) =>
 	h.span
 		.class(NativeClass.spark)
 		.attr("aria-hidden", "true")
-		.children(...Array.from({ length: RAYS }, () => h.span.class("spark-ray")))
+		.children(...Array.from({ length: RAYS }, () => h.span))

@@ -463,10 +463,10 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 	view: (h, model) => {
 		const leaving = !isOpen(model.browser)
 		const browser = leaving ? model.leaving : model.browser
-		if (browser === null) return h.div.class("te-layer")
+		if (browser === null) return h.div
 		const { backdrop } = shownTheme(browser)
 		return h.div
-			.class("te-layer", "shown", leaving && NativeClass.leaving)
+			.class("shown", leaving && NativeClass.leaving)
 			.children(
 				BlankPage(h, backdrop),
 				h.div.class(NativeClass.teOutside).on("pointerdown", ThemeEditorMessage.PressedOutside()),

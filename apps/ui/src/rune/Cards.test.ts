@@ -25,7 +25,12 @@ function projected(patches: readonly string[]) {
 		for (const item of patch.put) items.set(item.id, item)
 	}
 	const all = [...items.values()]
-	const named = (name: string) => all.filter((item) => item.attrs.class?.split(" ").includes(name))
+	const named = (name: string) =>
+		all.filter(
+			(item) =>
+				item.attrs.part === name ||
+				[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+		)
 	const inside = (item: Item | undefined) => item?.children.map((id) => items.get(id)) ?? []
 	return { named, inside }
 }
@@ -302,8 +307,11 @@ it("rings the feedback fields on focus and reddens a failed send", async () => {
 	try {
 		await waitFor(() => expect(doc.find("feedback-field")).toBeDefined())
 		const { named } = projected(patches)
-		// `.palette.feedback`: `width: min(520px, 100vw - 48px)`, centred.
-		expect(named("feedback")[0]?.attrs).toMatchObject({ width: "520", left: "460" })
+		// 520 wide, or the window less 48, centred.
+		expect(named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs).toMatchObject({
+			width: "520",
+			left: "460",
+		})
 		const [title, details] = named("feedback-field")
 		// `.feedback-field:focus`: the accent's line inside a 3px halo of it.
 		expect(title?.attrs).toMatchObject({

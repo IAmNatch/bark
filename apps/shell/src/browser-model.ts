@@ -145,7 +145,7 @@ export interface OpenTab {
 	readonly profile: Profile
 	/**
 	 * The engine its page is in, or opens in as it wakes (`tab-engines.ts`): set as it opens, as a page is
-	 * attached, as it goes home, and as it switches engine. Chromium for every tab without both engines.
+	 * attached, as it goes home, and as it switches engine.
 	 */
 	engine: EngineName
 	/**
@@ -154,10 +154,10 @@ export interface OpenTab {
 	 */
 	switching: (() => void) | null
 	/**
-	 * Whether its next page takes the site's cookies from the engine it leaves: set as it switches engine on
+	 * The source from which its next page takes the site's cookies from the engine it leaves: set as it switches engine on
 	 * the site it was on, which has the fresher sign-in, and spent as that page loads.
 	 */
-	carriesSignIn: boolean
+	signInSource: EngineName | null
 	/** Its view, or `null` while it sleeps. */
 	view: View | null
 	/** Its page, `null` while it sleeps. */

@@ -75,14 +75,10 @@ jobs:
             contents: write
             actions: read
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ inputs.ref || 'main' }}
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              with:
-                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
+            - uses: ./.github/actions/setup-bun
             - name: Check the version
               id: check
               env:
@@ -126,7 +122,7 @@ jobs:
             - name: Name this week's cache
               id: week
               run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-            - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+            - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: ~/.cache/bark/chromium-log.git
                   key: chromium-log-${{ steps.week.outputs.week }}
@@ -178,56 +174,28 @@ jobs:
         env:
             # Added to the notes of a release the engine check would have stopped (docs/releasing.md, "Engine security").
             OLD_ENGINE_NOTE: "${{ needs.prepare.outputs.old_engine == 'true' && 'This release was made past the engine security check (`allow_old_engine`): its Chromium lacks a Critical or High security fix Chrome stable has shipped, or the check could not tell.' || '' }}"
-            CARGO_TERM_COLOR: always
-            CARGO_INCREMENTAL: 0
+            MACOSX_DEPLOYMENT_TARGET: "13.0"
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: v${{ inputs.version }}
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              with:
-                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
             # The app icon is an Icon Composer document (assets/brand/Bark.icon), which only Xcode 26's
             # actool compiles, and Rune's Swift host builds against the macOS 26 SDK.
             - name: Select Xcode 26
               run: sudo xcode-select -s $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-            - name: Install Rust
-              run: |
-                  rustup toolchain install stable --profile minimal
-                  rustup default stable
-                  rustup target add aarch64-apple-darwin
-                  echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> $GITHUB_ENV
+            - uses: ./.github/actions/setup-bun
             # A cold Rust build of the host and its helpers is most of a release's build time. The release's
             # own cache comes first; on its first run it starts from the Rune workflow's cache of main (the
             # same host, built with the `offscreen` feature as well, so only Bark's own crates rebuild).
-            - name: Cache Bun packages
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+            - uses: ./.github/actions/setup-rust
               with:
-                  path: ~/.bun/install/cache
-                  key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-                  restore-keys: bun-${{ runner.os }}-
-            - name: Cache Cargo
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-              with:
-                  path: |
-                      ~/.cargo/registry/index
-                      ~/.cargo/registry/cache
-                      ~/.cargo/git/db
+                  targets: aarch64-apple-darwin
+                  cache-prefix: release-cargo
+                  fallback-prefix: cargo
+                  target-paths: |
                       apps/shell/dist/rune/release
                       apps/shell/dist/rune/aarch64-apple-darwin
                       apps/shell/dist/keys
-                  key: release-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
-                  restore-keys: |
-                      release-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
-                      cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
-            - name: Cache Chromium
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-              with:
-                  path: apps/shell/dist/rune/cef
-                  key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock') }}
-                  restore-keys: cef-${{ runner.os }}-${{ runner.arch }}-
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
             # Nothing is packed that fails the smoke run, with the Chromium Embedded Framework the app
             # ships (scripts/fetch-cef.sh). The Rune workflow's passed smoke run of the same commit counts
             # (the Bump and tag job looks); a beta from a branch has run no other workflow's checks, and
@@ -270,7 +238,7 @@ jobs:
                   [[ -z $OLD_ENGINE_NOTE ]] || NOTES+=${NOTES:+$'\n\n'}$OLD_ENGINE_NOTE
                   printf '%s' "$NOTES" > $RUNNER_TEMP/notes.md
                   BARK_RELEASE_NOTES_FILE=$RUNNER_TEMP/notes.md scripts/pack-rune.sh
-            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: bark-mac
                   path: |
@@ -297,7 +265,7 @@ jobs:
         permissions:
             contents: write
         steps:
-            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   pattern: bark-*
                   path: release

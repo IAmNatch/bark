@@ -7,10 +7,10 @@ import {
 	type Page,
 	ScriptFailed,
 	type View,
-	type WebKitSupport,
+	type ExtensionSupport,
 } from "@bark/engine"
 import { Effect, Option, Schema } from "effect"
-import { DARK_READER } from "../dark-reader.ts"
+import { DARK_READER } from "../../content/dark-reader.ts"
 import { extensionPopup } from "../extension-popup.ts"
 import type { ExtensionsContext } from "../portable/platform.ts"
 import { events } from "../portable/transport.ts"
@@ -41,7 +41,7 @@ export const webKitExtensions = (host: ExtensionsContext): ExtensionRuntime => {
 	const windows = new WeakMap<HostWindow, number>()
 	const tabs = new Map<Page, number>()
 	const badges = new Map<string, ExtensionBadge>()
-	const status = new Map<string, WebKitSupport>()
+	const status = new Map<string, ExtensionSupport>()
 	let nextWindow = 0
 	let selected: Page | undefined
 	let open: { id: string; view: View } | undefined
@@ -103,6 +103,7 @@ export const webKitExtensions = (host: ExtensionsContext): ExtensionRuntime => {
 				return view.page
 			}),
 		),
+		accepts: (id) => supported.has(id),
 		reconcile,
 		support: (id) => status.get(id) ?? "Unavailable",
 		badge: (id) => (status.get(id) === "Available" ? badges.get(id) : undefined),

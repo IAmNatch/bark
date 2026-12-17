@@ -13,12 +13,15 @@ on:
         paths-ignore:
             - "**/*.md"
             - "docs/**"
+            - "apps/cli/**"
+            - "apps/events/**"
             - "apps/web/**"
             - "release-repo/**"
             - ".github/workflows/ci.yaml"
             - ".github/workflows/engine-updates.yaml"
             - ".github/workflows/fuzz.yaml"
             - ".github/workflows/release.yaml"
+    workflow_dispatch:
 
 permissions:
     contents: read
@@ -32,13 +35,11 @@ jobs:
         runs-on: macos-26
         timeout-minutes: 60
         env:
-            CARGO_TERM_COLOR: always
-            CARGO_INCREMENTAL: 0
+            # Matches apps/shell/scripts/rune.ts so cargo test/clippy reuse Build Rune's Rust and Swift artifacts.
+            MACOSX_DEPLOYMENT_TARGET: "13.0"
+            BARK_RUNE_SHIP: "0"
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              with:
-                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             # The crate's Swift host (`build.rs`) builds against the macOS 26 SDK; the image may
             # default to an older Xcode.
             - name: Select Xcode 26
@@ -55,47 +56,17 @@ jobs:
                   echo "$SWIFTLINT_SHA256  $RUNNER_TEMP/swiftlint.zip" | shasum -a 256 -c -
                   unzip -q -o "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
                   "$RUNNER_TEMP/swiftlint/swiftlint" lint --strict --reporter github-actions-logging
-            - name: Install Rust
-              run: |
-                  rustup toolchain install stable --profile minimal --component clippy
-                  rustup default stable
-                  echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> $GITHUB_ENV
-            - name: Cache Bun packages
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+            - uses: ./.github/actions/setup-bun
+            - uses: ./.github/actions/setup-rust
               with:
-                  path: ~/.bun/install/cache
-                  key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-                  restore-keys: bun-${{ runner.os }}-
-            - name: Cache Cargo
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-              with:
-                  path: |
-                      ~/.cargo/registry/index
-                      ~/.cargo/registry/cache
-                      ~/.cargo/git/db
-                      apps/shell/dist/rune/release
-                  key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock') }}
-                  restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
-            - name: Cache Chromium
-              uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-              with:
-                  path: apps/shell/dist/rune/cef
-                  key: cef-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/ui/native/rune/Cargo.lock') }}
-                  restore-keys: cef-${{ runner.os }}-${{ runner.arch }}-
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
-            - name: Type check
-              run: bun run typecheck
-            - name: Lint
-              run: bun run lint
+                  components: clippy
+                  target-paths: apps/shell/dist/rune/release
             - name: macOS update installer
               run: bun run test:once apps/shell/src/macos/Updater.test.ts
             - name: Build Rune
               id: build
               working-directory: apps/shell
               run: bun scripts/rune.ts --build-only
-            - name: Extension fixtures (no Store downloads)
-              run: bun run lab:extensions --test-only
             - name: Rust tests
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml
             - name: Chromium blocking matches the shell's
@@ -116,6 +87,8 @@ jobs:
               run: bun apps/ui/src/rune/gestures.ts
             - name: Widgets
               run: bun apps/ui/src/rune/widgets.play.ts
+            - name: Extension fixtures (no Store downloads)
+              run: bun run lab:extensions --test-only
             # Runs whenever the host built, whatever the checks before it gave: the Release workflow packs a
             # commit without smoking it again when this step passed on it.
             - name: Smoke
@@ -149,30 +122,30 @@ jobs:
             matrix:
                 os: [windows-2025, ubuntu-22.04]
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 90
-        env:
-            CARGO_INCREMENTAL: 0
+        timeout-minutes: 60
         steps:
-            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-              with:
-                  bun-version-file: package.json # packageManager: Bun canary, whose ahead-of-time compiler builds the shell
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            # Short target path on Windows so MSVC/CMake stay under the 260-char path limit and stay cacheable.
+            - name: Configure Windows Cargo target directory
+              if: runner.os == 'Windows'
+              shell: bash
+              run: echo 'CARGO_TARGET_DIR=C:\b' >> "$GITHUB_ENV"
             - name: Install Linux build dependencies, runtime and virtual display
               if: runner.os == 'Linux'
               run: |
                   sudo apt-get update
                   sudo apt-get install -y xvfb xauth mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libgtk-3-0 libnss3 libasound2 python3-gi gir1.2-gtk-3.0 gir1.2-secret-1 xdg-utils
-            - name: Install Rust
-              run: rustup update stable --no-self-update
-            - name: Install dependencies
-              run: bun install --frozen-lockfile
+            - uses: ./.github/actions/setup-bun
+            - uses: ./.github/actions/setup-rust
+              with:
+                  cache-prefix: cargo-desktop
+                  target-paths: ${{ runner.os == 'Windows' && 'C:\b\release' || 'apps/shell/dist/rune/release' }}
             - name: Build and smoke test Windows host
               if: runner.os == 'Windows'
               run: bun run dev --smoke
             - name: Build and smoke test Linux host
               if: runner.os == 'Linux'
               run: xvfb-run -a bun run dev --smoke
-
             # The smoke builds only its own launcher: packaging takes the shell, compiled ahead of time.
             - name: Build the shell
               run: bun run build

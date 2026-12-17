@@ -1,7 +1,7 @@
 import type { CookieDetails } from "@bark/engine"
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { cookiesForUrl } from "../cookies.ts"
+import { cookiesForUrl } from "./cookies.ts"
 import { cookieHeader, sessionFetch } from "./fetch.ts"
 
 const cookie = (over: Partial<CookieDetails> & Pick<CookieDetails, "name" | "url">): CookieDetails => ({

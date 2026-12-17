@@ -471,6 +471,7 @@ export const ShellCommand = Schema.TaggedUnion({
 	 * history and downloads list from `range`, and cookies with site data, and the cache, entirely.
 	 */
 	ClearBrowsingData: { data: BrowsingData },
+	RefreshWebsiteStorage: {},
 	/**
 	 * Forgets the page at `url` from the active profile's history, as the palette's Delete Suggestion
 	 * (⌥⌘⌫ on a visited page's row) asks, with what the palette learned for it.

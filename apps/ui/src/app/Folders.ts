@@ -164,14 +164,12 @@ function FolderView(
 								.class("tabs pinned-folder-children")
 								.children(
 									children.length === 0
-										? h.li
-												.class("pinned-folder-empty-row")
-												.children(
-													DropZone(
-														h.div.class("pinned-folder-empty"),
-														DropSlot.cases.Into.make({ folder: folder.id }),
-													).children("Empty"),
-												)
+										? h.li.children(
+												DropZone(
+													h.div.class("pinned-folder-empty"),
+													DropSlot.cases.Into.make({ folder: folder.id }),
+												).children("Empty"),
+											)
 										: PinnedRows(
 												h,
 												children,

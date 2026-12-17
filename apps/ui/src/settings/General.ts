@@ -44,7 +44,6 @@ import { Html } from "@effect/ui/html"
 import { Match, Schema } from "effect"
 import { Icon } from "../Icon.ts"
 import { isMac } from "../keys.ts"
-import { NativeClass } from "../native-contract.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { Shortcut } from "../SheetControls.ts"
 import {
@@ -57,6 +56,7 @@ import {
 	Switch,
 } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
+import { settingsPart } from "./part.ts"
 
 const GeneralMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
@@ -158,7 +158,7 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel) => {
 			"Search engine",
 			"Used in the address bar and command palette.",
 			h.select
-				.class("settings-select")
+				.attrs(settingsPart("settings-select"))
 				.attr("aria-label", "Search engine")
 				.value(chosen)
 				.on("change", ({ value }) => GeneralMessage.ChangedSearchEngine({ name: value }))
@@ -172,8 +172,8 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel) => {
 				),
 		),
 		chosen === "Custom" &&
-			h.div.class("settings-row", "settings-search-template").children(
-				h.label.class("settings-store-field").children(
+			h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
+				h.label.attrs(settingsPart("settings-store-field")).children(
 					Icon(h, "search"),
 					h.input
 						.attrs({
@@ -191,7 +191,7 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel) => {
 								: undefined,
 						),
 					h.button
-						.class("settings-button", NativeClass.primary)
+						.attrs(settingsPart("settings-button", { primary: true }))
 						.disabled(!valid || saved)
 						.on("click", GeneralMessage.ClickedSaveSearchTemplate())
 						.children(saved ? "Saved" : "Save"),
@@ -199,7 +199,7 @@ const SearchRows = (h: H, browser: BrowserState, model: GeneralModel) => {
 				template.trim() !== "" &&
 					!valid &&
 					h.p
-						.class("settings-store-note", "tone-error")
+						.attrs(settingsPart("settings-store-note", { "tone-error": true }))
 						.attr("role", "status")
 						.children("Use an http or https address with %s where the search goes."),
 			),
@@ -260,19 +260,19 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 			`Opens in ${destinationName(browser, route.destination)}`,
 			[
 				h.button
-					.class("settings-icon-button")
+					.attrs(settingsPart("settings-icon-button"))
 					.disabled(index === 0)
 					.attrs({ "aria-label": `Move ${route.text} up`, title: "Move up" })
 					.on("click", GeneralMessage.ClickedMoveRoute({ id: route.id, up: true }))
 					.children(Icon(h, "chevron-up")),
 				h.button
-					.class("settings-icon-button")
+					.attrs(settingsPart("settings-icon-button"))
 					.disabled(index === routes.length - 1)
 					.attrs({ "aria-label": `Move ${route.text} down`, title: "Move down" })
 					.on("click", GeneralMessage.ClickedMoveRoute({ id: route.id, up: false }))
 					.children(Icon(h, "chevron-down")),
 				h.button
-					.class("settings-button")
+					.attrs(settingsPart("settings-button"))
 					.attr("aria-label", `Remove ${route.text}`)
 					.on("click", GeneralMessage.ClickedRemoveRoute({ id: route.id }))
 					.children("Remove"),
@@ -295,7 +295,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 			),
 		),
 		...routes.map(routeRow),
-		h.div.class("settings-row", "settings-search-template").children(
+		h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
 			Segmented(
 				h,
 				"New route matches",
@@ -303,7 +303,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 				draft.match,
 				(match) => GeneralMessage.ClickedRouteMatch({ match }),
 			),
-			h.div.class("settings-store-field").children(
+			h.div.attrs(settingsPart("settings-store-field")).children(
 				Icon(h, "link"),
 				h.input
 					.attrs({
@@ -319,7 +319,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 						key === "Enter" && !composing ? GeneralMessage.ClickedAddRoute({ to }) : undefined,
 					),
 				h.button
-					.class("settings-button", NativeClass.primary)
+					.attrs(settingsPart("settings-button", { primary: true }))
 					.disabled(full || keptLinkRouteText(draft.text) === null)
 					.on("click", GeneralMessage.ClickedAddRoute({ to }))
 					.children("Add Route"),
@@ -328,7 +328,7 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 				GeneralMessage.ClickedRouteDestination({ to: value }),
 			),
 			h.p
-				.class("settings-store-note", full && "tone-error")
+				.attrs(settingsPart("settings-store-note", { "tone-error": full }))
 				.attr("role", "status")
 				.children(
 					full
@@ -377,26 +377,30 @@ const KeywordRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Ch
 				`${search.keyword} — ${search.name}`,
 				takesWords(search) ? `Searches ${search.template}` : `Opens ${search.template}`,
 				h.button
-					.class("settings-button")
+					.attrs(settingsPart("settings-button"))
 					.attr("aria-label", `Remove ${search.keyword}`)
 					.on("click", GeneralMessage.ClickedRemoveKeyword({ keyword: search.keyword }))
 					.children("Remove"),
 			),
 		),
-		h.div.class("settings-row", "settings-search-template").children(
-			h.div.class("settings-store-field").children(
+		h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
+			h.div.attrs(settingsPart("settings-store-field")).children(
 				Icon(h, "search"),
 				field("keyword", "Keyword", "yt"),
 				field("name", "Keyword name", "YouTube"),
 				field("template", "Keyword address", "https://www.youtube.com/results?search_query=%s"),
 				h.button
-					.class("settings-button", NativeClass.primary)
+					.attrs(settingsPart("settings-button", { primary: true }))
 					.disabled(kept === null)
 					.on("click", GeneralMessage.ClickedAddKeyword())
 					.children(replacing ? "Replace" : "Add"),
 			),
 			h.p
-				.class("settings-store-note", draft.template.trim() !== "" && kept === null && "tone-error")
+				.attrs(
+					settingsPart("settings-store-note", {
+						"tone-error": draft.template.trim() !== "" && kept === null,
+					}),
+				)
 				.attr("role", "status")
 				.children(
 					draft.template.trim() !== "" && kept === null
@@ -451,12 +455,12 @@ const WindowButtonsRow = (h: H, browser: BrowserState) => {
 /** A small window in the active theme, with the address field in its actual position. */
 const LayoutPreview = (h: H, place: AddressBarPlace) =>
 	h.span
-		.class("settings-window", `layout-${place}`)
+		.attrs(settingsPart("settings-window", undefined, { layout: place }))
 		.attr("aria-hidden", "true")
 		.children(
-			h.span.class("settings-window-page"),
-			h.span.class("settings-window-tabs"),
-			h.span.class("settings-window-address"),
+			h.span.attrs(settingsPart("settings-window-page")),
+			h.span.attrs(settingsPart("settings-window-tabs")),
+			h.span.attrs(settingsPart("settings-window-address")),
 		)
 
 const ADDRESS_PLACES: ReadonlyArray<{ readonly value: AddressBarPlace; readonly label: string }> = [
@@ -482,7 +486,7 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 								: "Choose Bark for web links in system settings."
 						: "Open links from other apps in Bark.",
 				browser.defaultBrowser
-					? h.span.class("settings-status").children(Icon(h, "check"), "Bark")
+					? h.span.attrs(settingsPart("settings-status")).children(Icon(h, "check"), "Bark")
 					: ActionButton(h, browser, "MakeDefaultBrowser", "Make default", true),
 			),
 			browser.engineTrial &&
@@ -494,7 +498,7 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 							? "Open a web page outside the private profile to change its engine."
 							: "Open a web page in the default profile to try another engine."
 						: browser.engineTrial.sameWindow
-							? "Reload this tab in the other engine. It brings this site's cookies with it."
+							? "Reload this tab in the next engine with this site's cookies."
 							: "Open this page in a separate window. Sign-ins stay with each engine.",
 					ActionButton(h, browser, "OpenInOtherEngine"),
 				),
@@ -503,14 +507,9 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 				(browser.engineTrial.sameWindow
 					? Row(
 							h,
-							"Open this site in WebKit",
-							`Pages from ${browser.engineTrial.origin} open in WebKit, which plays protected video in full quality.`,
-							Switch(
-								h,
-								"Open this site in WebKit",
-								browser.engineTrial.siteEngine === "WebKit",
-								GeneralMessage.ClickedAction({ id: "ToggleSiteEngine" }),
-							),
+							`Site engine · ${browser.engineTrial.siteEngine}`,
+							`Choose which engine opens pages from ${browser.engineTrial.origin}.`,
+							ActionButton(h, browser, "ToggleSiteEngine"),
 						)
 					: Row(
 							h,
@@ -569,7 +568,7 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 				),
 			]),
 			Row(h, "Sidebar width", "Drag the edge of the sidebar to resize it.", [
-				h.span.class("settings-measure").children(`${browser.sidebarWidth} px`),
+				h.span.attrs(settingsPart("settings-measure")).children(`${browser.sidebarWidth} px`),
 				ActionButton(h, browser, "ResetSidebarWidth", "Reset"),
 			]),
 			WindowButtonsRow(h, browser),

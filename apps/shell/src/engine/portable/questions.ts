@@ -2,10 +2,10 @@
  * What a portable host's pages ask that only the browser can answer: who signs in to a server, whether
  * to go on to a site whose certificate is not trusted, whether a link opens in another app, and whether a
  * site may use the camera, the microphone or the location. Each is
- * asked where the Electron host asks it (`SessionHandlers`, `CertificateHandlers`), and the host hears an
+ * asked where the Electron host asks it (`EngineSessionHandlers`, `CertificateHandlers`), and the host hears an
  * answer to every one: a refusal when nobody is there to ask.
  */
-import type { CertificateHandlers, Page, SessionHandlers } from "@bark/engine"
+import type { CertificateHandlers, Page, EngineSessionHandlers } from "@bark/engine"
 import { Effect, Option } from "effect"
 import type { Event, PageTransportDefinition } from "./transport.ts"
 
@@ -18,7 +18,7 @@ type Asked<Tag extends Event["_tag"]> = Extract<Event, { readonly _tag: Tag }>
 export const makeQuestions = (
 	transport: PageTransportDefinition,
 	run: (effect: Effect.Effect<void>) => void,
-	askerOf: (id: number) => { readonly page: Page; readonly handlers: SessionHandlers } | undefined,
+	askerOf: (id: number) => { readonly page: Page; readonly handlers: EngineSessionHandlers } | undefined,
 	certificates: () => CertificateHandlers | undefined,
 ) => {
 	/** Answers once the person has, and with `refused` if the question itself fails. */
@@ -97,7 +97,7 @@ export const makeQuestions = (
 
 	/**
 	 * The page is about to go to `url`: it goes on once the session has done what it does first
-	 * (`SessionHandlers.beforeNavigation`), at once in a session that does nothing, and whatever came of it.
+	 * (`EngineSessionHandlers.beforeNavigation`), at once in a session that does nothing, and whatever came of it.
 	 */
 	const navigating = ({ id, serial, url }: Asked<"Navigating">) => {
 		const answer = () => transport.send({ op: "navigating", id, serial })

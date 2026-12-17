@@ -35,7 +35,8 @@ it("keeps an engine's own capabilities and error codes", () => {
 // Without it a close drops the page, and neither beforeunload nor unload runs (`PageClose`). Only the
 // macOS host answers Chromium's dialogs itself (`BarkDialogs`).
 it("lets Chromium's pages run beforeunload and unload as they close, on macOS", () => {
-	expect(onLine(chromium, constVoid).transport.asksToLeave).toBe(process.platform === "darwin")
+	expect(onLine({ ...chromium, asksToLeave: true }, constVoid).transport.asksToLeave).toBe(true)
+	expect(onLine(chromium, constVoid).transport.asksToLeave).toBeUndefined()
 	expect(onLine(minimal, constVoid).transport.asksToLeave).toBeUndefined()
 })
 

@@ -173,8 +173,19 @@ wrap_load_handler! {
             _can_go_back: ::std::os::raw::c_int,
             _can_go_forward: ::std::os::raw::c_int,
         ) {
-            let Some(id) = shown_page(browser) else { return };
+            let Some(id) = page_of(browser) else { return };
             let loading = is_loading == 1;
+            // CEF has no script agent until its first document. A new tab can
+            // prepare a transfer here before the shell's navigation starts.
+            if with(|state| state.pages.get(&id).is_some_and(|page| page.navigated)) != Some(true) {
+                if !loading
+                    && let Some((source, pending)) =
+                        with(|state| state.pages.get_mut(&id)?.preparing_session.take()).flatten()
+                {
+                    prepare_session(id, pending, source);
+                }
+                return;
+            }
             let (was, failed) = with(|state| {
                 state.pages.get_mut(&id).map(|page| {
                     let was = std::mem::replace(&mut page.loading, loading);
@@ -231,6 +242,7 @@ wrap_load_handler! {
                     page.worlds.clear();
                 })
             });
+            discard_session_script(id);
             event["url"] = url.into();
             emit("Commit", id, event);
             emit("Favicon", id, json!({ "icon": "" }));
@@ -249,6 +261,7 @@ wrap_load_handler! {
                 return;
             }
             let Some(id) = shown_page(browser) else { return };
+            discard_session_script(id);
             let url = failed_url.map(text).unwrap_or_default();
             let code = sys::cef_errorcode_t::from(error_code) as i32;
             with(|state| {
@@ -886,7 +899,15 @@ wrap_request_handler! {
             _error_string: Option<&CefString>,
         ) {
             if let Some(id) = page_of(browser) {
-                with(|state| state.pages.get_mut(&id).map(|page| page.unresponsive = None));
+                with(|state| {
+                    state.pages.get_mut(&id).map(|page| {
+                        page.unresponsive = None;
+                        // A crash ends any load in flight, as WebKit's `terminated` does: otherwise a
+                        // reload started before CEF's `is_loading = 0` sees `was == true` and drops `Start`.
+                        page.loading = false;
+                        page.navigating = None;
+                    })
+                });
                 emit("Crash", id, json!({}));
             }
         }
