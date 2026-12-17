@@ -93,6 +93,17 @@ generator it builds and runs cannot find `libffmpeg.dylib`. It leaves a minimal 
 goes in `dist/rune/cef` in its place. Each arch takes its own build. Bump `CEF_COMMIT` whenever the crate
 moves.
 
+`scripts/check-cef-versions.sh`, which CI runs, fails when the `cef` crate's version (each `Cargo.toml` and
+`Cargo.lock`), the CEF and Chromium it is built for, `chromium/cef-build.json` and `build-cef.sh`'s
+`CEF_BRANCH` and `CEF_COMMIT` disagree.
+
+Bark's own window (`cef-bark-tabs.patch`) is no `BrowserView`, so Chrome takes for it some paths it
+otherwise takes only in tests, where `CHECK_IS_TEST()` asserts it runs in one. `chromium-bark.patch` lets
+those sites through for that window alone (`BrowserWindowInterface::IsEmbedderWindow`), as Chrome does for
+its WebUI browser window, and leaves `CHECK_IS_TEST` itself alone: another site Bark's window reaches
+crashes, and gets a targeted edit of its own. A patch change ships only once CEF is rebuilt
+(`build-cef.sh`, `package-cef.sh`) and `chromium/cef-build.json` names the new build.
+
 Before it ships:
 
 - the framework's architecture, version and hash are checked, not taken from the first match in
