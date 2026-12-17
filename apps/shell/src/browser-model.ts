@@ -26,7 +26,7 @@ import { type Fiber, Option, type Scope } from "effect"
 import { join } from "node:path"
 import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
-import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
+import type { EngineName, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { type DarkSiteSetting, savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
@@ -143,6 +143,21 @@ export interface OpenTab {
 	syncId?: string
 	readonly id: TabId
 	readonly profile: Profile
+	/**
+	 * The engine its page is in, or opens in as it wakes (`tab-engines.ts`): set as it opens, as a page is
+	 * attached, as it goes home, and as it switches engine. Chromium for every tab without both engines.
+	 */
+	engine: EngineName
+	/**
+	 * While it switches engine and its old page may still ask to stay (`beforeunload`): what swaps in the
+	 * page of the other engine once the old one lets go; `null` otherwise.
+	 */
+	switching: (() => void) | null
+	/**
+	 * Whether its next page takes the site's cookies from the engine it leaves: set as it switches engine on
+	 * the site it was on, which has the fresher sign-in, and spent as that page loads.
+	 */
+	carriesSignIn: boolean
 	/** Its view, or `null` while it sleeps. */
 	view: View | null
 	/** Its page, `null` while it sleeps. */
