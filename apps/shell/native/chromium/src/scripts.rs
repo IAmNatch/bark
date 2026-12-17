@@ -451,24 +451,53 @@ pub(crate) fn media_call(id: i64, call: &str, argument: Value) {
     );
 }
 
+fn finish_session_install(id: i64, cancel_result: Result<Value, String>) {
+    let cancels = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.session_script_installing = false;
+        Some(std::mem::take(&mut page.session_script_cancels))
+    })
+    .flatten()
+    .unwrap_or_default();
+    for cancel in cancels {
+        cancel.answer(cancel_result.clone());
+    }
+}
+
 /// Installed before the shell sends the switched tab its first address. The
 /// script checks both the top-level window and the live origin in its world.
 pub(crate) fn prepare_session(id: i64, pending: Pending, source: String) {
+    let Some(token) = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.session_script_gen = page.session_script_gen.wrapping_add(1);
+        page.session_script_installing = true;
+        Some(page.session_script_gen)
+    })
+    .flatten() else {
+        return pending.answer(Err("Page closed".into()));
+    };
     devtools(
         id,
         "Page.enable",
         json!({}),
         Box::new(move |id, result| {
             if result.is_err() {
+                finish_session_install(id, Ok(Value::Null));
                 return pending.answer(Err("Page scripts unavailable".into()));
             }
-            install_session(id, source, pending);
+            let current = with(|state| state.pages.get(&id).map(|page| page.session_script_gen)).flatten();
+            if current != Some(token) {
+                finish_session_install(id, Ok(Value::Null));
+                return pending.answer(Err("Session script cancelled".into()));
+            }
+            install_session(id, source, pending, token);
         }),
     );
 }
 
-fn install_session(id: i64, source: String, pending: Pending) {
+fn install_session(id: i64, source: String, pending: Pending, token: u64) {
     let Some(commits) = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten() else {
+        finish_session_install(id, Ok(Value::Null));
         return pending.answer(Err("Page closed".into()));
     };
     add_scripts(
@@ -478,29 +507,157 @@ fn install_session(id: i64, source: String, pending: Pending) {
         Vec::new(),
         Box::new(move |id, mut scripts| {
             let Some(script) = scripts.pop() else {
+                finish_session_install(id, Ok(Value::Null));
                 return pending.answer(Err("Could not prepare tab storage".into()));
             };
-            let installed = with(|state| {
-                let page = state.pages.get_mut(&id)?;
+            enum Outcome {
+                Installed,
+                Cancelled,
+                Stale,
+            }
+            let outcome = with(|state| {
+                let Some(page) = state.pages.get_mut(&id) else {
+                    return Outcome::Stale;
+                };
+                if page.session_script_gen != token {
+                    return Outcome::Cancelled;
+                }
                 if page.commits != commits || page.session_script.is_some() {
-                    return None;
+                    return Outcome::Stale;
                 }
                 page.session_script = Some(script.clone());
-                Some(())
+                page.session_script_installing = false;
+                Outcome::Installed
             })
-            .flatten();
-            if installed.is_some() {
-                pending.answer(Ok(Value::Null));
-            } else {
-                remove_scripts(id, vec![script], Box::new(|_| {}));
-                pending.answer(Err("Page already navigated".into()));
+            .unwrap_or(Outcome::Stale);
+            match outcome {
+                Outcome::Installed => {
+                    finish_session_install(id, Ok(Value::Null));
+                    pending.answer(Ok(Value::Null));
+                }
+                Outcome::Cancelled | Outcome::Stale => {
+                    pending.answer(Err(match outcome {
+                        Outcome::Cancelled => "Session script cancelled".into(),
+                        _ => "Page already navigated".into(),
+                    }));
+                    let script_for_retry = script.clone();
+                    devtools(
+                        id,
+                        "Page.removeScriptToEvaluateOnNewDocument",
+                        json!({ "identifier": script }),
+                        Box::new(move |id, result| {
+                            if result.is_ok() {
+                                finish_session_install(id, Ok(Value::Null));
+                            } else {
+                                with(|state| {
+                                    if let Some(page) = state.pages.get_mut(&id)
+                                        && page.session_script.is_none()
+                                        && page.commits == commits
+                                    {
+                                        page.session_script = Some(script_for_retry);
+                                    }
+                                });
+                                finish_session_install(id, Err("Could not cancel tab storage".into()));
+                            }
+                        }),
+                    );
+                }
             }
         }),
     );
 }
 
+fn finish_session_removal(id: i64, cancel_result: Result<Value, String>) {
+    let cancels = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.session_script_removing = false;
+        Some(std::mem::take(&mut page.session_script_cancels))
+    })
+    .flatten()
+    .unwrap_or_default();
+    for cancel in cancels {
+        cancel.answer(cancel_result.clone());
+    }
+}
+
+fn remove_session_script(id: i64, script: String) {
+    let script_for_retry = script.clone();
+    devtools(
+        id,
+        "Page.removeScriptToEvaluateOnNewDocument",
+        json!({ "identifier": script }),
+        Box::new(move |id, result| {
+            if result.is_ok() {
+                finish_session_removal(id, Ok(Value::Null));
+            } else {
+                with(|state| {
+                    if let Some(page) = state.pages.get_mut(&id)
+                        && page.session_script.is_none()
+                    {
+                        page.session_script = Some(script_for_retry);
+                    }
+                });
+                finish_session_removal(id, Err("Could not cancel tab storage".into()));
+            }
+        }),
+    );
+}
+
+/// Cancels any pending, in-flight, or installed one-shot session script and acknowledges `pending`
+/// only once removal has completed over DevTools (failing if removal fails). Concurrent cancellations
+/// share the exact outcome of an in-flight installation or removal.
+pub(crate) fn cancel_session_script(id: i64, pending: Pending) {
+    enum Action {
+        Done,
+        Wait,
+        Remove(String),
+    }
+    let mut pending = Some(pending);
+    let action = with(|state| {
+        let Some(page) = state.pages.get_mut(&id) else {
+            return Action::Done;
+        };
+        page.session_script_gen = page.session_script_gen.wrapping_add(1);
+        if let Some((_, abandoned)) = page.preparing_session.take() {
+            abandoned.answer(Err("Session script cancelled".into()));
+        }
+        if let Some(script) = page.session_script.take() {
+            page.session_script_removing = true;
+            if let Some(waiter) = pending.take() {
+                page.session_script_cancels.push(waiter);
+            }
+            return Action::Remove(script);
+        }
+        if page.session_script_installing || page.session_script_removing {
+            if let Some(waiter) = pending.take() {
+                page.session_script_cancels.push(waiter);
+            }
+            return Action::Wait;
+        }
+        Action::Done
+    })
+    .unwrap_or(Action::Done);
+    match action {
+        Action::Done => {
+            if let Some(pending) = pending {
+                pending.answer(Ok(Value::Null));
+            }
+        }
+        Action::Wait => {}
+        Action::Remove(script) => remove_session_script(id, script),
+    }
+}
+
 pub(crate) fn discard_session_script(id: i64) {
-    if let Some(script) = with(|state| state.pages.get_mut(&id)?.session_script.take()).flatten() {
-        remove_scripts(id, vec![script], Box::new(|_| {}));
+    let target = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.session_script_gen = page.session_script_gen.wrapping_add(1);
+        let script = page.session_script.take()?;
+        page.session_script_removing = true;
+        Some(script)
+    })
+    .flatten();
+    if let Some(script) = target {
+        remove_session_script(id, script);
     }
 }

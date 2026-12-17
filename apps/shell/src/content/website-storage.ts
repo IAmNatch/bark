@@ -8,7 +8,7 @@ import {
 	SessionFailed,
 } from "@bark/engine"
 import { StorageKind, type StorageLocation } from "@bark/protocol"
-import { Effect, type Semaphore } from "effect"
+import { Effect, Exit, type Semaphore } from "effect"
 import type { SiteDatabase } from "./site-database.ts"
 
 export const webOrigin = (url: string) => {
@@ -27,10 +27,23 @@ export const websiteStorage = (
 	blocked: (name: EngineName, origin: string) => boolean,
 	budget: WebsiteStorage["budget"],
 	changed?: () => void,
+	hooks?: {
+		readonly onLocalPrepared?: (
+			destination: EngineName,
+			origin: string,
+			edits: ReadonlyArray<readonly [string, string | null, string | null]>,
+		) => void
+		readonly onEvict?: () => void
+	},
 ) => {
 	let generation = 0
 	let cached: ReadonlyArray<StorageLocation> | undefined
 	const inspections = new Map<string, symbol>()
+	const prepared = new Set<{
+		readonly page: Page
+		readonly destination: EngineName
+		readonly origin: string
+	}>()
 	const inventory = (url?: string): ReadonlyArray<StorageLocation> => {
 		if (url === undefined)
 			return (cached ??= db
@@ -115,6 +128,159 @@ export const websiteStorage = (
 		})
 	// A tab handoff is never serialized into profile or tab history. The caller
 	// can spend it once, on the replacement page in the same profile.
+	const prunePrepared = () => {
+		for (const entry of prepared)
+			if (entry.page.isDestroyed() || entry.page.url() !== "") prepared.delete(entry)
+	}
+	const hasPrepared = (destination: EngineName, origin: string) => {
+		prunePrepared()
+		for (const entry of prepared)
+			if (entry.destination === destination && entry.origin === origin) return true
+		return false
+	}
+	const cancelPrepared = (
+		origin?: string,
+		destination?: EngineName,
+	): Effect.Effect<ReadonlySet<EngineName>> =>
+		Effect.suspend(() => {
+			prunePrepared()
+			const targets = [...prepared].filter(
+				(entry) =>
+					(origin === undefined || entry.origin === origin) &&
+					(destination === undefined || entry.destination === destination),
+			)
+			const failed = new Set<EngineName>()
+			return Effect.forEach(
+				targets,
+				(entry) => {
+					const cancel = sessions.get(entry.destination)?.sessionStorage?.cancel
+					if (!cancel || entry.page.isDestroyed() || entry.page.url() !== "") {
+						prepared.delete(entry)
+						return Effect.void
+					}
+					return cancel(entry.page).pipe(
+						Effect.timeout("2 seconds"),
+						Effect.exit,
+						Effect.flatMap((result) => {
+							if (Exit.isSuccess(result)) {
+								prepared.delete(entry)
+								return Effect.void
+							}
+							failed.add(entry.destination)
+							return Effect.logDebug("Could not cancel prepared storage")
+						}),
+					)
+				},
+				{ concurrency: "unbounded", discard: true },
+			).pipe(Effect.as(failed))
+		})
+	const transfer = (
+		destination: EngineName,
+		url: string,
+		entries: ReadonlyArray<readonly [string, string]>,
+		local: ReadonlyArray<readonly [string, string | null, string | null]> = [],
+		expectedGeneration: number = generation,
+	): StorageTransfer | undefined => {
+		const origin = webOrigin(url)
+		const to = sessions.get(destination)?.sessionStorage
+		if (
+			!to ||
+			!origin ||
+			expectedGeneration !== generation ||
+			(!entries.length && !local.length) ||
+			blocked(destination, origin) ||
+			Buffer.byteLength(JSON.stringify(entries)) > budget.originBytes ||
+			Buffer.byteLength(JSON.stringify(local)) > budget.originBytes
+		)
+			return undefined
+		let spent = false
+		return (target) =>
+			Effect.suspend(() => {
+				if (
+					spent ||
+					expectedGeneration !== generation ||
+					target.isDestroyed() ||
+					target.url() !== "" ||
+					blocked(destination, origin)
+				)
+					return Effect.void
+				spent = true
+				prunePrepared()
+				const record = { page: target, destination, origin }
+				prepared.add(record)
+				if (local.length) hooks?.onLocalPrepared?.(destination, origin, local)
+				return to.prepare(target, origin, entries, local.length ? local : undefined).pipe(
+					Effect.timeout("2 seconds"),
+					Effect.andThen(
+						Effect.suspend(() => {
+							if (
+								(expectedGeneration !== generation || blocked(destination, origin)) &&
+								!target.isDestroyed() &&
+								target.url() === ""
+							) {
+								if (!to.cancel) {
+									prepared.delete(record)
+									return Effect.void
+								}
+								return to.cancel(target).pipe(
+									Effect.timeout("2 seconds"),
+									Effect.exit,
+									Effect.flatMap((result) => {
+										if (Exit.isSuccess(result)) {
+											prepared.delete(record)
+											return Effect.void
+										}
+										return Effect.logDebug("Could not cancel stale prepared storage")
+									}),
+								)
+							}
+							return Effect.void
+						}),
+					),
+					Effect.catchCause(() =>
+						// Keep `record` tracked on timeout or uncertain failure because the native
+						// installation may still complete in the background; a subsequent clear will
+						// issue `cancel` or `prunePrepared` will drop it once the page navigates/closes.
+						Effect.logDebug("Tab storage unavailable"),
+					),
+				)
+			})
+	}
+	const captureEntries = (
+		name: EngineName,
+		page: Page,
+		url: string,
+		destination: EngineName,
+		expectedGeneration: number = generation,
+	): Effect.Effect<ReadonlyArray<readonly [string, string]>> =>
+		Effect.suspend(() => {
+			const origin = webOrigin(url)
+			const from = sessions.get(name)?.sessionStorage
+			const to = sessions.get(destination)?.sessionStorage
+			if (
+				!from ||
+				!to ||
+				!origin ||
+				expectedGeneration !== generation ||
+				page.isDestroyed() ||
+				webOrigin(page.url()) !== origin ||
+				blocked(name, origin) ||
+				blocked(destination, origin)
+			)
+				return Effect.succeed([])
+			return from.read(page, origin).pipe(
+				Effect.map((entries) =>
+					!entries.length ||
+					expectedGeneration !== generation ||
+					page.isDestroyed() ||
+					webOrigin(page.url()) !== origin ||
+					Buffer.byteLength(JSON.stringify(entries)) > budget.originBytes
+						? []
+						: entries,
+				),
+				Effect.catchCause(() => Effect.succeed([])),
+			)
+		})
 	const capture = (
 		name: EngineName,
 		page: Page,
@@ -122,50 +288,9 @@ export const websiteStorage = (
 		destination: EngineName,
 	): Effect.Effect<StorageTransfer | undefined> =>
 		Effect.suspend(() => {
-			const origin = webOrigin(url)
-			const from = sessions.get(name)?.sessionStorage
-			const to = sessions.get(destination)?.sessionStorage
 			const started = generation
-			if (
-				!from ||
-				!to ||
-				!origin ||
-				page.isDestroyed() ||
-				webOrigin(page.url()) !== origin ||
-				blocked(name, origin) ||
-				blocked(destination, origin)
-			)
-				return Effect.undefined
-			return from.read(page, origin).pipe(
-				Effect.map((entries) => {
-					if (
-						!entries.length ||
-						started !== generation ||
-						page.isDestroyed() ||
-						webOrigin(page.url()) !== origin ||
-						Buffer.byteLength(JSON.stringify(entries)) > budget.originBytes
-					)
-						return undefined
-					let spent = false
-					const transfer: StorageTransfer = (target) =>
-						Effect.suspend(() => {
-							if (
-								spent ||
-								started !== generation ||
-								target.isDestroyed() ||
-								target.url() !== "" ||
-								blocked(destination, origin)
-							)
-								return Effect.void
-							spent = true
-							return to.prepare(target, origin, entries).pipe(
-								Effect.timeout("2 seconds"),
-								Effect.catchCause(() => Effect.logDebug("Tab storage unavailable")),
-							)
-						})
-					return transfer
-				}),
-				Effect.catchCause(() => Effect.undefined),
+			return captureEntries(name, page, url, destination, started).pipe(
+				Effect.map((entries) => transfer(destination, url, entries, [], started)),
 			)
 		})
 	const inspectFrames = (name: string, page: Page) =>
@@ -194,7 +319,14 @@ export const websiteStorage = (
 		usage: db.usage,
 		evict: (target) =>
 			lock.withPermits(1)(
-				Effect.try({ try: () => db.evict(target), catch: (cause) => new SessionFailed({ cause }) }),
+				Effect.try({
+					try: () => {
+						const removed = db.evict(target)
+						hooks?.onEvict?.()
+						return removed
+					},
+					catch: (cause) => new SessionFailed({ cause }),
+				}),
 			),
 	}
 	return {
@@ -202,6 +334,11 @@ export const websiteStorage = (
 		inspect,
 		inspectFrames,
 		capture,
+		captureEntries,
+		transfer,
+		cancelPrepared,
+		hasPrepared,
+		currentGeneration: () => generation,
 		refresh,
 		invalidate: () => {
 			generation++

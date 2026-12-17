@@ -7,7 +7,7 @@
 import type { EngineCapabilities } from "@bark/engine"
 import { Option, Schema } from "effect"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 import { isolatedScript } from "../isolated-page.ts"
 import { installMedia } from "../media-page.ts"
 import { installActivity } from "../activity-page.ts"
@@ -42,14 +42,30 @@ const ActionChanged = Schema.TaggedStruct("ActionChanged", {
 })
 const decodeActionChanged = Schema.decodeUnknownOption(Schema.fromJsonString(ActionChanged))
 
-/** The user data folders of the browsers whose native messaging hosts Bark's Chromium takes, on macOS. */
-const OTHER_BROWSERS = [
-	"Google/Chrome",
-	"Chromium",
-	"Arc/User Data",
-	"BraveSoftware/Brave-Browser",
-	"Microsoft Edge",
-]
+/** The user data folders of the browsers whose native messaging hosts Bark's Chromium takes. */
+export const nativeHostSources = (
+	platform: NodeJS.Platform = process.platform,
+	home: string = homedir(),
+	env: NodeJS.ProcessEnv = process.env,
+): ReadonlyArray<string> => {
+	if (platform === "darwin")
+		return [
+			"Google/Chrome",
+			"Chromium",
+			"Arc/User Data",
+			"BraveSoftware/Brave-Browser",
+			"Microsoft Edge",
+		].map((folder) => posix.join(home, "Library", "Application Support", folder, "NativeMessagingHosts"))
+	if (platform === "linux") {
+		const base = env.XDG_CONFIG_HOME
+		const config = base && posix.isAbsolute(base) ? base : posix.join(home, ".config")
+		return ["google-chrome", "chromium", "BraveSoftware/Brave-Browser", "microsoft-edge"].map((folder) =>
+			posix.join(config, folder, "NativeMessagingHosts"),
+		)
+	}
+	// Windows discovers native messaging hosts via Registry keys rather than browser user-data folders.
+	return []
+}
 
 /**
  * What one launch of Chromium knows (`connect`): where Widevine is, as `bark-chromium` last said (`widevine`
@@ -108,9 +124,7 @@ const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 			nativeHosts: {
 				// Chrome's own place for them in its user data folder, which is Bark's Chromium folder.
 				folder: join(chromiumRoot(root), "NativeMessagingHosts"),
-				from: OTHER_BROWSERS.map((folder) =>
-					join(homedir(), "Library", "Application Support", folder, "NativeMessagingHosts"),
-				),
+				from: nativeHostSources(),
 			},
 			runFork,
 		})

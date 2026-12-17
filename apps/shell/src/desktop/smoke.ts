@@ -13,7 +13,9 @@ import { chromium } from "../engine/chromium/engine.ts"
 import { nativeProcess } from "../engine/portable/process.ts"
 import { forwardLink, receiveLinks } from "./activation.ts"
 import { helper } from "./System.ts"
-import { binary, platform } from "./host.ts"
+import { desktopHost } from "./host.ts"
+
+const { binary, platform } = desktopHost()
 
 class SmokeFailed extends Data.TaggedError("SmokeFailed")<{ readonly message: string }> {}
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

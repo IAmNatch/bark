@@ -78,7 +78,50 @@ describe("A site's zoom", () => {
 			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
 				work: { "a.example": 1.25, "b.example": 0.9 },
 			})
+			// Clearing a site removes its saved zoom and notifies subscribers.
+			const events: Array<readonly [string, string | undefined]> = []
+			const stop = zooms.subscribe((profile, site) => events.push([profile, site]))
+			zooms.clear("work", "https://a.example")
+			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ work: { "b.example": 0.9 } })
+			zooms.clear("work")
+			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({})
+			stop()
+			expect(events).toEqual([
+				["work", "a.example"],
+				["work", undefined],
+			])
 		}))
+
+	it("propagates zoom changes live between open tabs on different engines and resets on site clear", () =>
+		withBrowser(
+			(browser) =>
+				Effect.gen(function* () {
+					// Open one tab in Chromium and another on the same host in WebKit (manually toggled on tab 2).
+					const first = browser.openTab("https://a.example/one", true, "Today")
+					const second = browser.openTab("https://a.example/two", true, "Today")
+					const one = browser.contentsOf(first)!
+					const two = browser.contentsOf(second)!
+					while (one.url() === "" || two.url() === "") yield* Effect.sleep(1)
+					// Switch second tab to WebKit and wait deterministically for the replacement page to load.
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					while (
+						browser.contentsOf(second) === two ||
+						(browser.contentsOf(second)?.url() ?? "") === ""
+					)
+						yield* Effect.sleep(1)
+					const webKitPage = browser.contentsOf(second)!
+					expect(webKitPage).not.toBe(two)
+					// Zooming the WebKit tab resizes the open Chromium tab on the same host immediately.
+					webKitPage.setZoom(1.5)
+					expect(one.zoom()).toBe(1.5)
+					expect(webKitPage.zoom()).toBe(1.5)
+					// Clearing site data for the origin resets zoom on both engines' open tabs.
+					yield* browser.session().clearData("https://a.example")
+					expect(one.zoom()).toBe(1)
+					expect(webKitPage.zoom()).toBe(1)
+				}),
+			{ engines: ["Chromium", "WebKit"] },
+		))
 
 	it("follows a tab from site to site, and reaches the site's other tabs", () =>
 		withBrowser((browser, memory) =>

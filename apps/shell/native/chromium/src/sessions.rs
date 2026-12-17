@@ -86,38 +86,83 @@ pub(crate) fn session(envelope: &Envelope, serial: i64) {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let batch = Rc::new(Batch {
-                pending: Pending::new(serial),
-                left: Cell::new(list.len()),
-                all: Cell::new(true),
-            });
-            if list.is_empty() {
-                batch.pending.answer(Ok(Value::Null));
+            // Deduplicate by exact cookie key (last write wins) so a batch never issues conflicting
+            // async set and remove operations for the same key.
+            enum CookieOp {
+                Set(String, Box<Cookie>),
+                Remove,
             }
+            let mut ops: HashMap<(String, String, String), CookieOp> = HashMap::new();
+            let mut order: Vec<(String, String, String)> = Vec::new();
+            let mut invalid = 0usize;
             for details in &list {
-                let Some((url, cookie)) = cookie_of(details) else {
-                    batch.one(false);
+                let Some(key) = exact_cookie_key(details) else {
+                    invalid += 1;
                     continue;
                 };
-                // One already expired is the shell's sign-out (`removal` in `cookie-store.ts`): the cookies
-                // of its name sent to its address are deleted, as Chromium does not delete one when set one
-                // already expired.
                 if expired(details) {
-                    let mut done = BarkCookieRemoved::new(batch.clone());
-                    if manager.delete_cookies(
-                        Some(&CefString::from(url.as_str())),
-                        Some(&cookie.name),
-                        Some(&mut done),
-                    ) != 1
-                    {
-                        batch.one(false);
+                    if !ops.contains_key(&key) {
+                        order.push(key.clone());
                     }
+                    ops.insert(key, CookieOp::Remove);
                     continue;
                 }
+                match cookie_of(details) {
+                    Some((url, cookie)) => {
+                        if !ops.contains_key(&key) {
+                            order.push(key.clone());
+                        }
+                        ops.insert(key, CookieOp::Set(url, Box::new(cookie)));
+                    }
+                    None => invalid += 1,
+                }
+            }
+            let mut sets = Vec::new();
+            let mut removals = HashSet::new();
+            for key in order {
+                match ops.remove(&key) {
+                    Some(CookieOp::Set(url, cookie)) => sets.push((url, *cookie)),
+                    Some(CookieOp::Remove) => {
+                        removals.insert(key);
+                    }
+                    None => {}
+                }
+            }
+            let steps = sets.len() + invalid + usize::from(!removals.is_empty());
+            let batch = Rc::new(Batch {
+                pending: Pending::new(serial),
+                left: Cell::new(steps),
+                all: Cell::new(true),
+            });
+            if steps == 0 {
+                batch.pending.answer(Ok(Value::Null));
+            }
+            for _ in 0..invalid {
+                batch.one(false);
+            }
+            if !removals.is_empty() {
+                // Delete only the exact `(name, domain, path)` keys via a cookie visitor rather than
+                // `delete_cookies(url, name)`, which would wipe sibling cookies on parent domains or
+                // other paths of the same host.
+                let remove = Rc::new(RemoveExact {
+                    targets: removals,
+                    expected: Cell::new(0),
+                    visited: Cell::new(0),
+                    manager: manager.clone(),
+                    batch: batch.clone(),
+                    active: Cell::new(true),
+                });
+                let mut visitor = BarkCookieRemover::new(remove.clone());
+                if manager.visit_all_cookies(Some(&mut visitor)) != 1 {
+                    remove.active.set(false);
+                    batch.one(false);
+                }
+            }
+            for (url, cookie) in &sets {
                 let mut done = BarkCookieSet::new(batch.clone());
                 if manager.set_cookie(
                     Some(&CefString::from(url.as_str())),
-                    Some(&cookie),
+                    Some(cookie),
                     Some(&mut done),
                 ) != 1
                 {

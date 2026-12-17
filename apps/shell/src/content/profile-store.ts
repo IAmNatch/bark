@@ -79,6 +79,7 @@ interface SeenRow {
 	readonly engine: string
 	readonly key: string
 	readonly print: string
+	readonly revision: number
 }
 
 /**
@@ -88,13 +89,25 @@ interface SeenRow {
  */
 export const openStore = (file: string | undefined, key: Uint8Array, now: number): ProfileDatabase => {
 	const keys = keysOf(key)
-	const fingerprint: Fingerprint = (cookie) =>
+	const legacyFingerprint: Fingerprint = (cookie) =>
 		createHmac("sha256", keys.print)
 			.update(
 				`${cookie.value}\0${cookie.expirationDate === undefined ? "" : Math.floor(cookie.expirationDate)}`,
 			)
 			.digest("base64url")
 			.slice(0, 22)
+	const fingerprint: Fingerprint = (cookie) =>
+		"v2:" +
+		createHmac("sha256", keys.print)
+			.update(
+				`${cookie.value}\0${cookie.expirationDate === undefined ? "" : Math.floor(cookie.expirationDate)}\0${cookie.sameSite}\0${cookie.secure ? 1 : 0}\0${cookie.httpOnly ? 1 : 0}`,
+			)
+			.digest("base64url")
+			.slice(0, 22)
+	const matchesSeen = (cookie: Parameters<Fingerprint>[0], seenPrint: string) =>
+		seenPrint.startsWith("v2:")
+			? fingerprint(cookie) === seenPrint
+			: legacyFingerprint(cookie) === seenPrint
 	const open = () => {
 		if (file !== undefined) mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
 		const database = new DatabaseSync(file ?? ":memory:")
@@ -112,9 +125,13 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 				revision INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL
 			);
 			CREATE TABLE IF NOT EXISTS seen (
-				engine TEXT NOT NULL, key TEXT NOT NULL, print TEXT NOT NULL, PRIMARY KEY (engine, key)
+				engine TEXT NOT NULL, key TEXT NOT NULL, print TEXT NOT NULL, revision INTEGER,
+				PRIMARY KEY (engine, key)
 			);
 		`)
+		const seenColumns = database.prepare("PRAGMA table_info(seen)").all()
+		if (!seenColumns.some((col) => col["name"] === "revision"))
+			database.exec("ALTER TABLE seen ADD COLUMN revision INTEGER")
 		return database
 	}
 	let database = open()
@@ -149,9 +166,14 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 	database.exec(`
 		DELETE FROM changes WHERE key NOT IN (SELECT key FROM cookies);
 		INSERT INTO changes (key) SELECT key FROM cookies WHERE key NOT IN (SELECT key FROM changes);
+		UPDATE seen SET revision = COALESCE((SELECT revision FROM changes WHERE changes.key = seen.key), 0)
+		WHERE revision IS NULL;
 	`)
 	const append = database.prepare("INSERT OR REPLACE INTO changes (key) VALUES (?)")
 	const replay = database.prepare("SELECT revision, key FROM changes WHERE revision > ? ORDER BY revision")
+	const recordRevisions = new Map<string, number>()
+	for (const row of database.prepare("SELECT key, revision FROM changes").all())
+		recordRevisions.set(String(row["key"]), Number(row["revision"]))
 	const records = new Map<string, CookieRecord>()
 	for (const row of database.prepare("SELECT key, sealed, created, modified, deleted FROM cookies").all()) {
 		// SAFETY: the columns are the table's, as made above.
@@ -164,7 +186,8 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 		}
 	}
 	const seen = new Map<EngineName, Map<string, string>>()
-	for (const row of database.prepare("SELECT engine, key, print FROM seen").all()) {
+	const seenRevisions = new Map<EngineName, Map<string, number>>()
+	for (const row of database.prepare("SELECT engine, key, print, revision FROM seen").all()) {
 		// SAFETY: the columns are the table's, as made above.
 		const each = row as unknown as SeenRow
 		const record = records.get(each.key)
@@ -174,6 +197,9 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 		const jar = seen.get(each.engine) ?? new Map<string, string>()
 		jar.set(each.key, each.print)
 		seen.set(each.engine, jar)
+		const revs = seenRevisions.get(each.engine) ?? new Map<string, number>()
+		revs.set(each.key, Number(each.revision ?? 0))
+		seenRevisions.set(each.engine, revs)
 	}
 	let seeded = database.prepare("SELECT value FROM meta WHERE name = 'seeded'").get() !== undefined
 
@@ -181,7 +207,9 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 		"INSERT OR REPLACE INTO cookies (key, sealed, created, modified, deleted) VALUES (?, ?, ?, ?, ?)",
 	)
 	const forgetSeen = database.prepare("DELETE FROM seen WHERE engine = ? AND key = ?")
-	const addSeen = database.prepare("INSERT OR REPLACE INTO seen (engine, key, print) VALUES (?, ?, ?)")
+	const addSeen = database.prepare(
+		"INSERT OR REPLACE INTO seen (engine, key, print, revision) VALUES (?, ?, ?, ?)",
+	)
 	const markSeeded = database.prepare("INSERT OR REPLACE INTO meta (name, value) VALUES ('seeded', '1')")
 
 	const index = (key: string) => createHmac("sha256", keys.print).update(key).digest("base64url")
@@ -206,15 +234,21 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 				return { revision, records: changed }
 			},
 			seen: (engine) => seen.get(engine) ?? new Map(),
+			recordRevision: (key) => recordRevisions.get(key) ?? 0,
+			seenRevision: (engine, key) => seenRevisions.get(engine)?.get(key) ?? 0,
 			fingerprint,
+			matchesSeen,
 			seeded: () => seeded,
 
 			commit: (writes, seenNow, seededNow) =>
 				Effect.sync(() => {
+					const nextRecordRevisions = new Map<string, number>()
+					const nextSeenRevisions = new Map<EngineName, Map<string, number>>()
 					database.exec("BEGIN")
 					try {
 						for (const [rowKey, record] of writes) {
-							append.run(rowKey)
+							const info = append.run(rowKey)
+							nextRecordRevisions.set(rowKey, Number(info.lastInsertRowid))
 							upsert.run(
 								rowKey,
 								encrypt(keys.cipher, JSON.stringify(record.cookie)),
@@ -227,10 +261,21 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 							if (now === undefined) continue
 							// Only what changed is written: most of a jar is as it was.
 							const before = seen.get(engine) ?? new Map<string, string>()
+							const beforeRevs = seenRevisions.get(engine) ?? new Map<string, number>()
+							const revs = new Map<string, number>()
 							for (const rowKey of before.keys())
 								if (!now.has(rowKey)) forgetSeen.run(engine, rowKey)
-							for (const [rowKey, print] of now)
-								if (before.get(rowKey) !== print) addSeen.run(engine, rowKey, print)
+							for (const [rowKey, print] of now) {
+								if (before.get(rowKey) !== print) {
+									const rev =
+										nextRecordRevisions.get(rowKey) ?? recordRevisions.get(rowKey) ?? 0
+									addSeen.run(engine, rowKey, print, rev)
+									revs.set(rowKey, rev)
+								} else {
+									revs.set(rowKey, beforeRevs.get(rowKey) ?? 0)
+								}
+							}
+							nextSeenRevisions.set(engine, revs)
 						}
 						if (seededNow) markSeeded.run()
 						database.exec("COMMIT")
@@ -239,8 +284,10 @@ export const openStore = (file: string | undefined, key: Uint8Array, now: number
 						throw error
 					}
 					for (const [key, record] of writes) records.set(key, record)
+					for (const [key, rev] of nextRecordRevisions) recordRevisions.set(key, rev)
 					for (const [engine, now] of Object.entries(seenNow))
 						if (now) seen.set(engine, new Map(now))
+					for (const [engine, revs] of nextSeenRevisions) seenRevisions.set(engine, revs)
 					if (seededNow) seeded = true
 				}).pipe(Effect.catchDefect((cause) => Effect.fail(new SessionFailed({ cause })))),
 		},

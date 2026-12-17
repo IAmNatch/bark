@@ -165,31 +165,22 @@ const portableEngine = (name: string, hooks: EngineHooks = {}) =>
 			const renderersGone = events<ProcessGone>()
 			const zooms = yield* SiteZoomStore
 			/**
-			 * Each open session's zooms. A site made another size is that size in every page of the profile on
-			 * it, and no other page changes.
+			 * Each open session's zooms. A site made another size (or cleared) in any engine is resized in
+			 * every matching page of the profile here, and no other page changes.
 			 */
 			const siteZooms = new Map<string, SiteZooms>()
-			const zoomsOf = (profile: string): SiteZooms | undefined => {
+			const stopZooms = zooms.subscribe((profile, site) => {
 				const sites = siteZooms.get(profile)
-				return (
-					sites && {
-						of: sites.of,
-						site: sites.site,
-						set: (url, zoom) => {
-							const changed = sites.set(url, zoom)
-							const site = sites.site(url)
-							if (changed)
-								for (const [id, entry] of views.entries())
-									if (
-										views.profileOf(id) === profile &&
-										sites.site(entry.view.page.url()) === site
-									)
-										entry.resize()
-							return changed
-						},
-					}
-				)
-			}
+				if (sites === undefined) return
+				for (const [id, entry] of views.entries())
+					if (
+						views.profileOf(id) === profile &&
+						(site === undefined || sites.site(entry.view.page.url()) === site)
+					)
+						entry.resize()
+			})
+			yield* Effect.addFinalizer(() => Effect.sync(stopZooms))
+			const zoomsOf = (profile: string): SiteZooms | undefined => siteZooms.get(profile)
 			let certificates: CertificateHandlers | undefined
 			const questions = makeQuestions(
 				transport,
@@ -348,6 +339,9 @@ const portableEngine = (name: string, hooks: EngineHooks = {}) =>
 							sessions.set(profile, handlers)
 							const clear = (cache: boolean, origin?: string) =>
 								transport.request({ op: "clear", profile, store, id: 0, origin, cache }).pipe(
+									Effect.tap(() =>
+										Effect.sync(() => !cache && zooms.clear(profile, origin)),
+									),
 									Effect.asVoid,
 									Effect.mapError((cause) => new SessionFailed({ cause })),
 								)

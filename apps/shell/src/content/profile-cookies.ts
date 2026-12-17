@@ -9,7 +9,7 @@ import { Effect, FiberSet } from "effect"
 import { type CookieSync, type Jar, makeCookieSync } from "./cookie-sync.ts"
 import { cookieKey, cookiesForUrl } from "./cookies.ts"
 import { sessionFetch } from "./fetch.ts"
-import type { ProfileCookies } from "./cookie-store.ts"
+import { keeps, type ProfileCookies } from "./cookie-store.ts"
 
 /** The host of an HTTP or HTTPS address: the only addresses whose cookies the engines share. */
 const webHostOf = (url: string) => {
@@ -104,6 +104,7 @@ export const profileCookies = Effect.fnUntraced(function* (
 	store: ProfileCookies,
 	sessions: ReadonlyMap<EngineName, EngineSession>,
 	canRead: (name: EngineName) => boolean,
+	replicate = sessions.size > 1,
 ) {
 	const jars = new Map<EngineName, Jar>()
 	for (const [name, session] of sessions) {
@@ -115,6 +116,32 @@ export const profileCookies = Effect.fnUntraced(function* (
 				canRead(name) ? jar.read : Effect.fail(new SessionFailed({ cause: "Site clear pending" })),
 			),
 		})
+	}
+	// Single-engine profiles with a native jar need no SQLite replication, periodic polling or shutdown sync.
+	const single = !replicate && jars.size === 1 ? jars.values().next().value : undefined
+	if (single !== undefined) {
+		const raw = [...sessions.values()].find((session) => session.cookieJar)?.cookieJar
+		const read = single.read.pipe(
+			Effect.map((list) => {
+				const now = Date.now() / 1000
+				return list.filter((cookie) => keeps(cookie, now))
+			}),
+		)
+		const cookiesFor = (url: string) => Effect.map(read, (list) => cookiesForUrl(list, url))
+		const setCookies = (list: ReadonlyArray<CookieDetails>) =>
+			raw ? raw.write(list) : single.write(list)
+		return {
+			session: {
+				cookies: read,
+				cookiesFor,
+				setCookie: (cookie: CookieDetails) => setCookies([cookie]),
+				setCookies,
+				fetch: sessionFetch(cookiesFor),
+			},
+			clear: (_origin: string | undefined, clear: Effect.Effect<void, SessionFailed>) => clear,
+			changed: () => {},
+			forSite: (_url: string, _last: EngineName, _again: "Always" | "OnChange") => Effect.void,
+		}
 	}
 	const cookies: CookieSync = yield* makeCookieSync(store, Object.fromEntries(jars))
 	const run = yield* FiberSet.makeRuntime()

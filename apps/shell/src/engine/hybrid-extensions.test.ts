@@ -204,3 +204,26 @@ it("never loads or routes an extension to a private WebKit tab", () => {
 		}).pipe(Effect.scoped, Effect.provide(layer)),
 	)
 })
+
+it("falls back through live selection history when a selected tab is removed or destroyed", () => {
+	const { layer, setup, reply, answer } = fixture()
+	return Effect.runPromise(
+		Effect.gen(function* () {
+			const { chrome, web, extensions, share } = yield* setup
+			const load = yield* share!(packages).pipe(Effect.forkScoped({ startImmediately: true }))
+			answer(0, [id])
+			yield* Fiber.join(load)
+			reply({ _tag: "ExtensionBadge", profile, id: web.id, extension: id, text: "Web" })
+			// Selection order: web -> chrome. Badge comes from chrome.
+			extensions.tabSelected(chrome)
+			expect(extensions.badge?.(id)?.text).toBe("Chrome")
+			// Removing chrome falls back to the previous live selection (web), not default.
+			extensions.tabRemoved(chrome)
+			expect(extensions.badge?.(id)?.text).toBe("Web")
+			// Re-adding and selecting a destroyed page falls back to the live page (web) as well.
+			const gone = { ...chrome, isDestroyed: () => true }
+			extensions.tabSelected(gone)
+			expect(extensions.badge?.(id)?.text).toBe("Web")
+		}).pipe(Effect.scoped, Effect.provide(layer)),
+	)
+})

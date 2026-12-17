@@ -53,6 +53,28 @@ export const keeps = (cookie: CookieDetails, now: number) => shareable(cookie) &
 export const isLive = (record: CookieRecord, now: number) => !record.deleted && !expired(record.cookie, now)
 
 /**
+ * WebKit's `HTTPCookie` has no distinct `SameSite=None` vs unset policy: it reports unset secure cookies
+ * as `no_restriction` and explicit non-secure `no_restriction` cookies as `unspecified` (`Pages.swift`).
+ * Compare and acknowledge against that expected readback so WebKit normalization never overwrites
+ * Chromium's authoritative policy.
+ */
+export const normalizeForEngine = (engine: EngineName, cookie: CookieDetails): CookieDetails => {
+	if (engine !== "WebKit") return cookie
+	if (cookie.secure && cookie.sameSite === "unspecified") return { ...cookie, sameSite: "no_restriction" }
+	if (!cookie.secure && cookie.sameSite === "no_restriction") return { ...cookie, sameSite: "unspecified" }
+	return cookie
+}
+
+export interface CaptureOptions {
+	readonly matchesSeen?: (cookie: CookieDetails, seenPrint: string) => boolean
+	readonly normalize?: (cookie: CookieDetails) => CookieDetails
+	/** Records persisted before this sync pass began, used to tell offline attribute changes from sibling writes. */
+	readonly baseline?: ReadonlyMap<string, CookieRecord>
+	/** Whether another engine already updated `key` after this engine last observed its legacy print. */
+	readonly superseded?: (key: string) => boolean
+}
+
+/**
  * What an engine's jar, as read at `now`, changes in the store, against what Bark last saw of that jar
  * (`seen`): the records to write, and what Bark has now seen of the jar.
  */
@@ -62,29 +84,58 @@ export const capture = (
 	jar: ReadonlyArray<CookieDetails>,
 	now: number,
 	fingerprint: Fingerprint,
+	options?: CaptureOptions,
 ) => {
 	const writes = new Map<string, CookieRecord>()
 	const seenNow = new Map<string, string>()
+	const expected = (cookie: CookieDetails) => (options?.normalize ? options.normalize(cookie) : cookie)
+	const baseline = options?.baseline ?? records
 	for (const cookie of jar) {
 		if (!keeps(cookie, now)) continue
 		const key = cookieKey(cookie)
 		const print = fingerprint(cookie)
 		seenNow.set(key, print)
-		// As Bark last saw it here: the engine did not change it, whatever the store has since.
-		if (seen.get(key) === print) continue
+		const seenPrint = seen.get(key)
+		// Exact current-version match: unchanged, whatever the store has since.
+		if (seenPrint === print) continue
 		const record = records.get(key)
 		const kept = record !== undefined && isLive(record, now)
-		// The store's own value, which the engine took from it or came to by itself.
-		if (kept && fingerprint(record.cookie) === print) continue
+		const prior = baseline.get(key)
+		const priorKept = prior !== undefined && isLive(prior, now)
+		// Legacy (value, expires)-only match: never resurrect tombstones or overwrite a newer store record
+		// written by another engine after this replica last observed its legacy print, and recognize when
+		// this replica still matches the pre-sync stored cookie even if a sibling updated `records` earlier
+		// in this same sync pass.
+		if (
+			seenPrint !== undefined &&
+			options?.matchesSeen?.(cookie, seenPrint) &&
+			(!priorKept ||
+				options.superseded?.(key) === true ||
+				!options.matchesSeen(expected(prior.cookie), seenPrint) ||
+				fingerprint(expected(prior.cookie)) === print)
+		)
+			continue
+		// The store's own value (modulo expected adapter normalization), which the engine took or came to itself.
+		if (kept && fingerprint(expected(record.cookie)) === print) continue
 		writes.set(key, { cookie, created: kept ? record.created : now, modified: now, deleted: false })
 	}
 	for (const [key, print] of seen) {
 		if (seenNow.has(key)) continue
 		const record = records.get(key)
+		if (record === undefined || record.deleted) continue
 		// Gone from the engine: deleted by the site there, or expired. The value it deleted goes from the
-		// store too; a newer one the store took from elsewhere since stays.
-		if (record !== undefined && !record.deleted && fingerprint(record.cookie) === print)
-			writes.set(key, { ...record, modified: now, deleted: true })
+		// store too; a newer one the store took from elsewhere since stays. For legacy (value, expires)-only
+		// prints, also check `superseded` (and pre-sync baseline) so a returning offline replica cannot
+		// tombstone a cookie whose attributes were strengthened by another engine.
+		const expectedPrint = fingerprint(expected(record.cookie))
+		const exact = expectedPrint === print
+		const prior = baseline.get(key)
+		const legacyMatch =
+			!exact &&
+			options?.matchesSeen?.(expected(record.cookie), print) === true &&
+			options.superseded?.(key) !== true &&
+			(!prior || fingerprint(expected(prior.cookie)) === expectedPrint)
+		if (exact || legacyMatch) writes.set(key, { ...record, modified: now, deleted: true })
 	}
 	return { writes, seen: seenNow }
 }
@@ -102,6 +153,7 @@ export const plan = (
 	fingerprint: Fingerprint,
 	host?: string,
 	skip: ReadonlyMap<string, string> = new Map(),
+	normalize?: (cookie: CookieDetails) => CookieDetails,
 ) => {
 	const inJar = new Map(
 		jar.filter((cookie) => keeps(cookie, now)).map((cookie) => [cookieKey(cookie), cookie]),
@@ -112,7 +164,8 @@ export const plan = (
 		if (host !== undefined && !sendsTo(host, record.cookie)) continue
 		const has = inJar.get(key)
 		if (isLive(record, now)) {
-			const print = fingerprint(record.cookie)
+			const expected = normalize ? normalize(record.cookie) : record.cookie
+			const print = fingerprint(expected)
 			if ((has === undefined || fingerprint(has) !== print) && skip.get(key) !== print)
 				set.push(record.cookie)
 		} else if (has !== undefined) remove.push(has)
@@ -137,7 +190,13 @@ export interface ProfileCookies {
 	}
 	/** What Bark last saw of the engine's jar, by key. */
 	readonly seen: (engine: EngineName) => ReadonlyMap<string, string>
+	/** Monotonic change revision of `key` in the store. */
+	readonly recordRevision?: (key: string) => number
+	/** Monotonic change revision at which `engine` last observed `key`. */
+	readonly seenRevision?: (engine: EngineName, key: string) => number
 	readonly fingerprint: Fingerprint
+	/** Matches a current or legacy `seen` fingerprint against `cookie` without resurrecting tombstones. */
+	readonly matchesSeen?: (cookie: CookieDetails, seenPrint: string) => boolean
 	/** Whether the store has been seeded from the engines' jars, which happens once (`cookie-sync.ts`). */
 	readonly seeded: () => boolean
 	/**

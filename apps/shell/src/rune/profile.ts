@@ -7,9 +7,9 @@ import { RunePlatform } from "./Platform.ts"
 function openProfile(smoke: boolean, platform: typeof RunePlatform.Service) {
 	const supplied = process.env.BARK_PROFILE_DIR
 	if (smoke && (!process.send || !supplied)) throw new Error("Smoke runs need a throwaway launcher profile")
-	const root = supplied ? resolve(supplied) : platform.profile
+	const root = supplied ? resolve(supplied) : platform.profile.directory
 	mkdirSync(root, { recursive: true, mode: 0o700 })
-	platform.checkProfile?.(root)
+	platform.profile.check?.(root)
 	// The kernel releases this lock even after a crash. Never delete or
 	// overwrite another instance's files to take ownership of its profile.
 	const lock = new DatabaseSync(join(root, "rune-lock.sqlite"))
@@ -47,7 +47,7 @@ export class ProfileLock extends Context.Service<ProfileLock, { readonly directo
 					}),
 					({ lock }) => Effect.sync(() => lock.close()),
 				)
-				if (platform.receiveLinks) yield* platform.receiveLinks(directory)
+				if (platform.profile.receiveLinks) yield* platform.profile.receiveLinks(directory)
 				return ProfileLock.of({ directory })
 			}),
 		)

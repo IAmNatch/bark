@@ -227,6 +227,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		/** The theme's scheme, which native controls (the sidebar's blur, alerts, choosers) take. */
 		let lastScheme: string | undefined
 		const presentScheme = (state: BrowserState) => {
+			if (!platform.capabilities.nativeChrome) return
 			const scheme = shownTheme(state).backdrop.scheme
 			if (windowId === undefined || scheme === lastScheme) return
 			lastScheme = scheme
@@ -238,7 +239,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		 */
 		let lastLinkPreview = ""
 		const presentLinkPreview = (state: BrowserState) => {
-			if (windowId === undefined) return
+			if (!platform.capabilities.nativeChrome || windowId === undefined) return
 			const preview = state.linkPreview
 			const next = JSON.stringify(
 				preview === null
@@ -257,7 +258,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		let lastToast = ""
 		let leaving = false
 		const presentToast = (state: BrowserState) => {
-			if (windowId === undefined || overlayId === undefined) return
+			if (!platform.capabilities.nativeChrome || windowId === undefined || overlayId === undefined)
+				return
 			const toast = state.toast
 			const base = { op: "toast", id: windowId, overlay: overlayId }
 			if (!toast) {
@@ -316,6 +318,8 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			probe?.picturePatch(patch)
 		})
 		const chrome: ChromeTransportDefinition = {
+			translucency: platform.capabilities.translucency,
+			supportsSight: platform.capabilities.supportsSight,
 			listen,
 			quit() {
 				stopped = true
@@ -395,9 +399,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		).pipe(
 			// Only hosts with a secure key store provide sync.
 			Layer.provide(
-				smoke || headless || !platform.sync
+				smoke || headless || !platform.security?.sync
 					? Layer.empty
-					: Layer.succeed(SyncHost, platform.sync(ask)),
+					: Layer.succeed(SyncHost, platform.security.sync(ask)),
 			),
 			Layer.provideMerge(
 				nativeLayers({
@@ -408,18 +412,23 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					// headless one never asks it either, since its prompt would be the person's to answer.
 					...(!smoke &&
 						!headless &&
-						platform.cookieKey && { cookieKey: platform.cookieKey(profile.directory) }),
+						platform.security?.cookieKey && {
+							cookieKey: platform.security.cookieKey(profile.directory),
+						}),
 					desktop: {
 						drawsMenus: true,
+						...(platform.packaged && { packaged: platform.packaged }),
 						...(process.env.BARK_PROFILE_DIR === undefined && {
 							downloads: join(homedir(), "Downloads"),
 						}),
 						// Headless, as a smoke run, nobody is there to answer the host's own questions.
 						...platform.desktop(native, () => attached, smoke || headless),
 						...(!smoke &&
-							platform.holdsQuit && { quits: { asked: () => !unasked, answered: answerQuit } }),
+							platform.capabilities.holdsQuit && {
+								quits: { asked: () => !unasked, answered: answerQuit },
+							}),
 						prefersReducedMotion: () => reduceMotion,
-						...(platform.sidebarClock && {
+						...(platform.capabilities.sidebarClock && {
 							animateSidebar: (duration, move) => slide("sidebar", duration, move),
 							animateFloatingSidebar: (duration, move) => slide("floating", duration, move),
 						}),
@@ -613,23 +622,20 @@ export const runRune = (layer: Layer.Layer<RunePlatform | RuneEngines>, checks?:
 				const profileFailed = Cause.findErrorOption(ran.cause).pipe(
 					Option.filter((error) => error instanceof ProfileFailed),
 				)
-				// A profile another Bark has is said even in a smoke run of the installed app, as it always was.
-				if (packaged !== undefined && (!smoke || Option.isSome(profileFailed)))
-					platform.alert?.(
-						JSON.stringify({
-							kind: "Warning",
-							message: Option.isSome(profileFailed)
-								? "Bark could not open your profile"
-								: "Bark quit unexpectedly",
-							detail: Option.isSome(profileFailed)
-								? profileFailed.value.message
-								: (Cause.pretty(ran.cause).split("\n")[0] ?? ""),
-							buttons: ["Quit"],
-							defaultButton: 0,
-							cancelButton: null,
-							checkbox: null,
-						}),
-					)
+				// A profile another Bark has is said even in a smoke run of the installed app, as it always was,
+				// but never in headless mode where no interactive dialog can be dismissed.
+				if (!headless && packaged !== undefined && (!smoke || Option.isSome(profileFailed)))
+					platform.alert?.({
+						kind: "Warning",
+						message: Option.isSome(profileFailed)
+							? "Bark could not open your profile"
+							: "Bark quit unexpectedly",
+						detail: Option.isSome(profileFailed)
+							? profileFailed.value.message
+							: (Cause.pretty(ran.cause).split("\n")[0] ?? ""),
+						buttons: ["Quit"],
+						defaultButton: 0,
+					})
 				process.exitCode = 1
 			} else if (ran.value !== undefined) process.exitCode = 1
 			if (process.connected) process.disconnect?.()
