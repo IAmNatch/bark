@@ -188,6 +188,10 @@ pub(crate) fn start_security_components() {
 
 /// Asks the component updater for each security component once Chromium has registered them, then every
 /// `SECURITY_COMPONENTS_EVERY_MS`. A launch keeps what an earlier one installed and asks only to update it.
+///
+/// Registration is looked for every `WIDEVINE_LOOK_MS` on the main queue, which waits for nothing
+/// meanwhile: CEF's component updater says nothing as it registers its components (`cef_component_updater_t`
+/// has lookups and `update` alone), so there is no callback to wait for.
 pub(crate) fn security_components(looked: u32) {
     if SHUT.load(Ordering::Acquire) {
         return;
@@ -320,7 +324,8 @@ pub(crate) const WIDEVINE_WAIT_MS: i64 = 2 * 60 * 1000;
 const _: () = assert!(WIDEVINE_WAIT_MS > 0 && WIDEVINE_WAIT_MS < SECURITY_COMPONENTS_RETRY_MS);
 
 /// Asks for Widevine's CDM once Chromium has registered its components, which it does a moment after its
-/// context is up: asked before, the updater does not know it.
+/// context is up: asked before, the updater does not know it. Looked for on a timer, as the security components are
+/// (`security_components`): the updater has no callback for its components' registration.
 pub(crate) fn widevine_registered(looked: u32) {
     if SHUT.load(Ordering::Acquire) {
         return;

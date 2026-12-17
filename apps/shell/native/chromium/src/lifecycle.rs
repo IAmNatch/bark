@@ -104,15 +104,13 @@ pub fn shutdown() {
         .unwrap_or(false)
             || popups::any()
     };
-    // No run loop turns while the app quits: what CEF's work lets go of goes in a pool of its own.
-    let work = || {
-        shutdown_work();
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while open() && Instant::now() < deadline {
-        work();
-    }
+    // No run loop turns while the app quits: CEF's work is done here, as CEF asks for it (`work_until`),
+    // in a pool of its own for what it lets go of, until every page is gone or they have had their time.
+    work_until(
+        Instant::now() + Duration::from_secs(2),
+        Duration::from_millis(SHUTDOWN_IDLE_MS),
+        || !open(),
+    );
     let closed = !open();
     // Each profile's cookies are written out, which is what must survive the quit.
     let flushing = Rc::new(Cell::new(0usize));
@@ -130,17 +128,22 @@ pub fn shutdown() {
             flushing.set(flushing.get() + 1);
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while flushing.get() > 0 && Instant::now() < deadline {
-        work();
-    }
+    // Each store says it is written (`BarkFlushed`), as one turn of CEF's work runs its callback.
+    work_until(
+        Instant::now() + Duration::from_secs(1),
+        Duration::from_millis(SHUTDOWN_IDLE_MS),
+        || flushing.get() == 0,
+    );
     // What CEF objects the state holds are let go before CEF goes, and the work that lets them go done.
     let state = STATE.with(|state| state.borrow_mut().take());
     drop(state);
-    let deadline = Instant::now() + Duration::from_millis(SETTLE_MS);
-    while Instant::now() < deadline {
-        work();
-    }
+    // Nothing says when CEF has let everything go: its work is done for as long as `SETTLE_MS`, whenever
+    // it asks.
+    work_until(
+        Instant::now() + Duration::from_millis(SETTLE_MS),
+        Duration::from_millis(SHUTDOWN_IDLE_MS),
+        || false,
+    );
     SHUT.store(true, Ordering::Release);
     // CEF waits for a browser that is still open, which would hold the quit: the process ends anyway,
     // without what CEF writes as it shuts down (Local Storage, history), so it is said.
@@ -153,10 +156,12 @@ pub fn shutdown() {
     // CEF's shutdown writes each profile's Local Storage, history and extension data out. It takes tens of
     // milliseconds (38 with 22 tabs and two extensions); were it ever to hang on its own threads, the
     // quit ends the process after `SHUTDOWN_MS`, as it would have without it (`fast_exit`), and says so.
-    static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_millis(SHUTDOWN_MS));
-        if !SHUT_DOWN.load(Ordering::Acquire) {
+    // The watchdog waits to hear that CEF's shutdown returned, and no longer than `SHUTDOWN_MS`.
+    let (shut_down, watched) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            watched.recv_timeout(Duration::from_millis(SHUTDOWN_MS))
+        {
             eprintln!("Chromium's shutdown took over {SHUTDOWN_MS} ms: Bark ends without it");
             // SAFETY: ends the process at once, as Rune's own fast exit does.
             unsafe extern "C" {
@@ -166,7 +171,7 @@ pub fn shutdown() {
         }
     });
     cef::shutdown();
-    SHUT_DOWN.store(true, Ordering::Release);
+    let _ = shut_down.send(());
 }
 
 /// How long CEF's shutdown is given before the process ends without it: far beyond what it takes, so a
@@ -184,6 +189,10 @@ wrap_completion_callback! {
         }
     }
 }
+
+/// The longest shutdown waits for CEF to ask for its work before doing it anyway: CEF asks for what its
+/// threads finish, and this covers what it never asks for, as the pump's beat does (`PUMP_MS`), sooner.
+const SHUTDOWN_IDLE_MS: u64 = 10;
 
 /// How long CEF's work goes on after the last page closed, for what the pages held to be let go.
 pub(crate) const SETTLE_MS: u64 = 150;

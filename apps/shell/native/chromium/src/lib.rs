@@ -122,6 +122,110 @@ fn schedule_pump(delay_ms: i64) {
     let delay = delay_ms.clamp(0, PUMP_MS);
     let ticket = PUMP_TICKET.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     dispatch(delay, ticket as usize as *mut c_void, due);
+    WORK.ask(delay);
+}
+
+/// When CEF last asked for its work to be done, for a wait on the main thread that does it itself
+/// (`shutdown`), where the main queue `schedule_pump` dispatches to does not turn: CEF asks from whichever
+/// of its threads finished something (a browser closed, cookies written), and the wait wakes for it.
+struct WorkAsked {
+    due: std::sync::Mutex<Option<Instant>>,
+    asked: std::sync::Condvar,
+}
+
+static WORK: WorkAsked = WorkAsked {
+    due: std::sync::Mutex::new(None),
+    asked: std::sync::Condvar::new(),
+};
+
+impl WorkAsked {
+    fn ask(&self, delay_ms: i64) {
+        let due = Instant::now() + Duration::from_millis(delay_ms.max(0).unsigned_abs());
+        if let Ok(mut held) = self.due.lock() {
+            *held = Some(held.map_or(due, |earlier| earlier.min(due)));
+            self.asked.notify_all();
+        }
+    }
+
+    /// Waits until CEF's work is due, or `idle` passes with none asked for, or `until`: whichever is first.
+    fn wait(&self, idle: Duration, until: Instant) {
+        let Ok(mut held) = self.due.lock() else {
+            return;
+        };
+        let give_up = (Instant::now() + idle).min(until);
+        loop {
+            let now = Instant::now();
+            if held.is_some_and(|due| due <= now) {
+                *held = None;
+                return;
+            }
+            let wake = held.map_or(give_up, |due| due.min(give_up));
+            if now >= wake {
+                return;
+            }
+            match self.asked.wait_timeout(held, wake - now) {
+                Ok((next, _)) => held = next,
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod work_tests {
+    use super::*;
+
+    fn asked() -> WorkAsked {
+        WorkAsked {
+            due: std::sync::Mutex::new(None),
+            asked: std::sync::Condvar::new(),
+        }
+    }
+
+    #[test]
+    fn wakes_as_soon_as_cef_asks_from_another_thread() {
+        let work = std::sync::Arc::new(asked());
+        let asking = work.clone();
+        let start = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            asking.ask(0);
+        });
+        work.wait(Duration::from_secs(5), start + Duration::from_secs(5));
+        let waited = start.elapsed();
+        assert!(waited >= Duration::from_millis(20) && waited < Duration::from_secs(2), "{waited:?}");
+    }
+
+    #[test]
+    fn waits_for_work_asked_later_and_no_longer_than_it_may() {
+        let work = asked();
+        let start = Instant::now();
+        work.ask(30);
+        work.wait(Duration::from_secs(5), start + Duration::from_secs(5));
+        assert!(start.elapsed() >= Duration::from_millis(30));
+        // Nothing asked: the idle fallback, or the deadline, whichever is first.
+        let start = Instant::now();
+        work.wait(Duration::from_millis(15), start + Duration::from_secs(5));
+        let idle = start.elapsed();
+        assert!(idle >= Duration::from_millis(15) && idle < Duration::from_secs(2), "{idle:?}");
+        let start = Instant::now();
+        work.wait(Duration::from_secs(5), start + Duration::from_millis(10));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}
+
+/// Does CEF's work on the main thread, while nothing else does it (`shutdown`), whenever CEF asks for it,
+/// until `done` or `until`. CEF says when it wants its work done (`on_schedule_message_pump_work`), but
+/// not that what the wait is for happened: that is looked at after each turn of its work. `idle` is the
+/// longest a turn waits without being asked, as the pump's own beat does work CEF never asked for.
+fn work_until(until: Instant, idle: Duration, done: impl Fn() -> bool) {
+    while !done() && Instant::now() < until {
+        shutdown_work();
+        if done() {
+            return;
+        }
+        WORK.wait(idle, until);
+    }
 }
 
 thread_local! {
