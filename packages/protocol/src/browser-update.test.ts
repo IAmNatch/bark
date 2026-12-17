@@ -20,7 +20,8 @@ describe("keyed rows", () => {
 	it.each(cases)("arrive as they left: %s", (_, before, next) => {
 		const changes = diffRows(before, next, key, same)
 		expect(changes).not.toBe("whole")
-		const applied = changes === undefined || changes === "whole" ? before : applyRows(before, changes, key)
+		const applied =
+			changes === undefined || changes === "whole" ? before : applyRows(before, changes, key)
 		expect(applied).toEqual(next)
 	})
 

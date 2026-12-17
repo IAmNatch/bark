@@ -14,6 +14,7 @@
  * (`def.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
+import { endedSplitDrop, keptPinHover, renameStep, sameProfile, stillRenaming } from "./app/reconcile.ts"
 import { bucketRing } from "./rune/Foot.ts"
 import { AgentOrb } from "./presentation.ts"
 import {
@@ -1136,46 +1137,30 @@ const AppNoDeps = AppDef.make({
 	update: {
 		// A new profile on screen slides in with its pane instead.
 		ChangedBrowserState: ($, { state: sent }) => {
+			const before = $.model.browser
 			// A tab clicked a moment ago stays drawn selected while the states sent before the click arrive.
 			const selecting = stillSelecting($.model.selecting, sent)
 			const state = selecting === null ? sent : withActive(sent, selecting.id)
-			// A drop on the page's edge can take the dragged row away before its `dragend` comes, which then
-			// never does: the drag is over once the edges stop taking it.
-			// Going over to another profile mid-drag ends the edges too, and the drag goes on.
-			const dropped =
-				hasOverlay($.model.browser, "SplitDrop") &&
-				!hasOverlay(state, "SplitDrop") &&
-				$.model.browser?.activeProfileId === state.activeProfileId
-			// The way back to a pinned page goes with the page it led from, its `mouseleave` with it.
-			const pinHover =
-				$.model.pinHover !== null &&
-				state.renamingTab !== $.model.pinHover &&
-				state.tabs.some((tab) => tab.id === $.model.pinHover && tab.zone === "Pinned" && tab.away)
-					? $.model.pinHover
-					: null
+			const dropped = endedSplitDrop(before, state)
+			const pinHover = keptPinHover($.model.pinHover, state)
 			// Picks belong to the profile on screen, and let go of tabs that left its list (`picks.ts`).
-			const picks =
-				$.model.browser?.activeProfileId === state.activeProfileId
-					? keptPicks($.model.picks, pickOrder(state))
-					: NO_PICKS
+			const picks = sameProfile(before, state) ? keptPicks($.model.picks, pickOrder(state)) : NO_PICKS
 			// Shown beside the page, nothing floats; and a menu or a name typed in the floating sidebar that is
 			// over lets it go, if the pointer went away meanwhile.
 			const after = {
 				...$.model,
 				browser: state,
 				dragging: dropped ? null : $.model.dragging,
-				// A name already ended here (`renamed`) is over, though the shell has not heard it yet.
-				renaming: state.renamingFolder === $.model.renamed ? null : state.renamingFolder,
-				renamingTab: state.renamingTab === $.model.renamedTab ? null : state.renamingTab,
+				renaming: stillRenaming(state.renamingFolder, $.model.renamed),
+				renamingTab: stillRenaming(state.renamingTab, $.model.renamedTab),
 			}
 			// Docked, or a page took the screen: nothing floats. The window no longer key lets it go.
 			const released = edgeListens(state)
 				? releasedEdge($.model, after)
 				: edgeStepped(after, { _tag: "Docked" })
-			const blurred = $.model.browser?.windowKey !== false && !state.windowKey
+			const blurred = before?.windowKey !== false && !state.windowKey
 			const left = blurred ? edgeStepped({ ...after, edge: released.edge }, { _tag: "Blurred" }) : null
 			const edge = left?.edge ?? released.edge
-			const edgeCommands = [...released.commands, ...(left?.commands ?? [])]
 			const browsing = dropped
 				? $.evolve({
 						browser: state,
@@ -1191,37 +1176,40 @@ const AppNoDeps = AppDef.make({
 						edge,
 					})
 				: $.evolve({ browser: state, selecting, pinHover, picks, edge })
-			const evolved = browsing.run(...edgeCommands)
+			const evolved = browsing.run(...released.commands, ...(left?.commands ?? []))
+			// Rows rearranged in the profile on screen glide to their places.
 			const arranged =
-				$.model.browser !== null &&
-				$.model.browser.activeProfileId === state.activeProfileId &&
-				arrangementOf($.model.browser) !== arrangementOf(state)
+				before !== null &&
+				sameProfile(before, state) &&
+				arrangementOf(before) !== arrangementOf(state)
 					? evolved.viewTransition(["tabs"])
 					: evolved
-			// A tab chosen to rename (Rename Tab…, or a double-click): its name is selected, to type over.
-			const nextTab = state.renamingTab
-			const changed =
-				nextTab === null
-					? $.model.renamingTab === null && $.model.renamedTab === null
-						? arranged
-						: arranged.evolve({ renamingTab: null, tabName: null, renamedTab: null })
-					: nextTab === $.model.renamingTab || nextTab === $.model.renamedTab
-						? arranged
-						: arranged
-								.evolve({ renamingTab: nextTab, tabName: null, renamedTab: null })
-								.run(HtmlCommand.focus(TabNameInput, silent))
-								.run(HtmlCommand.select(TabNameInput, silent))
-			const next = state.renamingFolder
-			if (next === null)
-				return $.model.renaming === null && $.model.renamed === null
-					? changed
-					: changed.evolve({ renaming: null, folderName: null, renamed: null })
-			if (next === $.model.renaming || next === $.model.renamed) return changed
-			// A new folder, or one chosen to rename: its name is selected, to type over.
-			return changed
-				.evolve({ renaming: next, folderName: null, renamed: null })
-				.run(HtmlCommand.focus(FolderNameInput, silent))
-				.run(HtmlCommand.select(FolderNameInput, silent))
+			// A tab chosen to rename (Rename Tab…, or a double-click), or a new folder or one chosen to rename:
+			// its name is selected, to type over.
+			const renamedTab = Match.value(
+				renameStep(state.renamingTab, $.model.renamingTab, $.model.renamedTab),
+			).pipe(
+				Match.tagsExhaustive({
+					Unchanged: () => arranged,
+					Cleared: () => arranged.evolve({ renamingTab: null, tabName: null, renamedTab: null }),
+					Started: ({ id }) =>
+						arranged
+							.evolve({ renamingTab: id, tabName: null, renamedTab: null })
+							.run(HtmlCommand.focus(TabNameInput, silent))
+							.run(HtmlCommand.select(TabNameInput, silent)),
+				}),
+			)
+			return Match.value(renameStep(state.renamingFolder, $.model.renaming, $.model.renamed)).pipe(
+				Match.tagsExhaustive({
+					Unchanged: () => renamedTab,
+					Cleared: () => renamedTab.evolve({ renaming: null, folderName: null, renamed: null }),
+					Started: ({ id }) =>
+						renamedTab
+							.evolve({ renaming: id, folderName: null, renamed: null })
+							.run(HtmlCommand.focus(FolderNameInput, silent))
+							.run(HtmlCommand.select(FolderNameInput, silent)),
+				}),
+			)
 		},
 		ClickedCopyLink: ($) =>
 			$.evolve({ copiedLink: true }).run(runAction("CopyUrl")).run(WaitAfterCopy.make({})),
