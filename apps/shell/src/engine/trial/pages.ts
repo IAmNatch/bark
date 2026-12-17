@@ -321,6 +321,9 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 			Effect.orElseSucceed(() => false),
 			Effect.repeat({ schedule: Schedule.spaced(50), until: (ready) => ready === true }),
 			Effect.timeout("10 seconds"),
+			Effect.tapError(() =>
+				Effect.sync(() => console.error("Timed out waiting for the passkey page's scripts at", url)),
+			),
 		)
 	const id = "new Uint8Array(16)"
 	const said = yield* page
