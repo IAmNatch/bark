@@ -57,6 +57,8 @@ public final class PictureInPicturePlayer: NSObject {
   /// Whether the person asked for the page, so the player's stop returns to it instead of closing.
   private var returning = false
   private var frames = 0
+  /// Whether the player has asked AVKit to float this video.
+  private var started = false
 
   /// Floats `video`, `size` points at first, in the player. A video already there leaves it, closed.
   public func open(_ video: PictureInPictureVideo, size: CGSize) {
@@ -67,6 +69,7 @@ public final class PictureInPicturePlayer: NSObject {
     self.video = video
     returning = false
     frames = 0
+    started = false
     say("open \(Int(size.width))x\(Int(size.height))")
     let layer = AVSampleBufferDisplayLayer()
     layer.videoGravity = .resizeAspect
@@ -113,16 +116,22 @@ public final class PictureInPicturePlayer: NSObject {
     possible = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) {
       [weak self] controller, _ in
       say("possible \(controller.isPictureInPicturePossible)")
-      guard controller.isPictureInPicturePossible, !controller.isPictureInPictureActive else { return }
-      // macOS floats the player in a process of its own (PIPAgent), which a headless run cannot hide: it
-      // takes the frames and playback, and floats nothing.
-      guard !headless else { return say("headless: not floated") }
-      DispatchQueue.main.async {
-        guard let self, self.controller === controller, !controller.isPictureInPictureActive else { return }
-        say("start")
-        controller.startPictureInPicture()
-      }
+      DispatchQueue.main.async { self?.float() }
     }
+  }
+
+  /// Floats the player once AVKit can and the layer has a frame: AVKit sizes its window by the video, and
+  /// with none yet it has no size to lay out (an invalid, NaN geometry AppKit traps on).
+  private func float() {
+    guard let controller, controller.isPictureInPicturePossible, !controller.isPictureInPictureActive,
+      !started, frames > 0
+    else { return }
+    // macOS floats the player in a process of its own (PIPAgent), which a headless run cannot hide: it
+    // takes the frames and playback, and floats nothing.
+    guard !headless else { return say("headless: not floated") }
+    started = true
+    say("start")
+    controller.startPictureInPicture()
   }
 
   /// A frame of `video`: `width` by `height` BGRA pixels, premultiplied, `stride` bytes a row, only read
@@ -213,6 +222,7 @@ public final class PictureInPicturePlayer: NSObject {
       say("frame \(frames) \(CVPixelBufferGetWidth(buffer))x\(CVPixelBufferGetHeight(buffer))")
     }
     if frames == 30, let snapshot { write(buffer, to: snapshot) }
+    if frames == 1 { float() }
   }
 
   /// What `video` is doing: `position` and `duration` in seconds, `duration` negative when unknown and
@@ -307,7 +317,9 @@ extension PictureInPicturePlayer: AVPictureInPictureSampleBufferPlaybackDelegate
   public func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     didTransitionToRenderSize newRenderSize: CMVideoDimensions
-  ) {}
+  ) {
+    say("render size \(newRenderSize.width)x\(newRenderSize.height)")
+  }
 
   public func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
