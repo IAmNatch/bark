@@ -2,11 +2,23 @@ name: Rune
 
 # Native Rune builds and host integration tests.
 
+# Every push to main runs it, so each commit a release may build has a smoke run of its own (release.yaml).
+# A pull request that changes none of the app's code skips it: the macOS runners are few and shared with
+# every branch and with releases, and CI (ci.yaml) type checks, lints and tests every change anyway.
 on:
     push:
         branches: [main]
     pull_request:
         branches: [main]
+        paths-ignore:
+            - "**/*.md"
+            - "docs/**"
+            - "apps/web/**"
+            - "release-repo/**"
+            - ".github/workflows/ci.yaml"
+            - ".github/workflows/engine-updates.yaml"
+            - ".github/workflows/fuzz.yaml"
+            - ".github/workflows/release.yaml"
 
 permissions:
     contents: read

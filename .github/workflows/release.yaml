@@ -172,9 +172,8 @@ jobs:
     mac:
         name: macOS
         needs: prepare
-        # Apple Silicon, on a larger runner: its own pool, so a release does not wait behind every branch's
-        # Rune run for the standard macOS runners (billed per minute, even on a public repo).
-        runs-on: macos-26-xlarge
+        # Apple Silicon.
+        runs-on: macos-26
         timeout-minutes: 90
         env:
             # Added to the notes of a release the engine check would have stopped (docs/releasing.md, "Engine security").
