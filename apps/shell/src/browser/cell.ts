@@ -12,15 +12,25 @@ export interface Cell<A> {
 	readonly update: (f: (value: A) => A) => void
 }
 
-/** Makes cells whose changes call `changed`: the browser's publish. */
-export const makeCells =
-	(changed: () => void) =>
-	<A>(initial: A): Cell<A> => {
+/**
+ * Makes cells whose changes call `changed`, the browser's publish, once the change under way is whole: a cell
+ * written midway through one (the overlay as another opens) must not send the UI half of it, which a
+ * publish due at once, as a test's clock runs it, would.
+ */
+export const makeCells = (changed: () => void) => {
+	let pending = false
+	const settle = () => {
+		pending = false
+		changed()
+	}
+	return <A>(initial: A): Cell<A> => {
 		let value = initial
 		const set = (next: A) => {
 			if (Object.is(next, value)) return
 			value = next
-			changed()
+			if (pending) return
+			pending = true
+			queueMicrotask(settle)
 		}
 		return {
 			get: () => value,
@@ -28,3 +38,4 @@ export const makeCells =
 			update: (f) => set(f(value)),
 		}
 	}
+}
