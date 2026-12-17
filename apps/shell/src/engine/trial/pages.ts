@@ -310,6 +310,12 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
 		Effect.timeout("10 seconds"),
 	)
+	// A new tab's first document has the media script, and with it the refusal, only once it is in.
+	yield* page.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
+		Effect.timeout("10 seconds"),
+		Effect.tapError(() => Effect.sync(() => console.error("The passkey page has no media script"))),
+	)
 	const id = "new Uint8Array(16)"
 	const said = yield* page
 		.run(

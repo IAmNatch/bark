@@ -68,7 +68,7 @@ const renderTree = () => {
 	post({ type: "tree", parts })
 }
 const host: Renderer.Host<Part> = {
-	elements: ["html", "hazel"],
+	elements: ["html", "tessera"],
 	runsMounts: false,
 	controlled: new Set(["value"]),
 	createElement: (tag) => new Part(tag),
