@@ -3,19 +3,18 @@ import {
 	copyFileSync,
 	lstatSync,
 	mkdirSync,
-	readFileSync,
 	realpathSync,
 	renameSync,
 	rmSync,
 	statSync,
 	symlinkSync,
-	writeFileSync,
 } from "node:fs"
 import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { renderDockIcons } from "./dock-icons.ts"
 import { announce, launchMode } from "./headless.ts"
+import { takeBuildLock } from "./build-lock.ts"
 import { fuzzEnvironment } from "../src/engine/trial/fuzz-options.ts"
 import shell from "../package.json" with { type: "json" }
 
@@ -43,56 +42,15 @@ mkdirSync("dist/rune", { recursive: true })
 
 /**
  * One build at a time in a checkout: runs started together (agents' smoke runs, say) each build into
- * `dist/rune`, and one's build must not take apart what another's is writing. The lock is a file only one
- * process can make, holding its process id; one whose process is gone is taken over. It is given back
- * before Bark runs, so runs overlap, and what a build replaces under a run is renamed into place (`put`),
- * which leaves the run the file it opened.
+ * `dist/rune`, and one's build must not take apart what another's is writing. The lock is the operating
+ * system's on `dist/rune/.build-lock` (`build-lock.ts`), held by this process until it gives it back or
+ * ends. It is given back before Bark runs, so runs overlap, and what a build replaces under a run is
+ * renamed into place (`put`), which leaves the run the file it opened.
  */
-const lock = "dist/rune/.build-lock"
-/** What the lock file says, empty when it is gone. */
-const lockText = () => {
-	try {
-		return readFileSync(lock, "utf8")
-	} catch {
-		return ""
-	}
-}
-/** Who holds the lock: its process, `undefined` while its maker is writing its id, or none (`false`). */
-const holder = (text: string): number | undefined | false => {
-	if (text === "")
-		return Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0) < 10_000 && undefined
-	const pid = Number.parseInt(text, 10)
-	try {
-		process.kill(pid, 0)
-		return pid
-	} catch (error) {
-		// SAFETY: `process.kill` throws Node's system errors, which carry their `code`.
-		return (error as NodeJS.ErrnoException).code === "EPERM" && pid
-	}
-}
-const unlock = () => {
-	if (lockText() === String(process.pid)) rmSync(lock, { force: true })
-}
-for (let waited = false; ;) {
-	try {
-		writeFileSync(lock, String(process.pid), { flag: "wx" })
-		break
-	} catch (error) {
-		// SAFETY: `writeFileSync` throws Node's system errors, which carry their `code`.
-		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-	}
-	const text = lockText()
-	const by = holder(text)
-	if (by === false) {
-		// Unless another process took it over first, and holds it now.
-		if (lockText() === text) rmSync(lock, { force: true })
-		continue
-	}
-	if (!waited) console.log(`Waiting for another build of Bark in this checkout (${by ?? "starting"})`)
-	waited = true
-	await Bun.sleep(250)
-}
-process.on("exit", unlock)
+const lock = takeBuildLock("dist/rune/.build-lock", () =>
+	console.log("Waiting for another build of Bark in this checkout"),
+)
+const unlock = lock.release
 /** Writes `file` whole, renamed into place, so nothing reads it half written or loses the one it opened. */
 const put = async (file: string, data: Blob | string) => {
 	const temporary = join(dirname(file), `.${process.pid}.${basename(file)}`)
