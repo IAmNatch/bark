@@ -43,6 +43,8 @@ export const memoryEngine = () => {
 	const inUse = new Map<number, ReadonlyArray<string> | "Silent" | "Fails">()
 	/** The pages whose `beforeunload` asks to stay as they close, as a test sets them. */
 	const asking = new Set<number>()
+	/** The pages too busy to answer as they close, as a test sets them: their `beforeunload` never ends. */
+	const busy = new Set<number>()
 	/** The pages that ran their `unload` as they were let go (`dispose` with `unload`), in order. */
 	const unloaded: Array<number> = []
 	let leaves = 0
@@ -135,7 +137,7 @@ export const memoryEngine = () => {
 			// A page asked to close goes at once, or asks to stay first; a host says each after the command.
 			if (command.op === "tryClose" && live.has(id))
 				queueMicrotask(() => {
-					if (!live.has(id)) return
+					if (!live.has(id) || busy.has(id)) return
 					if (!asking.has(id)) return emit({ _tag: "Close", id })
 					leaves++
 					leaving.set(leaves, id)
@@ -258,6 +260,7 @@ export const memoryEngine = () => {
 		live,
 		inUse,
 		asking,
+		busy,
 		unloaded,
 		delayViews: () => {
 			delayed = true

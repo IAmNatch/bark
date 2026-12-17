@@ -239,9 +239,18 @@ export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page:
 	)
 	browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
 	const asked = yield* heard
+	// The tab left sight as it closed; a page that asks brings it back for the question, a moment after its
+	// handler ran.
+	const back =
+		asked &&
+		(yield* Effect.sync(open).pipe(
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (each) => each }),
+			Effect.timeout("1 second"),
+			Effect.orElseSucceed(() => false),
+		))
 	// Answered Stay, the tab outlasts the deadline that closes a page that never answers.
 	let stayed = false
-	if (asked && open()) {
+	if (back) {
 		yield* Effect.sleep("3500 millis")
 		stayed = open()
 		if (!stayed) return yield* Effect.die("A page answered Stay to Leave this site? was closed anyway")
