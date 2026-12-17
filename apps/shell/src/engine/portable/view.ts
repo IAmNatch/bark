@@ -297,12 +297,15 @@ export const makeView = (
 			muted = value
 			send({ op: "mute", id, value })
 		},
-		...(transport.features?.includes("AutoDarkMode") === true && {
-			setAutoDarkMode: (rule: (address: string) => boolean) => {
-				darkAt = rule
-				darken(going ?? url)
-			},
-		}),
+		setAutoDarkMode:
+			transport.features?.includes("AutoDarkMode") === true
+				? Option.some((rule: (address: string) => boolean) => {
+						darkAt = rule
+						darken(going ?? url)
+					})
+				: Option.none(),
+		// No portable host suspends a page in place yet.
+		freezing: Option.none(),
 		zoom: () => zoom,
 		setZoom: (value) => {
 			zoom = value

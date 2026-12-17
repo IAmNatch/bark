@@ -153,8 +153,11 @@ export interface DesktopDefinition {
 	readonly resourcesPath: string
 	/** The host paints toast state above the page and lets pointer events pass through. */
 	readonly nativeToasts?: boolean
-	/** Drive the sidebar and page together. The callback returns the page's left edge in points. */
-	readonly animateSidebar?: (durationMs: number, move: (progress: number) => number) => () => void
+	/**
+	 * Drive the sidebar and page together on the display's clock, or a timer where the host has none. The
+	 * callback returns the page's left edge in points; the result cancels the slide.
+	 */
+	readonly animateSidebar: (durationMs: number, move: (progress: number) => number) => () => void
 	/**
 	 * Drive the floating sidebar (`floating-sidebar.ts`) on the same clock. The callback returns its left
 	 * edge in points.

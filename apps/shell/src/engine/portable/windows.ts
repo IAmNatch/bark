@@ -127,7 +127,7 @@ export const portableWindows = Layer.effect(
 					},
 					offerShortcut: (key, ms) => chrome.send({ op: "offerShortcut", id, key, ms }),
 					recordKeys: (value) => chrome.send({ op: "recordKeys", id, value }),
-					sight: () =>
+					sight: Option.some(() =>
 						Effect.gen(function* () {
 							const answer = yield* Deferred.make<WindowSight>()
 							looking.add(answer)
@@ -137,6 +137,7 @@ export const portableWindows = Layer.effect(
 								Effect.ensuring(Effect.sync(() => looking.delete(answer))),
 							)
 						}),
+					),
 				}
 				const onWindow = Event.matchOrElse(
 					{

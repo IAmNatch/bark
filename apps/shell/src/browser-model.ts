@@ -26,7 +26,7 @@ import { type Fiber, Option, type Scope } from "effect"
 import { join } from "node:path"
 import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
-import type { HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
+import type { EngineName, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { type DarkSiteSetting, savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
@@ -143,6 +143,21 @@ export interface OpenTab {
 	syncId?: string
 	readonly id: TabId
 	readonly profile: Profile
+	/**
+	 * The engine its page is in, or opens in as it wakes (`tab-engines.ts`): set as it opens, as a page is
+	 * attached, as it goes home, and as it switches engine. Chromium for every tab without both engines.
+	 */
+	engine: EngineName
+	/**
+	 * While it switches engine and its old page may still ask to stay (`beforeunload`): what swaps in the
+	 * page of the other engine once the old one lets go; `null` otherwise.
+	 */
+	switching: (() => void) | null
+	/**
+	 * Whether its next page takes the site's cookies from the engine it leaves: set as it switches engine on
+	 * the site it was on, which has the fresher sign-in, and spent as that page loads.
+	 */
+	carriesSignIn: boolean
 	/** Its view, or `null` while it sleeps. */
 	view: View | null
 	/** Its page, `null` while it sleeps. */
@@ -240,6 +255,23 @@ export const urlOf = (open: OpenTab) => {
 	return url === "" ? open.url : url
 }
 
+/** Resumes a page frozen in place (`Page.freezing`), on a host that freezes pages; does nothing elsewhere. */
+export const thaw = (page: Page) => {
+	if (Option.isSome(page.freezing)) page.freezing.value.resume()
+}
+
+export const isFrozen = (page: Page) => Option.isSome(page.freezing) && page.freezing.value.isFrozen()
+
+/** Resumes the tab's page, if it has one that was frozen. */
+export const thawTab = (open: OpenTab | undefined) => {
+	if (open?.contents) thaw(open.contents)
+}
+
+/** Freezes the tab's page in place, on a host that can. */
+export const freezeTab = (open: OpenTab | undefined) => {
+	if (open?.contents && Option.isSome(open.contents.freezing)) open.contents.freezing.value.freeze()
+}
+
 /** The tab's page while it has one that is not destroyed. */
 export const live = (open: OpenTab) =>
 	open.contents === null || open.contents.isDestroyed() ? undefined : open.contents
@@ -300,8 +332,11 @@ export interface LittleArcWindow {
 	toastWait: Fiber.Fiber<void> | undefined
 	/** What hears its page's events while the page is the Little Arc's. */
 	watcher?: Fiber.Fiber<void>
-	/** While it grows into the main window (Open in Bark), what moves it each frame. */
-	growth?: ReturnType<typeof setInterval>
+	/**
+	 * While it grows into the main window (Open in Bark), what moves it each frame (`frames`), interrupted as
+	 * the window closes.
+	 */
+	growth?: Fiber.Fiber<void>
 	/** When it was last in use (opened, focused, left, or its page went somewhere), in ms since the epoch. */
 	lastUsed: number
 	/**
