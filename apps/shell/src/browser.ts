@@ -257,7 +257,7 @@ import {
 	parentOf,
 	tabsOf as pinnedTabsOf,
 } from "@bark/browser-state/pinned"
-import { type Placed, placeInZone } from "@bark/browser-state/tabs"
+import { type Placed, placeInZone, withoutTab } from "@bark/browser-state/tabs"
 import {
 	activeTheme,
 	allThemes,
@@ -573,7 +573,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const certificateErrorOf = (url: string) =>
 			/^https:\/\//i.test(url) && URL.canParse(url) && untrustedHosts.has(new URL(url).host)
 		const selectTabAt = (index: number) => {
-			const placed = profile.order.at(index)
+			const placed = shownOrder(profile).at(index)
 			if (placed !== undefined) select(placed.id)
 		}
 		const selectProfileAt = (index: number) => {
@@ -587,7 +587,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			held: () => shortcuts.pressing()?.startsWith("⌃") === true,
 			cards: () =>
 				recentTabs(
-					profile.order.map((placed) => {
+					shownOrder(profile).map((placed) => {
 						const split = splitWith(placed.id)?.id
 						return {
 							id: placed.id,
@@ -1331,9 +1331,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return contents === undefined ? null : siteOf(contents)
 		}
 
+		/**
+		 * Tabs closed by the person whose page still has its say (`closeAsking`): out of sight at once, as
+		 * Chrome's are, while the page runs its `beforeunload` and `unload`. One whose page asks to stay
+		 * comes back, and is asked about.
+		 */
+		const departing = new Set<TabId>()
+		/** The profile's tabs as the person sees them: without those going (`departing`). */
+		const shownOrder = (owner: Profile) =>
+			departing.size === 0 ? owner.order : owner.order.filter((placed) => !departing.has(placed.id))
+
 		const tabsOf = (owner: Profile) => {
 			const { folderOf } = describePinned(owner.pinnedTree, owner.id)
-			return owner.order.flatMap((placed) => {
+			return shownOrder(owner).flatMap((placed) => {
 				const open = tabs.get(placed.id)
 				return open === undefined ? [] : [tabOf(placed, open, folderOf.get(placed.id) ?? null)]
 			})
@@ -2869,6 +2879,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
 				for (const deadline of unloading.values()) deadline.interruptUnsafe()
 				unloading.clear()
+				departing.clear()
 			}),
 		)
 
@@ -2900,7 +2911,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				resting.add(id)
 			}
 			unloading.set(id, unloadDeadline(id))
+			if (open.switching === null) leaveClosing(open, keeps)
 			contents.close("Ask")
+		}
+
+		/**
+		 * The person closed the tab, and its page now has its say, which a busy page may take seconds over:
+		 * the tab they leave is left at once, as Chrome's is. The tab on screen hands the screen to the one
+		 * its close would show, and one that goes (not a Favorite or Pinned tab, which stays to rest) leaves
+		 * the sidebar. A split's tab, or the last tab, which has no other to show, waits for its page as before.
+		 */
+		const leaveClosing = (open: OpenTab, keeps: boolean) => {
+			const owner = open.profile
+			if (splitWith(open.id) !== undefined) return
+			if (owner.activeTabId === open.id) {
+				const next = keeps
+					? previousTab(candidatesOf(owner), open.id)
+					: withoutTab(shownOrder(owner), owner.activeTabId, open.id).activeTabId
+				if (next === undefined || next === null) return
+				if (!keeps) departing.add(open.id)
+				if (owner === profile) select(next)
+				else owner.dispatch({ _tag: "Select", id: next })
+				return
+			}
+			if (keeps) return
+			departing.add(open.id)
+			if (owner === profile) publish()
 		}
 
 		/** What closes the tab `id` anyway once its page has had `UNLOAD_DEADLINE_MS` to go (`closeAsking`). */
@@ -3161,6 +3197,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			unloading.get(id)?.interruptUnsafe()
 			unloading.delete(id)
 			resting.delete(id)
+			departing.delete(id)
 			const owner = open.profile
 			const place = placeInZone(owner.order, id)
 			const wasActive = owner.activeTabId === id
@@ -3981,6 +4018,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					Effect.gen(function* () {
 						// The page asks: its close waits for the person, however long they take.
 						unloading.get(open.id)?.interruptUnsafe()
+						// Out of sight as it closed, the tab is back where it was, so the person sees which page asks.
+						if (departing.delete(open.id)) publish()
 						const quitting = leavingForQuit.get(open.id)
 						quitting?.deadline?.interruptUnsafe()
 						if (yield* askToLeave(open)) {

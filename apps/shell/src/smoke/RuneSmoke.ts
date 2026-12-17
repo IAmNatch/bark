@@ -97,6 +97,11 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 	let compact = 0
 	let openFocus = 0
 	let engineTab = 0
+	/**
+	 * Every row drawn now with the check site's title, oldest first: the check site's other tabs share it,
+	 * and once the newest goes, the one left is the check site's own (`engineTab`).
+	 */
+	const engineRows: Array<number> = []
 	let plus = 0
 	let siteControls = 0
 	let extensionButton = 0
@@ -124,6 +129,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 
 	const shellPatch = (patch: Patch) => {
 		layout.update(patch)
+		for (const id of patch.drop) if (engineRows.includes(id)) engineRows.splice(engineRows.indexOf(id), 1)
 		for (const item of patch.put) {
 			if (hasClass(item, "new-button")) plus = item.id
 			if (hasClass(item, "new-tab")) newTab = item.id
@@ -134,11 +140,14 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			if (item.attrs.label === "Open Track focus sessions") openFocus = item.id
 			if (item.attrs.label === "Log session") logSession = item.id
 			// The check site's tab, by the title its page has (`check.html`).
-			if (item.attrs.label === engineCheck) engineTab = item.id
+			const at = engineRows.indexOf(item.id)
+			if (at !== -1) engineRows.splice(at, 1)
+			if (item.attrs.label === engineCheck) engineRows.push(item.id)
 			if (item.attrs.grain) grain = item.attrs.grain
 			if (item.attrs.scheme) scheme = item.attrs.scheme
 			if (item.attrs.virtual) rows = item.children.length
 		}
+		engineTab = engineRows.at(-1) ?? 0
 		notify()
 	}
 

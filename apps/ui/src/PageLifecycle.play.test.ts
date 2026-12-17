@@ -233,6 +233,81 @@ it("closes a tab through its page's beforeunload: Stay keeps it, Leave closes it
 	)
 })
 
+it("takes a closed tab out of the sidebar at once while its busy page has its say, and lets the page go at the deadline", () =>
+	withBrowserPlay(({ app, memory }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.openTab("https://first.example/", true, "Today")
+			const second = browser.openTab("https://second.example/", true, "Today")
+			const third = browser.openTab("https://third.example/", true, "Today")
+			yield* publish
+			const secondPage = browser.contentsOf(second)!
+			const thirdPage = browser.contentsOf(third)!
+			memory.busy.add(Number(secondPage.id))
+			memory.busy.add(Number(thirdPage.id))
+			const shown = () => browser.state().tabs.map((tab) => tab.id)
+
+			// Closed one after the other, as ⌘W pressed twice: each row goes on its click, not seconds later.
+			yield* app.click(button("Close third.example"))
+			yield* publish
+			yield* app.expect(button("third.example")).toBeAbsent()
+			yield* app.expect(button("second.example")).toHaveAttribute("aria-current", "page")
+			yield* app.click(button("Close second.example"))
+			yield* publish
+			yield* app.expect(button("second.example")).toBeAbsent()
+			yield* app.expect(button("first.example")).toHaveAttribute("aria-current", "page")
+			expect(shown()).not.toContain(second)
+			expect(shown()).not.toContain(third)
+			expect(browser.activeTabId()).toBe(first)
+
+			// Their pages still have their say, out of sight, until the deadline closes them anyway.
+			expect(secondPage.isDestroyed()).toBe(false)
+			expect(thirdPage.isDestroyed()).toBe(false)
+			yield* TestClock.adjust("3 seconds")
+			yield* publishUntil(
+				"the busy pages to go",
+				() => secondPage.isDestroyed() && thirdPage.isDestroyed(),
+			)
+			expect(shown()).toEqual(expect.arrayContaining([first]))
+			yield* app.expect(button("first.example")).toHaveAttribute("aria-current", "page")
+		}),
+	))
+
+it("brings a closed tab back, on screen, when its page asks to stay, and keeps it on Stay", () => {
+	const answer = Deferred.makeUnsafe<void>()
+	const questions: Array<string> = []
+	const desktop = {
+		quits: { asked: () => true, answered: () => {} },
+		askWithCheckbox: () => Effect.succeed({ button: 0, checked: false }),
+		ask: (_: unknown, box: MessageBox) =>
+			Effect.gen(function* () {
+				questions.push(box.message)
+				yield* Deferred.await(answer)
+				return 1
+			}),
+	}
+	return withBrowserPlay(
+		({ app, memory }, browser) =>
+			Effect.gen(function* () {
+				browser.openTab("https://first.example/", true, "Today")
+				const asking = browser.openTab("https://discord.example/", true, "Today")
+				yield* publish
+				memory.asking.add(pageOf(browser, asking))
+				yield* app.click(button("Close discord.example"))
+				yield* publishUntil("Leave site?", () => questions.includes("Leave this site?"))
+				yield* publish
+				// Out of sight as it closed, the tab is back where it was, on screen, while the person is asked.
+				yield* app.expect(button("discord.example")).toHaveAttribute("aria-current", "page")
+				Deferred.doneUnsafe(answer, Exit.void)
+				yield* TestClock.adjust("10 seconds")
+				yield* publish
+				yield* app.expect(button("discord.example")).toHaveAttribute("aria-current", "page")
+				expect(browser.contentsOf(asking)?.isDestroyed()).toBe(false)
+			}),
+		"Memory",
+		{ desktop },
+	)
+})
+
 it("closes a tab whose page asks nothing through its beforeunload and unload, without a question", () => {
 	const host = quittingHost(() => 0)
 	return withBrowserPlay(

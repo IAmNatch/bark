@@ -63,8 +63,10 @@ describe("Browser on the portable host", () => {
 						const first = yield* loadedTab(browser, "https://a.example/")
 						const second = yield* loadedTab(browser, "https://b.example/")
 						browser.run(ShellCommand.cases.CloseTab.make({ id: second.id }))
-						yield* until(() => !browser.state().tabs.some((tab) => tab.id === second.id))
-						expect(second.page.isDestroyed()).toBe(true)
+						// Out of sight at once, while its page has its say; the page goes once it lets go.
+						expect(browser.state().tabs.some((tab) => tab.id === second.id)).toBe(false)
+						expect(browser.activeTabId()).toBe(first.id)
+						yield* until(() => second.page.isDestroyed())
 						const state = browser.state()
 						expect(state.tabs.map((tab) => tab.id)).toContain(first.id)
 						expect(state.tabs.map((tab) => tab.id)).not.toContain(second.id)
@@ -707,9 +709,11 @@ it("closes a page that does not answer its beforeunload only once its unload dea
 				const id = browser.openTab("https://stuck.example/", true, "Today")
 				const page = browser.contentsOf(id)!
 				browser.run(ShellCommand.cases.CloseTab.make({ id }))
+				// The tab leaves sight at once, as Chrome's does; its page has until the deadline.
+				expect(browser.activeTabId()).not.toBe(id)
+				expect(browser.state().tabs.some((tab) => tab.id === id)).toBe(false)
 				yield* TestClock.adjust(2_999)
 				expect(page.isDestroyed()).toBe(false)
-				expect(browser.activeTabId()).toBe(id)
 				yield* TestClock.adjust(1)
 				expect(page.isDestroyed()).toBe(true)
 				expect(browser.state().tabs.some((tab) => tab.id === id)).toBe(false)
@@ -1763,6 +1767,33 @@ describe("A portable host's quit", () => {
 					Deferred.doneUnsafe(answer, Exit.void)
 					yield* settled(host.told)
 					expect(host.told).toEqual(["false", "false", "true"])
+				}),
+			{ desktop: host.desktop },
+		)
+	})
+
+	it("takes a closing tab out of sight at once, and brings it back to ask when its page asks to stay", () => {
+		const answer = Deferred.makeUnsafe<void>()
+		const host = loggingOut(1, answer)
+		return withBrowser(
+			(browser, memory) =>
+				Effect.gen(function* () {
+					const first = yield* loadedTab(browser, "https://a.example/")
+					const second = yield* loadedTab(browser, "https://b.example/")
+					memory.asking.add(Number(second.page.id))
+					browser.run(ShellCommand.cases.CloseTab.make({ id: second.id }))
+					// Gone from the sidebar and the screen before its page has had its say.
+					expect(browser.state().tabs.some((tab) => tab.id === second.id)).toBe(false)
+					expect(browser.activeTabId()).toBe(first.id)
+					// The page asks: its tab is back, on screen, while the person is asked.
+					yield* until(() => host.asked.length > 0)
+					expect(browser.state().tabs.some((tab) => tab.id === second.id)).toBe(true)
+					expect(browser.activeTabId()).toBe(second.id)
+					// Stay keeps it, past the deadline that closes a page that never answers.
+					Deferred.doneUnsafe(answer, Exit.void)
+					yield* Effect.sleep(3_100)
+					expect(browser.state().tabs.some((tab) => tab.id === second.id)).toBe(true)
+					expect(second.page.isDestroyed()).toBe(false)
 				}),
 			{ desktop: host.desktop },
 		)
