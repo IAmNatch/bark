@@ -41,8 +41,10 @@ const compact = Effect.gen(function* () {
 	const probe = offscreenInput(binary)
 	probe.update(initial)
 	probe.update(patch)
+	// A button the state leaves as it was is not sent again: it is in the first patch alone.
+	const drawn = [...patch.put, ...initial.put]
 	for (const name of ["Document 32", "Close", "Downloads", "New"]) {
-		const item = patch.put.find((item) => item.attrs.label === name)
+		const item = drawn.find((item) => item.attrs.label === name)
 		assert.ok(item, name)
 		probe.click(item.id, { width: 540, height: 362 })
 	}
