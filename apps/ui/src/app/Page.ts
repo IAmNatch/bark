@@ -9,7 +9,7 @@ import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
 
 import { AppMessage, type H } from "./def.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass, nativeAttributes } from "../rune/native-contract.ts"
 
 /**
  * The page's place with no tab on screen, as a blank tab: the top bar's card carries on down to the
@@ -115,6 +115,13 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 					h.div
 						.key(`divider-${index}`)
 						.class(NativeClass.splitDivider)
+						// A stacked split's divider lies across the page and moves up and down.
+						.attrs(
+							nativeAttributes({
+								divider: true,
+								splitAxis: split.orientation === "Vertical" ? "y" : undefined,
+							}),
+						)
 						.attr("aria-hidden", "true")
 						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
 				h.div
@@ -122,6 +129,17 @@ export const PagePanes = (h: H, browser: BrowserState) => {
 					.class(
 						NativeClass.splitPane,
 						split !== undefined && id === browser.activeTabId && NativeClass.focused,
+					)
+					// Each pane of a split takes its share of the room, and floats on the theme by itself.
+					.attrs(
+						nativeAttributes(
+							split === undefined
+								? {}
+								: {
+										grow: String((split.sizes[index] ?? 1) * split.sizes.length),
+										shadow: "page",
+									},
+						),
 					)
 					.children(
 						tab !== undefined &&

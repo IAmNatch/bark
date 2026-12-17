@@ -163,6 +163,13 @@ fn utf16_end(edit: &TextEdit) -> usize {
         .count()
 }
 
+// A list a component declares `virtual` (Today's tabs, `App.ts`) lays out only the rows in view
+// once it holds more than `VIRTUAL_AFTER` rows (or its `virtualAfter`): a shorter list is as
+// cheap laid out whole, and a row keeps its real height. A row not yet laid out counts as
+// `ROW_ESTIMATE` points (or the list's `rowEstimate`), a tab row's height.
+const VIRTUAL_AFTER: usize = 40;
+const ROW_ESTIMATE: f32 = 36.;
+
 #[derive(Deserialize)]
 struct Item {
     id: Id,
@@ -948,7 +955,10 @@ impl Tree {
             && let Some(span) = number("span")
         {
             self.sliding_track(item, env, span)
-        } else if attr("virtual").is_some() && item.children.len() > 40 {
+        } else if attr("virtual").is_some()
+            && item.children.len()
+                > number("virtualAfter").map_or(VIRTUAL_AFTER, |after| after as usize)
+        {
             col()
                 .w_full()
                 .growth(GrowthSpec::default())
@@ -956,7 +966,7 @@ impl Tree {
                 .gap(number("gap").unwrap_or_default())
                 .virtual_rows(
                     item.children.len(),
-                    36.,
+                    number("rowEstimate").unwrap_or(ROW_ESTIMATE),
                     move |tree: &Tree, i| tree.nodes[&id].children[i].to_string().into(),
                     move |tree: &Tree, i| {
                         let row = tree.nodes[&id].children[i];

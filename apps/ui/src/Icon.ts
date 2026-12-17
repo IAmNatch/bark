@@ -6,7 +6,7 @@
 import type { ArchivedTab, Profile, ProfileIcon, Tab } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"
 import { firstGlyph, titleOf } from "./tabs.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass, nativeAttributes } from "./rune/native-contract.ts"
 
 export type Glyph =
 	| "sidebar"
@@ -104,4 +104,8 @@ export const Favicon = <M>(h: Html.H<M>, tab: Pick<Tab | ArchivedTab, "title" | 
 				.class("favicon placeholder")
 				.attr("aria-hidden", "true")
 				.children(firstGlyph(titleOf(tab)).toUpperCase())
-		: h.img.class(NativeClass.favicon).attrs({ src: tab.favicon, alt: "", loading: "lazy" })
+		: h.img
+				.class(NativeClass.favicon)
+				.attrs({ src: tab.favicon, alt: "", loading: "lazy" })
+				// Where the picture cannot be had, the title's first letter, as the tile shows.
+				.attrs(nativeAttributes({ monogram: firstGlyph(titleOf(tab)).toUpperCase() || "•" }))

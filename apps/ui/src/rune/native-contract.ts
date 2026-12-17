@@ -112,3 +112,44 @@ export const NativeClass = {
 	windowButtons: "window-buttons",
 } as const
 export type NativeClass = (typeof NativeClass)[keyof typeof NativeClass]
+
+/**
+ * What a component tells the native host about one of its parts beyond its class: the projection
+ * (`Host.ts`) hands each over as the attribute of the same name, so the part that owns a behaviour says so
+ * rather than the projection guessing it from classes.
+ */
+export interface NativeAttributes {
+	/** The number a row of a list draws before itself (a mod's feed of several rows). */
+	readonly marker?: string
+	readonly "margin-top"?: string
+	/** A share of the room along its parent's axis, as flex's `grow`: a split's pane, by its size. */
+	readonly grow?: string
+	/** Its elevation (`Styles.ts`'s `Elevation`): each pane of a split floats on the theme by itself. */
+	readonly shadow?: string
+	/** A split divider that moves up and down, across a stacked split. */
+	readonly splitAxis?: "y"
+	/** The letter drawn in a favicon's place while its picture cannot be had. */
+	readonly monogram?: string
+	/** How far round its ring a progress button is, from 0 to 1. */
+	readonly arc?: string
+	/** A list long enough to lay out only the rows in view (`virtual_rows` in `main.rs`). */
+	readonly virtual?: true
+	/** It starts a drag of the part it is in, when that part is dragged (`dragSource`). */
+	readonly dragHandle?: true
+	/** It resizes the panes on either side of it, which its parent holds (`panes`). */
+	readonly divider?: true
+}
+
+/** The prefix a declared attribute (`NativeAttributes`) carries in the component's DOM. */
+export const DECLARED = "data-rune-"
+
+/** The DOM attributes that declare `attributes` to the native host, for a component's `.attrs`. */
+export const nativeAttributes = (attributes: NativeAttributes) => {
+	const out: Record<string, string> = {}
+	for (const [name, value] of Object.entries(attributes))
+		if (value !== undefined) out[DECLARED + name] = value === true ? "1" : value
+	return out
+}
+
+/** A part that starts the drag of the row it is in (`NativeAttributes.dragHandle`). */
+export const DRAG_HANDLE = nativeAttributes({ dragHandle: true })

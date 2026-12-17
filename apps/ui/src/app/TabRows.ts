@@ -24,7 +24,7 @@ import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
 import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass, DRAG_HANDLE } from "../rune/native-contract.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
@@ -268,6 +268,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 	).children(
 		h.button
 			.class(NativeClass.favoriteSelect)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: titleOf(tab),
 				"aria-label": titleOf(tab),
@@ -393,6 +394,7 @@ const TabRowContent = (h: H, tab: Tab, pane: Pane) => {
 				pin !== null && "away",
 				pane.picks.includes(tab.id) && NativeClass.inPicks,
 			)
+			.attrs(DRAG_HANDLE)
 			.attrs({ title: tab.url, "aria-current": tab.id === pane.shownTabId ? "page" : undefined })
 			.attr("data-select-tab", tab.id)
 			.on("click", clickedTab(tab.id))
@@ -492,6 +494,7 @@ const SplitPart = (h: H, tab: Tab, pane: Pane) =>
 	).children(
 		h.button
 			.class(NativeClass.tabSelect, pane.picks.includes(tab.id) && NativeClass.inPicks)
+			.attrs(DRAG_HANDLE)
 			.attrs({
 				title: tab.url,
 				"aria-label": titleOf(tab),

@@ -29,7 +29,7 @@ import {
 	splitAmong,
 	SplitRow,
 } from "./TabRows.ts"
-import { NativeClass } from "../rune/native-contract.ts"
+import { NativeClass, DRAG_HANDLE } from "../rune/native-contract.ts"
 
 /** The rows of a Pinned folder's children, or of the top of Pinned for `folder` `null`. */
 export const PinnedRows = (
@@ -82,6 +82,7 @@ const FolderHeading = (h: H, folder: PinnedFolder, pane: Pane) => {
 		return [
 			h.button
 				.class("pinned-folder-toggle")
+				.attrs(DRAG_HANDLE)
 				.attrs({ "aria-expanded": String(!folder.collapsed), title: folder.name })
 				.on("click", AppMessage.ClickedFolderHeader({ id: folder.id }))
 				.on("dblclick", AppMessage.DoubleClickedFolderName({ id: folder.id }))
@@ -295,6 +296,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 							.children(
 								h.button
 									.class(NativeClass.tabSelect)
+									.attrs(DRAG_HANDLE)
 									.attrs({
 										title: `${item.repository} #${item.number}${item.draft ? " (draft)" : ""}${item.role === "Reviewer" ? " · review requested" : ""}`,
 										"aria-current": active ? "page" : undefined,

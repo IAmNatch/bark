@@ -14,6 +14,7 @@
  * (`def.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
+import { bucketRing } from "./rune/Foot.ts"
 import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
@@ -103,7 +104,7 @@ import {
 } from "./app/Bars.ts"
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
-import { NativeClass } from "./rune/native-contract.ts"
+import { NativeClass, nativeAttributes } from "./rune/native-contract.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -751,7 +752,10 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						h.div.key("today").class("today-zone"),
 						DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
 					).children(
-						h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
+						h.ul
+							.class("tabs")
+							.attrs(nativeAttributes({ virtual: true }))
+							.children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
 					),
 				),
 		)
@@ -844,6 +848,12 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 			.attrs({ "aria-label": "Downloads", title: "Downloads" })
 			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
 			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
+			// Busy, its ring goes round as far as the downloads have.
+			.attrs(
+				nativeAttributes({
+					arc: active.length > 0 ? bucketRing(String(Math.round(share * 100))) : undefined,
+				}),
+			)
 			.on("mouseenter", AppMessage.EnteredBucket())
 			.on("mouseleave", AppMessage.LeftBucket())
 			.on("click", AppMessage.ClickedBucket())

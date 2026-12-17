@@ -1,4 +1,4 @@
-import { type BrowserState, splitOf, ProfileId, ShellCommand, TabId } from "@bark/protocol"
+import { type BrowserState, ProfileId, ShellCommand, TabId } from "@bark/protocol"
 import { Renderer } from "@effect/ui"
 import { attachWidget, type Launch, type WidgetNode } from "./Widgets.ts"
 import { panelStyle, type Surface } from "./Panels.ts"
@@ -15,8 +15,7 @@ import {
 	themePaint,
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
-import { bucketRing } from "./Foot.ts"
-import { firstGlyph } from "../tabs.ts"
+import { DECLARED, NativeClass } from "./native-contract.ts"
 
 export const Input = Schema.Struct({
 	id: Schema.Finite,
@@ -135,7 +134,6 @@ function project(
 	node: Node,
 	width: number | undefined,
 	geometry: Set<Node>,
-	shares: readonly number[] | undefined,
 	find: (id: string) => Node | undefined,
 ): Item {
 	if (node.widget)
@@ -158,31 +156,18 @@ function project(
 		attrs.clip = "1"
 		attrs.widget = node.attrs.get("data-surface") ?? ""
 	}
-	// `.mod-list .mod-row::before`: a feed of several rows numbers them.
-	if (node.has("mod-row") && node.parent?.has("mod-list")) {
-		const index = node.parent.children.filter((c) => c.has("mod-row")).indexOf(node)
-		attrs.marker = String(index + 1)
-		// `.mod-list .mod-row + .mod-row`.
-		if (index > 0) attrs["margin-top"] = "3"
+	// What the component declares for the native host (`NativeAttributes`), over what its style says.
+	let handle = false
+	for (const [name, value] of node.attrs) {
+		if (!name.startsWith(DECLARED)) continue
+		const declared = name.slice(DECLARED.length)
+		if (declared === "dragHandle") handle = true
+		else if (declared === "divider") {
+			if (node.parent) attrs.panes = String(node.parent.id)
+		} else attrs[declared] = value
 	}
-	if (
-		sidebarGeometry(node.style?.classes ?? [], attrs, width, node.children.length) ||
-		node.has("split-pane")
-	)
-		geometry.add(node)
+	if (sidebarGeometry(node.style?.classes ?? [], attrs, width, node.children.length)) geometry.add(node)
 	else geometry.delete(node)
-	if (node.has("split-pane") && node.parent && shares) {
-		const index = node.parent.children.filter((c) => c.has("split-pane")).indexOf(node)
-		attrs.grow = String((shares[index] ?? 1) * shares.length)
-		// `.split-pane:not(:only-child)`: each pane of a split floats on the theme by itself.
-		attrs.shadow = "page"
-	}
-	if (node.has("split-divider") && node.parent) {
-		attrs.panes = String(node.parent.id)
-		// A stacked split's divider lies across the page and moves up and down.
-		if (node.parent.has("vertical")) attrs.splitAxis = "y"
-	}
-	if (node.has("bucket") && node.has("busy")) attrs.arc = bucketRing(node.attrs.get("data-progress"))
 
 	for (const name of ["class", "title", "disabled", "draggable", "value", "tabindex"]) {
 		const value = node.attrs.get(name)
@@ -200,14 +185,7 @@ function project(
 		const src = node.attrs.get("src")
 		if (src) attrs.src = src
 	}
-	if (node.has("favicon") && node.tag === "img") {
-		// Keep a fallback when the profile cannot supply an icon.
-		const title =
-			node.parent?.attrs.get("aria-label") ??
-			node.parent?.children.find((child) => child.has("tab-title"))?.label()
-		attrs.monogram = firstGlyph(title ?? "").toUpperCase() || "•"
-	}
-	if (node.parent?.parent?.has("loading") && node.has("favicon")) attrs.pulse = "1"
+	if (node.parent?.parent?.has("loading") && node.has(NativeClass.favicon)) attrs.pulse = "1"
 	// What a reader is told: the role, name and states the DOM and ARIA give the part on the web.
 	const said = spoken(node, find)
 	node.named = said.fromContent
@@ -218,19 +196,12 @@ function project(
 	// The open row names its tab (New Tab's row, while ⌘T's bar is open, has none), so the same tab
 	// moving to another row, as its folder opens or shuts, is no new row for the list to show.
 	if (attrs.follow !== undefined) attrs.follow = node.attrs.get("data-tab") ?? "new-tab"
-	if (
-		node.parent?.events?.handlers.dragstart &&
-		(node.has("tab-select") ||
-			node.has("favorite-select") ||
-			node.has("pinned-folder-toggle") ||
-			node.has("dl-open"))
-	)
-		attrs.dragSource = String(node.parent.id)
+	// A drag handle starts the drag of the part it is in, where that part has one.
+	if (handle && node.parent?.events?.handlers.dragstart) attrs.dragSource = String(node.parent.id)
 	if (node.events) attrs.events = Object.keys(node.events.handlers).join(" ")
 	// A `mousedown` whose default is always cancelled: pressing the part leaves the keyboard where it was.
 	if (node.events?.options.mousedown?.preventDefault === "always") attrs.holdFocus = "1"
 	if (node.asks) Object.assign(attrs, node.asks)
-	if (node.parent?.has("today-zone") && node.has("tabs")) attrs.virtual = "1"
 	return { id: node.id, tag: node.tag, text: node.text, attrs, children: node.children.map((c) => c.id) }
 }
 
@@ -264,7 +235,6 @@ export const runeHost = (
 	const detached = new Set<Node>()
 	const geometry = new Set<Node>()
 	let width: number | undefined
-	let shares: readonly number[] | undefined
 	const live = new Map<number, Node>()
 	// The parts ARIA names by DOM id (`aria-labelledby`, `aria-activedescendant`), and those that
 	// name one: when an id moves to another part, what they say is worked out again.
@@ -325,9 +295,7 @@ export const runeHost = (
 			anchor = state?.overlay ?? null
 			refresh()
 		}
-		const sizes = state ? splitOf(state.splits, state.activeTabId)?.sizes : undefined
-		if (width !== state?.sidebarWidth || !Equal.equals(shares, sizes)) {
-			shares = sizes
+		if (width !== state?.sidebarWidth) {
 			width = state?.sidebarWidth
 			geometry.forEach((node) => dirty.add(node))
 		}
@@ -382,7 +350,10 @@ export const runeHost = (
 			if (!dirty.has(node)) return
 			if (node.parent && dirty.has(node.parent)) update(node.parent)
 			if (!dirty.delete(node)) return
-			if (surface && (node.has("ob-part") || node.has("ob-dots") || node.has("ob-tick")))
+			if (
+				surface &&
+				(node.has(NativeClass.obPart) || node.has(NativeClass.obDots) || node.has("ob-tick"))
+			)
 				node.children.forEach((c) => dirty.add(c))
 			// What is in a card is drawn by whether the card is ticked, which no class says.
 			if (surface && isImportPart(node)) node.children.forEach((c) => dirty.add(c))
@@ -392,7 +363,7 @@ export const runeHost = (
 				node.children.forEach((child) => dirty.add(child))
 			}
 			live.set(node.id, node)
-			const item = project(node, width, geometry, shares, findId)
+			const item = project(node, width, geometry, findId)
 			// VoiceOver watches the main window's own tree for live parts. A surface's tree is built
 			// only once a reader asks for it, so what a live part of a document comes to say is handed
 			// to AppKit to speak, and the surface's tree stays quiet about it.
@@ -406,7 +377,7 @@ export const runeHost = (
 				if (words && (!appeared || node.said?.role === "alert"))
 					surface.control(node.live?.assertive ? "alert" : "announce", words)
 			}
-			if (node.has("profile-track")) {
+			if (node.has(NativeClass.profileTrack)) {
 				track = node
 				if (slide && width) {
 					Object.assign(item.attrs, {
@@ -417,18 +388,18 @@ export const runeHost = (
 					if (slide.settle) Object.assign(item.attrs, { settle: "1" })
 				}
 			}
-			if (glide !== undefined && node.has("tab-scroll"))
+			if (glide !== undefined && node.has(NativeClass.tabScroll))
 				Object.assign(item.attrs, { glide: String(glide) })
 			if (
-				node.has("app") ||
-				node.has("little-arc") ||
-				node.has("mod-window") ||
-				node.has("overlay") ||
-				node.has("te-page-blank")
+				node.has(NativeClass.app) ||
+				node.has(NativeClass.littleArc) ||
+				node.has(NativeClass.modWindow) ||
+				node.has(NativeClass.overlay) ||
+				node.has(NativeClass.tePageBlank)
 			)
 				Object.assign(item.attrs, paint)
 			// Out over the page the sidebar has no window behind it: it wears the theme's backdrop itself.
-			if (node.has("sidebar") && node.has("floating")) {
+			if (node.has(NativeClass.sidebar) && node.has("floating")) {
 				Object.assign(item.attrs, backdropPaint(colors.backdrop))
 				floating = node
 			} else if (node === floating) floating = undefined
@@ -530,7 +501,7 @@ export const runeHost = (
 		viewTransition(update, types) {
 			if (types.includes("tabs")) {
 				glide = ++glides
-				for (const node of live.values()) if (node.has("tab-scroll")) dirty.add(node)
+				for (const node of live.values()) if (node.has(NativeClass.tabScroll)) dirty.add(node)
 			}
 			update()
 		},
@@ -675,7 +646,7 @@ export const runeHost = (
 			kind === "padStart" ||
 			kind === "padMove" ||
 			kind === "padEnd" ||
-			(kind === "input" && target.has("te-dial"))
+			(kind === "input" && target.has(NativeClass.teDial))
 		)
 			return fire("bark:theme", { detail: { kind, x, y, value: Number(value ?? 0) } })
 		const key = {
@@ -790,7 +761,7 @@ export const runeHost = (
 	})
 	const dividerIndex = (id: number) => {
 		const n = live.get(id)
-		return n?.parent ? n.parent.children.filter((c) => c.has("split-divider")).indexOf(n) : -1
+		return n?.parent ? n.parent.children.filter((c) => c.has(NativeClass.splitDivider)).indexOf(n) : -1
 	}
 	return {
 		root,
