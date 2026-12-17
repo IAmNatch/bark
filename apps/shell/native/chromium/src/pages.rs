@@ -300,6 +300,7 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     blocking_again: false,
                     blocking_reload: None,
                     dark: false,
+                    attaching: false,
                     frames: HashSet::new(),
                     _observer: observer,
                 },
@@ -623,19 +624,35 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
         // such as 1Password's inline menu, or another site's) is told in its own session (`dark_frame`).
         Command::AutoDark { dark } => {
             let dark = *dark;
-            let frames = with(|state| {
+            let driven = driven(id);
+            // Whether to turn attaching on or off: on while drawn dark, off once light again unless an
+            // agent drives the page, whose frames it attaches itself.
+            let (frames, attach) = with(|state| {
                 let page = state.pages.get_mut(&id)?;
                 page.dark = dark;
-                Some(page.frames.iter().cloned().collect::<Vec<_>>())
+                let attach = if dark && !page.attaching {
+                    Some(true)
+                } else if !dark && page.attaching && !driven {
+                    Some(false)
+                } else {
+                    None
+                };
+                if let Some(on) = attach {
+                    page.attaching = on;
+                }
+                Some((page.frames.iter().cloned().collect::<Vec<_>>(), attach))
             })
             .flatten()
             .unwrap_or_default();
             darken(id, None, dark);
-            if dark {
-                devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored());
-            }
             for session in frames {
                 darken(id, Some(&session), dark);
+            }
+            // Turned off, Chromium detaches the frames, which are heard going (`frame_event`).
+            match attach {
+                Some(true) => devtools(id, "Target.setAutoAttach", frames_auto_attach(), ignored()),
+                Some(false) => devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored()),
+                None => {}
             }
         }
         Command::Mute { muted } => {

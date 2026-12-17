@@ -93,6 +93,11 @@ pub(crate) fn frames_auto_attach() -> Value {
     })
 }
 
+/// `Target.setAutoAttach` turned off, which detaches the frames it attached.
+pub(crate) fn no_auto_attach() -> Value {
+    json!({ "autoAttach": false, "waitForDebuggerOnStart": false })
+}
+
 /// Draws the page `id`, or its frame in `session`, dark or not (`Emulation.setAutoDarkModeOverride`).
 pub(crate) fn darken(id: i64, session: Option<&str>, dark: bool) {
     let params = if dark { json!({ "enabled": true }) } else { json!({}) };
@@ -109,16 +114,28 @@ pub(crate) fn darken(id: i64, session: Option<&str>, dark: bool) {
     devtools_in(id, session, "Emulation.setAutoDarkModeOverride", params, then)
 }
 
-/// Whether the page `id` hears its frames' sessions come and go: it is drawn dark, or has frames attached
-/// that must be told when it is drawn light again.
+/// Whether the page `id` hears its frames' sessions come and go: Bark has them attached, or some are still
+/// attached that it must hear go.
 pub(crate) fn hears_frames(id: i64) -> bool {
     with(|state| {
         state
             .pages
             .get(&id)
-            .is_some_and(|page| page.dark || !page.frames.is_empty())
+            .is_some_and(|page| page.attaching || !page.frames.is_empty())
     })
     .unwrap_or(false)
+}
+
+/// The page's DevTools agent went: the next has no frames attached and nothing drawn dark, until the
+/// shell tells the page again where it is (`AutoDark`, at each commit).
+pub(crate) fn frames_gone(key: i32) {
+    with(|state| {
+        let id = *state.ids.get(&key)?;
+        let page = state.pages.get_mut(&id)?;
+        page.frames.clear();
+        page.attaching = false;
+        Some(())
+    });
 }
 
 /// A frame of the page `id` in another process was attached in a session of its own, or detached. A page

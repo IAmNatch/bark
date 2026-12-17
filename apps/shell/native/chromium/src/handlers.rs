@@ -1388,6 +1388,7 @@ wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_agent_detached(&self, browser: Option<&mut Browser>) {
             let Some(key) = browser.map(|browser| browser.identifier()) else { return };
+            frames_gone(key);
             // Taken now, so an agent that replaces this one keeps the answers it is owed; failed after.
             let owed = take_answers(key);
             if owed.is_empty() {
