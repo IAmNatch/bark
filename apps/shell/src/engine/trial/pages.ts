@@ -293,12 +293,13 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 })
 
 /**
- * A passkey sign-in in Chromium fails at once rather than asking for Chrome's dialog, which cannot show in a
- * Bark window and stops Chromium (`webauthn-page.ts`): a page of the check site (`address`) at `localhost`, a secure origin
- * WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a phone, as Google's "Complete
- * sign-in using your passkey" does, and the site is told `NotAllowedError` well before its timeout. The tab
- * is closed after.
+ * A passkey sign-in in Chromium opens Chrome's web-modal passkey dialog in Bark's window without crashing
+ * Chromium, and dismisses cleanly when the page aborts it: a page of the check site (`address`) at `localhost`,
+ * a secure origin WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a phone (as
+ * Google's "Complete sign-in using your passkey" does), aborts the request after 500 ms, and gets `AbortError`
+ * (or `NotAllowedError` if the host has no authenticator) with Chromium still alive. The tab is closed after.
  */
+// promise: crash-chromium-passkey-dialog
 export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address: string) {
 	const browser = yield* Browser
 	const url = address.replace("//127.0.0.1:", "//localhost:")
@@ -310,16 +311,10 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
 		Effect.timeout("10 seconds"),
 	)
-	// A new tab's first document has the media script, and with it the refusal, only once it is in.
-	yield* page.run(`typeof window[Symbol.for("bark.mediaScript")]`).pipe(
-		Effect.repeat({ schedule: Schedule.spaced(50), until: (kind) => kind === "boolean" }),
-		Effect.timeout("10 seconds"),
-		Effect.tapError(() => Effect.sync(() => console.error("The passkey page has no media script"))),
-	)
 	const id = "new Uint8Array(16)"
 	const said = yield* page
 		.run(
-			`(async()=>{const t=performance.now();try{await navigator.credentials.get({publicKey:{challenge:${id},rpId:"localhost",allowCredentials:[{type:"public-key",id:${id},transports:["internal","hybrid"]}],userVerification:"required",timeout:60000}});return "signed in"}catch(error){return error.name+" after "+Math.round(performance.now()-t)+" ms"}})()`,
+			`(async()=>{const t=performance.now();const c=new AbortController();setTimeout(()=>c.abort(),500);try{await navigator.credentials.get({signal:c.signal,publicKey:{challenge:${id},rpId:"localhost",allowCredentials:[{type:"public-key",id:${id},transports:["internal","hybrid"]}],userVerification:"required",timeout:60000}});return "signed in"}catch(error){return error.name+" after "+Math.round(performance.now()-t)+" ms"}})()`,
 			true,
 		)
 		.pipe(
@@ -330,9 +325,9 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 		)
 	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
 	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
-	if (typeof said !== "string" || !said.startsWith("NotAllowedError "))
+	if (typeof said !== "string" || (!said.startsWith("AbortError ") && !said.startsWith("NotAllowedError ")))
 		return yield* Effect.die("A passkey sign-in in Chromium said " + String(said))
-	console.log("A passkey sign-in in Chromium was refused at once:", said)
+	console.log("A passkey sign-in in Chromium settled without crashing:", said)
 })
 
 /**

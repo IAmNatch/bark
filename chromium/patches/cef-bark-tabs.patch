@@ -590,10 +590,9 @@ index 000000000..640bee6f8
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_AUTOFILL_BUBBLE_HANDLER_H_
 diff --git a/libcef/browser/chrome/bark/bark_browser_window.h b/libcef/browser/chrome/bark/bark_browser_window.h
 new file mode 100644
-index 000000000..e986d8448
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_browser_window.h
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,318 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -605,6 +604,7 @@ index 000000000..e986d8448
 +#include <vector>
 +
 +#include "base/memory/raw_ptr.h"
++#include "base/observer_list.h"
 +#include "base/scoped_observation.h"
 +#include "cef/libcef/browser/chrome/bark/bark_autofill_bubble_handler.h"
 +#include "chrome/browser/ui/browser_window.h"
@@ -614,6 +614,7 @@ index 000000000..e986d8448
 +#include "chrome/browser/ui/location_bar/location_bar.h"
 +#include "chrome/browser/ui/unload_controller.h"
 +#include "components/apps/link_capturing/intent_picker_info.h"
++#include "components/web_modal/web_contents_modal_dialog_host.h"
 +#include "ui/gfx/native_ui_types.h"
 +
 +class GlobalBrowserCollection;
@@ -680,7 +681,7 @@ index 000000000..e986d8448
 +  void OnActiveTabChanged(content::WebContents* old_contents,
 +                          content::WebContents* new_contents,
 +                          int index,
-+                          int reason) override {}
++                          int reason) override;
 +  void OnTabDetached(content::WebContents* contents, bool was_active) override {
 +  }
 +  gfx::Rect GetRestoredBounds() const override;
@@ -860,10 +861,38 @@ index 000000000..e986d8448
 +    const raw_ptr<BarkBrowserWindow> window_;
 +  };
 +
++  // Hosts Chrome's web-modal dialogs (such as WebAuthn / passkeys) over this
++  // Bark window's active tab view.
++  class ModalDialogHost : public web_modal::WebContentsModalDialogHost {
++   public:
++    explicit ModalDialogHost(BarkBrowserWindow* window) : window_(window) {}
++    ModalDialogHost(const ModalDialogHost&) = delete;
++    ModalDialogHost& operator=(const ModalDialogHost&) = delete;
++    ~ModalDialogHost() override;
++
++    void NotifyHostDestroying();
++
++    // web_modal::WebContentsModalDialogHost:
++    gfx::NativeView GetHostView() const override;
++    gfx::Point GetDialogPosition(const gfx::Size& size) override;
++    gfx::Size GetMaximumDialogSize() override;
++    bool ShouldActivateDialog() const override;
++    void AddObserver(web_modal::ModalDialogHostObserver* observer) override;
++    void RemoveObserver(web_modal::ModalDialogHostObserver* observer) override;
++    void NotifyPositionRequiresUpdate() override;
++
++   private:
++    gfx::Rect AnchorRectInScreen() const;
++
++    const raw_ptr<BarkBrowserWindow> window_;
++    base::ObserverList<web_modal::ModalDialogHostObserver> observer_list_;
++  };
++
 +  // BrowserCollectionObserver:
 +  void OnBrowserCreated(BrowserWindowInterface* browser) override;
 +
-+  // The AppKit side: the window, weakly, and what watches it become key.
++  // The AppKit side: the window, weakly, and what watches it become key, move
++  // or resize.
 +  struct Native;
 +
 +  raw_ptr<Profile> profile_;
@@ -871,6 +900,7 @@ index 000000000..e986d8448
 +  EmptyLocationBar location_bar_;
 +  autofill::BarkAutofillBubbleHandler autofill_bubble_handler_;
 +  ExclusiveAccess exclusive_access_{this};
++  ModalDialogHost modal_dialog_host_{this};
 +  bool closing_ = false;
 +
 +  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
@@ -883,10 +913,9 @@ index 000000000..e986d8448
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_BARK_BARK_BROWSER_WINDOW_H_
 diff --git a/libcef/browser/chrome/bark/bark_browser_window.mm b/libcef/browser/chrome/bark/bark_browser_window.mm
 new file mode 100644
-index 000000000..fff5fd98f
 --- /dev/null
 +++ b/libcef/browser/chrome/bark/bark_browser_window.mm
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,661 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -913,6 +942,8 @@ index 000000000..fff5fd98f
 +#include "ui/base/mojom/window_show_state.mojom.h"
 +#include "ui/color/color_provider_key.h"
 +#include "ui/color/color_provider_manager.h"
++#include "ui/display/display.h"
++#include "ui/display/screen.h"
 +#include "ui/gfx/geometry/rect.h"
 +#include "ui/gfx/mac/coordinate_conversion.h"
 +
@@ -931,6 +962,8 @@ index 000000000..fff5fd98f
 +  NSWindow* __weak window = nil;
 +  id __strong became_key = nil;
 +  id __strong resigned_key = nil;
++  id __strong did_move = nil;
++  id __strong did_resize = nil;
 +};
 +
 +// static
@@ -994,6 +1027,20 @@ index 000000000..fff5fd98f
 +                        usingBlock:^(NSNotification*) {
 +                          KeyChanged(false);
 +                        }];
++    native_->did_move =
++        [center addObserverForName:NSWindowDidMoveNotification
++                            object:ns_window
++                             queue:nil
++                        usingBlock:^(NSNotification*) {
++                          modal_dialog_host_.NotifyPositionRequiresUpdate();
++                        }];
++    native_->did_resize =
++        [center addObserverForName:NSWindowDidResizeNotification
++                            object:ns_window
++                             queue:nil
++                        usingBlock:^(NSNotification*) {
++                          modal_dialog_host_.NotifyPositionRequiresUpdate();
++                        }];
 +  }
 +  Windows().push_back(this);
 +  // The window is made before its Browser, which is matched to it once made.
@@ -1009,6 +1056,13 @@ index 000000000..fff5fd98f
 +  if (native_->resigned_key) {
 +    [center removeObserver:native_->resigned_key];
 +  }
++  if (native_->did_move) {
++    [center removeObserver:native_->did_move];
++  }
++  if (native_->did_resize) {
++    [center removeObserver:native_->did_resize];
++  }
++  modal_dialog_host_.NotifyHostDestroying();
 +  std::erase(Windows(), this);
 +  if (browser_) {
 +    // BrowserWindow implementations are expected to call
@@ -1119,6 +1173,13 @@ index 000000000..fff5fd98f
 +
 +std::vector<StatusBubble*> BarkBrowserWindow::GetStatusBubbles() {
 +  return {};
++}
++
++void BarkBrowserWindow::OnActiveTabChanged(content::WebContents* old_contents,
++                                           content::WebContents* new_contents,
++                                           int index,
++                                           int reason) {
++  modal_dialog_host_.NotifyPositionRequiresUpdate();
 +}
 +
 +gfx::Rect BarkBrowserWindow::GetRestoredBounds() const {
@@ -1261,13 +1322,13 @@ index 000000000..fff5fd98f
 +
 +web_modal::WebContentsModalDialogHost*
 +BarkBrowserWindow::GetWebContentsModalDialogHost() {
-+  return nullptr;
++  return &modal_dialog_host_;
 +}
 +
 +web_modal::WebContentsModalDialogHost*
 +BarkBrowserWindow::GetWebContentsModalDialogHostFor(
 +    content::WebContents* web_contents) {
-+  return nullptr;
++  return &modal_dialog_host_;
 +}
 +
 +ExclusiveAccessContext* BarkBrowserWindow::GetExclusiveAccessContext() {
@@ -1427,6 +1488,92 @@ index 000000000..fff5fd98f
 +
 +bool BarkBrowserWindow::ExclusiveAccess::CanUserExitFullscreen() const {
 +  return true;
++}
++
++// ModalDialogHost -------------------------------------------------------------
++
++BarkBrowserWindow::ModalDialogHost::~ModalDialogHost() {
++  NotifyHostDestroying();
++}
++
++void BarkBrowserWindow::ModalDialogHost::NotifyHostDestroying() {
++  observer_list_.Notify(&web_modal::ModalDialogHostObserver::OnHostDestroying);
++}
++
++gfx::NativeView BarkBrowserWindow::ModalDialogHost::GetHostView() const {
++  if (!window_->native_->window) {
++    return gfx::NativeView();
++  }
++  return gfx::NativeView([window_->native_->window contentView]);
++}
++
++gfx::Rect BarkBrowserWindow::ModalDialogHost::AnchorRectInScreen() const {
++  NSWindow* ns_window = window_->native_->window;
++  if (!ns_window) {
++    return gfx::Rect();
++  }
++  NSView* anchor = [ns_window contentView];
++  if (window_->browser_) {
++    if (content::WebContents* contents =
++            window_->browser_->GetTabStripModel()->GetActiveWebContents()) {
++      NSView* tab_view = contents->GetNativeView().GetNativeNSView();
++      if (tab_view && tab_view.window == ns_window &&
++          !NSIsEmptyRect(tab_view.bounds)) {
++        anchor = tab_view;
++      }
++    }
++  }
++  if (!anchor) {
++    return gfx::ScreenRectFromNSRect([ns_window frame]);
++  }
++  NSRect in_window = [anchor convertRect:anchor.bounds toView:nil];
++  NSRect in_screen = [ns_window convertRectToScreen:in_window];
++  return gfx::ScreenRectFromNSRect(in_screen);
++}
++
++gfx::Point BarkBrowserWindow::ModalDialogHost::GetDialogPosition(
++    const gfx::Size& size) {
++  gfx::Rect area = AnchorRectInScreen();
++  if (area.IsEmpty()) {
++    return gfx::Point();
++  }
++  gfx::Point origin(area.x() + (area.width() - size.width()) / 2,
++                    area.y() + 16);
++  gfx::Rect bounds(origin, size);
++  if (auto* screen = display::Screen::Get()) {
++    const gfx::Rect work_area = screen->GetDisplayMatching(area).work_area();
++    if (!work_area.IsEmpty() && !work_area.Contains(bounds)) {
++      bounds.AdjustToFit(work_area);
++    }
++  }
++  return bounds.origin();
++}
++
++gfx::Size BarkBrowserWindow::ModalDialogHost::GetMaximumDialogSize() {
++  gfx::Rect area = AnchorRectInScreen();
++  if (!area.IsEmpty()) {
++    return area.size();
++  }
++  return gfx::Size(480, 480);
++}
++
++bool BarkBrowserWindow::ModalDialogHost::ShouldActivateDialog() const {
++  return window_->IsActive();
++}
++
++void BarkBrowserWindow::ModalDialogHost::AddObserver(
++    web_modal::ModalDialogHostObserver* observer) {
++  observer_list_.AddObserver(observer);
++}
++
++void BarkBrowserWindow::ModalDialogHost::RemoveObserver(
++    web_modal::ModalDialogHostObserver* observer) {
++  observer_list_.RemoveObserver(observer);
++}
++
++void BarkBrowserWindow::ModalDialogHost::NotifyPositionRequiresUpdate() {
++  observer_list_.Notify(
++      &web_modal::ModalDialogHostObserver::OnPositionRequiresUpdate);
 +}
 +
 +}  // namespace bark

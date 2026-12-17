@@ -713,42 +713,26 @@ retry.
 
 ### Passkeys in Chromium
 
-Chrome asks about every passkey and security key request in its own dialog, a web-modal dialog of the
-tab's window. A Bark window has no web-modal dialog host (`GetWebContentsModalDialogHost` returns null in
-[`cef-bark-tabs.patch`](../chromium/patches/cef-bark-tabs.patch)), so the dialog cannot show. Without
-help, a request that needs it stops Chromium and all its tabs: Chrome starts to look for a phone over
-Bluetooth, then fails its check for a dialog host. Google's "Complete sign-in using your passkey" is such
-a request.
+Chrome shows every passkey and security key prompt in its own web-modal dialog (`AuthenticatorRequestDialogView`).
+`BarkBrowserWindow` supplies a `WebContentsModalDialogHost` anchored to the active tab view
+([`cef-bark-tabs.patch`](../chromium/patches/cef-bark-tabs.patch)), and [`passkeys.patch`](../chromium/patches/passkeys.patch)
+positions web-modal dialogs over Bark's AppKit window, attaches them as AppKit child windows so they stay
+above and move with it, and sets Chrome's Touch ID keychain group to `S6GNBR7Z39.dev.bark.browser.webauthn`.
 
-So every Chromium frame runs [the WebAuthn script](../apps/shell/src/engine/chromium/webauthn-page.ts)
-before the page's own scripts. The page learns that there is no platform authenticator, no passkey autofill
-and no hybrid transport. A modal `get` or `create` of a public key fails at once with `NotAllowedError`, as
-a dismissed dialog does, and the site offers its other ways to sign in. A conditional (autofill) `get`
-waits until the page aborts it. Passwords, federated sign-in and one-time codes stay Chromium's.
-`bun run dev --smoke` checks this (`checkPasskeys`). A frame that gets no media script, such as a
-cross-site iframe in a process of its own, does not run it. USB security keys are not offered in Chromium
-pages yet: to use one, open the site in WebKit.
+- **USB security keys** and **phone QR / hybrid passkeys** work through Chrome's dialog; `scripts/pack-rune.sh`
+  adds `NSBluetoothAlwaysUsageDescription` to `Bark.app/Contents/Info.plist` for CoreBluetooth hybrid discovery.
+- **Local Touch ID passkeys** work in signed `Bark.app` builds: `scripts/pack-rune.sh` embeds
+  `apps/shell/macos/Bark.provisionprofile` and signs `Bark.app` (whose single `CFBundleExecutable`,
+  `Contents/MacOS/Bark`, runs both the launcher and Rune/Chromium so macOS AMFI honors the profile) with
+  `keychain-access-groups: ["S6GNBR7Z39.dev.bark.browser.webauthn"]`.
+- **iCloud Keychain / Apple Passwords passkeys** additionally require Apple's managed browser capability
+  `com.apple.developer.web-browser.public-key-credential` (checked at runtime by Chromium's
+  `device/fido/mac/icloud_keychain_sys.mm` and by macOS for WebKit). Once Apple grants it on `dev.bark.browser`
+  and `apps/shell/macos/Bark.provisionprofile` is regenerated, `scripts/pack-rune.sh` detects the capability in
+  the profile and adds the entitlement automatically.
 
-Real passkeys in Chromium need all of these. Each needs a CEF build or a signed Developer ID build:
-
-1. **A dialog host.** `BarkBrowserWindow` must give Chrome a `WebContentsModalDialogHost` for each tab,
-   from the tab's view, so `AuthenticatorRequestDialogView` (and Chrome's other web-modal dialogs) can
-   show. This is a change to `cef-bark-tabs.patch` and a new CEF build. After that, remove the WebAuthn
-   script from `mediaScript` in [`engine.ts`](../apps/shell/src/engine/chromium/engine.ts). USB keys then
-   work through Chrome's own dialog.
-2. **iCloud Keychain passkeys.** Chrome reaches them through `ASAuthorizationWebBrowserPublicKeyCredentialManager`
-   only in an app signed with `com.apple.developer.web-browser.public-key-credential`. Apple grants this
-   managed capability on request. Add it to the `dev.bark.browser` App ID, make a new Developer ID
-   profile (`apps/shell/macos/Bark.provisionprofile` has only `keychain-access-groups` now), embed the
-   profile, and sign `bark-rune` and the app with the entitlement. The same entitlement lets WebKit pages use
-   iCloud Keychain passkeys; without it WebKit refuses a platform request at once (`NotAllowedError`).
-3. **Chrome's own Touch ID passkeys.** Chrome keeps them in the keychain group `<team>.<bundle>.webauthn`.
-   In Bark's CEF build it expects `.org.chromium.Chromium.webauthn` (no team, Chromium's bundle id), as the
-   smoke run's log says (`touch_id_context.mm`). Build CEF with Bark's team and bundle id, and sign with a
-   matching `keychain-access-groups` entitlement, which the profile allows (`S6GNBR7Z39.*`).
-4. **A phone as the authenticator (hybrid, QR code).** It needs the dialog host, and Bluetooth. Add
-   `NSBluetoothAlwaysUsageDescription` to the app's Info.plist (`scripts/pack-rune.sh`), because macOS
-   stops an app that uses Bluetooth without it.
+`bun run dev --smoke` checks (`checkPasskeys`) that a passkey request on `localhost` with `internal` and
+`hybrid` transports opens and aborts cleanly without stopping Chromium.
 
 ## Test a host
 

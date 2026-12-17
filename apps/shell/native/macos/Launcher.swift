@@ -1,22 +1,23 @@
-// Bark.app's own executable (`Contents/MacOS/Bark`, built by `scripts/pack-rune.sh`). Bark is two
-// processes: the shell, compiled ahead of time with Bun (`Contents/Resources/app/bark-shell`), and the
-// native window it starts and keeps up (`Contents/MacOS/bark-rune`).
-// This starts the first and leaves.
+// Bark.app's launcher path (`Contents/MacOS/Bark`, called from `main.rs` when Bark.app is opened
+// directly without `BARK_RUNE_NATIVE=1`). Bark is two processes: the shell compiled ahead of time with
+// Bun (`Contents/Resources/app/bark-shell`), and the native Rune/Chromium window (`Contents/MacOS/Bark`
+// started with `BARK_RUNE_NATIVE=1`). Using one bundle executable (`CFBundleExecutable = Bark`) ensures
+// macOS AMFI associates `Contents/embedded.provisionprofile` (Touch ID keychain group and Apple's
+// browser passkey capability) with the Rune/Chromium process itself.
 //
 // macOS sends the link or web page that launched Bark to the process it launched, as an Apple event,
-// before that process could hand it on: so this one takes it, as an app, and passes it to the shell
-// (`BARK_LAUNCH_LINKS`, one `open-url` or `open-file` line each, as `bark-rune` says them). One that
-// arrives after the shell has started goes down a pipe that is the shell's standard input, as a line
-// of the same kind (`BARK_LAUNCH_LINKS_STDIN`). It shows nothing, and goes once the window's process
-// has taken over as Bark (or after a while, if it never does), so links after that go there; what it
-// wrote stays in the pipe for the shell to read.
+// before that process could hand it on: so this takes it, as an app, and passes it to the shell
+// (`BARK_LAUNCH_LINKS`, one `open-url` or `open-file` line each). One that arrives after the shell has
+// started goes down a pipe that is the shell's standard input (`BARK_LAUNCH_LINKS_STDIN`). It shows
+// nothing, and goes once the window's process has taken over as Bark (or after a while, if it never
+// does), so links after that go there; what it wrote stays in the pipe for the shell to read.
 import AppKit
 
-let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
-/** How long this waits for the window's process before it goes anyway. */
-let giveUpAfter: TimeInterval = 60
+/// How long the launcher waits for the window's process before exiting anyway.
+private let giveUpAfter: TimeInterval = 60
 
-final class Launcher: NSObject, NSApplicationDelegate {
+private final class LauncherDelegate: NSObject, NSApplicationDelegate {
+  private let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
   private var links: [String] = []
   private var shell: Process?
   /// The shell's standard input, for the links that arrive once it has started.
@@ -92,11 +93,18 @@ final class Launcher: NSObject, NSApplicationDelegate {
   }
 }
 
-// A shell gone before a late link is written to it must not take this process with it.
-signal(SIGPIPE, SIG_IGN)
-let app = NSApplication.shared
-// Bark's Dock icon and menus are the window's process's: this one has none.
-app.setActivationPolicy(.prohibited)
-let launcher = Launcher()
-app.delegate = launcher
-app.run()
+private var launcherDelegate: LauncherDelegate?
+
+@_cdecl("bark_launch")
+public func barkLaunch() -> Never {
+  // A shell gone before a late link is written to it must not take this process with it.
+  signal(SIGPIPE, SIG_IGN)
+  let app = NSApplication.shared
+  // Bark's Dock icon and menus are the window's process's: this one has none.
+  app.setActivationPolicy(.prohibited)
+  let delegate = LauncherDelegate()
+  launcherDelegate = delegate
+  app.delegate = delegate
+  app.run()
+  exit(0)
+}

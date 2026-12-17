@@ -147,6 +147,9 @@ const KNOWN_LINES: ReadonlyArray<RegExp> = [
 	/:ERROR:services\/on_device_model\/public\/cpp\/service_client\.cc\(?\d*\)?:?\d*\] Unexpected on_device_model service disconnect; reason: \d+, description: Error loading backend/,
 	// The renderer the crash check ends itself, as it is asked to (`chrome://kill`, `trial/pages.ts`).
 	/:ERROR:third_party\/blink\/common\/chrome_debug_urls\.cc\(?\d*\)?:?\d*\] Intentionally terminating current process because user navigated to chrome:\/\/kill\//,
+	// An unsigned workspace run has no provisioning profile or keychain-access-groups entitlement; signed
+	// Bark.app carries S6GNBR7Z39.dev.bark.browser.webauthn (`scripts/pack-rune.sh`).
+	/:ERROR:components\/device_event_log\/device_event_log_impl\.cc\(?\d*\)?:?\d*\].*touch_id_context\.mm:\d+ Touch ID authenticator unavailable because keychain-access-group entitlement is missing or incorrect\. Expected value: S6GNBR7Z39\.dev\.bark\.browser\.webauthn/,
 ]
 
 /**

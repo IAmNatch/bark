@@ -75,7 +75,9 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 						}),
 					})
 				},
-				handoff === undefined ? undefined : { BARK_HANDOFF: handoff },
+				handoff === undefined
+					? { BARK_RUNE_NATIVE: "1" }
+					: { BARK_RUNE_NATIVE: "1", BARK_HANDOFF: handoff },
 			)
 			return NativeBridge.of({
 				handedOff: handoff !== undefined,

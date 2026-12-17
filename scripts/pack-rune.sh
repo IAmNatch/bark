@@ -133,10 +133,8 @@ CEF_FRAMEWORK=$(scripts/fetch-cef.sh $CEF_FRAMEWORK)
 cargo build --locked --release --quiet --manifest-path apps/shell/native/security-key/Cargo.toml \
 	--target $TRIPLE --target-dir apps/shell/dist/keys
 SECURITY_KEY=apps/shell/dist/keys/$TRIPLE/release/bark-security-key
-# The launcher.
-swiftc -O -target $MACHO_ARCH-apple-macos$MINIMUM_MACOS apps/shell/native/launcher.swift -o $WORK/launcher
 # The command line tool: a Bun binary, signed with the JIT its runtime needs. (In a folder of its own: the
-# launcher, Bark, would be the same file on a case-insensitive disk.)
+# app executable, Bark, would be the same file on a case-insensitive disk.)
 mkdir -p $WORK/cli
 bun build apps/cli/src/main.ts --compile --target=bun-darwin-$ARCH --outfile $WORK/cli/bark >/dev/null
 # The shell, which the build compiled ahead of time for this Mac (apps/shell/scripts/rune.ts).
@@ -160,26 +158,29 @@ step "Staging Bark.app"
 APP=$WORK/out/Bark.app
 C=$APP/Contents
 mkdir -p $C/MacOS $C/Frameworks $C/Resources/app
-cp $WORK/launcher $C/MacOS/Bark
-cp $RUNE $C/MacOS/bark-rune
-# bark-rune names its Swift half by the path Cargo built it at: point it into the app instead.
-NATIVE_LIB=$(otool -L $C/MacOS/bark-rune | awk '/libBarkNative\.dylib/ { print $1 }')
-[[ -f $NATIVE_LIB ]] || { echo "bark-rune does not link libBarkNative.dylib" >&2; exit 1; }
+# One bundle executable (`CFBundleExecutable = Bark`): when opened by macOS directly it runs the launcher
+# (`Launcher.swift`), and when spawned by `bark-shell` with `BARK_RUNE_NATIVE=1` it runs Rune and Chromium.
+# Keeping Rune/Chromium as `CFBundleExecutable` lets macOS AMFI honor `Contents/embedded.provisionprofile`
+# (Touch ID keychain group and Apple's browser passkey capability) for the browser process itself.
+cp $RUNE $C/MacOS/Bark
+# Bark names its Swift half by the path Cargo built it at: point it into the app instead.
+NATIVE_LIB=$(otool -L $C/MacOS/Bark | awk '/libBarkNative\.dylib/ { print $1 }')
+[[ -f $NATIVE_LIB ]] || { echo "Bark does not link libBarkNative.dylib" >&2; exit 1; }
 cp $NATIVE_LIB $C/Frameworks/libBarkNative.dylib
 install_name_tool -id @rpath/libBarkNative.dylib $C/Frameworks/libBarkNative.dylib
-install_name_tool -change $NATIVE_LIB @executable_path/../Frameworks/libBarkNative.dylib $C/MacOS/bark-rune
-# Chromium: the framework, copied whole (bark-rune loads it at run time, from ../Frameworks), and a helper
-# app for each kind of process Chromium starts, which it finds by name beside the framework.
+install_name_tool -change $NATIVE_LIB @executable_path/../Frameworks/libBarkNative.dylib $C/MacOS/Bark
+# Chromium: the framework, copied whole (Bark loads it at run time, from ../Frameworks), and a helper
+# app for each kind of process Chromium starts, which CEF finds by this executable's name beside the framework.
 CEF="$C/Frameworks/Chromium Embedded Framework.framework"
 ditto $CEF_FRAMEWORK $CEF
-HELPERS=("bark-rune Helper" "bark-rune Helper (GPU)" "bark-rune Helper (Renderer)" "bark-rune Helper (Plugin)"
-	"bark-rune Helper (Alerts)")
+HELPERS=("Bark Helper" "Bark Helper (GPU)" "Bark Helper (Renderer)" "Bark Helper (Plugin)"
+	"Bark Helper (Alerts)")
 for helper in $HELPERS; do
 	H="$C/Frameworks/$helper.app/Contents"
 	mkdir -p $H/MacOS
 	cp $CHROMIUM_HELPER "$H/MacOS/$helper"
 	# What each kind is to the system: an app of Bark's, with no Dock icon or menu of its own.
-	kind=${${helper#bark-rune Helper}//[^A-Za-z]/}
+	kind=${${helper#Bark Helper}//[^A-Za-z]/}
 	hplist() { /usr/libexec/PlistBuddy -c "$1" $H/Info.plist >/dev/null }
 	hplist "Add :CFBundleDevelopmentRegion string en"
 	hplist "Add :CFBundleExecutable string $helper"
@@ -206,8 +207,8 @@ cp $WORK/cli/bark $C/Resources/bark
 cp $WORK/icon/Bark.icns $WORK/icon/Assets.car $C/Resources/
 cp apps/shell/src/blocking/NOTICE.md $C/Resources/NOTICE-blocking.md
 # Nothing in the app may name a file on the Mac that built it. (The helpers are one file, checked once:
-# otool takes "bark-rune Helper (GPU)" for a member of an archive.)
-for binary in $C/MacOS/* $C/Frameworks/*.dylib "$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"; do
+# otool takes "Bark Helper (GPU)" for a member of an archive.)
+for binary in $C/MacOS/* $C/Frameworks/*.dylib "$C/Frameworks/Bark Helper.app/Contents/MacOS/Bark Helper"; do
 	! otool -L $binary | tail -n +2 | grep -v -e '^\s*/System/' -e '^\s*/usr/lib/' -e '@rpath/' -e '@executable_path/' ||
 		{ echo "${binary:t} links a library outside the app and the system" >&2; exit 1; }
 done
@@ -259,6 +260,7 @@ plist "Add :NSCameraUsageDescription string A website you visit in Bark wants to
 plist "Add :NSMicrophoneUsageDescription string A website you visit in Bark wants to use your microphone."
 plist "Add :NSLocationWhenInUseUsageDescription string A website you visit in Bark wants to know your location."
 plist "Add :NSLocationUsageDescription string A website you visit in Bark wants to know your location."
+plist "Add :NSBluetoothAlwaysUsageDescription string A website you visit in Bark wants to use Bluetooth to sign in with a passkey on another device."
 # Pages load from anywhere, as in any browser.
 plist "Add :NSAppTransportSecurity dict"
 plist "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true"
@@ -284,8 +286,8 @@ if [[ -n ${EVS_ACCOUNT_NAME:-} && -n ${EVS_PASSWD:-} ]]; then
 	# The client reads the account from EVS_ACCOUNT_NAME and EVS_PASSWD, and asks nothing (EVS_NO_ASK).
 	evs() { EVS_NO_ASK=1 $WORK/evs/bin/python -m "$@" }
 	evs castlabs_evs.account reauth >/dev/null
-	VMP_HOST="$C/Frameworks/bark-rune Helper.app/Contents/MacOS/bark-rune Helper"
-	VMP_SIGNATURES=("$C/Resources/bark-rune Helper.sig" "$CEF/Resources/Chromium Embedded Framework.sig")
+	VMP_HOST="$C/Frameworks/Bark Helper.app/Contents/MacOS/Bark Helper"
+	VMP_SIGNATURES=("$C/Resources/Bark Helper.sig" "$CEF/Resources/Chromium Embedded Framework.sig")
 	if evs castlabs_evs.vmp sign $VMP_HOST $VMP_SIGNATURES[1] &&
 		evs castlabs_evs.vmp sign "$CEF/Chromium Embedded Framework" $VMP_SIGNATURES[2] &&
 		[[ -s $VMP_SIGNATURES[1] && -s $VMP_SIGNATURES[2] ]]; then
@@ -300,10 +302,39 @@ else
 fi
 
 # --- Sign, inside out ----------------------------------------------------------------------------
-# Touch ID passkeys would need a keychain group, and with it the provisioning profile
-# (apps/shell/macos/Bark.provisionprofile) embedded; the Rune app keeps no passkeys, so it needs neither.
+# Touch ID passkeys need a keychain group, and iCloud Keychain passkeys need Apple's managed
+# web-browser.public-key-credential capability. macOS honors either only with a provisioning profile for
+# dev.bark.browser embedded in the app (without a matching profile AMFI kills the app at launch).
 step "Signing Bark.app"
-ENTITLEMENTS=apps/shell/macos/Bark.entitlements
+ENTITLEMENTS=$WORK/Bark.entitlements
+cp apps/shell/macos/Bark.entitlements $ENTITLEMENTS
+PROFILE=apps/shell/macos/Bark.provisionprofile
+EMBEDDED_PROFILE=
+if [[ -f $PROFILE ]]; then
+	security cms -D -i $PROFILE > $WORK/profile.plist
+	TEAM=$(plutil -extract TeamIdentifier.0 raw -o - $WORK/profile.plist)
+	[[ $(plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -o - $WORK/profile.plist) == $TEAM.dev.bark.browser ]] ||
+		{ echo "$PROFILE is not for dev.bark.browser" >&2; exit 1; }
+	[[ $(plutil -extract ExpirationDate raw -o - $WORK/profile.plist) > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]] ||
+		{ echo "$PROFILE has expired" >&2; exit 1; }
+	if [[ $IDENTITY == *"($TEAM)"* ]]; then
+		cp $PROFILE $C/embedded.provisionprofile
+		EMBEDDED_PROFILE=1
+		eplist() { /usr/libexec/PlistBuddy -c "$1" $ENTITLEMENTS >/dev/null }
+		eplist "Add :com.apple.application-identifier string $TEAM.dev.bark.browser"
+		eplist "Add :com.apple.developer.team-identifier string $TEAM"
+		eplist "Add :keychain-access-groups array"
+		eplist "Add :keychain-access-groups:0 string $TEAM.dev.bark.browser.webauthn"
+		if [[ $(plutil -extract 'Entitlements.com\.apple\.developer\.web-browser\.public-key-credential' raw -o - $WORK/profile.plist 2>/dev/null || true) == true ]]; then
+			eplist "Add :com.apple.developer.web-browser.public-key-credential bool true"
+		fi
+		plutil -lint -s $ENTITLEMENTS
+	else
+		step "Signing identity ($IDENTITY) does not match $PROFILE's team ($TEAM): packing without passkey entitlements"
+	fi
+else
+	step "No provisioning profile at $PROFILE: Touch ID passkeys will not be available in this build"
+fi
 sign "" $C/Frameworks/libBarkNative.dylib
 # Chromium: the framework's libraries, the framework, then each helper with what its processes need. V8
 # in the Renderer and SwiftShader in the GPU process write code to run (allow-jit); the rest run none.
@@ -314,19 +345,13 @@ for helper in $HELPERS; do
 		*'(Renderer)') sign apps/shell/macos/helper-renderer.entitlements "$C/Frameworks/$helper.app" ;;
 		*'(GPU)') sign apps/shell/macos/helper-gpu.entitlements "$C/Frameworks/$helper.app" ;;
 		# The utility processes, among them Widevine's CDM, Google's library (helper.entitlements).
-		'bark-rune Helper') sign apps/shell/macos/helper.entitlements "$C/Frameworks/$helper.app" ;;
+		'Bark Helper') sign apps/shell/macos/helper.entitlements "$C/Frameworks/$helper.app" ;;
 		*) sign "" "$C/Frameworks/$helper.app" ;;
 	esac
 done
 sign "" $C/Resources/app/widget $C/Resources/app/haptics $C/Resources/app/bark-security-key
 sign apps/cli/entitlements.plist $C/Resources/bark
 sign apps/shell/macos/shell.entitlements $C/Resources/app/bark-shell
-# Chromium's browser process is bark-rune, which starts the extensions' native messaging hosts, and some
-# hosts trust the browser by the signing identifier of the process that started them: 1Password's checks it
-# against the app the person allowed (Settings > Browser), which is dev.bark.browser, and with any other it
-# waits for a partner browser's sign-off that never comes, so its popup never gets past its splash. So
-# bark-rune is signed as the app, as Chrome's browser process is Chrome.
-sign $ENTITLEMENTS --identifier dev.bark.browser $C/MacOS/bark-rune
 sign $ENTITLEMENTS $APP
 codesign --verify --deep --strict $APP
 for code in $CEF $C/Frameworks/*.app; do codesign --verify --deep --strict $code; done
@@ -335,8 +360,18 @@ for code in $APP $C/MacOS/* $C/Frameworks/*.dylib $CEF $CEF/Libraries/*.dylib $C
 	# Notarizing needs the hardened runtime on every executable.
 	[[ $(codesign -dv $code 2>&1) == *'flags='*'(runtime)'* ]] || { echo "${code:t} is not signed with the hardened runtime" >&2; exit 1; }
 done
-[[ $(codesign -dv $C/MacOS/bark-rune 2>&1) == *$'\nIdentifier=dev.bark.browser\n'* ]] ||
-	{ echo "bark-rune is not signed as dev.bark.browser, so 1Password will not trust it" >&2; exit 1; }
+[[ $(codesign -dv $C/MacOS/Bark 2>&1) == *$'\nIdentifier=dev.bark.browser\n'* ]] ||
+	{ echo "Bark is not signed as dev.bark.browser, so 1Password will not trust it" >&2; exit 1; }
+if [[ -n $EMBEDDED_PROFILE ]]; then
+	[[ $(codesign -d --entitlements - --xml $APP 2>/dev/null) == *"$TEAM.dev.bark.browser.webauthn"* ]] ||
+		{ echo "Bark.app is missing its WebAuthn keychain group entitlement" >&2; exit 1; }
+	# Prove macOS AMFI honors the embedded provisioning profile on Bark.app's executable (an unsatisfied
+	# entitlement kills it with SIGKILL / 137; `--fixture` on a shipped build exits 2 without starting AppKit).
+	fixture_rc=0
+	BARK_HEADLESS=1 $C/MacOS/Bark --fixture >/dev/null 2>&1 || fixture_rc=$?
+	(( fixture_rc == 2 )) ||
+		{ echo "Bark.app executable was rejected at launch (exit $fixture_rc; AMFI provisioning profile mismatch?)" >&2; exit 1; }
+fi
 # Nothing in the app points outside it, which notarizing refuses.
 for link in ${(f)"$(find $APP -type l)"}; do
 	[[ ${link:A} == $APP/* ]] || { echo "${link#$APP/} points outside the app" >&2; exit 1; }
@@ -349,7 +384,7 @@ for helper in $HELPERS; do
 	foreign=$(print -r -- $granted | grep -c disable-library-validation || true)
 	case $helper in
 		*'(Renderer)'|*'(GPU)') (( jit == 1 && foreign == 0 )) ;;
-		'bark-rune Helper') (( jit == 0 && foreign == 1 )) ;;
+		'Bark Helper') (( jit == 0 && foreign == 1 )) ;;
 		*) (( jit == 0 && foreign == 0 )) ;;
 	esac || { echo "$helper is not signed with its entitlements" >&2; exit 1; }
 done
