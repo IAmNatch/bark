@@ -105,6 +105,19 @@ import {
 	waitForExit,
 } from "./overlay-exit.ts"
 import { NativeClass } from "./rune/native-contract.ts"
+import { AboutSettings } from "./settings/About.ts"
+import { AgentsSettings } from "./settings/Agents.ts"
+import { AppearanceSettings } from "./settings/Appearance.ts"
+import {
+	ActionButton as ActionButtonOf,
+	activeProfileOf,
+	Group,
+	Page,
+	Row,
+	Segmented,
+	Switch,
+} from "./settings/parts.ts"
+import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -221,10 +234,6 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedArchiveAfter: { after: ArchiveAfter },
 	ClickedLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
 	ClickedMemorySaver: { mode: MemorySaver },
-	ClickedTheme: { id: ThemeId },
-	ClickedDeleteTheme: { id: ThemeId },
-	ClickedThemeMode: { mode: ThemeMode },
-	ClickedAppIcon: { icon: AppIcon },
 	ClickedProfile: { id: ProfileId },
 	ClickedProfileMore: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
 	UpdatedProfileName: { id: ProfileId, value: Schema.String },
@@ -250,16 +259,13 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedRemoveExtension: { id: Schema.String },
 	ClickedConfirmRemove: { id: Schema.String },
 	ClickedCancelRemove: {},
-	ClickedStopAgents: {},
 	ClickedUsageSharing: { enabled: Schema.Boolean },
 	ClickedContentBlocking: { enabled: Schema.Boolean },
 	ClickedBlockingList: { id: Schema.String, enabled: Schema.Boolean },
 	ClickedUpdateBlockingLists: {},
-	ClickedBetaUpdates: { enabled: Schema.Boolean },
 	ClickedPrivacyPolicy: {},
 	ClickedConfirmQuit: { confirm: Schema.Boolean },
 	ClickedWindowButtonsShown: { shown: Schema.Boolean },
-	ClickedDarkenInDarkAppearance: { enabled: Schema.Boolean },
 	ChangedSearchEngine: { name: Schema.String },
 	UpdatedSearchTemplate: { value: Schema.String },
 	UpdatedKeywordDraft: { field: Schema.Literals(["name", "keyword", "template"]), value: Schema.String },
@@ -280,12 +286,6 @@ const SettingsMessage = UiSchema.TaggedEnum({
 	ClickedClear: {},
 	ClickedConfirmClear: {},
 	ClickedCancelClear: {},
-	ChangedWindowOpacity: { opacity: Schema.Finite },
-	PressedShortcutSearch: {},
-	UpdatedShortcutQuery: { value: Schema.String },
-	ClickedRecordShortcut: { id: ActionId },
-	ChangedShortcutPriority: { id: ActionId, priority: Schema.String },
-	ClickedResetShortcut: { id: Schema.NullOr(ActionId) },
 	PressedEscape: {},
 	ClickedClose: {},
 	PressedOutside: {},
@@ -304,8 +304,6 @@ const SettingsModel = Schema.Struct({
 	extensionInput: Schema.String,
 	extensionPage: ExtensionPage,
 	storeQuery: Schema.String,
-	/** What is typed in Settings ▸ Shortcuts' search: an action's name, or keys spelled out ("command e"). */
-	shortcutQuery: Schema.String,
 	listing: Schema.NullOr(Schema.String),
 	modHost: Schema.String,
 	modDraft: Schema.NullOr(Schema.String),
@@ -348,85 +346,9 @@ const saveName = (model: SettingsModel) =>
 		? null
 		: send(ShellCommand.cases.RenameProfile.make({ id: model.nameDraft.id, name: model.nameDraft.name }))
 
-const activeProfileOf = (browser: BrowserState): Profile | undefined =>
-	browser.profiles.find((each) => each.id === browser.activeProfileId)
-
-// The parts every section is made of: a titled group of rows, each a label and what it says on the left
-// and its control on the right.
-
-const Group = (h: H, title: string | null, rows: ReadonlyArray<Child>) =>
-	h.section
-		.class("settings-group")
-		.children(
-			title === null ? null : h.h3.class("settings-group-title").children(title),
-			h.div.class("settings-card").children(...rows),
-		)
-
-const Row = (h: H, label: string, detail: string | null, control: Child) =>
-	h.div
-		.class("settings-row")
-		.children(
-			h.div
-				.class("settings-row-text")
-				.children(
-					h.span.class("settings-row-label").children(label),
-					detail === null ? null : h.span.class("settings-row-detail").children(detail),
-				),
-			h.div.class("settings-row-control").children(control),
-		)
-
-const Switch = (h: H, label: string, on: boolean, message: typeof SettingsMessage.Type, disabled = false) =>
-	h.button
-		.disabled(disabled)
-		.class(NativeClass.settingsSwitch, on && "on")
-		.attrs({ role: "switch", "aria-checked": String(on), "aria-label": label })
-		.on("click", message)
-		.children(h.span.class(NativeClass.settingsSwitchKnob))
-
-/**
- * Radio buttons drawn as one segmented control. Only the selected one is in the Tab order; the arrow keys
- * select its neighbours, as a radio group's do.
- */
-const Segmented = <A extends string>(
-	h: H,
-	label: string,
-	choices: ReadonlyArray<{ readonly value: A; readonly label: string; readonly glyph?: Glyph }>,
-	selected: A,
-	message: (value: A) => typeof SettingsMessage.Type,
-	preview?: (value: A) => Child,
-) => {
-	const values = choices.map(({ value }) => value)
-	return h.div
-		.class("settings-segmented", preview !== undefined && "settings-previews")
-		.attrs({ role: "radiogroup", "aria-label": label })
-		.children(
-			choices.map((choice) =>
-				RadioButton(h, values, choice.value, selected, message)
-					.class("settings-segment", choice.value === selected && "selected")
-					.children(
-						preview?.(choice.value),
-						choice.glyph === undefined ? null : Icon(h, choice.glyph),
-						choice.label,
-					),
-			),
-		)
-}
-
 /** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
-const ActionButton = (
-	h: H,
-	browser: BrowserState,
-	id: ActionId,
-	label = actionTitle(actionOf(id), browser),
-	primary = false,
-) => {
-	const available = actionAvailable(id, browser)
-	return h.button
-		.class("settings-button", primary && NativeClass.primary)
-		.disabled(!available)
-		.on("click", SettingsMessage.ClickedAction({ id }))
-		.children(label)
-}
+const ActionButton = (h: H, browser: BrowserState, id: ActionId, label?: string, primary = false) =>
+	ActionButtonOf(h, browser, id, (id) => SettingsMessage.ClickedAction({ id }), label, primary)
 
 // The sections.
 
@@ -959,190 +881,6 @@ const General = (h: H, browser: BrowserState, model: SettingsModel) => {
 	]
 }
 
-const MODES: ReadonlyArray<{ readonly value: ThemeMode; readonly label: string; readonly glyph: Glyph }> = [
-	{ value: "Auto", label: "Auto", glyph: "auto" },
-	{ value: "Light", label: "Light", glyph: "sun" },
-	{ value: "Dark", label: "Dark", glyph: "moon" },
-]
-
-const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
-	const selected = theme.id === browser.themeId
-	return h.li.class("settings-theme", selected && "selected").children(
-		h.button
-			.class("settings-theme-pick")
-			.attrs({ "aria-pressed": String(selected), title: theme.name })
-			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
-			.children(
-				h.span.class(NativeClass.settingsThemeSwatch).attr("data-theme", theme.id),
-				h.span.class("settings-theme-name").children(theme.name),
-			),
-		theme.origin !== "Preset" &&
-			h.button
-				.class("settings-theme-delete")
-				.attrs({ "aria-label": `Delete ${theme.name}`, title: `Delete ${theme.name}` })
-				.on("click", SettingsMessage.ClickedDeleteTheme({ id: theme.id }))
-				.children(Icon(h, "close")),
-	)
-}
-
-/** What the window opacity's row says: what it does, or why the desktop does not show through yet. */
-const windowOpacityDetail = (browser: BrowserState) =>
-	Match.value(browser.windowTranslucency).pipe(
-		Match.when("Unsupported", () =>
-			browser.platform !== "win32"
-				? "This build of Bark cannot show the desktop through its window yet."
-				: "Seeing through the window needs Windows 11, version 22H2 or later.",
-		),
-		Match.when("AfterRestart", () =>
-			browser.windowOpacity < 1
-				? "Quit and open Bark again to see through the window."
-				: "How much of the desktop shows behind the sidebar. Takes effect when Bark next opens.",
-		),
-		Match.when("Live", () => "Adjust how much of your desktop shows through the sidebar."),
-		Match.exhaustive,
-	)
-
-const WindowOpacity = (h: H, browser: BrowserState) => {
-	const percent = Math.round(browser.windowOpacity * 100)
-	const unsupported = browser.windowTranslucency === "Unsupported"
-	return h.div.class("settings-range").children(
-		h.input
-			.attrs({
-				type: "range",
-				min: String(Math.round(MIN_WINDOW_OPACITY * 100)),
-				max: "100",
-				step: "5",
-				"aria-label": "Window opacity",
-				"aria-valuetext": `${percent}%`,
-				disabled: unsupported ? "" : undefined,
-			})
-			.value(String(percent))
-			.on("input", ({ value }) =>
-				SettingsMessage.ChangedWindowOpacity({ opacity: Number(value) / 100 }),
-			),
-		h.span.class("settings-range-value").attr("aria-hidden", "true").children(`${percent}%`),
-	)
-}
-
-/**
- * The picture of an app icon in Settings: the alternates' renders, and Bark's own in the system's light or
- * dark, as the Dock shows it. Rendered from the Icon Composer documents by `scripts/app-icons.sh`.
- */
-export const appIconPicture = (icon: AppIcon, appearance: BrowserState["appearance"]) =>
-	`./app-icons/${icon === "Default" && appearance === "Dark" ? "Default-Dark" : icon}.webp`
-
-/** What the chosen icon is called: Bark's own is plain Bark, the others Bark and their name. */
-export const appIconTitle = (icon: AppIcon) => {
-	const name = APP_ICONS.find((each) => each.id === icon)?.name ?? "Bark"
-	return icon === "Default" ? name : `Bark ${name}`
-}
-
-/** On macOS, which icon the Dock shows: the chosen one large, and every one to pick from beneath it. */
-const AppIconGroup = (h: H, browser: BrowserState) => {
-	if (!supports(browser, "AppIcon")) return null
-	const chosen = browser.appIcon
-	const icons = APP_ICONS.map(({ id }) => id)
-	return h.section.class("settings-group").children(
-		h.h3.class("settings-group-title").children("App icon"),
-		h.div.class("settings-card").children(
-			h.div.class("settings-row", "settings-app-icon-chosen").children(
-				h.img
-					.key(chosen)
-					.class("settings-app-icon-hero")
-					.attrs({ src: appIconPicture(chosen, browser.appearance), alt: "", draggable: "false" }),
-				h.div
-					.class("settings-row-text")
-					.children(
-						h.span.class("settings-row-label").children(appIconTitle(chosen)),
-						h.span.class("settings-row-detail").children("Shown in the Dock and app switcher."),
-					),
-				h.div.class("settings-row-control").children(
-					h.button
-						.class("settings-button")
-						.attrs({ disabled: chosen === "Default" ? "" : undefined })
-						.on("click", SettingsMessage.ClickedAppIcon({ icon: "Default" }))
-						.children("Use default"),
-				),
-			),
-			h.div
-				.class("settings-app-icons")
-				.attrs({ role: "radiogroup", "aria-label": "App icon" })
-				.children(
-					APP_ICONS.map(({ id, name }) =>
-						RadioButton(h, icons, id, chosen, (icon) => SettingsMessage.ClickedAppIcon({ icon }))
-							.class("settings-app-icon", id === chosen && "selected")
-							.attr("title", name)
-							.children(
-								h.span.class("settings-app-icon-picture").children(
-									h.img.attrs({
-										src: appIconPicture(id, browser.appearance),
-										alt: "",
-										draggable: "false",
-									}),
-									id === chosen &&
-										h.span.class("settings-app-icon-check").children(Icon(h, "check")),
-								),
-								h.span.class("settings-app-icon-name").children(name),
-							),
-					),
-				),
-		),
-	)
-}
-
-const Appearance = (h: H, browser: BrowserState) => {
-	const { theme } = shownTheme(browser)
-	const profile = activeProfileOf(browser)
-	return [
-		Group(h, null, [
-			Row(
-				h,
-				"Mode",
-				"Auto follows your system settings.",
-				Segmented(h, "Mode", MODES, modeOf(theme), (mode) =>
-					SettingsMessage.ClickedThemeMode({ mode }),
-				),
-			),
-			Row(h, "Window opacity", windowOpacityDetail(browser), WindowOpacity(h, browser)),
-			supports(browser, "AutoDarkMode") &&
-				Row(
-					h,
-					"Darken sites in Dark appearance",
-					`While your ${isMac(browser) ? "Mac" : "system"} is in Dark appearance, draws dark the sites you have not set in their site controls.`,
-					Switch(
-						h,
-						"Darken sites in Dark appearance",
-						browser.darkenInDarkAppearance,
-						SettingsMessage.ClickedDarkenInDarkAppearance({
-							enabled: !browser.darkenInDarkAppearance,
-						}),
-					),
-				),
-			Row(
-				h,
-				"Edit theme",
-				"Adjust colours, intensity and grain.",
-				ActionButton(h, browser, "EditTheme", "Edit…"),
-			),
-		]),
-		AppIconGroup(h, browser),
-		profile?.private === true
-			? h.p.class("settings-intro").children("Private browsing always uses its own dark theme.")
-			: h.section.class("settings-group").children(
-					h.h3
-						.class("settings-group-title")
-						.children(`Theme for ${profile?.name ?? "this profile"}`),
-					h.ul
-						.class("settings-themes")
-						.attrs({ role: "list", "aria-label": "Themes" })
-						.children(pickableThemes(browser.themes).map((each) => ThemeCard(h, each, browser))),
-					h.div
-						.class("settings-group-foot")
-						.children(ActionButton(h, browser, "ImportArcThemes", "Import themes from Arc…")),
-				),
-	]
-}
-
 const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: SettingsModel["nameDraft"]) => {
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
@@ -1536,7 +1274,7 @@ const Mods = (h: H, browser: BrowserState, model: SettingsModel) => {
 
 const ExtensionTabs = (h: H, browser: BrowserState, model: SettingsModel) =>
 	h.div.class("mod-tabs").children(
-		Segmented<typeof ExtensionPage.Type>(
+		Segmented<typeof SettingsMessage.Type, typeof ExtensionPage.Type>(
 			h,
 			"Extension source",
 			[
@@ -2057,269 +1795,28 @@ const Privacy = (h: H, browser: BrowserState, model: SettingsModel) => [
 	BrowsingDataGroup(h, browser, model),
 ]
 
-const isPriority = Schema.is(ShortcutPriority)
-
-/** Stops Settings ▸ Shortcuts listening for keys. */
-const stopListening = send(ShellCommand.cases.RecordShortcut.make({ id: null }))
-
 /**
- * One action's row: its keys, which a click listens for anew (the next keys pressed become its, Delete takes them
- * away, Escape keeps them), who gets them first while a website has the keyboard, and a reset once changed.
+ * The section shown. A page with nothing of its own to keep is a component of its own, with its own messages; the
+ * others are drawn here, as they share the drafts the sheet saves or puts back as it opens and closes. Each page
+ * starts at the top: a page of the sheet's is keyed by its section, and a component's is its own element.
  */
-const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionId) => {
-	const mac = isMac(browser)
-	const listening = browser.recordingShortcut === id
-	const keys = shortcutOf(id, browser.keyBindings)
-	const priority = priorityOf(id, browser.keyBindings)
-	return h.div
-		.class("settings-row", "settings-shortcut")
-		.attr("data-action", id)
-		.children(
-			h.div
-				.class("settings-row-text")
-				.children(
-					h.span.class("settings-row-label").children(title),
-					listening &&
-						h.span
-							.class("settings-row-detail")
-							.attr("role", "status")
-							.children("Press the new keys. Delete removes them, Escape keeps them."),
-				),
-			h.div.class("settings-row-control").children(
-				h.button
-					.class("settings-button", "settings-shortcut-keys", listening && NativeClass.primary)
-					.attrs({
-						"aria-label": `${title} shortcut`,
-						"aria-pressed": String(listening),
-					})
-					.on("click", SettingsMessage.ClickedRecordShortcut({ id }))
-					.children(listening ? "Type Shortcut…" : keys === null ? "None" : Shortcut(h, keys, mac)),
-				h.select
-					.class("settings-select", "settings-shortcut-priority")
-					.attr("aria-label", `${title} priority`)
-					.attr("title", shortcutPriorityDescription(priority))
-					.disabled(keys === null)
-					.value(priority)
-					.on("change", ({ value }) =>
-						SettingsMessage.ChangedShortcutPriority({ id, priority: value }),
-					)
-					.children(
-						SHORTCUT_PRIORITIES.map((each) =>
-							h.option
-								.attr("value", each)
-								.selected(each === priority)
-								.children(shortcutPriorityLabel(each)),
-						),
-					),
-				shortcutChanged(id, browser.keyBindings) &&
-					h.button
-						.class("settings-button")
-						.attr("aria-label", `Reset ${title} shortcut`)
-						.on("click", SettingsMessage.ClickedResetShortcut({ id }))
-						.children("Reset"),
-			),
-		)
-}
-
-/**
- * Settings ▸ Shortcuts, as Arc's: every action's keys, to change, and who gets them while a website has the
- * keyboard. The search finds an action by its name or its keys spelled out ("command e" finds ⌘E).
- */
-const Shortcuts = (h: H, browser: BrowserState, model: SettingsModel) => {
-	// Only the actions' rows: a section left with only the numbered keys, which none can change, goes too.
-	const sections = shortcutMatches(model.shortcutQuery, browser, true).flatMap((section) => {
-		const rows = section.rows.flatMap(({ action, title }) =>
-			action === undefined ? [] : [{ action, title }],
-		)
-		return rows.length === 0 ? [] : [{ title: section.title, rows }]
-	})
-	const changed =
-		Object.keys(browser.keyBindings.keys).length + Object.keys(browser.keyBindings.priorities).length
-	return [
-		h.p
-			.class("settings-intro")
-			.children(
-				"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",
-			),
-		h.div.class("palette-field", "settings-shortcut-search").children(
-			Icon(h, "search"),
-			h.input
-				.attrs({
-					type: "text",
-					"aria-label": "Search shortcuts",
-					placeholder: "Search by name or keys, like “command e”",
-					spellcheck: "false",
-					autocomplete: "off",
-				})
-				.value(model.shortcutQuery)
-				// Back in the search, keys are for it: Delete edits the search, not the shortcut listened for.
-				.on("pointerdown", SettingsMessage.PressedShortcutSearch())
-				.on("focus", SettingsMessage.PressedShortcutSearch())
-				.on("input", ({ value }) => SettingsMessage.UpdatedShortcutQuery({ value })),
+const Content = (h: H, browser: BrowserState, model: SettingsModel) => {
+	const page = Page(h).key(model.section)
+	return Match.value(model.section).pipe(
+		Match.when("General", () => page.children(General(h, browser, model))),
+		Match.when("Appearance", () => AppearanceSettings(h, { props: browser })),
+		Match.when("Profiles", () => page.children(Profiles(h, browser, model))),
+		Match.when("Extensions", () => page.children(Extensions(h, browser, model))),
+		Match.when("Privacy", () => page.children(Privacy(h, browser, model))),
+		// What is typed in its search is kept while another section is shown, and from one opening to the next.
+		Match.when("Shortcuts", () =>
+			h.keepAlive((s) => ShortcutsSettings(s, { key: "shortcuts", props: browser })),
 		),
-		...(sections.length === 0
-			? [h.p.class("settings-empty").children("No shortcuts match.")]
-			: sections.map((section) =>
-					Group(
-						h,
-						section.title,
-						section.rows.map((row) => ShortcutRowView(h, browser, row.title, row.action)),
-					),
-				)),
-		Group(h, null, [
-			Row(
-				h,
-				"Reset all shortcuts",
-				"Use Bark’s keys and priorities for every action.",
-				h.button
-					.class("settings-button")
-					.disabled(changed === 0)
-					.on("click", SettingsMessage.ClickedResetShortcut({ id: null }))
-					.children("Reset All"),
-			),
-		]),
-	]
-}
-
-const Agents = (h: H, browser: BrowserState) => {
-	const { agent } = browser
-	const clients =
-		agent.clients === 0
-			? "No agent is connected."
-			: agent.clients === 1
-				? "1 agent is connected."
-				: `${agent.clients} agents are connected.`
-	return [
-		h.p
-			.class("settings-intro")
-			.children(
-				"Agents can control Bark through the local command line or MCP server. The sidebar marks tabs an agent is using.",
-			),
-		Group(h, null, [
-			Row(
-				h,
-				"Allow agent control",
-				agent.enabled ? clients : "Agents cannot connect to Bark.",
-				Switch(
-					h,
-					"Allow agent control",
-					agent.enabled,
-					SettingsMessage.ClickedAction({ id: "ToggleAgentControl" }),
-				),
-			),
-			agent.clients > 0 &&
-				Row(
-					h,
-					"Connected agents",
-					"Disconnect all agents and allow new connections.",
-					h.button
-						.class("settings-button", "destructive")
-						.on("click", SettingsMessage.ClickedStopAgents())
-						.children("Disconnect"),
-				),
-		]),
-		Group(h, "Command line", [
-			Row(
-				h,
-				"bark",
-				"Control Bark from your terminal.",
-				ActionButton(
-					h,
-					browser,
-					"InstallCommandLineTool",
-					isMac(browser) ? "Install…" : "Show location…",
-				),
-			),
-		]),
-	]
-}
-
-/** What the update line says now. */
-export const updateText = (update: UpdateState): string =>
-	UpdateStatus.match(update.status, {
-		Idle: () => "Bark looks for updates at launch and every few hours.",
-		Checking: () => "Checking for updates…",
-		Downloading: () => "Downloading an update…",
-		UpToDate: () => "Bark is up to date.",
-		Ready: ({ version }) => `Bark ${version} is ready, and installs when Bark restarts.`,
-		Failed: ({ message }) => message,
-	})
-
-const About = (h: H, browser: BrowserState) => [
-	h.div
-		.class("settings-about")
-		.children(
-			h.span.class("settings-about-mark").children(h.span.class("mark").attr("aria-hidden", "true")),
-			h.div
-				.class("settings-about-text")
-				.children(
-					h.span.class("settings-about-name").children("Bark"),
-					h.span.class("settings-row-detail").children(`Version ${browser.update.version}`),
-				),
-		),
-	supports(browser, "Updates") &&
-		Group(h, "Updates", [
-			Row(
-				h,
-				"Software update",
-				updateText(browser.update),
-				UpdateStatus.guards.Ready(browser.update.status)
-					? ActionButton(h, browser, "RestartToUpdate", "Restart to update", true)
-					: ActionButton(h, browser, "CheckForUpdates", "Check now"),
-			),
-			Row(
-				h,
-				"Beta updates",
-				UpdateStatus.guards.Ready(browser.update.status)
-					? "Changing this setting won’t cancel the update that’s ready to install."
-					: browser.betaUpdates
-						? "Turn off to switch back when a newer stable version is available."
-						: "Try new features early. Beta versions may be less reliable.",
-				Switch(
-					h,
-					"Beta updates",
-					browser.betaUpdates,
-					SettingsMessage.ClickedBetaUpdates({ enabled: !browser.betaUpdates }),
-					updateBusy(browser.update.status),
-				),
-			),
-		]),
-	Group(h, "Help", [
-		Row(
-			h,
-			"Keyboard shortcuts",
-			shortcutOf("ShowShortcuts", browser.keyBindings) === null
-				? "Search all shortcuts."
-				: `Press ${shortcutText(shortcutOf("ShowShortcuts", browser.keyBindings) ?? "", isMac(browser))} to search all shortcuts.`,
-			ActionButton(h, browser, "ShowShortcuts", "Show"),
-		),
-		Row(
-			h,
-			"Welcome to Bark",
-			"Revisit the setup guide.",
-			ActionButton(h, browser, "ShowOnboarding", "Open…"),
-		),
-		Row(
-			h,
-			"Intro",
-			"Play the opening animation with sound.",
-			ActionButton(h, browser, "PlayIntro", "Replay"),
-		),
-	]),
-]
-
-const Content = (h: H, browser: BrowserState, model: SettingsModel) =>
-	Match.value(model.section).pipe(
-		Match.when("General", () => General(h, browser, model)),
-		Match.when("Appearance", () => Appearance(h, browser)),
-		Match.when("Profiles", () => Profiles(h, browser, model)),
-		Match.when("Extensions", () => Extensions(h, browser, model)),
-		Match.when("Privacy", () => Privacy(h, browser, model)),
-		Match.when("Shortcuts", () => Shortcuts(h, browser, model)),
-		Match.when("Agents", () => Agents(h, browser)),
-		Match.when("About", () => About(h, browser)),
+		Match.when("Agents", () => AgentsSettings(h, { props: browser })),
+		Match.when("About", () => AboutSettings(h, { props: browser })),
 		Match.exhaustive,
 	)
+}
 
 /** The profile's theme carries through from the sidebar to the settings navigation. */
 const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
@@ -2414,7 +1911,6 @@ export const SettingsNoDeps = SettingsDef.make({
 		routeDraft: EMPTY_ROUTE,
 		clearing: DEFAULT_BROWSING_DATA,
 		clearStep: "Choosing" as const,
-		shortcutQuery: "",
 	}),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
@@ -2486,13 +1982,6 @@ export const SettingsNoDeps = SettingsDef.make({
 			$.model.browser?.memorySaver === mode
 				? $.model
 				: $.run(send(ShellCommand.cases.SetMemorySaver.make({ mode }))),
-		ClickedTheme: ($, { id }) => $.run(send(ShellCommand.cases.SelectTheme.make({ id }))),
-		ClickedDeleteTheme: ($, { id }) => $.run(send(ShellCommand.cases.DeleteTheme.make({ id }))),
-		ClickedThemeMode: ($, { mode }) => $.run(send(ShellCommand.cases.SetThemeMode.make({ mode }))),
-		ClickedAppIcon: ($, { icon }) =>
-			$.model.browser?.appIcon === icon
-				? $.model
-				: $.run(send(ShellCommand.cases.SetAppIcon.make({ icon }))),
 		ClickedProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
 		ClickedProfileMore: ($, { id, x, y }) =>
 			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
@@ -2573,32 +2062,9 @@ export const SettingsNoDeps = SettingsDef.make({
 		ClickedCancelRemove: ($) => $.evolve({ removing: null }),
 		ClickedExtensionPin: ($, { id }) =>
 			$.run(send(ShellCommand.cases.ToggleExtensionPinned.make({ id }))),
-		ClickedStopAgents: ($) => $.run(send(ShellCommand.cases.StopAgents.make({}))),
-		ClickedBetaUpdates: ($, { enabled }) =>
-			$.run(send(ShellCommand.cases.SetBetaUpdates.make({ enabled }))),
 		ClickedUsageSharing: ($, { enabled }) =>
 			$.run(send(ShellCommand.cases.SetUsageSharing.make({ enabled }))),
 		ClickedPrivacyPolicy: ($) => $.run(send(ShellCommand.cases.ShowPrivacyPolicy.make({}))),
-		PressedShortcutSearch: ($) =>
-			$.model.browser?.recordingShortcut == null ? $.evolve({}) : $.run(stopListening),
-		UpdatedShortcutQuery: ($, { value }) =>
-			$.model.browser?.recordingShortcut == null
-				? $.evolve({ shortcutQuery: value })
-				: $.evolve({ shortcutQuery: value }).run(stopListening),
-		// A second click on the keys being listened for stops listening.
-		ClickedRecordShortcut: ($, { id }) =>
-			$.run(
-				send(
-					ShellCommand.cases.RecordShortcut.make({
-						id: $.model.browser?.recordingShortcut === id ? null : id,
-					}),
-				),
-			),
-		ChangedShortcutPriority: ($, { id, priority }) =>
-			isPriority(priority)
-				? $.run(send(ShellCommand.cases.SetShortcutPriority.make({ id, priority })))
-				: $.model,
-		ClickedResetShortcut: ($, { id }) => $.run(send(ShellCommand.cases.ResetShortcut.make({ id }))),
 		ClickedContentBlocking: ($, { enabled }) =>
 			$.run(send(ShellCommand.cases.SetContentBlocking.make({ enabled }))),
 		ClickedBlockingList: ($, { id, enabled }) =>
@@ -2606,8 +2072,6 @@ export const SettingsNoDeps = SettingsDef.make({
 		ClickedUpdateBlockingLists: ($) => $.run(send(ShellCommand.cases.UpdateBlockingLists.make({}))),
 		ClickedConfirmQuit: ($, { confirm }) =>
 			$.run(send(ShellCommand.cases.SetConfirmQuit.make({ confirm }))),
-		ClickedDarkenInDarkAppearance: ($, { enabled }) =>
-			$.run(send(ShellCommand.cases.SetDarkenInDarkAppearance.make({ enabled }))),
 		ClickedWindowButtonsShown: ($, { shown }) =>
 			$.run(send(ShellCommand.cases.SetWindowButtonsShown.make({ shown }))),
 		ChangedSearchEngine: ($, { name }) => {
@@ -2675,8 +2139,6 @@ export const SettingsNoDeps = SettingsDef.make({
 						send(ShellCommand.cases.ClearBrowsingData.make({ data: $.model.clearing })),
 					),
 		ClickedCancelClear: ($) => $.evolve({ clearStep: "Choosing" }),
-		ChangedWindowOpacity: ($, { opacity }) =>
-			$.run(send(ShellCommand.cases.SetWindowOpacity.make({ opacity }))),
 		PressedEscape: ($) => {
 			// Escape in a name being typed puts the name back first; a second one closes the sheet.
 			if ($.model.nameDraft !== null) return $.evolve({ nameDraft: null })
@@ -2743,10 +2205,7 @@ export const SettingsNoDeps = SettingsDef.make({
 										SheetClose(h, SettingsMessage.ClickedClose()),
 									),
 								// Give each section a fresh scroll position, also when the menu selects it.
-								h.div
-									.key(model.section)
-									.class("settings-content")
-									.children(Content(h, browser, model)),
+								Content(h, browser, model),
 							),
 					),
 			)
