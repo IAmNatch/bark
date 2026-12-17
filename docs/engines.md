@@ -736,8 +736,11 @@ CEF reports a renderer that stops responding through `on_render_process_unrespon
 (`Page.answerHang`), and `Responsive` withdraws the question. Chromium treats a page with any DevTools
 client attached as paused at a breakpoint and does not report it (`ShouldIgnoreUnresponsiveRenderer`).
 Bark's CDP session for the media script is such a client, so the [Chromium patch](../chromium/patches)
-adds `DevToolsAgentHostClient::MayPauseRenderer`, which `CefDevToolsController` answers false. It takes
-effect with the next CEF build; an open DevTools window still suppresses the question.
+adds `DevToolsAgentHostClient::MayPauseRenderer`, which `CefDevToolsController` answers false, and has
+`ShouldIgnoreUnresponsiveRenderer` alone ask for a client that may pause; an open DevTools window still
+suppresses the question. Everything else that asks whether a debugger is attached (`IsDebuggerAttached`)
+still counts Bark's session, as before: on the Mac that is what lets a page take a click in a window that
+is not active (`acceptsMouseEventsOption`), as every page in a headless run is.
 
 WebKit's `dispose` hides a view that is in, entering or leaving full screen and waits up to five
 seconds for it to settle before removing it (`FullscreenClose`), because removing a DRM view mid
