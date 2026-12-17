@@ -125,8 +125,6 @@ const recipes = new Map(
 		"boost-chips": { ...row, gap: 6 },
 		"boost-chip": { ...centred, expand: true, height: 32, radius: 10, background: "tile", hover: "well" },
 		"boost-font": { size: 15, weight: 600 },
-		"boost-colors": { size: 12, weight: 600 },
-		"boost-swatch": { width: 16, height: 16, radius: 8 },
 		"boost-row-button": { ...row, gap: 12, expand: true, fullHeight: true },
 		"boost-code": { gap: 10 },
 		"boost-code-header": { ...row, gap: 10 },
@@ -240,16 +238,6 @@ const DISABLED = new Map(
 		"prompt-button": "0.55",
 		"boost-text-button": "0.4",
 		"find-button": "0.4",
-	}),
-)
-// The tints as `apps/shell/src/boosts.ts` washes them over the page (`.tint-*`).
-const TINTS = new Map(
-	Object.entries({
-		"tint-rose": "#ffc2cf",
-		"tint-amber": "#ffd99a",
-		"tint-lime": "#d4f5a3",
-		"tint-sky": "#b8dcff",
-		"tint-violet": "#d8c8ff",
 	}),
 )
 // A glyph's side in each part that sets one (`.site-action .icon` and the like); 16 elsewhere.
@@ -433,12 +421,6 @@ export function popoverStyle(
 		delete a.hover
 	}
 	if (has("boost-font")) Object.assign(a, faceOf(n))
-	if (has("boost-swatch")) {
-		const tint = classes.map((name) => TINTS.get(name)).find((wash) => wash !== undefined)
-		// No tint is an empty ring with a stroke through it, in the chip's own ink.
-		if (tint === undefined) Object.assign(a, { glyph: "tint-none", opacity: "0.6" })
-		else Object.assign(a, { fill: tint, ring: "#0000001f", ringWidth: "1" })
-	}
 	if (has("boost-text-button")) {
 		if (has("danger")) a.color = "blocked"
 		if (has("primary")) {

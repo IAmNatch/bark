@@ -1,7 +1,7 @@
 /**
  * Boosts, as in Arc: what a person changes about a site for themselves. Each is for one site (a host and
- * its subdomains) and holds their own CSS and JavaScript, the elements they zapped, and three quick
- * settings: the font, the colours and a tint over the page. A boost can be turned off and kept.
+ * its subdomains) and holds their own CSS and JavaScript, the elements they zapped, and the font. A boost
+ * can be turned off and kept.
  */
 import { Schema } from "effect"
 
@@ -13,21 +13,6 @@ export const BoostFont = Schema.Literals(["Original", "Sans", "Serif", "Mono", "
 export type BoostFont = typeof BoostFont.Type
 
 export const BOOST_FONTS: ReadonlyArray<BoostFont> = BoostFont.literals
-
-/**
- * The page's colours: as they are, turned dark (inverted, with pictures and video turned back), grey or
- * sepia.
- */
-export const BoostColors = Schema.Literals(["Original", "Dark", "Grayscale", "Sepia"])
-export type BoostColors = typeof BoostColors.Type
-
-export const BOOST_COLORS: ReadonlyArray<BoostColors> = BoostColors.literals
-
-/** A colour washed over the whole page, or none. */
-export const BoostTint = Schema.Literals(["None", "Rose", "Amber", "Lime", "Sky", "Violet"])
-export type BoostTint = typeof BoostTint.Type
-
-export const BOOST_TINTS: ReadonlyArray<BoostTint> = BoostTint.literals
 
 export const Boost = Schema.Struct({
 	id: BoostId,
@@ -41,8 +26,6 @@ export const Boost = Schema.Struct({
 	/** CSS selectors of the elements zapped away, which are hidden for good. */
 	zaps: Schema.Array(Schema.String),
 	font: BoostFont,
-	colors: BoostColors,
-	tint: BoostTint,
 })
 export type Boost = typeof Boost.Type
 
@@ -124,8 +107,6 @@ export const BoostChange = Schema.Struct({
 	js: Schema.optionalKey(Schema.String),
 	zaps: Schema.optionalKey(Schema.Array(Schema.String)),
 	font: Schema.optionalKey(BoostFont),
-	colors: Schema.optionalKey(BoostColors),
-	tint: Schema.optionalKey(BoostTint),
 })
 export type BoostChange = typeof BoostChange.Type
 
@@ -137,8 +118,6 @@ export const changedBoost = (boost: Boost, change: BoostChange): Boost => ({
 	js: change.js ?? boost.js,
 	zaps: change.zaps ?? boost.zaps,
 	font: change.font ?? boost.font,
-	colors: change.colors ?? boost.colors,
-	tint: change.tint ?? boost.tint,
 })
 
 /** The JavaScript a boost runs, which is none while it is off or has no boost. */
@@ -154,6 +133,4 @@ export const emptyBoost = (id: BoostId, host: string): Boost => ({
 	js: "",
 	zaps: [],
 	font: "Original",
-	colors: "Original",
-	tint: "None",
 })
