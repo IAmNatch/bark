@@ -2,7 +2,7 @@
 import { appDirectory } from "../app-directory.ts"
 import { Data, Deferred, Effect, Schema } from "effect"
 import { sealedCookieKey } from "../engine/cookie-key.ts"
-import { CookieKey } from "../engine/cookie-store.ts"
+import { CookieKey } from "../content/profile-store.ts"
 import { mkdtempSync, rmSync } from "node:fs"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"

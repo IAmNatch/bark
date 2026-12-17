@@ -209,7 +209,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				() =>
 					!inPrivate &&
 					tab !== undefined &&
-					(state.engineTrial?.current === "WebKit" || state.engineTrial?.sameWindow === true) &&
+					state.engineTrial?.nextSite != null &&
 					state.engineTrial.origin !== null,
 			),
 			Match.when("ReopenClosedTab", () => state.closedTabs > 0),
@@ -291,17 +291,10 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 /** The action's name for the tab it would act on: `Unpin Tab` rather than `Pin or Unpin Tab`. */
 export const actionTitle = Match.fn((action: Action, _state: BrowserState) => action.id).pipe(
 	Match.when("OpenInOtherEngine", (_, action, state) =>
-		Match.value(state.engineTrial?.current).pipe(
-			Match.when("WebKit", () => "Open in Chromium"),
-			Match.when("Chromium", () => "Open in WebKit"),
-			Match.when(undefined, () => action.title),
-			Match.exhaustive,
-		),
+		state.engineTrial ? `Open in ${state.engineTrial.next}` : action.title,
 	),
-	Match.when("ToggleSiteEngine", (_id, _action, state) =>
-		state.engineTrial?.siteEngine === "WebKit"
-			? "Use Chromium for This Site"
-			: "Use WebKit for This Site",
+	Match.when("ToggleSiteEngine", (_, action, state) =>
+		state.engineTrial?.nextSite ? `Use ${state.engineTrial.nextSite} for This Site` : action.title,
 	),
 	Match.when("TogglePin", (_id, _action, state) =>
 		activeTabOf(state)?.zone === "Pinned" ? "Unpin Tab" : "Pin Tab",

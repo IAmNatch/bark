@@ -4,6 +4,6 @@
  */
 import { runRune } from "../rune/Rune.ts"
 import { runeSmoke } from "../smoke/RuneSmoke.ts"
-import { macPlatform } from "./platform.ts"
+import { macApplication } from "./application.ts"
 
-await runRune(macPlatform, runeSmoke)
+await runRune(macApplication, runeSmoke)

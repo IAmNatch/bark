@@ -1,7 +1,7 @@
 /**
  * The smoke run's extension: one with a popup about the size of 1Password's (600 by 450), unpacked in
  * the throwaway profile's extensions folder before Bark starts, so that Chromium loads it as the profile's
- * extensions start (`ChromiumExtensions.ready`). `checkExtensionPopup` pins it and opens its popup from
+ * extensions start (`extensionPackages`). `checkExtensionPopup` pins it and opens its popup from
  * the button.
  */
 import { createHash, generateKeyPairSync } from "node:crypto"

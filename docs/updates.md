@@ -90,7 +90,7 @@ keychain's key a store is in memory for the run, and the engines keep their cook
 
 The first launch of this version seeds the store from both jars: Chromium's (the Electron Bark's sign-ins
 among them) and what WebKit already had. On a cookie both have, Chromium's is kept. From then on, Bark reads
-both jars and syncs them with the store (`engine/cookie-sync.ts`):
+both jars and syncs them with the store (`content/cookie-sync.ts`):
 
 - Before a WebKit page goes to a site, Bark syncs the site's cookies, and WebKit waits for it (3 seconds at
   most). That is every main-frame navigation: an address typed, a link, a server's or a page's redirect, a
@@ -101,7 +101,7 @@ both jars and syncs them with the store (`engine/cookie-sync.ts`):
   for every store, and Chromium never does), every minute, and as a profile closes, Bark syncs all of them.
 
 A sync takes each engine's changes into the store and then gives each jar the store's cookies, replacing
-the jar's other values (`engine/cookie-store.ts`). Engines do not say when a cookie changed, so Bark compares
+the jar's other values (`content/cookie-store.ts`). Engines do not say when a cookie changed, so Bark compares
 each jar with what it last saw of it, and a change counts from when Bark reads it: **the last writer wins**.
 When both engines changed the same cookie since the last sync, the engine a page is about to load in wins,
 and on a tab moving to the other engine, the engine it leaves. A cookie a site deletes or lets expire in

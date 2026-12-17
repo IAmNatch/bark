@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withBrowser } from "./test-browser.ts"
-import { makeSiteZooms, siteZoomFile } from "./zoom.ts"
+import { makeSiteZooms, siteZoomFile } from "../../content/zoom.ts"
 
 const inFolder = (check: (file: string) => void) => {
 	const root = mkdtempSync(join(tmpdir(), "bark-zoom-"))

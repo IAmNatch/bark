@@ -122,6 +122,7 @@ pub(crate) enum Command {
         world: Option<i64>,
         gesture: bool,
         await_promise: bool,
+        next_document: bool,
         frames: bool,
     },
     Cookies {
@@ -490,6 +491,7 @@ fn command(op: &str, f: &Fields) -> Read<Command> {
             world: f.opt_int("world")?,
             gesture: f.flag("gesture")?,
             await_promise: f.flag("awaitPromise")?,
+            next_document: f.flag("nextDocument")?,
             frames: f.flag("frames")?,
         },
         "cookies" => Command::Cookies {

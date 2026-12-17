@@ -120,16 +120,70 @@ pub(crate) fn text(value: &CefString) -> String {
     value.to_string()
 }
 
+/// CEF enumerates a jar. Keep the last acknowledged base local to that
+/// profile and send only changed keys over the shell line.
+#[derive(Default)]
+pub(crate) struct CookieFeed {
+    revision: u64,
+    previous: HashMap<String, Value>,
+}
+
+impl CookieFeed {
+    fn read(&mut self, after: Option<&str>, cookies: Vec<Value>) -> Value {
+        let base = after.filter(|value| self.revision != 0 && *value == self.revision.to_string());
+        let mut next = HashMap::new();
+        let mut changes = Vec::new();
+        for cookie in cookies {
+            let key = json!([
+                cookie["name"],
+                cookie["domain"],
+                cookie["path"],
+                host_of(cookie["url"].as_str().unwrap_or_default())
+            ])
+            .to_string();
+            if base.is_none() || self.previous.get(&key) != Some(&cookie) {
+                changes.push(cookie.clone());
+            }
+            next.insert(key, cookie);
+        }
+        if base.is_some() {
+            for (key, mut cookie) in self.previous.drain() {
+                if !next.contains_key(&key) {
+                    cookie["value"] = json!("");
+                    cookie["expirationDate"] = json!(1);
+                    changes.push(cookie);
+                }
+            }
+        }
+        self.previous = next;
+        self.revision += 1;
+        json!({"base":base,"cursor":self.revision.to_string(),"cookies":changes})
+    }
+}
+
 /// The cookies a visit found, answered once: as the last is visited, or when Chromium lets go of the
 /// visitor, which it does without visiting a store that has none.
 pub(crate) struct Visit {
+    pub(crate) feed: Option<(Rc<RefCell<CookieFeed>>, Option<String>)>,
+    pub(crate) expected: Cell<usize>,
     pub(crate) pending: Pending,
     pub(crate) found: RefCell<Vec<Value>>,
 }
 
 impl Drop for Visit {
     fn drop(&mut self) {
-        self.pending.answer(Ok(Value::Array(self.found.take())));
+        if self.pending.answered.get() {
+            return;
+        }
+        let found = self.found.take();
+        if self.expected.get() != found.len() {
+            return self.pending.answer(Err("Incomplete cookie visit".into()));
+        }
+        let value = match &self.feed {
+            Some((feed, after)) => feed.borrow_mut().read(after.as_deref(), found),
+            None => Value::Array(found),
+        };
+        self.pending.answer(Ok(value));
     }
 }
 
@@ -142,17 +196,13 @@ wrap_cookie_visitor! {
         fn visit(
             &self,
             cookie: Option<&Cookie>,
-            count: ::std::os::raw::c_int,
+            _count: ::std::os::raw::c_int,
             total: ::std::os::raw::c_int,
             _delete_cookie: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
+            self.visit.expected.set(total as usize);
             if let Some(cookie) = cookie {
                 self.visit.found.borrow_mut().push(details_of(cookie));
-            }
-            if count + 1 >= total {
-                self.visit
-                    .pending
-                    .answer(Ok(Value::Array(self.visit.found.take())));
             }
             1
         }
@@ -319,5 +369,31 @@ wrap_delete_cookies_callback! {
         fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
             self.then.run();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_feed_resets_on_gaps_and_redacts_deleted_values() {
+        let mut feed = CookieFeed::default();
+        let a = json!({"url":"https://a.test/","name":"sid","path":"/","value":"secret"});
+        let b = json!({"url":"https://b.test/","name":"sid","path":"/","value":"kept"});
+        let first = feed.read(None, vec![a.clone(), b.clone()]);
+        assert!(first["base"].is_null());
+        assert_eq!(first["cookies"], json!([a, b]));
+        let same = feed.read(first["cursor"].as_str(), vec![b.clone(), a]);
+        assert_eq!(same["cookies"], json!([]));
+        let changed = feed.read(same["cursor"].as_str(), vec![b.clone()]);
+        assert_eq!(changed["base"], same["cursor"]);
+        assert_eq!(
+            changed["cookies"],
+            json!([{"url":"https://a.test/","name":"sid","path":"/","value":"","expirationDate":1}])
+        );
+        let reset = feed.read(first["cursor"].as_str(), vec![b.clone()]);
+        assert!(reset["base"].is_null());
+        assert_eq!(reset["cookies"], json!([b]));
     }
 }

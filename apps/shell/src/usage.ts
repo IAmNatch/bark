@@ -173,6 +173,7 @@ const COUNTED = {
 	SuggestSearches: false,
 	SetAppIcon: true,
 	ClearBrowsingData: true,
+	RefreshWebsiteStorage: false,
 	DeleteHistoryEntry: true,
 	// Sent with each pick in the palette, which is counted by what it runs.
 	RememberPalettePick: false,

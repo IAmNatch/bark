@@ -25,7 +25,7 @@ interface EngineAsk {
 
 export interface EngineAsksOptions {
 	/** Whether both engines are in the window. */
-	readonly hybrid: boolean
+	readonly supportsHandoff: boolean
 	readonly tabs: ReadonlyMap<TabId, OpenTab>
 	/** The profile on screen. */
 	readonly profile: () => Profile
@@ -44,7 +44,7 @@ export interface EngineAsksOptions {
 }
 
 export const makeEngineAsks = ({
-	hybrid,
+	supportsHandoff,
 	tabs,
 	profile,
 	shownTab,
@@ -93,7 +93,11 @@ export const makeEngineAsks = ({
 		// The Private profile's WebKit pages run no extensions (`docs/extensions.md`).
 		const staying = owner.session.extensions
 			.list()
-			.filter(({ webKit }) => owner.private || webKit !== "Available")
+			.filter(
+				({ runtimes }) =>
+					owner.private ||
+					!runtimes?.some(({ engine, status }) => engine === "WebKit" && status === "Available"),
+			)
 			.map(({ name }) => name)
 		return { id: ask.id, site: ask.site, always: ask.always, staying }
 	}
@@ -129,7 +133,7 @@ export const makeEngineAsks = ({
 		 * nothing; and a tab asks once.
 		 */
 		widevineFailed: (open: OpenTab, origin: string) => {
-			if (!hybrid || open.engine !== "Chromium" || closing(open.id) || keptOnSite(open)) return
+			if (!supportsHandoff || open.engine !== "Chromium" || closing(open.id) || keptOnSite(open)) return
 			const url = urlOf(open)
 			const site = alwaysSiteOf(url)
 			// The frame that saw it is the tab's own site's: any of its hosts, but no shared-hosting neighbour.
@@ -170,8 +174,8 @@ export const makeEngineAsks = ({
 		 * The person moved the tab to the other engine themselves (Open in Chromium or WebKit): put in Chromium,
 		 * it is not asked to leave it again while on the site.
 		 */
-		movedByPerson: (open: OpenTab, url: string) => {
-			if (open.engine === "Chromium") keptInChromium.delete(open)
+		movedByPerson: (open: OpenTab, url: string, destination: string) => {
+			if (destination !== "Chromium") keptInChromium.delete(open)
 			else keptInChromium.set(open, askedSiteOf(url))
 		},
 		/** The tab's page went to `url`: media to go on with is for the page it was playing on. */
@@ -190,7 +194,7 @@ export const makeEngineAsks = ({
 			const resume = resumeAt.get(open.id)
 			if (
 				resume === undefined ||
-				open.engine === "Chromium" ||
+				open.engine !== "WebKit" ||
 				urlOf(open) !== resume.url ||
 				report.duration === null
 			)

@@ -1,12 +1,13 @@
 import type { linkInbox } from "../links.ts"
-import { Context, type Effect, type Layer, type Option, type Scope } from "effect"
+import { Context, type Effect, Layer, type Option, type Scope } from "effect"
 import type { BrowserState } from "@bark/protocol"
+import type { PageAdapter } from "../engine/portable/platform.ts"
 import type { NativeEngine } from "../engine/portable/native.ts"
 import type { HostDesktop } from "../engine/portable/desktop.ts"
 import type { developmentBrowser } from "../runtime.ts"
 import type { SyncPlatform } from "../sync/host.ts"
 import type { NativeBridgeDefinition } from "./NativeBridge.ts"
-import type { CookieKey } from "../engine/cookie-store.ts"
+import type { CookieKey } from "../content/profile-store.ts"
 
 type Ask = NativeBridgeDefinition["ask"]
 type Write = NativeBridgeDefinition["write"]
@@ -27,7 +28,6 @@ export class RunePlatform extends Context.Service<
 		readonly handoff?: string
 		readonly receiveLinks?: (root: string) => Effect.Effect<void, never, Scope.Scope>
 		readonly checkProfile?: (root: string) => void
-		readonly engines: readonly [NativeEngine, ...Array<NativeEngine>]
 		readonly packaged?: HostDesktop["packaged"]
 		readonly updater?: Parameters<typeof developmentBrowser>[3]
 		readonly desktop: (
@@ -49,3 +49,19 @@ export class RunePlatform extends Context.Service<
 		readonly alert?: (alert: string) => string | undefined
 	}
 >()("bark/rune/Platform") {}
+
+type RuneEngine = NativeEngine | PageAdapter
+
+export const connectEngine = (
+	engine: RuneEngine,
+	native: Pick<NativeBridgeDefinition, "pages">,
+	root: string,
+) => ("layer" in engine ? { ...engine, stamp: {} } : native.pages(engine, root))
+
+/** Page adapters available in the linked build, independent of OS facilities. */
+export class RuneEngines extends Context.Service<RuneEngines, readonly [RuneEngine, ...Array<RuneEngine>]>()(
+	"bark/rune/Engines",
+) {
+	static readonly layer = (first: RuneEngine, ...rest: Array<RuneEngine>) =>
+		Layer.succeed(RuneEngines, [first, ...rest])
+}

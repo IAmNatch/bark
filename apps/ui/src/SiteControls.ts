@@ -13,6 +13,7 @@
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
 import {
+	runnableExtensions,
 	actionAvailable,
 	BOOST_COLORS,
 	BOOST_FONTS,
@@ -199,7 +200,7 @@ const Extensions = (h: H, browser: BrowserState) =>
 	h.section.children(
 		h.h2.class("site-heading").children("Extensions"),
 		h.div.class("site-extensions").children(
-			browser.extensions.map((extension) => ExtensionTile(h, extension)),
+			runnableExtensions(browser).map((extension) => ExtensionTile(h, extension)),
 			!privateOnScreen(browser) &&
 				h.button
 					.class("site-tile")

@@ -2,7 +2,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { Effect, Layer, Option, Stream } from "effect"
 import { ShellCommand } from "@bark/protocol"
-import { type CookieDetails, DevToolsEvent, EngineTrial } from "@bark/engine"
+import { type CookieDetails, DevToolsEvent } from "@bark/engine"
 import { webAddress } from "../web-address.ts"
 import { chromium } from "./chromium/engine.ts"
 import type { memoryEngine } from "./portable/memory.ts"
@@ -163,21 +163,21 @@ describe("one native line, a channel for each engine", () => {
 describe("a platform's engines", () => {
 	// SAFETY: a line no engine is ever built over: only the names in the list are read.
 	const page = { name: "WebKit", transport: {} as PageTransportDefinition }
-	it("are one engine, or Chromium then WebKit, and nothing else", () => {
-		expect(() => engines([])).toThrow("not none")
-		expect(() => engines([page, { ...page, name: "Chromium" }])).toThrow("not WebKit then Chromium")
-		expect(() => engines([{ ...page, name: "Chromium" }, page, page])).toThrow(
-			"not Chromium then WebKit then WebKit",
-		)
+	it("accepts independent adapters in any order and rejects missing or ambiguous identities", () => {
+		expect(() => engines([])).toThrow("at least one")
+		expect(() => engines([page, { ...page, name: "webkit" }])).toThrow("duplicate")
+		expect(() => engines([{ ...page, name: "" }])).toThrow("Invalid")
 		expect(Layer.isLayer(engines([page]))).toBe(true)
-		expect(Layer.isLayer(engines([{ ...page, name: "Chromium" }, page]))).toBe(true)
+		expect(
+			Layer.isLayer(engines([page, { ...page, name: "Gecko" }, { ...page, name: "Chromium" }])),
+		).toBe(true)
 	})
 
 	it("opens every site in Chromium on a platform with Chromium alone, whatever its rule says", () =>
 		withBrowser(
 			(browser, memory, engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
-					expect(yield* EngineTrial).toBeUndefined()
+					expect(engine.routes).toBeUndefined()
 					expect(engine.version).toBe("Chromium")
 					expect(browser.state().engineTrial).toBeUndefined()
 					const tabs = [
@@ -199,7 +199,7 @@ describe("a platform's engines", () => {
 		withBrowser(
 			(browser, memory, engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
-					expect(yield* EngineTrial).toBeUndefined()
+					expect(engine.routes).toBeUndefined()
 					expect(engine.version).toBe("WebKit")
 					const tabs = ["https://a.example/", "https://chromium.example/"].map((url) =>
 						browser.openTab(url, true, "Today"),
@@ -217,8 +217,8 @@ describe("Chromium and WebKit in one browser", () => {
 		withBrowser(
 			(browser, memory, engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
-					const trial = yield* EngineTrial
-					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					const trial = engine.routes
+					if (!trial) return yield* Effect.die("No hybrid engine trial")
 					const inChromium = browser.openTab("https://a.example/", true, "Today")
 					const inWebKit = browser.openTab("https://www.netflix.com/", true, "Today")
 					yield* until(
@@ -474,7 +474,7 @@ describe("Chromium and WebKit in one browser", () => {
 
 	it("carries each engine's sign-in and sign-out to the other through the profile's cookie store", () =>
 		withBrowser(
-			(browser, memory, _engine, _root, _desktop, chromium) =>
+			(browser, memory, engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
 					const login = (value: string, name = "login"): CookieDetails => ({
 						url: "https://www.netflix.com/",
@@ -513,8 +513,8 @@ describe("Chromium and WebKit in one browser", () => {
 						"default",
 						(chromium.jars.get("default") ?? []).filter((each) => each.name !== "login"),
 					)
-					const trial = yield* EngineTrial
-					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					const trial = engine.routes
+					if (!trial) return yield* Effect.die("No hybrid engine trial")
 					yield* trial.syncCookies(browser.session(), "https://www.netflix.com/", "Chromium")
 					expect(valueIn(memory)).toBeUndefined()
 					yield* trial.syncCookies(browser.session(), "https://www.netflix.com/", "WebKit")
@@ -608,7 +608,7 @@ describe("Chromium and WebKit in one browser", () => {
 
 	it("answers each engine's requests from the one table while both engines' are under way", () =>
 		withBrowser(
-			(browser, memory, _engine, _root, _desktop, chromium) =>
+			(browser, memory, engine, _root, _desktop, chromium) =>
 				Effect.gen(function* () {
 					const cookie = (name: string, value: string): CookieDetails => ({
 						url: "https://a.example/",
@@ -621,8 +621,8 @@ describe("Chromium and WebKit in one browser", () => {
 					})
 					chromium.jars.set("default", [cookie("chromium", "1")])
 					memory.jars.set("default", [cookie("webkit", "2")])
-					const trial = yield* EngineTrial
-					if (trial?.current !== "Hybrid") return yield* Effect.die("No hybrid engine trial")
+					const trial = engine.routes
+					if (!trial) return yield* Effect.die("No hybrid engine trial")
 					const session = browser.session()
 					// Each sync asks both engines for their cookies at once, and sets what each lacks in it:
 					// requests of both engines are under way on the line together, each with its own serial.
@@ -674,4 +674,73 @@ describe("Chromium and WebKit in one browser", () => {
 			{ trial: (url) => opened.push(url) },
 		)
 	})
+})
+
+describe("adapter registration independent of Chromium", () => {
+	it("cycles three page engines, honors an explicit destination and reads the profile across jars", () =>
+		withBrowser(
+			(browser, _memory, engine, _root, _desktop, _chromium, pages) =>
+				Effect.gen(function* () {
+					const names = ["Gecko", "Servo", "WebKit"]
+					expect(engine.name).toBe("Gecko")
+					expect(engine.routes?.names).toEqual(names)
+					const url = "https://example.com/"
+					const tab = browser.openTab(url, true, "Today")
+					const inEngine = (name: string) => {
+						const page = browser.contentsOf(tab)
+						return page?.url() === url && pages.get(name)?.live.has(page.id) === true
+					}
+					yield* until(() => inEngine("Gecko"))
+					const login = {
+						url,
+						name: "SID",
+						value: "from-gecko",
+						path: "/",
+						httpOnly: true,
+						secure: true,
+						sameSite: "lax",
+					} as const
+					pages.get("Gecko")!.jars.set("default", [login])
+					expect(browser.state().engineTrial).toMatchObject({
+						current: "Gecko",
+						next: "Servo",
+						siteEngine: "Gecko",
+					})
+					for (const name of ["Servo", "WebKit", "Gecko"]) {
+						browser.runUserAction("OpenInOtherEngine", "Ui")
+						yield* until(() => inEngine(name))
+						expect(browser.state().engineTrial?.current).toBe(name)
+						expect(pages.get(name)!.jars.get("default")).toEqual([login])
+					}
+					// The site rule can target a different adapter than the next one in registration order.
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* until(() => inEngine("Servo"))
+					browser.runUserAction("OpenInOtherEngine", "Ui")
+					yield* until(() => inEngine("WebKit"))
+					browser.runUserAction("ToggleSiteEngine", "Ui")
+					yield* until(() => inEngine("Servo"))
+					expect(browser.state().engineTrial?.siteEngine).toBe("Servo")
+					const changed = { ...login, value: "from-webkit" }
+					pages.get("WebKit")!.jars.set("default", [changed])
+					expect(yield* browser.session().cookiesFor(url)).toEqual([changed])
+					yield* browser.session().clearSiteData
+					expect(yield* browser.session().cookies).toEqual([])
+					for (const adapter of pages.values())
+						expect(adapter.jars.get("default") ?? []).toEqual([])
+				}),
+			{ engines: ["Gecko", "Servo", "WebKit"] },
+		))
+
+	it("uses the registered default when a saved adapter is absent", () =>
+		withBrowser(
+			(browser, _memory, engine, _root, _desktop, _chromium, pages) =>
+				Effect.gen(function* () {
+					expect(engine.routes?.extensionEngine).toBe("Chromium")
+					const tab = browser.openTab("https://a.example/", true, "Today")
+					yield* until(() => browser.contentsOf(tab)?.url() === "https://a.example/")
+					expect(pages.get("Gecko")?.live.has(browser.contentsOf(tab)!.id)).toBe(true)
+					expect(browser.state().engineTrial?.current).toBe("Gecko")
+				}),
+			{ engines: ["Gecko", "Chromium"], siteEngines: { "a.example": "Absent" } },
+		))
 })

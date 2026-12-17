@@ -16,6 +16,7 @@ import {
 import { Component, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { bytes } from "../download-text.ts"
 import { Icon } from "../Icon.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
 import { activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
@@ -40,12 +41,14 @@ const PrivacyMessage = UiSchema.TaggedEnum({
 	ClickedClear: {},
 	ClickedConfirmClear: {},
 	ClickedCancelClear: {},
+	ClickedStorage: {},
 })
 
 const PrivacyModel = Schema.Struct({
 	/** What Clear Browsing Data will forget, chosen before it is confirmed. */
 	clearing: BrowsingData,
 	clearStep: ClearStep,
+	storageShown: Schema.Int,
 })
 type PrivacyModel = typeof PrivacyModel.Type
 
@@ -280,21 +283,76 @@ const UsageGroup = (h: H, browser: BrowserState) =>
 		),
 	])
 
+const storageNames = {
+	LocalStorage: "Local storage",
+	IndexedDB: "IndexedDB",
+	ServiceWorker: "Service workers",
+	CacheStorage: "Cache storage",
+	FileSystem: "Private files",
+}
+
+const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: number) => {
+	if (!store) return null
+	return Group(h, "Website storage", [
+		Row(
+			h,
+			"Saved by Bark",
+			"Encrypted copies of local storage for this profile.",
+			h.span
+				.class("settings-row-detail")
+				.children(`${bytes(store.mirrorBytes)} of ${bytes(store.budget)}`),
+		),
+		shown > 0 && !store.locations.length && Row(h, "No website storage observed", null, null),
+		...store.locations
+			.slice(0, shown)
+			.map(({ origin, engine, kinds, usage, quota, partition, persisted }) =>
+				Row(
+					h,
+					origin + " · " + engine,
+					[
+						...kinds.map((kind) => storageNames[kind]),
+						...(partition !== null
+							? [
+									partition.startsWith("embedded:")
+										? "Embedded on " + partition.slice(9)
+										: "Partitioned",
+								]
+							: []),
+						...(persisted ? ["Persistent"] : []),
+					].join(" · ") || "Site data",
+					usage !== undefined
+						? h.span
+								.class("settings-row-detail")
+								.children(
+									`~${bytes(usage)}${quota !== undefined ? " of " + bytes(quota) : ""}`,
+								)
+						: null,
+				),
+			),
+		(!shown || shown < store.locations.length) &&
+			h.button
+				.class("settings-button")
+				.on("click", PrivacyMessage.ClickedStorage())
+				.children(shown ? "Show more sites" : "Show site storage"),
+	])
+}
+
 const Privacy = (h: H, browser: BrowserState, model: PrivacyModel) => [
 	BlockingGroup(h, browser),
 	UsageGroup(h, browser),
 	BrowsingDataGroup(h, browser, model),
+	StorageGroup(h, browser, model.storageShown),
 ]
 
 export const PrivacySettings = PrivacyDef.make({
-	init: () => ({ clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
+	init: () => ({ storageShown: 0, clearing: DEFAULT_BROWSING_DATA, clearStep: "Choosing" as const }),
 	update: {
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
 				// What to clear stays chosen; a Clear asked to confirm, or done, starts over.
-				OpenedSheet: () => evolve($, { clearStep: "Choosing" }),
+				OpenedSheet: () => evolve($, { clearStep: "Choosing", storageShown: 0 }),
 				ClosedSheet: () => $.model,
-				SwitchedProfile: () => $.model,
+				SwitchedProfile: () => $.evolve({ storageShown: 0 }),
 				ReceivedExtensions: () => $.model,
 				PressedEscape: ({ page }) =>
 					page === "Privacy" ? evolve($, { clearStep: "Choosing" }) : $.model,
@@ -322,6 +380,12 @@ export const PrivacySettings = PrivacyDef.make({
 				: evolve($, { clearStep: "Cleared" }).run(
 						send(ShellCommand.cases.ClearBrowsingData.make({ data: $.model.clearing })),
 					),
+		ClickedStorage: ($) => {
+			const next = $.evolve({ storageShown: $.model.storageShown + 10 })
+			return $.model.storageShown
+				? next
+				: next.run(send(ShellCommand.cases.RefreshWebsiteStorage.make({})))
+		},
 		ClickedCancelClear: ($) => evolve($, { clearStep: "Choosing" }),
 	},
 	subscriptions: () => [sheetSignals((signal) => PrivacyMessage.Signaled({ signal }))],

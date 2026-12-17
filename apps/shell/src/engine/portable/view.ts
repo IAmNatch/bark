@@ -26,7 +26,7 @@ import {
 	RequestFailed,
 	type ViewCommand,
 } from "./transport.ts"
-import type { SiteZooms } from "./zoom.ts"
+import type { SiteZooms } from "../../content/zoom.ts"
 import { sessionAction } from "./media.ts"
 import { IN_USE_PROBE } from "../activity-page.ts"
 
@@ -244,7 +244,7 @@ export const makeView = (
 			),
 		)
 	/** Both asynchronous modes take expressions. Only an explicit gesture simulates a click. */
-	const run = (code: string, world?: number, mode?: boolean | "await") =>
+	const run = (code: string, world?: number, mode?: boolean | "await" | "nextDocument") =>
 		request({
 			op: "script",
 			id,
@@ -252,6 +252,7 @@ export const makeView = (
 			world,
 			...(mode === true && { gesture: true }),
 			...(mode === "await" && { awaitPromise: true }),
+			...(mode === "nextDocument" && { nextDocument: true }),
 		}).pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
 	/** Bytes the host sent as base64, or none when it sent nothing (a page that shows nothing). */
 	const bytesOf = (value: unknown) =>
@@ -390,7 +391,7 @@ export const makeView = (
 		print: () => send({ op: "print", id }),
 		frames: () => (closed ? [] : [frame]),
 		run: (code, mode) => run(code, undefined, mode),
-		runIsolated: (world, code) => run(code, world),
+		runIsolated: (world, code, mode) => run(code, world, mode),
 		runInFrames: (code, gesture) =>
 			request({
 				op: "script",

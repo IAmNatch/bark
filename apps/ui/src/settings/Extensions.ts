@@ -197,12 +197,20 @@ const tintOf = (id: string) => {
 	return tints[sum % tints.length] ?? "green"
 }
 
-const extensionEngines = {
-	Available: "Chromium and WebKit",
-	Unavailable: "Chromium only",
-	Loading: "Starting in WebKit…",
-	Failed: "Chromium only · WebKit failed to load",
-} as const
+const extensionEngines = ({ runtimes = [] }: Extension) => {
+	if (!runtimes.length) return ""
+	const available = runtimes.filter((each) => each.status === "Available").map((each) => each.engine)
+	const loading = runtimes.filter((each) => each.status === "Loading").map((each) => each.engine)
+	const failed = runtimes.filter((each) => each.status === "Failed").map((each) => each.engine)
+	const labels: string[] = []
+	if (available.length)
+		labels.push(available.join(" and ") + (available.length === 1 && runtimes.length > 1 ? " only" : ""))
+	if (loading.length) labels.push("Starting in " + loading.join(" and ") + "…")
+	if (failed.length) labels.push(failed.join(" and ") + " failed to load")
+	return " · " + (labels.join(" · ") || "Unavailable in this build")
+}
+const running = (extension: Extension) =>
+	extension.runtimes?.filter((each) => each.status === "Available" || each.status === "Loading") ?? []
 
 const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 	h.div.class("settings-row", "settings-extension").children(
@@ -213,9 +221,7 @@ const ExtensionRow = (h: H, extension: Extension, removing: string | null) =>
 				h.span.class("settings-row-label").children(extension.name),
 				h.span
 					.class("settings-row-detail")
-					.children(
-						`Version ${extension.version}${extension.webKit ? " · " + extensionEngines[extension.webKit] : ""}`,
-					),
+					.children(`Version ${extension.version}${extensionEngines(extension)}`),
 			),
 		h.div.class("settings-row-control").children(
 			h.span.class("settings-row-detail").children("In address bar"),
@@ -774,13 +780,14 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: ExtensionsModel) =
 									ExtensionRow(h, extension, model.removing),
 								),
 							),
-				browser.extensions.some((each) => each.webKit === "Available" || each.webKit === "Loading") &&
+				browser.extensions.some((each) => running(each).length > 1) &&
 					h.p
 						.class("settings-store-note")
-						.children("Extension settings can differ between Chromium and WebKit."),
+						.children("Extension settings can differ between engines."),
 				browser.extensions.some(
 					(each) =>
-						each.id === UBLOCK_LITE && (each.webKit === "Available" || each.webKit === "Loading"),
+						each.id === UBLOCK_LITE &&
+						running(each).some((runtime) => runtime.engine === "WebKit"),
 				) &&
 					h.p
 						.class("settings-store-note")

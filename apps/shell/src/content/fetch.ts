@@ -1,7 +1,6 @@
 /**
- * A portable session's `fetch`: a request as the profile's pages would make it, with its cookies. The
- * native host keeps the cookies, so they are read from it (`cookiesFor`) and sent by hand. Redirects are
- * followed here, one hop at a time, so each host only ever sees its own cookies.
+ * Fetch with the profile's cookies. Match cookies again at each redirect so
+ * each host only receives its own cookies.
  */
 import type { CookieDetails } from "@bark/engine"
 import { SessionFailed } from "@bark/engine"

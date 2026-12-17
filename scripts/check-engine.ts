@@ -18,7 +18,7 @@ const layer = (file: string) => {
 	if (
 		file === "apps/shell/src/macos/main.ts" ||
 		file === "apps/shell/src/macos/smoke.ts" ||
-		file === "apps/shell/src/macos/platform.ts" ||
+		file === "apps/shell/src/macos/application.ts" ||
 		file === "apps/shell/src/desktop/main.ts"
 	)
 		return "entry"
@@ -37,7 +37,9 @@ const layer = (file: string) => {
 	)
 		return "integration-test"
 	if (file.startsWith("apps/shell/src/rune/")) return "host"
+	if (file === "apps/shell/src/macos/platform.ts") return "mac-platform"
 	if (file === "apps/shell/src/macos/Updater.ts") return "updater"
+	if (file === "apps/shell/src/desktop/platform.ts") return "desktop-platform"
 	if (file === "apps/shell/src/desktop/smoke.ts") return "desktop-smoke"
 	if (file.startsWith("apps/shell/src/desktop/")) return "desktop/native"
 	if (file === "apps/shell/src/sync/host.ts") return "sync-host"
@@ -45,6 +47,7 @@ const layer = (file: string) => {
 	if (/^apps\/shell\/src\/(windows|linux)\//.test(file)) return "desktop/" + file.split("/")[3]
 	if (file === "apps/shell/src/engine/portable/test-browser.ts") return "test-host"
 	if (file.startsWith("apps/shell/src/engine/trial/")) return "trial"
+	if (file.startsWith("apps/shell/src/content/")) return "content"
 	if (file.startsWith("apps/shell/src/engine/")) {
 		const adapter = file.split("/")[4]
 		return !adapter || adapter.endsWith(".ts") || adapter === "portable" || adapter === "webauthn"
@@ -61,12 +64,15 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["browser", ["browser-state", "engine", "control", "sync-host"]],
 	["ui", ["mod-ui"]],
 	["rune", ["ui", "mod-ui"]],
-	["portable", ["engine"]],
-	["adapter", ["portable", "engine"]],
+	["content", ["engine"]],
+	["portable", ["engine", "content"]],
+	["adapter", ["portable", "engine", "content"]],
 	["desktop", ["portable", "engine", "sync-host"]],
 	["updater", ["browser", "engine"]],
-	["host", ["sync-host", "browser", "portable", "engine", "ui", "rune", "trial"]],
-	["desktop-smoke", ["desktop/native", "portable", "adapter/chromium"]],
+	["mac-platform", ["host", "desktop", "browser", "portable", "engine", "updater"]],
+	["host", ["content", "sync-host", "browser", "portable", "engine", "ui", "rune", "trial"]],
+	["desktop-platform", ["desktop/native", "browser", "portable", "host"]],
+	["desktop-smoke", ["content", "desktop/native", "portable", "adapter/chromium"]],
 	["test-host", ["browser", "portable", "engine", "trial", "adapter/chromium"]],
 	// Trials run the browser against the engines a build really has, as the host does: they wire Chromium's
 	// adapter beside the memory host's WebKit, and the smoke launcher asks the macOS build which it has.

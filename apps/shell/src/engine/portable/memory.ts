@@ -2,7 +2,7 @@ import { Channel } from "@bark/protocol/channels"
 import type { CookieDetails } from "@bark/engine"
 import { Effect, Match } from "effect"
 import { appendFileSync, writeFileSync } from "node:fs"
-import { cookieKey } from "../cookies.ts"
+import { cookieKey } from "../../content/cookies.ts"
 import { IN_USE_PROBE } from "../activity-page.ts"
 import { type Command, type Event, RequestFailed, type Transport } from "./transport.ts"
 

@@ -8,7 +8,7 @@ import { Context, Effect, Layer } from "effect"
 import type { PageMessage, View, UiRole } from "@bark/engine"
 import { ChromeTransport, events, type Event, PageTransport, RequestFailed } from "./transport.ts"
 import { makeView, type ViewHost } from "./view.ts"
-import type { SiteZooms } from "./zoom.ts"
+import type { SiteZooms } from "../../content/zoom.ts"
 
 /** Where the platform keeps what it keeps, and how it counts its ids. */
 export interface PortableHostDefinition {
