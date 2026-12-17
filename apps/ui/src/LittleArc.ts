@@ -101,7 +101,7 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
 const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null) => {
 	const mac = isMac(browser)
 	const drawn = drawsOwnButtons(browser.windowButtons)
-	return h.div.class("little-arc-toolbar", drawn && "windows-caption").children(
+	return h.div.class("little-arc-toolbar").children(
 		!drawn && h.div.class("traffic-lights"),
 		h.button
 			.class("icon-button")

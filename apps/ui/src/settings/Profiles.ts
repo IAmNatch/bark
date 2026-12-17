@@ -78,7 +78,7 @@ const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: Profil
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
 	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	return h.div.class("settings-row", "settings-profile", active && "active").children(
+	return h.div.class("settings-row", active && "active").children(
 		h.span
 			.class("settings-profile-icon")
 			.attr("data-theme", profile.themeId)

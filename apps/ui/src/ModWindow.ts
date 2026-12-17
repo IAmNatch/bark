@@ -31,12 +31,7 @@ export const ModWindow = Html.component({
 		return h.div
 			.class(NativeClass.modWindow)
 			.children(
-				h.div
-					.class(
-						"mod-titlebar",
-						browser !== null && drawsOwnButtons(browser.windowButtons) && "windows-caption",
-					)
-					.children(mod?.manifest.name, " · ", entry?.title),
+				h.div.class("mod-titlebar").children(mod?.manifest.name, " · ", entry?.title),
 				browser &&
 					mod &&
 					entry &&

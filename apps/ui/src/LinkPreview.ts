@@ -43,9 +43,9 @@ export const LinkPreview = LinkPreviewDef.make({
 	],
 	view: (h, { browser }) => {
 		const preview = browser?.linkPreview ?? null
-		if (browser === null || preview === null) return h.div.class("link-preview-layer")
+		if (browser === null || preview === null) return h.div
 		const { lead, emphasis, trail } = linkPreviewWords(preview)
-		return h.div.class("link-preview-layer").children(
+		return h.div.children(
 			h.div
 				.class("link-preview")
 				.attrs({ "data-fill": linkPreviewFillOf(browser), "aria-hidden": "true" })

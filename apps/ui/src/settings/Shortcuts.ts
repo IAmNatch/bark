@@ -60,7 +60,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 	const keys = shortcutOf(id, browser.keyBindings)
 	const priority = priorityOf(id, browser.keyBindings)
 	return h.div
-		.class("settings-row", "settings-shortcut")
+		.class("settings-row")
 		.attr("data-action", id)
 		.children(
 			h.div
@@ -75,7 +75,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 				),
 			h.div.class("settings-row-control").children(
 				h.button
-					.class("settings-button", "settings-shortcut-keys", listening && NativeClass.primary)
+					.class("settings-button", listening && NativeClass.primary)
 					.attrs({
 						"aria-label": `${title} shortcut`,
 						"aria-pressed": String(listening),
@@ -83,7 +83,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 					.on("click", ShortcutsMessage.ClickedRecordShortcut({ id }))
 					.children(listening ? "Type Shortcut…" : keys === null ? "None" : Shortcut(h, keys, mac)),
 				h.select
-					.class("settings-select", "settings-shortcut-priority")
+					.class("settings-select")
 					.attr("aria-label", `${title} priority`)
 					.attr("title", shortcutPriorityDescription(priority))
 					.disabled(keys === null)
@@ -150,7 +150,7 @@ export const ShortcutsSettings = ShortcutsDef.make({
 				.children(
 					"Click a shortcut to change its keys. While a website has the keyboard, Prefer Websites lets it use the keys first, and Use Both gives them to Bark when pressed twice.",
 				),
-			h.div.class("palette-field", "settings-shortcut-search").children(
+			h.div.class("palette-field").children(
 				Icon(h, "search"),
 				h.input
 					.attrs({

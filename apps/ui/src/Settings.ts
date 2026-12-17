@@ -318,36 +318,34 @@ export const SettingsNoDeps = SettingsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class(NativeClass.paletteLayer, "settings-layer")
-		return h.div
-			.class(NativeClass.paletteLayer, "settings-layer", open ? "open" : NativeClass.leaving)
-			.children(
-				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", SettingsMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.palette, NativeClass.settings)
-					.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						Nav(h, browser, model.section),
-						h.div
-							.class("settings-panel")
-							.attrs({
-								id: "settings-panel",
-								role: "tabpanel",
-								"aria-labelledby": `settings-tab-${model.section}`,
-							})
-							.children(
-								h.div
-									.class("settings-panel-head")
-									.children(
-										h.h2.class("settings-panel-title").children(model.section),
-										SheetClose(h, SettingsMessage.ClickedClose()),
-									),
-								// Give each section a fresh scroll position, also when the menu selects it.
-								Content(h, browser, model),
-							),
-					),
-			)
+		if (browser === null) return h.div.class(NativeClass.paletteLayer)
+		return h.div.class(NativeClass.paletteLayer, open ? "open" : NativeClass.leaving).children(
+			h.div.class(NativeClass.paletteBackdrop).on("pointerdown", SettingsMessage.PressedOutside()),
+			h.div
+				.class(NativeClass.palette, NativeClass.settings)
+				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
+				.attr("inert", open ? undefined : "")
+				.children(
+					Nav(h, browser, model.section),
+					h.div
+						.class("settings-panel")
+						.attrs({
+							id: "settings-panel",
+							role: "tabpanel",
+							"aria-labelledby": `settings-tab-${model.section}`,
+						})
+						.children(
+							h.div
+								.class("settings-panel-head")
+								.children(
+									h.h2.class("settings-panel-title").children(model.section),
+									SheetClose(h, SettingsMessage.ClickedClose()),
+								),
+							// Give each section a fresh scroll position, also when the menu selects it.
+							Content(h, browser, model),
+						),
+				),
+		)
 	},
 	// One channel to the pages for each sheet.
 }).pipe(Component.provide(signalsLayer, { local: true }))

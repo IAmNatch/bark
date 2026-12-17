@@ -1256,7 +1256,7 @@ const UpdatedCardView = (h: H, card: UpdatedCard | null) =>
 							.on("click", AppMessage.ClickedUpdatedCardRow({ row }))
 							.children(
 								h.span.class("update-card-tile").children(Icon(h, UPDATED_ROWS[row].glyph)),
-								h.span.class("update-card-label").children(UPDATED_ROWS[row].text),
+								h.span.children(UPDATED_ROWS[row].text),
 								Icon(h, "arrow-right"),
 							),
 					),

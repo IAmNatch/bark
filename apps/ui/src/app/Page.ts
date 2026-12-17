@@ -159,21 +159,15 @@ export const PagePanes = (h: H, browser: BrowserState) => {
  */
 export const SidePanelCard = (h: H, panel: SidePanel) =>
 	h.aside
-		.class("side-panel")
 		.attrs({ "aria-label": panel.name })
 		.children(
-			h.div
-				.class("side-panel-header")
-				.children(
-					panel.icon !== "" &&
-						h.img
-							.class("side-panel-icon")
-							.attrs({ src: panel.icon, alt: "", draggable: "false" }),
-					h.span.class("side-panel-title").children(panel.name),
-					h.button
-						.class("icon-button", "side-panel-close")
-						.attrs({ title: "Close side panel", "aria-label": "Close side panel" })
-						.on("click", AppMessage.ClickedCloseSidePanel())
-						.children(Icon(h, "close")),
-				),
+			h.div.children(
+				panel.icon !== "" && h.img.attrs({ src: panel.icon, alt: "", draggable: "false" }),
+				h.span.children(panel.name),
+				h.button
+					.class("icon-button")
+					.attrs({ title: "Close side panel", "aria-label": "Close side panel" })
+					.on("click", AppMessage.ClickedCloseSidePanel())
+					.children(Icon(h, "close")),
+			),
 		)
