@@ -88,23 +88,37 @@ pub(crate) fn watch(id: i64, on: bool) {
         DRIVEN.with(|driven| {
             driven.borrow_mut().entry(id).or_default();
         });
+        // Frames Bark attached already would not be announced to the agent, whose own
+        // `Target.setAutoAttach` follows: turned off, Chromium detaches them, and announces each again then.
+        let attached = with(|state| state.pages.get(&id).is_some_and(|page| page.attaching))
+            .unwrap_or(false);
+        if attached {
+            devtools(id, "Target.setAutoAttach", no_auto_attach(), ignored());
+        }
         return;
     }
     let Some(waiting) = DRIVEN.with(|driven| driven.borrow_mut().remove(&id)) else {
         return;
     };
-    let ignore = || -> Answer { Box::new(|_, _| {}) };
-    devtools(
-        id,
-        "Target.setAutoAttach",
-        json!({ "autoAttach": false, "waitForDebuggerOnStart": false }),
-        ignore(),
-    );
+    // A page drawn dark keeps its frames attached, which it draws dark too (`frame_event`).
+    let dark = with(|state| {
+        let page = state.pages.get_mut(&id)?;
+        page.attaching = page.dark;
+        Some(page.dark)
+    })
+    .flatten()
+    .unwrap_or(false);
+    let attach = if dark {
+        frames_auto_attach()
+    } else {
+        no_auto_attach()
+    };
+    devtools(id, "Target.setAutoAttach", attach, ignored());
     devtools(
         id,
         "Emulation.setFocusEmulationEnabled",
         json!({ "enabled": false }),
-        ignore(),
+        ignored(),
     );
     for each in waiting {
         // Chromium shows its own dialogs there, and none waits for an agent: one that did is dismissed.

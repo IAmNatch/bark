@@ -1309,17 +1309,27 @@ wrap_dev_tools_message_observer! {
 
     impl DevToolsMessageObserver {
         // A driven page's events go to the shell as they are, with their session, which the parsed
-        // event below leaves out; then on as before, as does every other message.
+        // event below leaves out; then on as before, as does every other message. A page drawn dark hears
+        // its frames' sessions come and go (`frame_event`).
         fn on_dev_tools_message(
             &self,
             browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> ::std::os::raw::c_int {
             let Some(key) = browser.as_ref().map(|browser| browser.identifier()) else { return 0 };
-            let Some(id) = page_of(browser).filter(|id| driven(*id)) else { return 0 };
+            let Some(id) = page_of(browser) else { return 0 };
+            let driven = driven(id);
+            if !driven && !hears_frames(id) {
+                return 0;
+            }
             match message.and_then(protocol_message) {
                 // In order with the answers, which are given outside CEF's call too.
-                Some(Said::Event(event)) => later(0, Box::new(move || emit("Protocol", id, event))),
+                Some(Said::Event(event)) => later(0, Box::new(move || {
+                    frame_event(id, &event);
+                    if driven {
+                        emit("Protocol", id, event)
+                    }
+                })),
                 // CEF hears no answer from a session but the page's own.
                 Some(Said::Answer(message, answer)) => settle(key, message, answer),
                 None => {}
@@ -1378,6 +1388,7 @@ wrap_dev_tools_message_observer! {
 
         fn on_dev_tools_agent_detached(&self, browser: Option<&mut Browser>) {
             let Some(key) = browser.map(|browser| browser.identifier()) else { return };
+            frames_gone(key);
             // Taken now, so an agent that replaces this one keeps the answers it is owed; failed after.
             let owed = take_answers(key);
             if owed.is_empty() {
