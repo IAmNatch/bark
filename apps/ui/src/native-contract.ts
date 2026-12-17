@@ -155,9 +155,9 @@ export interface NativeAttributes {
 	 */
 	readonly columnsAt?: string
 	/** A switch: its knob glides from end to end when it flips, and it arrives without a transition. */
-	readonly toggle?: true
+	readonly glidingSwitch?: true
 	/** A switch's knob, which has no transition of its own: the switch moves it. */
-	readonly toggleKnob?: true
+	readonly glidingKnob?: true
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */

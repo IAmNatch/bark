@@ -54,11 +54,11 @@ export const Switch = <M>(h: Html.H<M>, label: string, on: boolean, message: M, 
 	h.button
 		.disabled(disabled)
 		.attrs(settingsPart("settings-switch", { on }))
-		.attrs(nativeAttributes({ toggle: true }))
+		.attrs(nativeAttributes({ glidingSwitch: true }))
 		.attrs({ role: "switch", "aria-checked": String(on), "aria-label": label })
 		.on("click", message)
 		.children(
-			h.span.attrs(settingsPart("settings-switch-knob")).attrs(nativeAttributes({ toggleKnob: true })),
+			h.span.attrs(settingsPart("settings-switch-knob")).attrs(nativeAttributes({ glidingKnob: true })),
 		)
 
 /**
