@@ -184,6 +184,72 @@ fn byte_at_utf16(text: &str, units: usize) -> usize {
     text.len()
 }
 
+// What AppKit asks of a surface (`call` in `Surface.swift`), read once from the driver's string.
+macro_rules! ops {
+    ($($variant:ident = $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) enum Op {
+            $($variant,)*
+        }
+
+        impl Op {
+            pub(super) fn parse(name: &str) -> Option<Op> {
+                match name {
+                    $($name => Some(Op::$variant),)*
+                    _ => None,
+                }
+            }
+
+            pub(super) fn name(self) -> &'static str {
+                match self {
+                    $(Op::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+ops! {
+    Create = "create",
+    Dispose = "dispose",
+    Resize = "resize",
+    Frame = "frame",
+    // Whether the surface's view has the keyboard.
+    Keyboard = "keyboard",
+    // An SVG of this binary's for AppKit's toast.
+    Glyph = "glyph",
+    Motion = "motion",
+    // A move of the keyboard or a scroll the document asked for.
+    Focus = "focus",
+    Select = "select",
+    Scroll = "scroll",
+    Blur = "blur",
+    Move = "move",
+    Down = "down",
+    Up = "up",
+    RightDown = "rightDown",
+    RightUp = "rightUp",
+    Leave = "leave",
+    Wheel = "wheel",
+    Cursor = "cursor",
+    Key = "key",
+    Paste = "paste",
+    // The text input client's questions and edits (`NSTextInputClient`).
+    HasField = "hasField",
+    Start = "start",
+    End = "end",
+    CaretX = "caretX",
+    CaretY = "caretY",
+    CaretHeight = "caretHeight",
+    Replace = "replace",
+    Mark = "mark",
+    Commit = "commit",
+    Unmark = "unmark",
+    // The smoke run's probes: a click or a wheel step on the part `data` names, once it shows.
+    Step = "step",
+    Click = "click",
+}
+
 // The two C strings are borrowed for this call. The layer remains alive until "dispose".
 pub unsafe extern "C" fn drive(
     id: i32,
@@ -194,28 +260,32 @@ pub unsafe extern "C" fn drive(
     scale: f32,
     data: *const c_char,
 ) -> f64 {
-    let op = unsafe { CStr::from_ptr(op) }.to_str().unwrap_or_default();
+    let name = unsafe { CStr::from_ptr(op) }.to_str().unwrap_or_default();
+    let Some(op) = Op::parse(name) else {
+        eprintln!("Unknown Rune surface op {name:?}");
+        return -1.;
+    };
     let data = unsafe { CStr::from_ptr(data) }.to_str().unwrap_or_default();
     let answer = SURFACES.with_borrow_mut(|hosts| {
-        if op == "dispose" {
+        if op == Op::Dispose {
             hosts.remove(&id);
             super::reader::close(id);
             return -1.;
         }
         // Whether the surface's view has the keyboard.
-        if op == "keyboard" {
+        if op == Op::Keyboard {
             super::reader::focus(id, x != 0.);
             return -1.;
         }
         // The toast is AppKit's, and draws the glyphs this binary carries.
-        if op == "glyph" {
+        if op == Op::Glyph {
             if let Ok(svg) = CString::new(super::glyph(data)) {
                 // SAFETY: Swift copies the string before it returns.
                 unsafe { bark_glyph(svg.as_ptr()) }
             }
             return -1.;
         }
-        if op == "create" {
+        if op == Op::Create {
             let wake: rune::Waker = Arc::new(move || unsafe { bark_wake(id) });
             let mut spec = AppSpec::new("Bark surface", (x, y), Tree::default, view);
             spec.families = super::FAMILIES;
@@ -257,11 +327,11 @@ pub unsafe extern "C" fn drive(
         let Some(host) = hosts.get_mut(&id) else {
             return -1.;
         };
-        if op == "resize" {
+        if op == Op::Resize {
             host.resize((x, y), scale);
             return -1.;
         }
-        if op == "frame" {
+        if op == Op::Frame {
             let rt = host.runtime_mut();
             super::reader::act(id, rt);
             let reduced = rt.system_reduced_motion();
@@ -357,31 +427,31 @@ pub unsafe extern "C" fn drive(
         }
         let rt = host.runtime_mut();
         match op {
-            "focus" | "select" | "scroll" | "blur" => control(rt, op, data),
-            "motion" => rt.set_system_reduced_motion(data == "reduce"),
-            "rightDown" => rt.secondary_down(x, y),
-            "rightUp" => rt.secondary_up(x, y),
-            "move" => {
+            Op::Focus | Op::Select | Op::Scroll | Op::Blur => control(rt, op.name(), data),
+            Op::Motion => rt.set_system_reduced_motion(data == "reduce"),
+            Op::RightDown => rt.secondary_down(x, y),
+            Op::RightUp => rt.secondary_up(x, y),
+            Op::Move => {
                 rt.state.pointer = [x, y];
                 rt.pointer_move(x, y);
                 return cursor_code(rt.cursor());
             }
             // A press, a release or a new frame can change the shape under a still pointer.
-            "cursor" => return cursor_code(rt.cursor()),
-            "down" => {
+            Op::Cursor => return cursor_code(rt.cursor()),
+            Op::Down => {
                 rt.pointer_down(x, y);
                 if rt.take_titlebar_action().is_some() {
                     return 1.;
                 }
             }
-            "up" => rt.pointer_up(x, y),
-            "leave" => rt.pointer_leave(),
-            "wheel" => {
+            Op::Up => rt.pointer_up(x, y),
+            Op::Leave => rt.pointer_leave(),
+            Op::Wheel => {
                 if let Some(event) = wheel(data, x, y) {
                     rt.wheel_event(event)
                 }
             }
-            "hasField" | "start" | "end" => {
+            Op::HasField | Op::Start | Op::End => {
                 let Some(edit) = rt
                     .state
                     .focused
@@ -391,15 +461,15 @@ pub unsafe extern "C" fn drive(
                     return 0.;
                 };
                 return match op {
-                    "start" => super::utf16_start(edit) as f64,
-                    "end" => super::utf16_end(edit) as f64,
+                    Op::Start => super::utf16_start(edit) as f64,
+                    Op::End => super::utf16_end(edit) as f64,
                     _ => 1.,
                 };
             }
-            "caretX" => return rt.state.caret.get()[0] as f64,
-            "caretY" => return rt.state.caret.get()[1] as f64,
-            "caretHeight" => return rt.state.caret.get()[3] as f64,
-            "replace" => {
+            Op::CaretX => return rt.state.caret.get()[0] as f64,
+            Op::CaretY => return rt.state.caret.get()[1] as f64,
+            Op::CaretHeight => return rt.state.caret.get()[3] as f64,
+            Op::Replace => {
                 if let Some(edit) = rt
                     .state
                     .focused
@@ -411,7 +481,7 @@ pub unsafe extern "C" fn drive(
                     rt.ime(rune::Ime::Select(range));
                 }
             }
-            "mark" => {
+            Op::Mark => {
                 let selection = (x >= 0.).then(|| {
                     (
                         byte_at_utf16(data, x as usize),
@@ -420,19 +490,20 @@ pub unsafe extern "C" fn drive(
                 });
                 rt.ime(rune::Ime::Preedit(data.to_owned(), selection, vec![]));
             }
-            "commit" => rt.ime(rune::Ime::Commit(data.to_owned())),
-            "unmark" => rt.finish_composition(),
-            "paste" => rt.paste(data),
-            "key" => key(rt, data, x as u32),
-            "step" | "click" => {
-                rt.state.probe = Some((data.to_owned(), op == "step"));
+            Op::Commit => rt.ime(rune::Ime::Commit(data.to_owned())),
+            Op::Unmark => rt.finish_composition(),
+            Op::Paste => rt.paste(data),
+            Op::Key => key(rt, data, x as u32),
+            Op::Step | Op::Click => {
+                rt.state.probe = Some((data.to_owned(), op == Op::Step));
             }
-            _ => {}
+            // Answered before the runtime was lent.
+            Op::Create | Op::Dispose | Op::Keyboard | Op::Glyph | Op::Resize | Op::Frame => {}
         }
         -1.
     });
     // What a frame or the keyboard changed for a reader, with the surfaces lent to nobody.
-    if matches!(op, "frame" | "keyboard") {
+    if matches!(op, Op::Frame | Op::Keyboard) {
         super::reader::raise(id)
     }
     answer
@@ -543,6 +614,15 @@ mod tests {
 
     // The palette mounts its field and asks for the keyboard in one go, and an Escape pressed
     // before the next frame is the field's, which closes the palette, not the document's.
+    #[test]
+    fn an_op_is_read_by_its_name_and_an_unknown_one_is_refused() {
+        for name in ["create", "rightDown", "caretHeight", "click"] {
+            assert_eq!(Op::parse(name).map(Op::name), Some(name));
+        }
+        assert_eq!(Op::parse("frames"), None);
+        assert_eq!(Op::parse(""), None);
+    }
+
     #[test]
     fn a_key_after_a_focus_waits_for_the_frame_that_applies_it() {
         use rune::{Env, Runtime};

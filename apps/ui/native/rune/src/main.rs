@@ -2422,6 +2422,57 @@ mod tests {
         ));
     }
 
+    // The lines `apps/ui/src/rune/Wire.ts` writes, each beside what it says (`bun run contract:rune`):
+    // the shell's schema and this host's types read them alike.
+    #[test]
+    fn reads_the_lines_the_shell_writes() {
+        fn ids(list: impl IntoIterator<Item = super::Id>) -> String {
+            list.into_iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+        }
+        fn summary(patch: &Patch, snapshot: bool) -> String {
+            let mut out = vec![
+                format!("snapshot={snapshot}"),
+                format!("put={}", ids(patch.put.iter().map(|item| item.id))),
+                format!("drop={}", ids(patch.drop.iter().copied())),
+            ];
+            for item in &patch.put {
+                let mut attrs: Vec<_> = item.attrs.iter().collect();
+                attrs.sort();
+                let attrs: Vec<_> = attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                out.push(format!(
+                    "{}:{}:{}:{}:{}",
+                    item.id,
+                    item.tag,
+                    item.text.as_deref().unwrap_or(""),
+                    attrs.join(";"),
+                    ids(item.children.iter().copied())
+                ));
+            }
+            out.join(" ")
+        }
+        let mut gradients = Gradients::default();
+        let fixtures = include_str!("wire_fixtures.txt");
+        assert!(fixtures.lines().count() > 0);
+        for fixture in fixtures.lines() {
+            let (expected, line) = fixture.split_once('\t').unwrap();
+            let read = match read(line.into(), &mut gradients) {
+                Line::Patch(patch, snapshot) => format!("patch {}", summary(&patch, snapshot)),
+                Line::Surface(id, patch, snapshot) => {
+                    format!("surface {id} {}", summary(&patch, snapshot))
+                }
+                Line::Sidebar(left) => {
+                    format!("sidebar {}", left.map_or("none".into(), |x| x.to_string()))
+                }
+                Line::Floating(left) => format!("floating {left}"),
+                Line::Click(id) => format!("click {id}"),
+                Line::Lost(report) => format!("lost {report}"),
+                Line::Command(_) => "command".into(),
+                Line::Skip => "skip".into(),
+            };
+            assert_eq!(read, expected, "{line}");
+        }
+    }
+
     #[test]
     fn the_window_washes_its_theme_over_the_desktop_below_full_opacity() {
         let mut gradients = Gradients::default();

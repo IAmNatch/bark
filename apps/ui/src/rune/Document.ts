@@ -11,6 +11,7 @@ import { ModWindow } from "../ModWindow.ts"
 import { Overlay } from "../Overlay.ts"
 import { bridgeFrom, ShellBridge, type DocumentChannels } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
+import { encodeLine } from "./Wire.ts"
 import type { PictureStream } from "./Pictures.ts"
 import type { Launch } from "./Widgets.ts"
 import { offscreenInput } from "./offscreen.ts"
@@ -139,7 +140,7 @@ export function runeDocument(
 		}
 
 		replay?.update(patch)
-		write((patch.snapshot ? "surface-snapshot " : "surface ") + id + " " + JSON.stringify(patch))
+		write(encodeLine({ _tag: "Surface", id, patch }))
 		pictures?.patch(patch)
 	}
 	const host = runeHost(() => state, patch, bridge.sendNow, { size: () => size, control }, widgetDir)

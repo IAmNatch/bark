@@ -16,6 +16,7 @@ import {
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
 import { DECLARED, NativeClass } from "./native-contract.ts"
+import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
 	id: Schema.Finite,
@@ -113,22 +114,8 @@ export class Node {
 		return this.text ?? this.children.map((child) => child.label()).join("")
 	}
 }
-interface Item {
-	readonly id: number
-	readonly tag: string
-	readonly text?: string
-	readonly attrs: Readonly<Record<string, string>>
-	readonly children: readonly number[]
-}
-export interface Patch {
-	readonly put: readonly Item[]
-	readonly drop: readonly number[]
-	/**
-	 * The whole tree rather than what changed: the native side drops whatever it leaves out. Sent when the
-	 * native side lost a patch (`resync`).
-	 */
-	readonly snapshot?: true
-}
+/** The host writes the wire's types (`Wire.ts`), which the native side reads alike. */
+export type { Patch } from "./Wire.ts"
 
 function project(
 	node: Node,

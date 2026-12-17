@@ -1,0 +1,8 @@
+patch snapshot=false put=7,8 drop=3,4 7:button::class=tab-select;dragSource=3;events=click dragstart:8 8:text:Ünïcode · tab::	patch {"put":[{"id":7,"tag":"button","attrs":{"class":"tab-select","events":"click dragstart","dragSource":"3"},"children":[8]},{"id":8,"tag":"text","text":"Ünïcode · tab","attrs":{},"children":[]}],"drop":[3,4]}
+patch snapshot=true put=8 drop= 8:text:Ünïcode · tab::	snapshot {"put":[{"id":8,"tag":"text","text":"Ünïcode · tab","attrs":{},"children":[]}],"drop":[],"snapshot":true}
+surface 2 snapshot=false put=7 drop=9 7:button::class=tab-select;dragSource=3;events=click dragstart:8	surface 2 {"put":[{"id":7,"tag":"button","attrs":{"class":"tab-select","events":"click dragstart","dragSource":"3"},"children":[8]}],"drop":[9]}
+surface 5 snapshot=true put= drop=	surface-snapshot 5 {"put":[],"drop":[],"snapshot":true}
+sidebar 12.5	sidebar 12.5
+sidebar none	sidebar end
+floating -40	floating -40
+click 9	click 9
