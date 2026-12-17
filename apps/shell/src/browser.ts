@@ -40,6 +40,7 @@ import { makeMediaControls } from "./browser/media-controls.ts"
 import { makeSplitView } from "./browser/split-view.ts"
 import { makeFeedbackSheet } from "./browser/feedback-sheet.ts"
 import { makeSiteDarkMode } from "./browser/site-dark-mode.ts"
+import { makeSitePermissions } from "./browser/site-permissions.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -95,13 +96,9 @@ import {
 	Overlay,
 	type PaletteMode,
 	type PageUse,
-	type PermissionPrompt,
 	PageProblem,
-	type PromptAnswer,
 	PRIVACY_URL,
-	type PromptId,
 	type SignInPrompt,
-	type PermissionSetting,
 	ProfileId,
 	profileStep,
 	type Rect,
@@ -124,7 +121,6 @@ import {
 	type SearchEngine,
 	PalettePick,
 	type Site,
-	type SitePermission,
 	type ZoomDirection,
 	zoomed,
 	describeVisit,
@@ -255,20 +251,12 @@ import { edgeColorOf, PAGE_EDGE_HEIGHT } from "./page-color.ts"
 import { isWebLink, opensFromPage, sameSite } from "./link-sites.ts"
 import { IncomingLinks } from "./links.ts"
 import {
-	appNameOf,
-	appSchemeOf,
-	type Decision,
 	decodeDecisions,
 	decisionsReadable,
 	encodeDecisions,
 	originOf,
 	permissionsFor,
-	undecided,
-	verdictFor,
-	withAnswer,
-	withSetting,
 } from "./permissions.ts"
-import { makePrompts } from "./prompts.ts"
 import { makeSignIns } from "./sign-ins.ts"
 import { agentView, savedProfilesOf } from "./private.ts"
 import {
@@ -359,7 +347,6 @@ import {
 	type ExtensionAction,
 	type ExtensionInstallRequest,
 	forEachEvent,
-	type PermissionRequest,
 	type HostWindow,
 	type Page,
 	type PageMenu,
@@ -1454,14 +1441,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** The permission requests waiting for an answer, every profile's, and what pages were allowed once. */
-		const prompts = makePrompts()
 		const signIns = makeSignIns()
-
-		/** What the page in the tab was allowed once, for `verdictFor` and `undecided`. */
-		const grantedOnceIn =
-			(tab: TabId | undefined, origin: string | null) =>
-			(permission: SitePermission): boolean =>
-				tab !== undefined && origin !== null && prompts.grantedOnce(tab, origin, permission)
 
 		/** The shown tab's first request to sign in, for its prompt; `null` when it waits for none. */
 		const signInShown = (): SignInPrompt | null => {
@@ -1472,20 +1452,19 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			return { id, host, realm, proxy }
 		}
 
-		/** What the shown tab's first request still asks, for the prompt; `null` when it waits for nothing. */
-		const promptShown = (): PermissionPrompt | null => {
-			const shown = shownTab()
-			const request = shown === undefined ? undefined : prompts.first(shown.id)
-			if (request === undefined) return null
-			const { id, origin, embedder, tab, link } = request
-			const permissions = undecided(
-				profile.decisions,
-				origin,
-				request.permissions,
-				grantedOnceIn(tab, origin),
-			)
-			return { id, origin, embedder, permissions, link }
-		}
+		/** Site permissions and their prompt (`browser/site-permissions.ts`). */
+		const sitePermissions = makeSitePermissions({
+			profile: () => profile,
+			tabs,
+			tabIdOf: (contents) => tabIdOf(contents),
+			shownTab: () => shownTab(),
+			active: () => active(),
+			ownerOf: (contents) => ownerOf(contents),
+			tearingDown,
+			save: (owner, next) => write(sitePermissionsFile(owner), encodeDecisions(next)),
+			syncPrompt: () => syncPrompt(),
+			publish: () => publish(),
+		})
 
 		const activeSite = (): Site | null => {
 			const contents = active()
@@ -1687,7 +1666,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			addressBar: prefs().addressBar,
 			overlay: overlays.current(),
 			site: activeSite(),
-			prompt: promptShown(),
+			prompt: sitePermissions.shown(),
 			signIn: signInShown(),
 			...enginePromptState(),
 			extensions: profile.session.extensions.list().map(({ id, name, version, webKit }) => {
@@ -2491,7 +2470,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			separateSplit: (owner, id) => splitView.separate(owner, id),
 			swapPanes: (a, b) => splitView.swap(a, b),
 			clearSiteData: (contents) => clearSiteData(contents),
-			savePermissions: (next) => savePermissions(next),
+			savePermissions: (next) => sitePermissions.save(next),
 			zoomSite: (direction) => zoomSite(direction),
 			stopWatchingRedirects: (contents) => linkRouting.stopWatchingPage(contents),
 			toggleSidebar: () => toggleSidebar(),
@@ -3021,7 +3000,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			engineAsks.prune()
 			const shown = shownTab()
 			const signing = shown !== undefined && signIns.first(shown.id) !== undefined
-			const waiting = shown !== undefined && prompts.first(shown.id) !== undefined
+			const waiting = shown !== undefined && sitePermissions.waiting(shown.id)
 			// Whether to open the page in WebKit is asked after the site's own requests.
 			const askingEngine = !waiting && engineAsks.shown() !== null
 			// A page waiting to sign in shows nothing until it has, so its prompt goes before a permission
@@ -3039,119 +3018,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Match.tag("EnginePrompt", askingEngine ? publish : closeOverlay),
 				Match.orElse(publish),
 			)
-		}
-
-		/**
-		 * Answers every waiting request that no longer needs anyone: an answer remembered for its origin, a
-		 * page allowed once, or the site controls deciding it while it waited.
-		 */
-		const settlePrompts = () => {
-			prompts.settle((request) => {
-				const owner = tabs.get(request.tab)?.profile
-				if (owner === undefined) return false
-				return Match.value(
-					verdictFor(
-						owner.decisions,
-						request.origin,
-						request.permissions,
-						grantedOnceIn(request.tab, request.origin),
-					),
-				).pipe(
-					Match.when("Allow", () => true),
-					Match.when("Block", () => false),
-					Match.when("Ask", () => undefined),
-					Match.exhaustive,
-				)
-			})
-			syncPrompt()
-		}
-
-		/** Whether the tab's page, or a frame still in it, is on `origin`: who asked is still there to answer. */
-		const onPage = (tab: TabId, origin: string) => {
-			const open = tabs.get(tab)
-			const contents = open === undefined ? undefined : live(open)
-			return (
-				contents !== undefined && contents.frames().some((frame) => originOf(frame.url()) === origin)
-			)
-		}
-
-		/** Refuses the tab's requests from frames that have left the page (removed, or gone elsewhere). */
-		const dropLeftFrames = (tab: TabId) => {
-			prompts.settle((request) =>
-				request.tab === tab && !onPage(tab, request.origin) ? false : undefined,
-			)
-			syncPrompt()
-		}
-
-		/**
-		 * The person answered the prompt. Allow and Block are remembered for the origin, which settles this
-		 * request and any other waiting on the same; Allow Once grants this page; Dismiss refuses this request.
-		 */
-		const answerPrompt = (id: PromptId, answer: PromptAnswer) => {
-			const request = prompts.get(id)
-			const owner = request === undefined ? undefined : tabs.get(request.tab)?.profile
-			if (request === undefined || owner === undefined) return
-			const { tab, origin } = request
-			// A frame that left the page meanwhile is not given anything, least of all for good.
-			if (!onPage(tab, origin)) return dropLeftFrames(tab)
-			const asking = undecided(owner.decisions, origin, request.permissions, grantedOnceIn(tab, origin))
-			Match.value(answer).pipe(
-				Match.whenOr("Allow", "Block", (setting) =>
-					savePermissions(withAnswer(owner.decisions, origin, asking, setting), owner),
-				),
-				Match.when("AllowOnce", () => prompts.grantOnce(tab, origin, asking)),
-				Match.when("Dismiss", () => prompts.dismiss(id)),
-				Match.exhaustive,
-			)
-			settlePrompts()
-		}
-
-		/**
-		 * A site, or a frame in it, asked for permissions. Blocked or allowed, it has its answer at once;
-		 * otherwise it waits for the prompt in its tab, shown when the tab is. Only a tab can show a prompt
-		 * and only an origin can be remembered, so a page that is neither (a popup window, a `file:` page) is
-		 * refused what is still Ask.
-		 */
-		const requestPermission = (owner: Profile, request: PermissionRequest) =>
-			Effect.callback<boolean>((resume) => {
-				const respond = (granted: boolean) => resume(Effect.succeed(granted))
-				askPermission(owner, request, respond)
-			})
-
-		const askPermission = (
-			owner: Profile,
-			{ page: contents, requestingUrl, mainFrame, permissions, link: external }: PermissionRequest,
-			respond: (granted: boolean) => void,
-		) => {
-			// Check the original address before consulting any saved grant, for every engine.
-			const scheme = appSchemeOf(external?.url)
-			if (permissions.includes("Apps") && scheme === null) return respond(false)
-			const link = scheme === null ? null : { scheme, app: appNameOf(external?.app ?? "") }
-			const tab = tabIdOf(contents)
-			const origin = originOf(requestingUrl)
-			const verdict = verdictFor(owner.decisions, origin, permissions, grantedOnceIn(tab, origin))
-			// Asked again for what this page was refused by a dismissed prompt, it is refused without asking.
-			const dismissed =
-				tab !== undefined &&
-				origin !== null &&
-				undecided(owner.decisions, origin, permissions, grantedOnceIn(tab, origin)).every(
-					(permission) => prompts.dismissed(tab, origin, permission),
-				)
-			const immediate = Match.value(verdict).pipe(
-				Match.when("Allow", () => true),
-				Match.when("Block", () => false),
-				// Without a tab to prompt in, or an origin to remember, there is nobody to ask.
-				Match.when("Ask", () =>
-					tab === undefined || origin === null || dismissed || tearingDown() ? false : undefined,
-				),
-				Match.exhaustive,
-			)
-			if (immediate !== undefined || tab === undefined || origin === null)
-				return respond(immediate === true)
-			const page = originOf(contents.url())
-			const embedder = !mainFrame && page !== origin ? page : null
-			prompts.add({ tab, origin, embedder, permissions, link }, respond)
-			syncPrompt()
 		}
 
 		/** Whether the window was shown, which happens once: when the UI has loaded, or the intro is up. */
@@ -4017,15 +3883,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				.pipe(Effect.map((response) => response === 0))
 		}
 
-		const savePermissions = (next: ReadonlyArray<Decision>, owner = profile) => {
-			owner.decisions = next
-			// The Private profile's last only as long as it does.
-			if (!owner.private) write(sitePermissionsFile(owner), encodeDecisions(next))
-			// A request waiting on what was just decided has its answer.
-			settlePrompts()
-			publish()
-		}
-
 		/** The tab's page for an agent, woken first if the tab sleeps: an agent's tab is one in use. */
 		const contentsOf = (id: TabId) => {
 			const open = tabs.get(id)
@@ -4038,17 +3895,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const ownerOf = (contents: Page) => {
 			const id = tabIdOf(contents)
 			return (id === undefined ? undefined : tabs.get(id)?.profile) ?? profile
-		}
-
-		const setSitePermission = (
-			permission: SitePermission,
-			setting: PermissionSetting,
-			contents = active(),
-		) => {
-			const origin = contents === undefined ? null : originOf(contents.url())
-			if (contents === undefined || origin === null) return
-			const owner = ownerOf(contents)
-			savePermissions(withSetting(owner.decisions, origin, permission, setting), owner)
 		}
 
 		const zoomSite = (direction: ZoomDirection, contents = active()) => {
@@ -4579,10 +4425,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (key !== "Escape") return false
 					if (!Overlay.guards.PermissionPrompt(overlays.current()) || shownTab() !== open)
 						return false
-					const request = prompts.first(open.id)
-					if (request === undefined) return false
-					answerPrompt(request.id, "Dismiss")
-					return true
+					return sitePermissions.dismissShown(open.id)
 				},
 				// A page's "Leave site?" (`beforeunload`), as it closes or as Bark quits.
 				beforeUnload: () =>
@@ -4694,7 +4537,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							splitView.newDocument(open.id)
 							publish()
 							// A new document: the last one's requests and its Allow Once go with it.
-							prompts.forget(open.id)
+							sitePermissions.forget(open.id)
 							syncPrompt()
 							// Its matches were the page it left; the find bar closes with them.
 							if (find.tab() === open.id) closeOverlay()
@@ -4721,7 +4564,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					FrameNavigated: ({ url, mainFrame, frame }) =>
 						Effect.gen(function* () {
 							// A frame that asked and then went elsewhere no longer waits for an answer.
-							if (!mainFrame) dropLeftFrames(open.id)
+							if (!mainFrame) sitePermissions.dropLeftFrames(open.id)
 							if (
 								frame !== undefined &&
 								(boostFor(owner.boosts, url) !== undefined ||
@@ -4747,7 +4590,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					RendererGone: ({ crashed }) =>
 						Effect.sync(() => {
 							stopAskingAboutHang(open.id)
-							prompts.forget(open.id)
+							sitePermissions.forget(open.id)
 							signIns.forget(open.id)
 							syncPrompt()
 							// A page that crashed as it was let go has nothing left to run: its close goes on.
@@ -4928,7 +4771,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// Its page is gone, and with it what the page asked for and was allowed once, and any question
 			// about it hanging.
 			stopAskingAboutHang(open.id)
-			prompts.forget(open.id)
+			sitePermissions.forget(open.id)
 			open.problem = null
 			signIns.forget(open.id)
 			leavePageFullScreen(open.id)
@@ -5396,8 +5239,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ShareSite: ({ x, y }) => shareSite(x, y),
 				CaptureSite: () => void runFork(captureSite),
 				SubmitFeedback: feedbackSheet.submit,
-				SetSitePermission: ({ permission, setting }) => setSitePermission(permission, setting),
-				AnswerPermissionPrompt: ({ id, answer }) => answerPrompt(id, answer),
+				...sitePermissions.commands,
 				AnswerEnginePrompt: ({ id, answer }) => answerEnginePrompt(id, answer),
 				AnswerSignIn: ({ id, credentials }) => {
 					signIns.answer(id, credentials)
@@ -5814,23 +5656,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						// Only the hybrid engine syncs cookies around a navigation (`hybrid.ts`), and gives its own.
 						beforeNavigation: () => Effect.void,
 						cookiesChanged: () => {},
-						requestPermission: (request) => requestPermission(owner, request),
-						/**
-						 * A check only reads a permission, and can be answered only yes or no, not "would ask": so a
-						 * permission still at Ask reads as not granted until the site requests it and is allowed.
-						 */
-						checkPermission: ({ page, requestingOrigin, permissions }) => {
-							const origin = originOf(requestingOrigin)
-							const tab = page === undefined ? undefined : tabIdOf(page)
-							return (
-								verdictFor(
-									owner.decisions,
-									origin,
-									permissions,
-									grantedOnceIn(tab, origin),
-								) === "Allow"
-							)
-						},
+						requestPermission: (request) => sitePermissions.request(owner, request),
+						checkPermission: (check) => sitePermissions.check(owner, check),
 						chooseDisplay,
 						chooseDevice,
 						confirmPairing,
@@ -7000,7 +6827,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			/** An agent's close: its tabs stay out of the ones ⇧⌘T brings back. */
 			close: (id: TabId) => close(id, false),
 			move,
-			setSitePermission,
+			setSitePermission: sitePermissions.set,
 			zoomSite,
 			setSiteMuted,
 			mods: () => profile.mods,
