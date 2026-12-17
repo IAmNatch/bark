@@ -247,7 +247,7 @@ export const COMMANDS = {
 		...browser,
 		group: "manage",
 		title: "List boosts",
-		description: "The user's boosts: per-site CSS, JavaScript, zapped elements, font, colours and tint",
+		description: "The user's boosts: per-site CSS, JavaScript, zapped elements and font",
 	},
 	boost_save: {
 		...setting,

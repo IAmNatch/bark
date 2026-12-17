@@ -112,6 +112,7 @@ export const Overlay = Schema.TaggedUnion({
 	FolderPreview: { folder: FolderId, anchor: Rect, order: Schema.Array(TabId) },
 	/** The profile's Archive (`archive.ts`): its archived and cleared tabs, to search and restore. */
 	Archive: {},
+	History: {},
 	/** Every keyboard shortcut, by what it acts on (⌘/), searchable as the Archive is. */
 	Shortcuts: {},
 	/**

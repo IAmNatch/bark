@@ -3,7 +3,14 @@
  * (`Onboarding.ts`) both say it: what there is a choice about, what a choice sends the shell, and the
  * words for the import under way and done.
  */
-import type { ArcImport, ArcImportStep, ArcLibrary, ArcSelection, ArcSpace } from "@bark/protocol"
+import {
+	arcSpaceHasTabs,
+	type ArcImport,
+	type ArcImportStep,
+	type ArcLibrary,
+	type ArcSelection,
+	type ArcSpace,
+} from "@bark/protocol"
 
 /** Everything comes along unless it is left behind, so a choice is kept as what was left. */
 export interface ArcLeft {
@@ -25,16 +32,17 @@ export const signInsOf = (library: ArcLibrary) =>
 	library.cookies !== null && library.cookies.count > 0 ? library.cookies : null
 
 /** How many tabs a space brings: its pinned tabs and its Today tabs. */
-export const spaceTabsOf = (space: ArcSpace) => space.pinned.length + space.today.length
+const spaceTabsOf = (space: ArcSpace) => space.pinned.length + space.today.length
 
 /**
- * What Import sends: a space with no tabs has nothing to bring, ticked or not, nor does an Archive Arc
- * keeps nothing in, cookies Arc does not have or an extension Bark has already.
+ * What Import sends: a space with no tabs has nothing to bring, ticked or not (one with only Favorites
+ * brings them while they come too), nor does an Archive Arc keeps nothing in, cookies Arc does not have or
+ * an extension Bark has already.
  */
 export const selectionOf = (left: ArcLeft, library: ArcLibrary): ArcSelection => ({
 	favorites: !left.leftFavorites && library.favorites.length > 0,
 	spaceIds: library.spaces
-		.filter((space) => spaceTabsOf(space) > 0 && !left.leftSpaces.includes(space.id))
+		.filter((space) => arcSpaceHasTabs(space, !left.leftFavorites) && !left.leftSpaces.includes(space.id))
 		.map((space) => space.id),
 	archive: !left.leftArchive && library.archived > 0,
 	cookies: !left.leftCookies && signInsOf(library) !== null,
@@ -51,11 +59,13 @@ export const isEmpty = (library: ArcLibrary) =>
 	signInsOf(library) === null &&
 	installableOf(library).length === 0
 
-const tabCountOf = (selection: ArcSelection, library: ArcLibrary) =>
-	(selection.favorites ? library.favorites.length : 0) +
-	library.spaces
-		.filter((space) => selection.spaceIds.includes(space.id))
-		.reduce((count, space) => count + spaceTabsOf(space), 0)
+const tabCountOf = (selection: ArcSelection, library: ArcLibrary) => {
+	const spaces = library.spaces.filter((space) => selection.spaceIds.includes(space.id))
+	const favorites = spaces.some((space) => space.favoriteIds !== undefined)
+		? spaces.reduce((total, space) => total + (space.favoriteIds?.length ?? 0), 0)
+		: library.favorites.length
+	return spaces.reduce((count, space) => count + spaceTabsOf(space), selection.favorites ? favorites : 0)
+}
 
 export const isNothing = (selection: ArcSelection, library: ArcLibrary) =>
 	tabCountOf(selection, library) === 0 &&

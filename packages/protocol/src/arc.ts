@@ -2,8 +2,8 @@
  * Importing from Arc: what the shell finds in Arc's sidebar (`StorableSidebar.json`) and profile and shows
  * in the import sheet, and how far the import has come. Bark's profiles are its spaces, so each chosen
  * space comes over as a profile of its own (the one of its name, the one on screen, or a new one, in its
- * name, emoji and theme) with its pinned tabs in Pinned, in their folders as in Arc, and Arc's Favorites go
- * to the profile on screen. Its cookies come over first, into each of those profiles, so the tabs open
+ * name, emoji and theme) with its pinned tabs in Pinned, in their folders as in Arc, and Favorites from
+ * its Arc profile. Its cookies come over first, into each of those profiles, so the tabs open
  * signed in, and its Web Store extensions are installed again in each.
  */
 import { Schema } from "effect"
@@ -61,8 +61,14 @@ export const ArcSpace = Schema.Struct({
 	pinned: Schema.Array(ArcItem),
 	/** Its Today tabs (Arc's "unpinned" container), which come over as Today tabs with its pinned ones. */
 	today: Schema.Array(ArcItem),
+	/** IDs in ArcLibrary.favorites. Absent for older files without profile assignments. */
+	favoriteIds: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type ArcSpace = typeof ArcSpace.Type
+
+/** Whether a space brings any tab: pinned, Today, or (when Favorites come too) its Arc profile's Favorites. */
+export const arcSpaceHasTabs = (space: ArcSpace, favorites: boolean) =>
+	space.pinned.length > 0 || space.today.length > 0 || (favorites && (space.favoriteIds?.length ?? 0) > 0)
 
 /** An extension Arc installed from the Chrome Web Store, which Bark can install from there too. */
 export const ArcExtension = Schema.Struct({

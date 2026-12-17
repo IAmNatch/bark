@@ -235,7 +235,7 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 						})
 						.on("click", AppMessage.ClickedPinnedExtension({ id: e.id }))
 						.children(
-							h.img.attrs({ alt: "", ...(e.icon !== undefined && { src: e.icon }) }),
+							e.icon !== undefined ? h.img.attrs({ src: e.icon, alt: "" }) : Icon(h, "puzzle"),
 							e.badge !== undefined &&
 								h.span
 									.class("extension-badge")

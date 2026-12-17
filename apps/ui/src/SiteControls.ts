@@ -2,7 +2,7 @@
  * The site controls, after Arc's: a popover under the address bar's sliders button with what can be done
  * to the page (share, copy its link, take its picture, inspect it), the extensions, what the site is
  * allowed, and whether the connection is secure. Its Boost section changes the site for the user, as
- * Arc's Boosts do: a switch turns the site's boost off and on, chips pick its font, colours and tint, Zap
+ * Arc's Boosts do: a switch turns the site's boost off and on, chips pick its font, Zap
  * picks elements on the page to hide, and Code opens the boost's CSS and JavaScript in the popover.
  *
  * It is drawn in the overlay's view, over the page (`apps/shell/src/browser.ts`), while `BrowserState.overlay` is `SiteControls`; a press outside it or
@@ -15,15 +15,11 @@
 import {
 	runnableExtensions,
 	actionAvailable,
-	BOOST_COLORS,
 	BOOST_FONTS,
-	BOOST_TINTS,
 	type Boost,
 	type BoostChange,
-	BoostColors,
 	BoostFont,
 	BoostId,
-	BoostTint,
 	BrowserState,
 	hasOverlay,
 	type Extension,
@@ -85,8 +81,6 @@ const SiteControlsMessage = UiSchema.TaggedEnum({
 	ClickedCreateBoost: {},
 	ClickedBoostSwitch: {},
 	ClickedBoostFont: { font: BoostFont },
-	ClickedBoostColors: { colors: BoostColors },
-	ClickedBoostTint: { tint: BoostTint },
 	ClickedZap: {},
 	ClickedRestoreZapped: {},
 	ClickedEditCode: {},
@@ -180,22 +174,29 @@ const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
 }
 
 const ExtensionTile = (h: H, extension: Extension) =>
-	h.div.class("site-extension").children(
-		h.button
-			.class("site-tile")
-			.attrs({ "aria-label": extension.name, title: extension.name })
-			.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
-			.children(h.img.attrs({ alt: "" })),
-		h.button
-			.class("site-pin", extension.pinned && "pinned")
-			.attrs({
-				"aria-label": `Show ${extension.name} in the Address Bar`,
-				"aria-pressed": ariaFlag(extension.pinned),
-				title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
-			})
-			.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
-			.children(Icon(h, "pin")),
-	)
+	h.div
+		.key(extension.id)
+		.class("site-extension")
+		.children(
+			h.button
+				.class("site-tile")
+				.attrs({ "aria-label": extension.name, title: extension.name })
+				.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
+				.children(
+					extension.icon !== undefined
+						? h.img.attrs({ src: extension.icon, alt: "" })
+						: Icon(h, "puzzle"),
+				),
+			h.button
+				.class("site-pin", extension.pinned && "pinned")
+				.attrs({
+					"aria-label": `Show ${extension.name} in the Address Bar`,
+					"aria-pressed": ariaFlag(extension.pinned),
+					title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
+				})
+				.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
+				.children(Icon(h, "pin")),
+		)
 
 const Extensions = (h: H, browser: BrowserState) =>
 	h.section.children(
@@ -366,88 +367,28 @@ const FONT_LABELS = {
 	Rounded: "Rounded",
 } satisfies Record<BoostFont, string>
 
-const COLORS_LABELS = {
-	Original: "Original",
-	Dark: "Dark",
-	Grayscale: "Grey",
-	Sepia: "Sepia",
-} satisfies Record<BoostColors, string>
-
-/** A choice among a few, drawn as one chip: what it is called, and the class and text of what it shows. */
-interface Chip {
-	readonly name: string
-	readonly look: ReadonlyArray<string>
-	readonly text: string
-}
-
-/** A row of chips, one per choice, the boost's own one pressed. */
-const Chips = <A extends string>(
-	h: H,
-	label: string,
-	choices: ReadonlyArray<A>,
-	chosen: A,
-	chip: (choice: A) => Chip,
-	message: (choice: A) => SiteControlsMessage,
-) =>
-	h.div.class("boost-setting").children(
-		h.span.class("boost-setting-label").children(label),
-		h.div
-			.class("boost-chips")
-			.attrs({ role: "group", "aria-label": label })
-			.children(
-				choices.map((choice) => {
-					const { name, look, text } = chip(choice)
-					return h.button
-						.class("boost-chip", choice === chosen && "chosen")
-						.attrs({
-							"aria-label": name,
-							"aria-pressed": ariaFlag(choice === chosen),
-							title: name,
-						})
-						.on("click", message(choice))
-						.children(h.span.class(...look).children(text))
-				}),
-			),
-	)
-
 /** A boost whose switch is off still shows its settings, dimmed, so it can be turned back on as it was. */
 const BoostSettings = (h: H, boost: Boost) =>
 	h.div.class("boost-settings", !boost.enabled && "off").children(
-		Chips(
-			h,
-			"Font",
-			BOOST_FONTS,
-			boost.font,
-			(font) => ({
-				name: FONT_LABELS[font],
-				look: ["boost-font", `font-${font.toLowerCase()}`],
-				text: "Aa",
-			}),
-			(font) => SiteControlsMessage.ClickedBoostFont({ font }),
-		),
-		Chips(
-			h,
-			"Colours",
-			BOOST_COLORS,
-			boost.colors,
-			(colors) => ({
-				name: COLORS_LABELS[colors],
-				look: ["boost-colors", `colors-${colors.toLowerCase()}`],
-				text: COLORS_LABELS[colors],
-			}),
-			(colors) => SiteControlsMessage.ClickedBoostColors({ colors }),
-		),
-		Chips(
-			h,
-			"Tint",
-			BOOST_TINTS,
-			boost.tint,
-			(tint) => ({
-				name: tint === "None" ? "No Tint" : tint,
-				look: ["boost-swatch", `tint-${tint.toLowerCase()}`],
-				text: "",
-			}),
-			(tint) => SiteControlsMessage.ClickedBoostTint({ tint }),
+		h.div.class("boost-setting").children(
+			h.span.class("boost-setting-label").children("Font"),
+			h.div
+				.class("boost-chips")
+				.attrs({ role: "group", "aria-label": "Font" })
+				.children(
+					BOOST_FONTS.map((font) => {
+						const name = FONT_LABELS[font]
+						return h.button
+							.class("boost-chip", font === boost.font && "chosen")
+							.attrs({
+								"aria-label": name,
+								"aria-pressed": ariaFlag(font === boost.font),
+								title: name,
+							})
+							.on("click", SiteControlsMessage.ClickedBoostFont({ font }))
+							.children(h.span.class("boost-font", `font-${font.toLowerCase()}`).children("Aa"))
+					}),
+				),
 		),
 	)
 
@@ -725,14 +666,6 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		// Picking a setting on a boost that is off turns it on, as that is what picking it asks to see.
 		ClickedBoostFont: ($, { font }) => {
 			const save = saveBoost($.model, { font, enabled: true })
-			return save === null ? $.model : $.run(save)
-		},
-		ClickedBoostColors: ($, { colors }) => {
-			const save = saveBoost($.model, { colors, enabled: true })
-			return save === null ? $.model : $.run(save)
-		},
-		ClickedBoostTint: ($, { tint }) => {
-			const save = saveBoost($.model, { tint, enabled: true })
 			return save === null ? $.model : $.run(save)
 		},
 		ClickedZap: ($) => $.run(send(ShellCommand.cases.ZapElements.make({}))),

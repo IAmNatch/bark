@@ -16,13 +16,15 @@ over what is ticked, in this order:
 - Extensions Arc installed from the Chrome Web Store, installed again from there into Bark.
   Chromium runs them all and WebKit runs a [supported subset](extensions.md). A host without Chromium
   (`Extensions` in `HostFeature`) lists none and leaves Arc's extensions where they are.
-- Arc's Favorites as Favorites in the profile on screen, and each chosen space's pinned tabs as Pinned in a
-  profile of its own (`spaceHomes` in `apps/shell/src/arc.ts`): a space matching an existing profile's name
-  joins it, the first unmatched space goes into the profile on screen, and each remaining space creates a
-  new profile carrying its Arc name, emoji and theme. Tabs keep their folders (nested ones too), collapsed
+- Each chosen space gets the Favorites of its Arc profile and its own pinned tabs. Two spaces sharing
+  an Arc profile get separate copies of the same Favorites. A space with only Favorites can come over
+  too. Picking Favorites alone, or reading an older file without space profiles, puts the Favorites in
+  the profile on screen. Favorites take precedence over pinned tabs with the same URL.
+- A space matching an existing profile's name joins it. The first unmatched space uses the profile on
+  screen if it is still free. Each remaining space creates a profile with its Arc name, emoji or triangle
+  symbol and theme. Tabs keep their folders (nested ones too), collapsed
   by default as in Arc, after what is already pinned; URLs a profile already has are skipped, and a folder
-  none of whose tabs came over is not made. Cookies (and extensions, where they run) are installed into every target profile.
-  Arc's live folders are left out.
+  none of whose tabs came over is not made. Arc's live folders are left out.
 - Each chosen space's Today tabs as Today tabs of the same profile, asleep, after the profile's own and in
   Arc's order. A space with only Today tabs can be chosen too. A Today tab whose address the profile
   already has (its pinned tabs included) is skipped, and so is one whose address is in the profile's
@@ -58,6 +60,11 @@ over what is ticked, in this order:
   nothing in Bark), and what would run as a page Bark never chose to load (`data:`, `javascript:`,
   `view-source:`, `chrome:` and `devtools:` pages, Bark's own `bark:` ones).
 
+Only Favorites follow Arc profile assignments. Sign-ins and extensions still come from Arc's Default
+profile. If selected, they go to the destinations of spaces with pinned or Today tabs, or to the current
+profile when importing neither. A newly created Favorites-only profile receives neither.
+Leave those options off when you want to keep a custom Arc profile's sign-ins separate.
+
 The import keeps running if the sheet is closed; opening it again shows its progress.
 
 ## Importing from Chrome
@@ -78,11 +85,13 @@ history, and the user picks one, with its bookmarks, its history or both. Nothin
   bookmark files (`BOOKMARK_FILES`): `Bookmarks`, and `AccountBookmarks`, where Chrome keeps the bookmarks
   of a profile signed in to a Google account while `Bookmarks` stays empty. A bookmark file that is there
   but cannot be read is not counted as none: the sheet shows the Bookmarks card greyed out with why.
-- **History** joins the profile's own (`mergeHistory` in `packages/protocol/src/history.ts`), so the
-  palette suggests and completes the sites the user visits from the first day: the 5,000 pages visited
-  last, each with its visit count. A page Bark knows keeps its title, and takes the later visit and the
-  higher count of the two. The profile's keyword engines (`Web Data`) come with it, as site search
-  keywords (`docs/palette.md`).
+- **History** brings individual visits from the selected Chromium profile into the active Bark profile's
+  visit journal. Pick Arc here for its history. Bark matches the source browser, profile directory, visit
+  ID, address and microsecond timestamp. Two visits to one page stay separate. A URL without any surviving
+  visit rows contributes its last known time. The palette suggests and completes the 5,000 pages visited
+  last from the first day; View History (⌘Y on Mac) searches the whole journal. Hidden and internal entries
+  require Include hidden. Only web links can be opened from this list. The profile's keyword engines
+  (`Web Data`) come with it, as site search keywords (`docs/palette.md`).
 
 Importing again adds only what is new: bookmarks go in the folders an earlier import made, and the history
 merges to the same thing. Chrome keeps `History` and `Favicons` as SQLite databases it locks while it runs,

@@ -54,9 +54,7 @@ round. While the override is active on a light page, Bark also attaches to cross
 frames (such as 1Password's inline menus) match its scheme; when a page already draws itself dark, those frames
 are left alone too. The row is the site's setting: a page the call failed for (its renderer gone) is told again
 at its next load. WebKit has no such mode, so a WebKit page (in a site that opens in WebKit) and a page that is
-no site's have no Dark Mode row; a boost's Dark colours (a filter over the page) work in both engines. A boost's
-Dark colours on a site also drawn dark undo each other more or less (a dark page inverted is light again), so
-use one or the other.
+no site's have no Dark Mode row.
 
 What stays light:
 

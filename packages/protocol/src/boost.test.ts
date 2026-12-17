@@ -70,7 +70,7 @@ describe("isBoostableHost", () => {
 describe("changedBoost", () => {
 	it("sets what the change gives and keeps the rest", () => {
 		const before = { ...boostOf("example.com"), css: "p {}", js: "run()" }
-		expect(changedBoost(before, { js: "", tint: "Sky" })).toEqual({ ...before, js: "", tint: "Sky" })
+		expect(changedBoost(before, { js: "", font: "Serif" })).toEqual({ ...before, js: "", font: "Serif" })
 	})
 })
 

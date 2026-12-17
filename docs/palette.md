@@ -120,15 +120,27 @@ button, opening its popup under its row when clicked and under the field on Retu
 
 ## History and closed tabs
 
-Each profile keeps its browsing history in `history.json`: every web page (`http:` and `https:`) it
-visited, once each, with its title, icon and last visit, newest first, up to 5,000. A page that
-rewrites its address in place (`history.replaceState`, as a map or a video's time does) stays one entry. Typing in the palette
-finds them under History, below the open tabs, leaving out pages a tab is already on. The history is not
-part of `BrowserState`, which agents read too: the shell sends it on a channel of its own
+**Archive → View History** (⌘Y on Mac, Ctrl+Y elsewhere) shows visits grouped by local date. Search by
+title, domain or URL. Enter either date or both as `YYYY-MM-DD`. Use Older or Newer to move through 80
+visits at a time.
+Open a web result in a new tab or remove a single visit. Include hidden shows hidden and internal rows from
+an import. Imported local file and internal addresses are read-only.
+
+Each ordinary profile has its own local SQLite journal in `visits.sqlite`. It keeps each visit until you
+remove it or clear history. Replacing the current address in place updates that visit. On first use, Bark
+preserves the last known time and visit count for each address in the old cache. Those records appear as
+Legacy. The old cache cannot supply times of earlier visits. An exact imported visit replaces a matching
+legacy record. Private profiles do not open a journal.
+
+The palette uses `history.json` for the latest 5,000 web addresses, once each, with its title, icon and
+last visit, newest first. Typing in the palette finds them under History, below the open tabs, leaving out
+pages a tab is already on. Only the trusted overlay receives history pages. Neither the journal nor the
+cache goes into browser state for agents: the shell sends the cache on a channel of its own
 (`Channel.history`) to the palette's view alone, while the palette is open and only when it changed. It is
 written at most every two seconds, and at once when the browser quits. Inline (`data:`) icons are not
-kept. ⌥⌘⌫ on a highlighted History row deletes that page from the history at once, as Arc's Delete
-Suggestion does; on any other row it does nothing.
+kept. Search terms and visit URLs are excluded from usage events. The journal stays on this device.
+⌥⌘⌫ on a highlighted History row deletes that page from the cache and every visit to it from the journal at
+once, as Arc's Delete Suggestion does; on any other row it does nothing.
 
 **Clear Browsing Data…** (⇧⌘⌫, the Bark menu or the palette) opens Settings ▸ Privacy, which clears the
 active profile's browsing: its history from the last hour, today, the last 7 days or all time; cookies and

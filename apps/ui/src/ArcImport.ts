@@ -19,6 +19,7 @@ import {
 	type ArcLibrary,
 	type ArcSelection,
 	type ArcSpace,
+	arcSpaceHasTabs,
 	BrowserState,
 	hasOverlay,
 	ShellCommand,
@@ -38,7 +39,6 @@ import {
 	plural,
 	selectionOf,
 	signInsOf,
-	spaceTabsOf,
 	skippedLineOf,
 	STEP_LINES,
 } from "./arc-library.ts"
@@ -174,7 +174,11 @@ const glowOf = (model: ArcImportModel, library: ArcLibrary | null) => {
 		library === null
 			? []
 			: library.spaces
-					.filter((space) => spaceTabsOf(space) > 0 && !model.leftSpaces.includes(space.id))
+					.filter(
+						(space) =>
+							arcSpaceHasTabs(space, !model.leftFavorites) &&
+							!model.leftSpaces.includes(space.id),
+					)
 					.flatMap((space) => space.colors.filter((color) => HEX_COLOR.test(color)).slice(0, 2))
 	return [...new Set(chosen), ...BARK_COLORS].slice(0, 4)
 }
@@ -208,7 +212,8 @@ const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<Arc
 		)
 
 const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
-	const empty = spaceTabsOf(space) === 0
+	const empty = !arcSpaceHasTabs(space, !model.leftFavorites)
+	const favorites = model.leftFavorites ? 0 : (space.favoriteIds?.length ?? 0)
 	const colors = colorsOf(space)
 	const folders = folderCountOf(space)
 	const paper = colors.ink === DARK_INK ? "white" : "black"
@@ -247,6 +252,7 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
 										space.today.length > 0
 											? plural(space.today.length, "Today tab", "Today tabs")
 											: "",
+										favorites > 0 ? plural(favorites, "favorite", "favorites") : "",
 									]
 										.filter((part) => part !== "")
 										.join(" · "),

@@ -94,21 +94,18 @@ export {
 	ArcLibrary,
 	ArcSelection,
 	ArcSpace,
+	arcSpaceHasTabs,
 	ArcSplitPane,
 } from "./arc.ts"
 export {
-	BOOST_COLORS,
 	BOOST_FONTS,
-	BOOST_TINTS,
 	Boost,
 	BoostChange,
 	changedBoost,
-	BoostColors,
 	boostFor,
 	BoostFont,
 	boostHostOf,
 	BoostId,
-	BoostTint,
 	emptyBoost,
 	isBoostableHost,
 } from "./boost.ts"
@@ -192,6 +189,9 @@ export {
 } from "./link-preview.ts"
 export { SIDE_PANEL_HEADER_HEIGHT, SIDE_PANEL_WIDTH, SidePanel } from "./side-panel.ts"
 export {
+	VISITS_PER_PAGE,
+	VisitFilter,
+	VisitPage,
 	describeVisit,
 	forgetPage,
 	History,
@@ -239,6 +239,7 @@ export {
 	normalSizes,
 	paneSpans,
 	type Span,
+	todayBelow,
 	SPLIT_GAP,
 	SplitId,
 	SplitOrientation,

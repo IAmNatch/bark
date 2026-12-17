@@ -9,6 +9,7 @@ import { ArchiveAfter, ArchivedTabId, LittleArcArchiveAfter } from "./archive.ts
 import { MemorySaver } from "./memory-saver.ts"
 import { ShortcutPriority } from "./key-bindings.ts"
 import { ThemeMode } from "./color.ts"
+import { VisitFilter } from "./history.ts"
 import { ProfileIcon, ProfileId } from "./profile.ts"
 import { ArcSelection } from "./arc.ts"
 import { ChromiumSelection } from "./chromium.ts"
@@ -365,6 +366,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	DismissMenu: { menu: MenuId },
 	/** Opens the archived tab again as a Today tab, selected, and takes it out of the Archive. */
 	RestoreArchivedTab: { id: ArchivedTabId },
+	/** Asks for a page of the profile's visits that match `filter`, for the History sheet. */
+	QueryVisits: { profile: ProfileId, request: Schema.Int, filter: VisitFilter },
+	/** Forgets one visit, then sends the page of visits again. */
+	ForgetVisit: { profile: ProfileId, id: Schema.Int, request: Schema.Int, filter: VisitFilter },
 	/** Takes the tab out of the Archive for good. */
 	ForgetArchivedTab: { id: ArchivedTabId },
 	/** Sets how long the active profile's Today tabs may go unseen before they are archived. */

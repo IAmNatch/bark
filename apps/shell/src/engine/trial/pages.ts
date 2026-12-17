@@ -293,6 +293,43 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 })
 
 /**
+ * A passkey sign-in in Chromium fails at once rather than asking for Chrome's dialog, which cannot show in a
+ * Bark window and stops Chromium (`webauthn-page.ts`): a page of the check site (`address`) at `localhost`, a secure origin
+ * WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a phone, as Google's "Complete
+ * sign-in using your passkey" does, and the site is told `NotAllowedError` well before its timeout. The tab
+ * is closed after.
+ */
+export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address: string) {
+	const browser = yield* Browser
+	const url = address.replace("//127.0.0.1:", "//localhost:")
+	const front = browser.activeTabId()
+	const tab = browser.openTab(url, true, "Today")
+	const page = browser.contentsOf(tab)
+	if (!page) return yield* Effect.die("The tab to check passkeys in has no page")
+	yield* Effect.sync(() => page.url() === url && !page.isLoading()).pipe(
+		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
+		Effect.timeout("10 seconds"),
+	)
+	const id = "new Uint8Array(16)"
+	const said = yield* page
+		.run(
+			`(async()=>{const t=performance.now();try{await navigator.credentials.get({publicKey:{challenge:${id},rpId:"localhost",allowCredentials:[{type:"public-key",id:${id},transports:["internal","hybrid"]}],userVerification:"required",timeout:60000}});return "signed in"}catch(error){return error.name+" after "+Math.round(performance.now()-t)+" ms"}})()`,
+			true,
+		)
+		.pipe(
+			Effect.timeoutOrElse({
+				duration: "5 seconds",
+				orElse: () => Effect.succeed("no answer in 5 seconds"),
+			}),
+		)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
+	if (front !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: front }))
+	if (typeof said !== "string" || !said.startsWith("NotAllowedError "))
+		return yield* Effect.die("A passkey sign-in in Chromium said " + String(said))
+	console.log("A passkey sign-in in Chromium was refused at once:", said)
+})
+
+/**
  * A site whose Widevine fails is offered WebKit (`widevine-page.ts`), with both engines in the window: a tab
  * of the check site's player (`CHECK_WIDEVINE`), in Chromium, plays Clear Key, which the run watches as
  * Widevine. A player that gives up asks nothing; a refused licence asks, and moves nothing until answered.

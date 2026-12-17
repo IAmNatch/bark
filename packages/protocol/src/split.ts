@@ -160,3 +160,26 @@ export const clearedToday = <T extends { readonly id: TabId; readonly zone: TabZ
 		splits.find((split) => activeTabId !== null && split.tabs.includes(activeTabId))?.tabs ?? front
 	return tabs.filter((tab) => tab.zone === "Today" && !kept.includes(tab.id))
 }
+
+/**
+ * The Today tabs below the tab's row, as Arc's Archive Tabs Below takes them. A split of Today tabs draws
+ * on its earliest member's row, so every pane of that split shares that row: the rest of the tab's split
+ * stays, another split whose row is above it stays, and none are returned for a Favorite or Pinned tab.
+ */
+export const todayBelow = <T extends { readonly id: TabId; readonly zone: TabZone }>(
+	tabs: ReadonlyArray<T>,
+	splits: ReadonlyArray<Split>,
+	id: TabId,
+): ReadonlyArray<T> => {
+	const today = tabs.filter((tab) => tab.zone === "Today")
+	const indexOf = new Map(today.map((tab, index) => [tab.id, index]))
+	if (!indexOf.has(id)) return []
+	const rowOf = (tabId: TabId): number => {
+		const own = indexOf.get(tabId) ?? -1
+		const split = splits.find((each) => each.tabs.includes(tabId))
+		if (split === undefined || !split.tabs.every((member) => indexOf.has(member))) return own
+		return Math.min(...split.tabs.map((member) => indexOf.get(member) ?? own))
+	}
+	const anchor = rowOf(id)
+	return today.filter((tab) => rowOf(tab.id) > anchor)
+}

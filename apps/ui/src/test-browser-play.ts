@@ -40,6 +40,7 @@ const mount = (memory: Memory, chromium: Memory) =>
 					onPaletteMemory: (receive) => memory.onMessage(id, Channel.paletteMemory, receive),
 					onSearchSuggestions: (receive) =>
 						memory.onMessage(id, Channel.searchSuggestions, receive),
+					onVisitPage: (receive) => memory.onMessage(id, Channel.visitPage, receive),
 				})
 			})
 		const app = yield* HtmlPlay.make(App, {}).pipe(
@@ -109,6 +110,7 @@ export const publishUntil = (description: string, ready: () => boolean, attempts
 type PlaySteps<E> = (
 	views: Effect.Success<ReturnType<typeof mount>>,
 	browser: Browser["Service"],
+	root: string,
 ) => Effect.Effect<void, E, TestHost.TestHost>
 
 type PlayOptions<E> = Pick<
@@ -129,12 +131,12 @@ const runSteps =
 		browser: Browser["Service"],
 		memory: Memory,
 		_engine: unknown,
-		_root: string,
+		root: string,
 		_desktop: unknown,
 		chromium: Memory,
 	) =>
 		mount(memory, chromium).pipe(
-			Effect.flatMap((views) => steps(views, browser)),
+			Effect.flatMap((views) => steps(views, browser, root)),
 			Effect.scoped,
 			Effect.provide(overlayHostWith(flush)),
 		)
