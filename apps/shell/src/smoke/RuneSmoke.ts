@@ -710,6 +710,14 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			yield* checkEarlyPopup(opener.url())
 		}
 		browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
+		// A pinned tab's link to another site floats in Peek: the move lands before the click does.
+		yield* until(() => {
+			const state = browser.state()
+			return (
+				state.activeTabId === moved &&
+				state.tabs.some((tab) => tab.id === moved && tab.zone === "Pinned")
+			)
+		})
 		const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
 		yield* opener.run(
 			`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,
