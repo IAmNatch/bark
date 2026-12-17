@@ -124,8 +124,14 @@ export interface ExtensionsContext {
 	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
 	/** Lifecycle of a browser tab exposed to this runtime. */
 	readonly tab: (action: "attach" | "select" | "detach", page: number, window: number) => void
-	/** A page of the profile's, in no window, which the session closes with it. */
-	readonly createView: (extensionPopup?: { extension: string; page: number }) => View
+	/**
+	 * A page of the profile's, in no window, which the session closes with it: an extension's popup, which
+	 * `page` may say is no tab (`popup`) and give a script to run before each document's own (`script`).
+	 */
+	readonly createView: (
+		extensionPopup?: { extension: string; page: number },
+		page?: { readonly script?: string; readonly popup?: boolean },
+	) => View
 	/** Runs what is not waited for, for as long as the session. */
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
 }
@@ -249,6 +255,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 				profile: string,
 				extensionPopup?: { extension: string; page: number },
 				extensionTab = false,
+				page: { readonly script?: string; readonly popup?: boolean } = {},
 			) => {
 				if (!madePage) {
 					madePage = true
@@ -262,6 +269,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 					store: stores.get(profile) ?? null,
 					extensionTab,
 					...(extensionPopup && { extensionPopup }),
+					...page,
 					zooms: zoomsOf(profile),
 					forget: () => owners.get(profile)?.delete(view),
 				})
@@ -389,7 +397,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 										page,
 										window,
 									}),
-								createView: (popup) => create(profile, popup),
+								createView: (popup, page) => create(profile, popup, false, page),
 								runFork,
 							}
 							const extensions = hooks.extensions?.(extensionContext)

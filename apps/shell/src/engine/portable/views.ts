@@ -121,6 +121,9 @@ export interface PortableViewsDefinition {
 			readonly store?: string | null
 			readonly extensionTab?: boolean
 			readonly extensionPopup?: { extension: string; page: number }
+			/** A script the page runs before each document's own, and whether it is no tab (`create`). */
+			readonly script?: string
+			readonly popup?: boolean
 			readonly zooms?: SiteZooms
 			readonly forget?: () => void
 		},
@@ -180,6 +183,8 @@ export class PortableViews extends Context.Service<PortableViews, PortableViewsD
 						store: options.store ?? null,
 						...(options.extensionTab && { extensionTab: true }),
 						...(options.extensionPopup && { extensionPopup: options.extensionPopup }),
+						...(options.script !== undefined && { script: options.script }),
+						...(options.popup === true && { popup: true }),
 					})
 					return entry.view
 				},
