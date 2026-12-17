@@ -332,8 +332,11 @@ export interface LittleArcWindow {
 	toastWait: Fiber.Fiber<void> | undefined
 	/** What hears its page's events while the page is the Little Arc's. */
 	watcher?: Fiber.Fiber<void>
-	/** While it grows into the main window (Open in Bark), what moves it each frame. */
-	growth?: ReturnType<typeof setInterval>
+	/**
+	 * While it grows into the main window (Open in Bark), what moves it each frame (`frames`), interrupted as
+	 * the window closes.
+	 */
+	growth?: Fiber.Fiber<void>
 	/** When it was last in use (opened, focused, left, or its page went somewhere), in ms since the epoch. */
 	lastUsed: number
 	/**

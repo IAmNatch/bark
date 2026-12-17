@@ -28,6 +28,7 @@ import {
 	widevineOffer,
 } from "./site-engines.ts"
 import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
+import { frames, hostFrames } from "./browser/animation.ts"
 import {
 	actionOf,
 	actionOnKeys,
@@ -1063,7 +1064,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const introDeadline = yield* makeTimer
 		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
 		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen())
-		let cancelSidebar: (() => void) | undefined
+		/** The sidebar's slide while it is under way (`animateTabLeft`). */
+		let sidebarSlide: Fiber.Fiber<void> | undefined
 		/** Puts the sidebar's slide under way where it is going, at once. */
 		let finishSidebar: (() => void) | undefined
 		/** The tab whose page is in its own full screen (a video's full screen button), filling the window. */
@@ -2939,8 +2941,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const stopAnimation = () => {
 			finishSidebar = undefined
-			cancelSidebar?.()
-			cancelSidebar = undefined
+			const slide = sidebarSlide
+			sidebarSlide = undefined
+			slide?.interruptUnsafe()
 		}
 
 		/** A reversal starts at the last displayed position, even between display ticks. */
@@ -2967,15 +2970,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				return
 			}
 			finishSidebar = () => move(1)
-			if (desktop.animateSidebar) {
-				cancelSidebar = desktop.animateSidebar(SIDEBAR_ANIMATION_MS, move)
-				return
-			}
-			const start = performance.now()
-			const timer = setInterval(() => {
-				move(Math.min(1, (performance.now() - start) / SIDEBAR_ANIMATION_MS))
-			}, 1000 / 120)
-			cancelSidebar = () => clearInterval(timer)
+			sidebarSlide = runFork(
+				desktop.animateSidebar
+					? hostFrames(desktop.animateSidebar, SIDEBAR_ANIMATION_MS, move)
+					: frames(SIDEBAR_ANIMATION_MS, move),
+			)
 		}
 
 		/** Moves navigation and the address to `place`, clamping `Unified` off macOS. */
@@ -4202,7 +4201,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			Effect.sync(() => {
 				stopAnimation()
 				floatingSidebar.close()
-				for (const little of littleArcs.values()) clearInterval(little.growth)
+				for (const little of littleArcs.values()) little.growth?.interruptUnsafe()
 				for (const owner of sidePanels.keys()) closeSidePanel(owner)
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
 				for (const deadline of unloading.values()) deadline.interruptUnsafe()
@@ -6462,7 +6461,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 										}),
 									Closed: () => {
 										little.toastWait?.interruptUnsafe()
-										clearInterval(little.growth)
+										little.growth?.interruptUnsafe()
 										little.menu?.page.close()
 										// Moved into the main window, the page lives on as a tab; only the toolbar goes.
 										if (current()) {
@@ -6676,14 +6675,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			)
 				return moveLittleArcIntoWindow(little)
 			const from = little.window.contentBounds()
-			const start = performance.now()
-			const growth = setInterval(() => {
-				// Closed meanwhile (`Closed` stops it too), or the browser is going.
-				if (tearingDown() || littleArcs.get(id) !== little || little.view.page.isDestroyed()) {
-					clearInterval(growth)
-					return
-				}
-				const progress = Math.min(1, (performance.now() - start) / LITTLE_ARC_GROW_MS)
+			const gone = () =>
+				tearingDown() || littleArcs.get(id) !== little || little.view.page.isDestroyed()
+			const grow = (progress: number) => {
+				// Closed meanwhile (`Closed` interrupts it too), or the browser is going: the frames stop.
+				if (gone()) return little.growth?.interruptUnsafe()
 				// The main window is read each frame, and so is the tab's left edge: the sidebar may be sliding.
 				const { window: bounds, page } = littleArcGrowth(
 					from,
@@ -6695,11 +6691,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				)
 				little.window.setContentBounds(bounds)
 				little.view.setBounds(page)
-				if (progress < 1) return
-				clearInterval(growth)
-				moveLittleArcIntoWindow(little)
-			}, 1000 / 120)
-			little.growth = growth
+			}
+			little.growth = runFork(
+				frames(LITTLE_ARC_GROW_MS, grow).pipe(
+					Effect.andThen(
+						Effect.sync(() => {
+							if (!gone()) moveLittleArcIntoWindow(little)
+						}),
+					),
+				),
+			)
 		}
 
 		/**
