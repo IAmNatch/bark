@@ -9,13 +9,13 @@ import { LittleArc } from "../LittleArc.ts"
 import { LittleMoveMenu } from "../LittleMoveMenu.ts"
 import { ModWindow } from "../ModWindow.ts"
 import { Overlay } from "../Overlay.ts"
-import { bridgeFrom, ShellBridge, type BarkPreload } from "../ShellBridge.ts"
+import { bridgeFrom, ShellBridge, type DocumentChannels } from "../ShellBridge.ts"
 import { runeHost, type Patch } from "./Host.ts"
 import type { PictureStream } from "./Pictures.ts"
 import type { Launch } from "./Widgets.ts"
 import { offscreenInput } from "./offscreen.ts"
 
-/** What a document says to the shell, as the web UI's preload does over IPC. */
+/** What a document says to the shell, on the channels its `ShellBridge` sends on (`DocumentChannels`). */
 type Outgoing =
 	| [channel: typeof Channel.ready, payload: null]
 	| [channel: typeof Channel.command, payload: typeof ShellCommand.Encoded]
@@ -61,8 +61,8 @@ export function runeDocument(
 ) {
 	let size = { width: 1, height: 1 }
 	let state: BrowserState | null = null
-	let receiveState: Parameters<BarkPreload["onState"]>[0] | undefined
-	let receiveHistory: Parameters<BarkPreload["onHistory"]>[0] | undefined
+	let receiveState: Parameters<DocumentChannels["onState"]>[0] | undefined
+	let receiveHistory: Parameters<DocumentChannels["onHistory"]>[0] | undefined
 	let receivePaletteMemory: ((memory: unknown) => void) | undefined
 	let receiveSuggestions: ((suggested: unknown) => void) | undefined
 	let syncState: ((next: BrowserState) => void) | undefined
@@ -70,7 +70,7 @@ export function runeDocument(
 		{
 			ready: () => send(Channel.ready, null),
 			send: (payload) => send(Channel.command, payload),
-			// The passphrase stays out of the commands, as the preload's own message does.
+			// The passphrase stays out of the commands: a sync request is its own message.
 			sync: (request) => send(Channel.sync, request),
 			onState: (listener) => {
 				receiveState = listener
