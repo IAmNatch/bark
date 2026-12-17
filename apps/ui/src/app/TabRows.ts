@@ -275,7 +275,7 @@ export const SharedFavoriteTile = (
 	count: number,
 	pane: Pane,
 	owner: string,
-	local: TabId | undefined,
+	local: Tab | undefined,
 ) => {
 	const tone = iconTone(tab.tint)
 	const label = `${titleOf(tab)} — Shared from ${owner}`
@@ -285,8 +285,10 @@ export const SharedFavoriteTile = (
 		.key(tab.id)
 		.class(
 			"favorite",
-			local !== undefined && local === pane.activeTabId && "active",
+			local !== undefined && local.id === pane.activeTabId && "active",
 			pane.lifted.includes(tab.id) && "lifted",
+			local !== undefined && drivenOf(pane, local) && "driven",
+			local?.loading === true && "loading",
 			tab.tint !== null && "tinted",
 			tone === "Light" && "icon-light",
 			tone === "Dark" && "icon-dark",
@@ -295,9 +297,16 @@ export const SharedFavoriteTile = (
 		.draggable({ [SHARED_DRAG]: tab.id }, { effectAllowed: "move" })
 		.on("dragstart", AppMessage.StartedDraggingSharedFavorite({ id: tab.id }))
 		.on("dragend", AppMessage.EndedDragging())
+		.on("mouseup", ({ button }) =>
+			button === 1 && local !== undefined ? AppMessage.MiddleClickedTab({ id: local.id }) : undefined,
+		)
+		.on("contextmenu", ({ x, y }) => AppMessage.RightClickedTab({ id: tab.id, x, y }), {
+			preventDefault: true,
+		})
 		.dropTarget({ accepts: [TAB_DRAG, SHARED_DRAG], dropEffect: "move" })
 		.on("dragover", (box) => AppMessage.DraggedOver({ slot: slot(box) }))
 		.on("drop", (box) => droppedOn(box.data, slot(box)))
+		.attr("data-tab", local?.id ?? tab.id)
 	return (tab.tint ? tinted(tile, [tab.tint]) : tile).children(
 		h.button
 			.class(NativeClass.favoriteSelect)
@@ -305,7 +314,7 @@ export const SharedFavoriteTile = (
 			.attrs({
 				title: label,
 				"aria-label": label,
-				"aria-current": local !== undefined && local === pane.shownTabId ? "page" : undefined,
+				"aria-current": local !== undefined && local.id === pane.shownTabId ? "page" : undefined,
 			})
 			.on("click", AppMessage.ClickedSharedFavorite({ id: tab.id }))
 			.children(Favicon(h, tab)),

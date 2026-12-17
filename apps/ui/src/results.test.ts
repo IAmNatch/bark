@@ -9,6 +9,7 @@ import {
 	MAX_HISTORY,
 	ONE_PASSWORD_MOD,
 	PRESET_THEMES,
+	ProfileId,
 	SplitId,
 	type Tab,
 	TabId,
@@ -832,6 +833,49 @@ describe("the command bar's scopes, dedupe and ranking", () => {
 		expect(labels("dark", "Commands", { ...state, overlay: { _tag: "Palette", mode: "Split" } })).toEqual(
 			[],
 		)
+	})
+
+	it("includes unopened shared Favorites in Open Tabs, without duplicating opened ones or leaking into Split or Private", () => {
+		const remote: Tab = {
+			...tab("remote", "Linear", "https://linear.app/"),
+			zone: "Favorite",
+			favoriteKey: "fav-linear",
+		}
+		const workProfile = {
+			...browser.profiles[0]!,
+			id: ProfileId.make("work"),
+			name: "Work",
+			tabs: [remote],
+		}
+		const sharedState: BrowserState = {
+			...browser,
+			shareFavorites: true,
+			sharedFavoriteOrder: [remote.id],
+			profiles: [...browser.profiles, workProfile],
+		}
+		expect(labels("linear", "Open Tabs", sharedState)).toEqual(["Linear"])
+		expect(labels("", "Open Tabs", sharedState)).toContain("Linear")
+		// Once opened locally in this profile, the local tab stands in for it with no duplicate row.
+		const opened: Tab = {
+			...tab("local-linear", "Linear", "https://linear.app/"),
+			zone: "Favorite",
+			sharedFrom: "fav-linear",
+		}
+		expect(
+			labels("linear", "Open Tabs", { ...sharedState, tabs: [...sharedState.tabs, opened] }),
+		).toEqual(["Linear"])
+		// Split mode and Private profiles do not offer shared Favorites.
+		expect(
+			labels("linear", "Open Tabs", {
+				...sharedState,
+				overlay: { _tag: "Palette", mode: "Split" },
+			}),
+		).toEqual([])
+		const privateState: BrowserState = {
+			...sharedState,
+			profiles: [{ ...browser.profiles[0]!, private: true }, workProfile],
+		}
+		expect(labels("linear", "Open Tabs", privateState)).toEqual([])
 	})
 })
 

@@ -807,13 +807,90 @@ describe("Browser on the portable host", () => {
 			)
 		})
 
-		it("leaves removing it to its own profile", () =>
+		it("leaves removing and pinning it out of ToggleFavorite and TogglePin", () =>
 			withShared((browser, { remote, open, active }) =>
 				Effect.sync(() => {
 					open()
 					browser.runUserAction("ToggleFavorite", "Ui")
+					browser.runUserAction("TogglePin", "Ui")
 					expect(active()).toMatchObject({ zone: "Favorite", url: urlOf("remote") })
 					expect(browser.state().sharedFavoriteOrder).toEqual([remote])
+				}),
+			))
+
+		it("appends new Favorites across profiles at the end in the order they were added", () =>
+			withShared((browser, { remote }) =>
+				Effect.sync(() => {
+					const second = browser.state().activeProfileId
+					const first = browser.state().profiles.find((each) => each.id !== second)!.id
+					const addedInSecond = browser.openTab(urlOf("second-new"), true, "Favorite")
+					browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+					const addedInFirst = browser.openTab(urlOf("first-new"), true, "Favorite")
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote, addedInSecond, addedInFirst])
+				}),
+			))
+
+		it("shows a context menu on another profile's Favorite for switching, renaming, closing and removing", () =>
+			withShared((browser, { remote, open, active }) =>
+				Effect.gen(function* () {
+					const second = browser.state().activeProfileId
+					const first = browser.state().profiles.find((each) => each.id !== second)!
+					const menuOf = () => {
+						browser.run(ShellCommand.cases.ShowTabMenu.make({ id: remote, x: 20, y: 20 }))
+						const menu = browser.state().menu
+						if (menu === null) throw new Error("Expected Tab menu")
+						return menu
+					}
+					const choose = (label: string) => {
+						const menu = menuOf()
+						const item = menu.items.find((each) => each._tag === "Action" && each.label === label)
+						if (item?._tag !== "Action") throw new Error(`Missing menu item ${label}`)
+						browser.run(ShellCommand.cases.ChooseMenuItem.make({ menu: menu.id, item: item.id }))
+					}
+					const beforeOpen = menuOf()
+					expect(
+						beforeOpen.items.map((each) => (each._tag === "Separator" ? "---" : each.label)),
+					).toEqual([
+						`Shared from ${first.name}`,
+						`Open in ${first.name}`,
+						`Remove from ${first.name}’s Favorites`,
+						"Rename Tab…",
+						"---",
+						"Copy Link",
+						"Duplicate",
+					])
+					// Open in owning profile switches profiles and selects the original Favorite.
+					choose(`Open in ${first.name}`)
+					expect(browser.state().activeProfileId).toBe(first.id)
+					expect(browser.state().activeTabId).toBe(remote)
+					// Back in the second profile, open the shared Favorite and rename it inline.
+					browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+					browser.openTab(urlOf("today"), true, "Today")
+					open()
+					const local = active()!.id
+					choose("Rename Tab…")
+					expect(browser.state().renamingTab).toBe(remote)
+					browser.run(ShellCommand.cases.RenameTab.make({ id: remote, name: "Shared Home" }))
+					expect(
+						browser
+							.state()
+							.profiles.find((each) => each.id === first.id)
+							?.tabs.find((tab) => tab.id === remote)?.name,
+					).toBe("Shared Home")
+					// While the local copy is awake, Close Tab appears and puts it to sleep.
+					choose("Close Tab")
+					while (browser.state().activeTabId === local) yield* Effect.sleep(1)
+					expect(browser.state().tabs.find((tab) => tab.id === local)?.asleep).toBe(true)
+					// Removing from the owner's Favorites moves the original to Today and releases the local page to Today.
+					choose(`Remove from ${first.name}’s Favorites`)
+					expect(browser.state().sharedFavoriteOrder).toEqual([])
+					expect(browser.state().tabs.find((tab) => tab.id === local)?.zone).toBe("Today")
+					expect(
+						browser
+							.state()
+							.profiles.find((each) => each.id === first.id)
+							?.tabs.find((tab) => tab.id === remote)?.zone,
+					).toBe("Today")
 				}),
 			))
 

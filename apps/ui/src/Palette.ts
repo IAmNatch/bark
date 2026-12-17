@@ -395,7 +395,9 @@ const commandFor = (item: PaletteItem, browser: BrowserState, split: boolean): S
 					ShellCommand.cases.SplitWithTab.make({ id: target.id, side: "Right" }),
 				),
 				Match.whenOr("NewTab", "CurrentTab", "LittleArc", null, () =>
-					ShellCommand.cases.SelectTab.make({ id: target.id }),
+					browser.tabs.some((each) => each.id === target.id)
+						? ShellCommand.cases.SelectTab.make({ id: target.id })
+						: ShellCommand.cases.OpenSharedFavorite.make({ id: target.id }),
 				),
 				Match.exhaustive,
 			),

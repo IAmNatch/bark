@@ -429,10 +429,12 @@ describe("actionAvailable", () => {
 		expect(actionAvailable("NextTab", browser([tab("a", {})], shared))).toBe(true)
 	})
 
-	it("leaves another profile's Favorite to that profile to remove", () => {
+	it("leaves another profile's Favorite out of ToggleFavorite and TogglePin", () => {
 		const own = tab("a", { zone: "Favorite" })
 		expect(actionAvailable("ToggleFavorite", browser([own], {}))).toBe(true)
+		expect(actionAvailable("TogglePin", browser([own], {}))).toBe(true)
 		expect(actionAvailable("ToggleFavorite", browser([{ ...own, sharedFrom: "key" }], {}))).toBe(false)
+		expect(actionAvailable("TogglePin", browser([{ ...own, sharedFrom: "key" }], {}))).toBe(false)
 	})
 })
 

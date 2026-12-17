@@ -352,10 +352,10 @@ it("keeps the same Favorite order across profiles after sharing is re-enabled", 
 			expect(order()).toEqual(["youtube.example"])
 			share(true)
 			yield* publish
-			expect(order()).toEqual(["youtube.example", "google.example"])
+			expect(order()).toEqual(["google.example", "youtube.example"])
 			browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
 			yield* publish
-			expect(order()).toEqual(["youtube.example", "google.example"])
+			expect(order()).toEqual(["google.example", "youtube.example"])
 		}),
 	))
 
@@ -453,6 +453,50 @@ it("returns a borrowed Today tab on disable and ignores stale drops from other p
 			yield* publish
 			expect(browser.state().activeTabId).toBe(borrowed)
 			expect(browser.state().tabs).toHaveLength(2)
+		}),
+	))
+
+it("switches to an unopened shared Favorite from the palette, renames it from its menu and sleeps it on middle-click", () =>
+	withBrowserPlay(({ app, play }, browser) =>
+		Effect.gen(function* () {
+			const first = browser.state().activeProfileId
+			const remote = browser.openTab("https://linear.example/", true, "Favorite")
+			browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+			browser.runUserAction("NewProfile", "Ui")
+			while (browser.state().activeProfileId === first) yield* publish
+			const second = browser.state().activeProfileId
+			const today = browser.openTab("https://today.example/", true, "Today")
+			yield* publish
+			// Search for the unopened shared Favorite in the palette and switch to it.
+			browser.runUserAction("NewTab", "Ui")
+			yield* publish
+			yield* play.type(HtmlLocator.role("combobox"), "linear")
+			yield* publish
+			yield* play.click(HtmlLocator.role("option", { name: /linear\.example/ }))
+			yield* publish
+			expect(browser.state().activeProfileId).toBe(second)
+			const local = browser.state().activeTabId!
+			expect(local).not.toBe(remote)
+			expect(browser.state().tabs.find((tab) => tab.id === local)?.url).toBe("https://linear.example/")
+			// Middle-clicking the shared Favorite tile puts its local page to sleep and returns to Today.
+			const sharedRow = Locator.inside(
+				Locator.attr("class", "profile-pane active"),
+				Locator.attr("data-tab", local),
+			)
+			yield* app.fire(sharedRow, "mouseup", { button: 1 })
+			while (browser.state().activeTabId !== today) yield* publish
+			expect(browser.state().tabs.find((tab) => tab.id === local)?.asleep).toBe(true)
+			// Right-clicking the shared Favorite opens its menu and renames it inline under the grid.
+			yield* app.fire(sharedRow, "contextmenu", { x: 24, y: 24 })
+			yield* publish
+			yield* play.click(HtmlLocator.role("menuitem", { name: "Rename Tab…" }))
+			yield* publish
+			const input = HtmlLocator.role("textbox", { name: "Tab Name" })
+			yield* app.expect(input).toExist()
+			yield* app.type(input, "Linear")
+			yield* app.fire(input, "keydown", { key: "Enter" })
+			yield* publish
+			yield* app.expect(HtmlLocator.role("button", { name: /^Linear — Shared from / })).toExist()
 		}),
 	))
 

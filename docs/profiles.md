@@ -38,9 +38,11 @@ off and back on, and a Favorite you move meanwhile keeps its new place among its
 appear at the end unless you drop them in a specific position. A Pinned or Today tab carried over from
 another profile and dropped in the grid moves to this one, after Bark asks.
 
-Hover over a shared Favorite to see its profile. Clicking it opens the page in the highlighted tile
-with your current profile’s sign-in, at the page the Favorite is pinned to. Closing that page puts it to
-sleep, as any Favorite’s. Rename or remove it in its original profile. Turning sharing off
+Hover over a shared Favorite to see its profile. Clicking it — or choosing it in the command palette — opens
+the page in the highlighted tile with your current profile’s sign-in, at the page the Favorite is pinned to.
+Closing or middle-clicking that page puts it to sleep, as any Favorite’s. Right-click another profile’s tile
+to open it in its owning profile, rename or remove it from that profile’s Favorites, copy or duplicate its
+link, return to its pinned URL, or close its page here. Turning sharing off
 leaves only each profile’s own Favorites. Pages opened just for sharing close, and existing tabs reused
 from Today return there. Removing a Favorite keeps the pages other profiles opened from it, as Today tabs.
 Sharing is off by default and never includes Private profiles.

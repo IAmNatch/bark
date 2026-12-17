@@ -2227,9 +2227,17 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 			const local =
 				(match && tabs.get(match.id)) ??
-				addTab(profile, "Favorite", { url: page.url, title: page.title, favicon: page.favicon })
-			local.shared = { from, returnToToday: match !== undefined }
-			if (match) moveWithin(profile, [local.id], "Favorite", Infinity)
+				addTab(
+					profile,
+					"Favorite",
+					{ url: page.url, title: page.title, favicon: page.favicon },
+					Infinity,
+					{ from, returnToToday: false },
+				)
+			if (match) {
+				local.shared = { from, returnToToday: true }
+				moveWithin(profile, [local.id], "Favorite", Infinity)
+			}
 			select(local.id)
 			if (replaced !== null)
 				pressedChoice = {
@@ -2358,7 +2366,10 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			isShown: (id) => isShown(id),
 			select: (id) => select(id),
 			move: (id, zone, index) => move(id, zone, index),
+			moveWithin: (owner, ids, zone, index) => moveWithin(owner, ids, zone, index),
 			moveAcross: (ids, target, land) => moveAcross(ids, target, land),
+			goToPinnedPage: (id) => goToPinnedPage(id),
+			sharesFavorites,
 			movePinnedTab: (id, folder, index) => pinnedFolders.moveTab(id, folder, index),
 			createFolder: pinnedFolders.create,
 			folderOwner: pinnedFolders.ownerOf,
@@ -3886,12 +3897,14 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			zone: TabZone,
 			page: SleepingTab,
 			index = zone === "Today" ? 0 : Infinity,
+			shared?: OpenTab["shared"],
 		): OpenTab => {
 			lastTabId += 1
 			const id = TabId.make(String(lastTabId))
 			const open: OpenTab = {
 				id,
 				profile: owner,
+				...(shared !== undefined && { shared }),
 				engine: tabEngines.forAddress(owner, page.url),
 				switching: null,
 				signInSource: null,
@@ -5105,6 +5118,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
+		/** Set once saved tabs finish restoring at launch, so startup does not rewrite `favoriteOrder`. */
+		let restored = false
 		/**
 		 * Starts a profile: its session with the Chrome user agent, its extensions host and the Chrome Web
 		 * Store, its site permissions, and what it `saved`. Its tabs are opened by the caller, and `ready`
@@ -5220,18 +5235,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				publish()
 			})
 			owner = {
-				// A Favorite leaves its zone in many ways (moved, closed, grouped, synced), and all of them pass
-				// here. Adding and restoring tabs take none out.
+				// A Favorite leaves or enters its zone in many ways (added, moved, closed, grouped, synced), and all
+				// of them pass here.
 				dispatch: (action) => {
 					const before = store.state.order
 					const changed = store.dispatch(action)
-					if (before === store.state.order || action._tag === "Insert" || action._tag === "Restore")
-						return changed
-					for (const row of before) {
-						const open = row.zone === "Favorite" ? tabs.get(row.id) : undefined
-						if (!open || placeOf(row.id)?.zone === "Favorite") continue
-						if (open.shared) delete open.shared
-						else if (open.favoriteKey) releaseShared(open.favoriteKey)
+					if (before === store.state.order || action._tag === "Restore") return changed
+					if (action._tag !== "Insert") {
+						for (const row of before) {
+							const open = row.zone === "Favorite" ? tabs.get(row.id) : undefined
+							if (!open || placeOf(row.id)?.zone === "Favorite") continue
+							if (open.shared) delete open.shared
+							else if (open.favoriteKey) releaseShared(open.favoriteKey)
+						}
+					}
+					if (restored && !owner.private && prefs().shareFavorites) {
+						const wasFavorite = new Set(
+							before.flatMap((row) => (row.zone === "Favorite" ? [row.id] : [])),
+						)
+						const saved = prefs().favoriteOrder ?? []
+						const added: Array<string> = []
+						for (const row of store.state.order) {
+							if (row.zone !== "Favorite" || wasFavorite.has(row.id)) continue
+							const open = tabs.get(row.id)
+							if (!open || open.shared) continue
+							if (open.favoriteKey !== undefined && saved.includes(open.favoriteKey)) continue
+							added.push(favoriteKeyOf(open))
+						}
+						if (added.length > 0) changeLayout({ favoriteOrder: [...saved, ...added] })
 					}
 					return changed
 				},
@@ -5861,6 +5892,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else publish()
 		}
 		tabPersistence.finishRestoring()
+		restored = true
 		// The files are written apart, so a crash can leave pages whose sharing or original is gone.
 		if (prefs().shareFavorites) {
 			const originals = new Set(sharedGrid().map((open) => open.favoriteKey))
@@ -5990,8 +6022,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const toggleActiveZone = (zone: TabZone) => {
 			const placed = profile.activeTabId === null ? undefined : placeOf(profile.activeTabId)
-			const owner = placed === undefined ? undefined : tabs.get(placed.id)?.profile
-			if (placed === undefined || owner === undefined) return
+			const open = placed === undefined ? undefined : tabs.get(placed.id)
+			const owner = open?.profile
+			if (placed === undefined || open === undefined || owner === undefined || open.shared) return
 			const target = placed.zone === zone ? "Today" : zone
 			const back = leftPlaces.get(placed.id)
 			const lead = splitWith(placed.id)?.tabs[0] ?? placed.id

@@ -73,6 +73,10 @@ export const keptSearchEngine = (engine: SearchEngine): SearchEngine | undefined
 	return { _tag: "Custom", template: engine.template.trim() }
 }
 
+const sameOrder = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
+	a === b ||
+	(a !== undefined && b !== undefined && a.length === b.length && a.every((each, i) => each === b[i]))
+
 const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.sidebarWidth === b.sidebarWidth &&
 	a.sidebarVisible === b.sidebarVisible &&
@@ -80,7 +84,7 @@ const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.windowOpacity === b.windowOpacity &&
 	a.confirmQuit === b.confirmQuit &&
 	a.shareFavorites === b.shareFavorites &&
-	a.favoriteOrder === b.favoriteOrder &&
+	sameOrder(a.favoriteOrder, b.favoriteOrder) &&
 	a.memorySaver === b.memorySaver &&
 	a.betaUpdates === b.betaUpdates &&
 	sameSearchEngine(a.searchEngine, b.searchEngine) &&

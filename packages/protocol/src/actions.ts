@@ -197,7 +197,6 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"ViewSource",
 				"Print",
 				"TakeScreenshot",
-				"TogglePin",
 				"PictureInPicture",
 				"OpenDevTools",
 				"FindInPage",
@@ -277,8 +276,13 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				() => state.sidebarVisible && state.sidebarWidth !== SIDEBAR_WIDTH,
 			),
 			Match.whenOr("RecentTab", "RecentTabBackward", () => tab !== undefined && state.tabs.length > 1),
-			// Another profile's Favorite is removed in that profile.
-			Match.when("ToggleFavorite", () => tab !== undefined && tab.sharedFrom === undefined),
+			// Another profile's Favorite stays in the shared grid: neither pinning nor un-favoriting it detaches the
+			// shadow page here.
+			Match.whenOr(
+				"TogglePin",
+				"ToggleFavorite",
+				() => tab !== undefined && tab.sharedFrom === undefined,
+			),
 			// One per profile: a second would show the same pull requests.
 			Match.when(
 				"NewPullRequestsFolder",

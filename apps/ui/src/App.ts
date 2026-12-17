@@ -72,6 +72,7 @@ import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { startResize, stepResize } from "./sidebar-resize.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
+import { sharedGrid, sharesGrid } from "./favorites-grid.ts"
 import { activeTab, titleOf } from "./tabs.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
 import {
@@ -383,22 +384,6 @@ const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
 	)
 }
 
-/** Whether `profile` shows every regular profile's Favorites, in the one grid they share. */
-const sharesGrid = (browser: BrowserState, profile: Profile) => browser.shareFavorites && !profile.private
-
-/** Every regular profile's Favorites in the order they share, each with the profile it is from. */
-const sharedGrid = (browser: BrowserState) => {
-	const sources = new Map<TabId, { tab: Tab; owner: Profile }>()
-	for (const owner of browser.profiles) {
-		if (owner.private) continue
-		const rows = owner.id === browser.activeProfileId ? browser.tabs : owner.tabs
-		for (const tab of rows)
-			if (tab.zone === "Favorite" && !tab.sharedFrom) sources.set(tab.id, { tab, owner })
-	}
-	const order = browser.sharedFavoriteOrder ?? [...sources.keys()]
-	return order.flatMap((id) => sources.get(id) ?? [])
-}
-
 /** The Favorites the active profile's grid shows: its own, or every regular profile's while they are shared. */
 const gridShown = (browser: BrowserState): ReadonlyArray<Tab> => {
 	const active = browser.profiles.find((each) => each.id === browser.activeProfileId)
@@ -666,7 +651,7 @@ const sharedTiles = (
 	grid.map(({ tab, owner }, index) => {
 		if (owner.id === profile.id) return FavoriteTile(h, tab, index, grid.length, pane)
 		const local = favorites.find((each) => each.sharedFrom && each.sharedFrom === tab.favoriteKey)
-		return SharedFavoriteTile(h, tab, index, grid.length, pane, owner.name, local?.id)
+		return SharedFavoriteTile(h, tab, index, grid.length, pane, owner.name, local)
 	})
 
 /**
@@ -743,12 +728,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 		Math.abs(offset) <= 1 && model.browser !== null && sharesGrid(model.browser, profile)
 			? sharedGrid(model.browser)
 			: null
-	const room = roomFor(model, active, grid?.map(({ tab }) => tab) ?? favorites)
+	const shownFavorites = grid?.map(({ tab }) => tab) ?? favorites
+	const room = roomFor(model, active, shownFavorites)
 	const tilePane = room === null ? pane : { ...pane, dropSlot: null }
 	const tiles =
 		grid === null
 			? favorites.map((each, index) => FavoriteTile(h, each, index, favorites.length, tilePane))
 			: sharedTiles(h, grid, profile, allFavorites, tilePane)
+	const tileCount = tiles.length
 	if (room !== null)
 		tiles.splice(room, 0, FavoriteGap(h, DropSlot.cases.Zone.make({ zone: "Favorite", index: room })))
 	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
@@ -763,7 +750,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 					h.div
 						.key("favorites")
 						.class(NativeClass.favoritesZone, tiles.length === 0 && NativeClass.empty),
-					DropSlot.cases.Zone.make({ zone: "Favorite", index: tiles.length }),
+					DropSlot.cases.Zone.make({ zone: "Favorite", index: tileCount }),
 				).children(
 					tiles.length === 0
 						? h.span.class("zone-hint").children("Drop here to add to Favorites")
@@ -782,7 +769,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 								.children(tiles),
 				),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.
-			favorites
+			shownFavorites
 				.filter((each) => each.id === pane.renamingTab)
 				.map((each) =>
 					h.div
