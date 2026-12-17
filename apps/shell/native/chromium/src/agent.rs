@@ -15,7 +15,7 @@ pub(crate) struct AgentDialog {
 
 thread_local! {
     /// The pages an agent drives (`watch`), each with the dialogs that wait for it.
-    pub(crate) static DRIVEN: RefCell<HashMap<i64, Vec<AgentDialog>>> = RefCell::new(HashMap::new());
+    static DRIVEN: RefCell<HashMap<i64, Vec<AgentDialog>>> = RefCell::new(HashMap::new());
 }
 
 pub(crate) fn driven(id: i64) -> bool {

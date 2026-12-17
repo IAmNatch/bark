@@ -50,7 +50,7 @@ pub(crate) const ISOLATED_WORLD: &str = "bark-isolated";
 thread_local! {
     /// Each page's execution contexts of Bark's isolated world, as Chromium says they come and go: the
     /// only ones whose call of the isolated world's binding is heard.
-    pub(crate) static ISOLATED_CONTEXTS: RefCell<HashMap<i64, HashSet<i64>>> = RefCell::default();
+    static ISOLATED_CONTEXTS: RefCell<HashMap<i64, HashSet<i64>>> = RefCell::default();
 }
 
 /// Hears what Chromium says of page `id`'s execution contexts, to know its isolated world's.
@@ -197,7 +197,7 @@ pub(crate) fn isolated_said(id: i64, said: &str) {
 /// The scripts every page's documents run for Bark's ad and tracker blocking, in the page's world and in
 /// Bark's own (`page-script.ts`), each "" for none: one pair for the process, whichever thread the shell's
 /// command came in on.
-pub(crate) static BLOCKING_SCRIPTS: std::sync::Mutex<(String, String)> =
+static BLOCKING_SCRIPTS: std::sync::Mutex<(String, String)> =
     std::sync::Mutex::new((String::new(), String::new()));
 
 /// The world the hiding script runs in: the page's own scripts see none of its rules.

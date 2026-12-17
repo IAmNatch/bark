@@ -174,10 +174,10 @@ pub(crate) const SECURITY_COMPONENTS_EVERY_MS: i64 = 5 * 3600 * 1000;
 pub(crate) const SECURITY_COMPONENTS_RETRY_MS: i64 = 30 * 60 * 1000;
 
 /// Whether the security components have been started, which Widevine's request does once it is done.
-pub(crate) static SECURITY_STARTED: AtomicBool = AtomicBool::new(false);
+static SECURITY_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Whether a request of this round of the security components failed.
-pub(crate) static SECURITY_FAILED: AtomicBool = AtomicBool::new(false);
+static SECURITY_FAILED: AtomicBool = AtomicBool::new(false);
 
 /// Starts the security components once, after Widevine's request: one request at a time to the updater.
 pub(crate) fn start_security_components() {
