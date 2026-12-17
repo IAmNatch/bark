@@ -31,6 +31,7 @@ import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
 import { frames, hostFrames } from "./browser/animation.ts"
 import { makeCells } from "./browser/cell.ts"
 import { makeGroups } from "./browser/groups.ts"
+import { makeToast, TOAST_MS } from "./browser/toast.ts"
 import {
 	actionOf,
 	actionOnKeys,
@@ -539,8 +540,6 @@ const CLEAR_BACKGROUND = "#00000000"
 const SPLIT_LINK_GAP_MS = 1_000
 
 /** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
-const TOAST_MS = 2000
-const TOAST_EXIT_MS = 200
 /** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
 const FEEDBACK_SCREENSHOT_WIDTH = 1600
 /**
@@ -832,7 +831,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							pressing = null
 						}
 						// The press the toast asked for is done: it no longer says to press again.
-						if (toast?.kind === "PressAgain" && toast.keys === key) hideToast()
+						if (toasts.current()?.kind === "PressAgain" && toasts.current()?.keys === key)
+							hideToast()
 					},
 				})
 			if (role === "main") {
@@ -1039,6 +1039,20 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const introduces = !savedIntro.read(yield* storage.load(introFile, savedIntro.readable))
 		if (introduces) write(introFile, savedIntro.write({ played: true }))
+		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
+		const cell = makeCells(() => publish())
+		/** The toast (`browser/toast.ts`). */
+		const toasts = makeToast({
+			cell,
+			timer: yield* makeTimer,
+			overlayOpen: () => overlay !== null,
+			fitted: () => overlayFits === "Toast",
+			fit: () => fitToast(),
+			layout: () => layout(),
+		})
+		const showToast = toasts.show
+		const showZoom = toasts.showZoom
+		const hideToast = toasts.hide
 		let overlay: Overlay | null = introduces ? Overlay.cases.Intro.make({ onboarding: true }) : null
 		/** Set from an overlay's close until its view is off the page: the UI is animating it away. */
 		let overlayExiting = false
@@ -1052,18 +1066,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let overlayFits: "Window" | "FindBar" | "Toast" | "LinkPreview" = "Window"
 		/** Whether the overlay's view took the keyboard as it opened: a peek, or the prompt, leaves it. */
 		let overlayKeyboard = false
-		/**
-		 * The toast to show (`Toast`), from when a shortcut asks for it until it has shown long enough. It
-		 * waits while an overlay animates away (Copy URL picked in the palette), and shows once that is over.
-		 */
-		let toast: Toast | null = null
-		/** The toast is animating away in the overlay view (`hideToast`), which stays fitted around it. */
-		let toastExiting = false
-		let lastToastId = 0
-		/** Whether the last toast was the zoom readout, which sits in the tab's top right corner, not its foot. */
-		let toastInCorner = false
-		/** Hides the toast once it has shown long enough, then lowers its view once its exit is over. */
-		const toastTimer = yield* makeTimer
 		/**
 		 * The find bar's search while it is open: the tab it searches, the text it last searched for (empty
 		 * before the first), and Chromium's id for that request, whose `found-in-page` answers count.
@@ -1201,8 +1203,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Without it, every download goes ahead.
 		 */
 		let admitDownload: ((contents: Page) => Effect.Effect<boolean>) | null = null
-		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
-		const cell = makeCells(() => publish())
 		/** The tab groups (`browser/groups.ts`). */
 		const groups = makeGroups({
 			cell,
@@ -1809,7 +1809,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			keyBindings,
 			recordingShortcut: recording,
 			darkenInDarkAppearance: prefs.darkenInDarkAppearance,
-			toast: overlayFits === "Toast" ? toast : null,
+			toast: overlayFits === "Toast" ? toasts.current() : null,
 			platform: desktop.platform,
 			revealLabel: desktop.revealLabel,
 			windowButtons: windowButtonsOf({
@@ -1879,7 +1879,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Whether the preview has its place: on macOS the host draws it beside its toasts; elsewhere the
 		 * overlay view draws it, which a toast has while it shows and while it goes.
 		 */
-		const linkPreviewRoom = () => desktop.nativeToasts || (toast === null && overlayFits !== "Toast")
+		const linkPreviewRoom = () =>
+			desktop.nativeToasts || (toasts.current() === null && overlayFits !== "Toast")
 		/** Whether the pointer can be over a link in the tab: the tab on screen, showing its page. */
 		const linkTabShown = (id: TabId) => {
 			const open = tabs.get(id)
@@ -2816,7 +2817,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					linkPreview: linkPreviewShown,
 					splitDrop: Overlay.guards.SplitDrop(overlay),
 					findTab: finding?.tab ?? null,
-					cornerToast: toastInCorner,
+					cornerToast: toasts.inCorner(),
 					left: tabLeft,
 					addressBar: prefs.addressBar,
 					square: squarePage(window.isFullScreen(), prefs.sidebarVisible),
@@ -3450,8 +3451,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayKeyboard = focus
 			overlayFits = find ? "FindBar" : "Window"
 			// A toast showing gives the view up to the overlay, and goes.
-			toast = null
-			toastExiting = false
+			toasts.drop()
 
 			layout()
 			if (focus) overlayView.page.focus()
@@ -3478,9 +3478,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * host that draws neither itself, the link preview has the view while there is no toast.
 		 */
 		const fitToast = () => {
-			if (tearingDown() || overlay !== null || overlayExiting || toastExiting) return
+			if (tearingDown() || overlay !== null || overlayExiting || toasts.exiting()) return
 			const fits =
-				toast !== null
+				toasts.current() !== null
 					? "Toast"
 					: !desktop.nativeToasts && linkHover !== null && linkFromShown(linkHover.tab)
 						? "LinkPreview"
@@ -3491,55 +3491,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 			layout()
 			publish()
-		}
-
-		/**
-		 * Says what a shortcut did, in a toast at the bottom of the page (`Toast`); `words` fill in a shortcut's
-		 * keys and action, or how many tabs Pause All Media paused.
-		 */
-		const showToast = (kind: ToastKind, words: Pick<Toast, "keys" | "title" | "count"> = {}) => {
-			// An open overlay says what it did itself (the site controls' Copy Link turns to Copied).
-			if (overlay !== null) return
-			lastToastId += 1
-			toast = { id: lastToastId, kind, ...words }
-			placeToast(false)
-		}
-
-		/**
-		 * Shows the page's zoom in the tab's top right corner, as Arc does. Pressed again while it shows, the
-		 * readout keeps its place (and its id, so it does not rise again) and only its number changes.
-		 */
-		const showZoom = (zoom: number) => {
-			if (overlay !== null) return
-			if (toast?.kind !== "Zoomed") lastToastId += 1
-			toast = { id: lastToastId, kind: "Zoomed", zoom }
-			placeToast(true)
-		}
-
-		const placeToast = (inCorner: boolean) => {
-			toastExiting = false
-			const moved = toastInCorner !== inCorner
-			toastInCorner = inCorner
-			toastTimer.restart(TOAST_MS, Effect.sync(hideToast))
-			fitToast()
-			// Already fitted to a toast in the other place, the view moves to this one's.
-			if (moved && overlayFits === "Toast") layout()
-		}
-
-		/** The toast leaves; its view stays fitted around it while it animates away. */
-		const hideToast = () => {
-			toast = null
-			if (overlayFits !== "Toast") return
-			// Until it has gone, the view is the toast's: a link hovered meanwhile waits for it.
-			toastExiting = true
-			publish()
-			toastTimer.restart(
-				TOAST_EXIT_MS,
-				Effect.sync(() => {
-					toastExiting = false
-					fitToast()
-				}),
-			)
 		}
 
 		/**
@@ -6676,8 +6627,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** Says what was done in a Little Arc, in its toolbar, for as long as the main window's toast shows. */
 		const showLittleArcToast = (little: LittleArcWindow, kind: ToastKind) => {
-			lastToastId += 1
-			little.toast = { id: lastToastId, kind }
+			little.toast = { id: toasts.nextId(), kind }
 			publish()
 			// A later toast keeps its own time.
 			little.toastWait?.interruptUnsafe()
