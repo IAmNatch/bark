@@ -416,6 +416,7 @@ import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } fro
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
 import { makeSwitcher } from "./browser/switcher.ts"
 import { makeSidePanels } from "./browser/side-panels.ts"
+import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
 import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
@@ -494,12 +495,6 @@ const UNLOAD_DEADLINE_MS = 3_000
 const WAKING_DEADLINE_MS = 4_000
 /** At most one modified click a second from a page (`bark:link`), however many presses it has. */
 const MODIFIED_CLICK_GAP_MS = 1_000
-/**
- * How long after a person's press on a page (`PageEvent.MouseDown`) its link script's click still counts: the
- * script takes a click only within a second of its press (`link-page.ts`), and the click takes a moment
- * more to cross.
- */
-const PRESS_TO_CLICK_MS = 2_000
 /** As long an address as the page's link script sends (`link-page.ts`). */
 const MAX_HOVERED_ADDRESS = 2_048
 /**
@@ -546,16 +541,6 @@ const INTRO_EXIT_DEADLINE_MS = 1500
  * (`StartedIntro`) must not leave the browser without a window: past this it shows anyway.
  */
 const INTRO_START_DEADLINE_MS = 2000
-/** The UI's build draws a Little Arc's toolbar when it is loaded with this and the window's id. */
-const littleArcQuery = (id: LittleArcId) => ({ view: "little", id })
-/** A Little Arc opens small, as Arc's does: a glance at a link, not a second browser. */
-const LITTLE_ARC_WIDTH = 960
-const LITTLE_ARC_HEIGHT = 700
-/**
- * How long a Little Arc takes to grow into the main window on Open in Bark, its page live all the way, so
- * the page arrives at the size it has as a tab rather than being laid out again once it is there.
- */
-const LITTLE_ARC_GROW_MS = 300
 /**
  * What a shortcut does to the page the user is looking at when that is not a tab's: a Little Arc's, or
  * Peek's. Every other action runs on the main window (a Little Arc brings it forward first).
@@ -1293,8 +1278,50 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let menuKeyboard = false
 		let lastMenuId = 0
 		/** The open Little Arc windows. */
-		const littleArcs = new Map<LittleArcId, LittleArcWindow>()
-		let lastLittleArcId = 0
+		/** Little Arcs (`browser/little-arcs.ts`). */
+		const littleArcWindows = makeLittleArcs({
+			tearingDown: () => tearingDown(),
+			clock,
+			runFork,
+			desktop,
+			windowHost,
+			uiHost,
+			window,
+			profiles,
+			publicProfile: () => publicProfile(),
+			shortcutsFor: (role) => shortcutsFor(role),
+			loosePage: (owner) => loosePage(owner),
+			closeLoosePage: (view) => closeLoosePage(view),
+			publish: () => publish(),
+			openLink: (owner, url, activate) => openLink(owner, url, activate),
+			openTab: (owner, url, activate, zone) => openTab(owner, url, activate, zone),
+			addTab: (owner, zone, page) => addTab(owner, zone, page),
+			attach: (open, view) => attach(open, view),
+			select: (id) => select(id),
+			hearPresses: (contents) => void hearPresses(contents),
+			watch: (contents, handle) => watch(contents, handle),
+			linkOpeners,
+			pressedAt,
+			pagePointed,
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			showIn: (target) => showIn(target),
+			tabLeft: () => tabLeft,
+			addressBar: () => prefs.addressBar,
+			nextToastId: () => toasts.nextId(),
+		})
+		const littleArcs = littleArcWindows.windows
+		const {
+			focusedLittleArc,
+			openLittleArc,
+			littleMoveProfiles,
+			showLittleMove,
+			searchLittleMove,
+			moveLittleArc,
+			openLittleArcInWindow,
+			showLittleArcToast,
+			copyLittleArcUrl,
+			navigateLittleArc,
+		} = littleArcWindows
 		const modWindows = new Map<
 			Page,
 			{ window: HostWindow; owner: Profile; id: string; command: string }
@@ -6035,390 +6062,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// The source's own page, if it is awake, loads it: its history and state go on.
 			const page = live(source) ?? wake(source).page
 			page.load(url)
-		}
-
-		/** The Little Arc whose window has the keyboard, if one does. */
-		const focusedLittleArc = () => {
-			const focused = windowHost.focusedWindow()
-			return [...littleArcs.values()].find((little) => little.window === focused)
-		}
-
-		/**
-		 * Opens a link from another app in a Little Arc, as Arc does: a small window of its own, in the
-		 * profile on screen, with a toolbar to go back, copy the link, or move the page into the main window.
-		 */
-		const openLittleArc = (url: string) => {
-			if (tearingDown()) return
-			lastLittleArcId += 1
-			const id = LittleArcId.make(String(lastLittleArcId))
-			// A link from another app is not private: it opens in the profile shown before the Private one.
-			const owner = publicProfile()
-			const littleWindow = windowHost.createWindow({
-				role: "little",
-				shortcuts: shortcutsFor("little"),
-				size: { width: LITTLE_ARC_WIDTH, height: LITTLE_ARC_HEIGHT },
-				minimumSize: { width: 420, height: 320 },
-				center: true,
-				// The green button zooms rather than going full screen: made big, it becomes a tab (below).
-				fullScreenable: false,
-				buttons: { x: 14, y: 13 },
-			})
-			// The toolbar is the whole window, under the page: its colour frames the page as the sidebar's does.
-			const toolbar = uiHost.createUiView("little")
-			const view = loosePage(owner)
-			view.setBorderRadius(8)
-			littleWindow.addView(toolbar)
-			littleWindow.addView(view)
-			const little: LittleArcWindow = {
-				id,
-				owner,
-				window: littleWindow,
-				toolbar,
-				view,
-				favicon: null,
-				toast: null,
-				toastWait: undefined,
-				lastUsed: clock.currentTimeMillisUnsafe(),
-				opened: url,
-				move: null,
-			}
-			littleArcs.set(id, little)
-			const current = () => littleArcs.get(id) === little
-			const place = () => {
-				const { width, height } = littleWindow.contentSize()
-				toolbar.setBounds({ x: 0, y: 0, width, height })
-				// Moved into the main window, the page is laid out there: the window may still be zooming.
-				// Growing into it, the page is laid out by the growth.
-				if (current() && little.growth === undefined)
-					view.setBounds(littleArcPageBounds(width, height, LITTLE_ARC_TOOLBAR_HEIGHT))
-				placeLittleMove(little)
-			}
-			place()
-			littleWindow.onResize(place)
-			runFork(
-				forEachEvent(
-					littleWindow.events,
-					(event) =>
-						Effect.sync(() =>
-							Match.value(event).pipe(
-								Match.tags({
-									Focused: () => void (little.lastUsed = clock.currentTimeMillisUnsafe()),
-									// The "Open in" menu closes as a menu does once its window goes behind another.
-									Blurred: () => {
-										little.lastUsed = clock.currentTimeMillisUnsafe()
-										if (little.move !== null) showLittleMove(id, false)
-									},
-									// As in Arc, a Little Arc made big (the green button, or a double-click on its title
-									// bar) is wanted as a tab: its page moves into the main window. macOS says so from
-									// inside the resize, so the window is closed once that has returned.
-									Maximized: () =>
-										void setImmediate(() => {
-											if (current() && !tearingDown()) openLittleArcInWindow(id)
-										}),
-									Closed: () => {
-										little.toastWait?.interruptUnsafe()
-										little.growth?.interruptUnsafe()
-										little.menu?.page.close()
-										// Moved into the main window, the page lives on as a tab; only the toolbar goes.
-										if (current()) {
-											littleArcs.delete(id)
-											closeLoosePage(view)
-										}
-										toolbar.page.close()
-										publish()
-									},
-								}),
-								Match.orElse(() => undefined),
-							),
-						),
-					"A Little Arc's window event",
-				),
-			)
-
-			const contents = view.page
-			// A ⌘-clicked link opens a tab behind, in the main window, as Arc's Little Arc does.
-			const openFromLittle = (target: string, activate: boolean) => {
-				openLink(owner, target, activate)
-				if (activate) window.focus()
-			}
-			hearPresses(contents)
-			// A click on the page closes the "Open in" menu over it, as a click outside any menu does.
-			watch(contents, (event) =>
-				Effect.sync(() => {
-					if (event._tag === "MouseDown" && current() && little.move !== null)
-						showLittleMove(id, false)
-				}),
-			)
-			linkOpeners.set(contents, {
-				owner,
-				// ⇧ loads the link here, as Arc does; ⌥ and ⌥⌘ open a tab, the main window's to split.
-				open: (target, activate, keys, top) => {
-					if (!current()) return
-					if (keys.shift && top) contents.load(target)
-					else openFromLittle(target, activate)
-				},
-			})
-			/**
-			 * Whether `target` is the link a person just clicked in the Little Arc's top frame: the link the
-			 * pointer is over there (`pagePointed`), with a plain press on the page a moment before, which the
-			 * host says and no script can (`Pressed`). Linux's Chromium says every popup asks for a tab in
-			 * front, so the disposition alone can't say it was a link.
-			 */
-			const clickedThere = (target: string) => {
-				const press = pressedAt.get(contents)
-				const pointed = pagePointed.get(contents)
-				if (press === undefined || pointed === undefined || pointed === "") return false
-				if (clock.currentTimeMillisUnsafe() - press.at > PRESS_TO_CLICK_MS) return false
-				if (press.keys.shift || press.keys.alt || press.keys.meta || press.keys.ctrl) return false
-				if (webAddress(target)?.href !== pointed) return false
-				pressedAt.delete(contents)
-				return true
-			}
-			contents.handle({
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					// A person's click on a link in the top frame that asks for a tab in front (target=_blank)
-					// stays in the Little Arc, which has no tabs: one more window for each would pile up. What a
-					// script opens (a sign-in, a payment's 3-D Secure, "continue in a new tab") and anything from
-					// an iframe opens in the main window, as before, and the page that waits on it stays.
-					if (
-						disposition !== "BackgroundTab" &&
-						littleLoadsInPlace(target, true) &&
-						clickedThere(target)
-					) {
-						contents.load(target)
-						return "Deny"
-					}
-					openFromLittle(target, disposition !== "BackgroundTab")
-					return "Deny"
-				},
-			})
-			// Moved into the main window, the page is the tab's to hear (`attach`).
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() => {
-					if (!current()) return
-					Match.value(event).pipe(
-						Match.tags({
-							StartedLoading: publish,
-							StoppedLoading: publish,
-							TitleChanged: publish,
-							Navigated: () => {
-								little.lastUsed = clock.currentTimeMillisUnsafe()
-								publish()
-							},
-							NavigatedInPage: publish,
-							FaviconsChanged: ({ favicons }) => {
-								little.favicon = favicons[0] ?? null
-								publish()
-							},
-							ContextMenu: ({ request }) => contextMenu(contents, request, owner),
-							Destroyed: () => {
-								if (!littleWindow.isDestroyed()) littleWindow.close()
-							},
-						}),
-						Match.orElse(() => undefined),
-					)
-				}),
-			)
-			little.watcher = watcher
-
-			uiHost.loadUi(toolbar, littleArcQuery(id))
-			contents.load(url)
-			// Like the main window, it stays out of sight for agents' `hidden` and `background` launches.
-			showIn(littleWindow)
-			contents.focus()
-			publish()
-		}
-
-		/** The profiles a Little Arc's page can move to: any but Private, as the sidebar orders them. */
-		const littleMoveProfiles = () =>
-			profiles.filter((each) => !each.private).map((each) => ({ id: each.id, name: each.name }))
-
-		/**
-		 * Lays the "Open in" menu's view over the Little Arc's page at its top right corner, as Arc does,
-		 * as tall as its rows: 46 for the search, then 46 a row up to 350, or 64 for No results. In a Little Arc
-		 * shorter than that, it is as tall as the window lets it be, and its rows scroll.
-		 */
-		const placeLittleMove = (little: LittleArcWindow) => {
-			const { menu, move } = little
-			if (menu === undefined || move === null) return
-			const rows = littleMoveRows(littleMoveProfiles(), little.owner.id, move.search).length
-			const { width, height } = little.window.contentSize()
-			const room = Math.max(LITTLE_MOVE_MENU_HEADER, height - 2 * LITTLE_MOVE_MENU_INSET)
-			menu.setBounds({
-				x: Math.max(0, width - LITTLE_MOVE_MENU_INSET - LITTLE_MOVE_MENU_WIDTH),
-				y: LITTLE_MOVE_MENU_INSET,
-				width: LITTLE_MOVE_MENU_WIDTH,
-				height: Math.min(room, LITTLE_MOVE_MENU_HEADER + littleMoveListHeight(rows)),
-			})
-		}
-
-		/** Opens the Little Arc's "Open in" menu (⇧⌘O, its ⌄) over its page, or closes it. */
-		const showLittleMove = (id: LittleArcId, shown: boolean) => {
-			const little = littleArcs.get(id)
-			if (little === undefined || little.growth !== undefined) return
-			if (!shown) {
-				if (little.move === null) return
-				little.move = null
-				if (little.menu !== undefined) little.window.removeView(little.menu)
-				little.view.page.focus()
-				return publish()
-			}
-			if (little.move !== null) return
-			little.move = { search: "" }
-			if (little.menu === undefined) {
-				little.menu = uiHost.createUiView("littleMenu")
-				uiHost.loadUi(little.menu, { view: "little-menu", id })
-			}
-			// Over the page, which it covers in part.
-			little.window.addView(little.menu)
-			placeLittleMove(little)
-			little.menu.page.focus()
-			publish()
-		}
-
-		const searchLittleMove = (id: LittleArcId, search: string) => {
-			const little = littleArcs.get(id)
-			if (little?.move == null) return
-			little.move = { search }
-			placeLittleMove(little)
-			publish()
-		}
-
-		/**
-		 * Moves a Little Arc's page to a profile from its "Open in" menu. To its own profile, the page moves
-		 * as it is (Open in Bark). Another profile cannot take the page, which holds its own profile's
-		 * cookies: it loads the link anew (`littleMoveAddress`) in a Today tab there, and the Little Arc goes.
-		 */
-		const moveLittleArc = (id: LittleArcId, to: ProfileId) => {
-			const little = littleArcs.get(id)
-			const target = profiles.find((each) => each.id === to && !each.private)
-			if (little === undefined || target === undefined || little.growth !== undefined) return
-			showLittleMove(id, false)
-			if (target === little.owner) return openLittleArcInWindow(id)
-			const contents = little.view.page
-			const alive = !contents.isDestroyed()
-			const shown = alive ? contents.url() : ""
-			const address = littleMoveAddress({
-				opened: little.opened,
-				shown,
-				elsewhere: little.opened !== null && !sameSite(little.opened, shown),
-				wentOn: alive && contents.canGoBack(),
-			})
-			openTab(target, address, true, "Today")
-			window.focus()
-			if (!little.window.isDestroyed()) little.window.close()
-		}
-
-		/**
-		 * Moves a Little Arc's page into the main window as a Today tab, as it is. As in Arc, the Little Arc
-		 * first grows over the main window, its page into the place the tab takes there, so the page shows
-		 * all the way and is already laid out at its new size when it moves. With nothing to grow into (the
-		 * main window hidden, minimized or in a full screen Space of its own), or Reduce Motion on, it moves
-		 * at once.
-		 */
-		const openLittleArcInWindow = (id: LittleArcId) => {
-			const little = littleArcs.get(id)
-			if (little === undefined || little.growth !== undefined || little.view.page.isDestroyed()) return
-			// The page moves as it is; the menu that would have moved it goes.
-			showLittleMove(id, false)
-			if (
-				desktop.prefersReducedMotion() ||
-				!window.isVisible() ||
-				window.isMinimized() ||
-				window.isFullScreen()
-			)
-				return moveLittleArcIntoWindow(little)
-			const from = little.window.contentBounds()
-			const gone = () =>
-				tearingDown() || littleArcs.get(id) !== little || little.view.page.isDestroyed()
-			const grow = (progress: number) => {
-				// Closed meanwhile (`Closed` interrupts it too), or the browser is going: the frames stop.
-				if (gone()) return little.growth?.interruptUnsafe()
-				// The main window is read each frame, and so is the tab's left edge: the sidebar may be sliding.
-				const { window: bounds, page } = littleArcGrowth(
-					from,
-					window.contentBounds(),
-					LITTLE_ARC_TOOLBAR_HEIGHT,
-					tabLeft,
-					pageTopOf(prefs.addressBar),
-					sidebarEasing(progress),
-				)
-				little.window.setContentBounds(bounds)
-				little.view.setBounds(page)
-			}
-			little.growth = runFork(
-				frames(LITTLE_ARC_GROW_MS, grow).pipe(
-					Effect.andThen(
-						Effect.sync(() => {
-							if (!gone()) moveLittleArcIntoWindow(little)
-						}),
-					),
-				),
-			)
-		}
-
-		/**
-		 * Makes a Little Arc's page a Today tab in the main window and closes the Little Arc. The main window
-		 * comes forward with the page on screen before the Little Arc goes, so nothing blank shows between.
-		 */
-		const moveLittleArcIntoWindow = (little: LittleArcWindow) => {
-			if (littleArcs.get(little.id) !== little || little.view.page.isDestroyed()) return
-			littleArcs.delete(little.id)
-			little.watcher?.interruptUnsafe()
-			little.window.removeView(little.view)
-			const contents = little.view.page
-			const open = addTab(little.owner, "Today", {
-				url: contents.url(),
-				title: contents.title(),
-				favicon: little.favicon,
-			})
-			attach(open, little.view)
-			select(open.id)
-			window.show()
-			window.focus()
-			little.window.close()
-		}
-
-		/** Says what was done in a Little Arc, in its toolbar, for as long as the main window's toast shows. */
-		const showLittleArcToast = (little: LittleArcWindow, kind: ToastKind) => {
-			little.toast = { id: toasts.nextId(), kind }
-			publish()
-			// A later toast keeps its own time.
-			little.toastWait?.interruptUnsafe()
-			little.toastWait = runFork(
-				Effect.sleep(TOAST_MS).pipe(
-					Effect.andThen(
-						Effect.sync(() => {
-							little.toastWait = undefined
-							little.toast = null
-							publish()
-						}),
-					),
-				),
-			)
-		}
-
-		/** Copies a Little Arc's address, and says so. */
-		const copyLittleArcUrl = (little: LittleArcWindow, kind: "CopiedUrl" | "CopiedMarkdownUrl") => {
-			const contents = little.view.page
-			if (contents.isDestroyed()) return
-			desktop.writeText(
-				kind === "CopiedUrl" ? contents.url() : markdownLink(contents.title(), contents.url()),
-			)
-			showLittleArcToast(little, kind)
-		}
-
-		const navigateLittleArc = (id: LittleArcId, navigation: LittleArcNavigation) => {
-			const contents = littleArcs.get(id)?.view.page
-			if (contents === undefined || contents.isDestroyed()) return
-			Match.value(navigation).pipe(
-				Match.when("Back", () => contents.goBack()),
-				Match.when("Forward", () => contents.goForward()),
-				Match.when("Reload", () => contents.reload()),
-				Match.exhaustive,
-			)
 		}
 
 		/** What a shortcut does to a page that is not a tab's; `closePage` is what closing it means there. */
