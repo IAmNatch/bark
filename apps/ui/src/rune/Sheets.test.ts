@@ -119,9 +119,9 @@ it("says the Archive is empty under a rule, in the middle of a sheet no taller t
 		const empty = named("archive-empty")[0]
 		expect(empty?.attrs).toMatchObject({ ruleTop: "ink-line", align: "center", color: "ink-muted" })
 		expect(inside(empty)?.[0]?.attrs).toMatchObject({ wrap: "1", centerText: "1" })
-		expect(named("palette").find((sheet) => sheet.attrs.hidden === undefined)?.attrs).not.toHaveProperty(
-			"height",
-		)
+		const sheet = named("palette").find((each) => each.attrs.hidden === undefined)
+		expect(sheet?.attrs.label).toBe("Archive")
+		expect(sheet?.attrs).not.toHaveProperty("height")
 	} finally {
 		doc.dispose()
 	}
