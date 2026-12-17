@@ -294,11 +294,11 @@ struct Tree {
     targets: RefCell<Vec<(Id, Rect)>>,
     revision: usize,
     replay: std::collections::VecDeque<(f64, Patch)>,
-    // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken up.
     // A tab's parts (`matched`) a patch just brought, which may fly in: what they draw outside their
     // box, as the open Favorite's ring, waits for them to land (`pseudo.rs`). Cleared once drawn.
     arrivals: RefCell<Vec<Id>>,
-    // `None` lets the drag go.
+    // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken
+    // up. `None` lets the drag go.
     carries: std::collections::VecDeque<(f64, Option<[f32; 4]>)>,
     moving: Option<motion::Pace>,
     turning: Vec<Id>,
@@ -1142,8 +1142,8 @@ impl Tree {
         el = item.with_motion(el, env.reduced_motion);
         // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
         // change, the new one flies from where it was (`matched`), keeping its contents their size
-        // as it changes shape. A shut folder's still copy of its open row stays where it is.
-        if let Some(tab) = attr("matched").filter(|_| attr("still").is_none()) {
+        // as it changes shape.
+        if let Some(tab) = attr("matched") {
             el = el.matched(format!("tab:{tab}")).matched_crop();
         }
         if attr("clip").is_some() {

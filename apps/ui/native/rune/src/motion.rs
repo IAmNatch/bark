@@ -58,7 +58,6 @@ const EASE_OUT: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
-// `.dl-bar > span`: `width 200ms var(--ease-out)`.
 // The card a drag carries squashes between a row and a Favorite's tile and lands a little past
 // it, as Arc's does: its size, corners and hold on the pointer together, and its icon gliding to
 // the middle.
@@ -68,6 +67,7 @@ const MORPH: Spring = Spring::new(0.42, 0.3);
 const LIFT_ROW: f32 = 1.025;
 const LIFT_TILE: f32 = 1.06;
 const LIFT: Spring = Spring::new(0.34, 0.35);
+// `.dl-bar > span`: `width 200ms var(--ease-out)`.
 pub(super) const PROGRESS: Spring = Spring::new(glide(200.), 0.);
 // `.profile-track`: `transform 460ms cubic-bezier(0.22, 1, 0.36, 1)`, 0.53 of it as a spring.
 const SWIPE: Spring = Spring::new(0.244, 0.);
@@ -1864,4 +1864,3 @@ mod tests {
         }
     }
 }
-

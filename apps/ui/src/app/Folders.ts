@@ -191,6 +191,7 @@ const foldedPane = (pane: Pane): Pane => ({
 	dropSlot: null,
 	renaming: null,
 	renamingTab: null,
+	folded: true,
 })
 
 /** A collapsed folder's active tab, which it still shows under its header, as Arc's does. */
