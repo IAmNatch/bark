@@ -101,7 +101,6 @@ import {
 	type PromptId,
 	type SignInPrompt,
 	nextProfileIcon,
-	nextProfileName,
 	nextProfileTheme,
 	type PermissionSetting,
 	ProfileIcon,
@@ -243,7 +242,6 @@ import {
 	type LittleArcWindow,
 	live,
 	nameOf,
-	NOTHING_SAVED,
 	type OpenTab,
 	pinnedExtensionsFile,
 	privateExtensionsRoot,
@@ -319,7 +317,7 @@ import {
 } from "./permissions.ts"
 import { makePrompts } from "./prompts.ts"
 import { makeSignIns } from "./sign-ins.ts"
-import { agentView, privateProfileId, privateProfileMeta, savedProfilesOf } from "./private.ts"
+import { agentView, savedProfilesOf } from "./private.ts"
 import {
 	encodeSavedProfiles,
 	profileDir,
@@ -392,6 +390,7 @@ import { makeSwitcher } from "./browser/switcher.ts"
 import { makeSidePanels } from "./browser/side-panels.ts"
 import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
 import { makePeeks } from "./browser/peeks.ts"
+import { makeProfileLifecycle } from "./browser/profile-lifecycle.ts"
 import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
@@ -583,9 +582,6 @@ const PUBLISH_INTERVAL_MS = 16
 const CARRY_COOKIES_TIMEOUT = "2 seconds"
 /** How often to resample memory and reconsider background pages. */
 const LIFECYCLE_CHECK_MS = 60 * 1000
-
-/** The longest name a profile can have: past it the bottom bar's tooltips and menus get unwieldy. */
-const PROFILE_NAME_MAX = 40
 
 export class Browser extends Context.Service<Browser>()("bark/Browser", {
 	make: Effect.gen(function* () {
@@ -7361,210 +7357,68 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				),
 			})
 		})
-		/** How many profiles there are but the Private one. */
-		const publicCount = () => profiles.filter((each) => !each.private).length
-		/** One profile is made at a time, so the next one's name, theme and icon follow from it. */
-		const profileStarts = yield* Semaphore.make(1)
-
-		/** A new profile, after the others, in the next theme: on screen at once, with the palette open. */
-		const newProfile = () =>
-			void runFork(
-				Effect.suspend(() =>
-					startProfile({
-						id: ProfileId.make(randomUUID()),
-						name: nextProfileName(profiles.map((each) => each.name)),
-						themeId: nextProfileTheme(profiles.map((each) => each.themeId)),
-						icon: nextProfileIcon(profiles.map((each) => each.icon)),
-					}),
-				).pipe(
-					Effect.map(({ owner, ready }) => {
-						runFork(ready.pipe(Effect.forkIn(owner.scope)))
-						// The window may have started to close while the profile's files were read.
-						if (tearingDown()) return
-						selectProfile(owner)
-						openPalette("NewTab")
-					}),
-					profileStarts.withPermit,
-				),
-			)
-
-		/** The Private profile while it is open; there is one at most. */
-		const privateProfile = () => profiles.find((each) => each.private)
+		/** Profiles coming and going (`browser/profile-lifecycle.ts`). */
+		const profileLifecycle = yield* makeProfileLifecycle({
+			profiles,
+			current: () => profile,
+			publicProfile,
+			userData,
+			start: startProfile,
+			make: makeProfile,
+			runFork,
+			tearingDown,
+			select: selectProfile,
+			openPalette: () => openPalette("NewTab"),
+			overlay: overlays.current,
+			openOverlay,
+			closeOverlay,
+			leave: (target, reopenable) => {
+				for (const { id } of target.order) close(id, reopenable)
+				if (peekCard.current()?.owner === target) closeIfShowing("Peek")
+				sidePanels.close(target)
+				for (const little of Array.from(littleArcs.values()))
+					if (little.owner === target) little.window.close()
+				for (const panel of modWindows.values()) if (panel.owner === target) panel.window.close()
+			},
+			saveProfiles,
+			publish,
+			forgetPrivate: (id) => {
+				downloads.forgetPrivate(id)
+				blocking.forgetPrivate(id)
+			},
+			closeArchive: (id) => archiveStore.close(id),
+			confirmDelete: (target) =>
+				desktop
+					.ask(window, {
+						kind: "Warning",
+						message: `Delete “${target.name}”?`,
+						detail: "Its tabs close, and its cookies, history and extensions are deleted. This cannot be undone.",
+						buttons: ["Delete Profile", "Cancel"],
+						defaultButton: 1,
+						cancelButton: 1,
+					})
+					.pipe(Effect.map((response) => response === 0)),
+			popupMenu,
+			editTheme: () => {
+				if (!Overlay.guards.ThemeEditor(overlays.current())) runFootAction("EditTheme")
+			},
+		})
+		const {
+			publicCount,
+			privateProfile,
+			newProfile,
+			newPrivateProfile,
+			closePrivateProfile,
+			deleteProfile,
+			edit: editProfile,
+			rename: renameProfile,
+			setIcon: setProfileIcon,
+			menu: profileMenu,
+		} = profileLifecycle
+		const profileStarts = profileLifecycle.starts
 
 		/** The Private profile a page or download of `owner`'s belongs to, or `null` for any other. */
 		const privateTo = (owner: Profile) => (owner.private ? owner.id : null)
-
-		/**
-		 * ⇧⌘N: the Private profile, after the others, on screen with the palette open; the one open already
-		 * when there is one. Its directory is sealed before it starts, so nothing can be written there.
-		 */
-		const newPrivateProfile = () => {
-			const open = privateProfile()
-			if (open !== undefined) return selectProfile(open)
-			void runFork(
-				Effect.suspend(() => {
-					// Another ⇧⌘N may have made it while this waited its turn.
-					const made = privateProfile()
-					if (made !== undefined) return Effect.succeed(made)
-					const meta = privateProfileMeta(privateProfileId(randomUUID().slice(0, 8)))
-					storage.seal(profileDir(userData, meta.id))
-					return makeProfile(meta, NOTHING_SAVED, true).pipe(
-						Effect.map(({ owner, ready }) => {
-							runFork(ready.pipe(Effect.forkIn(owner.scope)))
-							return owner
-						}),
-					)
-				}).pipe(
-					Effect.map((owner) => {
-						if (tearingDown()) return
-						selectProfile(owner)
-						openPalette("NewTab")
-					}),
-					profileStarts.withPermit,
-				),
-			)
-		}
-
-		/**
-		 * Takes the profile out of the browser, putting `next` on screen in its place when it is the one on
-		 * screen. Its tabs close, `reopenable` as `close` has it, and its Peek and Little Arcs go too: moved
-		 * into the window later, they would bring it back. Its session's cookies, storage and cache are
-		 * cleared, and its scope closes: Electron keeps the session itself for as long as the app runs, but
-		 * nothing of the browser's listens to it any more.
-		 */
-		const retireProfile = Effect.fn("Browser.retireProfile")(function* (
-			target: Profile,
-			next: Profile | undefined,
-			reopenable: boolean,
-		) {
-			const shown = overlays.current()
-			if (Overlay.guards.EditProfile(shown) && shown.id === target.id) closeOverlay()
-			if (target === profile && next !== undefined) selectProfile(next)
-			for (const { id } of target.order) close(id, reopenable)
-			if (peekCard.current()?.owner === target) closeIfShowing("Peek")
-			sidePanels.close(target)
-			for (const little of Array.from(littleArcs.values()))
-				if (little.owner === target) little.window.close()
-			for (const panel of modWindows.values()) if (panel.owner === target) panel.window.close()
-			profiles.splice(profiles.indexOf(target), 1)
-			saveProfiles()
-			publish()
-			yield* target.session
-				.clearData()
-				.pipe(Effect.catch((error) => Effect.logWarning("Could not clear a profile's data", error)))
-			yield* target.session.clearCache.pipe(
-				Effect.catch((error) => Effect.logWarning("Could not clear a profile's cache", error)),
-			)
-			if (target.private)
-				for (const { id } of target.session.extensions.list()) target.session.extensions.uninstall(id)
-			yield* Scope.close(target.scope, Exit.void)
-		})
-
-		/**
-		 * Closes the Private profile without asking: its tabs, Peek and Little Arcs close, its downloads leave
-		 * the list, and its session's cookies, storage and cache are cleared, though they were only in memory.
-		 * The profile shown before it comes back on screen.
-		 */
-		const closePrivateProfile = Effect.fn("Browser.closePrivateProfile")(function* () {
-			const target = privateProfile()
-			if (target === undefined || tearingDown()) return
-			downloads.forgetPrivate(target.id)
-			blocking.forgetPrivate(target.id)
-			// What it did is not the user's to bring back with ⇧⌘T.
-			yield* retireProfile(target, publicProfile(), false)
-			yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
-		})
-
-		/**
-		 * Deletes the profile after asking: its tabs close, and its cookies, history and extensions are
-		 * gone from disk. The default profile, whose files are the browser's own, stays, and so does the last
-		 * profile but the Private one.
-		 */
-		const deleteProfile = Effect.fn("Browser.deleteProfile")(function* (target: Profile) {
-			if (target.private) return yield* closePrivateProfile()
-			if (target.id === DEFAULT_PROFILE_ID || publicCount() === 1) return
-			const response = yield* desktop.ask(window, {
-				kind: "Warning",
-				message: `Delete “${target.name}”?`,
-				detail: "Its tabs close, and its cookies, history and extensions are deleted. This cannot be undone.",
-				buttons: ["Delete Profile", "Cancel"],
-				defaultButton: 1,
-				cancelButton: 1,
-			})
-			if (response !== 0 || !profiles.includes(target) || tearingDown()) return
-			const at = profiles.indexOf(target)
-			archiveStore.close(target.id)
-			yield* retireProfile(target, profiles[at - 1] ?? profiles[at + 1], true)
-			yield* storage.removeDirectory(target.dir)
-		})
-
-		/** Opens the profile's name and icon editor over its icon at `x`, `y` in the bottom bar. */
-		const editProfile = (id: ProfileId, x: number, y: number) => {
-			// The Private profile is always called Private, with its own icon.
-			if (profileOf(id)?.private !== false) return
-			openOverlay(Overlay.cases.EditProfile.make({ id, anchor: { x, y, width: 0, height: 0 } }))
-		}
-
-		const renameProfile = (id: ProfileId, name: string) => {
-			const target = profileOf(id)
-			const trimmed = name.trim().slice(0, PROFILE_NAME_MAX)
-			if (target === undefined || target.private || trimmed === "" || trimmed === target.name) return
-			target.name = trimmed
-			saveProfiles()
-			publish()
-		}
-
-		const setProfileIcon = (id: ProfileId, icon: ProfileIcon) => {
-			const target = profileOf(id)
-			if (target === undefined || target.private) return
-			target.icon = icon
-			saveProfiles()
-			publish()
-		}
-
-		/** A profile's own menu, from a right click on its icon: its icon and theme, and deleting it. */
-		const profileMenu = (id: ProfileId, x: number, y: number) => {
-			const target = profileOf(id)
-			if (target === undefined) return
-			if (target.private)
-				return popupMenu(
-					"Profile",
-					[
-						MenuItem.Header({ label: target.name }),
-						MenuItem.Separator(),
-						MenuItem.Action({
-							label: "Close Private Profile",
-							run: () => void runFork(closePrivateProfile()),
-						}),
-					],
-					x,
-					y,
-				)
-			popupMenu(
-				"Profile",
-				[
-					MenuItem.Header({ label: target.name }),
-					MenuItem.Separator(),
-					MenuItem.Action({ label: "Edit Name and Icon…", run: () => editProfile(id, x, y) }),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Edit Theme…",
-						run: () => {
-							selectProfile(target)
-							if (!Overlay.guards.ThemeEditor(overlays.current())) runFootAction("EditTheme")
-						},
-					}),
-					MenuItem.Separator(),
-					MenuItem.Action({
-						label: "Delete Profile…",
-						enabled: target.id !== DEFAULT_PROFILE_ID && publicCount() > 1,
-						run: () => void runFork(deleteProfile(target)),
-					}),
-				],
-				x,
-				y,
-			)
-		}
 
 		// An adaptive theme follows the system's light and dark mode, and so does Bark's own icon once it is a
 		// picture in the Dock (`dockIconFile`).
