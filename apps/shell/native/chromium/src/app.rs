@@ -135,6 +135,12 @@ pub(crate) const DISABLED_FEATURES: &[&str] = &[
     "MediaRouter",
     // Autofill's form-type queries to Google.
     "AutofillServerCommunication",
+    // Chrome's built-in AI on the device (Gemini Nano), whose models Bark never downloads: its service
+    // was still started to rate the Mac's performance, and on a Mac with no backend for it failed and
+    // stayed (`on_device_model.mojom.OnDeviceModelService`).
+    "OptimizationGuideModelExecution",
+    "LogOnDeviceMetricsOnStartup",
+    "OnDeviceModelFetchPerformanceClassEveryStartup",
     // `AperitifHelpers` would run Chromium's processes from helper apps of another set of names ("bark-rune
     // Helper (Aperitif …)") than the ones CEF lays out and Bark.app has, which link the framework at launch
     // rather than load it (docs/rune-chromium.md, "Memory").
