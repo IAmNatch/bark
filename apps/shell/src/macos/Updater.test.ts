@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { spawn, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { INSTALL_SCRIPT } from "./Updater.ts"
@@ -25,8 +25,9 @@ const install = (bark: number, update: string, app: string, held?: { dir: string
 }
 
 /**
- * An old app whose native executable stands in as `--hold` does: it says its process and what it was asked
- * in the folder, and stays until it is ended. Its arguments name the old app, as the real one's do.
+ * An old app whose native executable stands in as `--hold` does: it writes `held` in the folder and stays
+ * until that goes, saying its process and what it was asked beside the folder, which outlives it. Its
+ * arguments name the old app, as the real one's do.
  */
 const appWithStandIn = (root: string) => {
 	const app = join(root, "Applications", "Bark.app")
@@ -34,20 +35,30 @@ const appWithStandIn = (root: string) => {
 	const dir = join(root, "Handoff")
 	mkdirSync(join(app, "Contents", "MacOS"), { recursive: true })
 	mkdirSync(dir)
-	writeFileSync(binary, '#!/bin/sh\necho "$$ $1" > "$2/held"\nwhile :; do sleep 0.1; done\n', {
-		mode: 0o755,
-	})
+	writeFileSync(
+		binary,
+		'#!/bin/sh\necho "$$ $1" > "$2.said"\ntouch "$2/held"\nwhile [ -e "$2/held" ]; do sleep 0.05; done\n',
+		{
+			mode: 0o755,
+		},
+	)
 	writeFileSync(join(app, "version"), "old")
 	return { app, binary, dir }
 }
 
 /** The stand-in's process, once it has said it. */
 const standIn = (dir: string) => {
-	const [pid, asked] = readFileSync(join(dir, "held"), "utf8").trim().split(" ")
+	const [pid, asked] = readFileSync(`${dir}.said`, "utf8").trim().split(" ")
 	return { pid: Number(pid), asked }
 }
 
 const running = (pid: number) => spawnSync("/bin/kill", ["-0", String(pid)]).status === 0
+
+/** Whether `pid` has gone within a few of the stand-in's looks at its folder. */
+const goneSoon = (pid: number) => {
+	for (let tries = 0; tries < 20 && running(pid); tries++) spawnSync("/bin/sleep", ["0.05"])
+	return !running(pid)
+}
 
 /** A Bark that takes half a second to quit, started apart from this process as the system starts Bark. */
 const quitting = () =>
@@ -98,8 +109,9 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("new")
 			const { pid, asked } = standIn(dir)
 			expect(asked).toBe("--hold")
-			// Nothing was to open: the stand-in has nothing to stand in for.
-			expect(running(pid)).toBe(false)
+			// Nothing was to open: the folder goes, and the stand-in, with nothing to stand in for, with it.
+			expect(existsSync(dir)).toBe(false)
+			expect(goneSoon(pid)).toBe(true)
 		} finally {
 			rmSync(root, { recursive: true, force: true })
 		}
@@ -118,7 +130,8 @@ describe.runIf(process.platform === "darwin")("the update's installer", () => {
 			const { status } = install(quitting(), update, app, { dir, binary })
 			expect(status).toBe(1)
 			expect(readFileSync(join(app, "version"), "utf8")).toBe("old")
-			expect(running(standIn(dir).pid)).toBe(false)
+			expect(existsSync(dir)).toBe(false)
+			expect(goneSoon(standIn(dir).pid)).toBe(true)
 		} finally {
 			reopened.kill()
 			rmSync(root, { recursive: true, force: true })

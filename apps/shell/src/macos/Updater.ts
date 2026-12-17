@@ -50,8 +50,13 @@ const UPDATES_DIR = join(homedir(), "Library", "Caches", "dev.bark.browser", "Up
 
 /** How long, in tenths of a second, the installer waits for what Bark started once Bark has gone. */
 const CHILDREN_WAIT = 100
-/** The longest Restart to Update waits for the stand-in's window before it quits anyway. */
+/** The longest a restart's quit waits for the stand-in's window before it goes anyway, within `holdQuit`'s. */
 const STAND_IN_WAIT = "1500 millis"
+/**
+ * How long a kept frame stands for the window: a quit that waited longer for a question (downloads, "Leave
+ * site?") restarts without it, as the window may have changed since.
+ */
+const FRAME_FRESH_MS = 5000
 
 /** Why an update did not go through, in words for the user. */
 class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: string }> {}
@@ -60,8 +65,9 @@ class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: 
  * Installs the update once Bark has gone: `$1` is Bark's process, `$2` the new app, `$3` the app to
  * replace, `$4` `1` to open it after, and, for a restart that keeps the window's last frame, `$5` the
  * folder it is in and `$6` the old app's native executable, which shows it until the new Bark ends it
- * (`--hold`). That stand-in is the installer's, not Bark's: nothing waits for it, and it is the one process
- * of the old app that may still run as the apps swap. Should the install not go ahead, it goes too. As it
+ * (`--hold`) by taking its `held` file. That stand-in is the installer's, not Bark's: nothing waits for it,
+ * and it is the one process of the old app that may still run as the apps swap. Should the install not go
+ * ahead, the folder goes, and the stand-in with it. As it
  * is an app of the old bundle's still running, the new one is opened as a new instance (`open -n`), not
  * taken for it.
  * Bark is more than that process: what it started from the app (its
@@ -76,7 +82,7 @@ class UpdateFailed extends Data.TaggedError("UpdateFailed")<{ readonly message: 
 export const INSTALL_SCRIPT = `
 hold=0
 if [ -n "$5" ] && [ -x "$6" ]; then "$6" --hold "$5" </dev/null >/dev/null 2>&1 & hold=$!; fi
-trap 'if [ "$hold" != 0 ]; then kill "$hold" 2>/dev/null; fi' EXIT
+trap 'if [ "$hold" != 0 ]; then rm -rf "$5"; fi' EXIT
 children="$(pgrep -P "$1" | grep -vx "$$" | grep -vx "$hold")"
 while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
 waited=0
@@ -90,7 +96,7 @@ if ! ditto "$2" "$stage/Bark.app" || ! mv "$3" "$stage/old.app"; then rm -rf "$s
 mv "$stage/Bark.app" "$3" || mv "$stage/old.app" "$3" || exit 1
 rm -rf "$stage" "$(dirname "$2")"
 if [ "$4" = 1 ] && [ "$hold" = 0 ]; then open "$3"; fi
-if [ "$4" = 1 ] && [ "$hold" != 0 ]; then trap - EXIT; open -n "$3" || kill "$hold" 2>/dev/null; fi
+if [ "$4" = 1 ] && [ "$hold" != 0 ]; then trap - EXIT; open -n "$3" || rm -rf "$5"; fi
 `
 
 export const MacUpdater = Layer.effect(
@@ -107,8 +113,15 @@ export const MacUpdater = Layer.effect(
 		let ready: string | undefined
 		/** The installer has been started, by Restart to Update: quitting starts no other. */
 		let installing = false
-		/** Restart to Update is under way: its frame is being kept, and Bark quits once it is. */
-		let restarting = false
+		/**
+		 * Restart to Update was pressed: the quit, whenever it goes ahead (it may wait on a question, or be
+		 * called off and come later), opens the update.
+		 */
+		let restartAsked = false
+		/** Restart to Update is keeping the window's frame, and quits once it has. */
+		let keeping = false
+		/** When the window's frame was kept in `HANDOFF_DIR`. */
+		let keptAt: number | undefined
 		const listeners = new Set<() => void>()
 		let state: UpdateState = {
 			version: versionLabel(desktop.version, process.env.BARK_BETA === "true"),
@@ -289,8 +302,10 @@ export const MacUpdater = Layer.effect(
 				},
 			).unref()
 		}
-		// Ignored, the update installs as Bark quits.
-		desktop.willQuit(() => install(false))
+		// Ignored, the update installs as Bark quits. A restart's installer starts as the quit is held, below.
+		desktop.willQuit(() => {
+			if (!restartAsked) install(false)
+		})
 
 		/** The window's last frame, kept in `HANDOFF_DIR` for the stand-in and the new Bark, where it can be. */
 		const keepFrame = Effect.gen(function* () {
@@ -305,6 +320,20 @@ export const MacUpdater = Layer.effect(
 			Effect.repeat({ schedule: Schedule.spaced("30 millis"), until: Boolean }),
 			Effect.timeoutOrElse({ duration: STAND_IN_WAIT, orElse: () => Effect.succeed(false) }),
 			Effect.asVoid,
+		)
+		/**
+		 * A restart, once its quit is going ahead and no question can call it off: the installer starts, with
+		 * the stand-in where the frame was kept just now, and the window stays until the stand-in is on screen.
+		 */
+		desktop.holdQuit(
+			Effect.suspend(() => {
+				if (!restartAsked) return Effect.void
+				const fresh = keptAt !== undefined && Date.now() - keptAt < FRAME_FRESH_MS
+				install(true, fresh ? HANDOFF_DIR : undefined)
+				return fresh
+					? standInShown
+					: fs.remove(HANDOFF_DIR, { recursive: true, force: true }).pipe(Effect.ignore)
+			}),
 		)
 
 		if (cannot === undefined)
@@ -323,15 +352,17 @@ export const MacUpdater = Layer.effect(
 			check: () => check(true),
 			/** Quits and opens the downloaded update, its last frame on screen until the new Bark has drawn. */
 			restart: () => {
-				if (state.status._tag !== "Ready" || restarting) return
-				restarting = true
+				if (state.status._tag !== "Ready" || keeping) return
+				restartAsked = true
+				keeping = true
 				void runFork(
-					Effect.gen(function* () {
-						const kept = yield* keepFrame
-						install(true, kept ? HANDOFF_DIR : undefined)
-						if (kept) yield* standInShown
-						desktop.quit()
-					}),
+					keepFrame.pipe(
+						Effect.map((kept) => {
+							keptAt = kept ? Date.now() : undefined
+							desktop.quit()
+						}),
+						Effect.ensuring(Effect.sync(() => (keeping = false))),
+					),
 				)
 			},
 			/** Calls `listener` after every change to the state; gives back how to stop. */

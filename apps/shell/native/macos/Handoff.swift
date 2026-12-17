@@ -224,13 +224,14 @@ final class FrameCover: NSView {
   }
 }
 
-/// A clear, borderless window that shows `cover` and takes no clicks.
-private func coverWindow(_ frame: NSRect, _ cover: FrameCover, shadow: Bool) -> NSWindow {
+/// A clear, borderless window that shows `cover`. The new window's cover lets clicks through to it; the
+/// stand-in, with no window of Bark's under it, takes them, so none lands on what is behind.
+private func coverWindow(_ frame: NSRect, _ cover: FrameCover, standIn: Bool) -> NSWindow {
   let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
   window.isOpaque = false
   window.backgroundColor = .clear
-  window.hasShadow = shadow
-  window.ignoresMouseEvents = true
+  window.hasShadow = standIn
+  window.ignoresMouseEvents = !standIn
   window.isReleasedWhenClosed = false
   window.contentView = cover
   return window
@@ -239,8 +240,10 @@ private func coverWindow(_ frame: NSRect, _ cover: FrameCover, shadow: Bool) -> 
 public enum Handoff {
   /// The new window's cover, until the reveal is done.
   private static var covering: (dir: String, window: NSWindow, cover: FrameCover, shown: NSWindow?)?
-  /// What tells the stand-in to go, kept for as long as it runs.
-  private static var stop: DispatchSourceSignal?
+  /// The file the stand-in writes once it is on screen, and goes once it is gone: the new Bark, or the
+  /// installer should the install not go ahead, ends it so, by no process of its own, whose executable the
+  /// swap has deleted.
+  private static let heldFile = "held"
 
   /// Whether a handoff's cover is on the new window, which then stays where the old one was.
   public static var isCovering: Bool { covering != nil }
@@ -281,13 +284,14 @@ public enum Handoff {
   public static func coverAtLaunch(_ window: NSWindow) {
     guard let dir = ProcessInfo.processInfo.environment["BARK_HANDOFF"], !dir.isEmpty else { return }
     unsetenv("BARK_HANDOFF")
+    // Without a cover the frame is not shown here, and the stand-in goes with the folder.
     guard let handed = Handed(dir), let cover = FrameCover(handed) else {
       try? FileManager.default.removeItem(atPath: dir)
       return
     }
     window.setFrame(handed.frame, display: false)
     window.alphaValue = 0
-    let shown = coverWindow(handed.frame, cover, shadow: false)
+    let shown = coverWindow(handed.frame, cover, standIn: false)
     // A child window is ordered in by its parent, not by the calls a headless run conceals (`Headless.swift`).
     if headless { shown.alphaValue = 0 }
     covering = (dir, window, cover, nil)
@@ -311,7 +315,8 @@ public enum Handoff {
     guard let held = covering else { return }
     covering = nil
     held.window.alphaValue = 1
-    standInGoes(held.dir)
+    try? FileManager.default.removeItem(
+      atPath: URL(fileURLWithPath: held.dir).appendingPathComponent(heldFile).path)
     let done = {
       if let shown = held.shown {
         held.window.removeChildWindow(shown)
@@ -325,20 +330,6 @@ public enum Handoff {
     held.cover.run(held.cover.fades ? 0.25 : 0.72, done)
   }
 
-  /// Ends the stand-in, by the process it said it was: only that one, still `bark-rune`.
-  private static func standInGoes(_ dir: String) {
-    guard
-      let said = try? String(
-        contentsOf: URL(fileURLWithPath: dir).appendingPathComponent("held"), encoding: .utf8),
-      let pid = pid_t(said.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0
-    else { return }
-    var path = [CChar](repeating: 0, count: 4096)
-    guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
-      String(cString: path).hasSuffix("/bark-rune")
-    else { return }
-    kill(pid, SIGTERM)
-  }
-
   private static func rgb(_ hex: String) -> SIMD3<Float>? {
     let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
     guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
@@ -346,26 +337,24 @@ public enum Handoff {
       Float((value >> 16) & 0xff) / 255, Float((value >> 8) & 0xff) / 255, Float(value & 0xff) / 255)
   }
 
-  /// The stand-in: shows the frame in `dir` where the old window was until the new Bark ends it, or, should
-  /// none come, for half a minute. It never activates and has no Dock icon.
+  /// The stand-in: shows the frame in `dir` where the old window was until its `held` file goes, or,
+  /// should no new Bark come, for half a minute. It never activates and has no Dock icon.
   static func hold(_ dir: String) -> Int32 {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     guard let handed = Handed(dir), let cover = FrameCover(handed) else { return 1 }
-    let window = coverWindow(handed.frame, cover, shadow: true)
+    let window = coverWindow(handed.frame, cover, standIn: true)
     window.orderFrontRegardless()
     cover.draw()
     window.invalidateShadow()
-    signal(SIGTERM, SIG_IGN)
-    let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    source.setEventHandler { exit(0) }
-    source.resume()
-    stop = source
+    let held = URL(fileURLWithPath: dir).appendingPathComponent(heldFile)
     // On screen: the old Bark quits once it reads this.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-      try? "\(getpid())".write(
-        to: URL(fileURLWithPath: dir).appendingPathComponent("held"), atomically: true,
-        encoding: .utf8)
+      try? "\(getpid())".write(to: held, atomically: true, encoding: .utf8)
+      let gone = Timer(timeInterval: 0.05, repeats: true) { _ in
+        if !FileManager.default.fileExists(atPath: held.path) { exit(0) }
+      }
+      RunLoop.main.add(gone, forMode: .common)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
       NSAnimationContext.runAnimationGroup(

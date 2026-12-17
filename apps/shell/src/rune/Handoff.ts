@@ -26,9 +26,15 @@ export class RuneHandoff extends Context.Service<
 		RuneHandoff,
 		Effect.gen(function* () {
 			const { handoff } = yield* RunePlatform
-			// The native side reads it, and leaves an old one (`Handed.freshFor`) unshown.
+			// Only a frame the stand-in is showing (its `held` file) is one this launch opens behind: one a
+			// restart kept and then did without is left. The native side reads it, and leaves an old one
+			// (`Handed.freshFor`) unshown.
 			let pending =
-				handoff !== undefined && existsSync(join(handoff, "handoff.json")) ? handoff : undefined
+				handoff !== undefined &&
+				existsSync(join(handoff, "handoff.json")) &&
+				existsSync(join(handoff, "held"))
+					? handoff
+					: undefined
 			return RuneHandoff.of({
 				take: () => {
 					const dir = pending
