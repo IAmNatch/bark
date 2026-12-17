@@ -294,6 +294,9 @@ struct Tree {
     targets: RefCell<Vec<(Id, Rect)>>,
     revision: usize,
     replay: std::collections::VecDeque<(f64, Patch)>,
+    // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken up.
+    // `None` lets the drag go.
+    carries: std::collections::VecDeque<(f64, Option<[f32; 4]>)>,
     moving: Option<motion::Pace>,
     turning: Vec<Id>,
     // How many of `turning` have been drawn turned back, and go round on the next frame.
@@ -1134,6 +1137,12 @@ impl Tree {
             el = el.pixels(pad)
         }
         el = item.with_motion(el, env.reduced_motion);
+        // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
+        // change, the new one flies from where it was (`matched`), keeping its contents their size
+        // as it changes shape. A shut folder's still copy of its open row stays where it is.
+        if let Some(tab) = attr("matched").filter(|_| attr("still").is_none()) {
+            el = el.matched(format!("tab:{tab}")).matched_crop();
+        }
         if attr("clip").is_some() {
             // Children are cut to the part's own corners, so a picture never pokes past them.
             // With none it is cut square, as `overflow: hidden` cuts a box.
@@ -1772,6 +1781,7 @@ impl Tree {
                     }
                 }
                 Phase::Up if s.dragging => {
+                    s.carry.let_go();
                     s.down_on = None;
                     s.held_press = None;
                     if !on_down {
@@ -2114,12 +2124,25 @@ fn main() {
                     continue;
                 }
                 // `carry <x> <y> <grab x> <grab y>` poses a drag's pointer, which the card it
-                // carries follows (`drag.rs`), and where in its part it was taken up.
+                // carries follows (`drag.rs`), and where in its part it was taken up; `carry let-go`
+                // lets it go.
+                if line == "carry let-go" {
+                    match at {
+                        Some(at) => tree.carries.push_back((at, None)),
+                        None => tree.carry.let_go(),
+                    }
+                    continue;
+                }
                 if let Some(rest) = line.strip_prefix("carry ") {
                     let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
                     if let [x, y, gx, gy] = n[..] {
-                        tree.carry.to([x, y]);
-                        tree.carry.take_up([gx, gy]);
+                        match at {
+                            Some(at) => tree.carries.push_back((at, Some([x, y, gx, gy]))),
+                            None => {
+                                tree.carry.to([x, y]);
+                                tree.carry.take_up([gx, gy]);
+                            }
+                        }
                     }
                     continue;
                 }

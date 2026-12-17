@@ -34,6 +34,7 @@ export const NativeClass = {
 	empty: "empty",
 	emptyStart: "empty-start",
 	favicon: "favicon",
+	favoriteGap: "favorite-gap",
 	favoriteSelect: "favorite-select",
 	favoritesZone: "favorites-zone",
 	findBar: "find-bar",
@@ -142,6 +143,14 @@ export interface NativeAttributes {
 	readonly divider?: true
 	/** How many Favorites the grid holds with the tab a drag carries in it, which sizes its tile. */
 	readonly favorites?: string
+	/**
+	 * The tab a part draws, as a row, a tile or the card a drag carries: when the tab's part goes and
+	 * another of the same tab comes in one change, as a tab is pinned, made a Favorite or dropped, the new
+	 * one flies there from where the old one was, changing its look on the way (`matched`).
+	 */
+	readonly matched?: string
+	/** Its parts spring to the places a change gives them, rather than landing there. */
+	readonly settle?: true
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */

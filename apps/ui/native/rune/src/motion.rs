@@ -482,6 +482,8 @@ impl Tree {
                     next.attrs.contains_key(key)
                         && prev.is_some_and(|old| old.attrs.get(key) != next.attrs.get(key))
                 })
+                // The room the Favorites make for a carried tab opens, and the tiles spring aside.
+                || (next.class(cls::FAVORITE_GAP) && prev.is_none())
                 // The card a drag carries comes up, changes its look and goes on its own springs.
                 || (next.class(cls::DRAG_GHOST)
                     && prev.is_none_or(|old| {
@@ -493,7 +495,9 @@ impl Tree {
         }) || patch.drop.iter().any(|id| {
             self.nodes
                 .get(id)
-                .is_some_and(|old| old.presence() || old.class(cls::DRAG_GHOST))
+                .is_some_and(|old| {
+                    old.presence() || old.class(cls::DRAG_GHOST) || old.class(cls::FAVORITE_GAP)
+                })
         })
     }
 }
@@ -507,6 +511,22 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
     while tree.replay.front().is_some_and(|(at, _)| *at <= now) {
         let (_, patch) = tree.replay.pop_front().unwrap();
         tree.receive(patch);
+    }
+    while let Some(&(at, pose)) = tree.carries.front()
+        && at <= now
+    {
+        tree.carries.pop_front();
+        match pose {
+            Some([x, y, gx, gy]) => {
+                tree.carry.to([x, y]);
+                tree.carry.take_up([gx, gy]);
+            }
+            // Built again and laid out where it was drawn, at once, as the drag's own release is.
+            None => {
+                tree.carry.let_go();
+                tree.moving = Some(tree.moving.unwrap_or(Pace::Still).max(Pace::Still));
+            }
+        }
     }
     // Rune tells nobody where the keyboard went, and a row that holds it opens as a hovered one.
     let keyed = tree.refocus(tx.focused().and_then(|key| key.parse().ok()), tx.focus_visible());

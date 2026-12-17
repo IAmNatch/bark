@@ -3,7 +3,11 @@ import { Effect } from "effect"
 import { sidebarFavoriteWidth } from "../favorites-grid.ts"
 import { runeFlow, waitForPatch } from "./flow.ts"
 
-type Item = { readonly id: number; readonly attrs: Readonly<Record<string, string | undefined>> }
+type Item = {
+	readonly id: number
+	readonly attrs: Readonly<Record<string, string | undefined>>
+	readonly children: ReadonlyArray<number>
+}
 const classesOf = (item: Item | undefined) => item?.attrs.class?.split(" ") ?? []
 
 it("lifts a dragged tab onto the pointer as a row, and morphs it into a Favorite's tile over Favorites", () =>
@@ -26,7 +30,10 @@ it("lifts a dragged tab onto the pointer as a row, and morphs it into a Favorite
 
 			expect(shell.input({ id: row, kind: "dragstart" })).toBe(true)
 			// Taken up from Today, it is a row as wide as the sidebar's, and its own row stays behind faded.
+			// The card and the row are the same tab's, so what the tab becomes flies from the card.
 			yield* waitForPatch(() => {
+				expect(card()?.attrs.matched).toBe(id)
+				expect(shell.nodes.get(lifted)?.attrs.matched).toBe(id)
 				expect(classesOf(card())).not.toContain("drag-ghost-tile")
 				expect(card()?.attrs).toMatchObject({ width: String(sidebar - 16), height: "38" })
 				expect(classesOf(shell.nodes.get(lifted))).toContain("lifted")
@@ -37,7 +44,13 @@ it("lifts a dragged tab onto the pointer as a row, and morphs it into a Favorite
 			const favorites = find((item) => classesOf(item).includes("favorites-zone"))
 			expect(favorites).toBeDefined()
 			expect(shell.input({ id: favorites!.id, kind: "dragover", x: 20, y: 10 })).toBe(true)
+			const gap = () => find((item) => classesOf(item).includes("favorite-gap"))
+			const grid = () => find((item) => classesOf(item).includes("favorites"))
 			yield* waitForPatch(() => {
+				// The grid makes room where it would land, past Home, and springs its tiles aside.
+				expect(gap()).toBeDefined()
+				expect(grid()?.children.at(-1)).toBe(gap()?.id)
+				expect(grid()?.attrs).toMatchObject({ columns: "2", settle: "1" })
 				expect(classesOf(card())).toContain("drag-ghost-tile")
 				// As wide as a tile of the grid with it among the Favorites: Home and it, side by side.
 				expect(card()?.attrs).toMatchObject({
@@ -49,7 +62,11 @@ it("lifts a dragged tab onto the pointer as a row, and morphs it into a Favorite
 
 			const today = find((item) => classesOf(item).includes("today-zone"))
 			expect(shell.input({ id: today!.id, kind: "dragover", x: 20, y: 10 })).toBe(true)
-			yield* waitForPatch(() => expect(classesOf(card())).not.toContain("drag-ghost-tile"))
+			yield* waitForPatch(() => {
+				expect(classesOf(card())).not.toContain("drag-ghost-tile")
+				expect(gap()).toBeUndefined()
+				expect(grid()?.attrs.settle).toBeUndefined()
+			})
 
 			expect(shell.input({ id: row, kind: "dragend" })).toBe(true)
 			yield* waitForPatch(() => {

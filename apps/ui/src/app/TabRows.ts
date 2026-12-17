@@ -273,6 +273,7 @@ const FavoriteTileOf = (h: H, tab: Tab, index: number, pane: Pane, drop: string 
 		h.button
 			.class(NativeClass.favoriteSelect)
 			.attrs(DRAG_HANDLE)
+			.attrs(nativeAttributes({ matched: tab.id }))
 			.attrs({
 				title: titleOf(tab),
 				"aria-label": titleOf(tab),
@@ -360,6 +361,7 @@ const TabRowOf = (h: H, tab: Tab, pane: Pane, drop: string | false, slotAt: (box
 		slotAt,
 	)
 		.attr("data-picked", pane.picks.includes(tab.id) ? "true" : undefined)
+		.attrs(nativeAttributes({ matched: tab.id }))
 		.children(
 			...(pane.renamingTab === tab.id
 				? [
@@ -575,12 +577,25 @@ export const DragGhost = (h: H, tab: Tab, drawn: CarriedAs, count: number, favor
 		.key("drag-ghost")
 		.class(NativeClass.dragGhost, drawn === "Tile" && NativeClass.dragGhostTile)
 		.attr("aria-hidden", "true")
-		.attrs(nativeAttributes({ favorites: String(favorites) }))
+		.attrs(nativeAttributes({ favorites: String(favorites), matched: tab.id }))
 		.children(
 			Favicon(h, tab),
 			drawn === "Row" && h.span.class(NativeClass.tabTitle).children(titleOf(tab)),
 			drawn === "Row" && count > 1 && h.span.class("drag-ghost-count").children(String(count)),
 		)
+
+/**
+ * The room the Favorites grid makes for a tab carried over it from elsewhere, at `slot`: an empty tile the
+ * others spring aside for, which takes the drop where it is.
+ */
+export const FavoriteGap = (h: H, slot: DropSlot) =>
+	h.li
+		.key("favorite-gap")
+		.class(NativeClass.favoriteGap)
+		.attr("aria-hidden", "true")
+		.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
+		.on("dragover", () => AppMessage.DraggedOver({ slot }))
+		.on("drop", ({ data }) => droppedOn(data, slot))
 
 /** The split's tabs among `listed`, in the split's order, when every one of them is there. */
 export const splitAmong = (pane: Pane, tab: Tab, listed: ReadonlyArray<Tab>) => {

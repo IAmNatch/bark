@@ -43,7 +43,10 @@ each time the place it would drop at changes.
 As in Arc, a dragged tab is lifted onto the pointer on a card, its row or tile left behind faded. The card is
 a row while it is over Pinned or Today (held where it was pressed) and morphs into a Favorite's tile, centred
 on the pointer and as wide as the grid's tiles will be with it in, as it goes over Favorites, and back into a row as it leaves them. With picks it carries their
-count. Under Reduce Motion it changes at once.
+count. Held over Favorites from elsewhere, the grid makes room for it: an empty tile opens where it would
+land and the others spring aside. Let go, the tab flies from the card into its new place, and a tab that
+moves any other way (⌘D, Unpin, Add to Favorites, another profile) flies from its old place to its new one,
+changing from row to tile on the way. Under Reduce Motion it changes at once.
 
 ### Picking several tabs
 

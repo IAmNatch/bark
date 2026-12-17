@@ -28,6 +28,7 @@ pub mod cls {
     pub const EMPTY: &str = "empty";
     pub const EMPTY_START: &str = "empty-start";
     pub const FAVICON: &str = "favicon";
+    pub const FAVORITE_GAP: &str = "favorite-gap";
     pub const FAVORITE_SELECT: &str = "favorite-select";
     pub const FAVORITES_ZONE: &str = "favorites-zone";
     pub const FIND_BAR: &str = "find-bar";

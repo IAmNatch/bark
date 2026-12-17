@@ -10,6 +10,9 @@ use std::cell::{Cell, OnceCell};
 pub(super) struct Carry {
     at: OnceCell<Live<[f32; 2]>>,
     grab: Cell<[f32; 2]>,
+    // The drag was let go: the card stands where it was last drawn, in layout rather than on the
+    // pointer's live offset, so the tile or row it becomes flies from there (`matched`).
+    let_go: Cell<bool>,
 }
 
 impl Carry {
@@ -25,6 +28,12 @@ impl Carry {
     /// The drag began with the pointer `grab` into the part pressed, from its top left.
     pub(super) fn take_up(&self, grab: [f32; 2]) {
         self.grab.set(grab);
+        self.let_go.set(false);
+    }
+
+    /// The drag was let go.
+    pub(super) fn let_go(&self) {
+        self.let_go.set(true);
     }
 
     /// Where a card `size` big sits from the pointer: a tile is centred on it, as Arc holds a
@@ -68,10 +77,16 @@ impl Tree {
         let [x, y] = self.carry.offset(size, tile);
         // Its place in the window is the pointer's, less where it is held: the pointer moves it
         // live, and the hold springs with its look.
-        let card = el
-            .key(format!("{id}-carried"))
-            .absolute(x, y)
-            .live_offset(self.carry.at())
+        let card = el.key(format!("{id}-carried"));
+        // Let go, it is laid out where the pointer left it: a flight starts from a part's layout, which
+        // a live offset is not part of.
+        let card = if self.carry.let_go.get() {
+            let [px, py] = self.carry.at().get();
+            card.absolute(px + x, py + y)
+        } else {
+            card.absolute(x, y).live_offset(self.carry.at())
+        };
+        let card = card
             // The title, fading as it squashes into a tile, stays inside the card.
             .clip_rounded(if tile { 12. } else { 9. })
             .inert()
@@ -129,6 +144,10 @@ mod tests {
         assert_eq!(carry.offset([200., 38.], false), [-200., -38.]);
         carry.to([120., 300.]);
         assert_eq!(carry.at().get(), [120., 300.]);
+        carry.let_go();
+        assert!(carry.let_go.get());
+        carry.take_up([0., 0.]);
+        assert!(!carry.let_go.get());
     }
 
     #[test]

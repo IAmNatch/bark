@@ -92,6 +92,8 @@ export const tabRecipes = {
 		shadow: "card",
 		foreground: "text",
 	},
+	// The room the grid makes for a tab carried over it: an empty tile, as tall as the rest.
+	"favorite-gap": { height: 44, radius: 12 },
 	"drag-ghost-count": {
 		layout: "row",
 		justify: "center",
@@ -440,6 +442,7 @@ export const dressTab = ({ tag, classes, has, inside, closest, tint, light }: Pa
 	}
 	if (has("empty") && (has("favorites-zone") || has("pinned-zone"))) attrs.dash = `1.5 ${ink("line")} 3 3`
 	if (has("favorites-zone") && !has("empty")) attrs.scroll = "1"
+	if (has("favorite-gap")) attrs.dash = `1.5 ${ink("line")} 3 3`
 
 	// A tab a drag carries stays in its place faded, its card on the pointer (`.lifted`).
 	if ((has("tab") || has("favorite")) && has("lifted")) attrs.opacity = "0.35"
