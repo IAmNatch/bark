@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// Waits for Chromium's context with `cmd`, when Chromium is starting: `true` when it waits.
-pub(crate) fn hold(cmd: &Value) -> bool {
+/// Waits for Chromium's context with `envelope`, when Chromium is starting: `true` when it waits.
+pub(crate) fn hold(envelope: &Envelope) -> bool {
     let held = with(|state| {
         if !state.ready {
-            state.held.push(cmd.clone());
+            state.held.push(envelope.clone());
         }
         !state.ready
     })
@@ -19,20 +19,27 @@ pub(crate) fn hold(cmd: &Value) -> bool {
 
 /// A profile's cookies, set or cleared, as `transport.ts` asks a session. Each is answered once Chromium
 /// has done all of it, and never in part.
-pub(crate) fn session(op: &str, cmd: &Value, serial: i64) {
-    let (Some(profile), Some(root)) = (string(cmd, "profile"), string(cmd, "root")) else {
+pub(crate) fn session(envelope: &Envelope, serial: i64) {
+    let (Command::Cookies { profile } | Command::SetCookies { profile, .. } | Command::Clear { profile, .. }) =
+        &envelope.command
+    else {
         return reply(serial, Err("A session request needs a profile".into()));
     };
-    if !start(&root) {
+    let command::Profile { profile, store } = profile.clone();
+    if !start(&envelope.root) {
         return reply(serial, Err("Chromium is unavailable".into()));
     }
-    if hold(cmd) {
+    if hold(envelope) {
         return;
     }
-    let store = string(cmd, "store");
-    let everything = op == "clear"
-        && string(cmd, "origin").is_none()
-        && cmd.get("cache").and_then(Value::as_bool) != Some(true);
+    let everything = matches!(
+        envelope.command,
+        Command::Clear {
+            origin: None,
+            cache: false,
+            ..
+        }
+    );
     if everything && with(|state| !state.contexts.contains_key(&profile)) == Some(true) {
         // Chromium has not opened the profile's data in this process: it is all removed from disk, what
         // no page could reach (a site's storage, its service workers) with the rest.
@@ -47,8 +54,9 @@ pub(crate) fn session(op: &str, cmd: &Value, serial: i64) {
             Err("Chromium has no cookies for the profile".into()),
         );
     };
-    match op {
-        "cookies" => {
+    let cmd = &envelope.raw;
+    match &envelope.command {
+        Command::Cookies { .. } => {
             let visit = Rc::new(Visit {
                 pending: Pending::new(serial),
                 found: RefCell::new(Vec::new()),
@@ -60,7 +68,7 @@ pub(crate) fn session(op: &str, cmd: &Value, serial: i64) {
                     .answer(Err("Chromium could not read the cookies".into()));
             }
         }
-        "setCookies" => {
+        Command::SetCookies { .. } => {
             let list = cmd
                 .get("cookies")
                 .and_then(Value::as_array)
@@ -105,15 +113,20 @@ pub(crate) fn session(op: &str, cmd: &Value, serial: i64) {
                 }
             }
         }
-        _ => clear(cmd, serial, profile, &manager),
+        Command::Clear { origin, cache, .. } => clear(origin.clone(), *cache, serial, profile, &manager),
+        _ => {}
     }
 }
 
 /// A profile's data cleared: its cookies (all, or those an origin is sent), then its cache or an origin's
 /// storage, which the DevTools protocol clears through a page of the profile's.
-pub(crate) fn clear(cmd: &Value, serial: i64, profile: String, manager: &CookieManager) {
-    let origin = string(cmd, "origin");
-    let cache = cmd.get("cache").and_then(Value::as_bool) == Some(true);
+pub(crate) fn clear(
+    origin: Option<String>,
+    cache: bool,
+    serial: i64,
+    profile: String,
+    manager: &CookieManager,
+) {
     let clearing = Rc::new(Clearing {
         pending: Pending::new(serial),
         cookies: Cell::new(true),
@@ -296,8 +309,14 @@ pub(crate) fn with_target(profile: &str, then: Targeted) {
             "Chromium has nowhere to clear the profile's data".into()
         ));
     }
-    let container = Container(view);
-    let Some(id) = with(|state| {
+    // SAFETY: Swift lent `view` with a reference of its own (`passRetained`), held by this `Container` alone.
+    let container = unsafe { Container::lent(view) };
+    let view = container.view();
+    // Held here until the sweeper has it, so it goes back to Swift if Chromium is gone meanwhile.
+    let mut held = Some(container);
+    let mut then = Some(then);
+    let id = with(|state| {
+        let container = held.take()?;
         state.next_sweeper += 1;
         let id = SWEEPERS - state.next_sweeper;
         state.sweepers.insert(
@@ -305,15 +324,20 @@ pub(crate) fn with_target(profile: &str, then: Targeted) {
             Sweeper {
                 container,
                 browser: None,
-                then: Some(then),
+                then: then.take(),
                 _observer: None,
             },
         );
-        id
-    }) else {
-        return release(0, container);
+        Some(id)
+    })
+    .flatten();
+    let Some(id) = id else {
+        if let Some(container) = held {
+            release(0, container);
+        }
+        return;
     };
-    let info = container.child();
+    let info = view.child();
     let mut client = BarkClient::make(id);
     if browser_host_create_browser(
         Some(&info),
@@ -324,9 +348,11 @@ pub(crate) fn with_target(profile: &str, then: Targeted) {
         Some(&mut context),
     ) != 1
     {
-        let then = with(|state| state.sweepers.remove(&id)).flatten();
-        release(id, container);
-        if let Some(then) = then.and_then(|sweeper| sweeper.then) {
+        let Some(sweeper) = with(|state| state.sweepers.remove(&id)).flatten() else {
+            return;
+        };
+        release(id, sweeper.container);
+        if let Some(then) = sweeper.then {
             then(Err(
                 "Chromium could not make a sweeper for the profile".into()
             ));
@@ -372,12 +398,13 @@ pub(crate) fn retire_sweeper(id: i64) {
         let sweeper = state.sweepers.remove(&id)?;
         let browser = sweeper.browser?;
         let key = browser.identifier();
+        let view = sweeper.container.view();
         state.closing.insert(key, (id, Some(sweeper.container)));
-        Some((browser, key, sweeper.container))
+        Some((browser, key, view))
     })
     .flatten();
-    if let Some((browser, key, container)) = gone {
-        close(&browser, key, Some(container));
+    if let Some((browser, key, view)) = gone {
+        close(&browser, key, Some(view));
     }
 }
 

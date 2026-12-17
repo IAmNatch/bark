@@ -95,13 +95,18 @@ pub(crate) fn evaluated(result: Result<Value, String>) -> Result<Value, String> 
 
 /// Runs a script in the page's main world, or in the isolated world the shell numbers `world`, which is
 /// made in the page's document the first time it is asked for.
-pub(crate) fn script(id: i64, serial: i64, cmd: &Value) {
-    let code = string(cmd, "code").unwrap_or_default();
-    let gesture = cmd.get("gesture").and_then(Value::as_bool) == Some(true);
-    let wait = gesture || cmd.get("awaitPromise").and_then(Value::as_bool) == Some(true);
-    let world = cmd.get("world").and_then(Value::as_i64);
+pub(crate) fn script(
+    id: i64,
+    serial: i64,
+    code: String,
+    world: Option<i64>,
+    gesture: bool,
+    await_promise: bool,
+    frames: bool,
+) {
+    let wait = gesture || await_promise;
     let pending = Rc::new(Pending::new(serial));
-    if cmd.get("frames").and_then(Value::as_bool) == Some(true) {
+    if frames {
         return script_in_frames(id, code, gesture, pending);
     }
     let run = move |id: i64, context: Option<i64>, pending: Rc<Pending>| {

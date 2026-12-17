@@ -76,11 +76,14 @@ pub fn shutdown() {
         unpark(key, true);
     }
     // No run loop turns for their time to be up: those still running their `unload` close now.
-    let unloading: Vec<(i32, Option<Container>)> = with(|state| {
+    let unloading: Vec<(i32, Option<View>)> = with(|state| {
         state
             .unloading
             .keys()
-            .map(|key| (*key, state.closing.get(key).and_then(|(_, container)| *container)))
+            .map(|key| {
+                let view = state.closing.get(key).and_then(|(_, container)| container.as_ref());
+                (*key, view.map(Container::view))
+            })
             .collect()
     })
     .unwrap_or_default();

@@ -4,13 +4,13 @@ use super::*;
 
 /// Downloads `url` in the profile, as a link to it would, in a page of the profile's (`download` in
 /// `transport.ts`). With none open there is nothing to download in: it starts, and is cut off.
-pub(crate) fn start_download(cmd: &Value) {
-    let (Some(profile), Some(url)) = (string(cmd, "profile"), string(cmd, "url")) else {
+pub(crate) fn start_download(envelope: &Envelope) {
+    let Command::Download { profile, url } = &envelope.command else {
         return;
     };
-    let started = string(cmd, "root").is_some_and(|root| start(&root))
-        || STATE.with(|state| state.borrow().is_some());
-    if started && hold(cmd) {
+    let (profile, url) = (profile.profile.clone(), url.clone());
+    let started = start(&envelope.root) || STATE.with(|state| state.borrow().is_some());
+    if started && hold(envelope) {
         return;
     }
     let browser = with(|state| {
@@ -88,22 +88,27 @@ pub(crate) fn cancel_download(key: u32) {
     }
 }
 
-pub(crate) fn download_command(op: &str, cmd: &Value, download: i64) {
+/// What the shell says of a download: where it goes (`to`), or that it pauses or resumes (`pause`).
+pub(crate) fn download_command(download: i64, to: Option<String>, pause: Option<bool>) {
     let Ok(key) = u32::try_from(download) else {
         return;
     };
-    if op == "downloadCancel" {
-        return cancel_download(key);
-    }
     let steps = with(|state| {
         let found = state.downloads.get_mut(&key)?;
-        Some(match op {
-            "downloadTo" => found.flow.to(string(cmd, "path").unwrap_or_default()),
-            "downloadPause" => found.flow.pause(true),
-            _ => found.flow.pause(false),
-        })
+        match (to, pause) {
+            (Some(path), _) => Some(found.flow.to(path)),
+            (None, Some(pause)) => Some(found.flow.pause(pause)),
+            (None, None) => None,
+        }
     })
     .flatten()
     .unwrap_or_default();
     run_steps(steps);
+}
+
+/// The shell does not want the download.
+pub(crate) fn cancel_download_command(download: i64) {
+    if let Ok(key) = u32::try_from(download) {
+        cancel_download(key)
+    }
 }

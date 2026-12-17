@@ -325,7 +325,7 @@ wrap_display_handler! {
 /// What a browser's close is, when Chromium asks (`do_close`).
 pub(crate) enum Closing {
     /// The shell closed it, or let it go before it was made: its view goes.
-    Ours(Option<Container>),
+    Ours(Option<View>),
     /// The page asked to close itself (`window.close()`), which the shell hears and decides.
     Asked(i64),
     Nothing,
@@ -392,7 +392,7 @@ wrap_life_span_handler! {
             let key = browser.identifier();
             let closing = with(|state| {
                 if let Some((_, container)) = state.closing.get(&key) {
-                    return Closing::Ours(*container);
+                    return Closing::Ours(container.as_ref().map(Container::view));
                 }
                 let Some(page) = state.ids.get(&key).and_then(|id| state.pages.get_mut(id)) else {
                     return Closing::Nothing;
@@ -406,7 +406,7 @@ wrap_life_span_handler! {
             #[cfg(not(target_os="macos"))]
             if matches!(closing, Closing::Ours(_)) { return 0; }
             match closing {
-                Closing::Ours(Some(container)) => teardown(container),
+                Closing::Ours(Some(view)) => teardown(view),
                 // As a WebKit page's `window.close()` is: the shell closes it, or keeps it.
                 Closing::Asked(id) => emit("Close", id, json!({})),
                 _ => {}
@@ -425,12 +425,12 @@ wrap_life_span_handler! {
                 }
                 // Kept for its downloads, and gone by itself (its page closed itself as it unloaded).
                 if let Some((id, _, container)) = state.parked.remove(&key) {
-                    return Some((id, Some(container), false));
+                    return Some((id, container, false));
                 }
                 // Gone without the shell letting it go.
                 let id = state.ids.remove(&key)?;
                 let page = state.pages.remove(&id)?;
-                Some((id, Some(page.container), true))
+                Some((id, page.container, true))
             })
             .flatten();
             for (asked, then) in take_answers(key) {

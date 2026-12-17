@@ -72,8 +72,8 @@ wrap_browser_process_handler! {
             for id in queue {
                 submit(id);
             }
-            for cmd in held {
-                apply(&cmd, std::ptr::null_mut());
+            for envelope in held {
+                apply(envelope, std::ptr::null_mut());
             }
             // The global context, which Chrome's own windows and a page with no profile of Bark's use.
             if let Some(global) = request_context_get_global_context() {

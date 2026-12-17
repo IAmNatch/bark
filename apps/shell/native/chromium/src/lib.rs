@@ -25,12 +25,14 @@ pub mod desktop;
 use desktop::*;
 
 mod blocking;
+mod command;
 mod extensions;
 mod popups;
 mod sound;
 mod tabs;
 
 use cef::*;
+use command::{Command, Envelope};
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
 use std::{
@@ -258,11 +260,41 @@ impl Drop for Then {
     }
 }
 
-/// The container the native host made for a page, which Rust holds until Chromium is done with it.
-#[derive(Clone, Copy)]
-struct Container(*mut c_void);
+/// The container the native host lent a page (Swift's `passRetained`, a reference of its own), which Rust
+/// holds until Chromium is done with it and then gives back, exactly once: only `into_raw` lets go of it,
+/// which `release` and a popup's `give_back` call, and it is neither `Clone` nor `Copy`, so nothing can give
+/// it back twice (Swift's `takeRetainedValue` would then free a view still in use). What only reaches into
+/// it (placing a browser there, taking Chromium's view out) takes its `View`. One dropped without being
+/// given back stays retained, as it did before Chromium shut down.
+pub(crate) struct Container(*mut c_void);
+
 impl Container {
-    fn child(self) -> WindowInfo {
+    /// Takes the container the host lent.
+    ///
+    /// # Safety
+    /// `view` is a container the host lent with a reference of its own (`passRetained`), which no other
+    /// `Container` holds: this one is the only one to give it back.
+    pub(crate) unsafe fn lent(view: *mut c_void) -> Self {
+        Container(view)
+    }
+
+    /// The container as a handle, which gives nothing back.
+    pub(crate) fn view(&self) -> View {
+        View(self.0)
+    }
+
+    /// Lets go of the container, for the host to take its reference back: the one place it is given back.
+    pub(crate) fn into_raw(self) -> *mut c_void {
+        self.0
+    }
+}
+
+/// A page's container as a handle, while a `Container` holds it.
+#[derive(Clone, Copy)]
+pub(crate) struct View(*mut c_void);
+
+impl View {
+    pub(crate) fn child(self) -> WindowInfo {
         // Use the embedded browser style for native child windows. The Chrome
         // runtime expects a tab strip and a Chrome-owned top-level window.
         let info = WindowInfo {
@@ -281,7 +313,7 @@ impl Container {
         )
     }
 
-    fn handle(self) -> sys::cef_window_handle_t {
+    pub(crate) fn handle(self) -> sys::cef_window_handle_t {
         #[cfg(target_os = "macos")]
         {
             self.0.cast()
@@ -295,18 +327,22 @@ impl Container {
             sys::HWND(self.0.cast())
         }
     }
+
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.0
+    }
 }
 
 /// Closes the browser `key`, which is closing: Chromium is told, and its view goes unless the close
 /// already took it (CEF may close the browser, and Swift get its container back, before `close_browser`
 /// returns).
-fn close(browser: &Browser, key: i32, container: Option<Container>) {
+fn close(browser: &Browser, key: i32, view: Option<View>) {
     if let Some(host) = browser.host() {
         host.close_browser(1);
     }
     let open = with(|state| state.closing.contains_key(&key)).unwrap_or(false);
-    if let Some(container) = container.filter(|_| open) {
-        teardown(container);
+    if let Some(view) = view.filter(|_| open) {
+        teardown(view);
     }
 }
 
@@ -340,7 +376,8 @@ struct Search {
 
 struct Page {
     browser: Browser,
-    container: Container,
+    /// Its container, until the page goes (`dispose`) and the container waits with its closing browser.
+    container: Option<Container>,
     /// Its Back and Forward as last told.
     trail: Trail,
     loading: bool,
@@ -395,7 +432,11 @@ struct Page {
 struct Making {
     container: Container,
     profile: String,
-    cmd: Value,
+    /// The store, scripts and kind the shell made it with (`Command::Create`).
+    store: Option<String>,
+    media_script: Option<String>,
+    isolated_script: Option<String>,
+    popup: bool,
     /// Given to Chromium to make.
     submitted: bool,
     /// The shell let it go meanwhile: it closes as it is made.
@@ -584,7 +625,7 @@ struct State {
     /// Whether Chromium's context is up: a browser made before is not made (`on_context_initialized`).
     ready: bool,
     /// What the shell asked of a session before then, done as it is.
-    held: Vec<Value>,
+    held: Vec<Envelope>,
     /// The questions pages wait on, by serial, with the page that asked.
     questions: HashMap<i64, (i64, Question)>,
     last_question: i64,
@@ -604,7 +645,7 @@ struct State {
     /// Browsers the shell let go while a download of theirs was arriving, by CEF's identifier, with the
     /// shell's id the page had and its view: kept, on a blank page, until their downloads end
     /// (`unpark`), as Chromium stops telling of a download once the browser it came from is gone.
-    parked: HashMap<i32, (i64, Browser, Container)>,
+    parked: HashMap<i32, (i64, Browser, Option<Container>)>,
     /// Browsers running their `unload` as they close (`dispose` with `unload`), by CEF's identifier, until
     /// they are gone or have had `UNLOAD_GIVE_UP_MS`: closed at once if Chromium shuts down first.
     unloading: HashMap<i32, Browser>,

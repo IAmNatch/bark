@@ -26,12 +26,9 @@ pub(crate) fn driven(id: i64) -> bool {
 /// protocol: `protocol` sends a command, in a session of the page's or its own, and answers what Chromium
 /// answered; `watch` starts or stops the page's events coming back on the line (`Protocol`), and its
 /// dialogs waiting for the agent.
-pub(crate) fn agent(id: i64, serial: Option<i64>, cmd: &Value) {
-    match cmd
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-    {
+/// Agent control's request `action` of the page `id`, with its fields in `cmd`, as the agent gave them.
+pub(crate) fn agent(id: i64, serial: Option<i64>, action: &str, cmd: &Value) {
+    match action {
         "watch" => {
             watch(id, cmd.get("value").and_then(Value::as_bool) == Some(true));
             if let Some(serial) = serial {

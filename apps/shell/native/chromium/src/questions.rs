@@ -17,7 +17,11 @@ pub(crate) fn ask(tag: &str, id: i64, question: Question, mut fields: Value) {
 
 /// The shell's answer to a question the page `id` asked. An answer for another page, or for a question
 /// that is gone (the page closed, or Chromium took the prompt away), settles nothing.
-pub(crate) fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
+pub(crate) fn answer(answered: &command::Answer, id: i64) {
+    use command::{Allowing, Answer};
+    let serial = match answered {
+        Answer::Credentials { serial, .. } | Answer::Allow { serial, .. } => *serial,
+    };
     let Some(question) = with(|state| {
         let (page, _) = state.questions.get(&serial)?;
         if *page != id {
@@ -31,10 +35,17 @@ pub(crate) fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
     .flatten() else {
         return;
     };
-    let allowed = cmd.get("value").and_then(Value::as_bool) == Some(true);
+    let allowed = matches!(answered, Answer::Allow { value: true, .. });
+    let op = match answered {
+        Answer::Credentials { .. } => None,
+        Answer::Allow { op, .. } => Some(*op),
+    };
     match (op, question) {
-        ("credentials", Question::SignIn(callback)) => {
-            match (string(cmd, "username"), string(cmd, "password")) {
+        (None, Question::SignIn(callback)) => {
+            let Answer::Credentials { username, password, .. } = answered else {
+                return;
+            };
+            match (username, password) {
                 (Some(name), Some(password)) => callback.cont(
                     Some(&CefString::from(name.as_str())),
                     Some(&CefString::from(password.as_str())),
@@ -43,33 +54,33 @@ pub(crate) fn answer(op: &str, cmd: &Value, id: i64, serial: i64) {
                 _ => callback.cancel(),
             }
         }
-        ("leave", Question::Leave(callback)) => {
+        (Some(Allowing::Leave), Question::Leave(callback)) => {
             // Stay: the page is the shell's again, and a later close asks afresh.
             if !allowed {
                 with(|state| state.pages.get_mut(&id).map(|page| page.trying_close = false));
             }
             callback.cont(allowed.into(), Some(&CefString::from("")))
         }
-        ("trust", Question::Trust(callback)) => {
+        (Some(Allowing::Trust), Question::Trust(callback)) => {
             if allowed {
                 callback.cont()
             } else {
                 callback.cancel()
             }
         }
-        ("permission", Question::Media(callback, asked)) => {
+        (Some(Allowing::Permission), Question::Media(callback, asked)) => {
             if allowed {
                 callback.cont(asked)
             } else {
                 callback.cancel()
             }
         }
-        ("permission", Question::Prompt(callback, _)) => callback.cont(if allowed {
+        (Some(Allowing::Permission), Question::Prompt(callback, _)) => callback.cont(if allowed {
             PermissionRequestResult::ACCEPT
         } else {
             PermissionRequestResult::DENY
         }),
-        ("external", Question::External(url)) => {
+        (Some(Allowing::External), Question::External(url)) => {
             #[cfg(not(target_os = "macos"))]
             if allowed && app_for(&url).is_some() {
                 bark_desktop::open_link(&url)
