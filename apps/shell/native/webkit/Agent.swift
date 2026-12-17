@@ -94,32 +94,30 @@ func agentFiles(_ id: Int) -> [URL]? {
 
 // MARK: Frames
 
-private typealias FramesMethod =
-  @convention(c) (AnyObject, Selector, @escaping @convention(block) (AnyObject?) -> Void) -> Void
-
 /// The frame at `path`: "0" is the main frame, and "0/2/1" the second child of the third child of it,
 /// in the order `window.frames` has them. WebKit lists a page's frames, cross-origin ones included, as a
 /// tree (`_frames:`), each with the `WKFrameInfo` a script is run in.
 private func frame(_ view: WKWebView, _ path: String, _ done: @escaping (Result<WKFrameInfo?, Error>) -> Void) {
   let steps = path.split(separator: "/").dropFirst().compactMap { Int($0) }
   if steps.isEmpty { return done(.success(nil)) }
-  let selector = NSSelectorFromString("_frames:")
-  guard WebKitPrivate.answers(view, "_frames:"),
-    let method = class_getMethodImplementation(type(of: view), selector)
-  else { return done(.failure(AgentFailure("Cannot find context: WebKit lists no frames"))) }
-  let frames = unsafeBitCast(method, to: FramesMethod.self)
-  frames(view, selector) { root in
-    var node = root
+  let called = WebKitPrivate.callObjectCompletion(view, "_frames:") { root in
+    var node = root as? NSObject
     for step in steps {
-      let children = node?.value(forKey: "childFrames") as? [AnyObject] ?? []
-      node = step < children.count ? children[step] : nil
+      guard let current = node,
+        let children = WebKitPrivate.object(current, "childFrames") as? [AnyObject]
+      else {
+        node = nil
+        break
+      }
+      node = children.indices.contains(step) ? children[step] as? NSObject : nil
     }
-    if let info = node?.value(forKey: "info") as? WKFrameInfo {
+    if let current = node, let info = WebKitPrivate.object(current, "info") as? WKFrameInfo {
       done(.success(info))
     } else {
       done(.failure(AgentFailure("Cannot find context: the frame has gone from the page")))
     }
   }
+  if !called { done(.failure(AgentFailure("Cannot find context: WebKit lists no frames"))) }
 }
 
 /// What a script that threw says, as `exception: …`; any other failure as WebKit words it.
@@ -258,11 +256,9 @@ private func mouse(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
   default: view.mouseMoved(with: event)
   }
   // Answered once the page has handled it, as the protocol is: what is asked next sees what it did.
-  let selector = NSSelectorFromString("_doAfterProcessingAllPendingMouseEvents:")
-  if WebKitPrivate.answers(view, "_doAfterProcessingAllPendingMouseEvents:") {
-    let done: @convention(block) () -> Void = { engineLine.reply(serial) }
-    view.perform(selector, with: done)
-  } else {
+  if !WebKitPrivate.callCompletion(view, "_doAfterProcessingAllPendingMouseEvents:", {
+    engineLine.reply(serial)
+  }) {
     engineLine.reply(serial)
   }
 }
@@ -304,6 +300,19 @@ private func characters(_ key: String) -> String? {
   }
 }
 
+/// The AppKit editing selectors agent key chords may invoke (`apps/shell/src/control/keys.ts`),
+/// allowlisted so a command string can never dispatch arbitrary Objective-C selectors on `WKWebView`.
+private let editingCommands: [String: Selector] = [
+  "selectAll": #selector(NSText.selectAll(_:)),
+  "copy": #selector(NSText.copy(_:)),
+  "cut": #selector(NSText.cut(_:)),
+  "paste": #selector(NSText.paste(_:)),
+  "pasteAsPlainText": #selector(NSTextView.pasteAsPlainText(_:)),
+  "delete": #selector(NSText.delete(_:)),
+  "undo": Selector(("undo:")),
+  "redo": Selector(("redo:")),
+]
+
 /// A key pressed or let go, with the editing commands macOS gives its chord (`selectAll`, `paste`).
 private func key(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
   let kind = cmd["type"] as? String ?? ""
@@ -323,8 +332,9 @@ private func key(_ view: WKWebView, _ cmd: Object, _ serial: Int) {
   } else {
     view.keyDown(with: event)
     for command in cmd["commands"] as? [String] ?? [] {
-      let selector = NSSelectorFromString(command + ":")
-      if view.responds(to: selector) { view.perform(selector, with: nil) }
+      if let selector = editingCommands[command], view.responds(to: selector) {
+        view.perform(selector, with: nil)
+      }
     }
   }
   engineLine.reply(serial)
@@ -519,9 +529,10 @@ private func offscreen(_ id: Int, _ tab: Tab, _ cmd: Object) {
   tab.view.frame = NSRect(origin: .zero, size: size)
   window.contentView = tab.view
   page.window = window
-  if WebKitPrivate.answers(tab.view, "_setWindowOcclusionDetectionEnabled:") {
-    tab.view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+  if #available(macOS 14.0, *) {
+    tab.view.configuration.preferences.inactiveSchedulingPolicy = .none
   }
+  WebKitPrivate.setBool(tab.view, "_setWindowOcclusionDetectionEnabled:", false)
   window.orderBack(nil)
 }
 
@@ -538,9 +549,7 @@ private func emulate(_ id: Int, _ tab: Tab, _ cmd: Object) {
   }
   if let scale = cmd["scale"] as? NSNumber, scale.doubleValue > 0 {
     page.scale = CGFloat(scale.doubleValue)
-    if WebKitPrivate.answers(view, "_setOverrideDeviceScaleFactor:") {
-      view.setValue(scale, forKey: "overrideDeviceScaleFactor")
-    }
+    WebKitPrivate.setCGFloat(view, "_setOverrideDeviceScaleFactor:", CGFloat(scale.doubleValue))
   }
   if let agent = cmd["userAgent"] as? String { view.customUserAgent = agent.isEmpty ? nil : agent }
   if cmd["touch"] as? Bool == true {

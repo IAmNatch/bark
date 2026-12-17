@@ -101,14 +101,16 @@ export const watchLateness = (everyMs = 100) =>
 
 /**
  * How a line says something went wrong, by who wrote it: Chromium's log (`[…:ERROR:file.cc(12)] …`), Bark's
- * own logger (`[15:37:27.179] ERROR (#9): …`), and an error a runtime throws or a Swift fault
- * (`TypeError: …`, `Fatal error: …`). A line that merely has the word in it, as a page's title may, is
+ * own logger (`[15:37:27.179] ERROR (#9): …`), an error a runtime throws or a Swift fault
+ * (`TypeError: …`, `Fatal error: …`), or a private WebKit selector disappearing on a newer macOS
+ * (`WebKit has no … on this system:`). A line that merely has the word in it, as a page's title may, is
  * not one.
  */
 const FAULTS: ReadonlyArray<RegExp> = [
 	/:(ERROR|FATAL):/,
 	/^\[[\d:.]+\] (ERROR|FATAL) \(/,
 	/^(?:\w*Error|error|Fatal error|fault):/,
+	/^WebKit has no .+ on this system:/,
 ]
 
 /** What the run said that it should never say: a fault or an error, other than those `allowed` names. */

@@ -249,6 +249,18 @@ export const parseLog = (text: string): ReadonlyArray<Commit> =>
 		})
 
 /**
+ * Canonical SHA-256 over the patch series files and every listed patch, in order. Matches
+ * `scripts/package-cef.sh` and `scripts/check-cef-versions.sh`.
+ */
+export const patchesSha256 = (
+	files: ReadonlyArray<{ readonly name: string; readonly text: string }>,
+): string => {
+	const hash = createHash("sha256")
+	for (const { name, text } of files) hash.update(`--- ${name}\n${text}\n`)
+	return hash.digest("hex")
+}
+
+/**
  * Bug number -> the patch whose header (the lines above its diff) names it on a Bug: line. A patch carrying
  * Chromium's own fix keeps the commit's Bug: line there, and counts as the fix in the engine.
  */
@@ -262,6 +274,19 @@ export const patchedBugs = (patches: ReadonlyArray<{ readonly name: string; read
 				for (const [bug] of bugs.matchAll(/\d+/g)) if (!carried.has(bug)) carried.set(bug, name)
 		}
 	return carried
+}
+
+/**
+ * The bugs carried by patches actually compiled into the pinned CEF build: working-tree patches count only
+ * when `manifestSha` (from `chromium/cef-build.json`) matches `treeSha` (from `patchesSha256`).
+ */
+export const builtPatchedBugs = (
+	patches: ReadonlyArray<{ readonly name: string; readonly text: string }>,
+	manifestSha: string | undefined,
+	treeSha: string,
+): { readonly bugs: ReadonlyMap<string, string>; readonly stale: boolean } => {
+	if (manifestSha === undefined || manifestSha !== treeSha) return { bugs: new Map(), stale: true }
+	return { bugs: patchedBugs(patches), stale: false }
 }
 
 /** A source could not be read. */
@@ -599,7 +624,7 @@ const issueBodyRows = (report: Report, rows: number): string => {
 			"1. Find the CEF commit on Chromium " +
 				`\`${showVersion(report.target)}\` (CEF's branch \`${report.target[2] ?? ""}\`, or the Spotify CEF index), ` +
 				"and the `cef` crate release for that CEF version.",
-			"2. Set `CEF_BRANCH` and `CEF_COMMIT` in `scripts/build-cef.sh`, the crate in " +
+			"2. Set `cefBranch` and `cefCommit` in `chromium/cef-build.json`, the crate in " +
 				"`apps/shell/native/chromium/Cargo.toml`, then run `scripts/build-cef.sh`.",
 			"3. `scripts/package-cef.sh --upload` under a new `cef-<cef>-bark.<n>` tag, which records " +
 				`\`"chromium": "${showVersion(report.target)}"\` in \`chromium/cef-build.json\`.`,

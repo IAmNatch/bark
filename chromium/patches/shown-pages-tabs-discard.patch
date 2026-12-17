@@ -7,6 +7,10 @@ Arc's page, which then stayed white. A page on screen, even covered, is not
 discarded, nor is a hidden one whose video or document plays in Picture in
 Picture; any other hidden one still is, and loads again when it is shown.
 
+Upstream-Status: Inappropriate (coupled to cef-bark-tabs.patch split-view/Little Arc tabs sharing one Browser; PiP guard is upstreamable)
+Owner: bark-chromium
+Remove-When: Upstream chrome.tabs.discard protects visible non-active panes and PiP tabs, or Bark drops cef-bark-tabs.patch
+
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
 index fa19033..f336020 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc

@@ -6,6 +6,10 @@ With one, every copy of Bark shares its daily quota, so updates are a day apart
 rather than Google's ~30 minutes. A launch still asks once (docs/releasing.md,
 "Safe Browsing").
 
+Upstream-Status: Inappropriate (Bark quota/no-key policy; !HasAPIKeyConfigured check is upstreamable or replaceable via runtime config)
+Owner: bark-chromium
+Remove-When: Replaced by runtime config in app.rs when no key is set and a Safe Browsing proxy if/when a key ships
+
 diff --git a/chrome/browser/safe_browsing/chrome_sb_protocol_config_provider.cc b/chrome/browser/safe_browsing/chrome_sb_protocol_config_provider.cc
 index 85d8986..2a33e48 100644
 --- a/chrome/browser/safe_browsing/chrome_sb_protocol_config_provider.cc

@@ -1,7 +1,10 @@
-# Bark's patches to Chromium (src/), applied in this order by scripts/build-cef.sh after cef-bark-tabs.patch
+# Bark's patches to Chromium (src/), applied in this order by scripts/build-cef.sh after cef-series
 # (which goes to CEF's checkout). A patch that carries Chromium's own security fix keeps the commit's Bug: line
-# in its header, above the diff: the engine security check (apps/shell/scripts/engine-security.ts) counts it.
-chromium-bark.patch
+# in its header, above the diff: the engine security check (apps/shell/scripts/engine-security.ts) counts it
+# once chromium/cef-build.json's patchesSha256 matches this tree.
+embedder-window-guards.patch
+devtools-hang-reporting.patch
+early-rfh-swap-runtime-features.patch
 safe-browsing.patch
 optimization-guide-manifest.patch
 speech-on-device.patch

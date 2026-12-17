@@ -1,0 +1,3 @@
+# Bark's patches to CEF (src/cef/), applied in this order by scripts/build-cef.sh before series.
+cef-bark-tabs.patch
+cef-devtools-hang-reporting.patch

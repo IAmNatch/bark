@@ -86,23 +86,29 @@ or if the patches reach well beyond the UI layer. Then the fallback is the hones
 
 ## Building CEF with codecs
 
-`scripts/build-cef.sh [arm64|x64]` builds CEF at the commit the `cef` crate ships (`CEF_COMMIT`), with
-`proprietary_codecs` and `ffmpeg_branding=Chrome`, with FFmpeg linked into the framework as in Chrome.
-FFmpeg as its own library (`is_component_ffmpeg`, as Electron ships it) breaks CEF's build: the V8 snapshot
-generator it builds and runs cannot find `libffmpeg.dylib`. It leaves a minimal distribution in `binary_distrib`, laid out as the one the crate downloads, which
-goes in `dist/rune/cef` in its place. Each arch takes its own build. Bump `CEF_COMMIT` whenever the crate
+`scripts/build-cef.sh` builds CEF at the branch and commit `chromium/cef-build.json` names (`cefBranch`,
+`cefCommit`), matching what the `cef` crate ships, with `proprietary_codecs` and `ffmpeg_branding=Chrome`,
+with FFmpeg linked into the framework as in Chrome. FFmpeg as its own library (`is_component_ffmpeg`, as
+Electron ships it) breaks CEF's build: the V8 snapshot generator it builds and runs cannot find
+`libffmpeg.dylib`. It leaves a minimal distribution in `binary_distrib`, laid out as the one the crate
+downloads, which goes in `dist/rune/cef` in its place, and writes a build provenance stamp
+(`bark-cef-provenance.json`) beside the framework so `scripts/package-cef.sh` refuses to package stale or
+uncompiled patch edits. Bump `cefBranch` and `cefCommit` in `chromium/cef-build.json` whenever the crate
 moves.
 
 `scripts/check-cef-versions.sh`, which CI runs, fails when the `cef` crate's version (each `Cargo.toml` and
-`Cargo.lock`), the CEF and Chromium it is built for, `chromium/cef-build.json` and `build-cef.sh`'s
-`CEF_BRANCH` and `CEF_COMMIT` disagree.
+`Cargo.lock`), the CEF and Chromium it is built for, `chromium/cef-build.json` (`cefBranch`, `cefCommit`,
+and `patchesSha256` format) and `chromium/patches/` (`cef-series`, `series`, no orphan patches, and patch
+metadata headers) disagree; when `chromium/patches/` has unbuilt edits that differ from `patchesSha256`,
+it emits a warning, while `scripts/package-cef.sh` rejects packaging until rebuilt and
+`apps/shell/scripts/engine-security.ts` refuses to credit unbuilt `Bug:` headers.
 
 Bark's own window (`cef-bark-tabs.patch`) is no `BrowserView`, so Chrome takes for it some paths it
-otherwise takes only in tests, where `CHECK_IS_TEST()` asserts it runs in one. `chromium-bark.patch` lets
+otherwise takes only in tests, where `CHECK_IS_TEST()` asserts it runs in one. `embedder-window-guards.patch` lets
 those sites through for that window alone (`BrowserWindowInterface::IsEmbedderWindow`), as Chrome does for
 its WebUI browser window, and leaves `CHECK_IS_TEST` itself alone: another site Bark's window reaches
 crashes, and gets a targeted edit of its own. A patch change ships only once CEF is rebuilt
-(`build-cef.sh`, `package-cef.sh`) and `chromium/cef-build.json` names the new build.
+(`build-cef.sh`, `package-cef.sh`) and `chromium/cef-build.json` names the new build and `patchesSha256`.
 
 Before it ships:
 

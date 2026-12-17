@@ -994,7 +994,7 @@ const otherSite = (site: string) => {
 /**
  * A Chromium tab whose renderer goes (a crash, the system ending it for memory) is the tab's problem, not
  * Bark's: it says so with Reload, and Reload brings the page back. Chrome put its sad tab in the tab's
- * BrowserView, which a tab in CEF's window has none of, and took Bark with it (`chromium-bark.patch`).
+ * BrowserView, which a tab in CEF's window has none of, and took Bark with it (`embedder-window-guards.patch`).
  * `chrome://kill` ends the renderer as a crash would, with no crash report.
  */
 export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* (site: string) {
@@ -1048,7 +1048,7 @@ const EARLY_POPUP_TRIES = 12
  * own and the tab's first frame is not yet live, Chromium makes the page's frame current at once (an
  * early swap), and its renderer runs script from then on, though the page has not come. A window opened
  * from there crashed Chromium: it copies its opener's state of the web platform's features, which the
- * frame had not been given (`chromium-bark.patch`). Whether the frame is live first is a race, so the
+ * frame had not been given (`early-rfh-swap-runtime-features.patch`). Whether the frame is live first is a race, so the
  * check opens a window from several tabs, each as soon as it has a page. The check site answers late
  * (`CHECK_SLOW`), so the script runs before the page comes. Nothing a person does runs one there, but
  * Bark's own scripts and an agent's do.

@@ -38,17 +38,12 @@ step() { print -P "%F{yellow}==>%f $1" }
 # anything else (0, false, no) stops on a failure.
 BARK_ALLOW_OLD_ENGINE=${BARK_ALLOW_OLD_ENGINE:-1}
 allow_old_engine() { [[ ${BARK_ALLOW_OLD_ENGINE:l} == (1|true|yes) ]] }
-#   engine_check <what> [<commit>]: the engine chromium/cef-build.json names at <commit>, or in the working tree
-#   (what a dry run packs). The patches are this checkout's either way; the workflow checks the branch's own.
+#   engine_check <what> [<commit>]: the engine and verified patches at <commit> (via BARK_ENGINE_REF),
+#   or in the working tree (what a dry run packs).
 engine_check() {
 	step "Checking $1's engine for Chrome stable's security fixes"
-	local engine= checked=0
-	if [[ -n ${2:-} ]]; then
-		# A manifest that names no Chromium stops the release: an empty one would check this checkout's.
-		engine=$(git show "${2}:chromium/cef-build.json" | bun -e 'const { chromium } = await Bun.stdin.json(); if (typeof chromium !== "string" || chromium === "") process.exit(1); console.log(chromium)') ||
-			{ echo "Release stopped: chromium/cef-build.json at $1 names no Chromium version" >&2; exit 1; }
-	fi
-	BARK_ENGINE_CHROMIUM=${engine:-${BARK_ENGINE_CHROMIUM:-}} bun apps/shell/scripts/engine-security.ts --check ||
+	local checked=0
+	BARK_ENGINE_REF=${2:-} bun apps/shell/scripts/engine-security.ts --check ||
 		checked=$?
 	(( checked == 0 )) && return 0
 	if allow_old_engine; then

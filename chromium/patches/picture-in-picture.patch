@@ -7,6 +7,10 @@ the video's playback, and the player's play, pause, seek, close and back to tab 
 never copied, which is drawn into again only once a few more have come; one that does not, or a frame with
 no IOSurface, gets pixels in memory. With no player set, Chrome's window is as in Chrome.
 
+Upstream-Status: Inappropriate (macOS AVKit Picture in Picture bridge for Chromium video frames)
+Owner: bark-chromium
+Remove-When: Bark uses Chromium's native PiP window or Chromium adds a macOS AVKit PiP delegate
+
 diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
 index 0827decae3..a027352b57 100644
 --- a/chrome/browser/ui/views/overlay/BUILD.gn

@@ -56,7 +56,7 @@ against it, but the app carries [Bark's build of it](#barks-build-of-cef) when t
 
 ## Bark's build of CEF
 
-Stock CEF has no H.264 or AAC, and none of Bark's patches (`chromium/patches`: `cef-bark-tabs.patch` to CEF,
+Stock CEF has no H.264 or AAC, and none of Bark's patches (`chromium/patches`: `cef-series` to CEF,
 which makes Bark's pages Chrome's own tabs so extensions work in full ([Extensions](extensions.md)), and the
 patches to Chromium that `chromium/patches/series` lists, in its order). `scripts/build-cef.sh`
 builds CEF with both, at the commit the `cef` crate ships ([Chromium embedder](chromium-embedder.md)), and
@@ -117,8 +117,8 @@ which opens one "Chromium engine update available" issue naming the missing CVEs
 High ones, counts of the rest, within GitHub's 65,536-character limit), their severity and the build to move to, and updates it (with a comment) when a new fix or build appears. Close it once a release ships the
 new CEF.
 
-To move: build CEF at the commit of its branch on that Chromium (`CEF_BRANCH`, `CEF_COMMIT` in
-`scripts/build-cef.sh`), with the `cef` crate release for that CEF version, then `scripts/package-cef.sh
+To move: build CEF at the commit of its branch on that Chromium (`cefBranch` and `cefCommit` in
+`chromium/cef-build.json`), with the `cef` crate release for that CEF version, then `scripts/package-cef.sh
 --upload` under a new tag. A single fix can instead ride on the current build as a patch.
 
 ## Safe Browsing
