@@ -5,18 +5,24 @@
  * are `native/chromium/tests/commands.ndjson`, which `bark-chromium` decodes in its own tests
  * (`command.rs`): a field renamed on either side fails one of them.
  *
+ * On a Mac the desktop's own reading of a line (`native/macos/Commands.swift`) is compiled and run over the
+ * same file: it reads every one, and refuses one with no op, no integer id, or a serial that is no integer.
+ *
  * `BARK_WRITE_FIXTURES=1 bun run test:once commands` writes the file again after a change to a command.
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { constVoid } from "effect/Function"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { chromium } from "../chromium/engine.ts"
 import { nativeLine } from "./native.ts"
 import { PageCommand, Request } from "./transport.ts"
 
-const FIXTURE = join(import.meta.dirname, "../../../native/chromium/tests/commands.ndjson")
+const NATIVE = join(import.meta.dirname, "../../../native")
+const FIXTURE = join(NATIVE, "chromium/tests/commands.ndjson")
 
 type Sent = typeof PageCommand.Type
 type Asked = Request
@@ -29,7 +35,6 @@ type Of<U extends { readonly op: string }, K extends string> = U extends unknown
 /** What `native.ts` never lets onto an engine's line: a UI's document's own state. */
 type Private = "message"
 
-/** Every command an engine is sent: the compiler asks for an example of each `op` the schema has. */
 /** One example of each `op` of the schema, at least: the compiler asks for each. */
 type Commands = { readonly [K in Exclude<Sent["op"], Private>]: ReadonlyArray<Of<Sent, K>> }
 const commands = {
@@ -268,4 +273,102 @@ it("sends no command the schema refuses", () => {
 	}
 	expect(lines).toEqual([])
 	expect(errors).toHaveLength(1)
+})
+
+describe.runIf(process.platform === "darwin")("the desktop's reading of a command line", () => {
+	/** What `CommandCheck` made of a line: what it read, or why it refused it. */
+	const Checked = Schema.fromJsonString(
+		Schema.Union([
+			Schema.Struct({
+				op: Schema.String,
+				id: Schema.Finite,
+				serial: Schema.NullOr(Schema.Finite),
+				engine: Schema.NullOr(Schema.String),
+			}),
+			Schema.Struct({ refused: Schema.String }),
+		]),
+	)
+	/** A line of the fixture, as far as the desktop reads it. */
+	const Line = Schema.fromJsonString(
+		Schema.Struct({
+			op: Schema.String,
+			id: Schema.Finite,
+			serial: Schema.optional(Schema.Finite),
+			engine: Schema.String,
+		}),
+	)
+	const check = (input: string) => {
+		const dir = mkdtempSync(join(tmpdir(), "bark-commands-"))
+		try {
+			const program = join(dir, "check")
+			const built = spawnSync(
+				"swiftc",
+				[
+					"-parse-as-library",
+					join(NATIVE, "macos/Commands.swift"),
+					join(NATIVE, "macos/tests/CommandCheck.swift"),
+					"-o",
+					program,
+				],
+				{ encoding: "utf8" },
+			)
+			expect(built.status, built.stderr).toBe(0)
+			const ran = spawnSync(program, { input, encoding: "utf8" })
+			expect(ran.status, ran.stderr).toBe(0)
+			return ran.stdout
+				.trim()
+				.split("\n")
+				.map((line) => Schema.decodeSync(Checked)(line))
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}
+
+	it("reads every command and request the shell sends, and refuses a line it cannot", () => {
+		const fixture = readFileSync(FIXTURE, "utf8").trim().split("\n")
+		const wrong = [
+			"not json",
+			"[1]",
+			'{"id":1}',
+			'{"op":"navigate","id":"1"}',
+			'{"op":"navigate","id":true}',
+			'{"op":"script","id":1,"serial":1.5}',
+			'{"op":"navigate","id":1,"engine":7}',
+		]
+		const read = check([...fixture, ...wrong].join("\n") + "\n")
+		expect(read).toHaveLength(fixture.length + wrong.length)
+		fixture.forEach((line, index) => {
+			const sent = Schema.decodeSync(Line)(line)
+			expect(read[index]).toEqual({
+				op: sent.op,
+				id: sent.id,
+				serial: sent.serial ?? null,
+				engine: sent.engine,
+			})
+		})
+		expect(read.slice(fixture.length)).toEqual([
+			{ refused: "The native host could not read the shell's unnamed command: it is not JSON" },
+			{ refused: "The native host could not read the shell's unnamed command: it is not an object" },
+			{
+				refused:
+					"The native host could not read the shell's unnamed command: `op` is missing or not a string",
+			},
+			{
+				refused:
+					"The native host could not read the shell's navigate command: `id` is missing or not an integer",
+			},
+			{
+				refused:
+					"The native host could not read the shell's navigate command: `id` is missing or not an integer",
+			},
+			{
+				refused:
+					"The native host could not read the shell's script command: `serial` is not an integer",
+			},
+			{
+				refused:
+					"The native host could not read the shell's navigate command: `engine` is not a string",
+			},
+		])
+	}, 120_000)
 })
