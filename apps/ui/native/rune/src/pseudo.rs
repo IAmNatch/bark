@@ -137,17 +137,22 @@ impl Tree {
                 row.words.first().and_then(|v| self.tint(v)),
             ) {
                 let edge = Some(-outset);
-                el = el.child(
-                    col()
-                        .key(format!("{id}-metal"))
-                        .pin(edge, edge, edge, edge)
-                        .effect(super::metal::RING)
-                        .effect_bleed(super::metal::BLOOM)
-                        .effect_data(super::metal::data(color, radius, width))
-                        .cycle(super::metal::turn())
-                        .inert()
-                        .a11y_hidden(),
-                );
+                let ring = col()
+                    .key(format!("{id}-metal"))
+                    .pin(edge, edge, edge, edge)
+                    .effect(super::metal::RING)
+                    .effect_bleed(super::metal::BLOOM)
+                    .effect_data(super::metal::data(color, radius, width))
+                    .cycle(super::metal::turn())
+                    .inert()
+                    .a11y_hidden();
+                // A tile that may be flying in (a tab dropped on Favorites) is cut to its box as it
+                // flies, and so would its ring be: the ring comes once it has landed.
+                el = el.child(if self.arrivals.borrow().contains(&id) && !reduced {
+                    super::motion::after_flight(ring)
+                } else {
+                    ring
+                });
             }
         }
         if let Some(spec) = attr("dash") {

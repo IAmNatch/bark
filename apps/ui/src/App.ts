@@ -91,7 +91,17 @@ import {
 	SiteControlsButton,
 	TabNameInput,
 } from "./app/def.ts"
-import { droppedOn, DropZone, FavoriteTile, type Pane, TabNameField, TodayRows } from "./app/TabRows.ts"
+import {
+	DragGhost,
+	droppedOn,
+	FavoriteGap,
+	DropZone,
+	FavoriteTile,
+	carriedAs,
+	type Pane,
+	TabNameField,
+	TodayRows,
+} from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
 import { LiveFolderView, OpenPinnedRow, PinnedRows } from "./app/Folders.ts"
 import {
@@ -351,6 +361,45 @@ const pickOrder = (browser: BrowserState | null): ReadonlyArray<TabId> => {
 	)
 }
 
+/**
+ * Where the active profile's Favorites make room for the tab a drag carries: its place among them while it
+ * is over them, when it is not one of them already (a Favorite moved among the others shows a line).
+ */
+const roomFor = (model: AppModel, active: boolean, favorites: ReadonlyArray<Tab>) => {
+	const slot = model.dropSlot
+	const carried = model.dragging
+	if (!active || carried?._tag !== "Tab" || slot?._tag !== "Zone" || slot.zone !== "Favorite") return null
+	if (favorites.length === 0 || favorites.some((each) => each.id === carried.id)) return null
+	return Math.min(Math.max(0, slot.index), favorites.length)
+}
+
+/** The tabs a drag carries: the picks it took along, or the one tab. */
+const liftedOf = (model: AppModel): ReadonlyArray<TabId> =>
+	model.dragging?._tag !== "Tab" ? [] : model.dragPicks.length > 1 ? model.dragPicks : [model.dragging.id]
+
+/**
+ * The tab a drag carries, drawn under the pointer (`DragGhost`). A tab carried over to another profile is
+ * that profile's by now, so every profile's tabs are looked in.
+ */
+const CarriedTab = (h: H, model: AppModel) => {
+	if (model.dragging?._tag !== "Tab") return null
+	const id = model.dragging.id
+	const browser = model.browser
+	const tab =
+		browser?.tabs.find((each) => each.id === id) ??
+		browser?.profiles.flatMap((profile) => profile.tabs).find((each) => each.id === id)
+	if (tab === undefined) return null
+	// Its tile is as wide as the active profile's grid would make it with the tab among its Favorites.
+	const favorites = (browser?.tabs ?? []).filter((each) => each.zone === "Favorite").length
+	return DragGhost(
+		h,
+		tab,
+		carriedAs(model.dropSlot, tab.zone),
+		liftedOf(model).length,
+		tab.zone === "Favorite" ? favorites : favorites + 1,
+	)
+}
+
 /** The picks a drag of `id` carries, when it started from one of two or more. */
 const carried = (model: AppModel, id: TabId): ReadonlyArray<TabId> | undefined =>
 	model.dragPicks.length > 1 && model.dragPicks.includes(id) ? model.dragPicks : undefined
@@ -550,6 +599,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		driving: model.browser?.agent.driving ?? [],
 		splits: model.browser?.splits ?? [],
 		picks: active ? model.picks.ids : [],
+		lifted: active ? liftedOf(model) : [],
 		// One tab dragged within its own profile folds onto another; picks, or a tab from elsewhere, land beside.
 		folds: model.dragPicks.length < 2 && model.dragFrom === profile.id,
 		hoveredFolder: active ? model.hoveredFolder : null,
@@ -583,6 +633,13 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		) ||
 		dragging
 	const clearable = clearedToday(today, model.browser?.splits ?? [], profile.activeTabId).length > 0
+	// A tab carried over Favorites from elsewhere has room made for it where it would land: the tiles
+	// spring aside for an empty one, and show no line.
+	const room = roomFor(model, active, favorites)
+	const tilePane = room === null ? pane : { ...pane, dropSlot: null }
+	const tiles = favorites.map((each, index) => FavoriteTile(h, each, index, favorites.length, tilePane))
+	if (room !== null)
+		tiles.splice(room, 0, FavoriteGap(h, DropSlot.cases.Zone.make({ zone: "Favorite", index: room })))
 	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
 	// elements: a row rebuilt under the pointer would lose the drag it started.
 	return h.div
@@ -601,11 +658,17 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						? h.span.class("zone-hint").children("Drop here to add to Favorites")
 						: h.ul
 								.class("favorites")
-								.children(
-									favorites.map((each, index) =>
-										FavoriteTile(h, each, index, favorites.length, pane),
-									),
-								),
+								.attrs(
+									nativeAttributes({
+										settle: room !== null || undefined,
+										// Sized by its edge, the sidebar keeps the columns it had until let go.
+										columnsAt:
+											active && model.resize !== null
+												? String(model.resize.start)
+												: undefined,
+									}),
+								)
+								.children(tiles),
 				),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.
 			favorites
@@ -1011,6 +1074,8 @@ const Sidebar = (h: H, model: AppModel) => {
 				),
 			NewButton(h, hasOverlay(browser, "NewMenu")),
 		),
+		// Last, so the parts before it keep their elements as it comes and goes with a drag.
+		CarriedTab(h, model),
 	)
 }
 

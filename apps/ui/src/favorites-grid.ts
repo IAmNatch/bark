@@ -32,3 +32,9 @@ export const favoritesColumns = (count: number, width: number) => {
 /** The columns of the Favorites grid in a sidebar `sidebarWidth` wide. */
 export const sidebarFavoritesColumns = (count: number, sidebarWidth: number) =>
 	favoritesColumns(count, sidebarWidth - FAVORITES_INSET)
+
+/** How wide each tile of a grid of `count` favorites is, in a sidebar `sidebarWidth` wide. */
+export const sidebarFavoriteWidth = (count: number, sidebarWidth: number) => {
+	const columns = sidebarFavoritesColumns(count, sidebarWidth)
+	return Math.max(0, (sidebarWidth - FAVORITES_INSET - (columns - 1) * FAVORITE_GAP) / columns)
+}

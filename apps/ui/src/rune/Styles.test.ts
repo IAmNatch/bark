@@ -1,6 +1,14 @@
 import { expect, it } from "vitest"
 import { backdropOf, PRESET_THEMES } from "@bark/protocol"
-import { backdropPaint, compileStyles, nativeStyle, styleEnvironment, themePaint } from "./Styles.ts"
+import {
+	backdropPaint,
+	compileStyles,
+	nativeStyle,
+	sidebarGeometry,
+	styleEnvironment,
+	themePaint,
+} from "./Styles.ts"
+import { sidebarFavoriteWidth } from "../favorites-grid.ts"
 import { sitePaint } from "../site-paint.ts"
 import { shownWindowOpacity } from "../theme.ts"
 
@@ -558,4 +566,24 @@ it("marks a pinned extension's button as an anchor, so its popup hangs from wher
 	// empty box and the popup opens in the window's corner.
 	expect(compute(part("extension-action", "button")).attrs.anchor).toBe("1")
 	expect(compute(part("icon-button", "button")).attrs.anchor).toBeUndefined()
+})
+
+it("keeps the Favorites' columns at the width a drag of the sidebar's edge began at", () => {
+	const grid = (attrs: Record<string, string>) => {
+		sidebarGeometry(["favorites"], attrs, 164, 5)
+		return attrs.columns
+	}
+	expect(grid({})).toBe("2")
+	expect(grid({ columnsAt: "260" })).toBe("3")
+})
+
+it("sizes the carried tab as a row the sidebar's width and as a tile the grid's would be with it in", () => {
+	const card = (classes: string[], attrs: Record<string, string> = {}) => {
+		sidebarGeometry(classes, attrs, 260)
+		return attrs.width
+	}
+	expect(card(["drag-ghost"])).toBe("244")
+	expect(card(["drag-ghost", "drag-ghost-tile"], { favorites: "3" })).toBe(
+		String(sidebarFavoriteWidth(3, 260)),
+	)
 })
