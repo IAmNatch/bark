@@ -527,6 +527,9 @@ struct Page {
     blocking_scripts: Vec<String>,
     /// A one-shot, isolated session storage handoff, removed on the first commit.
     session_script: Option<String>,
+    /// The media player's script, owed to the first document, which can start before the script is installed
+    /// and so miss it: it runs as that document commits and again as its load ends (`pages.rs`).
+    first_media_script: Option<String>,
     /// CEF needs a document before its DevTools agent can install a preload.
     preparing_session: Option<(String, Pending)>,
     /// The sites its profile paused blocking on, as its blocking scripts were made to skip them.

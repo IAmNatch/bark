@@ -294,8 +294,9 @@ export const checkWidevine = Effect.fn("Trial.checkWidevine")(function* (address
 
 /**
  * A passkey sign-in in Chromium fails at once rather than asking for Chrome's dialog, which cannot show in a
- * Bark window and stops Chromium (`webauthn-page.ts`): a page of the check site (`address`) at `localhost`, a secure origin
- * WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a phone, as Google's "Complete
+ * Bark window and stops Chromium (`webauthn-page.ts`): a tab of the check site (`address`) goes to its page at
+ * `localhost`, a secure origin WebAuthn takes as its relying party, asks for a passkey kept on this Mac or a
+ * phone, as Google's "Complete
  * sign-in using your passkey" does, and the site is told `NotAllowedError` well before its timeout. The tab
  * is closed after.
  */
@@ -303,13 +304,24 @@ export const checkPasskeys = Effect.fn("Trial.checkPasskeys")(function* (address
 	const browser = yield* Browser
 	const url = address.replace("//127.0.0.1:", "//localhost:")
 	const front = browser.activeTabId()
-	const tab = browser.openTab(url, true, "Today")
+	const tab = browser.openTab(address, true, "Today")
 	const page = browser.contentsOf(tab)
 	if (!page) return yield* Effect.die("The tab to check passkeys in has no page")
-	yield* Effect.sync(() => page.url() === url && !page.isLoading()).pipe(
+	yield* Effect.sync(() => page.url() === address && !page.isLoading()).pipe(
 		Effect.repeat({ schedule: Schedule.spaced(50), until: Boolean }),
 		Effect.timeout("10 seconds"),
 	)
+	// Reached in the tab, as a sign-in is: a tab opened at an address has a first document that can come
+	// before Chromium's page scripts and is loaded again. A passkey is asked only once the page that stays
+	// has its scripts.
+	page.load(url)
+	yield* page
+		.run(`location.href === ${JSON.stringify(url)} && window[Symbol.for("bark.mediaScript")] === true`)
+		.pipe(
+			Effect.orElseSucceed(() => false),
+			Effect.repeat({ schedule: Schedule.spaced(50), until: (ready) => ready === true }),
+			Effect.timeout("10 seconds"),
+		)
 	const id = "new Uint8Array(16)"
 	const said = yield* page
 		.run(

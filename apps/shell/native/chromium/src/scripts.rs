@@ -134,6 +134,12 @@ pub(crate) fn install_isolated(id: i64, script: Option<String>, next: Box<dyn Fn
 
 /// Runs Bark's isolated world's script in the page's document that came before it was installed, in that
 /// world of its main frame.
+/// Runs the media player's script in the document page `id` has, which began before it was installed. It
+/// runs once a document, so one that ran it already is left be.
+pub(crate) fn run_media_script(id: i64, script: String) {
+    devtools(id, "Runtime.evaluate", json!({ "expression": script }), Box::new(|_, _| {}));
+}
+
 pub(crate) fn run_isolated(id: i64, script: String) {
     devtools(
         id,

@@ -201,6 +201,15 @@ wrap_load_handler! {
             })
             .flatten()
             .unwrap_or((loading, false));
+            // The media script a first document was owed runs before the load is said to end: what the shell
+            // asks of the page after that finds it there. At commit it can come before the new document's
+            // context and run in the last one's.
+            if !loading
+                && let Some(media) =
+                    with(|state| state.pages.get_mut(&id)?.first_media_script.take()).flatten()
+            {
+                run_media_script(id, media);
+            }
             if loading && !was {
                 emit("Start", id, json!({}));
             } else if !loading && was && !failed {
@@ -247,6 +256,12 @@ wrap_load_handler! {
             .unwrap_or(false);
             if restore_dark {
                 apply_dark_override(id);
+            }
+            // Early, for the page's own scripts; and again as its load ends (`on_loading_state_change`).
+            let media = with(|state| state.pages.get(&id).and_then(|page| page.first_media_script.clone()))
+                .flatten();
+            if let Some(media) = media {
+                run_media_script(id, media);
             }
             discard_session_script(id);
             event["url"] = url.into();

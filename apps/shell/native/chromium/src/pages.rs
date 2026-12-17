@@ -294,6 +294,7 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     captures: None,
                     blocking_scripts: Vec::new(),
                     session_script: None,
+                    first_media_script: None,
                     preparing_session: None,
                     blocking_paused: Vec::new(),
                     blocking_busy: false,
@@ -360,15 +361,20 @@ pub(crate) fn made(id: i64, browser: Browser) {
                                     return;
                                 };
                                 if committed && !popup {
-                                    devtools(
-                                        id,
-                                        "Runtime.evaluate",
-                                        json!({ "expression": script }),
-                                        Box::new(|_, _| {}),
-                                    );
+                                    run_media_script(id, script.clone());
                                     if let Some(isolated) = isolated_first {
                                         run_isolated(id, isolated);
                                     }
+                                }
+                                if !popup {
+                                    // The first document, under way, may still miss the media script, and
+                                    // with it Chromium's passkey refusal (`webauthn-page.ts`): it runs it as
+                                    // it commits and as its load ends. One that has it already is left be.
+                                    with(|state| {
+                                        if let Some(page) = state.pages.get_mut(&id) {
+                                            page.first_media_script = Some(script);
+                                        }
+                                    });
                                 }
                                 then(id)
                             }),
