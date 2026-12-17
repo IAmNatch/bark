@@ -45,13 +45,6 @@ import {
 	modCommand,
 	type ArchiveAfter,
 	type LittleArcArchiveAfter,
-	littleLoadsInPlace,
-	LITTLE_MOVE_MENU_HEADER,
-	LITTLE_MOVE_MENU_INSET,
-	LITTLE_MOVE_MENU_WIDTH,
-	littleMoveAddress,
-	littleMoveListHeight,
-	littleMoveRows,
 	littleArcExpired,
 	type ArchivedTabId,
 	type ArchiveReason,
@@ -80,9 +73,6 @@ import {
 	WidevineFailure,
 	type NowPlaying,
 	type LittleArc,
-	LITTLE_ARC_TOOLBAR_HEIGHT,
-	LittleArcId,
-	type LittleArcNavigation,
 	answeredKeys,
 	linkClickOf,
 	linkDefaultOf,
@@ -168,7 +158,6 @@ import {
 	DEFAULT_THEME_ID,
 	nextAddressBar,
 	normalizeAddressBar,
-	pageTopOf,
 	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_WIDTH,
 	splitLinksAllowed,
@@ -260,7 +249,6 @@ import {
 	nameOf,
 	NOTHING_SAVED,
 	type OpenTab,
-	type PeekPage,
 	pinnedExtensionsFile,
 	privateExtensionsRoot,
 	type Profile,
@@ -312,8 +300,6 @@ import {
 } from "./snapshots.ts"
 import {
 	hiddenLeft,
-	littleArcGrowth,
-	littleArcPageBounds,
 	peekBounds,
 	sidebarEasing,
 	squarePage,
@@ -417,6 +403,7 @@ import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
 import { makeSwitcher } from "./browser/switcher.ts"
 import { makeSidePanels } from "./browser/side-panels.ts"
 import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
+import { makePeeks } from "./browser/peeks.ts"
 import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
@@ -1176,7 +1163,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			whole: () => [
 				...(extensionPopup === undefined ? [] : [extensionPopup.bounds]),
 				// Peek, over the window from a link in the slack, takes the pointer whole.
-				...(peek === null ? [] : [peekPlace()]),
+				...(peekCard.current() === null ? [] : [peekPlace()]),
 			],
 		})
 		const agentControl = yield* agentControlOf(process.env)
@@ -1209,7 +1196,34 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		})
 		const groupOf = groups.groupOf
 		/** The page in Peek while the overlay is `Peek`. */
-		let peek: PeekPage | null = null
+		/** Peek (`browser/peeks.ts`). */
+		const peekCard = makePeeks({
+			tabs,
+			tabEngines,
+			publish: () => publish(),
+			openLink: (owner, url, activate) => openLink(owner, url, activate),
+			openedFrom: (tab, opener) => void openers.set(tab, opener),
+			windowOpenedFrom: (popup, opener) => void windowOpeners.set(popup, opener),
+			hearLinks: (contents, owner, open) => {
+				hearPresses(contents)
+				linkOpeners.set(contents, { owner, open })
+			},
+			watch: (contents, handle) => watch(contents, handle),
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			setProblem: (open, problem) => setProblem(open, problem),
+			detach: (view) => views.detach(view),
+			closeLoosePage: (view) => closeLoosePage(view),
+			openOverlay: (next, focus) => openOverlay(next, focus),
+			closeOverlay: () => closeOverlay(),
+			closeIfShowing: (tag) => closeIfShowing(tag),
+			darken: (owner, contents) => darken(owner, contents),
+			loadCarrying: (page, carry, load) => loadCarrying(page, carry, load),
+			addTab: (owner, zone, page) => addTab(owner, zone, page),
+			attach: (open, view) => attach(open, view),
+			select: (id) => select(id),
+			wake: (open) => wake(open),
+		})
+		const { openPeek, dropPeek, peekToTab, openPeekInTab } = peekCard
 		/** The link under the pointer in a tab's page, and the keys held, as the page said (`Channel.link`). */
 		let linkHover: { readonly tab: TabId; readonly url: string; readonly keys: LinkKeys } | null = null
 		/** Whether a page that is no tab's (a Little Arc's) plays media, as its media report last said. */
@@ -1794,6 +1808,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The page in Peek and its card, as the overlay's view draws the card's frame around it. */
 		const peekShown = (): Peek | null => {
+			const peek = peekCard.current()
 			if (!Overlay.guards.Peek(overlay) || peek === null) return null
 			const contents = peek.view.page
 			if (contents.isDestroyed()) return null
@@ -2762,7 +2777,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					fullScreen: fullScreenTab,
 					driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
 					sidePanel: sidePanels.of(profile)?.view,
-					peek: peek?.view,
+					peek: peekCard.current()?.view,
 					popup: extensionPopup?.view,
 					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
 					overlayShown:
@@ -3382,7 +3397,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** The keyboard goes back to where an overlay that did not take it left it: Peek's page, or the tab. */
-		const giveBackKeyboard = () => (peek?.view.page ?? active() ?? ui.page).focus()
+		const giveBackKeyboard = () => (peekCard.current()?.view.page ?? active() ?? ui.page).focus()
 
 		/**
 		 * Lays the overlay's view over the window and gives it the keyboard, unless it is only peeking (the
@@ -4083,7 +4098,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const nextActive = owner.activeTabId
 			closePage(open)
 			goHome(open)
-			if (peek?.opener === id) closeIfShowing("Peek")
+			if (peekCard.current()?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				if (nextActive !== null && owner === profile) select(nextActive)
 				else if (owner === profile) {
@@ -4420,7 +4435,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (draggedTab === id) forgetDrag()
 			closePage(open)
 			// Peek goes with the tab it floats over.
-			if (peek?.opener === id) closeIfShowing("Peek")
+			if (peekCard.current()?.opener === id) closeIfShowing("Peek")
 			if (wasActive) {
 				// Another profile's tab closing picks its next tab without putting that profile on screen.
 				if (nextActive !== null && owner === profile) select(nextActive)
@@ -4724,8 +4739,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		}
 
 		/** Every page open now, with its profile: tabs (split panes among them), Little Arcs and Peek. */
-		const openPages = () =>
-			[
+		const openPages = () => {
+			const peek = peekCard.current()
+			return [
 				...[...tabs.values()].map((open) => {
 					const page = live(open)
 					return page === undefined ? undefined : { owner: open.profile, page }
@@ -4736,6 +4752,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				})),
 				peek === null ? undefined : { owner: peek.owner, page: peek.view.page },
 			].filter((each) => each !== undefined)
+		}
 
 		/** Tells every open page again whether it is drawn dark: what Auto draws changed. */
 		const darkenAll = () => {
@@ -4829,7 +4846,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			})
 			const loose = [
 				...[...littleArcs.values()].map((little) => pageOf(little.view)),
-				peek === null ? undefined : pageOf(peek.view),
+				((peek) => (peek === null ? undefined : pageOf(peek.view)))(peekCard.current()),
 			].flatMap((contents) =>
 				contents !== undefined && contents.isAudible() ? [{ contents, media: null }] : [],
 			)
@@ -5938,131 +5955,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** Closes a page no tab has: Peek's, or a Little Arc's. */
 		const closeLoosePage = (view: View) => view.page.close()
 
-		/**
-		 * Floats `url` in Peek over the tab `opener`, a Favorite or Pinned tab, whose link opened it. Escape, a
-		 * press outside it or another overlay closes it; Open in Tab keeps it as a Today tab.
-		 */
-		const openPeek = (owner: Profile, url: string, opener: TabId) => {
-			dropPeek()
-			// With both engines in the window, the page opens in the engine its site does, as a tab would.
-			const pageEngine = tabEngines.forAddress(owner, url)
-			const view = tabEngines.createView(owner.session, pageEngine)
-			view.setBorderRadius(10)
-			const contents = view.page
-			const current = () => peek?.view === view
-			const openFromPeek = (target: string, activate: boolean) => {
-				const opened = openLink(owner, target, activate)
-				openers.set(opened.id, opener)
-			}
-			hearPresses(contents)
-			linkOpeners.set(contents, {
-				owner,
-				open: (target, activate) => {
-					if (current()) openFromPeek(target, activate)
-				},
-			})
-			contents.handle({
-				// A link in Peek that opens a tab opens a real one, and that tab takes Peek's place on screen.
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					openFromPeek(target, disposition !== "BackgroundTab")
-					return "Deny"
-				},
-				keyDown: (key) => {
-					if (!current() || key !== "Escape") return false
-					closeOverlay()
-					return true
-				},
-			})
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() =>
-					Match.value(event).pipe(
-						Match.tags({
-							StartedLoading: publish,
-							StoppedLoading: publish,
-							TitleChanged: publish,
-							Navigated: publish,
-							NavigatedInPage: publish,
-							OpenedWindow: ({ popup }) => void windowOpeners.set(popup.id, opener),
-							ContextMenu: ({ request }) => {
-								if (current()) contextMenu(contents, request, owner)
-							},
-							// A crashed page would leave the card blank: it becomes a tab, which says so in its
-							// place, with Reload, as a tab's crash does.
-							RendererGone: ({ crashed }) => {
-								if (!crashed || !current()) return
-								const open = peekToTab()
-								if (open !== undefined) setProblem(open, PageProblem.cases.Crashed.make({}))
-							},
-							// The page closed itself (`window.close()`): its view must not stay over the tab.
-							Destroyed: () => {
-								if (!current()) return
-								peek = null
-								views.detach(view)
-								closeIfShowing("Peek")
-							},
-						}),
-						Match.orElse(() => undefined),
-					),
-				),
-			)
-			peek = { owner, view, opener, watcher }
-			darken(owner, contents)
-			openOverlay(Overlay.cases.Peek.make({}), false)
-			contents.focus()
-			// Its site's cookies synced with the profile's store first, as a tab's are when it opens.
-			const carry = tabEngines.syncCookies(owner.session, url, pageEngine)
-			loadCarrying(contents, carry, () => {
-				if (current() && !contents.isDestroyed()) contents.load(url)
-			})
-		}
-
-		/** Takes Peek's page away and closes it. */
-		const dropPeek = () => {
-			if (peek === null) return
-			const { view, watcher } = peek
-			peek = null
-			watcher.interruptUnsafe()
-			views.detach(view)
-			closeLoosePage(view)
-		}
-
 		/** Its header's close button: closes the side panel on screen. */
 		const closeShownSidePanel = () => sidePanels.close(profile)
-
-		/** Makes the page in Peek a Today tab, as it is, history and all, and goes to it. */
-		const peekToTab = (): OpenTab | undefined => {
-			if (peek === null || peek.view.page.isDestroyed()) return undefined
-			const { owner, view, opener, watcher } = peek
-			// No longer Peek's: closing the overlay leaves it open, and the tab hears its page from now on.
-			peek = null
-			watcher.interruptUnsafe()
-			const contents = view.page
-			const open = addTab(owner, "Today", { url: contents.url(), title: contents.title() })
-			openers.set(open.id, opener)
-			attach(open, view)
-			closeOverlay()
-			select(open.id)
-			return open
-		}
-
-		/**
-		 * Open in Tab: keeps the page in Peek as a Today tab. ⌘-clicked (`inSourceTab`), the tab Peek came
-		 * from loads it instead, so a pinned app's link stays in its tab, and Back there returns to the page Peek
-		 * opened over. With that tab gone, or no page to load, it is a Today tab as ever.
-		 */
-		const openPeekInTab = (inSourceTab = false) => {
-			const source = peek === null ? undefined : tabs.get(peek.opener)
-			const url = peek === null || peek.view.page.isDestroyed() ? "" : peek.view.page.url()
-			if (!inSourceTab || source === undefined || source.profile !== peek?.owner || !isWebLink(url))
-				return void peekToTab()
-			closeOverlay()
-			select(source.id)
-			// The source's own page, if it is awake, loads it: its history and state go on.
-			const page = live(source) ?? wake(source).page
-			page.load(url)
-		}
 
 		/** What a shortcut does to a page that is not a tab's; `closePage` is what closing it means there. */
 		const runPageAction = (contents: Page, id: PageAction, closePage: () => void, owner = profile) => {
@@ -7890,7 +7784,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Overlay.guards.EditProfile(overlay) && overlay.id === target.id) closeOverlay()
 			if (target === profile && next !== undefined) selectProfile(next)
 			for (const { id } of target.order) close(id, reopenable)
-			if (peek?.owner === target) closeIfShowing("Peek")
+			if (peekCard.current()?.owner === target) closeIfShowing("Peek")
 			sidePanels.close(target)
 			for (const little of Array.from(littleArcs.values()))
 				if (little.owner === target) little.window.close()
@@ -8695,8 +8589,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					return runPageAction(little.view.page, id, () => little.window.close(), little.owner)
 				window.show()
 				window.focus()
-			} else if (Overlay.guards.Peek(overlay) && peek !== null && isPageAction(id)) {
-				return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
+			} else if (Overlay.guards.Peek(overlay) && isPageAction(id)) {
+				const peek = peekCard.current()
+				if (peek !== null) return runPageAction(peek.view.page, id, closeOverlay, peek.owner)
 			}
 			runAction(id, reopenable)
 		}
