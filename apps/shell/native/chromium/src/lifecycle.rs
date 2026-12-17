@@ -217,7 +217,7 @@ pub(crate) fn set_profile_prefs(context: &RequestContext, which: &str) {
             eprintln!("Chromium did not take {name} for {which}: {error}");
         }
         // Read by the Chromium smoke run, which shows the preference as Chromium holds it.
-        if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+        if crate::smoke_run() {
             let held = context
                 .preference(Some(&key))
                 .map(|value| value.bool() != 0);

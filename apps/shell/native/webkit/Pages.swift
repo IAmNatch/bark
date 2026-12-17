@@ -1513,7 +1513,7 @@ private func apply(_ cmd: Object) {
         engineLine.reply(serial, nil, error)
         return
       }
-      if ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" {
+      if smokeRun {
         FileHandle.standardError.write(
           Data("Snapshot \(pixels.width) x \(pixels.height) jpeg=\(jpeg)\n".utf8))
       }

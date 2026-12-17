@@ -46,6 +46,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Whether this is the smoke run (`BARK_TRIAL_SMOKE=1`, which only its launcher sets): the one switch for
+/// what the smoke run's checks need of the host, as `smokeRun` is in `Headless.swift`.
+fn smoke_run() -> bool {
+    static SMOKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SMOKE.get_or_init(|| std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1"))
+}
+
 #[cfg(not(target_os = "windows"))]
 fn sandbox_info() -> *mut c_void {
     std::ptr::null_mut()

@@ -21,7 +21,7 @@ wrap_app! {
             // may count its pages as covered and hold back what they load and play, as it does for a
             // window behind another. It is told not to, as Chrome's own tests tell it.
             if std::env::var("BARK_HEADLESS").as_deref() == Ok("1")
-                || (std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1")
+                || (crate::smoke_run()
                     && std::env::var("BARK_WINDOW").as_deref() == Ok("hidden"))
             {
                 line.append_switch(Some(&CefString::from(
@@ -45,7 +45,7 @@ wrap_app! {
                 Some(&CefString::from(DISABLED_FEATURES.join(",").as_str())),
             );
             // The Chromium smoke run lists the switches Chromium starts with, as chrome://version does.
-            if browser && std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+            if browser && crate::smoke_run() {
                 eprintln!(
                     "bark-chromium: command line {}",
                     CefString::from(&line.command_line_string())
@@ -279,7 +279,7 @@ wrap_component_update_callback! {
                 SECURITY_FAILED.store(true, Ordering::Release);
             }
             // Read by the Chromium smoke run, which lists each with its version.
-            if std::env::var("BARK_TRIAL_SMOKE").as_deref() == Ok("1") {
+            if crate::smoke_run() {
                 eprintln!(
                     "bark-chromium: security component {name} ({id}) {} ({:?})",
                     version.as_deref().unwrap_or("not installed"),
