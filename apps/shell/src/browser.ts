@@ -259,7 +259,6 @@ import {
 	live,
 	nameOf,
 	NOTHING_SAVED,
-	type OpenSidePanel,
 	type OpenTab,
 	type PeekPage,
 	pinnedExtensionsFile,
@@ -416,6 +415,7 @@ import { makeTimer } from "./timers.ts"
 import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
 import { makeSwitcher } from "./browser/switcher.ts"
+import { makeSidePanels } from "./browser/side-panels.ts"
 import { pasteLine } from "./paste-and-go.ts"
 import { Updater } from "./updater.ts"
 import { Telemetry } from "./telemetry.ts"
@@ -449,7 +449,6 @@ import {
 	type PressKeys,
 	type SignInRequest,
 	type Session,
-	type SidePanelRequest,
 	type View,
 	WindowEvent,
 } from "@bark/engine"
@@ -1261,7 +1260,32 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			else pressedAt.set(page, { at: clock.currentTimeMillisUnsafe(), keys })
 		}
 		/** The side panel each profile has open: the profile on screen's docks beside its tabs. */
-		const sidePanels = new Map<Profile, OpenSidePanel>()
+		const sidePanels = makeSidePanels({
+			tearingDown: () => tearingDown(),
+			has: (owner) => profiles.includes(owner),
+			profile: () => profile,
+			covered: () => overlay !== null || fullScreenTab !== null,
+			// An extension's page, which only Chromium runs.
+			createView: (owner) => tabEngines.createView(owner.session, "Chromium"),
+			isWebLink: (url) => isWebLink(url),
+			opensFromPage: (url) => opensFromPage(url),
+			openTab: (owner, url, activate) => void openTab(owner, url, activate, "Today"),
+			openLink: (owner, url, activate) => void openLink(owner, url, activate),
+			hearLinks: (contents, owner, open) => {
+				hearPresses(contents)
+				linkOpeners.set(contents, { owner, open })
+			},
+			watch: (contents, handle) => watch(contents, handle),
+			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
+			closeView: (view) => {
+				views.detach(view)
+				if (!view.page.isDestroyed()) closeLoosePage(view)
+			},
+			changed: () => {
+				layout()
+				publish()
+			},
+		})
 		/** The browser's own menu that is open, drawn by the UI, and what each of its rows runs. */
 		let menu: OpenMenu | null = null
 		let menuRuns: ReadonlyMap<number, () => void> = new Map()
@@ -1856,7 +1880,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		/** The side panel the profile on screen has open, as the UI draws its card and header. */
 		const sidePanelShown = (): SidePanel | null => {
-			const panel = sidePanels.get(profile)
+			const panel = sidePanels.of(profile)
 			if (panel === undefined) return null
 			const { width, height } = window.contentSize()
 			return {
@@ -2710,7 +2734,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					split: profile.activeTabId === null ? undefined : splitWith(profile.activeTabId),
 					fullScreen: fullScreenTab,
 					driving: agent.driving.flatMap((id) => tabs.get(id) ?? []),
-					sidePanel: sidePanels.get(profile)?.view,
+					sidePanel: sidePanels.of(profile)?.view,
 					peek: peek?.view,
 					popup: extensionPopup?.view,
 					// A link preview the pointer has left, or a tab another took the place of, lowers the view at once.
@@ -3947,7 +3971,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				stopAnimation()
 				floatingSidebar.close()
 				for (const little of littleArcs.values()) little.growth?.interruptUnsafe()
-				for (const owner of sidePanels.keys()) closeSidePanel(owner)
+				sidePanels.closeAll()
 				for (const panel of modWindows.values()) if (!panel.window.isDestroyed()) panel.window.close()
 				for (const deadline of unloading.values()) deadline.interruptUnsafe()
 				unloading.clear()
@@ -5977,117 +6001,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			closeLoosePage(view)
 		}
 
-		/**
-		 * Docks the extension's side panel, showing `url`, beside `owner`'s tabs, in place of any other
-		 * extension's: a profile has one open at a time, as a Chrome window does. One already open goes to
-		 * `url` if it shows another page.
-		 */
-		const openSidePanel = (owner: Profile, extension: string, url: string) => {
-			if (tearingDown() || !profiles.includes(owner) || !owner.session.extensions.has(extension)) return
-			const open = sidePanels.get(owner)
-			if (open?.extension === extension) {
-				if (open.view.page.url() !== url) open.view.page.load(url)
-				if (owner === profile && overlay === null && fullScreenTab === null) open.view.page.focus()
-				return
-			}
-			closeSidePanel(owner)
-			// An extension's page, which only Chromium runs.
-			const view = tabEngines.createView(owner.session, "Chromium")
-			view.setBorderRadius(10)
-			const contents = view.page
-			const current = () => sidePanels.get(owner)?.view === view
-			contents.handle({
-				// Keep the extension's header over its own pages only.
-				navigate: (target) => {
-					if (target.startsWith(`chrome-extension://${extension}/`)) return "Allow"
-					if (current() && isWebLink(target)) openTab(owner, target, owner === profile, "Today")
-					return "Deny"
-				},
-				// A link in the panel that opens a tab opens one in its profile, as a link in a popup does.
-				openWindow: (target, disposition) => {
-					if (!opensFromPage(target)) return "Deny"
-					if (disposition === "NewWindow") return "Allow"
-					openLink(owner, target, disposition !== "BackgroundTab")
-					return "Deny"
-				},
-			})
-			// Only the panel on screen: another profile's stays alive out of sight.
-			hearPresses(contents)
-			linkOpeners.set(contents, {
-				owner,
-				open: (target, activate) => {
-					if (current() && owner === profile) openLink(owner, target, activate)
-				},
-			})
-			const watcher = watch(contents, (event) =>
-				Effect.sync(() =>
-					Match.value(event).pipe(
-						Match.tags({
-							ContextMenu: ({ request }) => {
-								if (current()) contextMenu(contents, request, owner)
-							},
-							// The page closed itself (`window.close()`), as a panel's close button may do.
-							Destroyed: () => {
-								if (current()) closeSidePanel(owner)
-							},
-						}),
-						Match.orElse(() => undefined),
-					),
-				),
-			)
-			const extensions = owner.session.extensions
-			const icon = extensions.icon(extension, 32)
-			sidePanels.set(owner, {
-				extension,
-				name: extensions.list().find(({ id }) => id === extension)?.name ?? extension,
-				icon:
-					icon === undefined ? "" : `data:image/png;base64,${Buffer.from(icon).toString("base64")}`,
-				view,
-				watcher,
-			})
-			contents.load(url)
-			if (owner !== profile) return
-
-			layout()
-			publish()
-			if (overlay === null && fullScreenTab === null) contents.focus()
-		}
-
-		/** Takes `owner`'s side panel away and closes its page; the tabs take its room back. */
-		const closeSidePanel = (owner: Profile) => {
-			const open = sidePanels.get(owner)
-			if (open === undefined) return
-			sidePanels.delete(owner)
-			open.watcher.interruptUnsafe()
-			views.detach(open.view)
-			if (!open.view.page.isDestroyed()) closeLoosePage(open.view)
-			if (owner !== profile || tearingDown()) return
-			layout()
-			publish()
-		}
-
-		/** What an extension of `owner`'s asks of its side panel (`chrome.sidePanel`, its toolbar button). */
-		const answerSidePanel = (owner: Profile, request: SidePanelRequest) =>
-			Match.value(request).pipe(
-				Match.tagsExhaustive({
-					Toggle: ({ extension, url }) =>
-						sidePanels.get(owner)?.extension === extension
-							? closeSidePanel(owner)
-							: openSidePanel(owner, extension, url),
-					Open: ({ extension, url }) => openSidePanel(owner, extension, url),
-					Navigate: ({ extension, url }) => {
-						const open = sidePanels.get(owner)
-						if (open?.extension === extension && open.view.page.url() !== url)
-							open.view.page.load(url)
-					},
-					Close: ({ extension }) => {
-						if (sidePanels.get(owner)?.extension === extension) closeSidePanel(owner)
-					},
-				}),
-			)
-
 		/** Its header's close button: closes the side panel on screen. */
-		const closeShownSidePanel = () => closeSidePanel(profile)
+		const closeShownSidePanel = () => sidePanels.close(profile)
 
 		/** Makes the page in Peek a Today tab, as it is, history and all, and goes to it. */
 		const peekToTab = (): OpenTab | undefined => {
@@ -8178,14 +8093,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			yield* Stream.runForEach(profileSession.extensions.changes, () =>
 				Effect.sync(() => {
 					// An extension removed or turned off takes its side panel with it.
-					const panel = sidePanels.get(owner)
-					if (panel !== undefined && !profileSession.extensions.has(panel.extension))
-						closeSidePanel(owner)
+					sidePanels.extensionsChanged(owner)
 					publish()
 				}),
 			).pipe(Effect.forkIn(scope))
 			yield* Stream.runForEach(profileSession.extensions.sidePanels, (request) =>
-				Effect.sync(() => answerSidePanel(owner, request)),
+				Effect.sync(() => sidePanels.answer(owner, request)),
 			).pipe(Effect.forkIn(scope))
 
 			const ready = Effect.gen(function* () {
@@ -8335,7 +8248,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (target === profile && next !== undefined) selectProfile(next)
 			for (const { id } of target.order) close(id, reopenable)
 			if (peek?.owner === target) closeIfShowing("Peek")
-			closeSidePanel(target)
+			sidePanels.close(target)
 			for (const little of Array.from(littleArcs.values()))
 				if (little.owner === target) little.window.close()
 			for (const panel of modWindows.values()) if (panel.owner === target) panel.window.close()
