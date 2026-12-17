@@ -43,18 +43,11 @@ import { makeSiteDarkMode } from "./browser/site-dark-mode.ts"
 import { makeSitePermissions } from "./browser/site-permissions.ts"
 import { makePinnedFolders } from "./browser/pinned-folders.ts"
 import { makeSleepAndArchive } from "./browser/sleep-and-archive.ts"
+import { makeShortcuts } from "./browser/shortcuts.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
-	actionOf,
-	actionOnKeys,
 	actionSupported,
-	boundShortcuts,
-	NO_KEY_BINDINGS,
-	resetShortcut,
 	shortcutOf,
-	unbindableReason,
-	withPriority,
-	withShortcut,
 	actionAvailable,
 	updateBusy,
 	modCommand,
@@ -290,7 +283,6 @@ import { makeViewReconciler } from "./view-reconciler.ts"
 import { makeUiUpdates } from "./ui-updates.ts"
 import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
-import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
 import { makeSidebar } from "./browser/sidebar.ts"
 import { makeTabMenus } from "./browser/tab-menus.ts"
@@ -312,8 +304,6 @@ import {
 	type DisplayRequest,
 	Engine,
 	WindowHost,
-	type WindowOptions,
-	type WindowShortcut,
 	type EngineName,
 	EngineTrial,
 	UiHost,
@@ -425,19 +415,6 @@ const PageAction = Schema.Literals([
 ])
 type PageAction = typeof PageAction.Type
 const isPageAction = Schema.is(PageAction)
-// Menu actions may target a Little Arc even when its page keeps the corresponding keystroke.
-const littleArcShortcuts: ReadonlySet<ActionId> = new Set([
-	"OpenInTab",
-	"OpenLittleArcIn",
-	"CloseTab",
-	"Reload",
-	"CopyUrl",
-	"GoBack",
-	"GoForward",
-	"ZoomIn",
-	"ZoomOut",
-	"ActualSize",
-])
 /** Chrome Web Store ids to install at startup if missing, comma separated: a dev and test convenience. */
 /** Where Add Extension… goes: the Chrome Web Store's extensions, which install into the profile on screen. */
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
@@ -565,8 +542,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			: noSiteEngines
 
 		const keyBindingsFile = join(userData, savedKeyBindings.name)
-		/** The user's shortcuts (Settings ▸ Shortcuts): what they changed of Bark's. */
-		let keyBindings = savedKeyBindings.read(
+		const savedBindings = savedKeyBindings.read(
 			yield* storage.load(keyBindingsFile, savedKeyBindings.readable),
 		)
 		const linkRoutingFile = join(userData, savedLinkRouting.name)
@@ -612,14 +588,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const untrustedHosts = new Set<string>()
 		const certificateErrorOf = (url: string) =>
 			/^https:\/\//i.test(url) && URL.canParse(url) && untrustedHosts.has(new URL(url).host)
-		// Window hosts only match keys. Bark decides what each window can do and handles the action.
-		let shortcutsReady = false
-		/**
-		 * Whether a split is on screen, so the window takes the keys that act on its panes (⌃⇧1 to ⌃⇧4, Close
-		 * Split View Pane's ⌃⇧−). With none they reach the page, whose own they may be (a spreadsheet's number
-		 * formats, an editor's Go Forward).
-		 */
-		let splitKeysBound = false
 		const selectTabAt = (index: number) => {
 			const placed = profile.order.at(index)
 			if (placed !== undefined) select(placed.id)
@@ -632,7 +600,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const switcher = makeSwitcher({
 			timer: yield* makeTimer,
 			showAfterMs: TAB_SWITCHER_SHOW_MS,
-			held: () => pressing?.startsWith("⌃") === true,
+			held: () => shortcuts.pressing()?.startsWith("⌃") === true,
 			cards: () =>
 				recentTabs(
 					profile.order.map((placed) => {
@@ -654,132 +622,41 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			setOverlay: (next) => overlays.replace(next),
 			openOverlay: (next) => openOverlay(next),
 			closeOverlay: () => closeOverlay(),
-			keysChanged: () => switcherKeys(),
+			keysChanged: () => shortcuts.mainKeys(),
 		})
 		const dropSwitcher = switcher.drop
 		const stepSwitcher = switcher.step
 		const pointSwitcher = switcher.point
 		const endSwitcher = switcher.end
-		/** The keys of the shortcut running now, while it runs: the tab switcher stays only while ⌃ is held. */
-		let pressing: string | null = null
-		/**
-		 * The window's shortcuts, by their keys: the user's (`keyBindings`), each with who gets it first while a
-		 * page has the keyboard, and in the main window the numbered keys, which are always Bark's.
-		 */
-		const shortcutsFor = (role: WindowOptions["role"]) => {
-			const keys = new Map<string, WindowShortcut>()
-			const bind = (key: string, priority: WindowShortcut["priority"], run: () => void) =>
-				keys.set(key, {
-					priority,
-					toPage: (target) => pressedForPage(target, key),
-					run: () => {
-						// A Use Both press the page handed back, or the one offered after it kept the last.
-						presses = pageLeft(presses, key)
-						if (!shortcutsReady) return
-						pressing = key
-						try {
-							run()
-						} finally {
-							pressing = null
-						}
-						// The press the toast asked for is done: it no longer says to press again.
-						if (toasts.current()?.kind === "PressAgain" && toasts.current()?.keys === key)
-							hideToast()
-					},
-				})
-			if (role === "main") {
-				for (let n = 1; n <= 9; n++) {
-					bind("⌘" + n, "Always", () => selectTabAt(n === 9 ? -1 : n - 1))
-					bind("⌃" + n, "Always", () => selectProfileAt(n - 1))
-				}
-				// A split's panes, only while one is on screen: otherwise the keys are the page's.
-				if (splitKeysBound)
-					for (let n = 1; n <= MAX_SPLIT_TABS; n++)
-						bind("⌃⇧" + n, "PreferBark", () => splitView.focusPaneAt(n - 1))
-				bind("⌃⌥⌘N", "PreferBark", () => {
-					const url = active()?.url()
-					if (!profile.private && url && /^https?:/.test(url)) openLittleArc(url)
-				})
-			}
-			for (const { id, keys: key, priority } of boundShortcuts(keyBindings)) {
-				if (!actionSupported(id, { unsupported })) continue
-				if (role === "mod" && id !== "CloseTab") continue
-				if (role === "little" && !littleArcShortcuts.has(id)) continue
-				if (id === "CloseSplitPane" && !splitKeysBound) continue
-				bind(key, priority, () => runUserAction(id, "Ui", true))
-			}
-			// While the switcher is open, the key above Tab steps it back, as in macOS's ⌘⇥ switcher and Arc's.
-			// Otherwise it stays the page's: ⌃` opens VS Code for the Web's terminal.
-			if (role === "main" && switcher.isOpen())
-				bind("⌃`", "Always", () => runUserAction("RecentTabBackward", "Ui", true))
-			return keys
-		}
-		/** The main window's keys again, as the switcher opens or goes: ⌃` is Bark's only while it is open. */
-		const switcherKeys = () => window.setShortcuts(shortcutsFor("main"))
-		/** Every window of Bark's takes the user's shortcuts from now on. */
-		const refreshShortcuts = () => {
-			window.setShortcuts(shortcutsFor("main"))
-			for (const little of littleArcs.values()) little.window.setShortcuts(shortcutsFor("little"))
-			for (const panel of modWindows.values()) panel.window.setShortcuts(shortcutsFor("mod"))
-		}
-		/** Keeps and applies the user's shortcuts. */
-		const changeKeyBindings = (next: typeof keyBindings) => {
-			keyBindings = next
-			write(keyBindingsFile, savedKeyBindings.write(next))
-			refreshShortcuts()
-			publish()
-		}
-		/** What Use Both remembers between presses (`use-both.ts`). */
-		let presses = NO_PRESSES
-		/**
-		 * A Use Both press went to the page in `target`. If it has not come back by `USE_BOTH_ANSWER_MS`, the page
-		 * kept it: the next press while the toast shows is Bark's ("Press ⌘W again to Close Tab").
-		 */
-		const pressedForPage = (target: HostWindow, keys: string) => {
-			const at = clock.currentTimeMillisUnsafe()
-			presses = pressedToPage(presses, keys, at)
-			runFork(
-				Effect.sleep(USE_BOTH_ANSWER_MS).pipe(
-					Effect.andThen(
-						Effect.sync(() => {
-							const answer = pageKept(presses, keys, at)
-							presses = answer.presses
-							const id = actionOnKeys(keys, keyBindings)
-							if (!answer.kept || id === undefined || target.isDestroyed()) return
-							// A press reaches the page only while it has the keyboard, so an overlay that left it there
-							// (a site's prompt, Peek, the find bar after a click into the page) still has the next
-							// press offered. The toast says so with nothing over the page; under an overlay, which
-							// takes the toast's view, the offer stands without it. A press kept in a Little Arc stays
-							// the page's.
-							if (target !== window) return
-							target.offerShortcut(keys, TOAST_MS)
-							showToast("PressAgain", { keys, title: actionOf(id).title.replace(/…$/, "") })
-						}),
-					),
-				),
-			)
-		}
-		/** The action whose new keys Settings ▸ Shortcuts listens for (`RecordShortcut`), or `null`. */
-		let recording: ActionId | null = null
-		const recordShortcut = (id: ActionId | null) => {
-			if (recording === id) return
-			recording = id
-			window.recordKeys(id !== null)
-			publish()
-		}
-		const stopRecording = () => recordShortcut(null)
-		/**
-		 * Keys pressed while listening: Escape stops, Delete leaves the action without keys, and keys that can be
-		 * a shortcut become the action's.
-		 */
-		const recorded = (keys: string) => {
-			if (recording === null) return
-			if (keys === "⎋") return stopRecording()
-			if (keys !== "⌫" && unbindableReason(keys) !== null) return
-			const id = recording
-			stopRecording()
-			changeKeyBindings(withShortcut(keyBindings, id, keys === "⌫" ? null : keys))
-		}
+		/** The keyboard: the user's shortcuts, each window's keys, and listening for new ones (`browser/shortcuts.ts`). */
+		const shortcuts = makeShortcuts({
+			cell,
+			initial: savedBindings,
+			save: (next) => write(keyBindingsFile, savedKeyBindings.write(next)),
+			unsupported,
+			now: () => clock.currentTimeMillisUnsafe(),
+			runFork,
+			window: () => window,
+			littleWindows: () => [...littleArcs.values()].map((little) => little.window),
+			modWindows: () => [...modWindows.values()].map((panel) => panel.window),
+			selectTabAt,
+			selectProfileAt,
+			focusPaneAt: (index) => splitView.focusPaneAt(index),
+			splitShown: () => splitView.shown() !== undefined,
+			openInLittleArc: () => {
+				const url = active()?.url()
+				if (!profile.private && url && /^https?:/.test(url)) openLittleArc(url)
+			},
+			runAction: (id) => runUserAction(id, "Ui", true),
+			switcherOpen: () => switcher.isOpen(),
+			askingAgain: (keys) => toasts.current()?.kind === "PressAgain" && toasts.current()?.keys === keys,
+			hideToast: () => hideToast(),
+			offerAgain: (keys, title) => {
+				window.offerShortcut(keys, TOAST_MS)
+				showToast("PressAgain", { keys, title })
+			},
+		})
+		const { shortcutsFor, stopRecording } = shortcuts
 		const window = windowHost.createWindow({
 			role: "main",
 			shortcuts: shortcutsFor("main"),
@@ -1710,8 +1587,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			linkRouting: linkRouting.current(),
 			searchSuggestions: prefs().searchSuggestions,
 			appIcon: prefs().appIcon,
-			keyBindings,
-			recordingShortcut: recording,
+			keyBindings: shortcuts.current(),
+			recordingShortcut: shortcuts.recording(),
 			darkenInDarkAppearance: prefs().darkenInDarkAppearance,
 			toast: overlays.fits() === "Toast" ? toasts.current() : null,
 			platform: desktop.platform,
@@ -1982,7 +1859,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			sendPageMenus()
 			settleFolderPreview()
 			splitView.tellLinks()
-			bindSplitKeys()
+			shortcuts.bindSplitKeys()
 			const snapshot = state()
 			// The icons that state shows are kept; past the limits, the others may go (`favicons.ts`).
 			icons.settle()
@@ -2228,14 +2105,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		})
 		const endTabDrag = splitView.endDrag
 
-		/** The main window takes the split's keys as a split comes on screen, and gives them back as it goes. */
-		const bindSplitKeys = () => {
-			const bound = splitView.shown() !== undefined
-			if (bound === splitKeysBound) return
-			splitKeysBound = bound
-			window.setShortcuts(shortcutsFor("main"))
-		}
-
 		/**
 		 * A tab dragged in the sidebar can be dropped on the page's edges to show it in Split View there, when
 		 * there is a page to split it with: the overlay's view lays drop targets over the page until the drag
@@ -2410,7 +2279,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			overlayOpen: () => overlays.current() !== null,
 			showTip: () => {
 				// It names Toggle Sidebar's keys as the person bound them, or none if they took them away.
-				const keys = shortcutOf("ToggleSidebar", keyBindings)
+				const keys = shortcutOf("ToggleSidebar", shortcuts.current())
 				showToast("HidSidebar", keys === null ? {} : { keys })
 			},
 			sampleShown: () => void runFork(Effect.forEach(shownTabs(), sampleEdge, { discard: true })),
@@ -4756,18 +4625,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					closeIfShowing("Palette")
 					if (!openedSettingsPage(input)) openLittleArc(resolve(input))
 				},
-				SetShortcut: ({ id, keys }) => {
-					if (keys === null || unbindableReason(keys) === null)
-						changeKeyBindings(withShortcut(keyBindings, id, keys))
-				},
-				SetShortcutPriority: ({ id, priority }) =>
-					changeKeyBindings(withPriority(keyBindings, id, priority)),
-				ResetShortcut: ({ id }) => {
-					// Reset while listening for the keys being reset: they are Bark's again, and nothing listens.
-					if (id === null || id === recording) stopRecording()
-					changeKeyBindings(id === null ? NO_KEY_BINDINGS : resetShortcut(keyBindings, id))
-				},
-				RecordShortcut: ({ id }) => recordShortcut(id),
+				...shortcuts.commands,
 				PointTabSwitcher: ({ index }) => pointSwitcher(index),
 				EndTabSwitcher: ({ go }) => endSwitcher(go),
 				SelectTab: ({ id, pressed }) => selectTab(id, pressed === true),
@@ -5820,7 +5678,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 						},
 						Maximized: () => undefined,
 						ControlReleased: () => endSwitcher(true),
-						KeysRecorded: ({ keys }) => recorded(keys),
+						KeysRecorded: ({ keys }) => shortcuts.recorded(keys),
 					}),
 				),
 			"The window's event",
@@ -6330,7 +6188,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			actions[id](active(), reopenable)
 		}
 
-		shortcutsReady = true
+		shortcuts.ready()
 		telemetry.record(launchUsage(state()))
 		// What kind of process went and why, and nothing of what it showed.
 		yield* forEachEvent(
