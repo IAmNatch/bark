@@ -295,6 +295,9 @@ struct Tree {
     revision: usize,
     replay: std::collections::VecDeque<(f64, Patch)>,
     // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken up.
+    // A tab's parts (`matched`) a patch just brought, which may fly in: what they draw outside their
+    // box, as the open Favorite's ring, waits for them to land (`pseudo.rs`). Cleared once drawn.
+    arrivals: RefCell<Vec<Id>>,
     // `None` lets the drag go.
     carries: std::collections::VecDeque<(f64, Option<[f32; 4]>)>,
     moving: Option<motion::Pace>,
@@ -2020,6 +2023,8 @@ fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
                 reduced_motion: cx.is_reduced_motion(),
             },
         );
+        // Their rings were built with the wait they arrive on.
+        tree.arrivals.borrow_mut().clear();
         // After everything else, so a float draws over the window and takes its presses first.
         root.children(tree.floats.borrow_mut().drain(..))
     } else {

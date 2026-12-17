@@ -422,6 +422,9 @@ impl Tree {
             if item.attrs.contains_key("bob") {
                 self.bobs.push(item.id);
             }
+            if item.attrs.contains_key("matched") {
+                self.arrivals.borrow_mut().push(item.id);
+            }
         }
         self.apply(patch);
     }
@@ -467,6 +470,10 @@ impl Tree {
         patch.put.iter().any(|next| {
             let prev = self.nodes.get(&next.id);
             next.attrs.contains_key("settle")
+                // A grid that takes another number of columns, as the Favorites do as the sidebar
+                // is sized, moves its tiles to their new rows rather than landing them there.
+                || (next.attrs.contains_key("columns")
+                    && prev.is_some_and(|old| old.attrs.get("columns") != next.attrs.get("columns")))
                 || (next.class(cls::SETTINGS_SWITCH)
                     && prev.is_some_and(|old| old.attrs.get("justify") != next.attrs.get("justify")))
                 || (next.presence()
@@ -657,6 +664,18 @@ pub(super) fn burst(ink: rune::Color, reduced: bool) -> El {
         );
     }
     overlay.child(rays.key("rays").sequence(rune::Sequence::new(SPARK)))
+}
+
+/// What a part that flew in (`matched`) draws outside its box, which its flight would cut: it
+/// fades in once the flight has landed (the tabs' glide, `GLIDE`).
+pub(super) fn after_flight(el: El) -> El {
+    el.transition(Transition {
+        insertion: FADE,
+        removal: Effect::IDENTITY,
+        pop_layout: false,
+        springs: SpringPair::new(Spring::new(fade(160.), 0.), Spring::NONE),
+    })
+    .enter_delay(glide(320.) + 0.06)
 }
 
 /// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, growing a touch

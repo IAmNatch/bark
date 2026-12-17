@@ -658,7 +658,16 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						? h.span.class("zone-hint").children("Drop here to add to Favorites")
 						: h.ul
 								.class("favorites")
-								.attrs(nativeAttributes({ settle: room !== null || undefined }))
+								.attrs(
+									nativeAttributes({
+										settle: room !== null || undefined,
+										// Sized by its edge, the sidebar keeps the columns it had until let go.
+										columnsAt:
+											active && model.resize !== null
+												? String(model.resize.start)
+												: undefined,
+									}),
+								)
 								.children(tiles),
 				),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.

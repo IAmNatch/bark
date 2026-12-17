@@ -396,7 +396,8 @@ export const sidebarGeometry = (
 	else if (classes.includes("edge-slack")) attrs.width = String(floatingKeep(width))
 	else if (classes.includes("spaces")) attrs.room = String(Math.max(0, width - 112))
 	// As many columns as keep a tile 47 wide, then as few as keep the rows even (`favorites-grid.ts`).
-	else if (classes.includes("favorites")) attrs.columns = String(sidebarFavoritesColumns(children, width))
+	else if (classes.includes("favorites"))
+		attrs.columns = String(sidebarFavoritesColumns(children, Number(attrs.columnsAt ?? width)))
 	// The tab a drag carries is a row as wide as the sidebar's, or a tile as wide as the grid's would be
 	// with it in.
 	else if (classes.includes("drag-ghost"))

@@ -151,6 +151,12 @@ export interface NativeAttributes {
 	readonly matched?: string
 	/** Its parts spring to the places a change gives them, rather than landing there. */
 	readonly settle?: true
+	/**
+	 * The sidebar width the Favorites grid counts its columns at, while the sidebar's edge is dragged:
+	 * the one the drag began at. Let go, the grid takes the columns of its width once, and its tiles
+	 * glide to their rows, where a drag that changed them on the way would jump them about.
+	 */
+	readonly columnsAt?: string
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */
