@@ -96,7 +96,8 @@ ask of a browser that people often find broken, and Bark's trial did not check y
   `NotAllowedError`. It also checks that `Notification.requestPermission` answers denied without asking
   anything.
 - `checkLeavePage` closes a tab whose page asks before it is left (`beforeunload`). The page's handler must
-  run, and the tab must still close.
+  run. Chromium's page asks "Leave this site?", which a smoke run's stand-in desktop answers Stay: the tab
+  must outlast the close's deadline, then close once the page no longer asks. A WebKit tab must close.
 
 `alert`, `confirm` and `prompt` were checked already, in `checkPages` and `checkAgent`.
 
@@ -111,9 +112,6 @@ Every `gap:` row is one. These are the ones the new checks met, left for the cha
   no one sees, WebKit never calls Bark's delegate, so the check says so and goes on. A Mac with no
   camera, such as a CI runner, is still checked: the page is refused with nothing asked (Chromium says
   `NotFoundError`, WebKit `OverconstrainedError`).
-- **"Leave this page?"** A tab's close disposes its page at once: `close` in `portable/view.ts` drops its
-  `askFirst`, so Chromium's `on_before_unload_dialog` never runs and the sheet never shows. The page's own
-  handler does run, which `checkLeavePage` checks, with the tab still closing.
 - **`window.print()`** isn't implemented for WebKit (`_webView:printFrame:…`). In Chromium it opens CEF's own
   panel, which needs a visible window and a person.
 - **"Page Unresponsive"** (`on_render_process_unresponsive`) isn't implemented.

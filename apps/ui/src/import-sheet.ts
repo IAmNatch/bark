@@ -10,6 +10,7 @@ import { type ArcItem, type ArcSelection, type ChromiumSelection, ShellCommand }
 import { type Html, HtmlSubscription } from "@effect/ui/html"
 import { Icon, Mark } from "./Icon.ts"
 import { send } from "./SendShellCommand.ts"
+import { NativeClass } from "./native-contract.ts"
 
 export const importFromArc = (selection: ArcSelection) =>
 	send(ShellCommand.cases.ImportFromArc.make({ selection }))
@@ -20,7 +21,7 @@ export const importFromChromium = (selection: ChromiumSelection) =>
 /** What reads on a card's coloured swatch, unless its colours are light enough to need dark. */
 export const LIGHT_INK = "#ffffff"
 
-/** Bark's cedar and amber (`--cedar` and `--amber` in `styles.css`), which colour the Favorites' card. */
+/** Bark's cedar and amber (`cedar` and `amber` in `themePaint`), which colour the Favorites' card. */
 export const COVER = ["#c2542d", "#f2a541"] as const
 
 /** What stands in for a missing favicon or emoji: the first letter or digit of the name. */
@@ -165,15 +166,22 @@ export const sheetParts = <M>(titleId: string, pressedEnterOnQuiet: NoInfer<M>) 
 		tinted(
 			h.div
 				.ref(sheet.ref)
-				.class("arc-sheet", `arc-${sheet.stage.toLowerCase()}`, sheet.importing && "importing")
+				.class(
+					NativeClass.arcSheet,
+					`arc-${sheet.stage.toLowerCase()}`,
+					sheet.importing && "importing",
+				)
 				.attrs({ role: "dialog", "aria-modal": "true", "aria-labelledby": titleId, tabindex: "-1" }),
 			sheet.glow,
 		)
 			.children(h.span.class("arc-glow").attr("aria-hidden", "true"))
 			.forward((dialog) =>
 				h.div
-					.class("arc-layer", sheet.leaving && "leaving")
-					.children(h.div.class("arc-scrim").on("pointerdown", sheet.pressedOutside), dialog),
+					.class("arc-layer", sheet.leaving && NativeClass.leaving)
+					.children(
+						h.div.class(NativeClass.arcScrim).on("pointerdown", sheet.pressedOutside),
+						dialog,
+					),
 			)
 
 	return { Title, Heading, Quiet, Scanning, Sheet }

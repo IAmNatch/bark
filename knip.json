@@ -17,12 +17,15 @@
 			"entry": ["native/rune/widget-prelude.js"]
 		},
 		"apps/shell": {
-			// Native packaging tools supplied by Rust and Debian.
-			"ignoreBinaries": ["rustc", "dpkg", "dpkg-deb"],
+			// Native packaging tools supplied by Rust and Debian, and Xcode's Swift compiler, which the native
+			// command line's contract test runs (`commands.test.ts`).
+			"ignoreBinaries": ["rustc", "dpkg", "dpkg-deb", "swiftc"],
 			"entry": [
 				"src/macos/main.ts",
 				"src/desktop/main.ts",
 				"src/desktop/smoke.ts",
+				// The Mac's smoke run, compiled into `smoke-main` (`scripts/rune.ts`).
+				"src/macos/smoke.ts",
 				"src/engine/trial/launcher.ts",
 				// The shell and Python probe load these scripts directly.
 				"scripts/extension-lab/fetch.ts",

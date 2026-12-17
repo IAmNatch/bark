@@ -38,6 +38,7 @@ import {
 import { makeSessionWriter } from "./session-writes.ts"
 import type { Pin } from "./pinned-page.ts"
 import type { ChangeSet, SidebarState } from "@bark/browser-state"
+import { withRestored } from "@bark/browser-state/groups"
 
 /** A pin as the files keep it: `landed` only when the pin redirected somewhere else. */
 const savedPinOf = ({ url, title, favicon, landed }: Pin): SavedPin =>
@@ -52,7 +53,7 @@ export interface TabPersistenceOptions {
 	readonly tearingDown: () => boolean
 	readonly groupOf: (tab: TabId) => TabGroup | undefined
 	readonly groups: () => ReadonlyArray<TabGroup>
-	readonly setGroups: (groups: Array<TabGroup>) => void
+	readonly setGroups: (groups: ReadonlyArray<TabGroup>) => void
 	readonly addTab: (owner: Profile, zone: TabZone, page: SleepingTab, index: number) => OpenTab
 	readonly snapshots: ReturnType<typeof makeSnapshots>
 }
@@ -259,14 +260,8 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 			// A Today tab's group comes back with it, its tabs in the order they were saved.
 			if (entry.group !== undefined && entry.zone === "Today") {
 				const { id, name, color, collapsed } = entry.group
-				const groups = currentGroups()
-				const known = groups.find((group) => group.id === id)
 				setGroups(
-					known === undefined
-						? [...groups, { id: GroupId.make(id), name, color, collapsed, tabs: [tab] }]
-						: groups.map((group) =>
-								group === known ? { ...group, tabs: [...group.tabs, tab] } : group,
-							),
+					withRestored(currentGroups(), { id: GroupId.make(id), name, color, collapsed }, tab),
 				)
 			}
 			// A split comes back as one, its tabs in the order they were saved. Favorites are never in one.

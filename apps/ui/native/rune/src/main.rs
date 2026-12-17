@@ -1,6 +1,7 @@
 mod a11y;
 mod backdrop;
 mod cards;
+mod contract;
 #[cfg(not(target_os = "macos"))]
 mod desktop;
 #[cfg(not(target_os = "macos"))]
@@ -19,12 +20,14 @@ mod rate;
 #[cfg(target_os = "macos")]
 mod reader;
 mod reveal;
+mod rows;
 mod select;
 mod shell;
 #[cfg(target_os = "macos")]
 mod surface;
 mod widget;
 use backdrop::{Gradients, TILE};
+use contract::cls;
 #[cfg(target_os = "macos")]
 use raw_window_handle::RawWindowHandle;
 use rune::Live;
@@ -162,6 +165,13 @@ fn utf16_end(edit: &TextEdit) -> usize {
         .count()
 }
 
+// A list a component declares `virtual` (Today's tabs, `App.ts`) lays out only the rows in view
+// once it holds more than `VIRTUAL_AFTER` rows (or its `virtualAfter`): a shorter list is as
+// cheap laid out whole, and a row keeps its real height. A row not yet laid out counts as
+// `ROW_ESTIMATE` points (or the list's `rowEstimate`), a tab row's height.
+const VIRTUAL_AFTER: usize = 40;
+const ROW_ESTIMATE: f32 = 36.;
+
 #[derive(Deserialize)]
 struct Item {
     id: Id,
@@ -268,6 +278,9 @@ struct Tree {
     // (`Tx::clock`): a row opened as they do, or just after, waits for them to stop.
     wheeled: Option<f64>,
     dragging: bool,
+    // Where the pointer carrying a tab is, which its card follows (`drag.rs`), and where in the part it
+    // was pressed on the pointer took it up.
+    carry: drag::Carry,
     // A drag of the sidebar's edge is held: the edge stays drawn while a drag under 82 hides the
     // sidebar, so the same drag can bring it back.
     resizing: bool,
@@ -282,6 +295,12 @@ struct Tree {
     targets: RefCell<Vec<(Id, Rect)>>,
     revision: usize,
     replay: std::collections::VecDeque<(f64, Patch)>,
+    // A tab's parts (`matched`) a patch just brought, which may fly in: what they draw outside their
+    // box, as the open Favorite's ring, waits for them to land (`pseudo.rs`). Cleared once drawn.
+    arrivals: RefCell<Vec<Id>>,
+    // A fixture's drag pointer on its clock (`carry` after `at`): where it is and where it was taken
+    // up. `None` lets the drag go.
+    carries: std::collections::VecDeque<(f64, Option<[f32; 4]>)>,
     moving: Option<motion::Pace>,
     turning: Vec<Id>,
     // How many of `turning` have been drawn turned back, and go round on the next frame.
@@ -290,6 +309,10 @@ struct Tree {
     hot: Option<Id>,
     // The `leans` part the pointer is on, whose `hoverTurn` glyph is turned.
     leaning: Option<Id>,
+    // `bob` parts drawn anew, which play once from the next frame.
+    bobs: Vec<Id>,
+    // `bob` parts playing their once, and when it is over.
+    bobbing: HashMap<Id, f64>,
     // Where the keyboard is, and the row or hidden part drawn open for it.
     keyed: pseudo::Keyed,
     // What a part draws over the whole window while it is open: a select's menu.
@@ -345,18 +368,20 @@ impl Tree {
         let coming =
             self.follow_due && self.follow_target.is_some() && self.follow_target == self.follow;
         for mut item in patch.put {
-            if item.class("intro") && item.attrs.contains_key("hidden") {
+            if item.class(cls::INTRO) && item.attrs.contains_key("hidden") {
                 self.intro = None;
-            } else if item.class("intro") && self.intro.as_ref().is_none_or(|s| s.id != item.id) {
+            } else if item.class(cls::INTRO)
+                && self.intro.as_ref().is_none_or(|s| s.id != item.id)
+            {
                 self.intro = Some(intro::Scene::new(&item, self.images.as_ref()))
             }
             if let Some(scene) = &mut self.intro {
                 scene.observe(&item, self.images.as_ref())
             }
-            if item.class("app")
-                || item.class("overlay")
-                || item.class("little-arc")
-                || item.class("mod-window")
+            if item.class(cls::APP)
+                || item.class(cls::OVERLAY)
+                || item.class(cls::LITTLE_ARC)
+                || item.class(cls::MOD_WINDOW)
             {
                 // Grain changes the window texture only. Tabs depend on the
                 // colour roles, including those used for hover and selection.
@@ -370,8 +395,8 @@ impl Tree {
                 }
                 self.palette.clone_from(&item.attrs);
             }
-            if item.class("te-pad") {
-                let dark = item.class("dark");
+            if item.class(cls::TE_PAD) {
+                let dark = item.class(cls::DARK);
                 if self.pad.as_ref().is_none_or(|(was, _)| *was != dark) {
                     self.pad = Some((dark, backdrop::color_pad(dark)))
                 }
@@ -428,13 +453,13 @@ impl Tree {
                 || item.attrs.contains_key("followList")
                 || item.attrs.contains_key("followBehind")
                 || item.attrs.contains_key("range")
-                || item.class("te-pad")
-                || item.class("new-button")
-                || item.class("bucket")
-                || item.class("address-button")
-                || item.class("app-menu")
-                || item.class("profile-header")
-                || item.class("split-panes")
+                || item.class(cls::TE_PAD)
+                || item.class(cls::NEW_BUTTON)
+                || item.class(cls::BUCKET)
+                || item.class(cls::ADDRESS_BUTTON)
+                || item.class(cls::APP_MENU)
+                || item.class(cls::PROFILE_HEADER)
+                || item.class(cls::SPLIT_PANES)
             {
                 self.anchors
                     .entry(item.id)
@@ -492,7 +517,9 @@ impl Tree {
             if (unfollowed || unbehind) && self.follow_target == Some(item.id) {
                 self.follow_due = false;
             }
-            if item.class("sidebar") && item.attrs.contains_key("hidden") != self.sidebar_hidden {
+            if item.class(cls::SIDEBAR)
+                && item.attrs.contains_key("hidden") != self.sidebar_hidden
+            {
                 sidebar_change = Some(item.attrs.contains_key("hidden"));
             }
             // Another row became the open one: the list brings it into view once it is laid out.
@@ -789,9 +816,7 @@ impl Tree {
         let class = item.tokens("class");
         let handles = item.tokens("events");
         let number = |k: &str| attr(k).and_then(|v| v.parse::<f32>().ok());
-        let ink = |k: &str| {
-            attr(k).map(|name| self.palette.get(name).map(String::as_str).unwrap_or(name))
-        };
+        let ink = |k: &str| attr(k).map(|name| self.glyph_ink(name));
         let color = |k: &str| attr(k).and_then(|value| self.tint(value));
         // The grain over the theme, where this part draws it.
         let film = item.film(env.grain_scale);
@@ -812,12 +837,12 @@ impl Tree {
         } else {
             None
         };
-        if class("intro")
+        if class(cls::INTRO)
             && let Some(scene) = &self.intro
         {
             return scene.view(self, item, env);
         }
-        if class("spark") {
+        if class(cls::SPARK) {
             return motion::burst(
                 color("color").unwrap_or(rune::Color::BLACK),
                 env.reduced_motion,
@@ -843,8 +868,8 @@ impl Tree {
                         && !item.attrs.contains_key("words")
                         && (!child.attrs.contains_key("hidden")
                             || child.attrs.contains_key("layer")
-                            || (self.sidebar_left.is_some() && child.class("sidebar"))
-                            || (self.resizing && child.class("sidebar-edge")))
+                            || (self.sidebar_left.is_some() && child.class(cls::SIDEBAR))
+                            || (self.resizing && child.class(cls::SIDEBAR_EDGE)))
                         && !self.swapped_out(child)
                 })
                 .map(move |&n| {
@@ -866,7 +891,7 @@ impl Tree {
             .pictures
             .get(&id)
             .filter(|image| image.error().is_none());
-        let scrolls = class("tab-scroll") || attr("scroll").is_some();
+        let scrolls = class(cls::TAB_SCROLL) || attr("scroll").is_some();
         let end_room = std::cell::Cell::new(false);
         let mut el = if let Some(image) = picture {
             images::element(item, image)
@@ -915,12 +940,14 @@ impl Tree {
             && let Some(cache) = &self.images
         {
             let line = ink("line");
-            let rest = ink("color").unwrap_or_else(ink_text);
+            let rest = ink("color").unwrap_or_else(|| ink_text().to_owned());
             let width = number("width").unwrap_or(16.);
-            let drawn = self.glyph(cache, svg, width, rest, line);
+            let drawn = self.glyph(cache, svg, width, &rest, line.as_deref());
             // `:hover { color }` reaches a glyph as its other ink, shown while its group is hovered.
             let inked = match ink("hoverColor").filter(|over| *over != rest) {
-                Some(over) => shell::crossfade(&drawn, &self.glyph(cache, svg, width, over, line)),
+                Some(over) => {
+                    shell::crossfade(&drawn, &self.glyph(cache, svg, width, &over, line.as_deref()))
+                }
                 None => col().pixels(&drawn),
             };
             // `hoverTurn`: it leans so many degrees while the pointer is on the `leans` part it
@@ -933,17 +960,20 @@ impl Tree {
         } else if attr("line").is_some() {
             self.line(item, env)
         } else if let Some(image) = &item.gradient
-            && (class("ob-window") || class("ob-swatch"))
+            && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
         {
             col().pixels(image.at(1.))
         } else if attr("select").is_some() {
             self.select(id, item, env)
-        } else if class("profile-track")
+        } else if class(cls::PROFILE_TRACK)
             && !env.reduced_motion
             && let Some(span) = number("span")
         {
             self.sliding_track(item, env, span)
-        } else if attr("virtual").is_some() && item.children.len() > 40 {
+        } else if attr("virtual").is_some()
+            && item.children.len()
+                > number("virtualAfter").map_or(VIRTUAL_AFTER, |after| after as usize)
+        {
             col()
                 .w_full()
                 .growth(GrowthSpec::default())
@@ -951,7 +981,7 @@ impl Tree {
                 .gap(number("gap").unwrap_or_default())
                 .virtual_rows(
                     item.children.len(),
-                    36.,
+                    number("rowEstimate").unwrap_or(ROW_ESTIMATE),
                     move |tree: &Tree, i| tree.nodes[&id].children[i].to_string().into(),
                     move |tree: &Tree, i| {
                         let row = tree.nodes[&id].children[i];
@@ -1090,11 +1120,11 @@ impl Tree {
             el = el.on_scroll_offset(move |pos| at.set(pos));
         }
         if let Some(image) = &item.gradient {
-            if !class("ob-window") && !class("ob-swatch") && item.wash(1.).is_none() {
+            if !class(cls::OB_WINDOW) && !class(cls::OB_SWATCH) && item.wash(1.).is_none() {
                 el = el.pixels(image.at(env.grain_scale))
             }
         } else if let Some(fill) = color("fill")
-            && !(picture.is_some() && class("favicon"))
+            && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
             let fill = film.map_or(fill, |film| film.beneath(fill));
@@ -1105,12 +1135,18 @@ impl Tree {
                 None => el.fill(fill),
             };
         }
-        if class("te-pad")
+        if class(cls::TE_PAD)
             && let Some((_, pad)) = &self.pad
         {
             el = el.pixels(pad)
         }
         el = item.with_motion(el, env.reduced_motion);
+        // A tab's row, tile or carried card: when it goes and another of the same tab comes in one
+        // change, the new one flies from where it was (`matched`), keeping its contents their size
+        // as it changes shape.
+        if let Some(tab) = attr("matched") {
+            el = el.matched(format!("tab:{tab}")).matched_crop();
+        }
         if attr("clip").is_some() {
             // Children are cut to the part's own corners, so a picture never pokes past them.
             // With none it is cut square, as `overflow: hidden` cuts a box.
@@ -1203,7 +1239,7 @@ impl Tree {
         if let Some(w) = number("maxWidth") {
             el = el.max_w(w)
         }
-        if item.tag == "root" || class("app") {
+        if item.tag == "root" || class(cls::APP) {
             el = el.w_full().h_full()
         }
         if let Some(g) = number("grow") {
@@ -1218,17 +1254,17 @@ impl Tree {
             el = el.min_w(w)
         }
         if attr("shrink").is_some()
-            || class("tab-title")
-            || class("profile-header-name")
-            || class("pinned-folder-name")
-            || class("media-text")
+            || class(cls::TAB_TITLE)
+            || class(cls::PROFILE_HEADER_NAME)
+            || class(cls::PINNED_FOLDER_NAME)
+            || class(cls::MEDIA_TEXT)
         {
             el = el.shrink().min_w(0.)
         }
-        if class("top-bar") || class("sidebar-edge") || class("unified-bar") {
+        if class(cls::TOP_BAR) || class(cls::SIDEBAR_EDGE) || class(cls::UNIFIED_BAR) {
             let left = match self.sidebar_left {
-                Some(x) if class("top-bar") => Some(x),
-                Some(x) if class("sidebar-edge") => Some(x - 6.),
+                Some(x) if class(cls::TOP_BAR) => Some(x),
+                Some(x) if class(cls::SIDEBAR_EDGE) => Some(x - 6.),
                 _ => number("left"),
             };
             el = el.pin(left, number("top"), number("right"), None);
@@ -1249,8 +1285,8 @@ impl Tree {
         if let Some(corner) = item.corner() {
             el = corner.on(el);
         }
-        if let Some(radii) = attr("radii") {
-            el = paint::corners(el, radii, item.round());
+        if let Some(radii) = rows::attr::<f32, 4>(contract::rows::RADII, attr("radii")) {
+            el = paint::corners(el, radii.all(), item.round());
         }
         el = item.outlined(self, el);
         if let Some(token) = attr("shadow") {
@@ -1269,8 +1305,10 @@ impl Tree {
         if let Some(c) = color("lip") {
             el = paint::lip(el, c);
         }
-        if let (Some(at), Some(fill)) = (attr("arrow"), color("fill")) {
-            el = paint::arrow(el, at, fill);
+        if let (Some(at), Some(fill)) =
+            (rows::attr::<f32, 2>(contract::rows::ARROW, attr("arrow")), color("fill"))
+        {
+            el = paint::arrow(el, at.all(), fill);
         }
         el = item.dressed(self, el, env.reduced_motion);
         el = self.pseudo(el, item, id, env.reduced_motion);
@@ -1285,14 +1323,14 @@ impl Tree {
         if let Some(c) = color("press").filter(|_| !self.dragging) {
             el = el.press(c)
         }
-        if class("address") {
+        if class(cls::ADDRESS) {
             // `.address:is(:hover, :focus-within)`: the keyboard inside it lights it as the pointer does.
             el = el.hover_group()
-        } else if class("tab")
-            || class("tab-scroll")
-            || class("media-player")
-            || class("tab-group-header")
-            || class("split-part")
+        } else if class(cls::TAB)
+            || class(cls::TAB_SCROLL)
+            || class(cls::MEDIA_PLAYER)
+            || class(cls::TAB_GROUP_HEADER)
+            || class(cls::SPLIT_PART)
             || attr("hoverGroup").is_some()
         {
             el = pseudo::pointer_group(el, hover)
@@ -1302,10 +1340,11 @@ impl Tree {
             el = el.paint_order(order as i16)
         }
         // "width offset" of a ring while the keyboard is in the part, as `:focus` draws a field's.
-        if let Some((width, offset)) = attr("focusRing").and_then(|ring| ring.split_once(' '))
-            && let (Ok(width), Ok(offset)) = (width.parse(), offset.parse())
+        if let Some(ring) = rows::attr::<f32, 2>(contract::rows::FOCUS_RING, attr("focusRing"))
+            && ring.words.is_empty()
             && let Some(focus) = self.palette.get("focus").and_then(|v| hex(v))
         {
+            let [width, offset] = ring.all();
             el = el.focus_within_ring(width, offset, focus)
         }
         if let Some(label) = attr("hint") {
@@ -1323,16 +1362,19 @@ impl Tree {
         if !env.reduced_motion && attr("reload").is_some() {
             el = motion::turned(el, self.turning.contains(&id));
         }
+        if !env.reduced_motion && let Some(degrees) = number("tilt") {
+            el = motion::tilted(el, degrees, self.turning.contains(&id));
+        }
         if attr("glyph").is_some() {
             el = el.a11y_hidden()
         }
         if let Some(title) = attr("title") {
             el = el.help(title)
         }
-        if let Some(cursor) = fields::cursor(&class, class("te-dial") && self.dial.is_some()) {
+        if let Some(cursor) = fields::cursor(&class, class(cls::TE_DIAL) && self.dial.is_some()) {
             el = el.cursor(cursor)
         }
-        if handles("pointerdown") && !class("te-pad") {
+        if handles("pointerdown") && !class(cls::TE_PAD) {
             el = el.press_on_down().on_press_tx(move |s: &mut Tree, tx| {
                 s.event(id, "pointerdown");
                 tx.live_only()
@@ -1358,9 +1400,9 @@ impl Tree {
                 // A tab or favorite pressed with ⌘ or ⇧ waits for the button to come up, which only
                 // its drag sees (`held_press`); one that cannot be dragged is chosen at once. So does
                 // a picked tab pressed at all: its click would let go of the picks its drag carries.
-                let waits = (class("tab-select") || class("favorite-select"))
+                let waits = (class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT))
                     && (attr("dragSource").is_some() || handles("dragstart"));
-                let in_picks = class("in-picks");
+                let in_picks = class(cls::IN_PICKS);
                 // A row that only listens for clicks is not a Tab stop in HTML either.
                 let stop = fields::tab_stop(&item.tag, attr("tabindex"), attr("option").is_some());
                 el = el
@@ -1414,13 +1456,13 @@ impl Tree {
                 // A tab is chosen as the button goes down, as Arc's is, not on release: the
                 // page is on its way while the finger is still on the row. Rows give a little
                 // under the press, Favorites' tiles a little more, as Arc's do.
-                if class("tab-select") || class("favorite-select") {
+                if class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT) {
                     el = el.press_on_down()
                 }
                 if !env.reduced_motion {
-                    if class("favorite-select") {
+                    if class(cls::FAVORITE_SELECT) {
                         el = el.press_scale(0.99)
-                    } else if class("tab-select") {
+                    } else if class(cls::TAB_SELECT) {
                         el = el.press_scale(0.992)
                     } else if attr("widgetButton").is_some() {
                         el = el.press_scale(0.96)
@@ -1470,7 +1512,7 @@ impl Tree {
                 tx.live_only()
             })
         }
-        if class("address") {
+        if class(cls::ADDRESS) {
             el = el.on_hover_change(|s: &mut Tree, over, tx| {
                 s.address_hover = over;
                 // The title and the path trade places at once. Only a part with a motion of
@@ -1481,7 +1523,7 @@ impl Tree {
         }
         // The menu moves under a stationary pointer as it springs into place.
         // Only actual movement takes the selection back from the keyboard.
-        if class("new-menu-row") || class("bark-menu-row") {
+        if class(cls::NEW_MENU_ROW) || class(cls::BARK_MENU_ROW) {
             // A row that cannot be chosen takes no highlight: the row the pointer came from
             // stays the pointed one until it reports that the pointer left it.
             let idle = attr("disabled").is_some();
@@ -1504,7 +1546,7 @@ impl Tree {
             // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
             // follows the pointer everywhere in the window, which the main window hears nowhere else, so
             // each enter and leave says where the pointer was (`EdgeZones`).
-            if class("edge-window") {
+            if class(cls::EDGE_WINDOW) {
                 el = el.on_pointer_move_local(|s: &mut Tree, p, tx| {
                     s.pointer = [p.window_x, p.window_y];
                     tx.live_only();
@@ -1577,7 +1619,7 @@ impl Tree {
                 .focusable(true);
             // The dial turns with the wheel. A slider leaves it to the page around it,
             // as a range input does: scrolling past one must not change it.
-            if class("te-dial") {
+            if class(cls::TE_DIAL) {
                 el = el.on_wheel(move |s: &mut Tree, w, tx| {
                     let now = std::time::Instant::now();
                     if let Some(next) = s.turn.wheel(value, w.dy, minimum, now) {
@@ -1588,7 +1630,7 @@ impl Tree {
                 });
             }
         }
-        if class("profile-viewport") || class("tab-scroll") {
+        if class(cls::PROFILE_VIEWPORT) || class(cls::TAB_SCROLL) {
             el = el.on_wheel(move |s: &mut Tree, w, tx| {
                 tx.live_only();
                 let Some((x, y)) = sideways(w.dx, w.dy, w.precise, w.mods.shift) else {
@@ -1602,7 +1644,7 @@ impl Tree {
                 true
             });
         }
-        if class("split-divider")
+        if class(cls::SPLIT_DIVIDER)
             && let Some(panes) = attr("panes").and_then(|v| v.parse::<Id>().ok())
         {
             // A stacked split's divider lies across the page and drags up and down.
@@ -1628,9 +1670,9 @@ impl Tree {
                     tx.live_only()
                 },
             )
-        } else if (attr("range").is_some() && attr("disabled").is_none()) || class("te-pad") {
-            let pad = class("te-pad");
-            let dial = class("te-dial");
+        } else if (attr("range").is_some() && attr("disabled").is_none()) || class(cls::TE_PAD) {
+            let pad = class(cls::TE_PAD);
+            let dial = class(cls::TE_DIAL);
             let initial = number("range").unwrap_or_default();
             let wave = attr("wave").is_some();
             let thumb = item.slider_thumb();
@@ -1687,7 +1729,7 @@ impl Tree {
                 }
                 tx.live_only()
             })
-        } else if class("sidebar-edge") {
+        } else if class(cls::SIDEBAR_EDGE) {
             el = el.cursor(Cursor::ResizeColumn).no_window_drag().on_drag(
                 move |s: &mut Tree, d, tx| {
                     let kind = match d.phase {
@@ -1721,7 +1763,7 @@ impl Tree {
             // that owns it, keeping short movements as clicks on its button. A button that
             // acts as it goes down has no release click to keep from the drag's end, and a
             // reader's press or Space, which come with no mouse-down, would find it in the way.
-            let on_down = class("tab-select") || class("favorite-select");
+            let on_down = class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT);
             el = el.on_drag(move |s: &mut Tree, d, tx| match d.phase {
                 Phase::Down => {
                     s.suppress_click = None;
@@ -1731,8 +1773,10 @@ impl Tree {
                 }
                 Phase::Move if !s.dragging && d.dx.hypot(d.dy) < 4. => tx.live_only(),
                 Phase::Move => {
+                    s.carry.to(d.window_point());
                     if !s.dragging {
                         s.dragging = true;
+                        s.carry.take_up([d.start_x, d.start_y]);
                         s.event(source, "dragstart");
                         tx.instant()
                     } else {
@@ -1741,6 +1785,7 @@ impl Tree {
                     }
                 }
                 Phase::Up if s.dragging => {
+                    s.carry.let_go();
                     s.down_on = None;
                     s.held_press = None;
                     if !on_down {
@@ -1780,13 +1825,13 @@ impl Tree {
         };
         // `.sidebar.floating`: out over the page, `floating` in from the window's edges, and where the
         // shell slides it.
-        if class("sidebar")
+        if class(cls::SIDEBAR)
             && let Some(rest) = number("floating")
         {
             let left = self.floating_left.unwrap_or(rest);
             el = el.pin(Some(left), Some(rest), None, Some(rest));
         } else if let Some(left) = self.sidebar_left
-            && class("sidebar")
+            && class(cls::SIDEBAR)
         {
             el = el
                 .absolute(left - number("width").unwrap_or(left), 0.)
@@ -1795,7 +1840,7 @@ impl Tree {
         // A field's padding is its editor's (`fields.rs`), so a press there lands in the text.
         let pad = |key: &str| number(key).filter(|_| !fielded);
         if let Some(left) = self.sidebar_left
-            && class("content")
+            && class(cls::CONTENT)
         {
             el = el.pl(left)
         } else if let Some(x) = pad("padding-left") {
@@ -1825,8 +1870,8 @@ impl Tree {
         if attr("inert").is_some() {
             el = el.inert().a11y_hidden();
         }
-        let control = !(handles("pointerdown") && !class("te-pad")) && fields::pressable(item);
-        let painted = item.gradient.is_some() || class("te-pad");
+        let control = !(handles("pointerdown") && !class(cls::TE_PAD)) && fields::pressable(item);
+        let painted = item.gradient.is_some() || class(cls::TE_PAD);
         let kind = a11y::Kind {
             plain: boxed.get() && !control,
             container: control || painted,
@@ -1858,6 +1903,10 @@ impl Tree {
                     .thumb_hover(ink.alpha(0.5)),
             );
         }
+        // The card a drag carries is drawn over the window, on the pointer, not where it sits.
+        if class(cls::DRAG_GHOST) {
+            return self.carried(el, item, id, env.reduced_motion);
+        }
         el
     }
 }
@@ -1881,7 +1930,7 @@ impl Item {
     // window's clear Metal layer.
     fn strength(&self) -> Option<f32> {
         let named = |key: &str| self.attrs.get(key)?.parse::<f32>().ok();
-        named("backdrop").or_else(|| named("windowOpacity").filter(|_| self.class("app")))
+        named("backdrop").or_else(|| named("windowOpacity").filter(|_| self.class(cls::APP)))
     }
     // The theme's picture when the part shows it as a wash (its `strength` under 1) over what
     // is behind it, and not as its own opaque fill.
@@ -1975,6 +2024,8 @@ fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
                 reduced_motion: cx.is_reduced_motion(),
             },
         );
+        // Their rings were built with the wait they arrive on.
+        tree.arrivals.borrow_mut().clear();
         // After everything else, so a float draws over the window and takes its presses first.
         root.children(tree.floats.borrow_mut().drain(..))
     } else {
@@ -1996,6 +2047,20 @@ fn main() {
         if code >= 0 {
             std::process::exit(code);
         }
+    }
+    // The offscreen tools (`--fixture`, `--stream`, `BARK_RUNE_REPLAY`): Rune's layout, gestures and
+    // frames replayed with no window, for the tests, the smoke run's input and the benchmark. Only a
+    // build with the `offscreen` feature has them (`scripts/rune.ts`); the app Bark ships does not,
+    // and says so rather than opening a window.
+    #[cfg(not(feature = "offscreen"))]
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--fixture" | "--stream")
+    ) {
+        eprintln!(
+            "This bark-rune has no offscreen tools: build it with them (`bun run dev:rune --build-only`)"
+        );
+        std::process::exit(2);
     }
     // Before AppKit starts, so nothing of it shows or activates (`Headless.swift`, which reads the
     // variable).
@@ -2057,6 +2122,7 @@ fn main() {
     spec.setup = Some(|tree, wake| {
         tree.images = Some(ImageCache::new(wake));
         tree.grain = Some(backdrop::grain());
+        #[cfg(feature = "offscreen")]
         if std::env::args().nth(1).as_deref() == Some("--fixture") {
             let mut gradients = Gradients::default();
             let mut at = None;
@@ -2069,6 +2135,29 @@ fn main() {
                 // `floating <x>` poses the floating sidebar's slide, as the shell's clock does.
                 if let Some(left) = line.strip_prefix("floating ") {
                     tree.floating_left = left.trim().parse::<f32>().ok();
+                    continue;
+                }
+                // `carry <x> <y> <grab x> <grab y>` poses a drag's pointer, which the card it
+                // carries follows (`drag.rs`), and where in its part it was taken up; `carry let-go`
+                // lets it go.
+                if line == "carry let-go" {
+                    match at {
+                        Some(at) => tree.carries.push_back((at, None)),
+                        None => tree.carry.let_go(),
+                    }
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("carry ") {
+                    let n: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+                    if let [x, y, gx, gy] = n[..] {
+                        match at {
+                            Some(at) => tree.carries.push_back((at, Some([x, y, gx, gy]))),
+                            None => {
+                                tree.carry.to([x, y]);
+                                tree.carry.take_up([gx, gy]);
+                            }
+                        }
+                    }
                     continue;
                 }
                 let patch = gradients.decode(&line).expect("fixture patch");
@@ -2094,7 +2183,8 @@ fn main() {
     });
     spec.poll = Some(motion::poll);
     let args = std::env::args().skip(1);
-    let stream = std::env::args().nth(1).as_deref() == Some("--stream");
+    let stream =
+        cfg!(feature = "offscreen") && std::env::args().nth(1).as_deref() == Some("--stream");
     let args = if stream || std::env::args().nth(1).as_deref() == Some("--fixture") {
         args.skip(1).collect()
     } else {
@@ -2114,7 +2204,6 @@ fn main() {
             full_size_content: cfg!(target_os = "macos"),
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
-            ..Chrome::DEFAULT
         });
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };
@@ -2139,10 +2228,11 @@ fn main() {
     let bench = std::env::args().nth(1).as_deref() == Some("--bench");
     let mut drawn = 0;
     let timings = std::rc::Rc::new(std::cell::Cell::new((0., 0., 0.)));
-    let replay = std::env::var_os("BARK_RUNE_REPLAY").is_some();
+    let replay = cfg!(feature = "offscreen") && std::env::var_os("BARK_RUNE_REPLAY").is_some();
     // A real-time headless run has no NSWindow or on_frame_drawn hook. Stamp each
     // submission with the last input applied on Rune's own thread.
     let revision = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    #[cfg(feature = "offscreen")]
     let app = if stream {
         let handle = handle.clone();
         let latest = revision.clone();
@@ -2415,6 +2505,75 @@ mod tests {
         ));
     }
 
+    // The lines `apps/ui/src/rune/Wire.ts` writes, each beside what it says (`bun run contract:rune`):
+    // the shell's schema and this host's types read them alike.
+    #[test]
+    fn reads_the_lines_the_shell_writes() {
+        fn ids(list: impl IntoIterator<Item = super::Id>) -> String {
+            list.into_iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+        }
+        fn summary(patch: &Patch, snapshot: bool) -> String {
+            let mut out = vec![
+                format!("snapshot={snapshot}"),
+                format!("put={}", ids(patch.put.iter().map(|item| item.id))),
+                format!("drop={}", ids(patch.drop.iter().copied())),
+            ];
+            for item in &patch.put {
+                let mut attrs: Vec<_> = item.attrs.iter().collect();
+                attrs.sort();
+                let attrs: Vec<_> = attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                out.push(format!(
+                    "{}:{}:{}:{}:{}",
+                    item.id,
+                    item.tag,
+                    item.text.as_deref().unwrap_or(""),
+                    attrs.join(";"),
+                    ids(item.children.iter().copied())
+                ));
+            }
+            out.join(" ")
+        }
+        let mut gradients = Gradients::default();
+        let fixtures = include_str!("wire_fixtures.txt");
+        assert!(fixtures.lines().count() > 0);
+        for fixture in fixtures.lines() {
+            let (expected, line) = fixture.split_once('\t').unwrap();
+            // A row of numbers (`numberRow`), read by its format as `contract::rows` carries it.
+            if let Some(row) = line.strip_prefix("row ") {
+                let (name, value) = row.split_once(' ').unwrap();
+                let &(_, count, free, words) =
+                    crate::contract::rows::ALL.iter().find(|(each, ..)| *each == name).unwrap();
+                let read = match crate::rows::numbers::<f64>(count, free, words, value) {
+                    Ok((numbers, words)) => {
+                        let numbers: Vec<String> = numbers
+                            .iter()
+                            .map(|n| n.map_or("-".into(), |n| n.to_string()))
+                            .collect();
+                        format!("row {name} {}|{}", numbers.join(","), words.join(","))
+                    }
+                    Err(_) => "refused".into(),
+                };
+                assert_eq!(read, expected, "{line}");
+                continue;
+            }
+            let read = match read(line.into(), &mut gradients) {
+                Line::Patch(patch, snapshot) => format!("patch {}", summary(&patch, snapshot)),
+                Line::Surface(id, patch, snapshot) => {
+                    format!("surface {id} {}", summary(&patch, snapshot))
+                }
+                Line::Sidebar(left) => {
+                    format!("sidebar {}", left.map_or("none".into(), |x| x.to_string()))
+                }
+                Line::Floating(left) => format!("floating {left}"),
+                Line::Click(id) => format!("click {id}"),
+                Line::Lost(report) => format!("lost {report}"),
+                Line::Command(_) => "command".into(),
+                Line::Skip => "skip".into(),
+            };
+            assert_eq!(read, expected, "{line}");
+        }
+    }
+
     #[test]
     fn the_window_washes_its_theme_over_the_desktop_below_full_opacity() {
         let mut gradients = Gradients::default();
@@ -2458,6 +2617,6 @@ mod tests {
         let mut ids: Vec<_> = tree.nodes.keys().copied().collect();
         ids.sort();
         assert_eq!(ids, [0, 1, 3]);
-        assert!(tree.nodes[&1].class("kept"));
+        assert!(tree.nodes[&1].class(super::cls::KEPT));
     }
 }

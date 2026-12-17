@@ -75,6 +75,8 @@ export const memoryBrowser = (
 	services?: Parameters<typeof developmentBrowser>[1],
 	/** Where a test hands the browser links from other apps (`linkInbox`); none arrive otherwise. */
 	links?: Parameters<typeof developmentBrowser>[2],
+	/** How updates go; none are found otherwise (`Updater.development`). */
+	updater?: Parameters<typeof developmentBrowser>[3],
 ) =>
 	developmentBrowser(
 		"about:blank",
@@ -98,6 +100,7 @@ export const memoryBrowser = (
 			...services,
 		},
 		links,
+		updater,
 	)
 
 type BrowserCheck<E> = (
@@ -140,6 +143,13 @@ export const withBrowser = <E>(
 		uiDevTools?: boolean
 		/** How long the whole check may take: a flow that renders captures between its steps takes longer. */
 		timeout?: Duration.Input
+		/** Called with each run's engines before the browser starts over them, to hear or say what it does as it starts. */
+		beforeStart?: (
+			memory: ReturnType<typeof memoryEngine>,
+			chromium: ReturnType<typeof memoryEngine>,
+		) => void
+		/** Files in the profile's folder before the browser starts, by name, as an earlier launch left them. */
+		files?: Readonly<Record<string, string>>
 	} = {},
 ) =>
 	Effect.gen(function* () {
@@ -148,6 +158,8 @@ export const withBrowser = <E>(
 		const root = yield* fs.makeTempDirectoryScoped({ prefix: "bark-contract-" })
 		if (!options.firstRun)
 			yield* fs.writeFileString(join(root, "intro.json"), JSON.stringify({ played: true }))
+		for (const [name, text] of Object.entries(options.files ?? {}))
+			yield* fs.writeFileString(join(root, name), text)
 		if (options.siteEngines)
 			yield* fs.writeFileString(
 				join(root, savedSiteEngines.name),
@@ -174,6 +186,7 @@ export const withBrowser = <E>(
 			if (!run) continue
 			const memory = memoryEngine()
 			const chromium = memoryEngine()
+			options.beforeStart?.(memory, chromium)
 			const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
 			/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
 			const webKitEngine: NativeEngine<"WebKit"> = {

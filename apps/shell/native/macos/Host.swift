@@ -10,11 +10,18 @@ public protocol PageHost {
   func view(_ id: Int) -> NSView?
   func isPage(_ view: NSView) -> Bool
   func receive(_ command: Object)
+  /// `receive`, with the line as the shell wrote it, for an engine that reads the line itself: it need not
+  /// be written again from `command`.
+  func receive(_ command: Object, line: Data)
   /// An engine may defer stacking while a page is in its own full-screen window.
   func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool
   /// Says on the engine's line that a person pressed on the page that `view` is, or is inside,
   /// holding `keys` (`Pressed`), and whether it is one of this engine's pages.
   func pressed(_ view: NSView, _ keys: NSEvent.ModifierFlags) -> Bool
+}
+
+extension PageHost {
+  public func receive(_ command: Object, line: Data) { receive(command) }
 }
 
 /// The engine's page that `view` is, or is inside, as `id` finds each.
@@ -99,6 +106,10 @@ public struct EnginePages: PageHost {
   public func receive(_ command: Object) {
     let tag = command["engine"] as? String
     engines.first { $0.tag == tag }?.pages.receive(command)
+  }
+  public func receive(_ command: Object, line: Data) {
+    let tag = command["engine"] as? String
+    engines.first { $0.tag == tag }?.pages.receive(command, line: line)
   }
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool {
     engines.contains { $0.pages.deferStack(window, pages: pages, resume: resume) }

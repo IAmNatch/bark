@@ -28,6 +28,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, firstGlyph } from "./tabs.ts"
 import { wordsOf } from "./Toast.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const LittleArcProps = Schema.Struct({ id: LittleArcId })
 
@@ -66,25 +67,25 @@ const Favicon = (h: H, page: LittleArcPage) =>
 				.class("favicon placeholder")
 				.attr("aria-hidden", "true")
 				.children(firstGlyph(page.title || displayAddress(page.url)))
-		: h.img.class("favicon").attrs({ src: page.favicon, alt: "" })
+		: h.img.class(NativeClass.favicon).attrs({ src: page.favicon, alt: "" })
 
 const Said = (h: H, toast: Toast, mac: boolean) => {
 	const { glyph, text } = wordsOf(toast, mac)
 	// Keyed by the toast, so the same words again rise again.
 	return h.div
 		.key(String(toast.id))
-		.class("little-arc-toast")
+		.class(NativeClass.littleArcToast)
 		.children(Icon(h, glyph), h.span.class("toast-text").children(text))
 }
 
 /**
  * The page's title and site, and over them what the toolbar says. The two share the place and fade across
- * each other (`.little-arc-site.saying` in `styles.css`); the one out of sight is hidden from readers too.
+ * each other (`.little-arc-site.saying`, `rune/PeekLittle.ts`); the one out of sight is hidden from readers too.
  */
 const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
 	h.div.class("little-arc-site", page.toast !== null && "saying").children(
 		h.div
-			.class("little-arc-page")
+			.class(NativeClass.littleArcPage)
 			.children(
 				Favicon(h, page),
 				h.span.class("little-arc-title").children(page.title || displayAddress(page.url)),
@@ -92,7 +93,7 @@ const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
 			),
 		// Always there, so a screen reader hears the words arrive in it.
 		h.div
-			.class("little-arc-said")
+			.class(NativeClass.littleArcSaid)
 			.attrs({ role: "status", "aria-live": "polite" })
 			.children(said !== null && Said(h, said, mac)),
 	)
@@ -211,7 +212,7 @@ export const LittleArc = LittleArcDef.make({
 		const { browser } = model
 		const page = browser?.littleArcs.find((each) => each.id === h.props.id)
 		return h.div
-			.class("little-arc")
+			.class(NativeClass.littleArc)
 			.children(
 				h.div.class("backdrop"),
 				browser !== null && page !== undefined && Toolbar(h, browser, page, model.said),

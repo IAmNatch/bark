@@ -369,7 +369,7 @@ const changedBrowserState = ChromiumImportDef.update("ChangedBrowserState", ($, 
 		}).run(focusSheet)
 	}
 	if (stageOf(state)._tag === stageOf(before)._tag) return $.evolve({ browser: state })
-	// The sheet grows or shrinks to what it shows next rather than jumping (`arc` in `styles.css`).
+	// The sheet grows or shrinks to what it shows next rather than jumping (the `arc` view transition).
 	return $.evolve({ browser: state, importing: false }).viewTransition(["arc"]).run(focusSheet)
 })
 

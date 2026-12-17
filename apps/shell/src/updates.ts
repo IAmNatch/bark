@@ -10,7 +10,7 @@
  * downloads it when it is newer than the running version, checks its code signature against the running
  * app's, and installs it when Bark quits.
  */
-import { updateBusy, type UpdateState } from "@bark/protocol"
+import { type UpdatedCard, type UpdatedCardRow, updateBusy, type UpdateState } from "@bark/protocol"
 import { Match, Schema } from "effect"
 
 /** Where Bark's releases are published (`.github/workflows/release.yaml`). */
@@ -89,6 +89,46 @@ export const compareVersions = (a: string, b: string): number => {
 	}
 	return 0
 }
+
+/** What the "Bark updated!" card needs from the layout (`layout-prefs.ts`). */
+interface UpdatedCardPrefs {
+	readonly ranVersion: string | null
+	readonly updatedCard: string | null
+}
+
+/**
+ * The layout after Bark launched as `running`, as Arc's "Arc updated!" card: a release newer than the one
+ * that last ran here is announced, and the card stays until its ✕ is pressed or a later update replaces it.
+ * A new install (`ranVersion` `null`) has nothing to announce, and a build that is not a release (`dev`)
+ * changes nothing.
+ */
+export const launchedAs = (prefs: UpdatedCardPrefs, running: string): UpdatedCardPrefs => {
+	if (!isVersion(running)) return prefs
+	const updated = prefs.ranVersion !== null && compareVersions(running, prefs.ranVersion) > 0
+	return {
+		ranVersion: running,
+		updatedCard: updated || prefs.updatedCard === running ? running : null,
+	}
+}
+
+/** The card the sidebar shows, or `null`: Star on GitHub until it was pressed once. */
+export const updatedCardOf = (
+	prefs: UpdatedCardPrefs & { readonly starAsked: boolean },
+): UpdatedCard | null =>
+	prefs.updatedCard === null
+		? null
+		: { version: prefs.updatedCard, rows: prefs.starAsked ? ["WhatsNew"] : ["WhatsNew", "Star"] }
+
+/** Bark's source, which Star on GitHub opens. */
+const REPOSITORY = "https://github.com/Makisuo/bark"
+
+/** Where a row of the card goes: the release's notes on the releases repo, or Bark's repository. */
+export const updatedCardUrl = (row: UpdatedCardRow, version: string) =>
+	Match.value(row).pipe(
+		Match.when("WhatsNew", () => `https://github.com/${RELEASES_REPO}/releases/tag/v${version}`),
+		Match.when("Star", () => REPOSITORY),
+		Match.exhaustive,
+	)
 
 /** Mark beta builds in About and Restart to Update without changing the native version number. */
 export const versionLabel = (version: string, beta: boolean) => (beta ? `${version} Beta` : version)

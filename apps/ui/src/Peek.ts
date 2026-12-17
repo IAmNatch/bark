@@ -18,6 +18,7 @@ import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress } from "./tabs.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const PeekMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -106,10 +107,10 @@ const PeekNoDeps = PeekDef.make({
 		const open = pageOf(model.browser)
 		const page = open ?? model.leaving
 		if (page === null) return h.div.class("peek-layer")
-		return h.div.class("peek-layer", open === null && "leaving").children(
-			h.div.class("peek-scrim").on("pointerdown", PeekMessage.PressedOutside()),
+		return h.div.class("peek-layer", open === null && NativeClass.leaving).children(
+			h.div.class(NativeClass.peekScrim).on("pointerdown", PeekMessage.PressedOutside()),
 			h.div
-				.class("peek-card", page.loading && "loading")
+				.class(NativeClass.peekCard, page.loading && "loading")
 				.attrs({ role: "dialog", "aria-label": page.title === "" ? "Peek" : page.title })
 				.children(Header(h, page)),
 		)

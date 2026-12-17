@@ -228,7 +228,7 @@ private enum Heard {
 /// does to one part what a reader does (`press`, `value`, `increment`, `decrement`, `menu`).
 func smokeReader(_ op: String, _ cmd: Object, _ window: NSWindow) -> Bool {
   guard op == "axRead" || op == "axAct" else { return false }
-  guard ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1" else { return true }
+  guard smokeRun else { return true }
   let serial = cmd["serial"] as? Int ?? 0
   var answer: Object = [:]
   if op == "axRead" {

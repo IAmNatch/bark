@@ -262,17 +262,29 @@ it("rechecks a listing after another installer adds it and clears the review on 
 	return Effect.gen(function* () {
 		const root = yield* TestHost.mount(SettingsNoDeps, {})
 		const state: BrowserState = { ...testBrowser, overlay: { _tag: "Settings", section: "Extensions" } }
-		const profile = state.activeProfileId
 		const id = "bark.files"
-		const install = { _tag: "InstalledListing" as const, profile, id }
+		const name = storeManifest(id, "")?.name ?? ""
+		const host = (value: string) => {
+			Locator.fire(root.get(Locator.attr("aria-label", "Site domain")), "input", {
+				value,
+				composing: false,
+				checked: false,
+				files: [],
+			})
+			return TestHost.settle
+		}
+		const install = () => {
+			Locator.fire(root.get(HtmlLocator.role("button", { name: /^(Add mod|Installed)$/ })), "click")
+			return TestHost.settle
+		}
 		root.send({ _tag: "ChangedBrowserState", state })
-		root.send({ _tag: "ViewedListing", id })
-		root.send({ _tag: "ChangedModHost", value: "co.uk" })
-		root.send(install)
 		yield* TestHost.settle
+		Locator.fire(root.get(HtmlLocator.role("button", { name: `View ${name}` })), "click")
+		yield* TestHost.settle
+		yield* host("co.uk")
+		yield* install()
 		expect(root.text()).toContain("Use a site like example.com")
-		root.send({ _tag: "ChangedModHost", value: "example.net" })
-		yield* TestHost.settle
+		yield* host("example.net")
 		expect(root.text()).toContain("Runs JavaScript on example.net and subdomains")
 		const manifest = storeManifest(id, "example.net")
 		if (!manifest) throw new Error("Missing file listing")
@@ -280,7 +292,8 @@ it("rechecks a listing after another installer adds it and clears the review on 
 			_tag: "ChangedBrowserState",
 			state: { ...state, mods: [{ manifest, enabled: false, rows: [], status: "Ready" }] },
 		})
-		root.send(install)
+		yield* TestHost.settle
+		yield* install()
 		const other = ProfileId.make("other")
 		root.send({
 			_tag: "ChangedBrowserState",
@@ -290,7 +303,6 @@ it("rechecks a listing after another installer adds it and clears the review on 
 				profiles: state.profiles.map((p) => ({ ...p, id: other })),
 			},
 		})
-		root.send(install)
 		yield* TestHost.settle
 		expect(root.text()).toContain("Made for Bark")
 		expect(root.text()).not.toContain("example.net")

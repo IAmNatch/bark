@@ -9,15 +9,11 @@ import { rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Option, Schedule, Schema } from "effect"
-import type { DevTools, Page } from "@bark/engine"
+import type { DevTools, DevToolsMethod, DevToolsParams, Page } from "@bark/engine"
 import { ShellCommand } from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { headless } from "../../env.ts"
 import { CHECK_BEACON, CHECK_UPLOAD } from "./check.ts"
-
-const Tree = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ id: Schema.String }) }) })
-const World = Schema.Struct({ executionContextId: Schema.Int })
-const Evaluated = Schema.Struct({ result: Schema.Struct({ objectId: Schema.optional(Schema.String) }) })
 
 /** Runs `code` in `page` until it gives `true`, for ten seconds at most. */
 const inPage = (what: string, page: Page, code: string) =>
@@ -86,11 +82,9 @@ const chooseAndUpload = Effect.fnUntraced(function* (
 	path: string,
 	content: string,
 ) {
-	// BOUNDARY: a protocol answer, decoded for what is checked of it.
-	const send = <A>(schema: Schema.Decoder<A>, method: string, params: Readonly<Record<string, unknown>>) =>
+	const send = <M extends DevToolsMethod>(method: M, params: DevToolsParams<M>) =>
 		client.send(method, params).pipe(
-			Effect.flatMap((raw) => Schema.decodeUnknownEffect(schema)(raw)),
-			Effect.mapError((error) => new Error(`${method} answered wrongly: ${String(error)}`)),
+			Effect.mapError((error) => new Error(`${method} failed: ${error.message}`)),
 			Effect.orDie,
 		)
 	yield* page.run(
@@ -102,20 +96,20 @@ const chooseAndUpload = Effect.fnUntraced(function* (
 			Effect.gen(function* () {
 				// In an isolated world, as agent control finds an element (`control/pages.ts`): WebKit clicks
 				// the input in that world.
-				const { frameTree } = yield* send(Tree, "Page.getFrameTree", {})
-				const world = yield* send(World, "Page.createIsolatedWorld", {
+				const { frameTree } = yield* send("Page.getFrameTree", {})
+				const world = yield* send("Page.createIsolatedWorld", {
 					frameId: frameTree.frame.id,
 					worldName: "bark-check",
 				})
-				const input = yield* send(Evaluated, "Runtime.evaluate", {
+				const input = yield* send("Runtime.evaluate", {
 					expression: `document.getElementById("bark-check-upload")`,
 					contextId: world.executionContextId,
 					returnByValue: false,
 				})
 				const objectId = input.result.objectId
 				if (objectId === undefined) return yield* Effect.die("The page's file input was not found")
-				yield* send(Schema.Unknown, "DOM.setFileInputFiles", { objectId, files: [path] })
-				yield* send(Schema.Unknown, "Runtime.releaseObject", { objectId })
+				yield* send("DOM.setFileInputFiles", { objectId, files: [path] })
+				yield* send("Runtime.releaseObject", { objectId })
 			}),
 		() => Effect.sync(() => client.detach()),
 	)
@@ -211,10 +205,11 @@ export const checkPermissionPrompts = Effect.fn("Trial.checkPermissionPrompts")(
 })
 
 /**
- * A page that asks before it is left (`beforeunload`) has its handler run as its tab closes, and the tab
- * still closes. The page tells the check site its handler ran (`CHECK_BEACON`). Bark's "Leave this page?"
- * is not reached: a tab's close disposes its page at once (`close` in `portable/view.ts` drops its
- * `askFirst`), a known gap (`docs/testing.md`).
+ * A page that asks before it is left (`beforeunload`) has its handler run as its tab closes. The page tells
+ * the check site its handler ran (`CHECK_BEACON`). Chromium's page asks Bark's "Leave this site?", which a
+ * smoke run's stand-in desktop answers with its cancel button, Stay (`macos/platform.ts`): the tab stays
+ * past the deadline that closes a page that never answers (`UNLOAD_DEADLINE_MS`). Once the page no longer
+ * asks, its tab closes.
  */
 export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page: Page) {
 	const browser = yield* Browser
@@ -229,28 +224,46 @@ export const checkLeavePage = Effect.fn("Trial.checkLeavePage")(function* (page:
 		leaver,
 		`document.readyState==="complete"&&!!document.querySelector("h1")`,
 	)
-	// A page asks only once a person has touched it, as Chrome and Safari require.
+	// A page asks only once a person has touched it, as Chrome and Safari require. It asks until told not to.
 	yield* leaver.run(
-		`(()=>{addEventListener("beforeunload",(e)=>{navigator.sendBeacon(${JSON.stringify(`${CHECK_BEACON}?${token}`)});e.preventDefault();e.returnValue=""});return true})()`,
+		`(()=>{addEventListener("beforeunload",(e)=>{navigator.sendBeacon(${JSON.stringify(`${CHECK_BEACON}?${token}`)});if(!window.barkMayLeave){e.preventDefault();e.returnValue=""}});return true})()`,
 		true,
 	)
-	browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
-	yield* until("the tab that asked to close", () => {
-		const state = browser.state()
-		return !state.tabs.some((each) => each.id === leaving) && state.tabs.length === count
-	})
-	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
-	yield* until("the check site in front", () => browser.activeTabId() === home)
-	// The beacon is sent as the page goes, and may reach the check site a moment after the tab is gone.
-	const asked = yield* settled(page, `fetch(${JSON.stringify(CHECK_BEACON)}).then((r)=>r.text())`).pipe(
-		Effect.map((heard) => typeof heard === "string" && heard.split("\n").includes(token)),
+	const open = () => browser.state().tabs.some((each) => each.id === leaving)
+	/** Whether the check site heard the page's handler: its beacon may come a moment after the page goes. */
+	const heard = settled(page, `fetch(${JSON.stringify(CHECK_BEACON)}).then((r)=>r.text())`).pipe(
+		Effect.map((said) => typeof said === "string" && said.split("\n").includes(token)),
 		Effect.repeat({ schedule: Schedule.spaced(100), until: (each) => each }),
 		Effect.timeout("3 seconds"),
 		Effect.orElseSucceed(() => false),
 	)
+	browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
+	const asked = yield* heard
+	// Answered Stay, the tab outlasts the deadline that closes a page that never answers.
+	let stayed = false
+	if (asked && open()) {
+		yield* Effect.sleep("3500 millis")
+		stayed = open()
+		if (!stayed) return yield* Effect.die("A page answered Stay to Leave this site? was closed anyway")
+		yield* leaver.run(`(()=>{window.barkMayLeave=true;return true})()`)
+		browser.run(ShellCommand.cases.CloseTab.make({ id: leaving }))
+	}
+	yield* until("the tab that asked to close", () => !open() && browser.state().tabs.length === count)
+	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
+	yield* until("the check site in front", () => browser.activeTabId() === home)
+	if (stayed)
+		return console.log(
+			"A page that asks before it is left ran its handler and was asked about: Stay kept its tab, and it closed once the page let it go",
+		)
+	const heading = yield* page.run("document.querySelector('h1').textContent")
+	// The Mac's Chromium asks (`asksToLeave` in `engine/chromium/engine.ts`): a tab gone without Stay was
+	// never asked about.
+	if (heading === "Chromium" && process.platform === "darwin")
+		return yield* Effect.die(
+			"A Chromium page that asks before it is left closed without Leave this site?",
+		)
 	if (asked) return console.log("A page that asks before it is left ran its handler, and its tab closed")
 	// Known gap (`docs/testing.md`): WebKit has no public delegate for beforeunload, and closes the tab.
-	const heading = yield* page.run("document.querySelector('h1').textContent")
 	if (heading !== "WebKit") return yield* Effect.die("The page was closed without its beforeunload")
 	console.log("WebKit closed a tab whose page asks before it is left, without asking: not checked")
 })

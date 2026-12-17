@@ -30,6 +30,7 @@ import {
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { titleOf } from "./tabs.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** The keys the card takes from its search field: the arrows move the light, Enter opens, Escape closes. */
 const PreviewKey = Schema.Literals(["ArrowDown", "ArrowUp", "Enter", "Escape"])
@@ -269,7 +270,7 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 		if (browser === null || preview === null) return h.div.class("fp-layer")
 		const rows = rowsOf(model)
 		const name = browser.folders.find((each) => each.id === preview.folder)?.name ?? "Folder"
-		return h.div.class("fp-layer", leaving && "leaving").children(
+		return h.div.class("fp-layer", leaving && NativeClass.leaving).children(
 			h.div
 				.class("fp-outside")
 				.on("pointerdown", FolderPreviewMessage.PressedOutside())
@@ -284,7 +285,7 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 					preventDefault: true,
 				}),
 			h.div
-				.class("folder-preview")
+				.class(NativeClass.folderPreview)
 				.attrs({ role: "dialog", "aria-label": name, "data-rows": String(rows.length) })
 				.attr("inert", leaving ? "" : undefined)
 				.on("mouseenter", FolderPreviewMessage.EnteredCard())

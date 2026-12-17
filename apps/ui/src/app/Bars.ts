@@ -26,6 +26,7 @@ import {
 	SiteControlsButton,
 } from "./def.ts"
 import { ModStrip } from "./Widget.ts"
+import { NativeClass } from "../native-contract.ts"
 
 const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, message: AppMessage) =>
 	h.button
@@ -39,14 +40,17 @@ const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, mess
  * shows its own with the menu bar. Minimize is disabled, as the system's is in full screen.
  */
 export const WindowButtons = (h: H) =>
-	h.div.class("traffic-lights", "window-buttons").children(
+	h.div.class("traffic-lights", NativeClass.windowButtons).children(
 		h.button
-			.class("window-button", "close")
+			.class(NativeClass.windowButton, NativeClass.close)
 			.attr("aria-label", "Close")
 			.on("click", AppMessage.ClickedWindowButton({ button: "Close" })),
-		h.button.class("window-button", "minimize").attr("aria-label", "Minimize").disabled(true),
 		h.button
-			.class("window-button", "zoom")
+			.class(NativeClass.windowButton, NativeClass.minimize)
+			.attr("aria-label", "Minimize")
+			.disabled(true),
+		h.button
+			.class(NativeClass.windowButton, "zoom")
 			.attr("aria-label", "Exit Full Screen")
 			.on("click", AppMessage.ClickedWindowButton({ button: "Zoom" })),
 	)
@@ -58,7 +62,7 @@ export const WindowButtons = (h: H) =>
 export const CaptionButtons = (h: H) =>
 	h.div.class("caption-buttons").children(
 		h.button
-			.class("caption-button", "minimize")
+			.class("caption-button", NativeClass.minimize)
 			.attrs({ title: "Minimize", "aria-label": "Minimize" })
 			.on("click", AppMessage.ClickedWindowButton({ button: "Minimize" })),
 		h.button
@@ -66,7 +70,7 @@ export const CaptionButtons = (h: H) =>
 			.attrs({ title: "Maximize", "aria-label": "Maximize" })
 			.on("click", AppMessage.ClickedWindowButton({ button: "Zoom" })),
 		h.button
-			.class("caption-button", "close")
+			.class("caption-button", NativeClass.close)
 			.attrs({ title: "Close", "aria-label": "Close" })
 			.on("click", AppMessage.ClickedWindowButton({ button: "Close" })),
 	)
@@ -74,7 +78,7 @@ export const CaptionButtons = (h: H) =>
 /**
  * Off macOS the system draws no menu bar, so the unified top bar leads with the app menu's menus, as the
  * macOS menu bar has them. Where the window is too narrow for them, one button opens them all
- * (`.app-menus` in `styles.css` shows one or the other). The shell opens the menus themselves, the
+ * (`.app-menus` shows one or the other). The shell opens the menus themselves, the
  * system's, with their shortcuts (`ShowAppMenu`).
  */
 const AppMenus = (h: H) =>
@@ -91,7 +95,7 @@ const AppMenus = (h: H) =>
 			...APP_MENUS.map((menu) =>
 				h.button
 					.ref(appMenuButton(menu))
-					.class("app-menu")
+					.class(NativeClass.appMenu)
 					.attr("aria-haspopup", "menu")
 					.on("click", AppMessage.ClickedAppMenu({ menu }))
 					.children(menu),
@@ -108,7 +112,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
 	const controlling = hasOverlay(browser, "SiteControls")
-	return h.header.class("unified-bar").children(
+	return h.header.class(NativeClass.unifiedBar).children(
 		h.div.class("unified-bar-start").children(AppMenus(h), ...NavButtons(h, browser)),
 		h.div
 			.class("unified-bar-center")
@@ -150,7 +154,7 @@ export const UnifiedBar = (h: H, model: AppModel) => {
 export const TopBar = (h: H, model: AppModel) => {
 	const browser = model.browser
 	const tab = activeTab(browser)
-	return h.header.class("top-bar").children(
+	return h.header.class(NativeClass.topBar).children(
 		// Off macOS with the sidebar hidden, the window's buttons come with the bar, as the lights stay.
 		browser?.windowButtons === "Windows" && !browser.sidebarVisible && CaptionButtons(h),
 		...NavButtons(h, browser),
@@ -252,7 +256,7 @@ const PinnedExtensions = (h: H, browser: BrowserState) => [
 /** The address's box, wherever it is, lit while the page loads and marked while the palette edits it. */
 const Address = (h: H, browser: BrowserState | null, place: AddressBarPlace) =>
 	h.div.class(
-		"address",
+		NativeClass.address,
 		place === "Unified" && "unified-address",
 		browser !== null && paletteModeOf(browser) === "CurrentTab" && "editing",
 		activeTab(browser)?.loading === true && "loading",
@@ -300,7 +304,7 @@ const AddressShine = (h: H) =>
 /** Copies the page's link, and shows a check with a spark for a moment after (`WaitAfterCopy`). */
 const CopyLinkButton = (h: H, copied: boolean, extra: string | false = false) =>
 	h.button
-		.class("address-button", extra, copied && "copied")
+		.class(NativeClass.addressButton, extra, copied && NativeClass.copied)
 		.attrs({ "aria-label": "Copy Link", title: "Copy Link" })
 		.on("click", AppMessage.ClickedCopyLink())
 		.children(Icon(h, copied ? "check" : "link"), copied && Spark(h))
@@ -309,7 +313,8 @@ const CopyLinkButton = (h: H, copied: boolean, extra: string | false = false) =>
 const SiteControlsOpener = (h: H, controlling: boolean) =>
 	h.button
 		.ref(SiteControlsButton)
-		.class("address-button", controlling && "active")
+		// `site-controls-button` names it for the smoke run's checks (`smoke/RuneSmoke.ts`).
+		.class(NativeClass.addressButton, "site-controls-button", controlling && "active")
 		.attrs({
 			"aria-label": "Site Controls",
 			"aria-expanded": String(controlling),

@@ -8,7 +8,7 @@
 import type { Device, DeviceShot, ImageFormat } from "@bark/control"
 import { Effect, Option } from "effect"
 import { Engine, type Session } from "@bark/engine"
-import { decode, LayoutMetrics, pictureFrame, send } from "./cdp.ts"
+import { pictureFrame, send } from "./cdp.ts"
 import { fail } from "./errors.ts"
 
 /** How many devices render at once: each is a renderer process. */
@@ -94,11 +94,7 @@ const shoot = (capture: DeviceCapture, device: Device) =>
 			let height = device.height
 			let cut = false
 			if (capture.fullPage) {
-				const metrics = yield* decode(
-					LayoutMetrics,
-					yield* send(client, "Page.getLayoutMetrics", {}),
-					"Page.getLayoutMetrics",
-				)
+				const metrics = yield* send(client, "Page.getLayoutMetrics", {})
 				const content = Math.ceil(metrics.cssContentSize.height)
 				const tallest = Math.min(capture.maxHeight, Math.floor(MAX_SURFACE_PX / scale))
 				height = Math.max(device.height, Math.min(content, tallest))

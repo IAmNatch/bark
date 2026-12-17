@@ -1,7 +1,9 @@
 //! What assistive technology is told about each part. The host works out the role, name and
 //! states the DOM and ARIA give a part on the web (`Semantics.ts`) and sends them as attributes.
 //! This hands them to Rune, whose AccessKit tree is what VoiceOver reads.
-use super::{HashMap, Id, Item, fields};
+use super::contract::cls;
+use super::contract::rows as forms;
+use super::{HashMap, Id, Item, fields, rows};
 use rune::{El, LiveRegion};
 
 /// ARIA's roles that Rune knows, as the `'static` names it takes. Any other role is a plain box.
@@ -96,7 +98,7 @@ pub(super) fn set_size(parent: &Item, nodes: &HashMap<Id, Item>) -> usize {
     if role(parent).is_none() {
         return 0;
     }
-    let shown = |id: &&Id| nodes.get(id).is_some_and(|node| in_set(node));
+    let shown = |id: &&Id| nodes.get(id).is_some_and(in_set);
     parent.children.iter().filter(shown).count()
 }
 
@@ -125,8 +127,7 @@ pub(super) fn placed(
 
 /// `meter`, "now min max": a slider's or a progress bar's number between its ends.
 fn meter(value: &str) -> Option<[f64; 3]> {
-    let mut numbers = value.split(' ').map(|v| v.parse::<f64>().ok());
-    Some([numbers.next()??, numbers.next()??, numbers.next()??])
+    rows::attr::<f64, 3>(forms::METER, Some(value)).map(|row| row.all())
 }
 
 /// How a part is drawn, which decides what Rune would make of it with no role.
@@ -156,7 +157,7 @@ pub(super) fn describe(mut el: El, item: &Item, kind: Kind) -> El {
             .filter(|v| !v.is_empty())
     };
     let has = |name: &str| item.attrs.contains_key(name);
-    let scrolls = has("scroll") || item.class("tab-scroll");
+    let scrolls = has("scroll") || item.class(cls::TAB_SCROLL);
     match role(item) {
         // A field's kind comes from its editor. Only a search field says more.
         Some(name) if field && name != "searchbox" => {}

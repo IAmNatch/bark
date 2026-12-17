@@ -6,7 +6,7 @@
  * for the site, Allow Once is for this page, and Escape or a press outside refuses just this request.
  *
  * It is drawn as the site controls' popover is and leaves as it does: it keeps showing what it last
- * showed, with `leaving` on its layer, until `styles.css` has animated it away, then tells the shell.
+ * showed, with `leaving` on its layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
  */
 import {
 	BrowserState,
@@ -26,6 +26,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
 import { addressAnchor } from "./top-bar.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -117,7 +118,7 @@ const Card = (h: H, prompt: Prompt, armed: boolean) =>
 						.on("click", PermissionPromptMessage.ClickedAllowOnce())
 						.children("Allow Once"),
 					h.button
-						.class("prompt-button", "primary")
+						.class("prompt-button", NativeClass.primary)
 						.disabled(!armed)
 						.on("click", PermissionPromptMessage.ClickedAllow())
 						.children("Allow"),
@@ -200,11 +201,18 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
+			.class(
+				"site-layer",
+				"prompt-layer",
+				leaving && NativeClass.leaving,
+				anchor.detached && "detached",
+			)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", PermissionPromptMessage.PressedOutside()),
 				h.div
-					.class("site-popover", "prompt-popover")
+					.class(NativeClass.siteBackdrop)
+					.on("pointerdown", PermissionPromptMessage.PressedOutside()),
+				h.div
+					.class(NativeClass.sitePopover, "prompt-popover")
 					.attrs({ role: "alertdialog", "aria-label": "Permission Request" })
 					.children(
 						h.span.class("site-arrow").attr("aria-hidden", "true"),

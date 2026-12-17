@@ -52,49 +52,50 @@ const runtimeVersions = (): Readonly<Record<string, string>> => {
 	return { ...(webkit !== undefined && { webkit }), node: process.versions.node }
 }
 
-/** The lists last made, kept while the domains and exceptions they were made of are the same arrays. */
-let made:
-	| {
-			readonly from: ContentRules
-			readonly root: string
-			readonly lists: ReadonlyArray<{ readonly id: string; readonly path: string }>
-	  }
-	| undefined
-
-/**
- * The lists of the last provisional rules (the bundled list's, at launch), which later rules keep: the next
- * launch gives them again, and finds them written and compiled.
- */
-let provisional: ReadonlyArray<{ readonly id: string; readonly path: string }> = []
-
 /**
  * The rules as WebKit's pages take them (`Pages.swift`): the content-blocker lists to compile, each written
  * once to a file in the browser's folder under the identifier WebKit keeps its compiled list by, so the
  * native side compiles only a list it has not kept, and reads no file for one it has. A pause alone keeps
- * the same arrays (`ContentBlocking`), so the lists are not made again for it.
+ * the same arrays (`ContentBlocking`), so the lists are not made again for it. Each engine's rules keep
+ * what they made of their own.
  */
-const webKitContentRules = (rules: ContentRules, root: string) => {
-	const same =
-		made !== undefined &&
-		made.root === root &&
-		made.from.blocked === rules.blocked &&
-		made.from.allowed === rules.allowed &&
-		made.from.exceptions === rules.exceptions
-	const lists =
-		same && made !== undefined
-			? made.lists
-			: writeLists(rules, root, rules.provisional ? undefined : provisional)
-	made = { from: rules, root, lists }
-	if (rules.provisional) provisional = lists
-	return {
-		lists,
-		// Provisional rules leave other rules' compiled lists in WebKit's store (`Pages.swift`), and later
-		// rules leave the provisional ones'.
-		prune: !rules.provisional,
-		keep: rules.provisional ? [] : provisional.map(({ id }) => id),
-		paused: rules.paused,
-		pageScript: rules.pageScript,
-		isolatedScript: rules.isolatedScript,
+const webKitContentRules = () => {
+	/** The lists last made, kept while the domains and exceptions they were made of are the same arrays. */
+	let made:
+		| {
+				readonly from: ContentRules
+				readonly root: string
+				readonly lists: ReadonlyArray<{ readonly id: string; readonly path: string }>
+		  }
+		| undefined
+	/**
+	 * The lists of the last provisional rules (the bundled list's, at launch), which later rules keep: the
+	 * next launch gives them again, and finds them written and compiled.
+	 */
+	let provisional: ReadonlyArray<{ readonly id: string; readonly path: string }> = []
+	return (rules: ContentRules, root: string) => {
+		const same =
+			made !== undefined &&
+			made.root === root &&
+			made.from.blocked === rules.blocked &&
+			made.from.allowed === rules.allowed &&
+			made.from.exceptions === rules.exceptions
+		const lists =
+			same && made !== undefined
+				? made.lists
+				: writeLists(rules, root, rules.provisional ? undefined : provisional)
+		made = { from: rules, root, lists }
+		if (rules.provisional) provisional = lists
+		return {
+			lists,
+			// Provisional rules leave other rules' compiled lists in WebKit's store (`Pages.swift`), and later
+			// rules leave the provisional ones'.
+			prune: !rules.provisional,
+			keep: rules.provisional ? [] : provisional.map(({ id }) => id),
+			paused: rules.paused,
+			pageScript: rules.pageScript,
+			isolatedScript: rules.isolatedScript,
+		}
 	}
 }
 
@@ -129,13 +130,14 @@ const writeLists = (
 }
 
 /**
- * WebKit's hooks: its own store names, the system's WebKit and Node for diagnostics, no Widevine (FairPlay
- * needs no module of its own), and its content-blocker lists, which do not say what they block.
+ * WebKit's hooks, for one engine: its own store names, the system's WebKit and Node for diagnostics, no
+ * Widevine (FairPlay needs no module of its own), and its content-blocker lists, which do not say what they
+ * block.
  */
-export const webKitEngine: EngineHooks = {
+export const webKitEngine = (): EngineHooks => ({
 	storeIdOf,
 	widevine: "Unsupported",
 	runtimeVersions: runtimeVersions(),
-	contentRules: webKitContentRules,
+	contentRules: webKitContentRules(),
 	countsBlocked: false,
-}
+})

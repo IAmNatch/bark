@@ -259,7 +259,7 @@ private var chromiumLine: EngineLine!
 /// Handles a command for Chromium's pages (one that names `engine: "chromium"`). AppKit's part of a page (where its container is,
 /// whether it shows, its corners) is done here, and everything else is Chromium's. A command for a page
 /// that is gone is dropped; Rust answers a request's `serial`.
-private func chromiumPage(_ cmd: Object) {
+private func chromiumPage(_ cmd: Object, line: Data? = nil) {
   guard let op = cmd["op"] as? String, let id = cmd["id"] as? Int else { return }
   guard let send = chromiumCommand else {
     if op == "create" {
@@ -269,8 +269,9 @@ private func chromiumPage(_ cmd: Object) {
     }
     return
   }
-  // Rust reads the command as the shell wrote it.
-  guard let data = try? JSONSerialization.data(withJSONObject: cmd),
+  // Rust reads the command as the shell wrote it: the line itself when the desktop has it, so it is not
+  // written again from what Swift read of it.
+  guard let data = line ?? (try? JSONSerialization.data(withJSONObject: cmd)),
     let json = String(data: data, encoding: .utf8)
   else { return }
   let forward = { (view: UnsafeMutableRawPointer?) in json.withCString { send($0, view) } }
@@ -440,6 +441,7 @@ public struct ChromiumPages: PageHost {
   public func view(_ id: Int) -> NSView? { chromiumViews[id] }
   public func isPage(_ view: NSView) -> Bool { view is ChromiumView }
   public func receive(_ command: Object) { chromiumPage(command) }
+  public func receive(_ command: Object, line: Data) { chromiumPage(command, line: line) }
   public func deferStack(_ window: Int, pages: [Int], resume: @escaping () -> Void) -> Bool { false }
   public func pressed(_ view: NSView, _ keys: NSEvent.ModifierFlags) -> Bool {
     chromiumPressed(view, keys)

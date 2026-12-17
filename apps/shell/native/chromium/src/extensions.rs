@@ -256,51 +256,55 @@ fn call(api: &str, args: &[Value]) -> String {
 /// - `load` with `path`: loads the unpacked extension in that folder (or reloads it), then lists them;
 /// - `remove` with `extension`: uninstalls it, without Chrome's own question;
 /// - `enable` with `extension` and `enabled`: turns it on or off.
-pub(crate) fn request(cmd: &Value, serial: i64) {
-    let (Some(profile), Some(root)) = (string(cmd, "profile"), string(cmd, "root")) else {
+///
+/// Bark's build of CEF reads the request itself (`tabs::ask_extensions`), as the shell sent it.
+pub(crate) fn request(envelope: Envelope, serial: i64) {
+    use crate::command::Extensions;
+    let Command::Extensions { profile, action } = &envelope.command else {
         return reply(serial, Err("An extensions request needs a profile".into()));
     };
-    if !start(&root) {
+    if !start(&envelope.root) {
         return reply(serial, Err("Chromium is unavailable".into()));
     }
-    if hold(cmd) {
+    if hold(&envelope) {
         return;
     }
-    let store = string(cmd, "store");
-    let action = string(cmd, "action").unwrap_or_default();
-    let extension = string(cmd, "extension");
+    let (profile, store) = (profile.profile.clone(), profile.store.clone());
+    let cmd = &envelope.raw;
     let pending = Pending::new(serial);
     // With Bark's patch the profile is asked directly, with no keeper's window for extensions to see.
     let pending = match ask_directly(&profile, store.as_deref(), cmd, pending, 0) {
         Ok(()) => return,
         Err(pending) => pending,
     };
-    let (script, pick) = match (action.as_str(), extension) {
-        ("list", _) => (LIST.to_owned(), None),
-        ("load", _) => {
-            let Some(path) = string(cmd, "path") else {
-                return pending.answer(Err("Loading an extension needs its folder".into()));
-            };
+    let (script, pick) = match action {
+        Extensions::List => (LIST.to_owned(), None),
+        Extensions::Load { path } => {
             let load = format!(
                 "new Promise((resolve, reject) => chrome.developerPrivate.loadUnpacked({{ failQuietly: true, populateError: true }}, (error) => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : error ? reject(new Error(error.error)) : resolve(null))).then(() => {LIST})"
             );
-            (load, Some(path))
+            (load, Some(path.clone()))
         }
-        ("remove", Some(id)) => (
+        Extensions::Remove { extension: id } => (
             call(
                 "management.uninstall",
                 &[json!(id), json!({ "showConfirmDialog": false })],
             ),
             None,
         ),
-        ("enable", Some(id)) => {
-            let enabled = cmd.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        Extensions::Enable {
+            extension: id,
+            enabled,
+        } => {
             (
                 call("management.setEnabled", &[json!(id), json!(enabled)]),
                 None,
             )
         }
-        _ => return pending.answer(Err(format!("No such extensions request: {action}"))),
+        _ => {
+            let action = cmd.get("action").and_then(Value::as_str).unwrap_or_default();
+            return pending.answer(Err(format!("No such extensions request: {action}")));
+        }
     };
     let named = profile.clone();
     with_keeper(

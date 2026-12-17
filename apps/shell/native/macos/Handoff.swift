@@ -267,7 +267,7 @@ public enum Handoff {
     // The ripple starts where the person pressed Restart to Update; from the menu, at the sidebar's foot,
     // where the button is.
     var at = window.mouseLocationOutsideOfEventStream
-    if !NSPointInRect(at, NSRect(origin: .zero, size: frame.size)) { at = NSPoint(x: 44, y: 70) }
+    if !NSRect(origin: .zero, size: frame.size).contains(at) { at = NSPoint(x: 44, y: 70) }
     let saved: [String: Any] = [
       "frame": [frame.minX, frame.minY, frame.width, frame.height],
       "origin": [at.x / frame.width, 1 - at.y / frame.height],

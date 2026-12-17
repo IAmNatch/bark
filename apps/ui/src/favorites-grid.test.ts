@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { favoritesColumns, sidebarFavoritesColumns } from "./favorites-grid.ts"
+import { favoritesColumns, sidebarFavoritesColumns, sidebarFavoriteWidth } from "./favorites-grid.ts"
 
 // Arc's widths are the sidebar's (measured from Arc's accessibility frames). The grid
 // is 16 narrower.
@@ -41,5 +41,14 @@ describe("the Favorites grid's columns, as Arc measures", () => {
 	it("gives an empty grid the most columns that fit, for a tile dragged in", () => {
 		expect(favoritesColumns(0, 331)).toBe(4)
 		expect(favoritesColumns(0, 20)).toBe(1)
+	})
+
+	it("splits the grid's width among the columns, less the gaps between them", () => {
+		// 230 wide: the grid is 214, so one tile is 214, two are 103 and three 66.
+		expect(sidebarFavoriteWidth(1, 230)).toBe(214)
+		expect(sidebarFavoriteWidth(2, 230)).toBe(103)
+		expect(sidebarFavoriteWidth(3, 230)).toBe(66)
+		// Five go 3 + 2, so a tile is a third of the row.
+		expect(sidebarFavoriteWidth(5, 230)).toBe(66)
 	})
 })

@@ -26,7 +26,9 @@
 //!   opacity it is drawn at then: less than 1 for a part that is only offered.
 //! - `yields`: a line that fades out over its last points while its hover group is pointed at,
 //!   when a part follows it there (`mask-image` on the line under a button that appears).
-use super::{Id, Item, Tree, paint};
+use super::contract::cls;
+use super::contract::rows::{self as forms, Format};
+use super::{Id, Item, Tree, paint, rows};
 use rune::{Color, El, Spring, col};
 use std::sync::LazyLock;
 
@@ -37,8 +39,11 @@ const RAMP: f32 = 1.4;
 // What a shut `collapse` part keeps of its width. Tab skips a part with none, and on the web
 // it stops on a button no wider than this: the row opens around it.
 const SLIVER: f32 = 0.01;
-// `BARK_RUNE_TRACE_FOCUS` prints where the keyboard goes, for the headless input harness.
-static TRACED: LazyLock<bool> = LazyLock::new(|| std::env::var_os("BARK_RUNE_TRACE_FOCUS").is_some());
+// `BARK_RUNE_TRACE_FOCUS` prints where the keyboard goes, for the headless input harness: in a
+// build with the offscreen tools only (the `offscreen` feature), never in the app Bark ships.
+static TRACED: LazyLock<bool> = LazyLock::new(|| {
+    cfg!(feature = "offscreen") && std::env::var_os("BARK_RUNE_TRACE_FOCUS").is_some()
+});
 
 /// Where the keyboard is, and what of the tree is drawn for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -63,16 +68,13 @@ pub(super) fn pointer_group(el: El, hover: Option<Color>) -> El {
     el.hover(hover.unwrap_or(Color::BLACK.alpha(1. / 4096.)))
 }
 
-fn numbers<const N: usize>(value: &str) -> [Option<f32>; N] {
-    let mut parts = value.split(' ').map(|v| v.parse::<f32>().ok());
-    std::array::from_fn(|_| parts.next().flatten())
-}
-
 impl Tree {
     /// `round`: the part it belongs to keeps circular arcs, and so does this.
-    fn pseudo_box(&self, spec: &str, round: bool) -> El {
-        let [left, top, right, bottom, width, height, radius] = numbers(spec);
-        let mut words = spec.split(' ').skip(7);
+    /// `None` for a `spec` that is not the row `form` says (`rows.rs`).
+    fn pseudo_box(&self, form: Format<7>, spec: &str, round: bool) -> Option<El> {
+        let row = rows::attr::<f32, 7>(form, Some(spec))?;
+        let [left, top, right, bottom, width, height, radius] = row.numbers;
+        let mut words = row.words.into_iter();
         let mut el = col().pin(left, top, right, bottom).inert().a11y_hidden();
         if let Some(w) = width {
             el = el.w(w)
@@ -105,43 +107,52 @@ impl Tree {
             }
             el = self.elevate(el, token, dark)
         }
-        el
+        Some(el)
     }
 
     pub(super) fn pseudo(&self, mut el: El, item: &Item, id: Id, reduced: bool) -> El {
         let attr = |key: &str| item.attrs.get(key).map(String::as_str);
         let number = |key: &str| attr(key).and_then(|v| v.parse::<f32>().ok());
-        for key in ["before", "after", "groupBox"] {
-            if let Some(spec) = attr(key) {
-                // A ring round a circle is a circle, whatever its own size.
-                let round = item.round() || item.corner().is_some_and(|corner| !corner.continuous);
-                let mut drawn = self.pseudo_box(spec, round).key(format!("{id}-{key}"));
+        let boxes =
+            [("before", forms::BEFORE), ("after", forms::AFTER), ("groupBox", forms::GROUP_BOX)];
+        for (key, form) in boxes {
+            // A ring round a circle is a circle, whatever its own size.
+            let round = || item.round() || item.corner().is_some_and(|corner| !corner.continuous);
+            if let Some(spec) = attr(key)
+                && let Some(drawn) = self.pseudo_box(form, spec, round())
+            {
+                let mut drawn = drawn.key(format!("{id}-{key}"));
                 if key == "groupBox" {
                     drawn = drawn.group_opacity(0., 1.);
                 }
                 el = el.child(drawn);
             }
         }
-        if let Some(spec) = attr("metal") {
-            let [outset, radius, width] = numbers(spec);
+        if let Some(row) = rows::attr::<f32, 3>(forms::METAL, attr("metal")) {
+            let [outset, radius, width] = row.numbers;
             if let (Some(outset), Some(radius), Some(width), Some(color)) = (
                 outset,
                 radius,
                 width,
-                spec.split(' ').nth(3).and_then(|v| self.tint(v)),
+                row.words.first().and_then(|v| self.tint(v)),
             ) {
                 let edge = Some(-outset);
-                el = el.child(
-                    col()
-                        .key(format!("{id}-metal"))
-                        .pin(edge, edge, edge, edge)
-                        .effect(super::metal::RING)
-                        .effect_bleed(super::metal::BLOOM)
-                        .effect_data(super::metal::data(color, radius, width))
-                        .cycle(super::metal::turn())
-                        .inert()
-                        .a11y_hidden(),
-                );
+                let ring = col()
+                    .key(format!("{id}-metal"))
+                    .pin(edge, edge, edge, edge)
+                    .effect(super::metal::RING)
+                    .effect_bleed(super::metal::BLOOM)
+                    .effect_data(super::metal::data(color, radius, width))
+                    .cycle(super::metal::turn())
+                    .inert()
+                    .a11y_hidden();
+                // A tile that may be flying in (a tab dropped on Favorites) is cut to its box as it
+                // flies, and so would its ring be: the ring comes once it has landed.
+                el = el.child(if self.arrivals.borrow().contains(&id) && !reduced {
+                    super::motion::after_flight(ring)
+                } else {
+                    ring
+                });
             }
         }
         if let Some(spec) = attr("dash") {
@@ -217,6 +228,20 @@ impl Tree {
         el
     }
 
+    /// Whether `bob`'s arrow goes round: once as it is first drawn, and while the pointer is on the
+    /// `leans` part it is in, a few levels down.
+    pub(super) fn bobbing(&self, id: Id) -> bool {
+        fn holds(tree: &Tree, at: Id, id: Id, levels: u8) -> bool {
+            levels > 0
+                && tree.nodes.get(&at).is_some_and(|part| {
+                    part.children
+                        .iter()
+                        .any(|&child| child == id || holds(tree, child, id, levels - 1))
+                })
+        }
+        self.bobbing.contains_key(&id) || self.leaning.is_some_and(|part| holds(self, part, id, 5))
+    }
+
     /// Whether the pointer is on the `leans` part that `glyph` is drawn in.
     pub(super) fn leans(&self, glyph: Id) -> bool {
         self.leaning
@@ -231,8 +256,9 @@ impl Tree {
         let siblings = self.nodes.get(&parent).map(|node| node.children.as_slice());
         if let Some(spec) = attr("between")
             && siblings.and_then(<[Id]>::first) != Some(&child.id)
+            && let Some(drawn) = self.pseudo_box(forms::BETWEEN, spec, child.round())
         {
-            el = el.child(self.pseudo_box(spec, child.round()).key(format!("{}-between", child.id)));
+            el = el.child(drawn.key(format!("{}-between", child.id)));
         }
         if let Some(room) = attr("yields").and_then(|v| v.parse::<f32>().ok())
             && siblings.and_then(<[Id]>::last) != Some(&child.id)
@@ -265,7 +291,8 @@ impl Tree {
                     [(0., line), (1. - 1. / RAMP, line.alpha(0.))],
                 ));
         }
-        if let Some([Some(scale), Some(degrees)]) = attr("hotPose").map(numbers)
+        if let Some([scale, degrees]) =
+            rows::attr::<f32, 2>(forms::HOT_POSE, attr("hotPose")).map(|row| row.all())
             && self.hot == Some(parent)
             && !self.dragging
         {
@@ -328,7 +355,7 @@ impl Tree {
             row: holder(&|node| node.attrs.contains_key("hot")),
             shown: if ring { holder(&|node| node.attrs.contains_key("reveal")) } else { None },
             ring,
-            address: ring && holder(&|node| node.class("address")).is_some(),
+            address: ring && holder(&|node| node.class(cls::ADDRESS)).is_some(),
         };
         if *TRACED && (next.at, next.ring) != (self.keyed.at, self.keyed.ring) {
             println!(
@@ -708,11 +735,5 @@ mod tests {
         press(&mut rt, Key::Tab, false);
         assert_eq!(typed(&mut rt, "c"), Vec::<String>::new());
         assert_eq!(rt.state.edits[&2].text, "c");
-    }
-
-    #[test]
-    fn a_spec_leaves_free_edges_and_sizes_out() {
-        assert_eq!(numbers::<4>("0 6 - 6"), [Some(0.), Some(6.), None, Some(6.)]);
-        assert_eq!(numbers::<3>("-2"), [Some(-2.), None, None]);
     }
 }

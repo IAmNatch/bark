@@ -1,5 +1,5 @@
 import type { ExtensionPopup, Extensions } from "@bark/engine"
-import { Effect, type Scope } from "effect"
+import { Effect, Option, type Scope } from "effect"
 
 export const DARK_READER = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
 const popupURL = `chrome-extension://${DARK_READER}/ui/popup/index.html`
@@ -53,8 +53,8 @@ export const followDarkReader = (
 	other: Pick<Extensions, "popupDocument">,
 	scope: Scope.Scope,
 ) => {
-	const document = other.popupDocument
-	if (popup.extension !== DARK_READER || !document) return Effect.void
+	if (popup.extension !== DARK_READER || Option.isNone(other.popupDocument)) return Effect.void
+	const document = other.popupDocument.value
 	return Effect.gen(function* () {
 		while (popup.isOpen()) {
 			const value = yield* popup.page.run(nextToggle, "await")

@@ -21,6 +21,7 @@ import { MOD_STATE_LIMIT } from "./mod-state.ts"
 import { ModManifest, ModSurface } from "./mod.ts"
 import { LiveFolderId } from "./live-folders.ts"
 import { MediaAction } from "./media.ts"
+import { UpdatedCardRow } from "./updates.ts"
 import { MenuId } from "./menu.ts"
 import { PalettePick } from "./palette-memory.ts"
 import {
@@ -315,6 +316,10 @@ export const ShellCommand = Schema.TaggedUnion({
 	OpenDownloadsFolder: {},
 	/** Disconnects every agent driving the browser; agent control stays on for the next one. */
 	StopAgents: {},
+	/** The "Bark updated!" card's ✕: it goes until the next update. */
+	DismissUpdatedCard: {},
+	/** A row of the "Bark updated!" card: opens its page in a new tab. */
+	OpenUpdatedCardRow: { row: UpdatedCardRow },
 	/** Shows only the group's header, or its tabs again. */
 	ToggleGroupCollapsed: { id: GroupId },
 	/** Closes every tab in the group, and with them the group. */

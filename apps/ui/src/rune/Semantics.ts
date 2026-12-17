@@ -4,6 +4,8 @@
  * and states here and sends them with the part, for the native side to hand to AccessKit.
  */
 
+import { numberRow } from "./Wire.ts"
+
 /** The parts of the host's tree this reads. */
 export interface Part {
 	readonly id: number
@@ -280,12 +282,15 @@ export const spoken = (part: Part, find: (id: string) => Part | undefined): Spok
 	if (level) attrs.level = level
 	if (RANGED.has(role)) {
 		const now = get("aria-valuenow") ?? (part.tag === "input" ? get("value") : undefined)
-		if (now !== undefined)
-			attrs.meter = [
-				now,
-				get("aria-valuemin") ?? get("min") ?? "0",
-				get("aria-valuemax") ?? get("max") ?? "100",
-			].join(" ")
+		const read = (value: string | undefined) =>
+			value === undefined || value.trim() === "" ? Number.NaN : Number(value)
+		const meter = [
+			read(now),
+			read(get("aria-valuemin") ?? get("min") ?? "0"),
+			read(get("aria-valuemax") ?? get("max") ?? "100"),
+		] as const
+		// A value that is not a number leaves the reader without one, as Rust would refuse the row.
+		if (meter.every(Number.isFinite)) attrs.meter = numberRow("meter", meter)
 	}
 	const text = get("aria-valuetext")
 	if (text) attrs.valueText = text

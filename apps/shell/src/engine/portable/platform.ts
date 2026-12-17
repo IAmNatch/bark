@@ -6,7 +6,7 @@
  * `portableEngine` makes over its own line, with what it does that another does not in its `EngineHooks`;
  * `engines` composes those the platform has into the browser's.
  */
-import { Context, Effect, FiberSet, Layer, Stream } from "effect"
+import { Context, Effect, FiberSet, Layer, Option, Stream } from "effect"
 import { constVoid } from "effect/Function"
 import { createHash, randomBytes } from "node:crypto"
 import {
@@ -20,6 +20,7 @@ import {
 	ExtensionInstallFailed,
 	type Extensions,
 	type ExtensionRuntime,
+	type PageMenu,
 	ScriptFailed,
 	type Session,
 	type SessionHandlers,
@@ -69,6 +70,9 @@ const noExtensions: Extensions = {
 	tabRemoved: () => {},
 	menuItems: () => [],
 	logs: () => [],
+	popupDocument: Option.none(),
+	sharePackages: () => {},
+	badge: () => undefined,
 }
 
 /**
@@ -124,8 +128,14 @@ export interface ExtensionsContext {
 	readonly request: (request: ExtensionsRequest) => Effect.Effect<unknown, RequestFailed>
 	/** Lifecycle of a browser tab exposed to this runtime. */
 	readonly tab: (action: "attach" | "select" | "detach", page: number, window: number) => void
-	/** A page of the profile's, in no window, which the session closes with it. */
-	readonly createView: (extensionPopup?: { extension: string; page: number }) => View
+	/**
+	 * A page of the profile's, in no window, which the session closes with it: an extension's popup, which
+	 * `page` may say is no tab (`popup`) and give a script to run before each document's own (`script`).
+	 */
+	readonly createView: (
+		extensionPopup?: { extension: string; page: number },
+		page?: { readonly script?: string; readonly popup?: boolean },
+	) => View
 	/** Runs what is not waited for, for as long as the session. */
 	readonly runFork: <A, E>(effect: Effect.Effect<A, E>) => unknown
 }
@@ -249,6 +259,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 				profile: string,
 				extensionPopup?: { extension: string; page: number },
 				extensionTab = false,
+				page: { readonly script?: string; readonly popup?: boolean } = {},
 			) => {
 				if (!madePage) {
 					madePage = true
@@ -262,6 +273,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 					store: stores.get(profile) ?? null,
 					extensionTab,
 					...(extensionPopup && { extensionPopup }),
+					...page,
 					zooms: zoomsOf(profile),
 					forget: () => owners.get(profile)?.delete(view),
 				})
@@ -279,7 +291,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 						External: questions.external,
 						Permission: questions.permission,
 						Navigating: questions.navigating,
-						CookiesChanged: ({ profile }) => sessions.get(profile)?.cookiesChanged?.(),
+						CookiesChanged: ({ profile }) => sessions.get(profile)?.cookiesChanged(),
 						MenuItem: pageMenus.chosen,
 						// A page's own renderer, which crash recovery reloads.
 						Crash: ({ id, reason }) => {
@@ -295,7 +307,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 			const storeIdOf = hooks.storeIdOf ?? hashedStore
 			return Engine.of({
 				version: transport.name,
-				...(hooks.runtimeVersions && { runtimeVersions: hooks.runtimeVersions }),
+				runtimeVersions: hooks.runtimeVersions ?? {},
 				capabilities: {
 					extensions: hooks.extensions !== undefined,
 					isolatedWorlds: transport.isolatedWorlds,
@@ -312,16 +324,16 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 				},
 				processesGone: hooks.processesGone ?? renderersGone.stream,
 				// Agent control's offscreen pages and scripts, on a host that makes them for it.
-				...(transport.drive !== undefined &&
-					transport.automates === true && {
-						automation: portableAutomation(
-							transport,
-							create,
-							(page, fields) =>
-								views.entry(page.id)?.agent(fields) ??
-								Effect.fail(new RequestFailed({ cause: "The page closed" })),
-						),
-					}),
+				automation:
+					transport.drive !== undefined && transport.automates === true
+						? portableAutomation(
+								transport,
+								create,
+								(page, fields) =>
+									views.entry(page.id)?.agent(fields) ??
+									Effect.fail(new RequestFailed({ cause: "The page closed" })),
+							)
+						: undefined,
 				setContentRules: (rules) => {
 					if (!madePage) rulesBeforePages = rules
 					sendRules(rules)
@@ -337,7 +349,7 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 							}),
 					),
 				createPageView: (session) =>
-					create(session.profile, undefined, session.extensionRuntime !== undefined),
+					create(session.profile, undefined, Option.isSome(session.extensionRuntime)),
 				createSession: (options, handlers) => {
 					const { profile, storage } = options
 					return Effect.acquireRelease(
@@ -389,18 +401,18 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 										page,
 										window,
 									}),
-								createView: (popup) => create(profile, popup),
+								createView: (popup, page) => create(profile, popup, false, page),
 								runFork,
 							}
 							const extensions = hooks.extensions?.(extensionContext)
 							const runtime =
 								secondary && store !== null
-									? hooks.extensionRuntime?.(extensionContext)
-									: undefined
+									? Option.fromNullishOr(hooks.extensionRuntime?.(extensionContext))
+									: Option.none()
 							const session: Session = {
 								profile,
 								extensions: extensions?.extensions ?? noExtensions,
-								...(runtime && { extensionRuntime: runtime }),
+								extensionRuntime: runtime,
 								ready: extensions?.ready ?? Effect.void,
 								clearData: (origin) => clear(false, origin),
 								clearSiteData: clear(false),
@@ -413,13 +425,14 @@ const portableEngine = (hooks: EngineHooks = {}, secondary = false) =>
 									transport.send({ op: "download", id: 0, profile, store, url }),
 								// A favicon or a tint's icon, fetched with the profile's cookies from the native host.
 								fetch: sessionFetch(cookiesFor),
-								setPageMenu: (menu) => pageMenus.set(profile, menu),
+								setPageMenu: Option.some((menu: PageMenu) => pageMenus.set(profile, menu)),
 							}
 							return session
 						}),
 						(session) =>
 							Effect.sync(() => {
-								session.extensionRuntime?.retire()
+								if (Option.isSome(session.extensionRuntime))
+									session.extensionRuntime.value.retire()
 								for (const view of owners.get(profile) ?? []) view.page.close()
 								owners.delete(profile)
 								stores.delete(profile)

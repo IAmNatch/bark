@@ -1,13 +1,13 @@
 /**
  * What floats on the web's site surface: the site controls with their boost section, the permission
- * and sign-in prompts under the address, Bark's own menus and the find bar. Each recipe is the
- * `styles.css` rule for the same class, in the same measures.
+ * and sign-in prompts under the address, Bark's own menus and the find bar, a recipe for each class.
  */
 import type { BrowserState } from "@bark/protocol"
 import { MENU_MARGIN, MENU_ROW_HEIGHT, MENU_WIDTH } from "../menu-nav.ts"
 import { addressAnchor } from "../top-bar.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
@@ -330,7 +330,8 @@ export function popoverStyle(
 	if (LIT.some(has) && !disabled) a.hoverGroup = "1"
 	// `.site-popover :focus-visible`: the keyboard's ring stands 2 off a control, but inside a row,
 	// since rows touch.
-	if (n.tag === "button" && !has("site-row") && inPopover(n)) a.focusRing = "2 2 focus"
+	if (n.tag === "button" && !has("site-row") && inPopover(n))
+		a.focusRing = numberRow("focusRing", [2, 2], "focus")
 	if (mine && disabled) {
 		delete a.hover
 		delete a.press
@@ -350,7 +351,7 @@ export function popoverStyle(
 			maxHeight: String(box.maxHeight),
 			panel: "1",
 			// It grows out of the arrow's tip, which stands `rise` over the panel's top edge.
-			pivot: box.arrow / width + " 0",
+			pivot: numberRow("pivot", [box.arrow / width, 0]),
 			rise: String(ARROW_HEIGHT),
 		})
 	}
@@ -398,7 +399,7 @@ export function popoverStyle(
 	if (has("site-extensions")) a.columns = "4"
 	if (has("site-extension")) a.hoverGroup = "1"
 	if (has("site-pin")) {
-		a.pin = "- - -5 -5"
+		a.pin = numberRow("pin", [null, null, -5, -5])
 		// Half there while the pointer is over the tile, solid while the extension is in the address bar.
 		if (!has("pinned")) a.reveal = "0.5"
 	}
@@ -457,7 +458,7 @@ export function popoverStyle(
 			weight: 400,
 			leading: 1.45,
 		})
-		Object.assign(a, FIELD_INKS, { family: "mono", focusRing: "2 0" })
+		Object.assign(a, FIELD_INKS, { family: "mono", focusRing: numberRow("focusRing", [2, 0]) })
 	}
 
 	if (has("prompt-text")) Object.assign(a, { rich: "1", anywhere: "1" })
@@ -479,7 +480,7 @@ export function popoverStyle(
 		})
 		// `.sign-in-field:focus` rings it by 2 and the popover's `:focus-visible` outline, which a
 		// field with the caret always wears, lies 2 further out: one band of 4.
-		Object.assign(a, FIELD_INKS, { focusRing: "4 0" })
+		Object.assign(a, FIELD_INKS, { focusRing: numberRow("focusRing", [4, 0]) })
 	}
 
 	if (has("bark-menu")) {

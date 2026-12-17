@@ -43,6 +43,19 @@ describe("Chromium's DevTools", () => {
 		])
 	})
 
+	it("decodes Chromium's answer as the method's, and reads none for a command that has none", async () => {
+		const wrong = host(() => ({ executionContextId: "seven" }))
+		const error = await Effect.runPromise(
+			Effect.flip(wrong.driver.devTools.send("Page.createIsolatedWorld", { frameId: "F" })),
+		)
+		expect(error).toMatchObject({
+			method: "Page.createIsolatedWorld",
+			message: "Unexpected answer to Page.createIsolatedWorld",
+		})
+		const anything = host(() => "whatever Chromium says")
+		expect(await Effect.runPromise(anything.driver.devTools.send("Page.enable", {}))).toBeUndefined()
+	})
+
 	it("fails a command as Chromium words its failure, naming the method", async () => {
 		const { driver } = host(() => new RequestFailed({ cause: "No dialog is showing" }))
 		const error = await Effect.runPromise(

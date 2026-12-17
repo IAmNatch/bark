@@ -19,7 +19,8 @@ const run = (cmd: string[]) => {
 }
 // The build runs in this Bun, which compiles the shell (`scripts/rune.ts`), not whichever is on the PATH.
 // It decides whether the run is headless (`headless.ts`), from the same terminal and flags.
-if (action === "build") run([process.execPath, "scripts/rune.ts", "--build-only"])
+// A build is what the app is packed from: the native process as Bark ships it (`--ship`).
+if (action === "build") run([process.execPath, "scripts/rune.ts", "--build-only", "--ship"])
 else if (action === "dev" || args.includes("--smoke")) run([process.execPath, "scripts/rune.ts", ...args])
 else {
 	const mode =

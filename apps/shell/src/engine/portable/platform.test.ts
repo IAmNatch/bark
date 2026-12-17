@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Stream, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option, Stream, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { Desktop } from "@bark/engine/desktop"
 import { type Download as EngineDownload, DownloadEvent, Engine, type Page, PageEvent } from "@bark/engine"
@@ -269,11 +269,15 @@ describe("Browser on the portable host", () => {
 							...page,
 							inUse: Effect.sync(() => (page.url().includes("draft.example") ? ["Typed"] : [])),
 							isDevToolsOpen: () => page.url().includes("inspect.example"),
-							freezing: {
+							freezing: Option.some({
 								isFrozen: () => frozen.has(page.id),
-								freeze: () => frozen.add(page.id),
-								resume: () => frozen.delete(page.id),
-							},
+								freeze: () => {
+									frozen.add(page.id)
+								},
+								resume: () => {
+									frozen.delete(page.id)
+								},
+							}),
 						},
 					}
 				},
@@ -1176,23 +1180,23 @@ describe("A portable view's messages", () => {
 		const dark = new Set(["https://reader.example/"])
 		const rule = (address: string) => dark.has(address)
 		// A new page has no address yet: nothing to tell until it is sent somewhere.
-		view.page.setAutoDarkMode?.(rule)
+		Option.getOrThrow(view.page.setAutoDarkMode)(rule)
 		expect(told()).toEqual([])
 		view.page.load("https://reader.example/")
 		expect(told()).toEqual([true])
 		// Told again before the page is there: for where it is going.
-		view.page.setAutoDarkMode?.(rule)
+		Option.getOrThrow(view.page.setAutoDarkMode)(rule)
 		expect(told()).toEqual([true, true])
 		receive({ _tag: "Commit", id: 3, url: "https://reader.example/" })
 		receive({ _tag: "Finish", id: 3 })
 		// Leaving for a site that is not dark, told again on the way: not dark.
 		view.page.load("https://other.example/")
-		view.page.setAutoDarkMode?.(rule)
+		Option.getOrThrow(view.page.setAutoDarkMode)(rule)
 		expect(told().slice(-2)).toEqual([false, false])
 		receive({ _tag: "Commit", id: 3, url: "https://other.example/" })
 		// There, it is told for where it is.
 		dark.add("https://other.example/")
-		view.page.setAutoDarkMode?.(rule)
+		Option.getOrThrow(view.page.setAutoDarkMode)(rule)
 		expect(told().at(-1)).toBe(true)
 	})
 

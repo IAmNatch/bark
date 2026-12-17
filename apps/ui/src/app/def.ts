@@ -14,6 +14,7 @@ import {
 	Rect,
 	SplitId,
 	TabId,
+	UpdatedCardRow,
 	WindowButton,
 } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
@@ -67,6 +68,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	DraggedToSidebarEdge: { edge: Schema.Literals(["Previous", "Next"]) },
 	/** The dragged tab stayed at the sidebar's edge for `EDGE_HOLD_MS`. */
 	CompletedWaitAtSidebarEdge: {},
+	/** The shell has not answered a dropped tab's move in `LANDING_MS`, so its card goes on its own. */
+	CompletedWaitForLanding: {},
 	/** The drag left every place in the sidebar that takes it, for the page or past the window. */
 	DraggedOverNothing: {},
 	/** A dragged tab is over a profile's icon in the bottom bar, which takes it there. */
@@ -90,6 +93,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	CompletedMeasureAppMenu: { menu: Schema.NullOr(AppMenu), anchor: Schema.NullOr(Rect) },
 	ClickedStopAgents: {},
 	ClickedRestartToUpdate: {},
+	ClickedDismissUpdatedCard: {},
+	ClickedUpdatedCardRow: { row: UpdatedCardRow },
 	ClickedGroupHeader: { id: GroupId },
 	ClickedCloseGroup: { id: GroupId },
 	ClickedModCommand: { profile: ProfileId, id: Schema.String, command: Schema.String },
@@ -243,6 +248,11 @@ export const AppModel = Schema.Struct({
 	edgeHold: Schema.NullOr(Schema.Literals(["Previous", "Next"])),
 	/** The profile's icon a dragged tab is over, which lights to say a drop there moves it. */
 	dropProfile: Schema.NullOr(ProfileId),
+	/**
+	 * A dropped tab whose move the shell has yet to answer: its card stays where it was let go, in the shape
+	 * it had over `slot`, until the tab's new row or tile comes in to fly from it.
+	 */
+	landing: Schema.NullOr(Schema.Struct({ id: TabId, slot: DropSlot, lifted: Schema.Array(TabId) })),
 	/**
 	 * The profile whose header was clicked a moment ago. A lone click (`quiet` false) folds Pinned once no
 	 * second click has made it a double-click; after a second click or a double-click (`quiet` true) more

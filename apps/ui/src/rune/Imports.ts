@@ -2,10 +2,11 @@ import { type BrowserState, hexOfHsl } from "@bark/protocol"
 import type { Node } from "./Host.ts"
 import { siteTurn, themedSitePaint } from "../site-paint.ts"
 import { averageColor, blendedColors, shownTheme } from "../theme.ts"
+import { numberRow } from "./Wire.ts"
 
 /**
- * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: every
- * `.arc-*` rule of `styles.css`, part by part, with the sizes, colours and shadows that rule has. Its
+ * The import sheets (`ArcImport.ts`, `ChromiumImport.ts`, `import-sheet.ts`) as Rune draws them: a recipe
+ * for every `.arc-*` part, with its sizes, colours and shadows. Its
  * surface is the site surface in the theme's scheme and colour, as every other sheet Rune draws; the cards
  * keep the colours of the browsers they bring in, and the Import key its cedar.
  */
@@ -171,7 +172,7 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 	const row = (gap: number) => set({ axis: "row", align: "center", gap })
 	const column = (gap = 0) => set({ axis: "column", gap })
 	/** `.arc-sheet :focus-visible`. */
-	const ring = () => set({ focusRing: `2 2 ${p.focus}` })
+	const ring = () => set({ focusRing: numberRow("focusRing", [2, 2], p.focus) })
 	// The recipes of the main window dim a disabled control and tint a hovered one. Here every
 	// state is the sheet's own.
 	for (const key of ["opacity", "hover", "press", "fill", "fillEnd"]) delete a[key]
@@ -206,7 +207,7 @@ export function importStyle(n: Node, a: Attrs, w: number, h: number, state: Brow
 		set({ width: sheetWidth, maxHeight: Math.max(1, Math.min(720, h - 48)), radius: 24 })
 		set({ fill: p.sheet, fillEnd: p.sheetEnd, shadows: p.sheetShadow, clip: 1, panel: 1 })
 		// `.arc-sheet:focus`: it takes the keyboard so that Tab starts from it, and shows no ring for that.
-		set({ focusRing: "0 0 #00000000", color: p.ink })
+		set({ focusRing: numberRow("focusRing", [0, 0], "#00000000"), color: p.ink })
 	}
 	if (has("arc-glow")) {
 		const width = sheetWidth + 2 * GLOW.beside

@@ -131,8 +131,9 @@ fn size_of(features: Option<&PopupFeatures>) -> (f64, f64) {
     (width.max(320.), height.max(240.))
 }
 
-/// A window for a popup of `opener`'s, with its container, or none when Chromium has gone.
-fn make(opener: i64, width: f64, height: f64) -> Option<(i64, Container)> {
+/// A window for a popup of `opener`'s, kept with its container, and a handle to the container to put the
+/// popup's browser in; or none when Chromium has gone.
+fn make(opener: i64, width: f64, height: f64) -> Option<(i64, View)> {
     let token = with_popups(|popups| {
         popups.next += 1;
         popups.next
@@ -142,7 +143,9 @@ fn make(opener: i64, width: f64, height: f64) -> Option<(i64, Container)> {
     if view.is_null() {
         return None;
     }
-    let container = Container(view);
+    // SAFETY: Swift lent `view` with a reference of its own (`passRetained`), held by this `Container` alone.
+    let container = unsafe { Container::lent(view) };
+    let view = container.view();
     with_popups(|popups| {
         popups.windows.insert(
             token,
@@ -155,11 +158,11 @@ fn make(opener: i64, width: f64, height: f64) -> Option<(i64, Container)> {
             },
         )
     });
-    Some((token, container))
+    Some((token, view))
 }
 
 /// Where a popup's browser goes: filling its container, the window's whole content.
-fn child_of(container: Container, width: f64, height: f64) -> WindowInfo {
+fn child_of(container: View, width: f64, height: f64) -> WindowInfo {
     WindowInfo::default().set_as_child(
         container.handle(),
         &Rect {
@@ -295,7 +298,7 @@ pub(crate) fn close_of(opener: Option<i64>) {
 fn close(token: i64) {
     let found = with_popups(|popups| {
         let popup = popups.windows.get(&token)?;
-        Some((popup.browser.clone(), popup.container))
+        Some((popup.browser.clone(), popup.container.view()))
     });
     let Some((browser, container)) = found else {
         return;
@@ -311,7 +314,7 @@ fn close(token: i64) {
 }
 
 /// Takes Chromium's view out of the popup's container, once.
-fn tear(token: i64, container: Container) {
+fn tear(token: i64, container: View) {
     let first = with_popups(|popups| {
         popups
             .windows
@@ -327,8 +330,9 @@ fn tear(token: i64, container: Container) {
 fn give_back(token: i64, container: Container) {
     #[cfg(target_os = "macos")]
     forget_dialogs(swift_id(token));
-    // SAFETY: on the main thread; each container Swift lent is given back once, here.
-    unsafe { bark_chromium_popup_release(token, container.0) }
+    // SAFETY: on the main thread; `into_raw` consumes the one `Container` that holds Swift's reference, so
+    // each container Swift lent is given back once, here.
+    unsafe { bark_chromium_popup_release(token, container.into_raw()) }
 }
 
 /// What Swift calls once a popup's window is closing (its close button, ⌘W): the popup closes with it.
@@ -424,7 +428,7 @@ wrap_life_span_handler! {
         fn do_close(&self, _browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
             // The page closed itself (`window.close()`), or was closed: Chromium's view leaves the
             // container, and the window goes once the browser has (`on_before_close`).
-            let container = with_popups(|popups| popups.windows.get(&self.token).map(|popup| popup.container));
+            let container = with_popups(|popups| popups.windows.get(&self.token).map(|popup| popup.container.view()));
             if let Some(container) = container {
                 tear(self.token, container);
             }
@@ -512,8 +516,13 @@ mod tests {
         use sys::cef_window_open_disposition_t as D;
         let tab = WindowOpenDisposition::from(D::CEF_WOD_NEW_FOREGROUND_TAB);
         let popup = WindowOpenDisposition::from(D::CEF_WOD_NEW_POPUP);
+        // Linux makes every popup a tab (`wants_window`).
+        let windows = !cfg!(target_os = "linux");
         assert!(!wants_window(tab, Some(&features(None, None, false))));
-        assert!(wants_window(tab, Some(&features(Some(460), None, true))));
-        assert!(wants_window(popup, None));
+        assert_eq!(
+            wants_window(tab, Some(&features(Some(460), None, true))),
+            windows
+        );
+        assert_eq!(wants_window(popup, None), windows);
     }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Effect, Stream } from "effect"
-import type { DevToolsEvent } from "@bark/engine"
+import type { DevToolsEvent, DevToolsMethod, DevToolsParams } from "@bark/engine"
 import { type AgentFields, type AgentValue, RequestFailed } from "../portable/transport.ts"
 import { webKitDevTools } from "./devtools.ts"
 
@@ -25,33 +25,29 @@ const host = (answer: (fields: AgentFields) => AgentValue | RequestFailed = () =
 	)
 	return { driver, asked, released: () => released }
 }
-const send = (
+const send = <M extends DevToolsMethod>(
 	driver: ReturnType<typeof host>["driver"],
-	method: string,
-	params: Record<string, unknown> = {},
+	method: M,
+	params: DevToolsParams<M>,
 ) => Effect.runPromise(driver.devTools.send(method, params))
-const failure = (
+const failure = <M extends DevToolsMethod>(
 	driver: ReturnType<typeof host>["driver"],
-	method: string,
-	params: Record<string, unknown> = {},
+	method: M,
+	params: DevToolsParams<M>,
 ) => Effect.runPromise(Effect.flip(driver.devTools.send(method, params)))
 
 describe("WebKit's DevTools", () => {
-	it("fails a command WebKit has no equivalent for, naming it, without asking the host", async () => {
-		const { driver, asked } = host()
-		const error = await failure(driver, "Network.enable")
-		expect(error).toMatchObject({
-			method: "Network.enable",
-			message: "WebKit has no equivalent of Network.enable",
-		})
-		expect(asked).toEqual([])
-	})
-
 	it("answers what Chromium needs turned on at once", async () => {
 		const { driver, asked } = host()
-		expect(await send(driver, "Page.enable")).toEqual({})
-		expect(await send(driver, "Target.setAutoAttach", { autoAttach: true })).toEqual({})
-		expect(await send(driver, "Page.getFrameTree")).toEqual({ frameTree: { frame: { id: "0" } } })
+		expect(await send(driver, "Page.enable", {})).toBeUndefined()
+		expect(
+			await send(driver, "Target.setAutoAttach", {
+				autoAttach: true,
+				waitForDebuggerOnStart: false,
+				flatten: true,
+			}),
+		).toBeUndefined()
+		expect(await send(driver, "Page.getFrameTree", {})).toEqual({ frameTree: { frame: { id: "0" } } })
 		expect(asked).toEqual([])
 	})
 

@@ -1,6 +1,6 @@
 import { Context, Data, Effect, Queue, Schema, Stream, type Cause } from "effect"
 import { Channel } from "@bark/protocol/channels"
-import type { Rect } from "@bark/protocol"
+import { Rect } from "@bark/protocol"
 import type {
 	ExtensionPackage,
 	CookieDetails,
@@ -11,241 +11,53 @@ import type {
 	WindowOptions,
 } from "@bark/engine"
 
-/**
- * What the platform says of a view, whoever draws it: a page of the engine's (`PageTransport`), or the
- * browser's own UI (`ChromeTransport`), which takes what any view does. A view handle is allocated
- * synchronously. Its native peer acknowledges creation later (`Ready`).
+/*
+ * What the shell says down a native line, as schemas: the shell encodes every command and request through
+ * them before it is written (`native.ts`), and the native sides decode the same fields, strictly
+ * (`command.rs` in `bark-chromium`, `Pages.swift`). `commands.test.ts` writes one line of each, as the line
+ * carries it, to `native/chromium/tests/commands.ndjson`, which `bark-chromium`'s tests decode: a field
+ * renamed on one side and not the other fails there.
  */
-export type ViewCommand =
-	| { op: "bounds"; id: number; rect: Rect }
-	| { op: "visible" | "mute" | "autoDark"; id: number; value: boolean }
-	| { op: "radius" | "zoom"; id: number; value: number }
-	| { op: "background"; id: number; value: string }
-	| { op: "message"; id: number; channel: string; payload: unknown }
-	/**
-	 * `offset` is how far along Back and Forward the address is from where the page is. `state` is what a
-	 * page's `history()` gave for the entry on a host that keeps closed pages (`PageTransport.keepsPages`):
-	 * the page comes back as that one was left, with its scroll and its form.
-	 */
-	| { op: "navigate"; id: number; url: string; offset?: number; state?: string }
-	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
-	| { op: "reload"; id: number; fromOrigin?: boolean }
-	| { op: "focus" | "print" | "devtools"; id: number }
-	/**
-	 * The shell let the page go. With `unload`, on a host that can, the page first runs its `beforeunload`
-	 * (answered Leave, never asked) and its `unload`, for a few seconds at most, before it goes; the shell
-	 * is done with it at once either way (`PageClose`).
-	 */
-	| { op: "dispose"; id: number; unload?: boolean }
-	/**
-	 * Closes the page as a person closing it does: its `beforeunload` may ask to stay (`Leave`). A page that
-	 * may go says `Close`, as one that called `window.close()` does, and the shell then disposes of it.
-	 */
-	| { op: "tryClose"; id: number }
-	/**
-	 * The answer to `Unresponsive`: wait for the page, which is reported again if it still hangs, or `kill`
-	 * its renderer, which then goes as a crash does (`Crash`).
-	 */
-	| { op: "hang"; id: number; kill: boolean }
-	/** The answer to `Leave`, which the page's owner gives: whether the page goes (`true`), or stays. */
-	| { op: "leave"; id: number; serial: number; value: boolean }
-	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
-	| { op: "dragFile"; id: number; value: string }
-	| { op: "find"; id: number; text: string; backwards: boolean; request: number }
-	/** Ends a search. The match it was on stays selected, as the page's selection, unless `clear`. */
-	| { op: "stopFind"; id: number; clear: boolean }
-	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
-	| { op: "agent"; id: number; action: "watch"; value: false }
-	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
-	| { op: "popup"; id: number; url: string }
-	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
-	| { op: "mediaAction"; id: number; value: "play" | "pause" | "previoustrack" | "nexttrack" }
-	/** The sidebar's media player seeking a tab's page to a time in seconds (`media-page.ts`). */
-	| { op: "mediaSeek"; id: number; value: number }
 
-/** What the platform says to the engine of its pages, their sessions and their downloads. */
-type PageCommand =
-	| {
-			op: "create"
-			id: number
-			profile: string
-			store: string | null
-			extensionTab?: boolean
-			extensionPopup?: { extension: string; page: number }
-	  }
-	| ViewCommand
-	| {
-			op: "extensionTab"
-			id: 0
-			profile: string
-			store: string | null
-			action: "attach" | "select" | "detach"
-			page: number
-			window: number
-	  }
-	| { op: "retire"; id: number; profile: string }
-	/**
-	 * What the profile's pages' own menus add, under a submenu named `label`, each where its `context` is
-	 * under the pointer, as `Session.setPageMenu` says. The one chosen comes back as `MenuItem`.
-	 */
-	| {
-			op: "pageMenu"
-			id: 0
-			profile: string
-			label: string
-			items: ReadonlyArray<{ key: number; label: string; context: PageMenuContext }>
-	  }
-	| PageAnswer
-	| DownloadCommand
-	/**
-	 * Bark's ad and tracker blocking for every page of the engine, from now on (`EngineHooks.contentRules`
-	 * gives the fields). Sent again with everything whenever anything of it changes.
-	 */
-	| ({ op: "blocking"; id: 0 } & Readonly<Record<string, unknown>>)
-	/** The paused sites alone, by profile, when nothing else of the blocking changed. */
-	| { op: "blockingPaused"; id: 0; paused: Readonly<Record<string, ReadonlyArray<string>>> }
+const id = Schema.Int
+/** A command that is no page's or window's: a session's, a download's, the engine's. */
+const none = Schema.Literal(0)
+/** A profile's store, or `null` for one kept in memory. */
+const store = Schema.NullOr(Schema.String)
 
-/**
- * What the platform says to the host that draws the browser itself: its windows, the UI's own views, what
- * the UI's scheme serves, the clipboard and the Dock.
- */
-type ChromeCommand =
-	| { op: "createUi"; id: number; role: UiRole }
-	| ViewCommand
-	| {
-			op: "window"
-			role: WindowOptions["role"]
-			shortcuts: string[]
-			/** The keys of `shortcuts` that are the page's first (Prefer Websites) and those it gets once (Use Both). */
-			pageFirst: string[]
-			useBoth: string[]
-			id: number
-			width: number
-			height: number
-			minWidth: number
-			minHeight: number
-			fullScreenable?: boolean
-			/** The desktop shows, blurred, through the window's clear backdrop (Settings ▸ Window opacity). */
-			translucent?: boolean
-	  }
-	/** The views of window `id`, back to front. */
-	| { op: "stack"; id: number; pages: number[] }
-	/** Window `id`'s shortcuts from now on, as `window` gives them. */
-	| { op: "shortcuts"; id: number; shortcuts: string[]; pageFirst: string[]; useBoth: string[] }
-	/** The next press of `key` within `ms` is Bark's before the page sees it (Use Both). */
-	| { op: "offerShortcut"; id: number; key: string; ms: number }
-	/** While on, keys with ⌘ or ⌃, and Escape, come back as `Keys` and do nothing else. */
-	| { op: "recordKeys"; id: number; value: boolean }
-	| { op: "frame"; id: number; rect: Rect }
-	| { op: "floatingSidebar"; id: number; cover: FloatingCover | null }
-	| { op: "buttons" | "fullscreen" | "translucent"; id: number; value: boolean }
-	| { op: "show" | "showInactive" | "close" | "minimize" | "maximize" | "focusWindow"; id: number }
-	| { op: "clipboard"; id: number; value: string }
-	| { op: "ui"; id: number; query: Readonly<Record<string, string>> }
-	| { op: "resource"; id: number; mime: string; data: string }
-	/** The bar under the app's icon: none, one that only says something is arriving (`null`), or a share. */
-	| { op: "dockProgress"; id: number; shown: boolean; value: number | null }
-	/** Asks the window server what of window `id` is in sight, answered by `Sight`. */
-	| { op: "sight"; id: number }
+const cookieDetails: Schema.Codec<CookieDetails> = Schema.Struct({
+	url: Schema.String,
+	name: Schema.String,
+	value: Schema.String,
+	domain: Schema.optional(Schema.String),
+	path: Schema.String,
+	secure: Schema.Boolean,
+	httpOnly: Schema.Boolean,
+	expirationDate: Schema.optional(Schema.Finite),
+	sameSite: Schema.Literals(["unspecified", "no_restriction", "lax", "strict"]),
+	partitioned: Schema.optional(Schema.Boolean),
+})
+/** A rectangle on screen, in points. */
+const rectangle = Schema.Struct({
+	x: Schema.Finite,
+	y: Schema.Finite,
+	width: Schema.Finite,
+	height: Schema.Finite,
+})
+const floatingCover: Schema.Codec<FloatingCover> = Schema.Struct({
+	...rectangle.fields,
+	radius: Schema.Finite,
+	whole: Schema.Array(rectangle),
+})
+const extensionPackage: Schema.Codec<ExtensionPackage> = Schema.Struct({
+	id: Schema.String,
+	version: Schema.String,
+	path: Schema.String,
+})
+const pageMenuContext: Schema.Codec<PageMenuContext> = Schema.Literals(["page", "link", "selection", "image"])
+const uiRole: Schema.Codec<UiRole> = Schema.Literals(["main", "overlay", "little", "littleMenu", "mod"])
+const windowRole: Schema.Codec<WindowOptions["role"]> = Schema.Literals(["main", "little", "mod"])
 
-/** Everything said down a host's line, on a host that carries pages and chrome on one. */
-export type Command = PageCommand | ChromeCommand
-
-/**
- * What the shell says of a download. A download is no page's or window's, so `id` is 0 and `download`
- * names it, with the number its `Download` event came with.
- */
-type DownloadCommand =
-	/** Downloads `url` in the profile's store, as a link to it would: `Download` follows. */
-	| { op: "download"; id: 0; profile: string; store: string | null; url: string }
-	/** Where the download is written: a file that is not there yet, in a folder that is. */
-	| { op: "downloadTo"; id: 0; download: number; path: string }
-	/** A pause keeps what arrived for `downloadResume`; one that cannot be resumed ends, `Interrupted`. */
-	| { op: "downloadPause" | "downloadResume" | "downloadCancel"; id: 0; download: number }
-
-/** What the shell answers a page that asked. */
-type PageAnswer =
-	/** The answer to `SignIn`: the name and password to sign in with, or neither to sign in as nobody. */
-	| { op: "credentials"; id: number; serial: number; username?: string; password?: string }
-	/**
-	 * The answer to `Certificate` (whether to go on to the site anyway), to `External` (whether to open it)
-	 * and to `Permission` (whether the page may have what it asked for).
-	 */
-	| { op: "trust" | "external" | "permission"; id: number; serial: number; value: boolean }
-	/** The answer to `Navigating`: the page may go on, with what had to be done first done. */
-	| { op: "navigating"; id: number; serial: number }
-
-type Request =
-	/**
-	 * `gesture` runs `code`, an expression, as if the person had clicked, and waits for the promise it may
-	 * give. `awaitPromise` waits for the result without a gesture.
-	 */
-	| {
-			op: "script"
-			id: number
-			code: string
-			world?: number
-			gesture?: boolean
-			awaitPromise?: boolean
-			/**
-			 * Runs `code` in every frame the host reaches, in a world of its own apart from the page's, waiting
-			 * for its promise, as a click only with `gesture`, and answers a list: each frame's result, or
-			 * `null` where it could not run.
-			 */
-			frames?: boolean
-	  }
-	| {
-			op: "clear"
-			id: number
-			profile: string
-			store: string | null
-			origin?: string
-			cache: boolean
-	  }
-	| { op: "cookies"; id: number; profile: string; store: string | null }
-	| {
-			op: "setCookies"
-			id: number
-			profile: string
-			store: string | null
-			cookies: ReadonlyArray<CookieDetails>
-	  }
-	| { op: "capture"; id: number; maxWidth?: number }
-	/** The page's top `height` points across its width, as BGRA pixels at the screen's scale, in base64. */
-	| { op: "captureTop"; id: number; height: number }
-	| ({ op: "extensions"; id: 0; profile: string; store: string | null } & ExtensionsRequest)
-	| AgentRequest
-
-/**
- * The secondary engine reconciles its contexts with the primary catalog. Chromium (`extensions.rs` in
- * `bark-chromium`) supplies the list, loading the unpacked extension in a folder (answered with the list),
- * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
- * over a page and what the button shows there.
- */
-export type ExtensionsRequest =
-	| {
-			readonly action: "reconcile"
-			readonly packages: ReadonlyArray<ExtensionPackage>
-			readonly removed?: string
-	  }
-	| { readonly action: "list" }
-	| { readonly action: "load"; readonly path: string }
-	| { readonly action: "remove"; readonly extension: string }
-	| { readonly action: "enable"; readonly extension: string; readonly enabled: boolean }
-	/** A click on `extension`'s toolbar button over page `page`, run by Chrome (Bark's build of CEF only). */
-	| { readonly action: "run"; readonly extension: string; readonly page: number }
-	/** What `extension`'s toolbar button shows over page `page` (Bark's build of CEF only). */
-	| { readonly action: "state"; readonly extension: string; readonly page: number }
-
-/**
- * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of
- * the table in `docs/rune-extensions-and-agents.md`. `DevToolsFailed` names what a host cannot do.
- */
-type AgentRequest = { readonly op: "agent"; readonly id: number } & AgentFields
-export interface AgentFields {
-	readonly action: string
-	readonly [field: string]: AgentValue
-}
 /** A field of an agent request, as JSON. */
 export type AgentValue =
 	| string
@@ -255,8 +67,359 @@ export type AgentValue =
 	| undefined
 	| ReadonlyArray<AgentValue>
 	| { readonly [field: string]: AgentValue }
+const agentValue: Schema.Codec<AgentValue> = Schema.Union([
+	Schema.String,
+	Schema.Finite,
+	Schema.Boolean,
+	Schema.Null,
+	Schema.Undefined,
+	Schema.Array(Schema.suspend((): Schema.Codec<AgentValue> => agentValue)),
+	Schema.Record(
+		Schema.String,
+		Schema.suspend((): Schema.Codec<AgentValue> => agentValue),
+	),
+])
 
-const id = Schema.Int
+/**
+ * What the platform says of a view, whoever draws it: a page of the engine's (`PageTransport`), or the
+ * browser's own UI (`ChromeTransport`), which takes what any view does. A view handle is allocated
+ * synchronously. Its native peer acknowledges creation later (`Ready`).
+ */
+const viewCommands = [
+	Schema.Struct({ op: Schema.Literal("bounds"), id, rect: Rect }),
+	Schema.Struct({ op: Schema.Literals(["visible", "mute", "autoDark"]), id, value: Schema.Boolean }),
+	Schema.Struct({ op: Schema.Literals(["radius", "zoom"]), id, value: Schema.Finite }),
+	Schema.Struct({ op: Schema.Literal("background"), id, value: Schema.String }),
+	Schema.Struct({ op: Schema.Literal("message"), id, channel: Schema.String, payload: Schema.Unknown }),
+	/**
+	 * `offset` is how far along Back and Forward the address is from where the page is. `state` is what a
+	 * page's `history()` gave for the entry on a host that keeps closed pages (`PageTransport.keepsPages`):
+	 * the page comes back as that one was left, with its scroll and its form.
+	 */
+	Schema.Struct({
+		op: Schema.Literal("navigate"),
+		id,
+		url: Schema.String,
+		offset: Schema.optional(Schema.Int),
+		state: Schema.optional(Schema.String),
+	}),
+	/** `fromOrigin` loads the page again from its server, past what the cache holds of it. */
+	Schema.Struct({ op: Schema.Literal("reload"), id, fromOrigin: Schema.optional(Schema.Boolean) }),
+	Schema.Struct({ op: Schema.Literals(["focus", "print", "devtools"]), id }),
+	/**
+	 * The shell let the page go. With `unload`, on a host that can, the page first runs its `beforeunload`
+	 * (answered Leave, never asked) and its `unload`, for a few seconds at most, before it goes; the shell
+	 * is done with it at once either way (`PageClose`).
+	 */
+	Schema.Struct({ op: Schema.Literal("dispose"), id, unload: Schema.optional(Schema.Boolean) }),
+	/**
+	 * Closes the page as a person closing it does: its `beforeunload` may ask to stay (`Leave`). A page that
+	 * may go says `Close`, as one that called `window.close()` does, and the shell then disposes of it.
+	 */
+	Schema.Struct({ op: Schema.Literal("tryClose"), id }),
+	/**
+	 * The answer to `Unresponsive`: wait for the page, which is reported again if it still hangs, or `kill`
+	 * its renderer, which then goes as a crash does (`Crash`).
+	 */
+	Schema.Struct({ op: Schema.Literal("hang"), id, kill: Schema.Boolean }),
+	/** The answer to `Leave`, which the page's owner gives: whether the page goes (`true`), or stays. */
+	Schema.Struct({ op: Schema.Literal("leave"), id, serial: Schema.Int, value: Schema.Boolean }),
+	/** The file leaves the view under the pointer, whose button is down, for the Finder or another app. */
+	Schema.Struct({ op: Schema.Literal("dragFile"), id, value: Schema.String }),
+	Schema.Struct({
+		op: Schema.Literal("find"),
+		id,
+		text: Schema.String,
+		backwards: Schema.Boolean,
+		request: Schema.Int,
+	}),
+	/** Ends a search. The match it was on stays selected, as the page's selection, unless `clear`. */
+	Schema.Struct({ op: Schema.Literal("stopFind"), id, clear: Schema.Boolean }),
+	/** Agent control lets go of the page: its dialogs show again (`AgentRequest`'s `watch`). */
+	Schema.Struct({
+		op: Schema.Literal("agent"),
+		id,
+		action: Schema.Literal("watch"),
+		value: Schema.Literal(false),
+	}),
+	/** Opens `url` in a window of its own, in the page's session: a link the page's owner let be a window. */
+	Schema.Struct({ op: Schema.Literal("popup"), id, url: Schema.String }),
+	/** One of the sidebar's media player's buttons, for a tab's page (`media-page.ts`). */
+	Schema.Struct({
+		op: Schema.Literal("mediaAction"),
+		id,
+		value: Schema.Literals(["play", "pause", "previoustrack", "nexttrack"]),
+	}),
+	/** The sidebar's media player seeking a tab's page to a time in seconds (`media-page.ts`). */
+	Schema.Struct({ op: Schema.Literal("mediaSeek"), id, value: Schema.Finite }),
+] as const
+const ViewCommand = Schema.Union(viewCommands)
+export type ViewCommand = typeof ViewCommand.Type
+
+/**
+ * What the shell answers a page that asked: `credentials` answers `SignIn` with the name and password to
+ * sign in with, or neither to sign in as nobody; `trust` answers `Certificate` (whether to go on to the site
+ * anyway), `external` answers `External` (whether to open it) and `permission` answers `Permission` (whether
+ * the page may have what it asked for); `navigating` answers `Navigating`: the page may go on, with what had
+ * to be done first done.
+ */
+const pageAnswers = [
+	Schema.Struct({
+		op: Schema.Literal("credentials"),
+		id,
+		serial: Schema.Int,
+		username: Schema.optional(Schema.String),
+		password: Schema.optional(Schema.String),
+	}),
+	Schema.Struct({
+		op: Schema.Literals(["trust", "external", "permission"]),
+		id,
+		serial: Schema.Int,
+		value: Schema.Boolean,
+	}),
+	Schema.Struct({ op: Schema.Literal("navigating"), id, serial: Schema.Int }),
+] as const
+
+/**
+ * What the shell says of a download. A download is no page's or window's, so `id` is 0 and `download`
+ * names it, with the number its `Download` event came with: `download` downloads `url` in the profile's
+ * store, as a link to it would (`Download` follows); `downloadTo` is where it is written, a file that is not
+ * there yet in a folder that is; a pause keeps what arrived for `downloadResume`, and one that cannot be
+ * resumed ends, `Interrupted`.
+ */
+const downloadCommands = [
+	Schema.Struct({
+		op: Schema.Literal("download"),
+		id: none,
+		profile: Schema.String,
+		store,
+		url: Schema.String,
+	}),
+	Schema.Struct({ op: Schema.Literal("downloadTo"), id: none, download: Schema.Int, path: Schema.String }),
+	Schema.Struct({
+		op: Schema.Literals(["downloadPause", "downloadResume", "downloadCancel"]),
+		id: none,
+		download: Schema.Int,
+	}),
+] as const
+
+/**
+ * What the platform says to the engine of its pages, their sessions and their downloads. `create` may carry
+ * a script the page runs before each document's own (`script`, an extension popup's, `popup-script.ts`),
+ * and whether it is an extension's popup, which is no tab (`popup`); an engine's adapter adds what it runs
+ * in every page (`NativeEngine.connect`).
+ */
+const pageCommands = [
+	Schema.Struct({
+		op: Schema.Literal("create"),
+		id,
+		profile: Schema.String,
+		store,
+		extensionTab: Schema.optional(Schema.Boolean),
+		extensionPopup: Schema.optional(Schema.Struct({ extension: Schema.String, page: Schema.Int })),
+		script: Schema.optional(Schema.String),
+		popup: Schema.optional(Schema.Boolean),
+	}),
+	...viewCommands,
+	Schema.Struct({
+		op: Schema.Literal("extensionTab"),
+		id: none,
+		profile: Schema.String,
+		store,
+		action: Schema.Literals(["attach", "select", "detach"]),
+		page: Schema.Int,
+		window: Schema.Int,
+	}),
+	Schema.Struct({ op: Schema.Literal("retire"), id, profile: Schema.String }),
+	/**
+	 * What the profile's pages' own menus add, under a submenu named `label`, each where its `context` is
+	 * under the pointer, as `Session.setPageMenu` says. The one chosen comes back as `MenuItem`.
+	 */
+	Schema.Struct({
+		op: Schema.Literal("pageMenu"),
+		id: none,
+		profile: Schema.String,
+		label: Schema.String,
+		items: Schema.Array(
+			Schema.Struct({ key: Schema.Int, label: Schema.String, context: pageMenuContext }),
+		),
+	}),
+	...pageAnswers,
+	...downloadCommands,
+	/**
+	 * Bark's ad and tracker blocking for every page of the engine, from now on (`EngineHooks.contentRules`
+	 * gives the fields). Sent again with everything whenever anything of it changes.
+	 */
+	Schema.StructWithRest(Schema.Struct({ op: Schema.Literal("blocking"), id: none }), [
+		Schema.Record(Schema.String, Schema.Unknown),
+	]),
+	/** The paused sites alone, by profile, when nothing else of the blocking changed. */
+	Schema.Struct({
+		op: Schema.Literal("blockingPaused"),
+		id: none,
+		paused: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+	}),
+] as const
+/** What the platform says to the engine of its pages, their sessions and their downloads. */
+export const PageCommand = Schema.Union(pageCommands)
+type PageCommand = typeof PageCommand.Type
+
+/**
+ * What the platform says to the host that draws the browser itself: its windows, the UI's own views, what
+ * the UI's scheme serves, the clipboard and the Dock.
+ */
+const chromeCommands = [
+	Schema.Struct({ op: Schema.Literal("createUi"), id, role: uiRole }),
+	...viewCommands,
+	Schema.Struct({
+		op: Schema.Literal("window"),
+		role: windowRole,
+		shortcuts: Schema.Array(Schema.String),
+		/** The keys of `shortcuts` that are the page's first (Prefer Websites) and those it gets once (Use Both). */
+		pageFirst: Schema.Array(Schema.String),
+		useBoth: Schema.Array(Schema.String),
+		id,
+		width: Schema.Finite,
+		height: Schema.Finite,
+		minWidth: Schema.Finite,
+		minHeight: Schema.Finite,
+		fullScreenable: Schema.optional(Schema.Boolean),
+		/** The desktop shows, blurred, through the window's clear backdrop (Settings ▸ Window opacity). */
+		translucent: Schema.optional(Schema.Boolean),
+	}),
+	/** The views of window `id`, back to front. */
+	Schema.Struct({ op: Schema.Literal("stack"), id, pages: Schema.Array(Schema.Int) }),
+	/** Window `id`'s shortcuts from now on, as `window` gives them. */
+	Schema.Struct({
+		op: Schema.Literal("shortcuts"),
+		id,
+		shortcuts: Schema.Array(Schema.String),
+		pageFirst: Schema.Array(Schema.String),
+		useBoth: Schema.Array(Schema.String),
+	}),
+	/** The next press of `key` within `ms` is Bark's before the page sees it (Use Both). */
+	Schema.Struct({ op: Schema.Literal("offerShortcut"), id, key: Schema.String, ms: Schema.Finite }),
+	/** While on, keys with ⌘ or ⌃, and Escape, come back as `Keys` and do nothing else. */
+	Schema.Struct({ op: Schema.Literal("recordKeys"), id, value: Schema.Boolean }),
+	Schema.Struct({ op: Schema.Literal("frame"), id, rect: Rect }),
+	Schema.Struct({ op: Schema.Literal("floatingSidebar"), id, cover: Schema.NullOr(floatingCover) }),
+	Schema.Struct({
+		op: Schema.Literals(["buttons", "fullscreen", "translucent"]),
+		id,
+		value: Schema.Boolean,
+	}),
+	Schema.Struct({
+		op: Schema.Literals(["show", "showInactive", "close", "minimize", "maximize", "focusWindow"]),
+		id,
+	}),
+	Schema.Struct({ op: Schema.Literal("clipboard"), id, value: Schema.String }),
+	Schema.Struct({ op: Schema.Literal("ui"), id, query: Schema.Record(Schema.String, Schema.String) }),
+	Schema.Struct({ op: Schema.Literal("resource"), id, mime: Schema.String, data: Schema.String }),
+	/** The bar under the app's icon: none, one that only says something is arriving (`null`), or a share. */
+	Schema.Struct({
+		op: Schema.Literal("dockProgress"),
+		id,
+		shown: Schema.Boolean,
+		value: Schema.NullOr(Schema.Finite),
+	}),
+	/** Asks the window server what of window `id` is in sight, answered by `Sight`. */
+	Schema.Struct({ op: Schema.Literal("sight"), id }),
+] as const
+const ChromeCommand = Schema.Union(chromeCommands)
+type ChromeCommand = typeof ChromeCommand.Type
+
+/** Everything said down a host's line, on a host that carries pages and chrome on one. */
+export const Command = Schema.Union([...pageCommands, ...chromeCommands])
+export type Command = typeof Command.Type
+
+/**
+ * The secondary engine reconciles its contexts with the primary catalog. Chromium (`extensions.rs` in
+ * `bark-chromium`) supplies the list, loading the unpacked extension in a folder (answered with the list),
+ * removing one, turning one on or off, and, in Bark's build of CEF, running a toolbar button's click
+ * over a page (`run`) and what the button shows there (`state`).
+ */
+const extensionsActions = {
+	reconcile: {
+		action: Schema.Literal("reconcile"),
+		packages: Schema.Array(extensionPackage),
+		removed: Schema.optional(Schema.String),
+	},
+	list: { action: Schema.Literal("list") },
+	load: { action: Schema.Literal("load"), path: Schema.String },
+	remove: { action: Schema.Literal("remove"), extension: Schema.String },
+	enable: { action: Schema.Literal("enable"), extension: Schema.String, enabled: Schema.Boolean },
+	/** A click on `extension`'s toolbar button over page `page` (`run`), or what it shows there (`state`). */
+	button: { action: Schema.Literals(["run", "state"]), extension: Schema.String, page: Schema.Int },
+} as const
+const ExtensionsRequest = Schema.Union([
+	Schema.Struct(extensionsActions.reconcile),
+	Schema.Struct(extensionsActions.list),
+	Schema.Struct(extensionsActions.load),
+	Schema.Struct(extensionsActions.remove),
+	Schema.Struct(extensionsActions.enable),
+	Schema.Struct(extensionsActions.button),
+])
+export type ExtensionsRequest = typeof ExtensionsRequest.Type
+
+/**
+ * What agent control asks of a page's host (`Agent.swift`): an `action` and its fields, one per row of
+ * the table in `docs/rune-extensions-and-agents.md`. `DevToolsFailed` names what a host cannot do.
+ */
+export interface AgentFields {
+	readonly action: string
+	readonly [field: string]: AgentValue
+}
+
+/**
+ * What the shell asks of a host and waits for (`PageTransport.request`). `script`'s `gesture` runs `code`,
+ * an expression, as if the person had clicked, and waits for the promise it may give, and `awaitPromise`
+ * waits for the result without a gesture; `frames` runs `code` in every frame the host reaches, in a world
+ * of its own apart from the page's, waiting for its promise, as a click only with `gesture`, and answers a
+ * list: each frame's result, or `null` where it could not run. `captureTop` is the page's top `height`
+ * points across its width, as BGRA pixels at the screen's scale, in base64.
+ */
+/** What an extensions request carries beside its action. */
+const extensions = { op: Schema.Literal("extensions"), id: none, profile: Schema.String, store } as const
+export const Request = Schema.Union([
+	Schema.Struct({
+		op: Schema.Literal("script"),
+		id,
+		code: Schema.String,
+		world: Schema.optional(Schema.Int),
+		gesture: Schema.optional(Schema.Boolean),
+		awaitPromise: Schema.optional(Schema.Boolean),
+		frames: Schema.optional(Schema.Boolean),
+	}),
+	Schema.Struct({
+		op: Schema.Literal("clear"),
+		id,
+		profile: Schema.String,
+		store,
+		origin: Schema.optional(Schema.String),
+		cache: Schema.Boolean,
+	}),
+	Schema.Struct({ op: Schema.Literal("cookies"), id, profile: Schema.String, store }),
+	Schema.Struct({
+		op: Schema.Literal("setCookies"),
+		id,
+		profile: Schema.String,
+		store,
+		cookies: Schema.Array(cookieDetails),
+	}),
+	Schema.Struct({ op: Schema.Literal("capture"), id, maxWidth: Schema.optional(Schema.Finite) }),
+	Schema.Struct({ op: Schema.Literal("captureTop"), id, height: Schema.Finite }),
+	Schema.Struct({ ...extensions, ...extensionsActions.reconcile }),
+	Schema.Struct({ ...extensions, ...extensionsActions.list }),
+	Schema.Struct({ ...extensions, ...extensionsActions.load }),
+	Schema.Struct({ ...extensions, ...extensionsActions.remove }),
+	Schema.Struct({ ...extensions, ...extensionsActions.enable }),
+	Schema.Struct({ ...extensions, ...extensionsActions.button }),
+	Schema.StructWithRest(Schema.Struct({ op: Schema.Literal("agent"), id, action: Schema.String }), [
+		Schema.Record(Schema.String, agentValue),
+	]),
+])
+export type Request = typeof Request.Type
+
 /**
  * How the page got to an address among its own Back and Forward, from a host whose engine moves along them
  * unasked (a swipe, the page's `history.back()`, a `pushState`): a new entry after the one it was on, one
@@ -267,13 +430,6 @@ const step = {
 	entry: Schema.optional(Schema.Literals(["Push", "Replace", "Move"])),
 	by: Schema.optional(Schema.Int),
 }
-/** A rectangle on screen, in points. */
-const rectangle = Schema.Struct({
-	x: Schema.Finite,
-	y: Schema.Finite,
-	width: Schema.Finite,
-	height: Schema.Finite,
-})
 export const Event = Schema.TaggedUnion({
 	Ready: { id },
 	/**

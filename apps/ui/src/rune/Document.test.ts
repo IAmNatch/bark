@@ -533,6 +533,29 @@ it("names a replaced selection an insertion, so the palette keeps completing wha
 	}
 })
 
+it("takes a kept Settings page out of the native tree while another section shows, and draws it again as it was", async () => {
+	const { doc, patches } = documentFixture("view=overlay", {
+		...testBrowser,
+		overlay: { _tag: "Settings", section: "Shortcuts" },
+	})
+	try {
+		await waitFor(() => expect(doc.find("Search shortcuts")).toBeDefined())
+		const field = doc.find("Search shortcuts")!
+		doc.input({ id: field, kind: "input", value: "command e" })
+		await waitFor(() => expect(doc.find("command e")).toEqual(field))
+		doc.input({ id: doc.find("About")!, kind: "click" })
+		await waitFor(() => expect(doc.find("Search shortcuts")).toBeUndefined())
+		expect(doc.find("command e")).toBeUndefined()
+		expect([...projected(patches).keys()]).not.toContain(field)
+		doc.input({ id: doc.find("Shortcuts")!, kind: "click" })
+		// What was typed in its search is there again, and the native side has the page's parts once more.
+		await waitFor(() => expect(doc.find("command e")).toEqual(field))
+		expect(projected(patches).get(field)?.attrs.value).toBe("command e")
+	} finally {
+		doc.dispose()
+	}
+})
+
 it("gives a key to the focused part, then the document, and presses a button only when neither took it", async () => {
 	const { doc, commands, controls, patches } = documentFixture("view=overlay", {
 		...testBrowser,

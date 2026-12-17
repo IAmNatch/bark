@@ -1,4 +1,5 @@
-use super::{Item, Patch, Tree};
+use super::contract::{EXIT_EARLY_MS, cls, exit_ms};
+use super::{Item, Patch, Tree, rows};
 use rune::{Beat, Curve, Easing, Effect, El, LoopSpec, Spring, SpringPair, Transition, Vec2};
 
 // A critically damped spring is the nearest Rune curve to a CSS transition. It follows
@@ -18,11 +19,19 @@ fn enters(travel_ms: f32, fade_ms: f32) -> Spring {
     Spring::new((glide(travel_ms) + fade(fade_ms)) / 2., 0.)
 }
 
-// The shell takes an overlay's view away when its exit's `*_EXIT_MS` is up, so an exit is
-// within a hundredth of done where its CSS transition ends, not eased past it.
-fn leaves(ms: f32) -> Spring {
+// A spring within a hundredth of done after `ms`, not eased past it.
+fn settles(ms: f32) -> Spring {
     Spring::new(ms * 0.00094, 0.)
 }
+
+// The shell takes an overlay's view away when its exit's `*_EXIT_MS` (`exit_ms`) is up, so the
+// exit is done `EXIT_EARLY_MS` before then, its last frame drawn.
+fn leaves(exit_ms: f32) -> Spring {
+    settles(exit_ms - EXIT_EARLY_MS)
+}
+
+// A Little Arc window's parts leave in place, with no wait of the shell's for them.
+const LITTLE_ARC_LEAVES_MS: f32 = 140.;
 
 // What a part looks like the moment before it shows or once it has gone: the transform its
 // CSS rule holds at `opacity: 0`, about that rule's `transform-origin` in unit coordinates.
@@ -44,11 +53,20 @@ const FADE: Effect = Effect {
 const CENTER: (f32, f32) = (0.5, 0.5);
 const EASE_OUT: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 
-// `transition: background-color 120ms`, which nearly every control in `styles.css` has: a
-// hover fades in as well as out, on CSS's default `ease`.
+// A hover fades in as well as out over 120ms, on CSS's default `ease`, for nearly every
+// control.
 const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
+// The card a drag carries squashes between a row and a Favorite's tile and lands a little past
+// it, as Arc's does: its size, corners and hold on the pointer together, and its icon gliding to
+// the middle.
+const MORPH: Spring = Spring::new(0.42, 0.3);
+// How far the card stands off the sidebar while it is held: a row a touch, a tile more, as a
+// Favorite lifts when it is taken up.
+const LIFT_ROW: f32 = 1.025;
+const LIFT_TILE: f32 = 1.06;
+const LIFT: Spring = Spring::new(0.34, 0.35);
 // `.dl-bar > span`: `width 200ms var(--ease-out)`.
 pub(super) const PROGRESS: Spring = Spring::new(glide(200.), 0.);
 // `.profile-track`: `transform 460ms cubic-bezier(0.22, 1, 0.36, 1)`, 0.53 of it as a spring.
@@ -95,6 +113,16 @@ pub(super) fn turned(el: El, waiting: bool) -> El {
         .rotate_motion(Curve::tween(0.62, EASE_OUT))
 }
 
+// `tilt`: a part drawn anew is drawn turned that many degrees for a frame, and then settles upright
+// on the spring Arc's updated card pops in on (stiffness 220, damping 16).
+pub(super) fn tilted(el: El, degrees: f32, waiting: bool) -> El {
+    el.rotate(if waiting { degrees.to_radians() } else { 0. })
+        .rotate_motion(Spring::from_stiffness_damping(220., 16., 1.))
+}
+
+// `bob`: how long a part drawn anew plays, its quarter second's wait and one 2 second round.
+pub(super) const BOB_PLAY: f64 = 2.25;
+
 // `.reload-button .icon`: `transform 240ms var(--ease-out)`, there and back. A tween takes up
 // from where the glyph is drawn, so a pointer that leaves mid-turn turns it back from there.
 const LEAN: Curve = Curve::tween(0.24, EASE_OUT);
@@ -115,87 +143,118 @@ impl Item {
         self.attrs.contains_key("layer")
             || self.attrs.contains_key("panel")
             || self.attrs.contains_key("actions")
-            || self.class("little-arc-page")
-            || self.class("little-arc-said")
-            || self.class("little-arc-toast")
-            || self.class("peek-card")
-            || self.class("pinned-folder-body")
+            || self.class(cls::LITTLE_ARC_PAGE)
+            || self.class(cls::LITTLE_ARC_SAID)
+            || self.class(cls::LITTLE_ARC_TOAST)
+            || self.class(cls::PEEK_CARD)
+            || self.class(cls::PINNED_FOLDER_BODY)
     }
 
-    // How a surface opens and closes: `styles.css`'s rule for the same class, as the pose it
+    // How a surface opens and closes, by its class: the pose it
     // enters from, the spring it enters on, the pose it leaves to and the spring it leaves on.
     fn surface(&self) -> Option<(Effect, Spring, Effect, Spring)> {
-        let has = self.tokens("class");
+        let class = self.tokens("class");
         let number = |key: &str| self.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
         // Where the part hangs from, in its own unit coordinates: the tip of the arrow the web draws.
         let pivot = || {
-            let (x, y) = self.attrs.get("pivot")?.split_once(' ')?;
-            Some((x.parse().ok()?, y.parse().ok()?))
+            let pivot = self.attrs.get("pivot").map(String::as_str);
+            let [x, y] = rows::attr::<f32, 2>(super::contract::rows::PIVOT, pivot)?.all();
+            Some((x, y))
         };
         let size = (number("width").unwrap_or(1.), number("height").unwrap_or(1.));
-        Some(if has("palette") && has("settings") {
-            (pose(0.96, CENTER, 0.), enters(200., 140.), FADE, leaves(110.))
-        } else if has("palette") {
-            (pose(0.96, (0.5, 0.), 0.), enters(200., 140.), FADE, leaves(110.))
-        } else if has("palette-backdrop") {
-            (FADE, Spring::new(fade(180.), 0.), FADE, leaves(110.))
-        } else if has("site-popover") {
+        Some(if class(cls::PALETTE) && class(cls::SETTINGS) {
+            (pose(0.96, CENTER, 0.), enters(200., 140.), FADE, leaves(exit_ms::PALETTE))
+        } else if class(cls::PALETTE) {
+            (pose(0.96, (0.5, 0.), 0.), enters(200., 140.), FADE, leaves(exit_ms::PALETTE))
+        } else if class(cls::PALETTE_BACKDROP) {
+            (FADE, Spring::new(fade(180.), 0.), FADE, leaves(exit_ms::PALETTE))
+        } else if class(cls::SITE_POPOVER) {
             let from = pivot().unwrap_or((0.5, 0.));
             // The arrow's tip stands `rise` over the panel's top edge. Scaling about a point
             // that far up is scaling about the edge and lifting by the scale's share of it.
             let rise = number("rise").unwrap_or(0.);
             let (enter, exit) = (pose(0.92, from, -0.08 * rise), pose(0.95, from, -0.05 * rise));
-            (enter, enters(220., 160.), exit, leaves(140.))
-        } else if has("icon-picker") {
+            (enter, enters(220., 160.), exit, leaves(exit_ms::SITE))
+        } else if class(cls::ICON_PICKER) {
             let from = (12. / size.0, 0.5);
-            (pose(0.9, from, 0.), enters(220., 160.), pose(0.95, from, 0.), leaves(140.))
-        } else if has("new-menu") {
+            (
+                pose(0.9, from, 0.),
+                enters(220., 160.),
+                pose(0.95, from, 0.),
+                leaves(exit_ms::ICON_PICKER),
+            )
+        } else if class(cls::NEW_MENU) {
             let from = pivot().unwrap_or((0.9, 1.));
-            (pose(0.85, from, 0.), enters(260., 160.), pose(0.9, from, 0.), leaves(140.))
-        } else if has("folder-preview") {
+            (
+                pose(0.85, from, 0.),
+                enters(260., 160.),
+                pose(0.9, from, 0.),
+                leaves(exit_ms::NEW_MENU),
+            )
+        } else if class(cls::FOLDER_PREVIEW) {
             // Arc's folder preview: up from 0.85 about the folder's header as it fades in over 90ms,
             // and out over 80ms.
             let from = pivot().unwrap_or((0., 0.5));
-            (pose(0.85, from, 0.), enters(90., 90.), FADE, leaves(80.))
-        } else if has("bark-menu") || self.attrs.contains_key("actions") {
-            (pose(0.96, (0., 0.), 0.), enters(180., 120.), FADE, leaves(120.))
-        } else if has("dl-card") {
+            (pose(0.85, from, 0.), enters(90., 90.), FADE, leaves(exit_ms::FOLDER_PREVIEW))
+        } else if class(cls::BARK_MENU) || self.attrs.contains_key("actions") {
+            (pose(0.96, (0., 0.), 0.), enters(180., 120.), FADE, leaves(exit_ms::MENU))
+        } else if class(cls::DL_CARD) {
             let from = (14. / size.0, 1. + 22. / size.1);
-            (pose(0.94, from, 6.), enters(220., 160.), pose(0.96, from, 6.), leaves(150.))
-        } else if has("te-popover") {
+            (
+                pose(0.94, from, 6.),
+                enters(220., 160.),
+                pose(0.96, from, 6.),
+                leaves(exit_ms::DOWNLOADS),
+            )
+        } else if class(cls::TE_POPOVER) {
             // `cubic-bezier(0.2, 0.9, 0.3, 1.15)` over 220ms lands a touch past its place.
             let rest = pose(0.96, (0.2, 1.), 6.);
-            (rest, Spring::new(glide(220.), 0.2), rest, leaves(140.))
-        } else if has("te-page-blank") {
-            (FADE, Spring::new(fade(180.), 0.), FADE, leaves(140.))
-        } else if has("find-bar") {
+            (rest, Spring::new(glide(220.), 0.2), rest, leaves(exit_ms::THEME_EDITOR))
+        } else if class(cls::TE_PAGE_BLANK) {
+            (FADE, Spring::new(fade(180.), 0.), FADE, leaves(exit_ms::THEME_EDITOR))
+        } else if class(cls::FIND_BAR) {
             let top = (0.5, 0.);
-            (pose(0.97, top, -6.), enters(200., 140.), pose(0.98, top, -4.), leaves(120.))
-        } else if has("peek-card") {
-            (pose(0.98, CENTER, 12.), enters(220., 150.), FADE, leaves(140.))
-        } else if has("peek-scrim") {
-            (FADE, Spring::new(fade(150.), 0.), FADE, leaves(140.))
-        } else if has("arc-sheet") {
-            (pose(0.965, CENTER, 16.), enters(380., 220.), pose(0.985, CENTER, 6.), leaves(160.))
-        } else if has("arc-scrim") {
-            (FADE, Spring::new(fade(260.), 0.), FADE, leaves(160.))
-        } else if has("little-arc-toast") {
+            (pose(0.97, top, -6.), enters(200., 140.), pose(0.98, top, -4.), leaves(exit_ms::FIND))
+        } else if class(cls::PEEK_CARD) {
+            (pose(0.98, CENTER, 12.), enters(220., 150.), FADE, leaves(exit_ms::PEEK))
+        } else if class(cls::PEEK_SCRIM) {
+            (FADE, Spring::new(fade(150.), 0.), FADE, leaves(exit_ms::PEEK))
+        } else if class(cls::ARC_SHEET) {
+            (
+                pose(0.965, CENTER, 16.),
+                enters(380., 220.),
+                pose(0.985, CENTER, 6.),
+                leaves(exit_ms::SHEET),
+            )
+        } else if class(cls::ARC_SCRIM) {
+            (FADE, Spring::new(fade(260.), 0.), FADE, leaves(exit_ms::SHEET))
+        } else if class(cls::LITTLE_ARC_TOAST) {
             // `--spring` over 480ms: half damped, with a period 0.52 of it.
-            (pose(0.92, CENTER, 6.), Spring::new(0.25, 0.5), pose(0.98, CENTER, 2.), leaves(140.))
-        } else if has("little-arc-page") {
-            (FADE, Spring::new(fade(140.), 0.), FADE, leaves(140.))
-        } else if has("little-arc-said") {
+            (
+                pose(0.92, CENTER, 6.),
+                Spring::new(0.25, 0.5),
+                pose(0.98, CENTER, 2.),
+                settles(LITTLE_ARC_LEAVES_MS),
+            )
+        } else if class(cls::LITTLE_ARC_PAGE) {
+            (FADE, Spring::new(fade(140.), 0.), FADE, settles(LITTLE_ARC_LEAVES_MS))
+        } else if class(cls::LITTLE_ARC_SAID) {
             // The toast inside rises on its own spring, which a fading parent would swallow.
-            (Effect::IDENTITY, Spring::new(fade(140.), 0.), pose(0.98, CENTER, 2.), leaves(140.))
+            (
+                Effect::IDENTITY,
+                Spring::new(fade(140.), 0.),
+                pose(0.98, CENTER, 2.),
+                settles(LITTLE_ARC_LEAVES_MS),
+            )
         } else if self.attrs.contains_key("panel") {
-            (pose(0.96, (0.5, 0.), 0.), enters(200., 140.), FADE, leaves(110.))
+            (pose(0.96, (0.5, 0.), 0.), enters(200., 140.), FADE, leaves(exit_ms::PALETTE))
         } else {
             return None;
         })
     }
 
     pub(super) fn with_motion(&self, mut el: El, reduced: bool) -> El {
-        let has = self.tokens("class");
+        let class = self.tokens("class");
         if self.tag == "root" {
             el = el.hover_motion_within(HOVER, HOVER);
         }
@@ -221,13 +280,13 @@ impl Item {
         // `.settings-switch-knob`: `transform 200ms var(--ease-out)`, inside a sheet whose
         // other changes land at once. `.settings *` has no transitions under Reduce Motion.
         // A switch that arrives with its section is there at once: only a flip moves.
-        if has("settings-switch") && !reduced {
+        if class(cls::SETTINGS_SWITCH) && !reduced {
             return el
                 .transition(Transition::none())
                 .animated_changes()
                 .motion(Spring::new(glide(200.), 0.));
         }
-        if has("settings-switch-knob") {
+        if class(cls::SETTINGS_SWITCH_KNOB) {
             return el.transition(Transition::none());
         }
         // The open tab a shut folder still shows is there at once, as the web's is.
@@ -235,7 +294,7 @@ impl Item {
             return el.transition(Transition::none()).instant_changes();
         }
         // Its rows go behind the header above them, last row first, and fade as they go.
-        if has("pinned-folder-body") {
+        if class(cls::PINNED_FOLDER_BODY) {
             return el.transition(if reduced {
                 Transition::none()
             } else {
@@ -256,14 +315,14 @@ impl Item {
         }
         // The cover has its own AppKit fade and Rune scene clock. An inherited presence
         // transition here would fade it a second time. Peek's card and scrim show at once
-        // under Reduce Motion, as `styles.css` asks: Rune would fade them otherwise.
+        // under Reduce Motion: Rune would fade them otherwise.
         // What only catches clicks outside a surface draws nothing to fade.
-        if has("intro-layer")
-            || (reduced && (has("peek-card") || has("peek-scrim")))
-            || has("site-backdrop")
-            || has("te-outside")
-            || has("dl-outside")
-            || has("bark-menu-backdrop")
+        if class(cls::INTRO_LAYER)
+            || (reduced && (class(cls::PEEK_CARD) || class(cls::PEEK_SCRIM)))
+            || class(cls::SITE_BACKDROP)
+            || class(cls::TE_OUTSIDE)
+            || class(cls::DL_OUTSIDE)
+            || class(cls::BARK_MENU_BACKDROP)
         {
             return el.transition(Transition::none()).instant_changes();
         }
@@ -277,7 +336,7 @@ impl Item {
                     insertion: pose(1., CENTER, by.unwrap_or(-6.)),
                     removal: Effect::IDENTITY,
                     pop_layout: false,
-                    springs: SpringPair::new(enters(280., 200.), leaves(140.)),
+                    springs: SpringPair::new(enters(280., 200.), leaves(exit_ms::SITE)),
                 })
                 .enter_delay(wait / 1000.)
                 .instant_changes();
@@ -299,7 +358,7 @@ impl Item {
         // as `transition: width, height` gives a card that grows. What it holds says for itself
         // how it arrives (`still`, `enter`), or rides the box.
         let resize = self.attrs.get("resize").and_then(|v| v.parse::<f32>().ok());
-        if has("little-arc-toast") {
+        if class(cls::LITTLE_ARC_TOAST) {
             el.animated_changes()
         } else if let Some(ms) = resize.filter(|_| !reduced) {
             el.animated_changes().motion(Spring::new(glide(ms), 0.))
@@ -341,9 +400,9 @@ impl Tree {
     pub(super) fn receive(&mut self, patch: Patch) {
         // Core Animation fades the cover and a closing palette's last frame as one picture.
         let composited = patch.put.iter().any(|item| {
-            item.class("intro-layer")
-                || item.class("intro")
-                || (item.class("palette-layer") && item.class("leaving"))
+            item.class(cls::INTRO_LAYER)
+                || item.class(cls::INTRO)
+                || (item.class(cls::PALETTE_LAYER) && item.class(cls::LEAVING))
         });
         let pace = if composited {
             Pace::Still
@@ -351,10 +410,20 @@ impl Tree {
             self.pace(&patch).max(self.moving.unwrap_or(Pace::Still))
         };
         self.moving = Some(pace);
-        // A reload arrow drawn anew turns once round.
+        // A reload arrow drawn anew turns once round; a part that tilts in is drawn turned for a
+        // frame as well; a heart's arrow drawn anew plays once.
         for item in &patch.put {
-            if item.attrs.contains_key("reload") && !self.nodes.contains_key(&item.id) {
+            if self.nodes.contains_key(&item.id) {
+                continue;
+            }
+            if item.attrs.contains_key("reload") || item.attrs.contains_key("tilt") {
                 self.turning.push(item.id);
+            }
+            if item.attrs.contains_key("bob") {
+                self.bobs.push(item.id);
+            }
+            if item.attrs.contains_key("matched") {
+                self.arrivals.borrow_mut().push(item.id);
             }
         }
         self.apply(patch);
@@ -368,7 +437,7 @@ impl Tree {
         };
         let folded = |hidden: bool| {
             patch.put.iter().any(|next| {
-                next.class("pinned-folder-body")
+                next.class(cls::PINNED_FOLDER_BODY)
                     && next.attrs.contains_key("hidden") == hidden
                     && changed(next, "hidden")
             })
@@ -401,7 +470,11 @@ impl Tree {
         patch.put.iter().any(|next| {
             let prev = self.nodes.get(&next.id);
             next.attrs.contains_key("settle")
-                || (next.class("settings-switch")
+                // A grid that takes another number of columns, as the Favorites do as the sidebar
+                // is sized, moves its tiles to their new rows rather than landing them there.
+                || (next.attrs.contains_key("columns")
+                    && prev.is_some_and(|old| old.attrs.get("columns") != next.attrs.get("columns")))
+                || (next.class(cls::SETTINGS_SWITCH)
                     && prev.is_some_and(|old| old.attrs.get("justify") != next.attrs.get("justify")))
                 || (next.presence()
                     && prev.is_none_or(|old| {
@@ -416,13 +489,23 @@ impl Tree {
                     next.attrs.contains_key(key)
                         && prev.is_some_and(|old| old.attrs.get(key) != next.attrs.get(key))
                 })
+                // The room the Favorites make for a carried tab opens, and the tiles spring aside.
+                || (next.class(cls::FAVORITE_GAP) && prev.is_none())
+                // The card a drag carries comes up, changes its look and goes on its own springs.
+                || (next.class(cls::DRAG_GHOST)
+                    && prev.is_none_or(|old| {
+                        ["class", "width", "height"].iter().any(|&key| old.attrs.get(key) != next.attrs.get(key))
+                    }))
                 // A part that says how long its shift takes glides to the new one.
                 || (next.attrs.contains_key("shiftMs")
                     && prev.is_some_and(|old| old.attrs.get("shift") != next.attrs.get("shift")))
-        }) || patch
-            .drop
-            .iter()
-            .any(|id| self.nodes.get(id).is_some_and(Item::presence))
+        }) || patch.drop.iter().any(|id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|old| {
+                    old.presence() || old.class(cls::DRAG_GHOST) || old.class(cls::FAVORITE_GAP)
+                })
+        })
     }
 }
 
@@ -436,13 +519,40 @@ pub(super) fn poll(tree: &mut Tree, now: f64, tx: &mut rune::Tx) -> bool {
         let (_, patch) = tree.replay.pop_front().unwrap();
         tree.receive(patch);
     }
+    while let Some(&(at, pose)) = tree.carries.front()
+        && at <= now
+    {
+        tree.carries.pop_front();
+        match pose {
+            Some([x, y, gx, gy]) => {
+                tree.carry.to([x, y]);
+                tree.carry.take_up([gx, gy]);
+            }
+            // Built again and laid out where it was drawn, at once, as the drag's own release is.
+            None => {
+                tree.carry.let_go();
+                tree.moving = Some(tree.moving.unwrap_or(Pace::Still).max(Pace::Still));
+            }
+        }
+    }
     // Rune tells nobody where the keyboard went, and a row that holds it opens as a hovered one.
     let keyed = tree.refocus(tx.focused().and_then(|key| key.parse().ok()), tx.focus_visible());
     // The arrows drawn turned back last frame go round now, whatever else this frame draws: a
     // host that patches every frame would otherwise hold them back for good.
     let due = std::mem::take(&mut tree.turned);
     tree.turning.drain(..due.min(tree.turning.len()));
-    let turns = due > 0;
+    // A heart's arrow plays once from when it is first drawn; one whose play is over is drawn
+    // still, and the window wakes for the next to end.
+    for id in std::mem::take(&mut tree.bobs) {
+        tree.bobbing.insert(id, now + BOB_PLAY);
+    }
+    let playing = tree.bobbing.len();
+    tree.bobbing.retain(|_, until| *until > now);
+    let ended = tree.bobbing.len() < playing;
+    if let Some(next) = tree.bobbing.values().copied().reduce(f64::min) {
+        tx.wake_after(std::time::Duration::from_secs_f64((next - now).max(0.)));
+    }
+    let turns = due > 0 || ended;
     match tree.moving.take() {
         Some(Pace::Glides) => {
             tx.animated();
@@ -515,7 +625,7 @@ pub(super) fn tip(tree: &Tree, label: &str, below: f32) -> El {
             insertion: pose(1., CENTER, -2.),
             removal: FADE,
             pop_layout: false,
-            springs: SpringPair::new(Spring::new(fade(120.), 0.), leaves(120.)),
+            springs: SpringPair::new(Spring::new(fade(120.), 0.), settles(120.)),
         })
         .child(pill)
 }
@@ -554,6 +664,51 @@ pub(super) fn burst(ink: rune::Color, reduced: bool) -> El {
         );
     }
     overlay.child(rays.key("rays").sequence(rune::Sequence::new(SPARK)))
+}
+
+/// What a part that flew in (`matched`) draws outside its box, which its flight would cut: it
+/// fades in once the flight has landed (the tabs' glide, `GLIDE`).
+pub(super) fn after_flight(el: El) -> El {
+    el.transition(Transition {
+        insertion: FADE,
+        removal: Effect::IDENTITY,
+        pop_layout: false,
+        springs: SpringPair::new(Spring::new(fade(160.), 0.), Spring::NONE),
+    })
+    .enter_delay(glide(320.) + 0.06)
+}
+
+/// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, growing a touch
+/// past its size as it comes up, squashes between a row and a tile on a bouncy spring as it goes
+/// over Favorites and back, and shrinks away as it is let go. The frames that show, change or take
+/// it away move (`Tree::moves`). Under Reduce Motion it changes at once and only fades.
+pub(super) fn carried(el: El, tile: bool, reduced: bool) -> El {
+    let rise = Effect {
+        opacity: 0.,
+        scale: 0.94,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        ..Effect::IDENTITY
+    };
+    let away = Effect {
+        opacity: 0.,
+        scale: 0.8,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        small_scale: true,
+        ..Effect::IDENTITY
+    };
+    let el = el.transition(Transition {
+        insertion: rise,
+        removal: away,
+        pop_layout: false,
+        springs: SpringPair::new(Spring::new(0.26, 0.2), settles(180.)),
+    });
+    if reduced {
+        return el.instant_changes();
+    }
+    el.scale(if tile { LIFT_TILE } else { LIFT_ROW })
+        .scale_motion(LIFT)
+        .animated_changes()
+        .motion(MORPH)
 }
 
 #[cfg(test)]
@@ -735,7 +890,7 @@ mod tests {
         }
     }
 
-    // `styles.css`'s rule for each surface: the scale and rise it opens from, the origin it
+    // Each surface's motion: the scale and rise it opens from, the origin it
     // opens about, how long the open takes, the scale and rise it closes to, and the
     // `*_EXIT_MS` after which the shell takes its view away.
     struct Rule {
@@ -1224,6 +1379,65 @@ mod tests {
             advance(&mut rt, frames(520.));
             assert_eq!(turn(&rt), 0.);
             assert!(rt.state.turning.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_card_drawn_anew_tilts_in_and_settles_upright() {
+        let card = |id| item(id, &[("tilt", "-3"), ("width", "200"), ("height", "100")], &[]);
+        for reduced in [false, true] {
+            let mut rt = scene(vec![item(0, &[], &[1]), item(1, &[], &[])], reduced);
+            send(&mut rt, vec![item(1, &[], &[2]), card(2)]);
+            let turn = |rt: &Runtime<Tree>| rt.presented_pose("2").unwrap().rotation().to_degrees();
+            let mut seen = vec![];
+            for _ in 0..frames(900.) {
+                advance(&mut rt, 1);
+                seen.push(turn(&rt));
+            }
+            if reduced {
+                assert!(seen.iter().all(|&turn| turn == 0.), "{seen:?}");
+                continue;
+            }
+            // Drawn turned, then through the frames between, and upright once the spring is done.
+            assert!(seen.iter().any(|&turn| (-3.01..-1.).contains(&turn)), "{seen:?}");
+            assert!(seen.last().unwrap().abs() < 0.01, "{seen:?}");
+            assert!(rt.state.turning.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_hearts_arrow_plays_once_as_it_is_drawn_and_again_under_the_pointer() {
+        let card = || item(2, &[("leans", "1"), ("width", "200"), ("height", "56")], &[3]);
+        let arrow = || item(3, &[("bob", "0.11"), ("width", "16"), ("height", "26")], &[]);
+        for reduced in [false, true] {
+            let mut rt = scene(vec![item(0, &[], &[1]), item(1, &[], &[])], reduced);
+            send(&mut rt, vec![item(1, &[], &[2]), card(), arrow()]);
+            advance(&mut rt, 1);
+            let top = |rt: &Runtime<Tree>| shown(rt, "3").unwrap().rect[1];
+            let rest = top(&rt);
+            let mut once = vec![];
+            for _ in 0..frames(2600.) {
+                advance(&mut rt, 1);
+                once.push(top(&rt) - rest);
+            }
+            if reduced {
+                assert!(once.iter().all(|&moved| moved == 0.), "{once:?}");
+                continue;
+            }
+            // It lifts a little, dips most of 0.11 of its 26 points, and is home and still at the end.
+            let (lift, dip) = once.iter().fold((0f32, 0f32), |(lo, hi), &y| (lo.min(y), hi.max(y)));
+            assert!((-2. ..-1.).contains(&lift) && (2.5..3.).contains(&dip), "{lift} {dip}");
+            assert!(once.last().unwrap().abs() < 0.01, "{once:?}");
+            assert!(rt.state.bobbing.is_empty());
+            // The pointer on its card sets it going again.
+            let [x, y, w, h] = shown(&rt, "2").unwrap().rect;
+            rt.pointer_move(x + w / 2., y + h / 2.);
+            let mut hovered = vec![];
+            for _ in 0..frames(1000.) {
+                advance(&mut rt, 1);
+                hovered.push(top(&rt) - rest);
+            }
+            assert!(hovered.iter().any(|&moved| moved > 1.), "{hovered:?}");
         }
     }
 

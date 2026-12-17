@@ -118,21 +118,23 @@ pub(super) fn app_for(url: &str) -> Option<String> {
 pub(super) fn container() -> *mut c_void {
     bark_desktop::container() as *mut c_void
 }
-pub(super) fn teardown(view: Container) {
-    bark_desktop::hide(view.0 as usize)
+pub(super) fn teardown(view: View) {
+    bark_desktop::hide(view.as_ptr() as usize)
 }
 /// Takes the view of a browser kept for its downloads (`parked`) off screen: it is not torn down, which
 /// would end the browser and its downloads with it.
-pub(super) fn hide_parked(view: &Container) {
-    bark_desktop::hide(view.0 as usize)
+pub(super) fn hide_parked(view: View) {
+    bark_desktop::hide(view.as_ptr() as usize)
 }
-pub(super) fn release(id: i64, view: Container) {
+/// Gives back the container of the page `id`, once: `into_raw` consumes the `Container` that held it.
+pub(super) fn release(id: i64, container: Container) {
+    let view = container.into_raw() as usize;
     CONTAINERS.with_borrow_mut(|containers| {
-        if containers.get(&(view.0 as usize)) == Some(&id) {
-            containers.remove(&(view.0 as usize));
+        if containers.get(&view) == Some(&id) {
+            containers.remove(&view);
         }
     });
-    bark_desktop::remove(id, view.0 as usize)
+    bark_desktop::remove(id, view)
 }
 
 thread_local! {
@@ -229,7 +231,11 @@ pub fn command(cmd: &Value) {
     if cmd["engine"] != "chromium" {
         return;
     }
-    let Some(id) = cmd["id"].as_i64() else { return };
+    let envelope = match command::decode_value(cmd.clone()) {
+        Ok(envelope) => envelope,
+        Err(error) => return refuse(&error),
+    };
+    let id = envelope.id;
     let mut view = std::ptr::null_mut();
     match cmd["op"].as_str() {
         Some("create") => {
@@ -250,7 +256,7 @@ pub fn command(cmd: &Value) {
         Some("background" | "radius") => return,
         _ => (),
     }
-    apply(cmd, view);
+    apply(envelope, view);
     beat();
 }
 

@@ -89,7 +89,8 @@ extension CALayer {
 
 // A sibling of the web surfaces, so even a toast over a link leaves the link clickable.
 // AppKit composites the spring and the rolling number without waking the shell renderer.
-// Every size, colour and beat is the web's (`.toast*` in `styles.css`).
+// Every size, colour and beat is set here; `apps/ui/src/Toast.ts` says which toast shows
+// and what it reads.
 final class ToastSurface: NSView {
   private let pill = NSView()
   private let edge = CALayer()
