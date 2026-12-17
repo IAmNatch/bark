@@ -240,9 +240,9 @@ private func coverWindow(_ frame: NSRect, _ cover: FrameCover, standIn: Bool) ->
 public enum Handoff {
   /// The new window's cover, until the reveal is done.
   private static var covering: (dir: String, window: NSWindow, cover: FrameCover, shown: NSWindow?)?
-  /// The file the stand-in writes once it is on screen, and goes once it is gone: the new Bark, or the
-  /// installer should the install not go ahead, ends it so, by no process of its own, whose executable the
-  /// swap has deleted.
+  /// The file the stand-in writes once it is on screen, and goes once it is gone: the new Bark, the old one
+  /// as it asks a question, or the installer should the install not go ahead, ends it so, by no process of
+  /// its own, whose executable the swap has deleted.
   private static let heldFile = "held"
 
   /// Whether a handoff's cover is on the new window, which then stays where the old one was.
@@ -361,7 +361,12 @@ public enum Handoff {
         { context in
           context.duration = 0.3
           window.animator().alphaValue = 0
-        }, completionHandler: { exit(0) })
+        },
+        completionHandler: {
+          // A launch later on is no new Bark come for it.
+          try? FileManager.default.removeItem(atPath: dir)
+          exit(0)
+        })
     }
     app.run()
     return 0

@@ -107,6 +107,11 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 			let releasedWhileGuarding = false
 			const beforeQuit: Array<() => void> = []
 			const willQuit: Array<() => void> = []
+			const asking: Array<() => void> = []
+			/** Tells what listens (`asking`) that a question is about to show. */
+			const aboutToAsk = () => {
+				for (const listener of asking) listener()
+			}
 			const held: Array<Effect.Effect<void>> = []
 			let quitting = false
 			/** The quit under way has gone ahead: what it held for is done, and the host was told. */
@@ -180,11 +185,22 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				],
 				popupAppMenu: () => {},
 				choose: host.choose ?? (() => Effect.succeedNone),
-				ask: host.ask ?? ((_, box) => Effect.succeed(box.cancelButton ?? 0)),
-				askNow: host.askNow ?? ((_, box) => box.cancelButton ?? 0),
-				askWithCheckbox:
-					host.askWithCheckbox ??
-					((_, box) => Effect.succeed({ button: box.cancelButton ?? 0, checked: false })),
+				ask: (window, box) =>
+					Effect.suspend(() => {
+						aboutToAsk()
+						return host.ask ? host.ask(window, box) : Effect.succeed(box.cancelButton ?? 0)
+					}),
+				askNow: (window, box) => {
+					aboutToAsk()
+					return host.askNow ? host.askNow(window, box) : (box.cancelButton ?? 0)
+				},
+				askWithCheckbox: (window, box, checkbox) =>
+					Effect.suspend(() => {
+						aboutToAsk()
+						return host.askWithCheckbox
+							? host.askWithCheckbox(window, box, checkbox)
+							: Effect.succeed({ button: box.cancelButton ?? 0, checked: false })
+					}),
 				pickFile: host.pickFile ?? (() => Effect.succeedNone),
 				share: host.share ?? (() => {}),
 				writeText: (value) => chrome.send({ op: "clipboard", value, id: 0 }),
@@ -209,6 +225,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 					waiting = false
 					host.quits?.answered(false)
 				},
+				asking: (listener) => void asking.push(listener),
 				beforeQuit: (listener) => void beforeQuit.push(listener),
 				willQuit: (listener) => void willQuit.push(listener),
 				holdQuit: (work) => void held.push(work),

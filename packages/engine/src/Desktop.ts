@@ -192,6 +192,11 @@ export interface DesktopDefinition {
 	 * nothing.
 	 */
 	readonly releaseQuit: () => void
+	/**
+	 * Called as the app is about to ask the person something (`ask`, `askNow`, `askWithCheckbox`), before
+	 * the question shows: what covers the window then goes, so it is seen.
+	 */
+	readonly asking: (listener: () => void) => void
 	/** Called as the app starts to quit, before its windows close. */
 	readonly beforeQuit: (listener: () => void) => void
 	/** Called once the app's windows are closed and it is about to quit. */

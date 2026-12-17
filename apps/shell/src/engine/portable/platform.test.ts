@@ -1864,6 +1864,24 @@ describe("A portable host's quit", () => {
 				expect(told).toEqual(["before", "will"])
 			}),
 		))
+
+	it("tells what listens that a question is about to show, before it shows", () =>
+		withBrowser((browser, _memory, _engine, _root, desktop) =>
+			Effect.gen(function* () {
+				const told: Array<string> = []
+				desktop.asking(() => told.push("asking"))
+				const box = {
+					kind: "Question",
+					message: "Leave this site?",
+					buttons: ["Leave", "Stay"],
+				} as const
+				const window = browser.window
+				expect(yield* desktop.ask(window, box)).toBe(0)
+				desktop.askNow(window, box)
+				yield* desktop.askWithCheckbox(window, box, "Don't ask again")
+				expect(told).toEqual(["asking", "asking", "asking"])
+			}),
+		))
 })
 
 /** An open tab whose page has loaded, so nothing of its first navigation is still to be heard. */
