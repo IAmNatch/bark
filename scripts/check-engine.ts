@@ -80,102 +80,179 @@ const allowed = new Map<string, ReadonlyArray<string>>([
 	["rune-smoke", ["host", "trial", "browser", "portable", "engine", "rune", "ui"]],
 	["integration-test", ["test-host", "browser", "portable", "trial", "ui", "rune"]],
 ])
-const errors: string[] = []
 const shared = new Set(["ui", "browser-state", "protocol", "engine", "mod-ui"])
-const scan = new Bun.Transpiler({ loader: "ts" })
-for (const root of roots) {
-	for await (const name of new Bun.Glob("**/*.ts").scan(root)) {
-		if (name.endsWith(".test.ts")) continue
-		const file = root + "/" + name.replaceAll("\\", "/")
-		const from = layer(file)
-		if (!from || from === "entry") continue
-		const source = await Bun.file(file).text()
-		const parsed = parseSync(file, source)
-		if (parsed.errors.length) throw new AggregateError(parsed.errors, file)
-		const imports = new Set([
-			...parsed.module.staticImports.map((entry) => entry.moduleRequest.value),
-			...parsed.module.staticExports.flatMap(({ entries }) =>
-				entries.flatMap(({ moduleRequest }) => (moduleRequest ? [moduleRequest.value] : [])),
-			),
-			...scan.scanImports(source).map((entry) => entry.path),
-		])
-		// The bundler drops inline import types. Reject computed paths that cannot be checked.
-		new Visitor({
-			TSImportType: ({ source }) => {
-				if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
-				else errors.push(file + " has an unresolved type import")
-			},
-			ImportExpression: ({ source }) => {
-				if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
-				else errors.push(file + " has a computed import")
-			},
-		}).visit(parsed.program)
-		for (const specifier of imports) {
-			if (
-				specifier === "electron" ||
-				(shared.has(from) &&
-					(isBuiltin(specifier) ||
-						/^(?:bun(?:$|:)|@effect\/platform-(?:node|bun)(?:$|[-/]))/.test(specifier)))
-			) {
-				errors.push(file + " imports " + specifier)
-				continue
-			}
-			if (!specifier.startsWith(".") && !specifier.startsWith("@bark/")) continue
-			const target = relative(
-				process.cwd(),
-				Bun.resolveSync(specifier, resolve(dirname(file))),
-			).replaceAll("\\", "/")
-			const to = layer(target)
-			if (
-				to === from ||
-				to === "protocol" ||
-				(to === "app-directory" && !shared.has(from)) ||
-				(to && allowed.get(from.split("/")[0] ?? from)?.includes(to))
-			)
-				continue
-			errors.push(file + " imports " + target)
-		}
-	}
-}
+const BROWSER_FACADE = "apps/shell/src/browser.ts"
+/**
+ * Strict topological order of the Effect services that compose `apps/shell/src/browser.ts`.
+ * A browser service may only import services with a strictly smaller rank, and no non-test file
+ * outside this ranked graph may import an internal browser service.
+ */
+const browserServiceRank = new Map<string, number>([
+	["apps/shell/src/browser/BrowserRuntime.ts", 0],
+	["apps/shell/src/browser/BrowserPrefs.ts", 1],
+	["apps/shell/src/browser/WindowChrome.ts", 2],
+	["apps/shell/src/browser/ProfileRegistry.ts", 3],
+	["apps/shell/src/browser/TabStore.ts", 4],
+	["apps/shell/src/browser/PageLifecycle.ts", 5],
+	["apps/shell/src/browser/SecondaryWindows.ts", 6],
+	["apps/shell/src/browser/SiteControls.ts", 7],
+	["apps/shell/src/browser/ExtensionsAndMods.ts", 7],
+	["apps/shell/src/browser/HistoryAndAgent.ts", 8],
+	["apps/shell/src/browser/StateProjection.ts", 9],
+	["apps/shell/src/browser/CommandDispatcher.ts", 10],
+	[BROWSER_FACADE, 11],
+])
 
-// Swift modules are compiled separately on the Mac. Also catch a direct framework import on Linux.
-const swiftImport =
-	/^\s*(?:(?:@\w+|public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/gm
-for (const root of ["apps/ui/native/rune", "apps/shell/native"]) {
-	for await (const name of new Bun.Glob("**/*.swift").scan(root)) {
-		const file = root + "/" + name.replaceAll("\\", "/")
-		if (file === "apps/shell/native/macos/Compose.swift") continue
-		const desktop = file.startsWith("apps/shell/native/macos/")
-		const renderer = root === "apps/ui/native/rune"
-		const source = await Bun.file(file).text()
-		for (const [, module] of source.matchAll(swiftImport)) {
-			// The desktop, engine and renderer each compile against BarkHost alone.
-			if (
-				(module === "WebKit" && (desktop || renderer)) ||
-				(module?.startsWith("Bark") && (module !== "BarkHost" || name === "macos/Host.swift"))
-			)
-				errors.push(file + " imports " + module)
-		}
-	}
-}
-if (errors.length) throw new Error("Host boundary violations\n" + errors.join("\n"))
-console.log("Browser, renderer and page engine imports checked")
-
-/** The reducer and saved tab formats must work outside the shell, without a native host. */
-const state = await Bun.build({
-	entrypoints: ["packages/browser-state/src/store.ts", "packages/browser-state/src/layout-prefs.ts"],
-	target: "browser",
-	write: false,
-	plugins: [
-		{
-			name: "state-boundary",
-			setup(build) {
-				build.onResolve({ filter: /^(node:|@bark\/(engine|shell|ui)\b|.*\/apps\/)/ }, (args) => {
-					throw new Error(args.importer + " depends on a host through " + args.path)
-				})
-			},
+const collectImports = (
+	file: string,
+	source: string,
+	extra: Iterable<string> = [],
+): { readonly imports: Set<string>; readonly errors: Array<string> } => {
+	const parsed = parseSync(file, source)
+	if (parsed.errors.length) throw new AggregateError(parsed.errors, file)
+	const errors: Array<string> = []
+	const imports = new Set<string>([
+		...parsed.module.staticImports.map((entry) => entry.moduleRequest.value),
+		...parsed.module.staticExports.flatMap(({ entries }) =>
+			entries.flatMap(({ moduleRequest }) => (moduleRequest ? [moduleRequest.value] : [])),
+		),
+		...extra,
+	])
+	// The bundler drops inline import types. Reject computed paths that cannot be checked.
+	new Visitor({
+		TSImportType: ({ source }) => {
+			if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
+			else errors.push(file + " has an unresolved type import")
 		},
-	],
-})
-if (!state.success) throw new AggregateError(state.logs)
-console.log("Browser state built without a native host")
+		ImportExpression: ({ source }) => {
+			if (source.type === "Literal" && typeof source.value === "string") imports.add(source.value)
+			else errors.push(file + " has a computed import")
+		},
+	}).visit(parsed.program)
+	return { imports, errors }
+}
+
+export const checkBrowserServiceImport = (file: string, target: string): string | undefined => {
+	const fromRank = browserServiceRank.get(file)
+	const toRank = browserServiceRank.get(target)
+	if (fromRank !== undefined && toRank !== undefined && toRank >= fromRank) {
+		return file + " violates browser service DAG by importing " + target
+	}
+	if (fromRank === undefined && toRank !== undefined) {
+		if (target !== BROWSER_FACADE) {
+			return file + " imports internal browser service " + target
+		}
+		if (file.startsWith("apps/shell/src/browser/")) {
+			return file + " helper imports browser facade " + target
+		}
+	}
+	return undefined
+}
+
+export const checkBrowserServiceSource = (
+	file: string,
+	source: string,
+	resolveTarget: (specifier: string, file: string) => string,
+): Array<string> => {
+	const { imports, errors } = collectImports(file, source)
+	for (const specifier of imports) {
+		if (!specifier.startsWith(".") && !specifier.startsWith("@bark/")) continue
+		const violation = checkBrowserServiceImport(file, resolveTarget(specifier, file))
+		if (violation) errors.push(violation)
+	}
+	return errors
+}
+
+if (import.meta.main) {
+	const errors: Array<string> = []
+	const scan = new Bun.Transpiler({ loader: "ts" })
+	for (const root of roots) {
+		for await (const name of new Bun.Glob("**/*.ts").scan(root)) {
+			if (name.endsWith(".test.ts")) continue
+			const file = root + "/" + name.replaceAll("\\", "/")
+			const from = layer(file)
+			if (!from) continue
+			const source = await Bun.file(file).text()
+			const collected = collectImports(
+				file,
+				source,
+				scan.scanImports(source).map((entry) => entry.path),
+			)
+			errors.push(...collected.errors)
+			for (const specifier of collected.imports) {
+				if (
+					from !== "entry" &&
+					(specifier === "electron" ||
+						(shared.has(from) &&
+							(isBuiltin(specifier) ||
+								/^(?:bun(?:$|:)|@effect\/platform-(?:node|bun)(?:$|[-/]))/.test(specifier))))
+				) {
+					errors.push(file + " imports " + specifier)
+					continue
+				}
+				if (!specifier.startsWith(".") && !specifier.startsWith("@bark/")) continue
+				const target = relative(
+					process.cwd(),
+					Bun.resolveSync(specifier, resolve(dirname(file))),
+				).replaceAll("\\", "/")
+				const serviceError = checkBrowserServiceImport(file, target)
+				if (serviceError) {
+					errors.push(serviceError)
+					continue
+				}
+				if (from === "entry") continue
+				const to = layer(target)
+				if (
+					to === from ||
+					to === "protocol" ||
+					(to === "app-directory" && !shared.has(from)) ||
+					(to && allowed.get(from.split("/")[0] ?? from)?.includes(to))
+				)
+					continue
+				errors.push(file + " imports " + target)
+			}
+		}
+	}
+
+	// Swift modules are compiled separately on the Mac. Also catch a direct framework import on Linux.
+	const swiftImport =
+		/^\s*(?:(?:@\w+|public|internal|private|fileprivate|package)\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(\w+)/gm
+	for (const root of ["apps/ui/native/rune", "apps/shell/native"]) {
+		for await (const name of new Bun.Glob("**/*.swift").scan(root)) {
+			const file = root + "/" + name.replaceAll("\\", "/")
+			if (file === "apps/shell/native/macos/Compose.swift") continue
+			const desktop = file.startsWith("apps/shell/native/macos/")
+			const renderer = root === "apps/ui/native/rune"
+			const source = await Bun.file(file).text()
+			for (const [, module] of source.matchAll(swiftImport)) {
+				// The desktop, engine and renderer each compile against BarkHost alone.
+				if (
+					(module === "WebKit" && (desktop || renderer)) ||
+					(module?.startsWith("Bark") && (module !== "BarkHost" || name === "macos/Host.swift"))
+				)
+					errors.push(file + " imports " + module)
+			}
+		}
+	}
+	if (errors.length) throw new Error("Host boundary violations\n" + errors.join("\n"))
+	console.log("Browser, renderer and page engine imports checked")
+
+	/** The reducer and saved tab formats must work outside the shell, without a native host. */
+	const state = await Bun.build({
+		entrypoints: ["packages/browser-state/src/store.ts", "packages/browser-state/src/layout-prefs.ts"],
+		target: "browser",
+		write: false,
+		plugins: [
+			{
+				name: "state-boundary",
+				setup(build) {
+					build.onResolve({ filter: /^(node:|@bark\/(engine|shell|ui)\b|.*\/apps\/)/ }, (args) => {
+						throw new Error(args.importer + " depends on a host through " + args.path)
+					})
+				},
+			},
+		],
+	})
+	if (!state.success) throw new AggregateError(state.logs)
+	console.log("Browser state built without a native host")
+}
