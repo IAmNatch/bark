@@ -24,8 +24,6 @@ import { Data, Effect, FiberSet, FileSystem, Layer, Schedule, Stream } from "eff
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { makeTimer } from "../timers.ts"
-import { nativeBinary } from "./bundle.ts"
-import { HANDOFF_DIR, HELD_FILE } from "./handoff.ts"
 import {
 	designatedRequirementOf,
 	feedUrlOf,
@@ -48,6 +46,13 @@ const FAILURE_SHOWN = "12 seconds"
 const FEED_TIMEOUT = "30 seconds"
 /** Where updates are downloaded and unpacked before they install. */
 const UPDATES_DIR = join(homedir(), "Library", "Caches", "dev.bark.browser", "Updates")
+/**
+ * Where Restart to Update keeps the window's last frame (`Handoff.swift`), for the stand-in that shows it
+ * as the apps swap and the new Bark that opens behind it (`RuneHandoff`).
+ */
+export const HANDOFF_DIR = join(homedir(), "Library", "Caches", "dev.bark.browser", "Handoff")
+/** What the stand-in writes in `HANDOFF_DIR` once it is on screen, and goes once its file does. */
+const HELD_FILE = "held"
 
 /** How long, in tenths of a second, the installer waits for what Bark started once Bark has gone. */
 const CHILDREN_WAIT = 100
@@ -371,10 +376,14 @@ export const MacUpdater = Layer.effect(
 							if (installing)
 								return yield* fs.remove(HANDOFF_DIR, { recursive: true, force: true })
 							// Apart from Bark, which it outlives; it is the shown frame's until the new Bark has drawn.
-							const holding = spawn(nativeBinary, ["--hold", HANDOFF_DIR], {
-								detached: true,
-								stdio: "ignore",
-							})
+							const holding = spawn(
+								join(app, "Contents", "MacOS", "bark-rune"),
+								["--hold", HANDOFF_DIR],
+								{
+									detached: true,
+									stdio: "ignore",
+								},
+							)
 							holding.on("error", dropStandIn)
 							holding.unref()
 							standIn = holding.pid
