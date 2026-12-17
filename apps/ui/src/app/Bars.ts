@@ -28,6 +28,7 @@ import {
 } from "./def.ts"
 import { ModStrip } from "./Widget.ts"
 import { NativeClass } from "../native-contract.ts"
+import { ariaFlag } from "../aria.ts"
 
 const IconButton = (h: H, glyph: Parameters<typeof Icon>[1], label: string, message: AppMessage) =>
 	h.button
@@ -178,7 +179,7 @@ export const NavButtons = (h: H, browser: BrowserState | null) => {
 			"sidebar",
 			browser?.sidebarVisible === false ? "Show Sidebar" : "Hide Sidebar",
 			AppMessage.ClickedToggleSidebar(),
-		).attr("aria-expanded", String(browser?.sidebarVisible !== false)),
+		).attr("aria-expanded", ariaFlag(browser?.sidebarVisible !== false)),
 		IconButton(h, "back", "Back", AppMessage.ClickedBack()).disabled(tab?.canGoBack !== true),
 		IconButton(h, "forward", "Forward", AppMessage.ClickedForward()).disabled(tab?.canGoForward !== true),
 	]
@@ -308,7 +309,7 @@ const SiteControlsOpener = (h: H, controlling: boolean) =>
 		.class(NativeClass.addressButton, "site-controls-button", controlling && "active")
 		.attrs({
 			"aria-label": "Site Controls",
-			"aria-expanded": String(controlling),
+			"aria-expanded": ariaFlag(controlling),
 			title: "Site Controls",
 		})
 		.on("click", AppMessage.ClickedSiteControls())

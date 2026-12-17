@@ -44,6 +44,7 @@ import {
 	shownTheme,
 } from "./theme.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 const isNativeControl = Schema.is(
 	Schema.Struct({
@@ -179,7 +180,7 @@ const Modes = (h: H, mode: ThemeMode) =>
 					.attrs({
 						"aria-label": each.label,
 						title: each.label,
-						"aria-pressed": String(mode === each.mode),
+						"aria-pressed": ariaFlag(mode === each.mode),
 					})
 					.on("click", ThemeEditorMessage.ClickedMode({ mode: each.mode }))
 					.children(Icon(h, each.glyph)),
@@ -276,7 +277,7 @@ const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 				"data-color": blendedColors(backdrop)[0],
 				title: theme.name,
 				"aria-label": theme.name,
-				"aria-pressed": String(selected),
+				"aria-pressed": ariaFlag(selected),
 			})
 			.on("click", ThemeEditorMessage.ClickedTheme({ id: theme.id })),
 		theme.origin !== "Preset" &&

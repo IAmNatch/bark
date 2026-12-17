@@ -4,15 +4,14 @@ import { Locator } from "@effect/ui/testing"
 import { CONTENT_INSET, FLOATING_BESIDE_WAIT_MS, FLOATING_RELEASE_WAIT_MS, pageTopOf } from "@bark/protocol"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
-import { publish, withBrowserPlay } from "./test-browser-play.ts"
+import { publish, publishUntil, withBrowserPlay } from "./test-browser-play.ts"
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 /** The part whose classes include `name`. */
-const classed = (name: string): Locator.Locator => ({
-	description: "." + name,
-	all: (root) =>
+const classed = (name: string): Locator.Locator =>
+	Locator.make("." + name, (root) =>
 		Locator.elements(root).filter((node) => node.attrs?.class?.split(" ").includes(name) === true),
-})
+	)
 const zone = classed
 const sidebar = Locator.tag("aside")
 
@@ -30,8 +29,8 @@ it("brings the hidden sidebar out over the page once the pointer rests at the wi
 			yield* hideSidebar(app)
 			expect(browser.state().sidebarVisible).toBe(false)
 			yield* app.expect(sidebar).toHaveAttribute("class", "sidebar")
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(80)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -48,9 +47,9 @@ it("shows nothing when the pointer only brushes the edge", () =>
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(80)
-			yield* app.fire(zone("edge-strip"), "mouseleave", { x: 40, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerleave", { x: 40, y: 200 })
 			yield* TestClock.adjust(500)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -61,13 +60,13 @@ it("brings the sidebar out when the pointer leaves through the window's edge, no
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-window"), "mouseleave", { x: 300, y: 0 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerleave", { x: 300, y: 0 })
 			yield* TestClock.adjust(500)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-window"), "mouseleave", { x: 0, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerleave", { x: 0, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -78,18 +77,18 @@ it("slides the sidebar away once the pointer is well past it, and keeps it while
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
-			yield* app.fire(zone("edge-strip"), "mouseleave", { x: 100, y: 200 })
-			yield* app.fire(sidebar, "mouseenter", { x: 100, y: 200 })
-			yield* app.fire(sidebar, "mouseleave", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-slack"), "mouseenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerleave", { x: 100, y: 200 })
+			yield* app.fire(sidebar, "pointerenter", { x: 100, y: 200 })
+			yield* app.fire(sidebar, "pointerleave", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-slack"), "pointerenter", { x: 300, y: 200 })
 			yield* TestClock.adjust(500)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
-			yield* app.fire(zone("edge-slack"), "mouseleave", { x: 600, y: 200 })
+			yield* app.fire(zone("edge-slack"), "pointerleave", { x: 600, y: 200 })
 			yield* TestClock.adjust(200)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -101,10 +100,10 @@ it("slides the sidebar away when the pointer leaves the strip straight for the p
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			// Gone before the sidebar, or the slack, could hear it.
-			yield* app.fire(zone("edge-strip"), "mouseleave", { x: 600, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerleave", { x: 600, y: 200 })
 			yield* TestClock.adjust(200)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -115,20 +114,18 @@ it("keeps the sidebar out while a surface opened from it is up", () =>
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			yield* app.click(button("Downloads"))
 			yield* publish
 			expect(browser.state().overlay).not.toBeNull()
-			yield* app.fire(sidebar, "mouseleave", { x: 600, y: 200 })
+			yield* app.fire(sidebar, "pointerleave", { x: 600, y: 200 })
 			yield* TestClock.adjust(500)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
 			yield* app.click(button("Downloads"))
-			yield* TestClock.adjust(500)
-			yield* publish
-			expect(browser.state().overlay).toBeNull()
+			yield* publishUntil("Downloads closed", () => browser.state().overlay === null)
 			// It waits a moment for the pointer, which the surface had, to turn up over it again.
 			expect(browser.state().sidebarFloating).toBe(true)
 			yield* TestClock.adjust(FLOATING_RELEASE_WAIT_MS)
@@ -141,17 +138,17 @@ it("keeps the sidebar out under a still pointer when a menu opened from it close
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
-			yield* app.fire(sidebar, "mouseenter", { x: 150, y: 200 })
+			yield* app.fire(sidebar, "pointerenter", { x: 150, y: 200 })
 			yield* app.click(button("Downloads"))
 			yield* publish
 			expect(browser.state().overlay).not.toBeNull()
 			// The surface takes the pointer over the sidebar: Rune's view hears it leave the window there.
-			yield* app.fire(sidebar, "mouseleave", { x: 150, y: 200 })
-			yield* app.fire(zone("edge-window"), "mouseleave", { x: 150, y: 200 })
+			yield* app.fire(sidebar, "pointerleave", { x: 150, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerleave", { x: 150, y: 200 })
 			yield* app.click(button("Downloads"))
 			yield* publish
 			expect(browser.state().overlay).toBeNull()
@@ -160,7 +157,7 @@ it("keeps the sidebar out under a still pointer when a menu opened from it close
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
 			// Moved off over the page, Rune hears it come back into the window there, and it goes.
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 700, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 700, y: 200 })
 			yield* TestClock.adjust(200)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -172,8 +169,8 @@ it("lets the sidebar go a while after the pointer left through the window's edge
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
 			// Bark on the right half of the screen, an editor on the left: the pointer passes out through the edge.
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-window"), "mouseleave", { x: 0, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerleave", { x: 0, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -181,12 +178,12 @@ it("lets the sidebar go a while after the pointer left through the window's edge
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
 			// Out over the page, then gone through the edge.
-			yield* app.fire(zone("edge-window"), "mouseenter", { x: 300, y: 200 })
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerenter", { x: 300, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
-			yield* app.fire(zone("edge-window"), "mouseleave", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-window"), "pointerleave", { x: 2, y: 200 })
 			yield* TestClock.adjust(FLOATING_BESIDE_WAIT_MS + 200)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -201,7 +198,7 @@ it("lets the sidebar go when the window stops being key, and brings nothing out 
 			memory.emit({ _tag: "Key", id: win.id, active: true })
 			yield* publish
 			expect(browser.state().windowKey).toBe(true)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -213,8 +210,8 @@ it("lets the sidebar go when the window stops being key, and brings nothing out 
 			expect(browser.state().windowKey).toBe(false)
 			expect(browser.state().sidebarFloating).toBe(false)
 			// Rune's view hears the pointer over the inactive window all the same.
-			yield* app.fire(zone("edge-strip"), "mouseleave", { x: 40, y: 200 })
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerleave", { x: 40, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(500)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(false)
@@ -230,7 +227,7 @@ it("doesn't bring the sidebar out over a page in its own full screen, and takes 
 			const page = memory.commands.find(
 				(c) => c.op === "navigate" && c.url === "https://video.example/",
 			)!
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -251,7 +248,7 @@ it("doesn't bring the sidebar out over a page in its own full screen, and takes 
 			memory.emit({ _tag: "FullScreen", id: page.id, value: false })
 			yield* publish
 			expect(browser.state().pageFullScreen).toBe(false)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -262,7 +259,7 @@ it("docks the floating sidebar when it is shown again", () =>
 	withBrowserPlay(({ app }, browser) =>
 		Effect.gen(function* () {
 			yield* hideSidebar(app)
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)
@@ -302,7 +299,7 @@ it("fills the full screen with the page, square, while the sidebar is hidden, an
 					? 0
 					: pageTopOf(browser.state().addressBar)
 			expect(placed()).toMatchObject({ rect: { x: 0, y: top, width: 1440, height: 900 - top } })
-			yield* app.fire(zone("edge-strip"), "mouseenter", { x: 2, y: 200 })
+			yield* app.fire(zone("edge-strip"), "pointerenter", { x: 2, y: 200 })
 			yield* TestClock.adjust(140)
 			yield* publish
 			expect(browser.state().sidebarFloating).toBe(true)

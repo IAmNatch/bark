@@ -135,7 +135,9 @@ it("routes window shortcuts to the displayed tab and toggles the sidebar from bo
 			yield* app.click(button("Hide Sidebar"))
 			yield* publish
 			expect(browser.state().sidebarVisible).toBe(false)
-			yield* app.click(button("Show Sidebar"))
+			// Hidden, the sidebar and the toggle in its top row are inert: ⌘S brings it back.
+			yield* app.expect(button("Show Sidebar")).toBeAbsent()
+			memory.emit({ _tag: "Shortcut", id: win.id, key: "⌘S" })
 			yield* publish
 			expect(browser.state().sidebarVisible).toBe(true)
 			yield* app.expect(button("Hide Sidebar")).toHaveAttribute("aria-expanded", "true")

@@ -41,7 +41,7 @@ it("previews a collapsed folder after a rest on its header, searches it, and ope
 			capture("preview-0-collapsed")
 			// The native host sends the header's place with the pointer's arrival, as it does for an anchor.
 			expect(shell.nodes.get(header)?.attrs.anchor).toBe("1")
-			expect(shell.input({ id: header, kind: "mouseenter", rect: [8, 127, 244, 36] })).toBe(true)
+			expect(shell.input({ id: header, kind: "pointerenter", rect: [8, 127, 244, 36] })).toBe(true)
 			yield* Effect.sleep(`${PREVIEW.hoverMs + 100} millis`)
 			yield* waitForPatch(() => expect(browser.state().overlay?._tag).toBe("FolderPreview"))
 			const rows = () =>
@@ -97,7 +97,7 @@ it("lets presses on the header through the overlay, so a folder is dragged from 
 				return found.id
 			})
 			const rect = [8, 127, 244, 36] as const
-			expect(shell.input({ id: header, kind: "mouseenter", rect: [...rect] })).toBe(true)
+			expect(shell.input({ id: header, kind: "pointerenter", rect: [...rect] })).toBe(true)
 			yield* Effect.sleep(`${PREVIEW.hoverMs + 100} millis`)
 			yield* waitForPatch(() => expect(browser.state().overlay?._tag).toBe("FolderPreview"))
 			// The overlay takes the pointer, but for the header's own rectangle, which stays the sidebar's.

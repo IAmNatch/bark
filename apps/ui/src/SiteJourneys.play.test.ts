@@ -23,7 +23,7 @@ it("saves a Boost for its host, restores hidden elements and deletes it without 
 		Effect.gen(function* () {
 			const visit = (url: string) =>
 				Effect.gen(function* () {
-					yield* play.keydown("document", "Escape")
+					yield* play.press("Escape")
 					yield* publish
 					yield* openControls(browser, url)
 				})
@@ -85,7 +85,7 @@ it("dismisses only the menu above Site Controls and shares the current URL at th
 				yield* publish
 				expect(browser.state().menu).toMatchObject({ label: "More Site Controls", x: 50, y: 71 })
 				yield* play.expect(Locator.text("Reload Without Cache")).toExist()
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* TestClock.adjust(MENU_EXIT_MS)
 				expect(browser.state().menu).toBeNull()

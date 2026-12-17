@@ -41,14 +41,14 @@ it("skips disabled rows, opens a submenu and commits the highlighted profile", (
 			yield* shell.state(menu(1))
 			const move = HtmlLocator.role("menuitem", { name: "Move to Profile" })
 			yield* play.expect(move).toHaveAttribute("aria-expanded", "false")
-			yield* play.keydown("document", "ArrowDown")
-			yield* play.keydown("document", "ArrowRight")
+			yield* play.press("ArrowDown")
+			yield* play.press("ArrowRight")
 			yield* play.expect(move).toHaveAttribute("aria-expanded", "true")
 			yield* play
 				.expect(HtmlLocator.role("menuitemradio", { name: "Personal" }))
 				.toHaveAttribute("aria-checked", "true")
-			yield* play.keydown("document", "ArrowDown")
-			yield* play.keydown("document", "Enter")
+			yield* play.press("ArrowDown")
+			yield* play.press("Enter")
 			expect(shell.sent).toEqual([{ _tag: "ChooseMenuItem", menu: 1, item: 3 }])
 		}),
 	))
@@ -63,7 +63,7 @@ it("discards the open submenu when a different menu replaces it", () =>
 			yield* play.expect(work).toExist()
 			yield* shell.state(menu(8))
 			yield* play.expect(work).toBeAbsent()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(shell.sent).toEqual([{ _tag: "DismissMenu", menu: 8 }])
 		}),
 	))
@@ -84,7 +84,7 @@ it("keeps a replacement Peek open past the old exit and promotes it to a tab", (
 		Effect.gen(function* () {
 			const { play, shell } = yield* mountOverlay
 			yield* shell.state(peek("First"))
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* shell.state(testBrowser)
 			yield* TestHost.settle
 			yield* shell.state(peek("Second"))
@@ -129,7 +129,7 @@ it("dismisses a permission prompt before it arms and ignores its delayed timer",
 		Effect.gen(function* () {
 			const { play, shell } = yield* mountOverlay
 			yield* shell.state(request)
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* shell.state(testBrowser)
 			yield* TestHost.settle
 			yield* TestClock.adjust(500)
@@ -149,13 +149,13 @@ it("gives Escape to the menu over Downloads and keeps the bucket open through me
 				overlay: { _tag: "Downloads", expanded: true, anchor: null },
 			}
 			yield* shell.state({ ...bucket, menu: menu(9).menu })
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* shell.state(bucket)
 			yield* TestHost.settle
 			yield* TestClock.adjust(MENU_EXIT_MS)
 			yield* play.expect(HtmlLocator.role("dialog", { name: "Downloads" })).toExist()
 			expect(shell.sent).toEqual([{ _tag: "DismissMenu", menu: 9 }])
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(shell.sent.at(-1)).toEqual({ _tag: "CloseOverlay" })
 		}),
 	))

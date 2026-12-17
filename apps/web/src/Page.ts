@@ -475,7 +475,7 @@ const PlatformPicker = PageDef.fragment((h, platform: Platform, detected: Platfo
 				h.button
 					.key(each)
 					.class("platform", each === platform && "chosen")
-					.attrs({ type: "button", "aria-pressed": String(each === platform) })
+					.attrs({ type: "button", "aria-pressed": each === platform ? "true" : "false" })
 					.on("click", PageMessage.ClickedPlatform({ platform: each }))
 					.children(
 						Icon(h, glyphOf(each)),

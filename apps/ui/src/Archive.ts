@@ -36,6 +36,7 @@ import {
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
 import { palettePart } from "./palette-part.ts"
+import { ariaFlag } from "./aria.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -98,8 +99,8 @@ const ArchiveRow = (h: H, tab: ArchivedTab, at: number, model: ArchiveModel) =>
 	h.li
 		.ref(Row.at(String(at)))
 		.attrs(palettePart("palette-row", { "archive-row": true, highlighted: at === model.highlighted }))
-		.attrs({ id: `archive-row-${at}`, role: "option", "aria-selected": String(at === model.highlighted) })
-		.on("mouseenter", ({ x, y }) => ArchiveMessage.HoveredRow({ index: at, at: { x, y } }))
+		.attrs({ id: `archive-row-${at}`, role: "option", "aria-selected": ariaFlag(at === model.highlighted) })
+		.on("pointerenter", ({ x, y }) => ArchiveMessage.HoveredRow({ index: at, at: { x, y } }))
 		.on("click", ArchiveMessage.ClickedRow({ id: tab.id }))
 		.children(
 			Favicon(h, tab),

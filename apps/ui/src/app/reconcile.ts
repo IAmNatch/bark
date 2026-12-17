@@ -16,7 +16,7 @@ export const sameProfile = (before: BrowserState | null, state: BrowserState) =>
 export const endedSplitDrop = (before: BrowserState | null, state: BrowserState) =>
 	hasOverlay(before, "SplitDrop") && !hasOverlay(state, "SplitDrop") && sameProfile(before, state)
 
-/** The way back to a pinned page goes with the page it led from, its `mouseleave` with it. */
+/** The way back to a pinned page goes with the page it led from, its `pointerleave` with it. */
 export const keptPinHover = (pinHover: TabId | null, state: BrowserState) =>
 	pinHover !== null &&
 	state.renamingTab !== pinHover &&

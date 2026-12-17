@@ -107,7 +107,7 @@ it("asks before opening a page whose Widevine failed in WebKit, and moves nothin
 					"the page back in Chromium",
 					() => engineOf(browser.state()) === "Chromium",
 				)
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* TestClock.adjust(1000)
 				yield* publish
 				say(browser, chromium, tab, refused("https://films.example"))
@@ -468,7 +468,7 @@ it("names the extensions that won't run in WebKit, and offers a mixed site this 
 			// Now button, asks no more. Neither opens anything, so both are taken before the buttons are armed.
 			yield* play.expect(button("Not Now")).toHaveAttribute("disabled")
 			yield* play.click(Locator.attr("class", "site-backdrop"))
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(shell.sent).toEqual([
 				{ _tag: "AnswerEnginePrompt", id: EnginePromptId.make("1"), answer: "Dismiss" },
 				{ _tag: "AnswerEnginePrompt", id: EnginePromptId.make("1"), answer: "NotNow" },

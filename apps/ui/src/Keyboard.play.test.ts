@@ -86,7 +86,7 @@ it("switches to the most recent tab with a tap of ⌃⇥ and goes further back w
 			yield* TestClock.adjust(200)
 			yield* publish
 			yield* play.expect(card("second.example")).toHaveAttribute("aria-selected", "true")
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			yield* play.expect(switcher).toBeAbsent()
 			release()

@@ -36,7 +36,7 @@ it("imports only the chosen bookmarks on first launch and opens the sidebar with
 	withBrowserPlay(
 		({ app, play }, browser) =>
 			Effect.gen(function* () {
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publishUntil(
 					"the Chrome profile",
 					() => browser.state().chromiumImport?._tag === "Ready",

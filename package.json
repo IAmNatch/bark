@@ -18,8 +18,8 @@
 		],
 		"catalogs": {
 			"effect": {
-				"effect": "4.1.6",
-				"@effect/platform-node": "4.1.6"
+				"effect": "4.2.0",
+				"@effect/platform-node": "4.2.0"
 			},
 			"tooling": {
 				"typescript": "^7.0.2"

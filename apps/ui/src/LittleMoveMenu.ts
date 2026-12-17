@@ -67,7 +67,7 @@ const Row = (h: H, profile: Profile, index: number, highlighted: boolean) =>
 		.key(profile.id)
 		.class("little-move-row", highlighted && "highlighted")
 		.attrs({ type: "button", role: "menuitem" })
-		.on("mouseenter", LittleMoveMessage.HoveredRow({ index }))
+		.on("pointerenter", LittleMoveMessage.HoveredRow({ index }))
 		.on("click", LittleMoveMessage.ClickedRow({ profile: profile.id }))
 		.children(
 			h.span.class("little-move-tile").attr("aria-hidden", "true").children(firstGlyph(profile.name)),

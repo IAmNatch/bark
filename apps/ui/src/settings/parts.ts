@@ -17,6 +17,7 @@ import { type Glyph, Icon } from "../Icon.ts"
 import { nativeAttributes } from "../native-contract.ts"
 import { RadioButton } from "../SheetControls.ts"
 import { settingsPart } from "./part.ts"
+import { ariaFlag } from "../aria.ts"
 
 /**
  * The scrolling column a page's groups sit in. The sheet draws one per page, and a page that is a component of
@@ -55,7 +56,7 @@ export const Switch = <M>(h: Html.H<M>, label: string, on: boolean, message: M, 
 		.disabled(disabled)
 		.attrs(settingsPart("settings-switch", { on }))
 		.attrs(nativeAttributes({ glidingSwitch: true }))
-		.attrs({ role: "switch", "aria-checked": String(on), "aria-label": label })
+		.attrs({ role: "switch", "aria-checked": ariaFlag(on), "aria-label": label })
 		.on("click", message)
 		.children(
 			h.span.attrs(settingsPart("settings-switch-knob")).attrs(nativeAttributes({ glidingKnob: true })),

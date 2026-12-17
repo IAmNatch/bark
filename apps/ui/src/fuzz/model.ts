@@ -82,10 +82,8 @@ const controlsIn = (root: TestHost.TestNode) =>
 	})
 
 /** A locator for one node already found, which a Play step needs. */
-const exactly = (node: Locator.Node, description: string): Locator.Locator => ({
-	description,
-	all: () => [node] as never,
-})
+const exactly = (node: Locator.Node, description: string): Locator.Locator =>
+	Locator.make(description, () => [node] as never)
 
 /** Text as an address carries it: a lone surrogate, which no address can hold, as U+FFFD. */
 const encoded = (text: string) =>
@@ -489,7 +487,7 @@ export const runModel = ({ flush, steps: actions }: Run) => {
 							const details = { shift, meta }
 							return doc === "Overlay" && browser.state().overlay?._tag === "Palette"
 								? interact(play.keydown(field, key, details))
-								: interact(target.keydown("document", key, details), target)
+								: interact(target.press(key, details), target)
 						},
 						HostSignal: ({ signal }) =>
 							Match.value(signal).pipe(
@@ -504,7 +502,7 @@ export const runModel = ({ flush, steps: actions }: Run) => {
 						Enter: () =>
 							browser.state().overlay?._tag === "Palette"
 								? interact(play.keydown(field, "Enter"))
-								: interact(play.keydown("document", "Enter")),
+								: interact(play.press("Enter")),
 						Escape: () =>
 							Effect.gen(function* () {
 								const overlay = browser.state().overlay
@@ -523,7 +521,7 @@ export const runModel = ({ flush, steps: actions }: Run) => {
 										ownerOf(page.id).emit({ _tag: "KeyDown", id: page.id, key: "Escape" })
 									return
 								}
-								yield* interact(play.keydown("document", "Escape"))
+								yield* interact(play.press("Escape"))
 							}),
 						PageEscape: () =>
 							Effect.sync(() => {
