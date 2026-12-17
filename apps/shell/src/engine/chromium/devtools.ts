@@ -6,7 +6,8 @@
  *
  * - A command is an `agent` request, `protocol`, with its method, its parameters as JSON, and the session
  *   it is for: none for the page's own, or one Chromium gave a frame or a popup (`Target.attachedToTarget`).
- *   Its answer is Chromium's, and an error Chromium's words for it.
+ *   Its answer is Chromium's, decoded as the method's (`DevToolsProtocol.ts`), and an error Chromium's
+ *   words for it.
  * - Attaching is the request `watch`: from then on the page's protocol events come back on the line
  *   (`Protocol`), each with its session, and its dialogs wait for the agent (`Page.javascriptDialogOpening`,
  *   `Page.handleJavaScriptDialog`) instead of showing. Detaching lets go of both, and undoes what agent
@@ -14,7 +15,7 @@
  *   own requests share.
  */
 import { Effect } from "effect"
-import { type DevTools, DevToolsEvent, DevToolsFailed } from "@bark/engine"
+import { decodeDevToolsAnswer, type DevTools, DevToolsEvent, DevToolsFailed } from "@bark/engine"
 import {
 	type AgentFields,
 	type Event,
@@ -69,7 +70,15 @@ export const chromiumDevTools = (
 				// As JSON: the parameters are the protocol's, which the line carries as they are.
 				params: JSON.stringify(params),
 				...(sessionId !== undefined && { session: sessionId }),
-			}),
+			}).pipe(
+				Effect.flatMap((raw) =>
+					decodeDevToolsAnswer(method, raw).pipe(
+						Effect.mapError(
+							() => new DevToolsFailed({ method, message: `Unexpected answer to ${method}` }),
+						),
+					),
+				),
+			),
 		events: bus.stream,
 	}
 

@@ -27,6 +27,7 @@ import type {
 } from "@bark/protocol"
 import { Context, Data, Effect, type Option, Schema, type Scope, Stream } from "effect"
 import type { MenuItem } from "./Desktop.ts"
+import type { DevToolsMethod, DevToolsParams, DevToolsResult } from "./DevToolsProtocol.ts"
 
 /**
  * The engines Bark draws pages with. Which of them a platform has is the platform's to say: macOS has both
@@ -250,17 +251,25 @@ export interface PageHandlers {
  */
 export type PageClose = "Now" | "Unload" | "Ask"
 
-/** The engine's DevTools protocol for a page, where it has one: Chromium's CDP. */
+export * from "./DevToolsProtocol.ts"
+
+/**
+ * The engine's DevTools protocol for a page, where it has one: the commands Bark sends it
+ * (`DevToolsProtocol.ts`), which Chromium passes through and WebKit does with what it has.
+ */
 export interface DevTools {
 	readonly isAttached: () => boolean
 	readonly attach: Effect.Effect<void, DevToolsFailed>
 	readonly detach: () => void
-	// BOUNDARY: the protocol's answer, which callers decode.
-	readonly send: (
-		method: string,
-		params: Readonly<Record<string, unknown>>,
+	/**
+	 * Sends `method`, in a frame's or popup's session or, without one, the page's own; its answer is
+	 * decoded by the engine, and one that is not what the method answers fails.
+	 */
+	readonly send: <M extends DevToolsMethod>(
+		method: M,
+		params: DevToolsParams<M>,
 		sessionId?: string,
-	) => Effect.Effect<unknown, DevToolsFailed>
+	) => Effect.Effect<DevToolsResult<M>, DevToolsFailed>
 	/** The protocol's events, across attaches; ends when the page is destroyed. */
 	readonly events: Stream.Stream<DevToolsEvent>
 }
