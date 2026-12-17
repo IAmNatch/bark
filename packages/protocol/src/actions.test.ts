@@ -396,6 +396,10 @@ describe("actionAvailable", () => {
 		}
 		expect(todayBelow(tabs, [], TabId.make("b")).map((each) => each.id)).toEqual(["c", "d"])
 		expect(todayBelow(tabs, [split], TabId.make("a")).map((each) => each.id)).toEqual(["b", "d"])
+		// A split draws on its earliest Today member's row, so right-clicking its second pane matches the
+		// first, and right-clicking a row below it leaves the split's later pane untouched.
+		expect(todayBelow(tabs, [split], TabId.make("c")).map((each) => each.id)).toEqual(["b", "d"])
+		expect(todayBelow(tabs, [split], TabId.make("b")).map((each) => each.id)).toEqual(["d"])
 		expect(todayBelow(tabs, [], TabId.make("d"))).toEqual([])
 		expect(todayBelow(tabs, [], TabId.make("p"))).toEqual([])
 	})
