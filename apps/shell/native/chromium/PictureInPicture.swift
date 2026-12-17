@@ -1,6 +1,7 @@
 import AppKit
 import BarkHost
 import Darwin
+import IOSurface
 import MachO
 
 // Chromium's videos in Bark's Picture in Picture player (`PictureInPicturePlayer`), in a CEF build with
@@ -14,6 +15,7 @@ private typealias Open = @convention(c) (Int64, Int32, Int32) -> Void
 private typealias Frame = @convention(c) (Int64, UnsafePointer<UInt8>?, Int32, Int32, Int32) -> Void
 private typealias Playback = @convention(c) (Int64, Int32, Double, Double, Double) -> Void
 private typealias Close = @convention(c) (Int64) -> Void
+private typealias Surface = @convention(c) (Int64, UnsafeMutableRawPointer?, Int32, Int32, Int32, Int32) -> Void
 
 /// `bark_pip_command`, once the player is set.
 private var command: Command?
@@ -55,19 +57,37 @@ private let close: Close = { session in
   PictureInPicturePlayer.shared.close(video)
 }
 
-/// The player as `BarkPipPlayer` lays it out: four C functions, in order. Kept for the process.
+/// A frame the GPU wrote into an IOSurface, which the player shows with no copy.
+private let surface: Surface = { session, surface, x, y, width, height in
+  guard let video = videos[session], let surface else { return }
+  // SAFETY: Chromium hands an IOSurfaceRef (`BarkPipPlayer.surface`), alive for the call; the pixel buffer
+  // made of it retains it.
+  let ioSurface = Unmanaged<IOSurfaceRef>.fromOpaque(surface).takeUnretainedValue()
+  PictureInPicturePlayer.shared.show(
+    video, surface: ioSurface,
+    crop: CGRect(x: Int(x), y: Int(y), width: Int(width), height: Int(height)))
+}
+
+/// The player as `BarkPipPlayer` lays it out: its size, then its C functions in order. Kept for the
+/// process. `BARK_PIP_COPY=1` leaves out `surface`, so every frame comes copied into memory.
 private let player: UnsafeMutableRawPointer = {
-  let functions = UnsafeMutableRawPointer.allocate(
-    byteCount: 4 * MemoryLayout<UnsafeRawPointer>.stride, alignment: MemoryLayout<UnsafeRawPointer>.alignment)
-  let each = [
+  let word = MemoryLayout<UnsafeRawPointer>.stride
+  var each = [
     unsafeBitCast(open, to: UnsafeRawPointer.self), unsafeBitCast(frame, to: UnsafeRawPointer.self),
     unsafeBitCast(playback, to: UnsafeRawPointer.self), unsafeBitCast(close, to: UnsafeRawPointer.self),
   ]
-  for (index, function) in each.enumerated() {
-    functions.storeBytes(
-      of: function, toByteOffset: index * MemoryLayout<UnsafeRawPointer>.stride, as: UnsafeRawPointer.self)
+  if ProcessInfo.processInfo.environment["BARK_PIP_COPY"] != "1" {
+    each.append(unsafeBitCast(surface, to: UnsafeRawPointer.self))
   }
-  return functions
+  // `uint32_t size`, padded to the first function's alignment.
+  let size = word + each.count * word
+  let layout = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: word)
+  layout.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+  layout.storeBytes(of: UInt32(size), as: UInt32.self)
+  for (index, function) in each.enumerated() {
+    layout.storeBytes(of: function, toByteOffset: word + index * word, as: UnsafeRawPointer.self)
+  }
+  return layout
 }()
 
 /// The Chromium Embedded Framework this process loaded, which CEF opens on its own (`RTLD_LOCAL`), so its

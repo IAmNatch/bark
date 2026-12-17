@@ -1,9 +1,11 @@
 Bark's Picture in Picture player: a video that enters Picture in Picture plays in the player the embedder
 sets (bark_pip_set_player, in Bark the Mac's own, AVKit's), not Chrome's window. Chrome's window is still
 made and shown, at no opacity and taking no click, so the compositor draws the video's surface; the
-surface's frame sink is captured, as a tab's thumbnail is, and each frame is handed to the player with the
-video's playback, and the player's play, pause, seek, close and back to tab go to the video's controller
-(bark_pip_command). With no player set, Chrome's window is as in Chrome.
+surface's frame sink is captured, as a tab is for tab capture, and each frame is handed to the player with
+the video's playback, and the player's play, pause, seek, close and back to tab go to the video's controller
+(bark_pip_command). A player that takes frames in GPU memory (`surface`) gets the IOSurface the GPU wrote,
+never copied, which is drawn into again only once a few more have come; one that does not gets pixels in
+memory. With no player set, Chrome's window is as in Chrome.
 
 diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
 index 0827decae3..a027352b57 100644
@@ -106,10 +108,10 @@ index 222a5167b5..baa212a917 100644
    // TODO(apacible): Update these bounds when the display the window is on
 diff --git a/chrome/browser/ui/views/overlay/bark_picture_in_picture.h b/chrome/browser/ui/views/overlay/bark_picture_in_picture.h
 new file mode 100644
-index 0000000000..cac86ca142
+index 0000000000..eec018fa74
 --- /dev/null
 +++ b/chrome/browser/ui/views/overlay/bark_picture_in_picture.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,93 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -153,6 +155,9 @@ index 0000000000..cac86ca142
 +// The player. A session is one video in Picture in Picture, from `open` to
 +// `close`, under an id no other session has.
 +typedef struct {
++  // sizeof(BarkPipPlayer) as the embedder built it: a later field it has not
++  // got is taken to be NULL.
++  uint32_t size;
 +  // A video entered Picture in Picture; `width` by `height` is its size.
 +  void (*open)(int64_t session, int32_t width, int32_t height);
 +  // A frame of it: BGRA pixels, premultiplied, `stride` bytes a row. The
@@ -171,10 +176,21 @@ index 0000000000..cac86ca142
 +                   double rate);
 +  // It left Picture in Picture, by the page or by a command.
 +  void (*close)(int64_t session);
++  // A frame of it in GPU memory, which the GPU wrote and nothing copied: an
++  // IOSurfaceRef of BGRA pixels, of which `x`, `y`, `width` by `height` is the
++  // picture. The player retains the surface for as long as it shows it; it is
++  // not drawn into again until the next few frames have come. NULL: every
++  // frame comes as pixels in memory, through `frame`.
++  void (*surface)(int64_t session,
++                  void* io_surface,
++                  int32_t x,
++                  int32_t y,
++                  int32_t width,
++                  int32_t height);
 +} BarkPipPlayer;
 +
-+// Sets the player, copied, for videos that enter Picture in Picture from now
-+// on; NULL puts Chrome's own window back.
++// Sets the player, copied (its first `size` bytes), for videos that enter
++// Picture in Picture from now on; NULL puts Chrome's own window back.
 +__attribute__((visibility("default"))) void bark_pip_set_player(
 +    const BarkPipPlayer* player);
 +
@@ -191,10 +207,10 @@ index 0000000000..cac86ca142
 +#endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_BARK_PICTURE_IN_PICTURE_H_
 diff --git a/chrome/browser/ui/views/overlay/bark_video_overlay_window.h b/chrome/browser/ui/views/overlay/bark_video_overlay_window.h
 new file mode 100644
-index 0000000000..6f058dda9a
+index 0000000000..347d84a3d5
 --- /dev/null
 +++ b/chrome/browser/ui/views/overlay/bark_video_overlay_window.h
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,126 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -206,6 +222,7 @@ index 0000000000..6f058dda9a
 +#include <memory>
 +#include <optional>
 +
++#include "base/containers/circular_deque.h"
 +#include "base/memory/raw_ptr.h"
 +#include "base/memory/weak_ptr.h"
 +#include "components/viz/common/surfaces/surface_id.h"
@@ -293,6 +310,12 @@ index 0000000000..6f058dda9a
 +  void EndSession();
 +  // Captures the surface's frame sink at the video's size.
 +  void Capture();
++  // Hands the player a frame the GPU wrote, with no copy. False: the frame
++  // is not in GPU memory.
++  bool SendSurface(media::mojom::VideoBufferHandlePtr& data,
++                   const gfx::Rect& rect,
++                   mojo::Remote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>&
++                       done);
 +  // Tells the player the video's playback.
 +  void SendPlayback();
 +
@@ -303,6 +326,11 @@ index 0000000000..6f058dda9a
 +  gfx::Size natural_size_;
 +  PlaybackState playback_state_ = kPaused;
 +  std::optional<media_session::MediaPosition> position_;
++  // The callbacks of the frames in GPU memory the player was given last, held
++  // so the capturer draws none of them again while the player may show it.
++  base::circular_deque<
++      mojo::Remote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>>
++      shown_;
 +  // The open session's id, 0 for none.
 +  int64_t session_ = 0;
 +  base::WeakPtrFactory<BarkVideoOverlayWindow> weak_factory_{this};
@@ -311,10 +339,10 @@ index 0000000000..6f058dda9a
 +#endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_BARK_VIDEO_OVERLAY_WINDOW_H_
 diff --git a/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm b/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm
 new file mode 100644
-index 0000000000..f5eab6f238
+index 0000000000..f0dc900cac
 --- /dev/null
 +++ b/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,448 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -323,6 +351,8 @@ index 0000000000..f5eab6f238
 +#import <AppKit/AppKit.h>
 +
 +#include <algorithm>
++#include <cstddef>
++#include <cstring>
 +#include <map>
 +#include <utility>
 +
@@ -339,6 +369,7 @@ index 0000000000..f5eab6f238
 +#include "media/base/video_frame.h"
 +#include "media/capture/mojom/video_capture_buffer.mojom.h"
 +#include "mojo/public/cpp/bindings/remote.h"
++#include "ui/gfx/gpu_memory_buffer_handle.h"
 +#include "ui/gfx/native_ui_types.h"
 +
 +namespace {
@@ -362,6 +393,10 @@ index 0000000000..f5eab6f238
 +constexpr int kMaxFrameSide = 1920;
 +// How often a frame is captured, at most.
 +constexpr int kMaxFrameRate = 60;
++// How many frames in GPU memory the player is given before the first of them
++// is drawn into again: the one it shows, the one coming, and one to spare.
++// The capturer's pool has more.
++constexpr size_t kShownFrames = 3;
 +
 +gfx::Size CaptureSize(const gfx::Size& natural) {
 +  if (natural.IsEmpty()) {
@@ -598,6 +633,7 @@ index 0000000000..f5eab6f238
 +    capturer_->StopAndResetConsumer();
 +    capturer_.reset();
 +  }
++  shown_.clear();
 +  if (session_ == 0) {
 +    return;
 +  }
@@ -630,7 +666,12 @@ index 0000000000..f5eab6f238
 +    capturer_->SetResolutionConstraints(size, size, true);
 +    capturer_->ChangeTarget(
 +        viz::VideoCaptureTarget(surface_id_->frame_sink_id()));
-+    capturer_->Start(this, viz::mojom::BufferFormatPreference::kDefault);
++    // Frames the GPU writes into an IOSurface the player shows as it is, when
++    // the player takes them; pixels in memory otherwise.
++    capturer_->Start(
++        this, Player()->surface
++                  ? viz::mojom::BufferFormatPreference::kPreferMappableSharedImage
++                  : viz::mojom::BufferFormatPreference::kDefault);
 +    return;
 +  }
 +  capturer_->ChangeTarget(
@@ -674,8 +715,19 @@ index 0000000000..f5eab6f238
 +  // use the buffer again.
 +  mojo::Remote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks> done(
 +      std::move(callbacks));
-+  if (session_ == 0 || !Player() || !data->is_read_only_shmem_region() ||
++  if (session_ == 0 || !Player() ||
 +      info->pixel_format != media::PIXEL_FORMAT_ARGB) {
++    return;
++  }
++  if (data->is_gpu_memory_buffer_handle()) {
++    const gfx::Rect rect =
++        gfx::IntersectRects(content_rect, gfx::Rect(info->coded_size));
++    if (!rect.IsEmpty()) {
++      SendSurface(data, rect, done);
++    }
++    return;
++  }
++  if (!data->is_read_only_shmem_region()) {
 +    return;
 +  }
 +  base::ReadOnlySharedMemoryMapping mapping =
@@ -700,12 +752,40 @@ index 0000000000..f5eab6f238
 +                  static_cast<int32_t>(stride));
 +}
 +
-+void bark_pip_set_player(const BarkPipPlayer* player) {
-+  if (player) {
-+    Player() = *player;
-+  } else {
-+    Player().reset();
++bool BarkVideoOverlayWindow::SendSurface(
++    media::mojom::VideoBufferHandlePtr& data,
++    const gfx::Rect& rect,
++    mojo::Remote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>& done) {
++  if (!Player()->surface) {
++    return false;
 +  }
++  const gfx::GpuMemoryBufferHandle& handle =
++      data->get_gpu_memory_buffer_handle();
++  IOSurfaceRef surface = handle.io_surface().get();
++  if (!surface) {
++    return false;
++  }
++  Player()->surface(session_, surface, rect.x(), rect.y(), rect.width(),
++                    rect.height());
++  // Held until a few more have come, so the capturer does not draw into the
++  // surface while the player shows it.
++  shown_.push_back(std::move(done));
++  while (shown_.size() > kShownFrames) {
++    shown_.pop_front();
++  }
++  return true;
++}
++
++void bark_pip_set_player(const BarkPipPlayer* player) {
++  if (!player || player->size < offsetof(BarkPipPlayer, surface)) {
++    Player().reset();
++    return;
++  }
++  // The fields the embedder has; any it was built without are NULL.
++  BarkPipPlayer copy = {};
++  std::memcpy(&copy, player, std::min<size_t>(player->size, sizeof(copy)));
++  copy.size = sizeof(copy);
++  Player() = copy;
 +}
 +
 +void bark_pip_command(int64_t session, int32_t command, double value) {

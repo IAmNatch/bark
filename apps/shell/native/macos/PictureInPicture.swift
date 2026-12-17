@@ -3,6 +3,7 @@ import AppKit
 import CoreImage
 import CoreMedia
 import CoreVideo
+import IOSurface
 
 // Bark's Picture in Picture player: the Mac's own (AVKit's), for a video of any engine. An engine hands it
 // the video's frames and playback, and does what the player asks of the video (`PictureInPictureVideo`);
@@ -141,6 +142,34 @@ public final class PictureInPicturePlayer: NSObject {
       }
     }
     CVPixelBufferUnlockBaseAddress(buffer, [])
+    show(video, buffer)
+  }
+
+  /// A frame of `video` in GPU memory, shown as it is, never copied: `surface` holds BGRA pixels, of which
+  /// `crop` is the picture. The engine draws nothing into it while the player may show it.
+  public func show(_ video: PictureInPictureVideo, surface: IOSurfaceRef, crop: CGRect) {
+    guard video === self.video else { return }
+    var wrapped: Unmanaged<CVPixelBuffer>?
+    guard CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, surface, nil, &wrapped) == kCVReturnSuccess,
+      let buffer = wrapped?.takeRetainedValue()
+    else { return }
+    let width = CGFloat(CVPixelBufferGetWidth(buffer))
+    let height = CGFloat(CVPixelBufferGetHeight(buffer))
+    if crop.width > 0, crop.height > 0, crop.width < width || crop.height < height {
+      // The clean aperture is the picture, from the buffer's centre.
+      let aperture: [CFString: Any] = [
+        kCVImageBufferCleanApertureWidthKey: crop.width,
+        kCVImageBufferCleanApertureHeightKey: crop.height,
+        kCVImageBufferCleanApertureHorizontalOffsetKey: crop.midX - width / 2,
+        kCVImageBufferCleanApertureVerticalOffsetKey: crop.midY - height / 2,
+      ]
+      CVBufferSetAttachment(
+        buffer, kCVImageBufferCleanApertureKey, aperture as CFDictionary, .shouldPropagate)
+    }
+    if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
+      CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, sRGB, .shouldPropagate)
+    }
+    if frames == 0 { say("frames in GPU memory") }
     show(video, buffer)
   }
 
