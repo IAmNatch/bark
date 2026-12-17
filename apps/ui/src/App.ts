@@ -104,6 +104,7 @@ import {
 } from "./app/Bars.ts"
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -510,7 +511,7 @@ const escapedTabName = endTabRename((_model, tab) => tab?.name ?? "")
 const NewButton = (h: H, open: boolean) =>
 	h.button
 		.ref(NewMenuButton)
-		.class("icon-button", "new-button", open && "open")
+		.class("icon-button", NativeClass.newButton, open && "open")
 		.attrs({ "aria-label": "New", "aria-haspopup": "menu", "aria-expanded": String(open) })
 		.on("click", AppMessage.ClickedNew())
 		.children(Icon(h, "plus"))
@@ -589,7 +590,9 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		.children(
 			(favorites.length > 0 || dragging) &&
 				DropZone(
-					h.div.key("favorites").class("favorites-zone", favorites.length === 0 && "empty"),
+					h.div
+						.key("favorites")
+						.class(NativeClass.favoritesZone, favorites.length === 0 && NativeClass.empty),
 					DropSlot.cases.Zone.make({ zone: "Favorite", index: favorites.length }),
 				).children(
 					favorites.length === 0
@@ -615,7 +618,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 				? // The Private profile is not renamed: it says what it is, and its menu closes it.
 					h.div
 						.key("header")
-						.class("profile-header", "private")
+						.class(NativeClass.profileHeader, "private")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
 						.on("drop", ({ data }) => droppedOn(data, topOfPinned))
@@ -630,14 +633,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 						.children(
 							ProfileMark(h, profile),
-							h.span.class("profile-header-name").children(profile.name),
+							h.span.class(NativeClass.profileHeaderName).children(profile.name),
 							h.span.class("private-note").children("Nothing is kept"),
 						)
 				: h.button
 						.key("header")
 						.ref(profileHeaderButton(profile.id))
 						.class(
-							"profile-header",
+							NativeClass.profileHeader,
 							collapsed && "collapsed",
 							collapsed &&
 								takesPin &&
@@ -694,7 +697,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 						.children(
 							ProfileMark(h, profile),
-							h.span.class("profile-header-name").children(profile.name),
+							h.span.class(NativeClass.profileHeaderName).children(profile.name),
 							pinnedRows.length > 0 &&
 								h.span
 									.class("profile-chevron")
@@ -702,7 +705,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						),
 			h.div
 				.key("tabs")
-				.class("tab-scroll")
+				.class(NativeClass.tabScroll)
 				.children(
 					SidebarMods(h, profile.id, mods, "abovePins"),
 					folders.length > 0 &&
@@ -718,7 +721,9 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 					!collapsed &&
 						(pinnedRows.length > 0 || dragging) &&
 						DropZone(
-							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
+							h.div
+								.key("pinned")
+								.class("pinned-zone", pinnedRows.length === 0 && NativeClass.empty),
 							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
 						).children(
 							pinnedRows.length === 0
@@ -836,7 +841,7 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	return (
 		h.button
 			.ref(BucketButton)
-			.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
+			.class(NativeClass.bucket, active.length > 0 && "busy", !known && "indeterminate", open && "open")
 			.attrs({ "aria-label": "Downloads", title: "Downloads" })
 			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
 			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
@@ -898,8 +903,8 @@ const Sidebar = (h: H, model: AppModel) => {
 	const floating = browser?.sidebarFloating === true
 	const aside = h.aside
 		.class(
-			"sidebar",
-			dragging && "dragging",
+			NativeClass.sidebar,
+			dragging && NativeClass.dragging,
 			floating && "floating",
 			browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW && "narrow-sidebar",
 		)
@@ -938,9 +943,9 @@ const Sidebar = (h: H, model: AppModel) => {
 							]),
 			),
 		addressInSidebar && SidebarAddress(h, model),
-		h.div.class("profile-viewport", dragging && "dragging").children(
+		h.div.class(NativeClass.profileViewport, dragging && NativeClass.dragging).children(
 			h.div
-				.class("profile-track")
+				.class(NativeClass.profileTrack)
 				.children(profiles.map((each, index) => ProfilePane(h, model, each, index === activeIndex))),
 			// A dragged tab held at either side edge goes over to the profile beside it.
 			dragsTab &&
@@ -1622,8 +1627,8 @@ const AppNoDeps = AppDef.make({
 		const { backdrop } = shownTheme(model.browser)
 		const hidden = edgeListens(model.browser)
 		const app = h.div.class(
-			"app",
-			hidden && "edge-window",
+			NativeClass.app,
+			hidden && NativeClass.edgeWindow,
 			backdrop.scheme === "Dark" ? "theme-dark" : "theme-light",
 			model.browser?.sidebarVisible === false && "sidebar-hidden",
 			model.browser !== null && model.browser.windowButtons !== "System" && "own-buttons",
@@ -1646,11 +1651,11 @@ const AppNoDeps = AppDef.make({
 			model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
 			Sidebar(h, model),
 			h.div
-				.class("sidebar-edge")
+				.class(NativeClass.sidebarEdge)
 				.attr("aria-hidden", "true")
 				.on("dblclick", AppMessage.DoubleClickedSidebarEdge()),
 			h.main
-				.class("content")
+				.class(NativeClass.content)
 				.children(
 					model.browser !== null && PagePanes(h, model.browser),
 					model.browser !== null &&

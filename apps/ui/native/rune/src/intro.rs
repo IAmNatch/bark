@@ -1,5 +1,6 @@
 // The overlay owns a monotonic presentation clock. State publications and resizes
 // can change the scene, but only a new phase or keyed step starts a new track.
+use super::contract::cls;
 use super::{DrawEnv, Id, Item, TILE, Tree, paint};
 use rune::{
     Anim, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Shadow, Spring,
@@ -194,7 +195,7 @@ impl Scene {
             step_delay: 0.,
             step_duration: 0.,
             leaving: false,
-            art: Art::new(cache, item.class("dark")),
+            art: Art::new(cache, item.class(cls::DARK)),
             ticking: true,
             ready: false,
             reduced: false,
@@ -217,11 +218,11 @@ impl Scene {
                     self.leaving = false;
                 }
             }
-            if self.art.dark != item.class("dark") {
+            if self.art.dark != item.class(cls::DARK) {
                 self.art = Art::new(cache, !self.art.dark);
             }
         }
-        if item.class("ob-step") {
+        if item.class(cls::OB_STEP) {
             if self.step != item.id {
                 self.step = item.id;
                 self.step_at = Instant::now();
@@ -237,8 +238,8 @@ impl Scene {
             let last = item.children.len().saturating_sub(1).min(4);
             self.step_duration = self.step_delay + last as f32 * STAGGER + RISE;
         }
-        if item.class("ob") && self.leaving != item.class("leaving") {
-            self.leaving = item.class("leaving");
+        if item.class(cls::OB) && self.leaving != item.class(cls::LEAVING) {
+            self.leaving = item.class(cls::LEAVING);
             self.leave_at = Instant::now();
             self.ticking = true;
         }
@@ -364,17 +365,17 @@ impl Scene {
         } else {
             Curve::tween(0.32, Easing::cubic(0.32, 0.72, 0., 1.)).into()
         };
-        if item.class("ob") {
+        if item.class(cls::OB) {
             // The step takes the keyboard so Tab starts from it. It shows no ring for that.
             el = el.no_focus_ring();
         }
-        if item.class("ob-part") {
+        if item.class(cls::OB_PART) {
             el = el
                 .box_shadow(drop(1., 2., 0.05))
                 .focus_ring(2., -2., ring)
                 .press_scale(0.985)
                 .checked(attr("checked") == Some("1"));
-            if item.class("ob-part-usage") {
+            if item.class(cls::OB_PART_USAGE) {
                 el = el.role("switch");
             }
             // While its things are brought over, a row is only a line of the list.
@@ -408,7 +409,7 @@ impl Scene {
                 );
             }
         }
-        if item.class("ob-bar") {
+        if item.class(cls::OB_BAR) {
             el = el
                 .role("progressbar")
                 .label(attr("label").unwrap_or_default());
@@ -435,18 +436,18 @@ impl Scene {
                     .inert(),
             );
         }
-        if item.class("ob-button") {
+        if item.class(cls::OB_BUTTON) {
             el = el.focus_ring(2., 2., ring);
             if attr("disabled").is_none() {
                 el = el.press_scale(0.97);
-                if item.class("primary") {
+                if item.class(cls::PRIMARY) {
                     el = el
                         .box_shadow(drop(1., 2., 0.14))
                         .box_shadow(drop(6., 16., 0.14));
                 }
             }
         }
-        if item.class("ob-window") {
+        if item.class(cls::OB_WINDOW) {
             el = preview(el, item)
                 .box_shadow(Shadow {
                     spread: 0.5,
@@ -455,7 +456,7 @@ impl Scene {
                 .box_shadow(drop(2., 4., 0.06))
                 .box_shadow(drop(18., 44., 0.2));
         }
-        if item.class("ob-swatch") {
+        if item.class(cls::OB_SWATCH) {
             // The web draws the ring of the chosen theme and the keyboard's in one place, so
             // the chosen one cannot show that it has the keyboard. Here the chosen theme's ring
             // is a part of its own, two points out and two wide, and the keyboard's goes round it.
@@ -479,7 +480,7 @@ impl Scene {
         if let Some(x) = attr("slide").and_then(|v| v.parse::<f32>().ok()) {
             el = el.offset(x, 0.).offset_motion(slides);
         }
-        if item.class("ob-dots") {
+        if item.class(cls::OB_DOTS) {
             let p = self.elapsed(self.phase_at);
             el = el.opacity(match self.phase.as_str() {
                 "Onboarding" => fade((p - DOTS_WAIT) / DOTS_IN),
@@ -488,7 +489,7 @@ impl Scene {
             });
         }
         let t = self.elapsed(self.step_at);
-        if self.leaving && item.class("ob") {
+        if self.leaving && item.class(cls::OB) {
             let v = fade(self.elapsed(self.leave_at) / 0.15);
             return el
                 .inert()
@@ -516,7 +517,7 @@ impl Scene {
         let opening = self.phase == "Opening";
         // From the first step on the dog is whole, however much of its build was skipped.
         // Opened with no steps to come, the build plays on under the opening.
-        let settled = item.class("settled");
+        let settled = item.class(cls::SETTLED);
         let lift = if onboard {
             ease(p / 0.48)
         } else if returning {
@@ -750,7 +751,7 @@ impl Scene {
             })
         }
         for key in &item.children {
-            if tree.nodes[key].class("ob-layer") {
+            if tree.nodes[key].class(cls::OB_LAYER) {
                 page = page.child(tree.element(*key, env))
             }
         }

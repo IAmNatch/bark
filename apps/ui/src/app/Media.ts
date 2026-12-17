@@ -12,6 +12,7 @@ import { Html } from "@effect/ui/html"
 import { Clock, Effect, Schema, Stream } from "effect"
 import { type Glyph, Icon } from "../Icon.ts"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
+import { NativeClass } from "../rune/native-contract.ts"
 
 /** How far the skip buttons go, in seconds, for a page with no tracks to skip to. */
 const SKIP_SECONDS = 10
@@ -173,7 +174,7 @@ const MediaPlayer = (h: H, model: MediaModel, media: NowPlaying, depth: number) 
 	const skips = !media.canPrevious && !media.canNext && seekable
 	return h.div
 		.key(media.tabId)
-		.class("media-player", media.playing && "playing", depth > 0 && "behind")
+		.class(NativeClass.mediaPlayer, media.playing && "playing", depth > 0 && "behind")
 		.attrs({ role: "group", "aria-label": media.title })
 		.children(
 			h.div.class("media-head").children(
@@ -184,7 +185,7 @@ const MediaPlayer = (h: H, model: MediaModel, media: NowPlaying, depth: number) 
 					.children(
 						MediaArtwork(h, media),
 						h.span
-							.class("media-text")
+							.class(NativeClass.mediaText)
 							.children(
 								h.span.class("media-title").children(media.title),
 								h.span.class("media-byline").children(byline),

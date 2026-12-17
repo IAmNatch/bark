@@ -26,6 +26,7 @@ import { Html } from "@effect/ui/html"
 import { Equal, Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 /** The drag type a tab carries while it is dragged from the sidebar. */
 export const TAB_DRAG = "application/x-bark-tab"
@@ -134,7 +135,7 @@ const SplitDropNoDeps = SplitDropDef.make({
 			panesWith(browser, tab) === null &&
 				(target === null || Match.valueTags(target, { Insert: () => true, Replace: () => false })) &&
 				h.p.class("split-drop-full").children(`Split View shows up to ${MAX_SPLIT_TABS} tabs`),
-			target !== null && h.div.class("split-drop-preview", previewClass(target)),
+			target !== null && h.div.class(NativeClass.splitDropPreview, previewClass(target)),
 			h.div
 				.class("split-drop-surface")
 				.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })

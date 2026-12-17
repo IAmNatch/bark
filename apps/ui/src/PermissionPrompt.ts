@@ -26,6 +26,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { PERMISSION_GLYPHS } from "./SiteControls.ts"
 import { addressAnchor } from "./top-bar.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const PermissionPromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -117,7 +118,7 @@ const Card = (h: H, prompt: Prompt, armed: boolean) =>
 						.on("click", PermissionPromptMessage.ClickedAllowOnce())
 						.children("Allow Once"),
 					h.button
-						.class("prompt-button", "primary")
+						.class("prompt-button", NativeClass.primary)
 						.disabled(!armed)
 						.on("click", PermissionPromptMessage.ClickedAllow())
 						.children("Allow"),
@@ -200,11 +201,18 @@ const PermissionPromptNoDeps = PermissionPromptDef.make({
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
+			.class(
+				"site-layer",
+				"prompt-layer",
+				leaving && NativeClass.leaving,
+				anchor.detached && "detached",
+			)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", PermissionPromptMessage.PressedOutside()),
 				h.div
-					.class("site-popover", "prompt-popover")
+					.class(NativeClass.siteBackdrop)
+					.on("pointerdown", PermissionPromptMessage.PressedOutside()),
+				h.div
+					.class(NativeClass.sitePopover, "prompt-popover")
 					.attrs({ role: "alertdialog", "aria-label": "Permission Request" })
 					.children(
 						h.span.class("site-arrow").attr("aria-hidden", "true"),

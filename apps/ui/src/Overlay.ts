@@ -32,6 +32,7 @@ import { SplitDrop } from "./SplitDrop.ts"
 import { ThemeEditor } from "./ThemeEditor.ts"
 import { LinkPreview } from "./LinkPreview.ts"
 import { Toast } from "./Toast.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 export const Overlay = Html.component({
 	name: "Overlay",
@@ -43,7 +44,7 @@ export const Overlay = Html.component({
 	update: ($) => $.model,
 	view: (h) =>
 		h.div
-			.class("overlay")
+			.class(NativeClass.overlay)
 			.children(
 				Palette(h, {}),
 				SiteControls(h, {}),

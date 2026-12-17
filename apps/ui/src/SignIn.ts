@@ -17,6 +17,7 @@ import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./ov
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { addressAnchor } from "./top-bar.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -105,7 +106,7 @@ const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
 			.children(
 				h.button.class("prompt-button").on("click", SignInMessage.ClickedCancel()).children("Cancel"),
 				h.button
-					.class("prompt-button", "primary")
+					.class("prompt-button", NativeClass.primary)
 					.on("click", SignInMessage.ClickedSignIn())
 					.children("Sign In"),
 			),
@@ -178,11 +179,16 @@ const SignInNoDeps = SignInDef.make({
 		// It hangs from the address, where the site's name is.
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
+			.class(
+				"site-layer",
+				"prompt-layer",
+				leaving && NativeClass.leaving,
+				anchor.detached && "detached",
+			)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", SignInMessage.PressedOutside()),
+				h.div.class(NativeClass.siteBackdrop).on("pointerdown", SignInMessage.PressedOutside()),
 				h.div
-					.class("site-popover", "prompt-popover")
+					.class(NativeClass.sitePopover, "prompt-popover")
 					.attrs({ role: "dialog", "aria-label": "Sign In" })
 					.children(
 						h.span.class("site-arrow").attr("aria-hidden", "true"),

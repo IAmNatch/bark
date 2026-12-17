@@ -1,6 +1,7 @@
 mod a11y;
 mod backdrop;
 mod cards;
+mod contract;
 #[cfg(not(target_os = "macos"))]
 mod desktop;
 #[cfg(not(target_os = "macos"))]
@@ -25,6 +26,7 @@ mod shell;
 mod surface;
 mod widget;
 use backdrop::{Gradients, TILE};
+use contract::cls;
 #[cfg(target_os = "macos")]
 use raw_window_handle::RawWindowHandle;
 use rune::Live;
@@ -344,18 +346,20 @@ impl Tree {
         let coming =
             self.follow_due && self.follow_target.is_some() && self.follow_target == self.follow;
         for mut item in patch.put {
-            if item.class("intro") && item.attrs.contains_key("hidden") {
+            if item.class(cls::INTRO) && item.attrs.contains_key("hidden") {
                 self.intro = None;
-            } else if item.class("intro") && self.intro.as_ref().is_none_or(|s| s.id != item.id) {
+            } else if item.class(cls::INTRO)
+                && self.intro.as_ref().is_none_or(|s| s.id != item.id)
+            {
                 self.intro = Some(intro::Scene::new(&item, self.images.as_ref()))
             }
             if let Some(scene) = &mut self.intro {
                 scene.observe(&item, self.images.as_ref())
             }
-            if item.class("app")
-                || item.class("overlay")
-                || item.class("little-arc")
-                || item.class("mod-window")
+            if item.class(cls::APP)
+                || item.class(cls::OVERLAY)
+                || item.class(cls::LITTLE_ARC)
+                || item.class(cls::MOD_WINDOW)
             {
                 // Grain changes the window texture only. Tabs depend on the
                 // colour roles, including those used for hover and selection.
@@ -369,8 +373,8 @@ impl Tree {
                 }
                 self.palette.clone_from(&item.attrs);
             }
-            if item.class("te-pad") {
-                let dark = item.class("dark");
+            if item.class(cls::TE_PAD) {
+                let dark = item.class(cls::DARK);
                 if self.pad.as_ref().is_none_or(|(was, _)| *was != dark) {
                     self.pad = Some((dark, backdrop::color_pad(dark)))
                 }
@@ -427,13 +431,13 @@ impl Tree {
                 || item.attrs.contains_key("followList")
                 || item.attrs.contains_key("followBehind")
                 || item.attrs.contains_key("range")
-                || item.class("te-pad")
-                || item.class("new-button")
-                || item.class("bucket")
-                || item.class("address-button")
-                || item.class("app-menu")
-                || item.class("profile-header")
-                || item.class("split-panes")
+                || item.class(cls::TE_PAD)
+                || item.class(cls::NEW_BUTTON)
+                || item.class(cls::BUCKET)
+                || item.class(cls::ADDRESS_BUTTON)
+                || item.class(cls::APP_MENU)
+                || item.class(cls::PROFILE_HEADER)
+                || item.class(cls::SPLIT_PANES)
             {
                 self.anchors
                     .entry(item.id)
@@ -491,7 +495,9 @@ impl Tree {
             if (unfollowed || unbehind) && self.follow_target == Some(item.id) {
                 self.follow_due = false;
             }
-            if item.class("sidebar") && item.attrs.contains_key("hidden") != self.sidebar_hidden {
+            if item.class(cls::SIDEBAR)
+                && item.attrs.contains_key("hidden") != self.sidebar_hidden
+            {
                 sidebar_change = Some(item.attrs.contains_key("hidden"));
             }
             // Another row became the open one: the list brings it into view once it is laid out.
@@ -811,12 +817,12 @@ impl Tree {
         } else {
             None
         };
-        if class("intro")
+        if class(cls::INTRO)
             && let Some(scene) = &self.intro
         {
             return scene.view(self, item, env);
         }
-        if class("spark") {
+        if class(cls::SPARK) {
             return motion::burst(
                 color("color").unwrap_or(rune::Color::BLACK),
                 env.reduced_motion,
@@ -842,8 +848,8 @@ impl Tree {
                         && !item.attrs.contains_key("words")
                         && (!child.attrs.contains_key("hidden")
                             || child.attrs.contains_key("layer")
-                            || (self.sidebar_left.is_some() && child.class("sidebar"))
-                            || (self.resizing && child.class("sidebar-edge")))
+                            || (self.sidebar_left.is_some() && child.class(cls::SIDEBAR))
+                            || (self.resizing && child.class(cls::SIDEBAR_EDGE)))
                         && !self.swapped_out(child)
                 })
                 .map(move |&n| {
@@ -865,7 +871,7 @@ impl Tree {
             .pictures
             .get(&id)
             .filter(|image| image.error().is_none());
-        let scrolls = class("tab-scroll") || attr("scroll").is_some();
+        let scrolls = class(cls::TAB_SCROLL) || attr("scroll").is_some();
         let end_room = std::cell::Cell::new(false);
         let mut el = if let Some(image) = picture {
             images::element(item, image)
@@ -932,12 +938,12 @@ impl Tree {
         } else if attr("line").is_some() {
             self.line(item, env)
         } else if let Some(image) = &item.gradient
-            && (class("ob-window") || class("ob-swatch"))
+            && (class(cls::OB_WINDOW) || class(cls::OB_SWATCH))
         {
             col().pixels(image.at(1.))
         } else if attr("select").is_some() {
             self.select(id, item, env)
-        } else if class("profile-track")
+        } else if class(cls::PROFILE_TRACK)
             && !env.reduced_motion
             && let Some(span) = number("span")
         {
@@ -1089,11 +1095,11 @@ impl Tree {
             el = el.on_scroll_offset(move |pos| at.set(pos));
         }
         if let Some(image) = &item.gradient {
-            if !class("ob-window") && !class("ob-swatch") && item.wash(1.).is_none() {
+            if !class(cls::OB_WINDOW) && !class(cls::OB_SWATCH) && item.wash(1.).is_none() {
                 el = el.pixels(image.at(env.grain_scale))
             }
         } else if let Some(fill) = color("fill")
-            && !(picture.is_some() && class("favicon"))
+            && !(picture.is_some() && class(cls::FAVICON))
         {
             // Under grain a flat colour is drawn as the theme's picture is.
             let fill = film.map_or(fill, |film| film.beneath(fill));
@@ -1104,7 +1110,7 @@ impl Tree {
                 None => el.fill(fill),
             };
         }
-        if class("te-pad")
+        if class(cls::TE_PAD)
             && let Some((_, pad)) = &self.pad
         {
             el = el.pixels(pad)
@@ -1202,7 +1208,7 @@ impl Tree {
         if let Some(w) = number("maxWidth") {
             el = el.max_w(w)
         }
-        if item.tag == "root" || class("app") {
+        if item.tag == "root" || class(cls::APP) {
             el = el.w_full().h_full()
         }
         if let Some(g) = number("grow") {
@@ -1217,17 +1223,17 @@ impl Tree {
             el = el.min_w(w)
         }
         if attr("shrink").is_some()
-            || class("tab-title")
-            || class("profile-header-name")
-            || class("pinned-folder-name")
-            || class("media-text")
+            || class(cls::TAB_TITLE)
+            || class(cls::PROFILE_HEADER_NAME)
+            || class(cls::PINNED_FOLDER_NAME)
+            || class(cls::MEDIA_TEXT)
         {
             el = el.shrink().min_w(0.)
         }
-        if class("top-bar") || class("sidebar-edge") || class("unified-bar") {
+        if class(cls::TOP_BAR) || class(cls::SIDEBAR_EDGE) || class(cls::UNIFIED_BAR) {
             let left = match self.sidebar_left {
-                Some(x) if class("top-bar") => Some(x),
-                Some(x) if class("sidebar-edge") => Some(x - 6.),
+                Some(x) if class(cls::TOP_BAR) => Some(x),
+                Some(x) if class(cls::SIDEBAR_EDGE) => Some(x - 6.),
                 _ => number("left"),
             };
             el = el.pin(left, number("top"), number("right"), None);
@@ -1284,14 +1290,14 @@ impl Tree {
         if let Some(c) = color("press").filter(|_| !self.dragging) {
             el = el.press(c)
         }
-        if class("address") {
+        if class(cls::ADDRESS) {
             // `.address:is(:hover, :focus-within)`: the keyboard inside it lights it as the pointer does.
             el = el.hover_group()
-        } else if class("tab")
-            || class("tab-scroll")
-            || class("media-player")
-            || class("tab-group-header")
-            || class("split-part")
+        } else if class(cls::TAB)
+            || class(cls::TAB_SCROLL)
+            || class(cls::MEDIA_PLAYER)
+            || class(cls::TAB_GROUP_HEADER)
+            || class(cls::SPLIT_PART)
             || attr("hoverGroup").is_some()
         {
             el = pseudo::pointer_group(el, hover)
@@ -1328,10 +1334,10 @@ impl Tree {
         if let Some(title) = attr("title") {
             el = el.help(title)
         }
-        if let Some(cursor) = fields::cursor(&class, class("te-dial") && self.dial.is_some()) {
+        if let Some(cursor) = fields::cursor(&class, class(cls::TE_DIAL) && self.dial.is_some()) {
             el = el.cursor(cursor)
         }
-        if handles("pointerdown") && !class("te-pad") {
+        if handles("pointerdown") && !class(cls::TE_PAD) {
             el = el.press_on_down().on_press_tx(move |s: &mut Tree, tx| {
                 s.event(id, "pointerdown");
                 tx.live_only()
@@ -1357,9 +1363,9 @@ impl Tree {
                 // A tab or favorite pressed with ⌘ or ⇧ waits for the button to come up, which only
                 // its drag sees (`held_press`); one that cannot be dragged is chosen at once. So does
                 // a picked tab pressed at all: its click would let go of the picks its drag carries.
-                let waits = (class("tab-select") || class("favorite-select"))
+                let waits = (class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT))
                     && (attr("dragSource").is_some() || handles("dragstart"));
-                let in_picks = class("in-picks");
+                let in_picks = class(cls::IN_PICKS);
                 // A row that only listens for clicks is not a Tab stop in HTML either.
                 let stop = fields::tab_stop(&item.tag, attr("tabindex"), attr("option").is_some());
                 el = el
@@ -1413,13 +1419,13 @@ impl Tree {
                 // A tab is chosen as the button goes down, as Arc's is, not on release: the
                 // page is on its way while the finger is still on the row. Rows give a little
                 // under the press, Favorites' tiles a little more, as Arc's do.
-                if class("tab-select") || class("favorite-select") {
+                if class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT) {
                     el = el.press_on_down()
                 }
                 if !env.reduced_motion {
-                    if class("favorite-select") {
+                    if class(cls::FAVORITE_SELECT) {
                         el = el.press_scale(0.99)
-                    } else if class("tab-select") {
+                    } else if class(cls::TAB_SELECT) {
                         el = el.press_scale(0.992)
                     } else if attr("widgetButton").is_some() {
                         el = el.press_scale(0.96)
@@ -1469,7 +1475,7 @@ impl Tree {
                 tx.live_only()
             })
         }
-        if class("address") {
+        if class(cls::ADDRESS) {
             el = el.on_hover_change(|s: &mut Tree, over, tx| {
                 s.address_hover = over;
                 // The title and the path trade places at once. Only a part with a motion of
@@ -1480,7 +1486,7 @@ impl Tree {
         }
         // The menu moves under a stationary pointer as it springs into place.
         // Only actual movement takes the selection back from the keyboard.
-        if class("new-menu-row") || class("bark-menu-row") {
+        if class(cls::NEW_MENU_ROW) || class(cls::BARK_MENU_ROW) {
             // A row that cannot be chosen takes no highlight: the row the pointer came from
             // stays the pointed one until it reports that the pointer left it.
             let idle = attr("disabled").is_some();
@@ -1503,7 +1509,7 @@ impl Tree {
             // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
             // follows the pointer everywhere in the window, which the main window hears nowhere else, so
             // each enter and leave says where the pointer was (`EdgeZones`).
-            if class("edge-window") {
+            if class(cls::EDGE_WINDOW) {
                 el = el.on_pointer_move_local(|s: &mut Tree, p, tx| {
                     s.pointer = [p.window_x, p.window_y];
                     tx.live_only();
@@ -1576,7 +1582,7 @@ impl Tree {
                 .focusable(true);
             // The dial turns with the wheel. A slider leaves it to the page around it,
             // as a range input does: scrolling past one must not change it.
-            if class("te-dial") {
+            if class(cls::TE_DIAL) {
                 el = el.on_wheel(move |s: &mut Tree, w, tx| {
                     let now = std::time::Instant::now();
                     if let Some(next) = s.turn.wheel(value, w.dy, minimum, now) {
@@ -1587,7 +1593,7 @@ impl Tree {
                 });
             }
         }
-        if class("profile-viewport") || class("tab-scroll") {
+        if class(cls::PROFILE_VIEWPORT) || class(cls::TAB_SCROLL) {
             el = el.on_wheel(move |s: &mut Tree, w, tx| {
                 tx.live_only();
                 let Some((x, y)) = sideways(w.dx, w.dy, w.precise, w.mods.shift) else {
@@ -1601,7 +1607,7 @@ impl Tree {
                 true
             });
         }
-        if class("split-divider")
+        if class(cls::SPLIT_DIVIDER)
             && let Some(panes) = attr("panes").and_then(|v| v.parse::<Id>().ok())
         {
             // A stacked split's divider lies across the page and drags up and down.
@@ -1627,9 +1633,9 @@ impl Tree {
                     tx.live_only()
                 },
             )
-        } else if (attr("range").is_some() && attr("disabled").is_none()) || class("te-pad") {
-            let pad = class("te-pad");
-            let dial = class("te-dial");
+        } else if (attr("range").is_some() && attr("disabled").is_none()) || class(cls::TE_PAD) {
+            let pad = class(cls::TE_PAD);
+            let dial = class(cls::TE_DIAL);
             let initial = number("range").unwrap_or_default();
             let wave = attr("wave").is_some();
             let thumb = item.slider_thumb();
@@ -1686,7 +1692,7 @@ impl Tree {
                 }
                 tx.live_only()
             })
-        } else if class("sidebar-edge") {
+        } else if class(cls::SIDEBAR_EDGE) {
             el = el.cursor(Cursor::ResizeColumn).no_window_drag().on_drag(
                 move |s: &mut Tree, d, tx| {
                     let kind = match d.phase {
@@ -1720,7 +1726,7 @@ impl Tree {
             // that owns it, keeping short movements as clicks on its button. A button that
             // acts as it goes down has no release click to keep from the drag's end, and a
             // reader's press or Space, which come with no mouse-down, would find it in the way.
-            let on_down = class("tab-select") || class("favorite-select");
+            let on_down = class(cls::TAB_SELECT) || class(cls::FAVORITE_SELECT);
             el = el.on_drag(move |s: &mut Tree, d, tx| match d.phase {
                 Phase::Down => {
                     s.suppress_click = None;
@@ -1779,13 +1785,13 @@ impl Tree {
         };
         // `.sidebar.floating`: out over the page, `floating` in from the window's edges, and where the
         // shell slides it.
-        if class("sidebar")
+        if class(cls::SIDEBAR)
             && let Some(rest) = number("floating")
         {
             let left = self.floating_left.unwrap_or(rest);
             el = el.pin(Some(left), Some(rest), None, Some(rest));
         } else if let Some(left) = self.sidebar_left
-            && class("sidebar")
+            && class(cls::SIDEBAR)
         {
             el = el
                 .absolute(left - number("width").unwrap_or(left), 0.)
@@ -1794,7 +1800,7 @@ impl Tree {
         // A field's padding is its editor's (`fields.rs`), so a press there lands in the text.
         let pad = |key: &str| number(key).filter(|_| !fielded);
         if let Some(left) = self.sidebar_left
-            && class("content")
+            && class(cls::CONTENT)
         {
             el = el.pl(left)
         } else if let Some(x) = pad("padding-left") {
@@ -1824,8 +1830,8 @@ impl Tree {
         if attr("inert").is_some() {
             el = el.inert().a11y_hidden();
         }
-        let control = !(handles("pointerdown") && !class("te-pad")) && fields::pressable(item);
-        let painted = item.gradient.is_some() || class("te-pad");
+        let control = !(handles("pointerdown") && !class(cls::TE_PAD)) && fields::pressable(item);
+        let painted = item.gradient.is_some() || class(cls::TE_PAD);
         let kind = a11y::Kind {
             plain: boxed.get() && !control,
             container: control || painted,
@@ -1880,7 +1886,7 @@ impl Item {
     // window's clear Metal layer.
     fn strength(&self) -> Option<f32> {
         let named = |key: &str| self.attrs.get(key)?.parse::<f32>().ok();
-        named("backdrop").or_else(|| named("windowOpacity").filter(|_| self.class("app")))
+        named("backdrop").or_else(|| named("windowOpacity").filter(|_| self.class(cls::APP)))
     }
     // The theme's picture when the part shows it as a wash (its `strength` under 1) over what
     // is behind it, and not as its own opaque fill.
@@ -2449,6 +2455,6 @@ mod tests {
         let mut ids: Vec<_> = tree.nodes.keys().copied().collect();
         ids.sort();
         assert_eq!(ids, [0, 1, 3]);
-        assert!(tree.nodes[&1].class("kept"));
+        assert!(tree.nodes[&1].class(super::cls::KEPT));
     }
 }

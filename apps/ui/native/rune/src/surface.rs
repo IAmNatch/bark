@@ -1,5 +1,6 @@
 // One Rune runtime per native document. AppKit owns the layers and calls the driver only
 // on its main thread. The image loader can ask for a new frame from a worker.
+use super::contract::cls;
 use super::{AppSpec, HashMap, ImageCache, RefCell, Tree, backdrop, c_char, c_void, view};
 use rune::{Cursor, GesturePhase, Key, KeyEvent, Mods, WheelEvent, embed::LayerHost};
 use std::ffi::{CStr, CString};
@@ -483,7 +484,8 @@ fn key(rt: &mut rune::Runtime<Tree>, data: &str, flags: u32) {
         .iter()
         .any(|(id, e)| e.focused && rt.find(&id.to_string()).is_some());
     let menu = rt.state.nodes.values().any(|n| {
-        !n.attrs.contains_key("hidden") && (n.class("new-menu-layer") || n.class("bark-menu-layer"))
+        !n.attrs.contains_key("hidden")
+            && (n.class(cls::NEW_MENU_LAYER) || n.class(cls::BARK_MENU_LAYER))
     });
 
     let command = rt.state.nodes.values().any(|n| {

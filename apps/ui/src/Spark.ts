@@ -4,11 +4,12 @@
  * the check appears; `styles.css` lays each ray out around the button's centre (`.spark`).
  */
 import type { Html } from "@effect/ui/html"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const RAYS = 8
 
 export const Spark = <M>(h: Html.H<M>) =>
 	h.span
-		.class("spark")
+		.class(NativeClass.spark)
 		.attr("aria-hidden", "true")
 		.children(...Array.from({ length: RAYS }, () => h.span.class("spark-ray")))

@@ -104,6 +104,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -377,10 +378,10 @@ const Row = (h: H, label: string, detail: string | null, control: Child) =>
 const Switch = (h: H, label: string, on: boolean, message: typeof SettingsMessage.Type, disabled = false) =>
 	h.button
 		.disabled(disabled)
-		.class("settings-switch", on && "on")
+		.class(NativeClass.settingsSwitch, on && "on")
 		.attrs({ role: "switch", "aria-checked": String(on), "aria-label": label })
 		.on("click", message)
-		.children(h.span.class("settings-switch-knob"))
+		.children(h.span.class(NativeClass.settingsSwitchKnob))
 
 /**
  * Radio buttons drawn as one segmented control. Only the selected one is in the Tab order; the arrow keys
@@ -421,7 +422,7 @@ const ActionButton = (
 ) => {
 	const available = actionAvailable(id, browser)
 	return h.button
-		.class("settings-button", primary && "primary")
+		.class("settings-button", primary && NativeClass.primary)
 		.disabled(!available)
 		.on("click", SettingsMessage.ClickedAction({ id }))
 		.children(label)
@@ -490,7 +491,7 @@ const SearchRows = (h: H, browser: BrowserState, model: SettingsModel) => {
 								: undefined,
 						),
 					h.button
-						.class("settings-button", "primary")
+						.class("settings-button", NativeClass.primary)
 						.disabled(!valid || saved)
 						.on("click", SettingsMessage.ClickedSaveSearchTemplate())
 						.children(saved ? "Saved" : "Save"),
@@ -618,7 +619,7 @@ const LinkRows = (h: H, browser: BrowserState, model: SettingsModel): Array<Chil
 						key === "Enter" && !composing ? SettingsMessage.ClickedAddRoute({ to }) : undefined,
 					),
 				h.button
-					.class("settings-button", "primary")
+					.class("settings-button", NativeClass.primary)
 					.disabled(full || keptLinkRouteText(draft.text) === null)
 					.on("click", SettingsMessage.ClickedAddRoute({ to }))
 					.children("Add Route"),
@@ -691,7 +692,7 @@ const KeywordRows = (h: H, browser: BrowserState, model: SettingsModel): Array<C
 				field("name", "Keyword name", "YouTube"),
 				field("template", "Keyword address", "https://www.youtube.com/results?search_query=%s"),
 				h.button
-					.class("settings-button", "primary")
+					.class("settings-button", NativeClass.primary)
 					.disabled(kept === null)
 					.on("click", SettingsMessage.ClickedAddKeyword())
 					.children(replacing ? "Replace" : "Add"),
@@ -972,7 +973,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 			.attrs({ "aria-pressed": String(selected), title: theme.name })
 			.on("click", SettingsMessage.ClickedTheme({ id: theme.id }))
 			.children(
-				h.span.class("settings-theme-swatch").attr("data-theme", theme.id),
+				h.span.class(NativeClass.settingsThemeSwatch).attr("data-theme", theme.id),
 				h.span.class("settings-theme-name").children(theme.name),
 			),
 		theme.origin !== "Preset" &&
@@ -1392,7 +1393,7 @@ const ModEditor = (h: H, browser: BrowserState, draft: string) => {
 				.on("click", SettingsMessage.EditedMod({ value: null }))
 				.children("Cancel"),
 			h.button
-				.class("settings-button", "primary")
+				.class("settings-button", NativeClass.primary)
 				.disabled(problem !== null)
 				.on("click", SettingsMessage.ClickedSaveMod())
 				.children(replacing ? `Replace ${manifest?.id}` : "Add mod"),
@@ -1646,7 +1647,7 @@ const StoreDetail = (h: H, browser: BrowserState, model: SettingsModel) => {
 							.children(`For ${profile?.name ?? "this profile"} · By Bark`),
 					),
 				h.button
-					.class("settings-button", "primary")
+					.class("settings-button", NativeClass.primary)
 					.disabled(problem !== null || installed)
 					.on(
 						"click",
@@ -1740,7 +1741,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => 
 								),
 						),
 					h.button
-						.class("settings-button", "primary")
+						.class("settings-button", NativeClass.primary)
 						.on("click", SettingsMessage.ClickedWebStore())
 						.children("Open Chrome Web Store"),
 				),
@@ -1762,7 +1763,7 @@ const ChromeExtensions = (h: H, browser: BrowserState, model: SettingsModel) => 
 							: undefined,
 					),
 				h.button
-					.class("settings-button", "primary")
+					.class("settings-button", NativeClass.primary)
 					.disabled(
 						typedId === null || busy || browser.extensions.some((each) => each.id === typedId),
 					)
@@ -2086,7 +2087,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 				),
 			h.div.class("settings-row-control").children(
 				h.button
-					.class("settings-button", "settings-shortcut-keys", listening && "primary")
+					.class("settings-button", "settings-shortcut-keys", listening && NativeClass.primary)
 					.attrs({
 						"aria-label": `${title} shortcut`,
 						"aria-pressed": String(listening),
@@ -2716,37 +2717,39 @@ export const SettingsNoDeps = SettingsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.class("palette-layer", "settings-layer")
-		return h.div.class("palette-layer", "settings-layer", open ? "open" : "leaving").children(
-			h.div.class("palette-backdrop").on("pointerdown", SettingsMessage.PressedOutside()),
-			h.div
-				.class("palette", "settings")
-				.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
-				.attr("inert", open ? undefined : "")
-				.children(
-					Nav(h, browser, model.section),
-					h.div
-						.class("settings-panel")
-						.attrs({
-							id: "settings-panel",
-							role: "tabpanel",
-							"aria-labelledby": `settings-tab-${model.section}`,
-						})
-						.children(
-							h.div
-								.class("settings-panel-head")
-								.children(
-									h.h2.class("settings-panel-title").children(model.section),
-									SheetClose(h, SettingsMessage.ClickedClose()),
-								),
-							// Give each section a fresh scroll position, also when the menu selects it.
-							h.div
-								.key(model.section)
-								.class("settings-content")
-								.children(Content(h, browser, model)),
-						),
-				),
-		)
+		if (browser === null) return h.div.class(NativeClass.paletteLayer, "settings-layer")
+		return h.div
+			.class(NativeClass.paletteLayer, "settings-layer", open ? "open" : NativeClass.leaving)
+			.children(
+				h.div.class(NativeClass.paletteBackdrop).on("pointerdown", SettingsMessage.PressedOutside()),
+				h.div
+					.class(NativeClass.palette, NativeClass.settings)
+					.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Settings" })
+					.attr("inert", open ? undefined : "")
+					.children(
+						Nav(h, browser, model.section),
+						h.div
+							.class("settings-panel")
+							.attrs({
+								id: "settings-panel",
+								role: "tabpanel",
+								"aria-labelledby": `settings-tab-${model.section}`,
+							})
+							.children(
+								h.div
+									.class("settings-panel-head")
+									.children(
+										h.h2.class("settings-panel-title").children(model.section),
+										SheetClose(h, SettingsMessage.ClickedClose()),
+									),
+								// Give each section a fresh scroll position, also when the menu selects it.
+								h.div
+									.key(model.section)
+									.class("settings-content")
+									.children(Content(h, browser, model)),
+							),
+					),
+			)
 	},
 })
 

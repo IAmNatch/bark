@@ -1,6 +1,7 @@
 //! What assistive technology is told about each part. The host works out the role, name and
 //! states the DOM and ARIA give a part on the web (`Semantics.ts`) and sends them as attributes.
 //! This hands them to Rune, whose AccessKit tree is what VoiceOver reads.
+use super::contract::cls;
 use super::{HashMap, Id, Item, fields};
 use rune::{El, LiveRegion};
 
@@ -156,7 +157,7 @@ pub(super) fn describe(mut el: El, item: &Item, kind: Kind) -> El {
             .filter(|v| !v.is_empty())
     };
     let has = |name: &str| item.attrs.contains_key(name);
-    let scrolls = has("scroll") || item.class("tab-scroll");
+    let scrolls = has("scroll") || item.class(cls::TAB_SCROLL);
     match role(item) {
         // A field's kind comes from its editor. Only a search field says more.
         Some(name) if field && name != "searchbox" => {}

@@ -1,3 +1,4 @@
+use super::contract::cls;
 use super::{DrawEnv, Glyph, Item, Tree, glyph, paint};
 use rune::{
     Beat, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Sequence, Span, col, color::hex,
@@ -266,7 +267,7 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
         let padding = || item.attrs.get("padding-left")?.parse::<f32>().ok();
         // The page's left edge follows the sidebar while it slides.
         let left = match tree.sidebar_left {
-            Some(x) if class("content") => x,
+            Some(x) if class(cls::CONTENT) => x,
             _ => padding().unwrap_or(0.),
         };
         let dark = tree.palette.get("scheme").is_some_and(|s| s == "dark");
@@ -282,7 +283,7 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
         let [right, slide] = std::array::from_fn(|_| sizes.next().flatten());
         let mut buttons = item.children.iter().filter_map(|id| tree.nodes.get(id));
         // `:has(.copied)`: they stay, and keep their room, while Copy Link shows its check.
-        let copied = buttons.any(|button| button.class("copied"));
+        let copied = buttons.any(|button| button.class(cls::COPIED));
         let shown = copied || tree.address_open();
         if copied {
             el = el.group_opacity(1., 1.);
@@ -304,21 +305,21 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
     if let Some(light) = color("loadingBar") {
         el = el.child(loading_bar(light));
     }
-    if class("favorites-zone") && !class("empty") {
+    if class(cls::FAVORITES_ZONE) && !class(cls::EMPTY) {
         // Preserve room for New Tab and at least one row in short windows.
         el = el.shrink().min_h(48.);
-    } else if class("tab-scroll") {
+    } else if class(cls::TAB_SCROLL) {
         el = el.min_h(108.);
-    } else if class("window-buttons") {
+    } else if class(cls::WINDOW_BUTTONS) {
         el = el.hover_group()
-    } else if class("window-button") {
+    } else if class(cls::WINDOW_BUTTON) {
         el = paint::hairline(el, 0.5, Color::BLACK.alpha(0.18));
         // As the system's: hovering the group shows the glyph of each button that does something.
         if let Some(cache) = &tree.images
-            && !class("minimize")
+            && !class(cls::MINIMIZE)
             && !item.attrs.contains_key("disabled")
         {
-            let icon = cache.svg(if class("close") { CLOSE } else { ZOOM }, 14., 2.);
+            let icon = cache.svg(if class(cls::CLOSE) { CLOSE } else { ZOOM }, 14., 2.);
             el = el.child(
                 col()
                     .absolute(0., 0.)
@@ -329,23 +330,23 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
                     .a11y_hidden(),
             );
         }
-    } else if class("split-drop-preview") || (class("split-pane") && class("focused")) {
+    } else if class(cls::SPLIT_DROP_PREVIEW) || (class(cls::SPLIT_PANE) && class(cls::FOCUSED)) {
         if let Some(color) = tree.palette.get("focus").and_then(|v| hex(v)) {
-            el = if class("split-drop-preview") && class("replace") {
+            el = if class(cls::SPLIT_DROP_PREVIEW) && class(cls::REPLACE) {
                 // A pane the drop would take the place of: a ring round it, as Arc's.
                 el.outline(2., -2., color)
-            } else if class("split-drop-preview") {
+            } else if class(cls::SPLIT_DROP_PREVIEW) {
                 el.fill(color.alpha(0.22)).outline(2., -2., color)
             } else {
                 // `.split-pane.focused::before`: 2 wide, 3 clear of the pane.
                 el.outline(2., 3., color)
             };
         }
-        if class("split-drop-preview") && !env.reduced_motion {
+        if class(cls::SPLIT_DROP_PREVIEW) && !env.reduced_motion {
             const FADE: &[Beat] = &[Beat::new(0.).opacity(0.), Beat::new(0.14)];
             el = el.sequence(Sequence::new(FADE));
         }
-    } else if class("empty-start") && !env.reduced_motion {
+    } else if class(cls::EMPTY_START) && !env.reduced_motion {
         const APPEAR: &[Beat] = &[Beat::new(0.).opacity(0.).scale(0.985), Beat::new(0.42)];
         el = el.sequence(Sequence::new(APPEAR));
     }

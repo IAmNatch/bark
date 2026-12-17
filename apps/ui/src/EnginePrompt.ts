@@ -26,6 +26,7 @@ import { finishExit, SITE_EXIT_MS, waitForExit, WaitForExit } from "./overlay-ex
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { addressAnchor } from "./top-bar.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const EnginePromptMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -118,7 +119,7 @@ const Card = (h: H, prompt: Prompt, armed: boolean) => {
 					.on("click", EnginePromptMessage.ClickedNotNow())
 					.children("Not Now"),
 				h.button
-					.class("prompt-button", "primary")
+					.class("prompt-button", NativeClass.primary)
 					.disabled(!armed)
 					.on("click", EnginePromptMessage.ClickedOnce())
 					.children("This Time"),
@@ -203,11 +204,16 @@ const EnginePromptNoDeps = EnginePromptDef.make({
 		if (browser === null || prompt === null) return h.div.class("site-layer")
 		const anchor = addressAnchor(browser, globalThis.innerWidth)
 		return h.div
-			.class("site-layer", "prompt-layer", leaving && "leaving", anchor.detached && "detached")
+			.class(
+				"site-layer",
+				"prompt-layer",
+				leaving && NativeClass.leaving,
+				anchor.detached && "detached",
+			)
 			.children(
-				h.div.class("site-backdrop").on("pointerdown", EnginePromptMessage.PressedOutside()),
+				h.div.class(NativeClass.siteBackdrop).on("pointerdown", EnginePromptMessage.PressedOutside()),
 				h.div
-					.class("site-popover", "prompt-popover")
+					.class(NativeClass.sitePopover, "prompt-popover")
 					.attrs({ role: "alertdialog", "aria-label": "Open in WebKit" })
 					.children(
 						h.span.class("site-arrow").attr("aria-hidden", "true"),

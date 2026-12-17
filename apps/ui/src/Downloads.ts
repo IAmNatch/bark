@@ -29,6 +29,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { closeOverlay, DOWNLOADS_EXIT_MS, finishExit, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 /** How many the peek shows; the big view shows them all. */
 const PEEK_COUNT = 5
@@ -322,14 +323,14 @@ const DownloadsNoDeps = DownloadsDef.make({
 		if (browser === null || open === null) return h.div.class("dl-layer")
 		const peek = !open.expanded
 		const shown = Math.min(PEEK_COUNT, browser.downloads.length)
-		return h.div.class("dl-layer", open.expanded && "expanded", leaving && "leaving").children(
+		return h.div.class("dl-layer", open.expanded && "expanded", leaving && NativeClass.leaving).children(
 			h.div
-				.class("dl-outside")
+				.class(NativeClass.dlOutside)
 				.on("pointerdown", DownloadsMessage.PressedOutside())
 				.on("mouseenter", DownloadsMessage.LeftCard()),
 			open.anchor !== null && Bucket(h),
 			h.div
-				.class("dl-card", peek ? "peek" : "big")
+				.class(NativeClass.dlCard, peek ? "peek" : "big")
 				.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
 				.attrs({ role: "dialog", "aria-label": "Downloads" })
 				.on("mouseenter", DownloadsMessage.EnteredCard())

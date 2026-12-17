@@ -52,6 +52,7 @@ import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
+import { NativeClass } from "./rune/native-contract.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -561,7 +562,7 @@ const CodeEditor = (h: H, boost: Boost, code: Code) => {
 					.on("click", SiteControlsMessage.ClickedDeleteBoost())
 					.children("Delete Boost"),
 				h.button
-					.class("boost-text-button", "primary")
+					.class("boost-text-button", NativeClass.primary)
 					.disabled(!changed)
 					.on("click", SiteControlsMessage.ClickedSaveCode())
 					.children("Save"),
@@ -793,12 +794,12 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 		const tab = activeTab(browser)
 		if (browser === null || anchor === null) return h.div.class("site-layer")
 		const open = openCode(model, browser.site)
-		return h.div.class("site-layer", leaving && "leaving").children(
-			h.div.class("site-backdrop").on("pointerdown", SiteControlsMessage.PressedOutside()),
+		return h.div.class("site-layer", leaving && NativeClass.leaving).children(
+			h.div.class(NativeClass.siteBackdrop).on("pointerdown", SiteControlsMessage.PressedOutside()),
 			browser.site !== null &&
 				tab !== undefined &&
 				h.div
-					.class("site-popover")
+					.class(NativeClass.sitePopover)
 					.attrs({
 						role: "dialog",
 						"aria-label": "Site Controls",
