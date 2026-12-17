@@ -1,6 +1,7 @@
 import { expect, it } from "vitest"
 import { Effect } from "effect"
 import { EDGE_HOLD_MS, WHEEL_LINE_POINTS } from "../space-switch.ts"
+import { sidebarFavoriteWidth } from "../favorites-grid.ts"
 import { runeFlow, waitForPatch } from "./flow.ts"
 
 type Flow = Parameters<Parameters<typeof runeFlow>[0]>[0]
@@ -88,4 +89,100 @@ it("goes over to the next profile while a dragged tab is held at the sidebar's e
 				capture("edge-2-moved")
 			}),
 		{ desktop: { ask: () => Effect.succeed(0) } },
+	))
+
+it("drags another profile's shared Favorite within the grid, and takes back the page its press opened", () =>
+	runeFlow((flow) =>
+		Effect.gen(function* () {
+			const { browser, shell } = flow
+			const { first, second } = yield* twoProfiles(flow)
+			const a = browser.openTab("https://a.example/", true, "Favorite")
+			const b = browser.openTab("https://b.example/", true, "Favorite")
+			browser.run({ _tag: "SelectProfile", id: second })
+			const c = browser.openTab("https://c.example/", true, "Favorite")
+			browser.run({ _tag: "SetShareFavorites", enabled: true })
+			expect(browser.state().sharedFavoriteOrder).toEqual([c, a, b])
+			const name = browser.state().profiles.find((each) => each.id === first)!.name
+			const tile = (label: string) =>
+				nodeWith(flow, (attrs) => attrs.label === label && attrs.dragSource !== undefined)
+			const shared = yield* tile(`b.example — Shared from ${name}`)
+			// The host sends the click as the button goes down, then the drag that starts from it.
+			expect(shell.input({ id: shared, kind: "click" })).toBe(true)
+			yield* waitForPatch(() =>
+				expect(browser.state().tabs.map((tab) => tab.url)).toContain("https://b.example/"),
+			)
+			const source = Number(shell.nodes.get(shared)!.attrs.dragSource)
+			expect(shell.input({ id: source, kind: "dragstart" })).toBe(true)
+			yield* waitForPatch(() => expect(browser.state().tabs.map((tab) => tab.id)).toEqual([c]))
+			expect(browser.state().activeTabId).toBe(c)
+			const withClass = (name: string) =>
+				[...shell.nodes.values()].filter((n) => n.attrs.class?.split(" ").includes(name))
+			// It is carried on a card as a tab of this profile's is, as wide as one of the three tiles.
+			const sidebar = Number(withClass("sidebar")[0]?.attrs.width)
+			yield* waitForPatch(() => {
+				expect(withClass("drag-ghost-tile").map((n) => n.attrs.width)).toEqual([
+					String(sidebarFavoriteWidth(3, sidebar)),
+				])
+				expect(shell.nodes.get(source)?.attrs.class).toContain("lifted")
+			})
+			const own = yield* tile("c.example")
+			const over = { id: Number(shell.nodes.get(own)!.attrs.dragSource), x: 2, y: 10 }
+			expect(shell.input({ ...over, kind: "dragover", rect: [0, 0, 52, 47] })).toBe(true)
+			// In the grid already, it shows a line where it would land and no room is made for it.
+			yield* waitForPatch(() => expect(shell.nodes.get(over.id)?.attrs.class).toContain("drop-before"))
+			expect(withClass("favorite-gap")).toEqual([])
+			expect(
+				shell.input({
+					id: Number(shell.nodes.get(own)!.attrs.dragSource),
+					kind: "drop",
+					x: 2,
+					y: 10,
+					rect: [0, 0, 52, 47],
+				}),
+			).toBe(true)
+			shell.input({ id: source, kind: "dragend" })
+			yield* waitForPatch(() => expect(browser.state().sharedFavoriteOrder).toEqual([b, c, a]))
+			expect(browser.state().activeProfileId).toBe(second)
+			yield* waitForPatch(() => expect(withClass("drag-ghost")).toEqual([]))
+		}),
+	))
+
+it("makes room among every profile's shared Favorites for a Today tab, where it is dropped", () =>
+	runeFlow((flow) =>
+		Effect.gen(function* () {
+			const { browser, shell } = flow
+			const { second } = yield* twoProfiles(flow)
+			const a = browser.openTab("https://a.example/", true, "Favorite")
+			const b = browser.openTab("https://b.example/", true, "Favorite")
+			browser.run({ _tag: "SelectProfile", id: second })
+			const today = browser.openTab("https://today.example/", true, "Today")
+			browser.run({ _tag: "SetShareFavorites", enabled: true })
+			const row = yield* nodeWith(flow, (attrs) => attrs.label === "today.example")
+			const tile = yield* nodeWith(
+				flow,
+				(attrs) => attrs.label?.startsWith("b.example — Shared") === true,
+			)
+			const target = Number(shell.nodes.get(tile)!.attrs.dragSource)
+			const withClass = (name: string) =>
+				[...shell.nodes.values()].find((n) => n.attrs.class?.split(" ").includes(name))
+			expect(shell.input({ id: row, kind: "dragstart" })).toBe(true)
+			expect(shell.input({ id: target, kind: "dragover", x: 2, y: 10, rect: [0, 0, 52, 47] })).toBe(
+				true,
+			)
+			// This profile has no Favorite of its own: the room is between the other's two.
+			const gap = yield* waitForPatch(() => {
+				const found = withClass("favorite-gap")
+				if (!found) throw new Error("No room was made")
+				expect(withClass("drag-ghost-tile")?.attrs.width).toBe(
+					String(sidebarFavoriteWidth(3, Number(withClass("sidebar")?.attrs.width))),
+				)
+				return found.id
+			})
+			const grid = [...shell.nodes.values()].find((n) => n.children.includes(gap))
+			expect(grid?.children.indexOf(gap)).toBe(1)
+			expect(shell.input({ id: gap, kind: "drop", x: 2, y: 10 })).toBe(true)
+			shell.input({ id: row, kind: "dragend" })
+			yield* waitForPatch(() => expect(browser.state().sharedFavoriteOrder).toEqual([a, today, b]))
+			yield* waitForPatch(() => expect(withClass("drag-ghost")).toBeUndefined())
+		}),
 	))

@@ -66,6 +66,7 @@ const GeneralMessage = UiSchema.TaggedEnum({
 	ClickedLittleArcArchiveAfter: { after: LittleArcArchiveAfter },
 	ClickedMemorySaver: { mode: MemorySaver },
 	ClickedConfirmQuit: { confirm: Schema.Boolean },
+	ClickedShareFavorites: { enabled: Schema.Boolean },
 	ClickedWindowButtonsShown: { shown: Schema.Boolean },
 	ChangedSearchEngine: { name: Schema.String },
 	UpdatedSearchTemplate: { value: Schema.String },
@@ -567,6 +568,17 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 					GeneralMessage.ClickedAction({ id: "ToggleSidebar" }),
 				),
 			]),
+			Row(
+				h,
+				"Share Favorites across profiles",
+				"Shared Favorites open in the current profile. Private profiles stay separate.",
+				Switch(
+					h,
+					"Share Favorites across profiles",
+					browser.shareFavorites,
+					GeneralMessage.ClickedShareFavorites({ enabled: !browser.shareFavorites }),
+				),
+			),
 			Row(h, "Sidebar width", "Drag the edge of the sidebar to resize it.", [
 				h.span.attrs(settingsPart("settings-measure")).children(`${browser.sidebarWidth} px`),
 				ActionButton(h, browser, "ResetSidebarWidth", "Reset"),
@@ -681,6 +693,8 @@ export const GeneralSettings = GeneralDef.make({
 			$.props.memorySaver === mode
 				? $.model
 				: $.run(send(ShellCommand.cases.SetMemorySaver.make({ mode }))),
+		ClickedShareFavorites: ($, { enabled }) =>
+			$.run(send(ShellCommand.cases.SetShareFavorites.make({ enabled }))),
 		ClickedConfirmQuit: ($, { confirm }) =>
 			$.run(send(ShellCommand.cases.SetConfirmQuit.make({ confirm }))),
 		ClickedWindowButtonsShown: ($, { shown }) =>

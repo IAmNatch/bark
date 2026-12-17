@@ -37,6 +37,13 @@ export const PinnedPage = Schema.Struct({
 export type PinnedPage = typeof PinnedPage.Type
 
 export const Tab = Schema.Struct({
+	/** What a Favorite's place in the shared grid is saved under. */
+	favoriteKey: Schema.optionalKey(Schema.String),
+	/**
+	 * The `favoriteKey` of another profile's Favorite, on the page this profile opened it in. The grid draws
+	 * the original's tile for it, not one of its own.
+	 */
+	sharedFrom: Schema.optionalKey(Schema.String),
 	id: TabId,
 	url: Schema.String,
 	title: Schema.String,
@@ -187,8 +194,8 @@ export const Profile = Schema.Struct({
 	icon: ProfileIcon,
 	/**
 	 * Its tabs in the sidebar's order: Favorites, then Pinned, then Today, for the profiles beside the
-	 * active one, which a swipe brings into view. Empty for the rest, and for the active one, whose tabs
-	 * are `BrowserState.tabs`.
+	 * active one, which a swipe brings into view. Distant profiles supply only shared Favorites. The active
+	 * profile supplies its tabs through `BrowserState.tabs` instead.
 	 */
 	tabs: Schema.Array(Tab),
 	/** The tab it shows when it is the active profile again. */

@@ -24,6 +24,8 @@ import { Dragged, DropSlot } from "../pinned.ts"
 
 /** The drag type a Pinned folder carries while it is dragged. */
 export const FOLDER_DRAG = "application/x-bark-folder"
+/** The drag type another profile's Favorite carries: only the Favorites grid takes it. */
+export const SHARED_DRAG = "application/x-bark-shared-favorite"
 
 export const AppMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -35,6 +37,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 	ClickedPinnedExtension: { id: Schema.String },
 	CompletedMeasurePinnedExtension: { id: Schema.String, anchor: Schema.NullOr(Rect) },
 	ClickedTab: { id: TabId },
+	ClickedSharedFavorite: { id: TabId },
+	StartedDraggingSharedFavorite: { id: TabId },
 	/** ⌘-click on a tab: picks it or lets it go, with the open tab picked too when picking starts. */
 	CommandClickedTab: { id: TabId },
 	/** ⇧-click on a tab: picks every row from the last one picked to it. */
@@ -186,6 +190,8 @@ export const AppModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 	/** The tab or folder being dragged around the sidebar, which shows the empty zones it could land in. */
 	dragging: Schema.NullOr(Dragged),
+	/** Another profile's Favorite being dragged, which only Favorites take: no other place opens up for it. */
+	draggingShared: Schema.NullOr(TabId),
 	/** Where the dragged tab would land, drawn as a line between tabs. */
 	dropSlot: Schema.NullOr(DropSlot),
 	/** A drag of the sidebar's edge underway (`sidebar-resize.ts`). */

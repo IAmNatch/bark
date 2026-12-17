@@ -80,6 +80,7 @@ export const testBrowser: BrowserState = {
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
+	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	updatedCard: null,

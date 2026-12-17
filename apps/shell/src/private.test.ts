@@ -167,6 +167,7 @@ const state = (active: ProfileId, personal: Tab, hidden: Tab): BrowserState => (
 	windowOpacity: 1,
 	windowTranslucency: "Live",
 	confirmQuit: true,
+	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	updatedCard: null,

@@ -31,6 +31,22 @@ theme, delete). The plus by the icons turns into a cross and opens a menu above 
 list is `profiles.json`; the default profile keeps its files where they always were, and every other one
 lives in `profiles/<id>/` with a partition of its own. Themes are shared by every profile (`themes.json`).
 
+Turn on **Settings → General → Layout → Share Favorites across profiles** to show the same grid in every
+regular profile. Your current Favorites come first, followed by the other profiles’ Favorites in profile
+order. Drag any tile between any two others. Bark remembers the shared order when you turn sharing
+off and back on, and a Favorite you move meanwhile keeps its new place among its profile’s. New Favorites
+appear at the end unless you drop them in a specific position. A Pinned or Today tab carried over from
+another profile and dropped in the grid moves to this one, after Bark asks.
+
+Hover over a shared Favorite to see its profile. Clicking it — or choosing it in the command palette — opens
+the page in the highlighted tile with your current profile’s sign-in, at the page the Favorite is pinned to.
+Closing or middle-clicking that page puts it to sleep, as any Favorite’s. Right-click another profile’s tile
+to open it in its owning profile, rename or remove it from that profile’s Favorites, copy or duplicate its
+link, return to its pinned URL, or close its page here. Turning sharing off
+leaves only each profile’s own Favorites. Pages opened just for sharing close, and existing tabs reused
+from Today return there. Removing a Favorite keeps the pages other profiles opened from it, as Today tabs.
+Sharing is off by default and never includes Private profiles.
+
 **New Private Profile** (⇧⌘N, the File and Profiles menus, the plus menu or the palette) is Bark's private window: a
 profile in the same window, after the others, that keeps nothing. Its session is a partition without
 `persist:`, so Chromium holds its cookies, storage and cache in memory alone, and each Private profile is a

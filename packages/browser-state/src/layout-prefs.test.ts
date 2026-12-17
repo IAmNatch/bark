@@ -7,6 +7,7 @@ const prefs: LayoutPrefs = {
 	addressBar: "Sidebar",
 	windowOpacity: 1,
 	confirmQuit: true,
+	shareFavorites: false,
 	memorySaver: "Balanced",
 	betaUpdates: false,
 	searchEngine: { _tag: "Custom", template: "https://search.example/?q=%s" },
@@ -47,6 +48,17 @@ describe("changedLayout", () => {
 			{ searchEngine: prefs.searchEngine },
 		)
 		expect(google?.searchEngine).toEqual(prefs.searchEngine)
+	})
+
+	it("compares favoriteOrder by value, not by array identity", () => {
+		const ordered: LayoutPrefs = { ...prefs, shareFavorites: true, favoriteOrder: ["a", "b"] }
+		expect(changedLayout(ordered, { favoriteOrder: ["a", "b"] })).toBeUndefined()
+		expect(changedLayout(ordered, { favoriteOrder: ["b", "a"] })?.favoriteOrder).toEqual(["b", "a"])
+		expect(changedLayout(ordered, { favoriteOrder: ["a", "b", "c"] })?.favoriteOrder).toEqual([
+			"a",
+			"b",
+			"c",
+		])
 	})
 })
 

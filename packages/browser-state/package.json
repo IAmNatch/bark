@@ -5,6 +5,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/store.ts",
+		"./favorites": "./src/favorites.ts",
 		"./pinned": "./src/pinned.ts",
 		"./tabs": "./src/tabs.ts",
 		"./groups": "./src/groups.ts",

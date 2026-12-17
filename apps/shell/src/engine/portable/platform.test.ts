@@ -11,6 +11,7 @@ import {
 	type BrowserSnapshot,
 	type Download,
 	ModManifest,
+	type Tab,
 	TabId,
 	ShellCommand,
 } from "@bark/protocol"
@@ -557,6 +558,363 @@ describe("Browser on the portable host", () => {
 				expect(browser.hasAgentGroup(privGroup)).toBe(false)
 			}),
 		))
+	it("restores the interleaved grid and its local page with fresh tab IDs", () => {
+		const url = "https://same.example/"
+		return withBrowser(
+			(browser) =>
+				Effect.gen(function* () {
+					const first = browser.state().activeProfileId
+					// Equal URLs are distinct Favorites. Closing the initial Today tab shifts IDs on restart.
+					const initial = browser.state().activeTabId!
+					const left = browser.openTab(url, true, "Favorite")
+					const right = browser.openTab(url, true, "Favorite")
+					browser.close(initial)
+					browser.runUserAction("NewProfile", "Ui")
+					while (browser.state().activeProfileId === first) yield* Effect.sleep(1)
+					const middle = browser.openTab("https://middle.example/", true, "Favorite")
+					browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+					browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: middle, index: 2 }))
+					browser.run(ShellCommand.cases.OpenSharedFavorite.make({ id: right }))
+					expect(browser.state().sharedFavoriteOrder).toEqual([left, middle, right])
+				}),
+			{
+				afterRestart: (browser) =>
+					Effect.sync(() => {
+						const state = browser.state()
+						const originals = state.profiles.find(
+							(owner) => owner.id !== state.activeProfileId,
+						)!.tabs
+						const [left, right] = originals
+						const middle = state.tabs.find((tab) => tab.url === "https://middle.example/")!
+						const local = state.tabs.find((tab) => tab.sharedFrom)!
+						expect(state.sharedFavoriteOrder).toEqual([left!.id, middle.id, right!.id])
+						expect(left!.favoriteKey).not.toBe(right!.favoriteKey)
+						expect(local.sharedFrom).toBe(right!.favoriteKey)
+						browser.run(ShellCommand.cases.OpenSharedFavorite.make({ id: right!.id }))
+						expect(browser.state().activeTabId).toBe(local.id)
+						expect(browser.state().tabs).toHaveLength(2)
+					}),
+			},
+		)
+	})
+
+	it("only sends Favorites from distant profiles while sharing is on", () =>
+		withBrowser((browser) =>
+			Effect.gen(function* () {
+				const first = browser.state().activeProfileId
+				const favorite = browser.openTab("https://work.example/", true, "Favorite")
+				browser.openTab("https://pinned.example/", true, "Pinned")
+				for (let i = 0; i < 2; i++) {
+					const previous = browser.state().activeProfileId
+					browser.runUserAction("NewProfile", "Ui")
+					while (browser.state().activeProfileId === previous) yield* Effect.sleep(1)
+				}
+				const distant = () => browser.state().profiles.find((owner) => owner.id === first)?.tabs
+				expect(distant()).toEqual([])
+				browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: true }))
+				expect(distant()).toMatchObject([{ id: favorite, zone: "Favorite" }])
+				browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled: false }))
+				expect(distant()).toEqual([])
+			}),
+		))
+	describe("with a Favorite shared from another profile", () => {
+		const urlOf = (name: string) => `https://${name}.example/`
+		/** A profile of its own on screen, sharing on, and `remote` the other profile's Favorite. */
+		const withShared = (
+			check: (
+				browser: Browser["Service"],
+				shared: {
+					readonly remote: TabId
+					readonly share: (enabled: boolean) => void
+					readonly open: () => void
+					readonly active: () => Tab | undefined
+					readonly own: () => ReadonlyArray<TabId>
+				},
+			) => Effect.Effect<void>,
+			desktop?: NonNullable<Parameters<typeof withBrowser>[1]>["desktop"],
+		) =>
+			withBrowser(
+				(browser) =>
+					Effect.gen(function* () {
+						const first = browser.state().activeProfileId
+						const remote = browser.openTab(urlOf("remote"), true, "Favorite")
+						browser.runUserAction("NewProfile", "Ui")
+						while (browser.state().activeProfileId === first) yield* Effect.sleep(1)
+						const share = (enabled: boolean) =>
+							browser.run(ShellCommand.cases.SetShareFavorites.make({ enabled }))
+						share(true)
+						yield* check(browser, {
+							remote,
+							share,
+							open: () =>
+								browser.run(ShellCommand.cases.OpenSharedFavorite.make({ id: remote })),
+							active: () =>
+								browser.state().tabs.find((tab) => tab.id === browser.state().activeTabId),
+							own: () =>
+								browser
+									.state()
+									.tabs.filter((tab) => tab.zone === "Favorite" && !tab.sharedFrom)
+									.map((tab) => tab.id),
+						})
+					}),
+				{ desktop },
+			)
+
+		it("keeps the order the grid showed once sharing is off", () =>
+			withShared((browser, { remote, share, open, own }) =>
+				Effect.sync(() => {
+					const a = browser.openTab(urlOf("a"), true, "Favorite")
+					open()
+					const b = browser.openTab(urlOf("b"), true, "Favorite")
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote, a, b])
+					browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: a, index: 3 }))
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote, b, a])
+					share(false)
+					expect(own()).toEqual([b, a])
+				}),
+			))
+
+		it("shows a Favorite moved while sharing was off, or by an agent, where it was put", () =>
+			withShared((browser, { remote, share }) =>
+				Effect.sync(() => {
+					const a = browser.openTab(urlOf("a"), true, "Favorite")
+					const b = browser.openTab(urlOf("b"), true, "Favorite")
+					browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: remote, index: 2 }))
+					expect(browser.state().sharedFavoriteOrder).toEqual([a, remote, b])
+					share(false)
+					browser.run(ShellCommand.cases.MoveTab.make({ id: a, zone: "Favorite", index: 1 }))
+					share(true)
+					expect(browser.state().sharedFavoriteOrder).toEqual([b, remote, a])
+					browser.move(a, "Favorite", 0)
+					expect(browser.state().sharedFavoriteOrder).toEqual([a, remote, b])
+				}),
+			))
+
+		it("puts a Favorite removed and added again back in its place", () =>
+			withShared((browser, { remote }) =>
+				Effect.sync(() => {
+					const a = browser.openTab(urlOf("a"), true, "Favorite")
+					browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: a, index: 0 }))
+					expect(browser.state().sharedFavoriteOrder).toEqual([a, remote])
+					browser.runUserAction("ToggleFavorite", "Ui")
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote])
+					browser.runUserAction("ToggleFavorite", "Ui")
+					expect(browser.state().sharedFavoriteOrder).toEqual([a, remote])
+				}),
+			))
+
+		it("reopens a page that closed itself as a Today tab, not a second Favorite", () =>
+			withShared((browser, { remote, open, active, own }) =>
+				Effect.gen(function* () {
+					browser.openTab(urlOf("today"), true, "Today")
+					open()
+					const local = active()!.id
+					browser.contentsOf(local)!.close()
+					while (browser.state().tabs.some((tab) => tab.id === local)) yield* Effect.sleep(1)
+					browser.runUserAction("ReopenClosedTab", "Ui")
+					expect(active()).toMatchObject({ url: urlOf("remote"), zone: "Today" })
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote])
+					expect(own()).toEqual([])
+				}),
+			))
+
+		it("keeps its tile when its page is closed, and shows the page again", () =>
+			withShared((browser, { remote, open, active }) =>
+				Effect.gen(function* () {
+					browser.openTab(urlOf("today"), true, "Today")
+					open()
+					const local = active()!.id
+					browser.run(ShellCommand.cases.CloseTab.make({ id: local }))
+					while (browser.state().activeTabId === local) yield* Effect.sleep(1)
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote])
+					open()
+					expect(active()).toMatchObject({ id: local, url: urlOf("remote") })
+				}),
+			))
+
+		it("reorders it and ends its pages without asking to move them, whichever profile is on screen", () => {
+			const asked: Array<string> = []
+			return withShared(
+				(browser, { remote, share, open, own }) =>
+					Effect.gen(function* () {
+						const second = browser.state().activeProfileId
+						const first = browser.state().profiles.find((each) => each.id !== second)!.id
+						const a = browser.openTab(urlOf("a"), true, "Favorite")
+						browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: remote, index: 2 }))
+						expect(browser.state().sharedFavoriteOrder).toEqual([a, remote])
+						open()
+						// Ended from the other profile, while the page belongs to this one.
+						browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+						share(false)
+						browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+						while (browser.state().tabs.some((tab) => tab.url === urlOf("remote")))
+							yield* Effect.sleep(1)
+						expect(own()).toEqual([a])
+						expect(asked).toEqual([])
+					}),
+				{ ask: (_, { message }) => Effect.sync(() => (asked.push(message), 1)) },
+			)
+		})
+
+		it("takes a press on it back when the press turns into a drag", () =>
+			withShared((browser, { remote, open, active }) =>
+				Effect.sync(() => {
+					const borrowed = browser.openTab(urlOf("remote"), true, "Today")
+					const today = browser.openTab(urlOf("today"), true, "Today")
+					open()
+					expect(active()).toMatchObject({ id: borrowed, zone: "Favorite" })
+					browser.run(ShellCommand.cases.BeganTabDrag.make({ id: remote }))
+					expect(active()!.id).toBe(today)
+					expect(browser.state().tabs.find((tab) => tab.id === borrowed)?.zone).toBe("Today")
+					browser.run(ShellCommand.cases.RemoveTab.make({ id: borrowed }))
+					open()
+					browser.run(ShellCommand.cases.BeganTabDrag.make({ id: remote }))
+					expect(browser.state().tabs.map((tab) => tab.id)).toEqual([today])
+				}),
+			))
+
+		it("drops several picked tabs into the grid together", () =>
+			withShared((browser, { remote }) =>
+				Effect.sync(() => {
+					const a = browser.openTab(urlOf("a"), true, "Favorite")
+					const b = browser.openTab(urlOf("b"), true, "Today")
+					const c = browser.openTab(urlOf("c"), true, "Today")
+					browser.run(
+						ShellCommand.cases.MoveSharedFavorite.make({ id: c, index: 1, picks: [c, b] }),
+					)
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote, c, b, a])
+				}),
+			))
+
+		it("asks before a tab dragged from another profile becomes a Favorite here", () => {
+			const asked: Array<string> = []
+			return withShared(
+				(browser, { remote }) =>
+					Effect.gen(function* () {
+						const a = browser.openTab(urlOf("a"), true, "Favorite")
+						const second = browser.state().activeProfileId
+						const first = browser.state().profiles.find((each) => each.id !== second)!.id
+						browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+						const carried = browser.openTab(urlOf("carried"), true, "Today")
+						browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+						browser.run(ShellCommand.cases.MoveSharedFavorite.make({ id: carried, index: 1 }))
+						while (browser.state().sharedFavoriteOrder?.length !== 3) yield* Effect.sleep(1)
+						const moved = browser.state().tabs.find((tab) => tab.url === urlOf("carried"))!
+						expect(asked).toHaveLength(1)
+						expect(browser.state().sharedFavoriteOrder).toEqual([remote, moved.id, a])
+					}),
+				{ ask: (_, { message }) => Effect.sync(() => (asked.push(message), 0)) },
+			)
+		})
+
+		it("leaves removing and pinning it out of ToggleFavorite and TogglePin", () =>
+			withShared((browser, { remote, open, active }) =>
+				Effect.sync(() => {
+					open()
+					browser.runUserAction("ToggleFavorite", "Ui")
+					browser.runUserAction("TogglePin", "Ui")
+					expect(active()).toMatchObject({ zone: "Favorite", url: urlOf("remote") })
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote])
+				}),
+			))
+
+		it("appends new Favorites across profiles at the end in the order they were added", () =>
+			withShared((browser, { remote }) =>
+				Effect.sync(() => {
+					const second = browser.state().activeProfileId
+					const first = browser.state().profiles.find((each) => each.id !== second)!.id
+					const addedInSecond = browser.openTab(urlOf("second-new"), true, "Favorite")
+					browser.run(ShellCommand.cases.SelectProfile.make({ id: first }))
+					const addedInFirst = browser.openTab(urlOf("first-new"), true, "Favorite")
+					expect(browser.state().sharedFavoriteOrder).toEqual([remote, addedInSecond, addedInFirst])
+				}),
+			))
+
+		it("shows a context menu on another profile's Favorite for switching, renaming, closing and removing", () =>
+			withShared((browser, { remote, open, active }) =>
+				Effect.gen(function* () {
+					const second = browser.state().activeProfileId
+					const first = browser.state().profiles.find((each) => each.id !== second)!
+					const menuOf = () => {
+						browser.run(ShellCommand.cases.ShowTabMenu.make({ id: remote, x: 20, y: 20 }))
+						const menu = browser.state().menu
+						if (menu === null) throw new Error("Expected Tab menu")
+						return menu
+					}
+					const choose = (label: string) => {
+						const menu = menuOf()
+						const item = menu.items.find((each) => each._tag === "Action" && each.label === label)
+						if (item?._tag !== "Action") throw new Error(`Missing menu item ${label}`)
+						browser.run(ShellCommand.cases.ChooseMenuItem.make({ menu: menu.id, item: item.id }))
+					}
+					const beforeOpen = menuOf()
+					expect(
+						beforeOpen.items.map((each) => (each._tag === "Separator" ? "---" : each.label)),
+					).toEqual([
+						`Shared from ${first.name}`,
+						`Open in ${first.name}`,
+						`Remove from ${first.name}’s Favorites`,
+						"Rename Tab…",
+						"---",
+						"Copy Link",
+						"Duplicate",
+					])
+					// Open in owning profile switches profiles and selects the original Favorite.
+					choose(`Open in ${first.name}`)
+					expect(browser.state().activeProfileId).toBe(first.id)
+					expect(browser.state().activeTabId).toBe(remote)
+					// Back in the second profile, open the shared Favorite and rename it inline.
+					browser.run(ShellCommand.cases.SelectProfile.make({ id: second }))
+					browser.openTab(urlOf("today"), true, "Today")
+					open()
+					const local = active()!.id
+					choose("Rename Tab…")
+					expect(browser.state().renamingTab).toBe(remote)
+					browser.run(ShellCommand.cases.RenameTab.make({ id: remote, name: "Shared Home" }))
+					expect(
+						browser
+							.state()
+							.profiles.find((each) => each.id === first.id)
+							?.tabs.find((tab) => tab.id === remote)?.name,
+					).toBe("Shared Home")
+					// While the local copy is awake, Close Tab appears and puts it to sleep.
+					choose("Close Tab")
+					while (browser.state().activeTabId === local) yield* Effect.sleep(1)
+					expect(browser.state().tabs.find((tab) => tab.id === local)?.asleep).toBe(true)
+					// Removing from the owner's Favorites moves the original to Today and releases the local page to Today.
+					choose(`Remove from ${first.name}’s Favorites`)
+					expect(browser.state().sharedFavoriteOrder).toEqual([])
+					expect(browser.state().tabs.find((tab) => tab.id === local)?.zone).toBe("Today")
+					expect(
+						browser
+							.state()
+							.profiles.find((each) => each.id === first.id)
+							?.tabs.find((tab) => tab.id === remote)?.zone,
+					).toBe("Today")
+				}),
+			))
+
+		it("counts it in the number keys and in next and previous tab", () =>
+			withShared((browser, { active }) =>
+				Effect.sync(() => {
+					const a = browser.openTab(urlOf("a"), true, "Favorite")
+					const today = browser.openTab(urlOf("today"), true, "Today")
+					browser.selectTabAt(1)
+					expect(active()!.id).toBe(a)
+					browser.selectTabAt(0)
+					expect(active()).toMatchObject({ url: urlOf("remote"), zone: "Favorite" })
+					browser.runUserAction("NextTab", "Ui")
+					expect(active()!.id).toBe(a)
+					browser.runUserAction("NextTab", "Ui")
+					expect(active()!.id).toBe(today)
+					browser.runUserAction("NextTab", "Ui")
+					expect(active()!.url).toBe(urlOf("remote"))
+					browser.runUserAction("PreviousTab", "Ui")
+					expect(active()!.id).toBe(today)
+				}),
+			))
+	})
+
 	it("keeps failed extension installs with the initiating profile", () =>
 		withBrowser((browser) =>
 			Effect.gen(function* () {

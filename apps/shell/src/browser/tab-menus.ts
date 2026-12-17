@@ -52,11 +52,14 @@ export interface TabMenusOptions {
 	readonly isShown: (id: TabId) => boolean
 	readonly select: (id: TabId) => void
 	readonly move: (id: TabId, zone: TabZone, index: number) => void
+	readonly moveWithin: (owner: Profile, ids: ReadonlyArray<TabId>, zone: TabZone, index: number) => void
 	readonly moveAcross: (
 		ids: ReadonlyArray<TabId>,
 		target: Profile,
 		land?: (moved: ReadonlyArray<TabId>) => void,
 	) => void
+	readonly goToPinnedPage: (id: TabId) => void
+	readonly sharesFavorites: () => boolean
 	readonly movePinnedTab: (id: TabId, folder: FolderId | null, index: number) => void
 	readonly createFolder: (
 		owner: Profile,
@@ -107,7 +110,10 @@ export const makeTabMenus = ({
 	isShown,
 	select,
 	move,
+	moveWithin,
 	moveAcross,
+	goToPinnedPage,
+	sharesFavorites,
 	movePinnedTab,
 	createFolder,
 	folderOwner,
@@ -273,6 +279,60 @@ export const makeTabMenus = ({
 		const placed = placeOf(id)
 		const open = tabs.get(id)
 		if (placed === undefined || open === undefined) return
+		// Another profile's shared Favorite in the active grid acts on the source for ownership actions and on
+		// this profile's shadow page (when open) for page actions.
+		if (open.profile !== current()) {
+			if (!sharesFavorites() || placed.zone !== "Favorite" || open.profile.private || open.shared)
+				return
+			const local =
+				open.favoriteKey === undefined
+					? undefined
+					: current()
+							.order.map((row) => tabs.get(row.id))
+							.find((each) => each?.shared?.from === open.favoriteKey)
+			const url = local !== undefined ? urlOf(local) : (open.pin?.url ?? urlOf(open))
+			showMenu(
+				"Tab",
+				[
+					MenuItem.Header({ label: `Shared from ${open.profile.name}` }),
+					MenuItem.Action({
+						label: `Open in ${open.profile.name}`,
+						run: () => select(id),
+					}),
+					MenuItem.Action({
+						label: `Remove from ${open.profile.name}’s Favorites`,
+						run: () => moveWithin(open.profile, [id], "Today", 0),
+					}),
+					MenuItem.Action({ label: "Rename Tab…", run: () => renameTabLater(id) }),
+					...(local !== undefined && !atPin(local.pin, urlOf(local))
+						? [
+								MenuItem.Action({
+									label: "Back to Pinned URL",
+									run: () => goToPinnedPage(local.id),
+								}),
+							]
+						: []),
+					MenuItem.Separator(),
+					MenuItem.Action({ label: "Copy Link", run: () => copy(url) }),
+					MenuItem.Action({
+						label: "Duplicate",
+						run: () => void openTab(current(), url, true, "Today"),
+					}),
+					...(local !== undefined && (local.contents !== null || local.waking !== null)
+						? [
+								MenuItem.Separator(),
+								MenuItem.Action({
+									label: "Close Tab",
+									run: () => closeAsking(local.id, true),
+								}),
+							]
+						: []),
+				],
+				x,
+				y,
+			)
+			return
+		}
 		const toggle = (zone: TabZone) => move(id, placed.zone === zone ? "Today" : zone, Infinity)
 		// A tab cannot change sessions, so moving it opens its page in the other profile and closes it here.
 		// Nor into or out of the Private profile, whose pages are not to be kept anywhere.

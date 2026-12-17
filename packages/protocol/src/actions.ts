@@ -109,6 +109,12 @@ export const actionOf = (id: ActionId): Action => {
 const activeTabOf = (state: BrowserState): Tab | undefined =>
 	state.tabs.find((tab) => tab.id === state.activeTabId)
 
+/** How many tabs the active profile's sidebar shows, other profiles' shared Favorites included. */
+const rowsShown = (state: BrowserState, inPrivate: boolean) =>
+	state.sharedFavoriteOrder === undefined || inPrivate
+		? state.tabs.length
+		: state.sharedFavoriteOrder.length + state.tabs.filter((tab) => tab.zone !== "Favorite").length
+
 /** The tabs of the split the tab is in, or none. */
 const splitTabsOf = (state: BrowserState, tab: Tab) =>
 	state.splits.find((split) => split.tabs.includes(tab.id))?.tabs ?? []
@@ -191,8 +197,6 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 				"ViewSource",
 				"Print",
 				"TakeScreenshot",
-				"TogglePin",
-				"ToggleFavorite",
 				"PictureInPicture",
 				"OpenDevTools",
 				"FindInPage",
@@ -247,9 +251,7 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 			Match.whenOr(
 				"NextTab",
 				"PreviousTab",
-				"RecentTab",
-				"RecentTabBackward",
-				() => tab !== undefined && state.tabs.length > 1,
+				() => tab !== undefined && rowsShown(state, inPrivate) > 1,
 			),
 			Match.when("NextProfile", () => state.profiles.at(-1)?.id !== state.activeProfileId),
 			Match.when("PreviousProfile", () => state.profiles.at(0)?.id !== state.activeProfileId),
@@ -272,6 +274,14 @@ const availableNow = (id: ActionId, state: BrowserState): boolean => {
 			Match.when(
 				"ResetSidebarWidth",
 				() => state.sidebarVisible && state.sidebarWidth !== SIDEBAR_WIDTH,
+			),
+			Match.whenOr("RecentTab", "RecentTabBackward", () => tab !== undefined && state.tabs.length > 1),
+			// Another profile's Favorite stays in the shared grid: neither pinning nor un-favoriting it detaches the
+			// shadow page here.
+			Match.whenOr(
+				"TogglePin",
+				"ToggleFavorite",
+				() => tab !== undefined && tab.sharedFrom === undefined,
 			),
 			// One per profile: a second would show the same pull requests.
 			Match.when(
