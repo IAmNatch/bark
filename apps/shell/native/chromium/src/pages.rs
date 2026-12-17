@@ -293,6 +293,8 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     external_answered: None,
                     captures: None,
                     blocking_scripts: Vec::new(),
+                    session_script: None,
+                    preparing_session: None,
                     blocking_paused: Vec::new(),
                     blocking_busy: false,
                     blocking_again: false,
@@ -506,6 +508,7 @@ pub(crate) fn retire(profile: &str) {
     extensions::retire(profile);
     let keys: Vec<u32> = with(|state| {
         state.contexts.remove(profile);
+        state.cookie_feeds.remove(profile);
         state.known.remove(profile);
         state
             .downloads
@@ -561,7 +564,12 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
         }
         Command::Navigate { url, offset } => {
             let offset = offset.unwrap_or(0);
-            with(|state| state.pages.get_mut(&id).map(|page| page.navigated = true));
+            let abandoned = with(|state| {
+                let page = state.pages.get_mut(&id)?;
+                page.navigated = true;
+                page.preparing_session.take()
+            });
+            drop(abandoned);
             // A step along its own Back and Forward, when the entry there is the one the shell means;
             // otherwise the address is loaded.
             let now = trail(browser);
@@ -693,10 +701,39 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
             world,
             gesture,
             await_promise,
+            next_document,
             frames,
         } => {
             if let Some(serial) = serial {
-                script(id, serial, code.clone(), *world, *gesture, *await_promise, *frames)
+                if *next_document {
+                    let pending = Pending::new(serial);
+                    if let Some(frame) = browser.main_frame()
+                        && with(|state| {
+                            state
+                                .pages
+                                .get(&id)
+                                .is_some_and(|page| !page.navigated && page.commits == 0)
+                        }) == Some(true)
+                    {
+                        with(|state| {
+                            if let Some(page) = state.pages.get_mut(&id) {
+                                page.preparing_session = Some((code.clone(), pending));
+                            }
+                        });
+                        frame.load_url(Some(&CefString::from("about:blank")));
+                        return;
+                    }
+                    return prepare_session(id, pending, code.clone());
+                }
+                script(
+                    id,
+                    serial,
+                    code.clone(),
+                    *world,
+                    *gesture,
+                    *await_promise,
+                    *frames,
+                )
             }
         }
         Command::Capture { max_width } => {

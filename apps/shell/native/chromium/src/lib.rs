@@ -525,6 +525,10 @@ struct Page {
     captures: Option<VecDeque<(Rc<Pending>, Option<f64>)>>,
     /// The identifiers of the blocking scripts its documents run (`install_blocking`), while it has them.
     blocking_scripts: Vec<String>,
+    /// A one-shot, isolated session storage handoff, removed on the first commit.
+    session_script: Option<String>,
+    /// CEF needs a document before its DevTools agent can install a preload.
+    preparing_session: Option<(String, Pending)>,
     /// The sites its profile paused blocking on, as its blocking scripts were made to skip them.
     blocking_paused: Vec<String>,
     /// Whether it is changing that script now, and whether the script changed again meanwhile: one change
@@ -727,6 +731,7 @@ struct State {
     closing: HashMap<i32, (i64, Option<Container>)>,
     /// Each profile's request context: its cookies, cache and storage.
     contexts: HashMap<String, RequestContext>,
+    cookie_feeds: HashMap<String, Rc<RefCell<CookieFeed>>>,
     /// Where persistent profiles keep their data, under the folder CEF was started with.
     root: PathBuf,
     next_message: i32,

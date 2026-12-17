@@ -28,13 +28,6 @@ const decodeWidevine = Schema.decodeUnknownOption(
 	),
 )
 
-/**
- * The Chrome version the Chrome Web Store is told when Bark downloads an extension, which is the one the
- * `cef` crate's framework is (`native/chromium/Cargo.toml`): the store sends the newest version that runs
- * on it.
- */
-const CHROME_VERSION = "158.0.8127.108"
-
 const ExtensionTab = Schema.TaggedStruct("ExtensionTab", {
 	profile: Schema.String,
 	url: Schema.String,
@@ -90,19 +83,21 @@ const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 		isolatedScript,
 		provisional,
 	}),
-	extensions: ({ options, handlers, root, request, createView, runFork }) => {
+	cookies: "changes",
+	localStorage: true,
+	inspectStorage: true,
+	sessionStorage: true,
+	privateExtensions: true,
+	extensionRuntime: ({ options, handlers, root, request, createView, runFork }) => {
 		state.openers.set(options.profile, (url) => {
 			handlers.createTab(url, true)
 		})
 		const watchActions = (watch: (extension: string, page: number) => void) => {
 			state.actionWatchers.set(options.profile, watch)
 		}
-		return chromiumExtensions({
+		const runtime = chromiumExtensions({
 			watchActions,
-			profile: options.profile,
-			folder: options.extensionsPath ?? join(root, "Extensions"),
-			borrowed: options.borrowedExtensionsPath,
-			preinstall: options.preinstall,
+			folder: options.extensionsPath ?? join(options.profilePath, "Extensions"),
 			request,
 			// An extension's popup, which is no tab: with Bark's build of CEF every other page is a tab of
 			// Chrome's that extensions see (`tabs.rs`). Its script runs before each document's own.
@@ -115,11 +110,16 @@ const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 					join(homedir(), "Library", "Application Support", folder, "NativeMessagingHosts"),
 				),
 			},
-			approveInstall: handlers.approveInstall,
-			chromeVersion: CHROME_VERSION,
-			locale: Intl.DateTimeFormat().resolvedOptions().locale,
 			runFork,
 		})
+		return {
+			...runtime,
+			retire: () => {
+				state.openers.delete(options.profile)
+				state.actionWatchers.delete(options.profile)
+				runtime.retire()
+			},
+		}
 	},
 })
 
@@ -159,16 +159,13 @@ const linkScript = isolatedScript(
  * the window (`FullScreen`); and the tab's sound is its media elements' (`sound-page.ts`). It keeps
  * nothing of a page that closes. Agent control drives a tab through the page's own DevTools protocol
  * (`devtools.ts`), and makes no page of its own here (`automates`): a device's picture, a styled shot and
- * an agent's script are WebKit's, beside it (`hybrid.ts`), and on a platform with Chromium alone fail as
+ * an agent's script are WebKit's, beside it (`content/compose.ts`), and on a platform with Chromium alone fail as
  * unavailable.
  */
 export const chromium: NativeEngine<"Chromium"> = {
 	name: "Chromium",
 	isolatedWorlds: true,
 	keepsPages: false,
-	// A close runs the page's beforeunload and unload, and its question comes back as `Leave` (`lib.rs`):
-	// on macOS, where Bark handles Chromium's dialogs (`BarkDialogs`); elsewhere Chromium shows its own.
-	asksToLeave: process.platform === "darwin",
 	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource", "AutoDarkMode"],
 	drive: chromiumDevTools,
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).

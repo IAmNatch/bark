@@ -444,3 +444,57 @@ pub(crate) fn media_call(id: i64, call: &str, argument: Value) {
         Box::new(|_, _| {}),
     );
 }
+
+/// Installed before the shell sends the switched tab its first address. The
+/// script checks both the top-level window and the live origin in its world.
+pub(crate) fn prepare_session(id: i64, pending: Pending, source: String) {
+    devtools(
+        id,
+        "Page.enable",
+        json!({}),
+        Box::new(move |id, result| {
+            if result.is_err() {
+                return pending.answer(Err("Page scripts unavailable".into()));
+            }
+            install_session(id, source, pending);
+        }),
+    );
+}
+
+fn install_session(id: i64, source: String, pending: Pending) {
+    let Some(commits) = with(|state| state.pages.get(&id).map(|page| page.commits)).flatten() else {
+        return pending.answer(Err("Page closed".into()));
+    };
+    add_scripts(
+        id,
+        vec![(source, Some("bark-tab-storage"))],
+        false,
+        Vec::new(),
+        Box::new(move |id, mut scripts| {
+            let Some(script) = scripts.pop() else {
+                return pending.answer(Err("Could not prepare tab storage".into()));
+            };
+            let installed = with(|state| {
+                let page = state.pages.get_mut(&id)?;
+                if page.commits != commits || page.session_script.is_some() {
+                    return None;
+                }
+                page.session_script = Some(script.clone());
+                Some(())
+            })
+            .flatten();
+            if installed.is_some() {
+                pending.answer(Ok(Value::Null));
+            } else {
+                remove_scripts(id, vec![script], Box::new(|_| {}));
+                pending.answer(Err("Page already navigated".into()));
+            }
+        }),
+    );
+}
+
+pub(crate) fn discard_session_script(id: i64) {
+    if let Some(script) = with(|state| state.pages.get_mut(&id)?.session_script.take()).flatten() {
+        remove_scripts(id, vec![script], Box::new(|_| {}));
+    }
+}

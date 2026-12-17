@@ -23,18 +23,16 @@ import type {
 	Rect,
 	ShortcutPriority,
 	SitePermission,
+	StorageKind,
+	StorageLocation,
 	WindowTranslucency,
 } from "@bark/protocol"
 import { Context, Data, Effect, type Option, Schema, type Scope, Stream } from "effect"
 import type { MenuItem } from "./Desktop.ts"
 import type { DevToolsMethod, DevToolsParams, DevToolsResult } from "./DevToolsProtocol.ts"
 
-/**
- * The engines Bark draws pages with. Which of them a platform has is the platform's to say: macOS has both
- * (or WebKit alone, in a build without Chromium), and another platform may have one. Site rules,
- * `EngineTrial` and the native line's tags all name an engine by this.
- */
-export const EngineName = Schema.Literals(["Chromium", "WebKit"])
+/** Stable adapter identity in site rules, cookie checkpoints and native channels. */
+export const EngineName = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9._-]{0,63}$/))
 export type EngineName = typeof EngineName.Type
 
 /** What a native line calls an engine: its name in lower case (`"engine": "chromium"`). */
@@ -398,7 +396,11 @@ export interface Page {
 	readonly run: (code: string, mode?: boolean | "await") => Effect.Effect<unknown, ScriptFailed>
 	/** Runs `code` in an isolated world of the page's main frame, apart from the page's own scripts. */
 	// BOUNDARY: what the script evaluated to; callers decode it.
-	readonly runIsolated: (world: number, code: string) => Effect.Effect<unknown, ScriptFailed>
+	readonly runIsolated: (
+		world: number,
+		code: string,
+		mode?: "await" | "nextDocument",
+	) => Effect.Effect<unknown, ScriptFailed>
 	/**
 	 * Runs `code`, an expression, in every frame of the page the engine reaches, each in a world of Bark's
 	 * own apart from the page's scripts, which can neither see it nor call it, and waits for the promise it
@@ -677,6 +679,7 @@ export interface Download {
 
 /** What the engine asks of a session's owner. */
 export interface SessionHandlers {
+	readonly storageChanged?: () => void
 	/** Answers a page's request; the person may be asked first. */
 	readonly requestPermission: (request: PermissionRequest) => Effect.Effect<boolean>
 	/** Answers at once whether a permission is granted, without asking. */
@@ -693,6 +696,10 @@ export interface SessionHandlers {
 	readonly download: (download: Download) => void
 	/** What the session's extensions ask of the browser. */
 	readonly extensions: ExtensionHandlers
+}
+
+/** Installed by the content layer for one adapter session. */
+export interface EngineSessionHandlers extends SessionHandlers {
 	/**
 	 * What is done before a page of the session goes to `url` in its main frame, a redirect's address too,
 	 * on an engine whose pages wait for it (WebKit's, for a short while at most): Bark's cookies for the
@@ -706,11 +713,11 @@ export interface SessionHandlers {
 /** What extensions ask the browser for (`chrome.tabs`, `chrome.windows`). */
 interface ExtensionHandlers {
 	/** Opens a tab and gives its page, woken. */
-	readonly createTab: (url: string, active: boolean) => Page
+	readonly createTab: (url: string, active: boolean, engine?: EngineName) => Page
 	readonly selectTab: (page: Page) => void
 	readonly removeTab: (page: Page) => void
 	/** Opens the URLs; the browser has one window, so as tabs in it. */
-	readonly createWindow: (urls: ReadonlyArray<string>) => void
+	readonly createWindow: (urls: ReadonlyArray<string>, engine?: EngineName) => void
 	/** Whether to install an extension, asked before the Web Store's button or Settings installs one. */
 	readonly approveInstall: (request: ExtensionInstallRequest) => Effect.Effect<boolean>
 }
@@ -731,10 +738,10 @@ export interface ExtensionPackage {
 	readonly path: string
 }
 
-export type WebKitSupport = "Available" | "Unavailable" | "Loading" | "Failed"
+export type ExtensionSupport = "Available" | "Unavailable" | "Loading" | "Failed"
 
 interface ExtensionInfo {
-	readonly webKit?: WebKitSupport
+	readonly runtimes?: ReadonlyArray<{ readonly engine: EngineName; readonly status: ExtensionSupport }>
 	readonly id: string
 	readonly name: string
 	readonly version: string
@@ -767,19 +774,20 @@ export interface ExtensionRuntime extends Pick<
 	| "tabRemoved"
 	| "menuItems"
 > {
+	readonly provider?: Extensions["provider"]
+	/** The runtime accepts read-only packages borrowed from another profile. */
+	readonly borrowed?: boolean
+	readonly accepts?: (id: string) => boolean
+	/** Existing packages disabled in a native profile must remain off during discovery. */
+	readonly disabled?: Effect.Effect<ReadonlyArray<string>>
 	readonly reconcile: (packages: ReadonlyArray<ExtensionPackage>, removed?: string) => Effect.Effect<void>
-	readonly support: (id: string) => WebKitSupport
+	readonly support: (id: string) => ExtensionSupport
 	readonly retire: () => void
 }
 
 export interface Extensions {
 	/** The extension's own popup document, offscreen, with no tab grant, on an engine that can make one. */
 	readonly popupDocument: Option.Option<(id: string) => Effect.Effect<Page, ScriptFailed, Scope.Scope>>
-	/**
-	 * Connects the profile's other runtime before loading the first package; does nothing on an engine whose
-	 * packages are not shared.
-	 */
-	readonly sharePackages: (receive: ExtensionRuntime["reconcile"]) => void
 	/** The extension implementing a Bark provider on this engine, or none if unsupported. */
 	readonly provider: (provider: ModProvider) =>
 		| {
@@ -800,7 +808,7 @@ export interface Extensions {
 	/** Its icon as a PNG of at least `size` pixels square, for a menu; none when it has none. */
 	readonly icon: (id: string, size: number) => Uint8Array | undefined
 	/**
-	 * Installs it from the store the engine's extensions come from (the Chrome Web Store). With `ask`, it is
+	 * Installs it from the profile’s package source. With `ask`, it is
 	 * downloaded and the person asked first (`ExtensionHandlers.approveInstall`); `false` when they cancel.
 	 */
 	readonly install: (
@@ -898,7 +906,7 @@ export interface SessionOptions {
 	readonly storage: "Persistent" | "Memory"
 	/** The profile's folder, where the session keeps files of Bark's own, such as its cookie store. */
 	readonly profilePath: string
-	/** Where its extensions live; the engine's own place when undefined. */
+	/** Where Bark keeps this profile’s extensions. Defaults to Extensions in its profile folder. */
 	readonly extensionsPath: string | undefined
 	/** Extensions installed when it starts, from the store, if it has not got them. */
 	readonly preinstall: ReadonlyArray<string>
@@ -909,12 +917,9 @@ export interface SessionOptions {
 	readonly borrowedExtensionsPath: string | undefined
 }
 
-/** A profile's session: its cookies and storage, its extensions, and the pages loaded in it. */
-export interface Session {
+/** Services shared by a native session and Bark's profile. */
+interface SessionServices {
 	readonly profile: ProfileId
-	readonly extensions: Extensions
-	/** The part of its extensions that runs on this engine's pages, for a profile whose packages are shared. */
-	readonly extensionRuntime: Option.Option<ExtensionRuntime>
 	/** Gets it ready: its extensions store, the extensions it starts with, and those it has loaded. */
 	readonly ready: Effect.Effect<void>
 	/** Clears the origin's cookies and storage, or everything without one. */
@@ -925,6 +930,97 @@ export interface Session {
 	readonly clearSiteData: Effect.Effect<void, SessionFailed>
 	/** Empties the HTTP cache. */
 	readonly clearCache: Effect.Effect<void, SessionFailed>
+	/** Downloads `url` as a link to it would, with the session's cookies; `download` hears of it. */
+	readonly download: (url: string) => void
+	/**
+	 * On an engine that shows its pages' menus itself, with nobody asked (no `PageEvent.ContextMenu`): what
+	 * it adds to each of the session's pages' menus, in place of what was there. Each item shows where its
+	 * `context` is under the pointer.
+	 */
+	readonly setPageMenu: Option.Option<(menu: PageMenu) => void>
+}
+
+/** A complete snapshot and a batch upsert. Expired values remove keys.
+ * A failed or partial read must fail the effect so it cannot be interpreted as sign-out.
+ */
+export interface CookieJar {
+	/** Changes since a session-local cursor. A null base replaces the replica.
+	 * Expired cookies are deletions. A missed cursor requires a complete reset. */
+	readonly changes?: (after: string | null) => Effect.Effect<
+		{
+			readonly base: string | null
+			readonly cursor: string
+			readonly cookies: ReadonlyArray<CookieDetails>
+		},
+		SessionFailed
+	>
+	readonly read: Effect.Effect<ReadonlyArray<CookieDetails>, SessionFailed>
+	readonly write: (cookies: ReadonlyArray<CookieDetails>) => Effect.Effect<void, SessionFailed>
+}
+
+/** Only successful observations are included. A missing kind is unknown, false is confirmed empty. */
+export interface StorageObservation {
+	readonly origin: string
+	/** null is the first-party default bucket. Other keys are opaque and local to the adapter. */
+	readonly partition: string | null
+	readonly present: Readonly<Partial<Record<StorageKind, boolean>>>
+	readonly usage?: number
+	readonly quota?: number
+	readonly persisted?: boolean
+}
+
+export type StorageTransfer = (page: Page) => Effect.Effect<void>
+export interface WebsiteStorage {
+	readonly refresh: Effect.Effect<void>
+	readonly inventory: (url?: string) => ReadonlyArray<StorageLocation>
+	readonly budget: { readonly profileBytes: number; readonly originBytes: number }
+	readonly usage: () => number
+	/** Release idle mirrors that have reached every known replica. Native content is untouched. */
+	readonly evict: (targetBytes: number) => Effect.Effect<number, SessionFailed>
+}
+
+/** The adapter side. Engines without a cookie jar do not participate in replication. */
+export interface EngineSession extends SessionServices {
+	readonly inspectStorage?: (page: Page, origin: string) => Effect.Effect<StorageObservation, SessionFailed>
+	/** Additional buckets, including partitioned data, only when the adapter knows their identity. */
+	readonly storageInventory?: Effect.Effect<ReadonlyArray<StorageObservation>, SessionFailed>
+	/** Optional frame observations, scoped to the top-level page being inspected. */
+	readonly inspectFrames?: (
+		page: Page,
+		top: string,
+	) => Effect.Effect<ReadonlyArray<StorageObservation>, SessionFailed>
+	readonly sessionStorage?: {
+		readonly read: (
+			page: Page,
+			origin: string,
+		) => Effect.Effect<ReadonlyArray<readonly [string, string]>, SessionFailed>
+		readonly prepare: (
+			page: Page,
+			origin: string,
+			entries: ReadonlyArray<readonly [string, string]>,
+		) => Effect.Effect<void, SessionFailed>
+	}
+	readonly cookieJar?: CookieJar
+	/** Unpartitioned top-level local storage. Both operations must check the live document origin. */
+	readonly localStorage?: {
+		readonly read: (
+			page: Page,
+			origin: string,
+		) => Effect.Effect<ReadonlyArray<readonly [string, string]>, SessionFailed>
+		readonly apply: (
+			page: Page,
+			origin: string,
+			edits: ReadonlyArray<readonly [key: string, expected: string | null, value: string | null]>,
+		) => Effect.Effect<ReadonlySet<string>, SessionFailed>
+	}
+	/** The part of its extensions that runs on this engine's pages, for a profile whose packages are shared. */
+	readonly extensionRuntime?: ExtensionRuntime
+}
+
+/** Bark's profile API. Reads, writes and authenticated fetches use the profile store. */
+export interface Session extends SessionServices {
+	readonly websiteStorage: WebsiteStorage
+	readonly extensions: Extensions
 	readonly setCookie: (cookie: CookieDetails) => Effect.Effect<void, SessionFailed>
 	/**
 	 * Sets every one of `cookies` in one request, replacing those of the same key. It fails if the engine
@@ -938,16 +1034,8 @@ export interface Session {
 	 * cookie for the host only has no `domain`; one for a domain and its subdomains has it, with its dot.
 	 */
 	readonly cookiesFor: (url: string) => Effect.Effect<ReadonlyArray<CookieDetails>, SessionFailed>
-	/** Downloads `url` as a link to it would, with the session's cookies; `download` hears of it. */
-	readonly download: (url: string) => void
 	/** Fetches `url` as the session's pages would, with its cookies. */
 	readonly fetch: (url: string) => Effect.Effect<Response, SessionFailed>
-	/**
-	 * On an engine that shows its pages' menus itself, with nobody asked (no `PageEvent.ContextMenu`): what
-	 * it adds to each of the session's pages' menus, in place of what was there. Each item shows where its
-	 * `context` is under the pointer.
-	 */
-	readonly setPageMenu: Option.Option<(menu: PageMenu) => void>
 }
 
 /** Where in a page an item of its menu shows: anywhere, or over a link, a selection or an image. */
@@ -1035,7 +1123,8 @@ export interface ContentRules {
 	readonly provisional?: boolean
 }
 
-export interface EngineDefinition {
+interface PageServices<S, H> {
+	readonly name: EngineName
 	/** The engine's name and version, for the About panel. */
 	readonly version: string
 	/** Version fields supplied by the host for release diagnostics; empty when it supplies none. */
@@ -1044,14 +1133,11 @@ export interface EngineDefinition {
 	readonly processesGone: Stream.Stream<ProcessGone>
 	readonly capabilities: EngineCapabilities
 	/** The pages agent control makes for itself, or `undefined` on an engine that cannot make them. */
-	readonly automation: Automation | undefined
+	readonly automation: Automation<S> | undefined
 	/** A view for a web page of the session's. */
-	readonly createPageView: (session: Session) => View
+	readonly createPageView: (session: S) => View
 	/** Starts a profile's session; `handlers` answer what it asks. */
-	readonly createSession: (
-		options: SessionOptions,
-		handlers: SessionHandlers,
-	) => Effect.Effect<Session, never, Scope.Scope>
+	readonly createSession: (options: SessionOptions, handlers: H) => Effect.Effect<S, never, Scope.Scope>
 	/** Answers certificate questions until the scope closes. */
 	readonly handleCertificates: (handlers: CertificateHandlers) => Effect.Effect<void, never, Scope.Scope>
 	/**
@@ -1061,7 +1147,19 @@ export interface EngineDefinition {
 	readonly setContentRules: (rules: ContentRules) => void
 }
 
+/** Implement this layer to supply pages independently of the Rune transport. */
+export class PageEngine extends Context.Service<
+	PageEngine,
+	PageServices<EngineSession, EngineSessionHandlers>
+>()("bark/PageEngine") {}
+
+export interface EngineDefinition extends PageServices<Session, SessionHandlers> {
+	readonly routes?: EngineRoutes
+}
+
 export interface EngineCapabilities {
+	readonly asksToLeave: boolean
+	readonly downloadsWithoutPage: boolean
 	readonly extensions: boolean
 	readonly isolatedWorlds: boolean
 	readonly pictureInPicture: boolean
@@ -1072,15 +1170,12 @@ export interface EngineCapabilities {
 	readonly unsupported: ReadonlyArray<HostFeature>
 }
 
-export interface Automation {
+export interface Automation<S = Session> {
 	/**
 	 * A page of the session's, out of sight and drawn off screen at `size`, never slowed down, until the
 	 * scope closes.
 	 */
-	readonly createOffscreenPage: (
-		session: Session,
-		size: Size,
-	) => Effect.Effect<Page, ViewFailed, Scope.Scope>
+	readonly createOffscreenPage: (session: S, size: Size) => Effect.Effect<Page, ViewFailed, Scope.Scope>
 	/**
 	 * A page for an agent's script; `call` answers what it asks of the browser, and a call that rejects is
 	 * rejected in the script. Closed with the scope.
@@ -1118,30 +1213,26 @@ export interface UiHostDefinition {
 export class UiHost extends Context.Service<UiHost, UiHostDefinition>()("bark/UiHost") {}
 export class Engine extends Context.Service<Engine, EngineDefinition>()("bark/Engine") {}
 
-/**
- * Another engine beside the browser's `Engine`: separate trial windows (`current` is the engine this one
- * is, and `open` hands a page to the other), or WebKit's pages in the same window as Chromium's (`Hybrid`),
- * where each site opens in the engine its rule says and a tab moves between them. None by default.
- */
-export const EngineTrial = Context.Reference<
-	| {
-			readonly current: EngineName
-			readonly open: (url: string) => void
-	  }
-	| {
-			readonly current: "Hybrid"
-			readonly isChromium: (view: View) => boolean
-			readonly createWebKit: (session: Session) => View
-			/**
-			 * Syncs both engines' cookies for the URL's host with the profile's cookie store, before a page of
-			 * either loads it: each engine's changes go to the store, and the store's cookies to each engine.
-			 * `last`'s change wins over the other's to a cookie both changed since the last sync: the engine a
-			 * tab is in, or the one it leaves for the other.
-			 */
-			readonly syncCookies: (session: Session, url: string, last: EngineName) => Effect.Effect<void>
-	  }
-	| undefined
->("bark/EngineTrial", { defaultValue: () => undefined })
+/** In-process routing supplied by the profile layer when more than one adapter is installed. */
+export interface EngineRoutes {
+	readonly extensionEngine: EngineName
+	readonly names: readonly [EngineName, ...Array<EngineName>]
+	readonly owner: (view: View) => EngineName
+	readonly capabilities: (name: EngineName) => EngineCapabilities
+	readonly createView: (session: Session, name: EngineName) => View
+	readonly captureStorage: (
+		session: Session,
+		page: Page,
+		url: string,
+		target: EngineName,
+	) => Effect.Effect<StorageTransfer | undefined> | undefined
+	readonly syncCookies: (session: Session, url: string, last: EngineName) => Effect.Effect<void>
+}
+
+/** Standalone trial windows have separate profiles and can only hand a URL to the other app. */
+export const EngineHandoff = Context.Reference<
+	{ readonly current: "WebKit" | "Chromium"; readonly open: (url: string) => void } | undefined
+>("bark/EngineHandoff", { defaultValue: () => undefined })
 
 /**
  * Handles each of the stream's events in order until it ends. A handler that throws costs that one event,

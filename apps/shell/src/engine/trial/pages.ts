@@ -1,7 +1,13 @@
 import { inflateSync } from "node:zlib"
 import { type Duration, Effect, Option, Schedule } from "effect"
 import { Engine, type Page } from "@bark/engine"
-import { type AddressBarPlace, CONTENT_INSET, type Rect, ShellCommand } from "@bark/protocol"
+import {
+	type AddressBarPlace,
+	CONTENT_INSET,
+	type Rect,
+	runnableExtensions,
+	ShellCommand,
+} from "@bark/protocol"
 import { Browser } from "../../browser.ts"
 import { POPUP_GAP } from "../../extension-popup.ts"
 import { POPUP_CHECK_EXTENSION, POPUP_CHECK_SIZE } from "./extension-fixture.ts"
@@ -114,6 +120,21 @@ export const checkCookieSync = Effect.fn("Trial.checkCookieSync")(function* (pag
 		Effect.sync(() => browser.contentsOf(tab)?.url()),
 		(url) => url === `${webKitSite}${CHECK_COOKIES.show}`,
 	)
+	const source = browser.contentsOf(tab)
+	if (!source) return yield* Effect.die("Missing source tab")
+	yield* sentIn(source, `${webKitSite}${CHECK_COOKIES.show}`)
+	yield* source.run(
+		'localStorage.setItem("bark-switch","carried"); sessionStorage.setItem("bark-tab","one"); true',
+	)
+	yield* source.run(
+		`new Promise((resolve, reject) => {
+            const request = indexedDB.open("bark-inventory", 1)
+            request.onsuccess = () => { request.result.close(); resolve(true) }
+            request.onerror = () => reject(request.error)
+        })`,
+		"await",
+	)
+	yield* browser.session().websiteStorage.refresh
 	browser.runUserAction("ToggleSiteEngine", "Ui")
 	yield* until(
 		"the cookie tab to open in WebKit",
@@ -124,11 +145,34 @@ export const checkCookieSync = Effect.fn("Trial.checkCookieSync")(function* (pag
 	if (webKit === undefined) return yield* Effect.die("The WebKit tab has no page")
 	yield* sentIn(webKit, `${webKitSite}${CHECK_COOKIES.show}`)
 
+	yield* until(
+		"local storage after an engine switch",
+		webKit.run('localStorage.getItem("bark-switch")'),
+		(value) => value === "carried",
+	)
+	if ((yield* webKit.run("window.sessionAtStart")) !== "one")
+		return yield* Effect.die("WebKit startup missed the tab's session storage")
+	console.log("The tab carried local storage and restored session storage before WebKit page scripts")
+	yield* until(
+		"Bark to observe site storage",
+		Effect.sync(() => browser.session().websiteStorage.inventory(webKitSite)),
+		(rows) =>
+			rows.some(
+				(row) =>
+					row.engine === "Chromium" &&
+					row.kinds.includes("LocalStorage") &&
+					row.kinds.includes("IndexedDB"),
+			),
+	)
 	// Signed in by the Chromium page's script, and at once the WebKit tab goes there through a redirect.
 	yield* page.run(`document.cookie="bark_chromium=signed_in; path=/; max-age=86400"; true`)
 	const onward = `${chromiumSite}${CHECK_COOKIES.show}`
 	webKit.load(`${webKitSite}${CHECK_COOKIES.redirect}?to=${encodeURIComponent(onward)}`)
 	const carried = yield* sentIn(webKit, onward)
+	if ((yield* webKit.run("window.sessionAtStart")) !== null)
+		return yield* Effect.die("Session storage crossed origins")
+	if ((yield* webKit.run('localStorage.getItem("bark-switch")')) !== null)
+		return yield* Effect.die("Local storage crossed origins")
 	if (!has(carried, "bark_chromium=signed_in"))
 		return yield* Effect.die("WebKit went to the site without Chromium's sign-in: " + String(carried))
 	if (browser.state().engineTrial?.current !== "WebKit")
@@ -177,12 +221,23 @@ export const checkCookieSync = Effect.fn("Trial.checkCookieSync")(function* (pag
 		Effect.sync(() => browser.activeTabId()),
 		(id) => id === tab,
 	)
+	yield* webKit.run('sessionStorage.setItem("bark-tab","two"); true')
 	browser.runUserAction("ToggleSiteEngine", "Ui")
 	yield* until(
 		"the cookie tab back in Chromium",
 		Effect.sync(() => browser.state().engineTrial),
 		(trial) => trial?.current === "Chromium" && trial.siteEngine === "Chromium",
 	)
+	const returned = browser.contentsOf(tab)
+	if (!returned) return yield* Effect.die("The returning tab lost its page")
+	yield* sentIn(returned, `${webKitSite}${CHECK_COOKIES.show}`)
+	if ((yield* returned.run("window.sessionAtStart")) !== "two")
+		return yield* Effect.die("Chromium startup missed the tab's session storage")
+	yield* returned.run('sessionStorage.removeItem("bark-tab"); true')
+	yield* visit(returned, `${webKitSite}${CHECK_COOKIES.show}?fresh=1`)
+	if ((yield* returned.run("window.sessionAtStart")) !== null)
+		return yield* Effect.die("A second navigation replayed session storage")
+	console.log("Chromium restored session storage once, before page scripts")
 	browser.run(ShellCommand.cases.CloseTab.make({ id: tab }))
 	if (home !== null) browser.run(ShellCommand.cases.SelectTab.make({ id: home }))
 	yield* until(
@@ -1201,9 +1256,10 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 			Effect.timeout(timeout),
 			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
 		)
-	const extension = () => browser.state().extensions.find((each) => each.name === POPUP_CHECK_EXTENSION)
-	// Chrome loads the extension (`ChromiumExtensions.ready`) but, in a smoke run's throwaway profile, has kept
-	// every extension off, Bark's own among them: with none on, there is no button to press.
+	const extension = () =>
+		runnableExtensions(browser.state()).find((each) => each.name === POPUP_CHECK_EXTENSION)
+	// The package is installed even when Chrome has kept every unpacked extension off
+	// in the disposable profile. Only an enabled action can exercise popup placement.
 	const shown = yield* Effect.sync(() => extension() !== undefined).pipe(
 		Effect.repeat({ schedule: Schedule.spaced(100), until: Boolean }),
 		Effect.timeout("20 seconds"),
@@ -1211,8 +1267,11 @@ export const checkExtensionPopup = Effect.fn("Trial.checkExtensionPopup")(functi
 	)
 	const id = extension()?.id
 	if (!shown || id === undefined) {
+		const fixture = browser.state().extensions.find((each) => each.name === POPUP_CHECK_EXTENSION)
+		if (!fixture) return yield* Effect.die("The profile catalog lost the popup fixture")
 		console.log(
-			`Extension popup placement was not checked: Chrome did not turn ${POPUP_CHECK_EXTENSION} on`,
+			"Extension popup placement skipped because the fixture has no active runtime",
+			fixture.runtimes,
 		)
 		return
 	}

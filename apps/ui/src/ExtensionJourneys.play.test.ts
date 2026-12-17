@@ -68,17 +68,41 @@ it("shows a pending install, clears the installed link, rejects duplicates and c
 			yield* play.expect(field).toHaveValue("")
 			yield* play.expect(Locator.text("Version 2")).toExist()
 			for (const [webKit, label] of [
-				["Loading", "Starting in WebKit…"],
+				["Loading", "Chromium only · Starting in WebKit…"],
 				["Available", "Chromium and WebKit"],
 				["Failed", "Chromium only · WebKit failed to load"],
 				["Unavailable", "Chromium only"],
 			] as const) {
 				yield* shell.state({
 					...state,
-					extensions: [{ id, name: "Reader", version: "2", pinned: false, webKit }],
+					extensions: [
+						{
+							id,
+							name: "Reader",
+							version: "2",
+							pinned: false,
+							runtimes: [
+								{ engine: "Chromium", status: "Available" },
+								{ engine: "WebKit", status: webKit },
+							],
+						},
+					],
 				})
 				yield* play.expect(Locator.text(`Version 2 · ${label}`)).toExist()
 			}
+			yield* shell.state({
+				...state,
+				extensions: [
+					{
+						id,
+						name: "Reader",
+						version: "2",
+						pinned: false,
+						runtimes: [{ engine: "Servo", status: "Available" }],
+					},
+				],
+			})
+			yield* play.expect(Locator.text("Version 2 · Servo")).toExist()
 			yield* play.type(field, id)
 			yield* play.expect(install).toHaveAttribute("disabled")
 			yield* play.expect(Locator.text("This extension is already installed.")).toExist()

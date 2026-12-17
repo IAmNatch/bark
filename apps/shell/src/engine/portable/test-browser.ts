@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { BlockingLists } from "../../blocking/content-blocking.ts"
 import { type Duration, Effect, FileSystem, Layer } from "effect"
-import { Engine, type EngineName, EngineTrial } from "@bark/engine"
+import { Engine, type EngineName, EngineHandoff } from "@bark/engine"
 import { Desktop } from "@bark/engine/desktop"
 import type { History } from "@bark/protocol"
 import { existsSync } from "node:fs"
@@ -110,6 +110,7 @@ type BrowserCheck<E> = (
 	root: string,
 	desktop: Desktop["Service"],
 	chromium: ReturnType<typeof memoryEngine>,
+	pages: ReadonlyMap<EngineName, ReturnType<typeof memoryEngine>>,
 ) => Effect.Effect<void, E>
 
 /**
@@ -129,8 +130,8 @@ export const withBrowser = <E>(
 		pins?: number
 		history?: History
 		firstRun?: boolean
-		/** The engines the platform has, the browser's first: one, or Chromium then WebKit. */
-		engines?: readonly [EngineName] | readonly ["Chromium", "WebKit"]
+		/** The engines the platform has, the browser's first: in registration order. */
+		engines?: readonly [EngineName, ...Array<EngineName>]
 		/** The engine each site's rule names, as the person chose it (`site-engines.json`). */
 		siteEngines?: Readonly<Record<string, EngineName>>
 		/** A trial window of WebKit whose other engine `open`s a page. */
@@ -191,13 +192,23 @@ export const withBrowser = <E>(
 			/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
 			const webKitEngine: NativeEngine<"WebKit"> = {
 				name: "WebKit",
+				downloadsWithoutPage: true,
 				isolatedWorlds: host.isolatedWorlds,
 				features: host.features,
 			}
 			const adapters = (options.engines ?? []).map((name) =>
 				name === "Chromium"
-					? { engine: chromiumEngine, pages: chromium }
-					: { engine: webKitEngine, pages: memory },
+					? {
+							engine: {
+								...chromiumEngine,
+								asksToLeave: (options.desktop?.platform ?? process.platform) === "darwin",
+							},
+							pages: chromium,
+						}
+					: {
+							engine: { ...webKitEngine, name },
+							pages: name === "WebKit" ? memory : memoryEngine(),
+						},
 			)
 			const line = options.engines && memoryNative(memory, adapters)
 			const platform = line
@@ -212,20 +223,28 @@ export const withBrowser = <E>(
 				Layer.provideMerge(platform),
 				// A trial window of WebKit, whose other engine is another app.
 				Layer.provideMerge(
-					trial ? Layer.succeed(EngineTrial, { current: "WebKit", open: trial }) : Layer.empty,
+					trial ? Layer.succeed(EngineHandoff, { current: "WebKit", open: trial }) : Layer.empty,
 				),
 			)
 			yield* Effect.gen(function* () {
 				const browser = yield* Browser
 				const desktop = yield* Desktop
-				yield* run(browser, memory, yield* Engine, root, desktop, chromium)
+				yield* run(
+					browser,
+					memory,
+					yield* Engine,
+					root,
+					desktop,
+					chromium,
+					new Map(adapters.map((a) => [a.engine.name, a.pages])),
+				)
 				if (run === check && options.afterRestart) {
 					desktop.quit()
 					yield* desktop.quitGone
 				}
 			}).pipe(Effect.provide(browserLayer))
 			line?.close()
-			for (const each of [memory, chromium])
+			for (const each of new Set([memory, chromium, ...adapters.map((a) => a.pages)]))
 				if (each.live.size || each.subscriberCount())
 					return yield* Effect.die(
 						new Error(

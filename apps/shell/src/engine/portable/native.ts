@@ -23,7 +23,13 @@ type PageEvent = Extract<Event, { _tag: "Start" | "Commit" | "Crash" | "Failed" 
 export type CreateCommand = Extract<Command, { op: "create" }>
 type PageCapabilities = Pick<
 	PageTransportDefinition,
-	"isolatedWorlds" | "features" | "keepsPages" | "drive" | "automates" | "asksToLeave"
+	| "isolatedWorlds"
+	| "features"
+	| "keepsPages"
+	| "drive"
+	| "automates"
+	| "asksToLeave"
+	| "downloadsWithoutPage"
 >
 
 /**

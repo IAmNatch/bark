@@ -1,10 +1,12 @@
 # Chrome extensions
 
-Install once from the Chrome Web Store in Settings → Extensions → Chrome. Chromium runs the
-profile’s extensions and owns the installed list. On macOS 15.4 and later, Bark also runs **Dark
-Reader** and **uBlock Origin Lite** on WebKit pages of persistent profiles in the hybrid browser.
-Settings shows support for each installed extension. For a Chromium-only extension, switch the
-site to Chromium using Bark’s site engine control.
+Install once from the Chrome Web Store in Settings → Extensions → Chrome. Bark owns the
+profile’s installed list and supplies packages to each runtime. On macOS 15.4 and later, Bark also runs **Dark
+Reader** and **uBlock Origin Lite** on WebKit pages of persistent profiles, including WebKit-only builds.
+Settings shows each installed package and its availability in every engine. The address bar,
+site controls and command palette offer actions only when the selected tab’s engine can run
+them. Pinning survives engine switches. For a Chromium-only extension, switch the site to
+Chromium using Bark’s site engine control.
 
 Bark's own [ad and tracker blocking](content-blocking.md) works on both engines, with or without
 extensions.
@@ -14,13 +16,12 @@ results, and instructions to rerun the probes.
 
 ## Running the same package in two engines
 
-- **One installation.** The Chromium adapter shares enabled folders from this profile after
+- **One installation.** The [profile catalog](../apps/shell/src/content/extension-packages.ts) supplies enabled folders after
   checking their canonical path, manifest version and public key against the installed ID.
   The store download is signature-checked at install time. The WebKit adapter takes only the
   supported IDs. There is no second download, copied source tree or code injected into websites
-  to imitate Chrome APIs. Private WebKit pages, offscreen agent pages and standalone WebKit
-  builds don’t participate.
-- **Two runtimes.** `engine/hybrid-extensions.ts` routes tabs, toolbar actions, popups and badges
+  to imitate Chrome APIs. Private WebKit pages and offscreen agent pages don’t participate.
+- **Two runtimes.** `content/profile-extensions.ts` routes tabs, toolbar actions, popups and badges
   to the selected page’s engine. Each runtime sees only its own tabs. Changing engines closes a
   tab in one runtime and opens it in the other. A failed WebKit load leaves Chromium available.
 - **WebKit.** `native/webkit/Extensions.swift` attaches a profile’s `WKWebExtensionController`
@@ -86,10 +87,10 @@ extensions. `developerPrivate.loadUnpacked` asks for a folder with a file dialog
 answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and one of `list`, `load`,
 `remove` or `enable`. A profile without extensions makes no keeper.
 
-`apps/shell/src/engine/chromium/extensions.ts` is the `Extensions` contract on top of it:
+`apps/shell/src/engine/chromium/extensions.ts` implements the Chromium runtime. Bark manages the package files.
 
 - **Installing from the Chrome Web Store.** The shell downloads the package from the store's update
-  service, reads the CRX (`crx.ts`) and checks its signatures as Chrome does for the store (every
+  service, reads the CRX (`content/crx.ts`) and checks its signatures as Chrome does for the store (every
   proof holds, the developer's RSA key makes the id, and the store's own ECDSA key signed it; CRX2 is
   refused), shows the person what it asks for (`approveInstall`), unpacks it
   into `<profile>/Extensions/<id>/<version>_0` with the store's public key in the manifest's `key`, and
@@ -99,8 +100,9 @@ answers itself (`on_file_dialog`). The shell asks with `op: "extensions"` and on
   Arc's store extensions this way.
 - **Starting.** Chrome remembers what it loaded. As a profile starts, the shell loads any folder in
   its `Extensions` that Chrome lost, and the lender's for the Private profile.
-- **Listing, turning on or off, removing.** Read from Chrome each time something changes; removing an
-  extension removes its folder too.
+- **Listing and removing.** Bark reads names and versions from validated package folders.
+  It leaves disabled packages out and asks each runtime to unload a removed package before
+  discarding its folder. Borrowed packages are read-only.
 - **Toolbar buttons and popups.** A click opens the extension's popup page in a Chromium view of the
   profile that the browser puts over its window, hanging from the button, sized to its content
   within Chrome's 25–800 by 25–600. It closes on a press in a page, another tab, another profile, a

@@ -9,8 +9,54 @@ var stores = [String: WKWebsiteDataStore]()
 /// with Bark's cookie store (`cookie-sync.ts`). WebKit holds its observers weakly: `cookieWatches` keeps them.
 final class CookieWatch: NSObject, WKHTTPCookieStoreObserver {
   let profile: String
+  private struct Key: Hashable {
+    let name: String
+    let domain: String
+    let path: String
+  }
+  private var previous = [Key: [String: Any]]()
+  private var cursor: String?
+  private var dirty = true
+  private var refreshed = Date.distantPast
+  func invalidate() { dirty = true }
+
+  /// WebKit's observer invalidates the snapshot. A clean cursor needs no IPC to the network process.
+  func changes(_ jar: WKHTTPCookieStore, after: String?, serial: Int) {
+    if let cursor, cursor == after, !dirty, Date().timeIntervalSince(refreshed) < 0.25 {
+      engineLine.reply(serial, ["base": cursor, "cursor": cursor, "cookies": [Object]()] as Object)
+      return
+    }
+    dirty = false
+    jar.getAllCookies { cookies in
+      let base = after == self.cursor ? after : nil
+      var next = [Key: Object]()
+      var changes = [Object]()
+      for cookie in cookies {
+        let details = cookieDetails(cookie)
+        if details["partitioned"] as? Bool == true { continue }
+        let key = Key(name: cookie.name, domain: cookie.domain.lowercased(), path: cookie.path)
+        next[key] = details
+        if base == nil || (self.previous[key] as NSDictionary?)?.isEqual(to: details) != true {
+          changes.append(details)
+        }
+      }
+      if base != nil {
+        for (key, var deleted) in self.previous where next[key] == nil {
+          deleted["value"] = ""
+          deleted["expirationDate"] = 1
+          changes.append(deleted)
+        }
+      }
+      let cursor = UUID().uuidString
+      self.previous = next
+      self.cursor = cursor
+      self.refreshed = Date()
+      engineLine.reply(serial, ["base": base as Any? ?? NSNull(), "cursor": cursor, "cookies": changes] as Object)
+    }
+  }
   init(_ profile: String) { self.profile = profile }
   func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+    invalidate()
     engineLine.emit("CookiesChanged", 0, ["profile": profile])
   }
 }
@@ -223,6 +269,27 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   private let mediaScript: String?
   /// Bark's isolated world's script (`isolated-page.ts`), given as it is made.
   private let isolatedScript: String?
+  private var sessionScript: WKUserScript?
+  func prepareSession(_ code: String) {
+    discardSessionScript()
+    let script = WKUserScript(
+      source: code, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+      in: WKContentWorld.world(name: "BarkTabStorage"))
+    sessionScript = script
+    view.configuration.userContentController.addUserScript(script)
+  }
+  func discardSessionScript() {
+    guard let script = sessionScript else { return }
+    sessionScript = nil
+    let controller = view.configuration.userContentController
+    if WebKitPrivate.answers(controller, "_removeUserScript:") {
+      controller.perform(Selector(("_removeUserScript:")), with: script)
+    } else {
+      controller.removeAllUserScripts()
+      addScripts()
+      for script in blockingScripts { controller.addUserScript(script) }
+    }
+  }
   /// The profile it is in, whose paused sites are its.
   private let profile: String
   /// The host whose blocking its content-blocker lists and scripts are set for (`blockLoads`), those
@@ -382,6 +449,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
           source: isolatedScript, injectionTime: .atDocumentStart, forMainFrameOnly: false,
           in: isolatedWorld))
     }
+    if let sessionScript { controller.addUserScript(sessionScript) }
     for script in addedScripts { controller.addUserScript(script) }
   }
   /// Its documents' blocking scripts from the next on (`page-script.ts`): none on a paused site. The
@@ -645,6 +713,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
   }
   /// The page has loaded: once for each load, whether or not WebKit said so itself.
   private func finished() {
+    // A response can set cookies without an observer callback before the next sync.
+    cookieWatches[profile]?.invalidate()
     load = .none
     if let title = view.title, !title.isEmpty { engineLine.emit("Title", id, ["title": title]) }
     engineLine.emit("Finish", id)
@@ -664,6 +734,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     engineLine.emit("Start", id)
   }
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    discardSessionScript()
     answerKey()
     provisional = false
     // The same entry again is the page loaded again.
@@ -696,6 +767,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
+    discardSessionScript()
     // The page stays where it was, and so does its site's blocking.
     blockLoads(view.url?.host?.lowercased())
     fail(error)
@@ -708,6 +780,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     terminated(reason == 0 ? "oom" : reason == 1 || reason == 2 ? "killed" : "crashed")
   }
   private func terminated(_ reason: String) {
+    discardSessionScript()
     answerKey()
     // The page's frames went with its process; the next documents name themselves again.
     frames.removeAll()
@@ -1465,6 +1538,12 @@ private func apply(_ cmd: Object) {
       engineLine.reply(serial, nil, invalid)
       return
     }
+    if cmd["nextDocument"] as? Bool == true {
+      guard let tab else { return engineLine.reply(serial, nil, invalid) }
+      tab.prepareSession(code)
+      engineLine.reply(serial)
+      return
+    }
     if cmd["frames"] as? Bool == true {
       guard let tab else {
         engineLine.reply(serial, nil, invalid)
@@ -1548,6 +1627,7 @@ private func apply(_ cmd: Object) {
       return
     }
     let store = dataStore(profile, cmd["store"] as? String)
+    cookieWatches[profile]?.invalidate()
     let cache: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
     let types =
       (cmd["cache"] as? Bool) == true
@@ -1572,8 +1652,11 @@ private func apply(_ cmd: Object) {
       engineLine.reply(serial, [Any]())
       return
     }
-    dataStore(profile, cmd["store"] as? String).httpCookieStore.getAllCookies { cookies in
-      engineLine.reply(serial, cookies.map(cookieDetails))
+    let jar = dataStore(profile, cmd["store"] as? String).httpCookieStore
+    if cmd["after"] != nil, let watch = cookieWatches[profile] {
+      watch.changes(jar, after: cmd["after"] as? String, serial: serial)
+    } else {
+      jar.getAllCookies { cookies in engineLine.reply(serial, cookies.map(cookieDetails)) }
     }
   case "setCookies":
     guard let profile, let list = cmd["cookies"] as? [[String: Any]] else {
@@ -1612,7 +1695,10 @@ private func apply(_ cmd: Object) {
         group.leave()
       }
     }
-    group.notify(queue: .main) { engineLine.reply(serial) }
+    group.notify(queue: .main) {
+      cookieWatches[profile]?.invalidate()
+      engineLine.reply(serial)
+    }
   case "find":
     let options = WKFindConfiguration()
     options.backwards = cmd["backwards"] as? Bool ?? false

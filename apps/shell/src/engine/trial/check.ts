@@ -224,7 +224,9 @@ const cookiePage = (url: URL, cookies: string, response: ServerResponse): boolea
 			"Cache-Control": "no-store",
 			...headers,
 		})
-		response.end(`<title>${heading}</title><h1>${heading}</h1><pre id="cookies">${html(cookies)}</pre>`)
+		response.end(
+			`<title>${heading}</title><script>window.sessionAtStart=sessionStorage.getItem("bark-tab")</script><h1>${heading}</h1><pre id="cookies">${html(cookies)}</pre>`,
+		)
 	}
 	if (url.pathname === CHECK_COOKIES.show) page("Cookies")
 	else if (url.pathname === CHECK_COOKIES.set && named) {

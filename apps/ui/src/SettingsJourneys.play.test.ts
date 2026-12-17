@@ -552,3 +552,40 @@ it("starts with EasyList and EasyPrivacy and updates only the lists left on in P
 		},
 	)
 })
+
+it("shows only the active profile's observed website storage when expanded", () =>
+	runPlay(
+		Effect.gen(function* () {
+			const { play, shell } = yield* mountOverlay
+			const settings = { ...testBrowser, overlay: { _tag: "Settings", section: "Privacy" } } as const
+			yield* shell.state({
+				...settings,
+				websiteStorage: {
+					mirrorBytes: 20,
+					budget: 100,
+					locations: [
+						{
+							engine: "Servo",
+							origin: "https://site.test",
+							partition: null,
+							kinds: ["IndexedDB", "ServiceWorker"],
+							usage: 3000,
+							quota: 4000,
+						},
+					],
+				},
+			})
+			const origin = Locator.text("https://site.test · Servo")
+			yield* play.expect(origin).toBeAbsent()
+			yield* play.click(button("Show site storage"))
+			yield* play.expect(origin).toExist()
+			yield* play.expect(Locator.text("IndexedDB · Service workers")).toExist()
+			yield* play.expect(Locator.text("~3.0 KB of 4.0 KB")).toExist()
+			yield* shell.state({
+				...settings,
+				websiteStorage: { mirrorBytes: 0, budget: 100, locations: [] },
+			})
+			yield* play.expect(origin).toBeAbsent()
+			expect(shell.sent).toEqual([{ _tag: "RefreshWebsiteStorage" }])
+		}),
+	))

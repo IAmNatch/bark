@@ -2,7 +2,7 @@ import { mkdir, writeFile, rename, rm, mkdtemp } from "node:fs/promises"
 import { Predicate, Schema } from "effect"
 import { join, resolve } from "node:path"
 import { createHash } from "node:crypto"
-import { readCrx, readZip } from "../../src/engine/chromium/crx.ts"
+import { readCrx, readZip } from "../../src/content/crx.ts"
 import ranking from "./top100.json"
 
 // All network downloads happen here. The probes only use the verified local files.

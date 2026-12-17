@@ -141,7 +141,7 @@ choose their DRM by browser. The rules are in [`site-engines.ts`](../apps/shell/
   profile's extensions that will not run there ("1Password and Grammarly won't run there.", or the first
   two and how many more), and says nothing of extensions when all of them carry over.
 - **This Time and Always**: the tab's page opens again in WebKit at its address, in its place, with the
-  site's cookies, which both engines share through the profile's store (`hybrid.ts`), so it arrives signed
+  site's cookies, which both engines share through the profile's store (`content/compose.ts`), so it arrives signed
   in, and its media goes on from where it was (the last position the player reported, plus the time played
   since, sought once WebKit's page at the same address tells of its media; a page that goes elsewhere
   first, stays in Chromium with "Leave this site?", or closes, is sought nowhere). This Time keeps nothing.

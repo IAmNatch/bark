@@ -224,3 +224,39 @@ it("forgets a filtered Archive entry without restoring it or removing other entr
 			yield* play.expect(HtmlLocator.role("option", { name: /discard.example/ })).toBeAbsent()
 		}),
 	))
+
+it("names the next tab and site engines independently in General settings", () =>
+	withBrowserPlay(
+		({ play }, browser) =>
+			Effect.gen(function* () {
+				const url = "https://routing.example/"
+				const tab = browser.openTab(url, true, "Today")
+				yield* publishUntil("first engine", () => browser.contentsOf(tab)?.url() === url)
+				const settings = Effect.gen(function* () {
+					browser.runUserAction("ShowSettings", "Ui")
+					yield* publish
+					yield* play.click(HtmlLocator.role("tab", { name: "General" }))
+					yield* publish
+				})
+				const button = (name: string) => HtmlLocator.role("button", { name })
+				yield* settings
+				yield* play.click(button("Open in Reader"))
+				yield* publishUntil(
+					"tab moved to Reader",
+					() =>
+						browser.state().engineTrial?.current === "Reader" &&
+						browser.contentsOf(tab)?.url() === url,
+				)
+				yield* settings
+				yield* play.expect(button("Open in Canvas")).toExist()
+				yield* play.click(button("Use Reader for This Site"))
+				yield* publish
+				expect(browser.state().engineTrial).toMatchObject({
+					current: "Reader",
+					siteEngine: "Reader",
+					nextSite: "Canvas",
+				})
+			}),
+		"Memory",
+		{ engines: ["Text", "Reader", "Canvas"] },
+	))
