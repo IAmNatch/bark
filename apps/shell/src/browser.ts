@@ -6996,6 +6996,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			// The preview sits in the page's corner, which moved with the window's size.
 			if (linkHover !== null) fitToast()
 		})
+		// An event may come as soon as this subscribes, while the rest of `make` runs on: every binding the
+		// handler reaches is declared above it (`browser-window-events.test.ts`).
 		yield* forEachEvent(
 			window.events,
 			(event) =>
