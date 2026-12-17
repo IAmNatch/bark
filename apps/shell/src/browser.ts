@@ -38,6 +38,7 @@ import { makeBrowserSync } from "./browser/sync.ts"
 import { makeLinkRouting } from "./browser/link-routing.ts"
 import { makeMediaControls } from "./browser/media-controls.ts"
 import { makeSplitView } from "./browser/split-view.ts"
+import { makeFeedbackSheet } from "./browser/feedback-sheet.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionOf,
@@ -145,11 +146,6 @@ import {
 	type Scheme,
 	type ThemeColor,
 	type ThemeId,
-	type FeedbackDiagnostics,
-	type FeedbackKind,
-	MAX_FEEDBACK_DETAILS,
-	MAX_FEEDBACK_TITLE,
-	MAX_RUNTIME_VERSIONS,
 	type Toast,
 	type ToastKind,
 	backStep,
@@ -175,7 +171,6 @@ import {
 } from "effect"
 import { constVoid } from "effect/Function"
 import { randomUUID } from "node:crypto"
-import { release } from "node:os"
 import { join } from "node:path"
 import { CommandLineTool, MCP_ADD_COMMAND } from "./cli-install.ts"
 import { clickExtensionButton } from "./extension-button.ts"
@@ -223,7 +218,6 @@ import { makeFloatingSidebar } from "./floating-sidebar.ts"
 import { installWarnings } from "@bark/engine/extension-manifest"
 import { makeImportSheet } from "./imports.ts"
 import { agentControlOf, windowModeOf } from "./env.ts"
-import { Feedback } from "./feedback.ts"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
@@ -446,9 +440,6 @@ const SNAPSHOT_DEADLINE_MS = 1_000
 const PAGE_BACKGROUND = "#ffffff"
 const CLEAR_BACKGROUND = "#00000000"
 
-/** How long a toast shows, and how long its exit (`.toast-layer.leaving`) has before its view goes. */
-/** How wide a bug report's picture of the tab is at most: enough to read, small enough to send. */
-const FEEDBACK_SCREENSHOT_WIDTH = 1600
 /**
  * At launch the window waits for the intro's cover to be drawn before it shows. A UI that never says so
  * (`StartedIntro`) must not leave the browser without a window: past this it shows anyway.
@@ -557,7 +548,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * restored at launch is given the time it was restored, so its `lastShown` cannot say.
 		 */
 		const sessionTabs = new Set<TabId>()
-		const feedback = yield* Feedback
 		const commandLineTool = yield* CommandLineTool
 		const storage = yield* Storage
 		const arc = yield* Arc
@@ -5326,72 +5316,22 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		/** A Little Arc's page that is heard, or plays media (a call), which the archive leaves open. */
 		const littleArcBusy = (contents: Page) => contents.isAudible() || pagePlaying.get(contents) === true
 
-		/** What Bark runs on, for a bug report: never a page, a profile's name or anything typed. */
-		const feedbackDiagnostics = (): FeedbackDiagnostics => ({
-			version: desktop.version,
-			platform: desktop.platform,
-			arch: process.arch,
-			osVersion: release(),
-			engine: engine.version,
-			runtime: Object.fromEntries(
-				Object.entries(engine.runtimeVersions).slice(0, MAX_RUNTIME_VERSIONS),
-			),
-			extensions: profile.session.extensions.list().length,
-			profiles: profiles.filter((each) => !each.private).length,
+		/** The feedback sheet's send (`browser/feedback-sheet.ts`). */
+		const feedbackSheet = yield* makeFeedbackSheet({
+			about: {
+				version: desktop.version,
+				platform: desktop.platform,
+				engine: engine.version,
+				runtimeVersions: engine.runtimeVersions,
+			},
+			extensions: () => profile.session.extensions.list().length,
+			profiles: () => profiles.filter((each) => !each.private).length,
+			active: () => active(),
+			overlays,
+			closeOverlay,
+			sent: () => showToast("SentFeedback"),
+			runFork,
 		})
-
-		/**
-		 * Sends the feedback sheet's report. The sheet shows it sending, and closes once it has gone, with a
-		 * toast; one that did not go leaves the sheet open, with what was written, to try again.
-		 */
-		const submitFeedback = (submitted: {
-			readonly kind: FeedbackKind
-			readonly title: string
-			readonly details: string
-			readonly screenshot: boolean
-			readonly diagnostics: boolean
-		}) => {
-			const title = submitted.title.trim().slice(0, MAX_FEEDBACK_TITLE)
-			const shown = overlays.current()
-			if (!Overlay.guards.Feedback(shown) || shown.sending || title === "") return
-			// A later sheet can have the same tag, even another submission in flight.
-			const submission = Overlay.cases.Feedback.make({ sending: true, failed: false })
-			overlays.replace(submission)
-			const bug = submitted.kind === "Bug"
-			// The tab under the sheet, as the user saw it while they wrote.
-			const contents = bug && submitted.screenshot ? active() : undefined
-			const send = Effect.gen(function* () {
-				const picture =
-					contents === undefined
-						? Option.none<Uint8Array>()
-						: yield* contents
-								.snapshot(FEEDBACK_SCREENSHOT_WIDTH)
-								.pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()))
-				return yield* feedback.send({
-					kind: submitted.kind,
-					title,
-					details: submitted.details.trim().slice(0, MAX_FEEDBACK_DETAILS),
-					diagnostics: bug && submitted.diagnostics ? feedbackDiagnostics() : null,
-					screenshot: Option.match(picture, {
-						onNone: () => null,
-						onSome: (jpeg) => Buffer.from(jpeg).toString("base64"),
-					}),
-				})
-			}).pipe(
-				Effect.match({
-					onSuccess: () => {
-						if (overlays.current() === submission) closeOverlay()
-						showToast("SentFeedback")
-					},
-					onFailure: () => {
-						if (overlays.current() !== submission) return
-						overlays.replace(Overlay.cases.Feedback.make({ sending: false, failed: true }))
-					},
-				}),
-				Effect.withSpan("Browser.submitFeedback"),
-			)
-			void runFork(send)
-		}
 
 		/** Opens the archived tab again as a Today tab of the active profile, and takes it out of the Archive. */
 		const restoreArchived = (id: ArchivedTabId) => {
@@ -5517,7 +5457,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				StartedIntro: startedIntro,
 				ShareSite: ({ x, y }) => shareSite(x, y),
 				CaptureSite: () => void runFork(captureSite),
-				SubmitFeedback: submitFeedback,
+				SubmitFeedback: feedbackSheet.submit,
 				SetSitePermission: ({ permission, setting }) => setSitePermission(permission, setting),
 				AnswerPermissionPrompt: ({ id, answer }) => answerPrompt(id, answer),
 				AnswerEnginePrompt: ({ id, answer }) => answerEnginePrompt(id, answer),
