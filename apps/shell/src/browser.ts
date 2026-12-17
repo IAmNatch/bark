@@ -23,7 +23,7 @@ import {
 	toggledEngine,
 } from "./site-engines.ts"
 import { makeTabEngines, otherEngine } from "./browser/tab-engines.ts"
-import { frames, hostFrames } from "./browser/animation.ts"
+import { frames } from "./browser/animation.ts"
 import { makeCells } from "./browser/cell.ts"
 import { makeGroups } from "./browser/groups.ts"
 import { makeMenus } from "./browser/menus.ts"
@@ -152,15 +152,11 @@ import {
 	type Tab,
 	TabId,
 	TabZone,
-	type AddressBarPlace,
 	clearedToday,
-	clampSidebarWidth,
 	clampWindowOpacity,
 	DEFAULT_PROFILE_ID,
 	DEFAULT_THEME_ID,
-	nextAddressBar,
 	normalizeAddressBar,
-	SIDEBAR_ANIMATION_MS,
 	SIDEBAR_WIDTH,
 	splitLinksAllowed,
 	type Scheme,
@@ -298,15 +294,7 @@ import {
 	SNAPSHOT_SCHEME,
 	snapshotName,
 } from "./snapshots.ts"
-import {
-	hiddenLeft,
-	peekBounds,
-	sidebarEasing,
-	squarePage,
-	splitBounds,
-	splitRoom,
-	windowButtonsOf,
-} from "./layout.ts"
+import { peekBounds, squarePage, splitBounds, splitRoom, windowButtonsOf } from "./layout.ts"
 import { makeBoostPages } from "./boost-pages.ts"
 import { makeLiveFolderSync } from "./live-folder-sync.ts"
 import { markdownLink } from "./markdown.ts"
@@ -399,6 +387,7 @@ import { makeTabPersistence } from "./tab-persistence.ts"
 import { makeTimer } from "./timers.ts"
 import { NO_PRESSES, pageKept, pageLeft, pressedToPage, USE_BOTH_ANSWER_MS } from "./use-both.ts"
 import { recentTabs, TAB_SWITCHER_SHOW_MS } from "./recent-tabs.ts"
+import { makeSidebar } from "./browser/sidebar.ts"
 import { makeSwitcher } from "./browser/switcher.ts"
 import { makeSidePanels } from "./browser/side-panels.ts"
 import { makeLittleArcs, PRESS_TO_CLICK_MS } from "./browser/little-arcs.ts"
@@ -700,19 +689,23 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const restoredLayout = savedLayout.read(layoutText, drawnButtons ? "Unified" : "Sidebar")
 		const allowUnified = drawnButtons
 		/**
-		 * The window's layout and the settings kept with it (`layout-prefs.ts`). The address bar is where
+		 * The window's layout and the settings kept with it (`layout-prefs().ts`). The address bar is where
 		 * navigation and the address are: the sidebar's top, a bar over the page, or the unified top bar.
 		 */
-		let prefs: LayoutPrefs = {
+		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
+		const cell = makeCells(() => publish())
+		/** The layout and the settings kept with it (`layout.json`). */
+		const layoutPrefs = cell<LayoutPrefs>({
 			...restoredLayout,
 			addressBar: normalizeAddressBar(restoredLayout.addressBar, allowUnified),
-		}
-		updater.setBetaUpdates(prefs.betaUpdates)
+		})
+		const prefs = layoutPrefs.get
+		updater.setBetaUpdates(prefs().betaUpdates)
 		/** Whether a picture has been put in the Dock this launch, which stays until another replaces it. */
 		let dockIconChanged = false
 		const dockIcons = dockIconsIn(desktop.isPackaged, desktop.resourcesPath)
 		/** What the user typed or pasted, as the address it opens or the search it makes. */
-		const resolve = (input: string) => resolveInput(input, prefs.searchEngine)
+		const resolve = (input: string) => resolveInput(input, prefs().searchEngine)
 		/**
 		 * Opens Settings for an address of the browser's own pages (`bark://extensions`,
 		 * `chrome://settings`), which no tab can load; whether it was one.
@@ -904,7 +897,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			size: { width: 1440, height: 900 },
 			minimumSize: { width: 720, height: 480 },
 			buttons: { x: 18, y: 18 },
-			translucent: prefs.windowOpacity < 1,
+			translucent: prefs().windowOpacity < 1,
 			drawsButtons: true,
 		})
 		const ui = uiHost.createUiView("main")
@@ -1001,7 +994,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * Whether the traffic lights show: with the sidebar, and over a top bar, which leaves them room.
 		 * With neither, Arc hides them, since they would sit over the page.
 		 */
-		const buttonsVisible = () => !drawnButtons && (prefs.sidebarVisible || prefs.addressBar !== "Sidebar")
+		const buttonsVisible = () =>
+			!drawnButtons && (prefs().sidebarVisible || prefs().addressBar !== "Sidebar")
 		/**
 		 * A profile's first launch opens on the intro, over everything from the window's first frame, and
 		 * the intro goes on into the onboarding. It is marked seen as it starts, so one that goes wrong is
@@ -1009,8 +1003,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 */
 		const introduces = !savedIntro.read(yield* storage.load(introFile, savedIntro.readable))
 		if (introduces) write(introFile, savedIntro.write({ played: true }))
-		/** State the UI is drawn from, whose changes send it the state (`browser/cell.ts`). */
-		const cell = makeCells(() => publish())
 		/** The toast (`browser/toast.ts`). */
 		const toasts = makeToast({
 			cell,
@@ -1083,12 +1075,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const popupMenu = menus.popup
 		/** Shows a window still waiting for the intro's cover (`INTRO_START_DEADLINE_MS`). */
 		const introDeadline = yield* makeTimer
-		/** The active tab's left edge: the sidebar's width or the inset, and in between while animating. */
-		let tabLeft = prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen())
-		/** The sidebar's slide while it is under way (`animateTabLeft`). */
-		let sidebarSlide: Fiber.Fiber<void> | undefined
-		/** Puts the sidebar's slide under way where it is going, at once. */
-		let finishSidebar: (() => void) | undefined
 		/** The tab whose page is in its own full screen (a video's full screen button), filling the window. */
 		let fullScreenTab: TabId | null = null
 		/** Whether the window is key, as its last `Focused` or `Blurred` said: a new one comes up key. */
@@ -1207,8 +1193,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const floatingSidebar = makeFloatingSidebar({
 			window,
 			desktop,
-			sidebarWidth: () => prefs.sidebarWidth,
-			docked: () => prefs.sidebarVisible,
+			sidebarWidth: () => prefs().sidebarWidth,
+			docked: () => prefs().sidebarVisible,
 			pageFullScreen: () => fullScreenTab !== null,
 			closing: tearingDown,
 			publish: () => publish(),
@@ -1365,8 +1351,8 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			pagePointed,
 			contextMenu: (contents, request, owner) => contextMenu(contents, request, owner),
 			showIn: (target) => showIn(target),
-			tabLeft: () => tabLeft,
-			addressBar: () => prefs.addressBar,
+			tabLeft: () => sidebar.left(),
+			addressBar: () => prefs().addressBar,
 			nextToastId: () => toasts.nextId(),
 		})
 		const littleArcs = littleArcWindows.windows
@@ -1489,7 +1475,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const darkModeSettingOf = (owner: Profile, site: string): SiteDarkMode =>
 			owner.darkSites.get(site) ?? "Auto"
 		/** Whether a site set to Auto is drawn dark now: in Dark appearance, unless Settings turned it off. */
-		const autoIsDark = () => prefs.darkenInDarkAppearance && appearance() === "Dark"
+		const autoIsDark = () => prefs().darkenInDarkAppearance && appearance() === "Dark"
 
 		/** Whether `owner` has the site of `url` drawn dark now: never a page that is no site's. */
 		const isDark = (owner: Profile, url: string) => {
@@ -1753,15 +1739,15 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			tabs: tabsOf(profile),
 			activeTabId: profile.activeTabId,
 			openedBehind: openedBehind?.id ?? null,
-			sidebarVisible: prefs.sidebarVisible,
+			sidebarVisible: prefs().sidebarVisible,
 			sidebarFloating: floatingSidebar.floating(),
 			sidebarFloats: desktop.floatsSidebar,
 			extensionPopupShown: extensionPopups.view() !== undefined,
-			pageSquare: squarePage(window.isFullScreen(), prefs.sidebarVisible),
+			pageSquare: squarePage(window.isFullScreen(), prefs().sidebarVisible),
 			pageFullScreen: fullScreenTab !== null,
 			windowKey,
-			sidebarWidth: prefs.sidebarWidth,
-			addressBar: prefs.addressBar,
+			sidebarWidth: prefs().sidebarWidth,
+			addressBar: prefs().addressBar,
 			overlay: overlays.current(),
 			site: activeSite(),
 			prompt: promptShown(),
@@ -1810,28 +1796,28 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			defaultBrowser,
 			defaultBrowserRoute: desktop.defaultBrowserRoute,
 			update: updater.state(),
-			betaUpdates: prefs.betaUpdates,
+			betaUpdates: prefs().betaUpdates,
 			usageSharing: telemetry.enabled(),
 			usageAsked: telemetry.asked(),
 			contentBlocking: blocking.state(),
-			windowOpacity: prefs.windowOpacity,
+			windowOpacity: prefs().windowOpacity,
 			windowTranslucency: window.translucency(),
-			confirmQuit: prefs.confirmQuit,
-			memorySaver: prefs.memorySaver,
-			searchEngine: prefs.searchEngine,
-			siteSearches: prefs.siteSearches,
+			confirmQuit: prefs().confirmQuit,
+			memorySaver: prefs().memorySaver,
+			searchEngine: prefs().searchEngine,
+			siteSearches: prefs().siteSearches,
 			linkRouting,
-			searchSuggestions: prefs.searchSuggestions,
-			appIcon: prefs.appIcon,
+			searchSuggestions: prefs().searchSuggestions,
+			appIcon: prefs().appIcon,
 			keyBindings,
 			recordingShortcut: recording,
-			darkenInDarkAppearance: prefs.darkenInDarkAppearance,
+			darkenInDarkAppearance: prefs().darkenInDarkAppearance,
 			toast: overlays.fits() === "Toast" ? toasts.current() : null,
 			platform: desktop.platform,
 			revealLabel: desktop.revealLabel,
 			windowButtons: windowButtonsOf({
 				drawn: drawnButtons,
-				shown: prefs.windowButtonsShown,
+				shown: prefs().windowButtonsShown,
 				fullScreen: window.isFullScreen(),
 			}),
 		})
@@ -2041,17 +2027,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const saveProfiles = () =>
 			write(profilesFile, encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)))
 
-		const saveLayout = () => write(layoutFile, savedLayout.write(prefs))
+		const saveLayout = () => write(layoutFile, savedLayout.write(prefs()))
 
 		/**
 		 * Applies `patch` to the layout and, when it changed anything, sends the UI the state and saves it;
 		 * whether it did, so the caller applies the change to the window too.
 		 */
 		const changeLayout = (patch: Partial<LayoutPrefs>) => {
-			const next = changedLayout(prefs, patch)
+			const next = changedLayout(prefs(), patch)
 			if (next === undefined) return false
-			prefs = next
-			publish()
+			layoutPrefs.set(next)
 			saveLayout()
 			return true
 		}
@@ -2060,7 +2045,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const showAppIcon = () => {
 			if (unsupported.includes("AppIcon")) return
 			const file = dockIconFile({
-				icon: prefs.appIcon,
+				icon: prefs().appIcon,
 				scheme: appearance(),
 				changed: dockIconChanged,
 				packaged: desktop.isPackaged,
@@ -2072,7 +2057,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			window,
 			arriving: () => downloads.arriving(),
 			tearingDown,
-			confirmQuit: () => prefs.confirmQuit,
+			confirmQuit: () => prefs().confirmQuit,
 			stopConfirmingQuit: () => void changeLayout({ confirmQuit: false }),
 			hasPrivateProfile: () => profiles.some((each) => each.private),
 			letPagesGo: Effect.suspend(() => letPagesGoForQuit),
@@ -2832,9 +2817,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					splitDrop: Overlay.guards.SplitDrop(overlays.current()),
 					findTab: find.tab(),
 					cornerToast: toasts.inCorner(),
-					left: tabLeft,
-					addressBar: prefs.addressBar,
-					square: squarePage(window.isFullScreen(), prefs.sidebarVisible),
+					left: sidebar.left(),
+					addressBar: prefs().addressBar,
+					square: squarePage(window.isFullScreen(), prefs().sidebarVisible),
 				}
 			},
 			{
@@ -2867,135 +2852,39 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 
 		const dismissExtensionPopup = extensionPopups.dismiss
 
-		const stopAnimation = () => {
-			finishSidebar = undefined
-			const slide = sidebarSlide
-			sidebarSlide = undefined
-			slide?.interruptUnsafe()
-		}
-
-		/** A reversal starts at the last displayed position, even between display ticks. */
-		const animateTabLeft = (target: number) => {
-			stopAnimation()
-			const from = tabLeft
-			const move = (progress: number) => {
-				if (tearingDown()) {
-					stopAnimation()
-					return tabLeft
-				}
-				tabLeft = progress === 1 ? target : from + (target - from) * sidebarEasing(progress)
-				if (progress === 1) {
-					stopAnimation()
-					// Settled, the pages take their corners too: square in full screen with the sidebar hidden.
-					layout()
-					// The preview sits in the page's corner, which the sidebar moved.
-					if (linkHover !== null) fitToast()
-				} else views.slide()
-				return tabLeft
-			}
-			if (desktop.prefersReducedMotion() || from === target) {
-				move(1)
-				return
-			}
-			finishSidebar = () => move(1)
-			sidebarSlide = runFork(
-				desktop.animateSidebar
-					? hostFrames(desktop.animateSidebar, SIDEBAR_ANIMATION_MS, move)
-					: frames(SIDEBAR_ANIMATION_MS, move),
-			)
-		}
-
-		/** Moves navigation and the address to `place`, clamping `Unified` off macOS. */
-		const setAddressBar = (place: AddressBarPlace) => {
-			if (!changeLayout({ addressBar: normalizeAddressBar(place, allowUnified) })) return
-			window.setButtonsVisible(buttonsVisible())
-			layout()
-			// The top bar takes the page's colour: the pages on screen are looked at again at once.
-			if (prefs.addressBar === "TopBar")
-				void runFork(Effect.forEach(shownTabs(), sampleEdge, { discard: true }))
-		}
-
-		/** Cycles through the available address bar layouts for this platform. */
-		const switchAddressBar = () => setAddressBar(nextAddressBar(prefs.addressBar, allowUnified))
-
-		/**
-		 * Into or out of full screen with the sidebar hidden, the page goes square or back within the inset
-		 * (`squarePage`), at once: the window's own transition is the motion.
-		 */
-		const squareChanged = () => {
-			if (tearingDown()) return
-			if (!prefs.sidebarVisible) {
-				stopAnimation()
-				tabLeft = hiddenLeft(window.isFullScreen())
-			}
-			layout()
-		}
-
-		const toggleSidebar = () => {
-			// A folder's preview stands by its folder in the sidebar, and goes with it.
-			closeIfShowing("FolderPreview")
-			// ⌘S over the floating sidebar keeps it, beside the page, as Arc does.
-			floatingSidebar.dock()
-			void changeLayout({ sidebarVisible: !prefs.sidebarVisible })
-			window.setButtonsVisible(buttonsVisible())
-			animateTabLeft(prefs.sidebarVisible ? prefs.sidebarWidth : hiddenLeft(window.isFullScreen()))
-		}
-
-		/** Whether this drag of the sidebar's edge hid the sidebar, which a drag back out shows again. */
-		let hiddenByDrag = false
-
-		/**
-		 * A drag of the sidebar's edge stops a show or hide in progress. The page stays where it is in the
-		 * window's views: macOS sends the whole drag to the view it started in, the UI's, even over the page.
-		 * It starts afresh, though the last drag's end never came.
-		 */
-		const beginResize = () => {
-			hiddenByDrag = false
-			stopAnimation()
-		}
-
-		const resize = (width: number) => {
-			if (!prefs.sidebarVisible && hiddenByDrag) {
-				hiddenByDrag = false
-				prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
-				toggleSidebar()
-				return
-			}
-			if (!prefs.sidebarVisible) return
-			// The edge goes where the pointer is, not where a show it brought back would take it.
-			stopAnimation()
-			// Saved once the drag ends (`endResize`).
-			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
-			tabLeft = prefs.sidebarWidth
-			layout()
-			publish()
-		}
-
-		/** A drag under 82 hides the sidebar, keeping the width it had when the drag began, as Arc's does. */
-		const hideByDrag = (width: number) => {
-			if (!prefs.sidebarVisible) return
-			hiddenByDrag = true
-			prefs = { ...prefs, sidebarWidth: clampSidebarWidth(width) }
-			toggleSidebar()
-		}
-
-		const endResize = () => {
-			// The first time a drag hides the sidebar, a tip says how to get it back; an overlay holds the
-			// toast back, and the tip with it till a drag it can show for.
-			if (
-				hiddenByDrag &&
-				!prefs.sidebarVisible &&
-				!prefs.sidebarTipShown &&
-				overlays.current() === null
-			) {
+		/** The sidebar's place and the tab's left edge (`browser/sidebar.ts`). */
+		const sidebar = makeSidebar({
+			prefs: layoutPrefs,
+			changeLayout,
+			saveLayout,
+			allowUnified,
+			isFullScreen: () => window.isFullScreen(),
+			placeButtons: () => window.setButtonsVisible(buttonsVisible()),
+			layout,
+			slide: () => views.slide(),
+			// The preview sits in the page's corner, which the sidebar moved.
+			settled: () => {
+				if (linkHover !== null) fitToast()
+			},
+			prefersReducedMotion: () => desktop.prefersReducedMotion(),
+			animate: desktop.animateSidebar,
+			runFork: (effect) => runFork(effect),
+			closeFolderPreview: () => closeIfShowing("FolderPreview"),
+			dockFloating: () => floatingSidebar.dock(),
+			overlayOpen: () => overlays.current() !== null,
+			showTip: () => {
 				// It names Toggle Sidebar's keys as the person bound them, or none if they took them away.
 				const keys = shortcutOf("ToggleSidebar", keyBindings)
 				showToast("HidSidebar", keys === null ? {} : { keys })
-				prefs = { ...prefs, sidebarTipShown: true }
-			}
-			hiddenByDrag = false
-			saveLayout()
-		}
+			},
+			sampleShown: () => void runFork(Effect.forEach(shownTabs(), sampleEdge, { discard: true })),
+			tearingDown,
+		})
+		const stopAnimation = sidebar.stop
+		const setAddressBar = sidebar.setAddressBar
+		const switchAddressBar = sidebar.switchAddressBar
+		const squareChanged = sidebar.squareChanged
+		const toggleSidebar = sidebar.toggle
 
 		/**
 		 * Selects the tab, switching to its profile first when it is another's. A tab in a split brings the
@@ -3174,7 +3063,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			const view = open.view
 			// Only the top bar is drawn in the page's colour.
 			if (
-				prefs.addressBar !== "TopBar" ||
+				prefs().addressBar !== "TopBar" ||
 				view === null ||
 				open.waking !== null ||
 				open.problem !== null
@@ -3721,7 +3610,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		 * else is over the page.
 		 */
 		const openFolderPreview = (id: FolderId, anchor: Rect) => {
-			if (overlays.current() !== null || !prefs.sidebarVisible) return
+			if (overlays.current() !== null || !prefs().sidebarVisible) return
 			const order = folderPreviewOrder(id)
 			// It leaves the keyboard where it is: a pointer resting on a folder must not take the typing.
 			if (order !== undefined)
@@ -4053,11 +3942,11 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const sendsForSuggestions = (text: string, engine: SearchEngine) => {
 			const shown = overlays.current()
 			return (
-				prefs.searchSuggestions === "On" &&
+				prefs().searchSuggestions === "On" &&
 				!profile.private &&
 				Overlay.guards.Palette(shown) &&
 				shown.mode !== "Split" &&
-				asksSuggestionsFor(text, engine, prefs.siteSearches)
+				asksSuggestionsFor(text, engine, prefs().siteSearches)
 			)
 		}
 
@@ -4070,12 +3959,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const suggestSearches = (text: string) => {
 			stopSuggesting()
 			const ask = suggestAsk
-			const engine = prefs.searchEngine
+			const engine = prefs().searchEngine
 			if (!sendsForSuggestions(text, engine)) return
 			const page = overlayView.page
 			/** Whether this ask still stands: no newer one, the same engine, and the text still may go. */
 			const stands = () =>
-				ask === suggestAsk && prefs.searchEngine === engine && sendsForSuggestions(text, engine)
+				ask === suggestAsk && prefs().searchEngine === engine && sendsForSuggestions(text, engine)
 			// Asked only once typing settles: each key stops the wait before it, so a word typed, or a paste
 			// fixed straight after, is one request rather than one a key. After the wait it is checked again:
 			// the palette may have closed, or its text turned private or empty (`SuggestSearches` with `""`).
@@ -5889,7 +5778,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			<R extends AwakeReason | "NoReply">(reasons: ReadonlyArray<R>) =>
 				holding(
 					reasons,
-					lifecyclePolicy(desktop.memory?.(), prefs.memorySaver).pressed,
+					lifecyclePolicy(desktop.memory?.(), prefs().memorySaver).pressed,
 					clock.currentTimeMillisUnsafe() - open.lastShown,
 				)
 
@@ -5964,7 +5853,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				candidates,
 				clock.currentTimeMillisUnsafe(),
 				desktop.memory?.(),
-				prefs.memorySaver,
+				prefs().memorySaver,
 			)
 			for (const id of plan.resume) thawTab(tabs.get(id))
 			for (const id of plan.freeze) freezeTab(tabs.get(id))
@@ -6319,7 +6208,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					// already have a search for keeps theirs.
 					const keywords = yield* chromium.readSiteSearches(source.id)
 					if (present())
-						void changeLayout({ siteSearches: joinedSiteSearches(prefs.siteSearches, keywords) })
+						void changeLayout({
+							siteSearches: joinedSiteSearches(prefs().siteSearches, keywords),
+						})
 				}
 				chromiumImport.setProgress(
 					ChromiumImport.cases.Done.make({
@@ -6695,7 +6586,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (openedSettingsPage(input)) return
 			const url = resolve(input)
 			if (routeToChromium(url)) return
-			if (profile.private || search || !resolvesToAddress(input, prefs.searchEngine))
+			if (profile.private || search || !resolvesToAddress(input, prefs().searchEngine))
 				return void openTab(profile, url, true, "Today")
 			const routed = routedProfile(linkRouting.routes, parsedHref(url), profile.id, isRoutable)
 			const owner = routed === null ? undefined : routableProfile(routed)
@@ -6854,16 +6745,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				ToggleExtensionPinned: ({ id }) => toggleExtensionPinned(id),
 				InstallExtension: ({ id }) => installExtensionFromSettings(id),
 				UninstallExtension: ({ id }) => profile.session.extensions.uninstall(id),
-				BeginSidebarResize: beginResize,
-				ResizeSidebar: ({ width }) => resize(width),
-				EndSidebarResize: endResize,
+				BeginSidebarResize: sidebar.beginResize,
+				ResizeSidebar: ({ width }) => sidebar.resize(width),
+				EndSidebarResize: sidebar.endResize,
 				ShowFloatingSidebar: () => {
 					// The sidebar's own slide away, still under way, ends first: the two share the display's clock.
-					finishSidebar?.()
+					sidebar.finish()
 					floatingSidebar.show()
 				},
 				HideFloatingSidebar: floatingSidebar.hide,
-				HideSidebarByDrag: ({ width }) => hideByDrag(width),
+				HideSidebarByDrag: ({ width }) => sidebar.hideByDrag(width),
 				SelectProfile: ({ id }) => {
 					const next = profileOf(id)
 					if (next !== undefined) selectProfile(next)
@@ -7078,7 +6969,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				SetAddressBar: ({ place }) => setAddressBar(place),
 				SetWindowOpacity: ({ opacity }) => {
 					if (changeLayout({ windowOpacity: clampWindowOpacity(opacity) }))
-						window.setTranslucent(prefs.windowOpacity < 1)
+						window.setTranslucent(prefs().windowOpacity < 1)
 				},
 				SetConfirmQuit: ({ confirm }) => void changeLayout({ confirmQuit: confirm }),
 				SetMemorySaver: ({ mode }) => {
@@ -7097,13 +6988,13 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					if (kept !== undefined) void changeLayout({ searchEngine: kept })
 				},
 				AddSiteSearch: ({ search }) => {
-					const siteSearches = addedSiteSearch(prefs.siteSearches, search)
+					const siteSearches = addedSiteSearch(prefs().siteSearches, search)
 					if (siteSearches !== null) void changeLayout({ siteSearches })
 				},
 				SetSearchSuggestions: ({ mode }) => void changeLayout({ searchSuggestions: mode }),
 				SuggestSearches: ({ text }) => suggestSearches(text),
 				RemoveSiteSearch: ({ keyword }) =>
-					void changeLayout({ siteSearches: removedSiteSearch(prefs.siteSearches, keyword) }),
+					void changeLayout({ siteSearches: removedSiteSearch(prefs().siteSearches, keyword) }),
 				SetAppIcon: ({ icon }) => {
 					if (unsupported.includes("AppIcon")) return
 					if (changeLayout({ appIcon: icon })) showAppIcon()
@@ -7680,7 +7571,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		showAppIcon()
 		yield* Stream.runForEach(desktop.appearanceChanges, () =>
 			Effect.sync(() => {
-				if (prefs.appIcon === "Default") showAppIcon()
+				if (prefs().appIcon === "Default") showAppIcon()
 				// Sites set to Auto are drawn dark in Dark appearance.
 				darkenAll()
 				publish()
@@ -8167,7 +8058,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				layout: layoutText !== undefined && savedLayout.readable(layoutText) === "Whole",
 			},
 			available: () => !profile.private && !tearingDown(),
-			model: () => ({ profiles, tabs, themes: themeStore.current().themes, prefs }),
+			model: () => ({ profiles, tabs, themes: themeStore.current().themes, prefs: prefs() }),
 			addProfile: (meta) =>
 				Effect.gen(function* () {
 					const { owner, ready } = yield* startProfile(meta)
@@ -8209,7 +8100,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							encodeSavedProfiles(savedProfilesOf(profiles, profile.id, lastPublic)),
 						),
 						storage.save(themesFile, savedThemes.write(themeStore.current())),
-						storage.save(layoutFile, savedLayout.write(prefs)),
+						storage.save(layoutFile, savedLayout.write(prefs())),
 					]
 					writes.push(tabPersistence.checkpoint)
 					return Effect.all(writes).pipe(Effect.map((results) => results.every(Boolean)))
@@ -8322,7 +8213,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				Match.orElse(() => false),
 			)
 			if (closing) return closeOverlay()
-			if (!prefs.sidebarVisible) toggleSidebar()
+			if (!prefs().sidebarVisible) toggleSidebar()
 			Match.value(id).pipe(
 				Match.when("EditTheme", () => openOverlay(Overlay.cases.ThemeEditor.make({}))),
 				Match.when("ImportArcThemes", () => void runFork(themeStore.importArc)),
@@ -8461,7 +8352,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			ToggleSidebar: toggleSidebar,
 			SwitchAddressBar: switchAddressBar,
 			ResetSidebarWidth: () => {
-				resize(SIDEBAR_WIDTH)
+				sidebar.resize(SIDEBAR_WIDTH)
 				saveLayout()
 			},
 			EditTheme: () => runFootAction("EditTheme"),
@@ -8492,7 +8383,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			MakeDefaultBrowser: makeDefaultBrowser,
 			// The sidebar's foot says how the check goes, or has Restart to Update, so it shows.
 			CheckForUpdates: () => {
-				if (!prefs.sidebarVisible) toggleSidebar()
+				if (!prefs().sidebarVisible) toggleSidebar()
 				updater.check()
 			},
 			// Restarting cancels downloads as quitting does, so it asks about them first.
