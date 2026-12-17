@@ -32,7 +32,8 @@
 //! - `givesWay`: beside parts that shrink, this one gives up its room first (`flex-shrink: 1000`):
 //!   it takes what the others leave, up to the width of its own words.
 //! - `pressScale`, `focusRing` (`width offset colour`), `flexWrap`, `selectable`, `pop`.
-use super::{Item, Tree, paint};
+use super::contract::rows as forms;
+use super::{Item, Tree, paint, rows};
 use rune::{
     Beat, Color, Curve, Easing, El, Link, LinkPaint, LoopSpec, ScrollFade, Sequence, Shadow, Span,
     TextStyle, col, rich, text::measure,
@@ -95,7 +96,9 @@ fn falloff(color: Color, end: f32, fall: &[f32]) -> Vec<(f32, Color)> {
     if fall.len() < 4 {
         return vec![(0., color), (end, color.alpha(0.))];
     }
-    fall.chunks_exact(2)
+    fall.as_chunks::<2>()
+        .0
+        .iter()
         .take(16)
         .map(|pair| (pair[0], color.alpha(color.a * pair[1].clamp(0., 1.))))
         .collect()
@@ -105,7 +108,9 @@ fn falloff(color: Color, end: f32, fall: &[f32]) -> Vec<(f32, Color)> {
 fn stops(tree: &Tree, value: &str, skip: usize) -> Vec<(f32, Color)> {
     let words: Vec<&str> = value.split(' ').skip(skip).collect();
     words
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|pair| Some((pair[1].parse().ok()?, tree.tint(pair[0])?)))
         .collect()
 }
@@ -341,9 +346,10 @@ impl Item {
         if !reduced && let Some(scale) = number("pressScale") {
             el = el.press_scale(scale);
         }
-        if let Some((sizes, color)) = attr("focusRing").and_then(|v| v.rsplit_once(' '))
-            && let (Some([width, offset]), Some(color)) = (numbers(sizes), tree.tint(color))
+        if let Some(ring) = rows::attr::<f32, 2>(forms::FOCUS_RING, attr("focusRing"))
+            && let Some(color) = ring.words.first().and_then(|v| tree.tint(v))
         {
+            let [width, offset] = ring.all();
             el = el.focus_ring(width, offset, color);
         }
         if let Some(hovered) = attr("hoverFill").and_then(|v| tree.tint(v)) {

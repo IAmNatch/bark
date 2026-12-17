@@ -21,13 +21,6 @@ import { chromiumExtensions } from "./extensions.ts"
 /** Where Chromium keeps its profiles' data, in the browser's folder. */
 const chromiumRoot = (root: string) => join(root, "Chromium")
 
-/**
- * Where Widevine is, as `bark-chromium` last said (`widevine` there): Chromium's component updater
- * fetches its CDM, and nothing else, the first time Chromium starts, and updates it after. Until Chromium
- * has said, it is on its way.
- */
-let widevine: EngineCapabilities["widevine"] = "Pending"
-
 /** BOUNDARY: a line of Chromium's that is no page's event, which may say where Widevine is. */
 const decodeWidevine = Schema.decodeUnknownOption(
 	Schema.fromJsonString(
@@ -42,32 +35,11 @@ const decodeWidevine = Schema.decodeUnknownOption(
  */
 const CHROME_VERSION = "158.0.8127.108"
 
-/**
- * The script the next page made runs before each document's own, beside the media player's: a popup's
- * (`createView` below). A page is made at once as its view is, so nothing else is made meanwhile.
- */
-let nextScript: string | undefined
-/**
- * Whether the next page made is an extension's popup, which is no tab: with Bark's build of CEF every other
- * page is a tab of Chrome's that extensions see (`tabs.rs`).
- */
-let nextPopup = false
-
-/** What each profile does with a tab an extension opened (`ExtensionTab` in `extensions.rs`). */
-const openers = new Map<string, (url: string) => void>()
-
 const ExtensionTab = Schema.TaggedStruct("ExtensionTab", {
 	profile: Schema.String,
 	url: Schema.String,
 })
 const decodeExtensionTab = Schema.decodeUnknownOption(Schema.fromJsonString(ExtensionTab))
-
-/**
- * What each profile does when an extension's button changes over one of its pages, or (`page` 0) every
- * page (`ActionChanged` in `lib.rs`, in Bark's build of CEF). A page is one profile's, so each profile
- * hears every change and keeps those of its own pages.
- */
-const actionWatchers = new Map<string, (extension: string, page: number) => void>()
 
 const ActionChanged = Schema.TaggedStruct("ActionChanged", {
 	extension: Schema.String,
@@ -85,21 +57,35 @@ const OTHER_BROWSERS = [
 ]
 
 /**
+ * What one launch of Chromium knows (`connect`): where Widevine is, as `bark-chromium` last said (`widevine`
+ * there; Chromium's component updater fetches its CDM, and nothing else, the first time Chromium starts, and
+ * updates it after, so until Chromium has said it is on its way); what each profile does with a tab an
+ * extension opened (`ExtensionTab` in `extensions.rs`); and what each profile does when an extension's button
+ * changes over one of its pages, or (`page` 0) every page (`ActionChanged` in `lib.rs`, in Bark's build of
+ * CEF). A page is one profile's, so each profile hears every change and keeps those of its own pages.
+ */
+interface ChromiumState {
+	widevine: EngineCapabilities["widevine"]
+	readonly openers: Map<string, (url: string) => void>
+	readonly actionWatchers: Map<string, (extension: string, page: number) => void>
+}
+
+/**
  * What Chromium is as an engine of a portable host: whether it plays Widevine's protected media now,
  * and Chrome's extensions, run by Chrome's own extension system in each profile (`extensions.ts`).
  */
-const chromiumHooks: EngineHooks = {
+const chromiumHooks = (state: ChromiumState): EngineHooks => ({
 	get widevine() {
-		return widevine
+		return state.widevine
 	},
 	// Its resource request handler cancels what the rules block and says so (`bark-chromium`'s `blocking.rs`).
 	countsBlocked: true,
 	extensions: ({ options, handlers, root, request, createView, runFork }) => {
-		openers.set(options.profile, (url) => {
+		state.openers.set(options.profile, (url) => {
 			handlers.createTab(url, true)
 		})
 		const watchActions = (watch: (extension: string, page: number) => void) => {
-			actionWatchers.set(options.profile, watch)
+			state.actionWatchers.set(options.profile, watch)
 		}
 		return chromiumExtensions({
 			watchActions,
@@ -108,16 +94,10 @@ const chromiumHooks: EngineHooks = {
 			borrowed: options.borrowedExtensionsPath,
 			preinstall: options.preinstall,
 			request,
-			createView: (script) => {
-				nextScript = script
-				nextPopup = true
-				try {
-					return createView()
-				} finally {
-					nextScript = undefined
-					nextPopup = false
-				}
-			},
+			// An extension's popup, which is no tab: with Bark's build of CEF every other page is a tab of
+			// Chrome's that extensions see (`tabs.rs`). Its script runs before each document's own.
+			createView: (script) =>
+				createView(undefined, { popup: true, ...(script !== undefined && { script }) }),
 			nativeHosts: {
 				// Chrome's own place for them in its user data folder, which is Bark's Chromium folder.
 				folder: join(chromiumRoot(root), "NativeMessagingHosts"),
@@ -131,7 +111,7 @@ const chromiumHooks: EngineHooks = {
 			runFork,
 		})
 	},
-}
+})
 
 /**
  * The key systems whose failures offer WebKit (`widevine-page.ts`): Widevine's, and in a smoke run those it
@@ -179,39 +159,42 @@ export const chromium: NativeEngine<"Chromium"> = {
 	// A close runs the page's beforeunload and unload, and its question comes back as `Leave` (`lib.rs`):
 	// on macOS, where Bark handles Chromium's dialogs (`BarkDialogs`); elsewhere Chromium shows its own.
 	asksToLeave: process.platform === "darwin",
-	hooks: chromiumHooks,
 	features: ["DevTools", "SitePermissions", "PictureInPicture", "ViewSource", "AutoDarkMode"],
 	drive: chromiumDevTools,
 	// Every command and request names the folder Chromium keeps its data in (`bark-chromium`).
 	fields: (root) => ({ root: chromiumRoot(root) }),
 	// Every page runs the media player's and the sound's script (`bark-chromium` installs it as it makes
-	// the page), after a popup's own (`createView` above).
-	connect: () => ({
-		create: () => ({
-			mediaScript: nextScript === undefined ? mediaScript : `${nextScript}\n${mediaScript}`,
-			isolatedScript: linkScript,
-			...(nextPopup && { popup: "1" }),
-		}),
-		// Where Widevine is, or a tab an extension opened, which opens as a tab of Bark's in its profile.
-		extra: (line) => {
-			const said = decodeWidevine(line)
-			if (Option.isSome(said)) {
-				widevine = said.value.state
-				return true
-			}
-			const changed = decodeActionChanged(line)
-			if (Option.isSome(changed)) {
-				for (const watch of actionWatchers.values())
-					watch(changed.value.extension, changed.value.page)
-				return true
-			}
-			return Option.match(decodeExtensionTab(line), {
-				onNone: () => false,
-				onSome: ({ profile, url }) => {
-					openers.get(profile)?.(url)
+	// the page), after a popup's own (`script` of its `create`). Each launch knows what it heard of its own.
+	connect: () => {
+		const state: ChromiumState = { widevine: "Pending", openers: new Map(), actionWatchers: new Map() }
+		return {
+			hooks: chromiumHooks(state),
+			create: (command) => ({
+				mediaScript: command.script === undefined ? mediaScript : `${command.script}\n${mediaScript}`,
+				isolatedScript: linkScript,
+				...(command.popup === true && { popup: true }),
+			}),
+			// Where Widevine is, or a tab an extension opened, which opens as a tab of Bark's in its profile.
+			extra: (line) => {
+				const said = decodeWidevine(line)
+				if (Option.isSome(said)) {
+					state.widevine = said.value.state
 					return true
-				},
-			})
-		},
-	}),
+				}
+				const changed = decodeActionChanged(line)
+				if (Option.isSome(changed)) {
+					for (const watch of state.actionWatchers.values())
+						watch(changed.value.extension, changed.value.page)
+					return true
+				}
+				return Option.match(decodeExtensionTab(line), {
+					onNone: () => false,
+					onSome: ({ profile, url }) => {
+						state.openers.get(profile)?.(url)
+						return true
+					},
+				})
+			},
+		}
+	},
 }

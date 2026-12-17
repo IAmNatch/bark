@@ -43,6 +43,7 @@ import {
 	padPointOf,
 	shownTheme,
 } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const isNativeControl = Schema.is(
 	Schema.Struct({
@@ -187,14 +188,18 @@ const Modes = (h: H, mode: ThemeMode) =>
 
 const ColorPad = (h: H, backdrop: Backdrop, mode: ThemeMode, dragging: number | null) =>
 	h.div
-		.class("te-pad", backdrop.scheme === "Dark" && "dark", dragging !== null && "dragging")
+		.class(
+			NativeClass.tePad,
+			backdrop.scheme === "Dark" && NativeClass.dark,
+			dragging !== null && NativeClass.dragging,
+		)
 		.attrs({ role: "group", "aria-label": "Colors" })
 		.children(
 			Modes(h, mode),
 			backdrop.colors.map((color, index) => {
 				const { x, y } = padPointOf(color)
 				return h.span
-					.class("te-handle", index === 0 && "primary", index === dragging && "active")
+					.class("te-handle", index === 0 && NativeClass.primary, index === dragging && "active")
 					.attrs({ "aria-hidden": "true", title: color, "data-x": String(x), "data-y": String(y) })
 			}),
 			h.div.class("te-pad-buttons").children(
@@ -242,7 +247,7 @@ const Wave = (h: H, value: number) =>
 const Dial = (h: H, value: number) => {
 	const percent = String(Math.round(value * 100))
 	return h.div
-		.class("te-dial")
+		.class(NativeClass.teDial)
 		.attrs({
 			role: "slider",
 			tabindex: "0",
@@ -265,7 +270,7 @@ const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	const selected = theme.id === browser.themeId
 	return h.li.class("te-theme", selected && "selected").children(
 		h.button
-			.class("te-swatch")
+			.class(NativeClass.teSwatch)
 			.attrs({
 				"data-theme": theme.id,
 				"data-color": blendedColors(backdrop)[0],
@@ -312,7 +317,7 @@ const ImportPlace = (h: H) =>
 		.class("te-theme")
 		.children(
 			h.button
-				.class("te-swatch", "te-import")
+				.class(NativeClass.teSwatch, "te-import")
 				.attrs({ title: "Import the themes of your Arc spaces", "aria-label": "Import from Arc" })
 				.on("click", ThemeEditorMessage.ClickedImportArcThemes())
 				.children(Icon(h, "import")),
@@ -321,7 +326,7 @@ const ImportPlace = (h: H) =>
 const Popover = (h: H, model: ThemeEditorModel, browser: BrowserState) => {
 	const { theme, backdrop } = shownTheme(browser)
 	return h.div
-		.class("te-popover", backdrop.scheme === "Dark" && "dark")
+		.class(NativeClass.tePopover, backdrop.scheme === "Dark" && NativeClass.dark)
 		.attr("inert", isOpen(model.browser) ? undefined : "")
 		.attrs({ role: "dialog", "aria-label": `Edit Theme: ${theme.name}` })
 		.children(
@@ -337,7 +342,7 @@ const Popover = (h: H, model: ThemeEditorModel, browser: BrowserState) => {
  */
 const BlankPage = (h: H, backdrop: Backdrop) =>
 	h.div
-		.class("te-page-blank")
+		.class(NativeClass.tePageBlank)
 		.attr("aria-hidden", "true")
 		.children(blendedColors(backdrop).map((color, index) => h.span.class("te-glow", `at-${index}`)))
 
@@ -461,10 +466,10 @@ const ThemeEditorNoDeps = ThemeEditorDef.make({
 		if (browser === null) return h.div.class("te-layer")
 		const { backdrop } = shownTheme(browser)
 		return h.div
-			.class("te-layer", "shown", leaving && "leaving")
+			.class("te-layer", "shown", leaving && NativeClass.leaving)
 			.children(
 				BlankPage(h, backdrop),
-				h.div.class("te-outside").on("pointerdown", ThemeEditorMessage.PressedOutside()),
+				h.div.class(NativeClass.teOutside).on("pointerdown", ThemeEditorMessage.PressedOutside()),
 				Popover(h, model, browser),
 			)
 	},

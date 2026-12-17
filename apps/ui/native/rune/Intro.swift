@@ -15,7 +15,7 @@ final class IntroEffects {
       .deletingLastPathComponent().deletingLastPathComponent()
   private var player: AVAudioPlayer?
   private var specks: [CGImage] = []
-  private let smoke = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
+  private let smoke = smokeRun
   /// A smoke run or a headless one plays the intro without a sound.
   private var muted: Bool { smoke || headless }
   private var opening = false

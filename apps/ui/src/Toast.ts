@@ -19,6 +19,7 @@ import { type Glyph, Icon } from "./Icon.ts"
 import { TOAST_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { isMac, shortcutText } from "./keys.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const ToastMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -149,7 +150,7 @@ const ToastNoDeps = ToastDef.make({
 		const zoom = toast.kind === "Zoomed"
 		// Zoom says a state and Press Again asks for a key, rather than saying a deed: neither has the check.
 		const deed = !zoom && toast.kind !== "PressAgain"
-		return h.div.class("toast-layer", !open && "leaving").children(
+		return h.div.class("toast-layer", !open && NativeClass.leaving).children(
 			h.div
 				.class("toast", zoom && "zoom")
 				.attrs({

@@ -1,9 +1,10 @@
 /**
  * The sidebar's foot (`App.ts`, `app/Media.ts`): the agent's bar, the update's line and cards, the media
- * players and the bottom bar. Every size is the one in the rule for the same part in `web/styles.css`.
+ * players and the bottom bar, a recipe for each part.
  * `Styles.ts` adds the recipes to its own and calls `styleFoot` and `dressFoot` for each part.
  */
 import type { ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Attributes = Record<string, string>
 type Recipe = { -readonly [K in keyof ShellStyle]: ShellStyle[K] }
@@ -34,7 +35,7 @@ const button: ShellStyle = {
 }
 
 /** `--media-card`, `--media-peek` and `--media-gap`: a player's height, and how the stack piles and fans. */
-const MEDIA_PILE = "116 8 6"
+const MEDIA_PILE = numberRow("pile", [116, 8, 6])
 /** What the players fade by for each one in front of them, and the shadow they fan out under. */
 const MEDIA_FADE = "0.28"
 // `--site-edge` at 0.6 is Bark's `#421e0c1f`, in the theme's hue.
@@ -318,15 +319,27 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		delete attrs.press
 	}
 	if (has("media-tile")) {
-		Object.assign(attrs, { pin: "0 0 0 0", fill: tint(0.1), clip: "1", ring: ink + "line" })
+		Object.assign(attrs, {
+			pin: numberRow("pin", [0, 0, 0, 0]),
+			fill: tint(0.1),
+			clip: "1",
+			ring: ink + "line",
+		})
 		// `.media-player:not(.playing) .media-tile`: a paused player's picture dims.
 		if (!inside("playing")) attrs.opacity = "0.9"
 	}
 	// `.media-tile::before`: the tab's icon over the whole tile, blurred to a colour.
 	if (has("media-haze"))
-		Object.assign(attrs, { pin: "0 0 0 0", fit: "cover", scale: "1.6", blur: "7", opacity: "0.6" })
+		Object.assign(attrs, {
+			pin: numberRow("pin", [0, 0, 0, 0]),
+			fit: "cover",
+			scale: "1.6",
+			blur: "7",
+			opacity: "0.6",
+		})
 	// `.media-tile::after`: the artwork over the icon, fetched by the host large enough to cover it.
-	if (has("media-art")) Object.assign(attrs, { pin: "0 0 0 0", fit: "cover", remote: "256" })
+	if (has("media-art"))
+		Object.assign(attrs, { pin: numberRow("pin", [0, 0, 0, 0]), fit: "cover", remote: "256" })
 	// `saturate(1.4)` on the blur, and `saturate(0.6)` on all of a paused player's tile.
 	if (tag === "img" && inside("media-tile")) {
 		const saturate = (has("media-haze") ? 1.4 : 1) * (inside("playing") ? 1 : 0.6)
@@ -334,7 +347,11 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 	}
 	// `.media-bars`: over the artwork's corner, its border the card's own colour.
 	if (has("media-bars"))
-		Object.assign(attrs, { pin: "- - -3 -3", align: "end", shadows: "0 0 0 1.5 card-solid" })
+		Object.assign(attrs, {
+			pin: numberRow("pin", [null, null, -3, -3]),
+			align: "end",
+			shadows: "0 0 0 1.5 card-solid",
+		})
 	// A long title fades out, as a tab's does, over the 16 points the rule pads it with.
 	if (tag === "text" && (inside("media-title") || inside("media-byline"))) attrs.fade = "16"
 	if (has("media-button")) {
@@ -343,8 +360,8 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		if (has("primary")) Object.assign(attrs, { fill: tint(0.08), hover: tint(0.13), press: tint(0.18) })
 		// Picture in Picture and mute keep to the card's edges, and the three track buttons stay under its
 		// middle.
-		if (has("start")) attrs.pin = "0 0 - -"
-		if (has("end")) attrs.pin = "- 0 0 -"
+		if (has("start")) attrs.pin = numberRow("pin", [0, 0, null, null])
+		if (has("end")) attrs.pin = numberRow("pin", [null, 0, 0, null])
 		if (attrs.opacity) attrs.opacity = "0.3"
 	}
 	if (has("icon") && (inside("start") || inside("end"))) attrs.width = attrs.height = "15"
@@ -356,7 +373,7 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 			range: attrs.value ?? "0",
 			min: "0",
 			step: "1",
-			slider: "3 9",
+			slider: numberRow("slider", [3, 9]),
 			sliderFill: tint(0.72),
 			sliderTrack: tint(0.14),
 		})
@@ -383,9 +400,3 @@ export const dressFoot = ({ tag, has, inside, ink }: Part, attrs: Attributes) =>
 		else delete attrs.opacity
 	}
 }
-
-/**
- * How far round the bucket's ring a download has got, from `data-progress`, which is the node's
- * own and so not the cached style's to read.
- */
-export const bucketRing = (progress: string | undefined) => String(Number(progress ?? 25) / 100)

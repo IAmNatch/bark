@@ -29,6 +29,8 @@ export const memoryEngine = () => {
 	const commands: Command[] = []
 	const messages = new Set<(command: Extract<Command, { op: "message" }>) => void>()
 	const listeners = new Set<(event: Event) => void>()
+	/** What a test hears of each command once the engine has taken it (`onCommand`). */
+	const hearing = new Set<(command: Command) => void>()
 	const live = new Set<number>()
 	/** Each profile's cookies, as a native store would keep them. */
 	const jars = new Map<string, Array<CookieDetails>>()
@@ -159,6 +161,7 @@ export const memoryEngine = () => {
 					emit({ _tag: "Finish", id })
 				})
 			}
+			for (const hear of hearing) hear(command)
 		},
 		request: (request) => {
 			if (request.op === "script" && request.code === IN_USE_PROBE) {
@@ -215,6 +218,16 @@ export const memoryEngine = () => {
 			}
 		},
 		commands,
+		/**
+		 * Hears each command the shell sends, once the engine has taken it, as the host would read it: a test
+		 * that answers as a host does (an event a moment later) answers here.
+		 */
+		onCommand: (hear: (command: Command) => void) => {
+			hearing.add(hear)
+			return () => {
+				hearing.delete(hear)
+			}
+		},
 		downloads: {
 			start: startDownload,
 			/** The downloads that have not ended, by id, oldest first. */

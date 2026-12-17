@@ -16,6 +16,7 @@ import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const IntroMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -106,7 +107,7 @@ class WaitForBuild extends Command.Service<WaitForBuild>()("intro/WaitForBuild",
 	)
 }
 
-/** A moment longer than the dog takes to come back to the middle (`.intro-mark` in `styles.css`). */
+/** A moment longer than the dog takes to come back to the middle (Rune's intro, `intro.rs`). */
 class WaitForReturn extends Command.Service<WaitForReturn>()("intro/WaitForReturn", {
 	args: {},
 	success: IntroMessage,
@@ -119,7 +120,7 @@ class WaitForReturn extends Command.Service<WaitForReturn>()("intro/WaitForRetur
 	)
 }
 
-/** A moment longer than `intro-open` in `styles.css` takes, so its last frame is drawn before the view goes. */
+/** A moment longer than the intro's opening takes (`intro.rs`), so its last frame is drawn before the view goes. */
 class WaitForOpening extends Command.Service<WaitForOpening>()("intro/WaitForOpening", {
 	args: {},
 	success: IntroMessage,
@@ -238,15 +239,15 @@ const IntroNoDeps = IntroDef.make({
 		const stepping = model.phase === "Onboarding" || model.phase === "Returning"
 		// From the first step on the dog is whole, however much of its build was skipped.
 		const settled = model.onboarding && (stepping || model.phase === "Opening")
-		return h.div.class("intro-layer").children(
+		return h.div.class(NativeClass.introLayer).children(
 			model.phase !== "Starting" &&
 				model.phase !== "Idle" &&
 				h.div
 					.class(
-						"intro",
-						model.scheme === "Dark" && "dark",
+						NativeClass.intro,
+						model.scheme === "Dark" && NativeClass.dark,
 						model.replay && "replay",
-						settled && "settled",
+						settled && NativeClass.settled,
 						model.phase === "Onboarding" && "onboarding",
 						model.phase === "Returning" && "returning",
 						model.phase === "Opening" && "opening",

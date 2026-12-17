@@ -6,7 +6,7 @@ import {
 	type SessionHandlers,
 } from "@bark/engine"
 import { ProfileId } from "@bark/protocol"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Fiber, Option, Stream } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -62,6 +62,7 @@ const fixture = (storage: "Memory" | "Persistent" = "Persistent") => {
 					extensions: () => ({
 						ready: Effect.void,
 						extensions: {
+							popupDocument: Option.none(),
 							sharePackages: (receive) => {
 								share = receive
 							},

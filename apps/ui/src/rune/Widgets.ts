@@ -6,6 +6,7 @@ import { Style } from "@bark/mod-ui/style"
 import { Equal, Option, Schema } from "effect"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
 import type { Node, Input } from "./Host.ts"
+import { numberRow } from "./Wire.ts"
 
 /**
  * What a widget whose own code failed says in its box: the words the web's runtime leaves there
@@ -490,7 +491,12 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 			// With no icon to stand in for, the spinner sits over the label, which keeps its room.
 			const over = loading && icon === undefined
 			const faded: Attrs = over ? { opacity: "0" } : {}
-			if (over) kids.push(box({ pin: "0 0 0 0", align: "center", justify: "center" }, [spinner]))
+			if (over)
+				kids.push(
+					box({ pin: numberRow("pin", [0, 0, 0, 0]), align: "center", justify: "center" }, [
+						spinner,
+					]),
+				)
 			else if (loading) kids.push(spinner)
 			else if (icon) kids.push(icon)
 			if (a.detail && label) kids.push(run(a.detail, { color: p.muted, ...faded }))
@@ -908,7 +914,7 @@ export function attachWidget(from: string | Launch, owner: Node, browser: Browse
 				// `.bk-menu`: above its trigger, flush with its trailing edge, scrolling when tall.
 				Object.assign(attrs, {
 					actions: "1",
-					pin: "- - 0 " + (SUMMARY_HEIGHT + 6),
+					pin: numberRow("pin", [null, null, 0, SUMMARY_HEIGHT + 6]),
 					width: "205",
 					border: palette(bar()).line,
 					lift: "1",

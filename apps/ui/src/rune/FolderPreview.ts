@@ -8,6 +8,7 @@ import type { BrowserState } from "@bark/protocol"
 import { PREVIEW, previewBox } from "../folder-preview.ts"
 import type { Node } from "./Host.ts"
 import { nativeStyle, type ShellStyle } from "./Styles.ts"
+import { numberRow } from "./Wire.ts"
 
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
@@ -111,7 +112,10 @@ export function folderPreviewStyle(n: Node, a: Attrs, { height: h }: Size, state
 			shadow: "new-menu",
 			color: INK.text,
 			// It grows out of the header's side, at the header's height.
-			pivot: `0 ${(overlay.anchor.y + overlay.anchor.height / 2 - box.top) / box.height}`,
+			pivot: numberRow("pivot", [
+				0,
+				(overlay.anchor.y + overlay.anchor.height / 2 - box.top) / box.height,
+			]),
 		})
 	}
 	if (n.tag === "input" && n.parent?.has("fp-search")) {

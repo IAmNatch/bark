@@ -12,19 +12,18 @@ import {
 import { Context, Effect, Option, Queue, Schema, Stream } from "effect"
 
 /**
- * What the shell's preload exposes as `window.bark` (`apps/shell/src/preload.ts`).
+ * The channels a Rune document (`rune/Document.ts`) has to the shell: the shell's `BrowserUpdate`s,
+ * history, palette memory and search suggestions coming in, on `Channel.*`, and its commands, sync requests
+ * and asks for a whole snapshot going out. Tests and the offscreen flows give the same channels over the
+ * in-memory shell.
  *
  * BOUNDARY: its payloads arrive unparsed and are decoded with `@bark/protocol` in `browserStates` and `fromChannel`.
  */
-export interface BarkPreload {
+export interface DocumentChannels {
 	readonly sync?: (request: SyncRequest) => void
-	readonly observeAction?: (
-		profile: string,
-		ephemeral: boolean,
-		id: string,
-		update: (action: { icon: string; title: string; badge: string; color: string }) => void,
-	) => () => void
+	/** Asks the shell for a whole snapshot of its state (`Channel.ready`): on connecting, and after a gap. */
 	readonly ready: () => void
+	/** A command for the shell (`Channel.command`). */
 	readonly send: (command: typeof ShellCommand.Encoded) => void
 	readonly onState: (listener: (state: unknown) => void) => () => void
 	readonly onHistory: (listener: (history: unknown) => void) => () => void
@@ -60,20 +59,20 @@ const fromChannel = <A>(
 	)
 
 /** One subscription and one decoded snapshot per document, shared by all mounted components. */
-const browserStates = (preload: BarkPreload, onSnapshot?: (state: BrowserState) => void) => {
+const browserStates = (channels: DocumentChannels, onSnapshot?: (state: BrowserState) => void) => {
 	const listeners = new Set<(state: BrowserState) => void>()
 	let current: BrowserSnapshot | undefined
 	let stop: (() => void) | undefined
 	let recovering = false
 	const connect = () => {
-		stop = preload.onState((payload) => {
+		stop = channels.onState((payload) => {
 			const update = decodeUpdate(payload)
 			const next = Option.isSome(update) ? applyBrowserUpdate(current, update.value) : undefined
 			if (!next) {
 				current = undefined
 				if (!recovering) {
 					recovering = true
-					preload.ready()
+					channels.ready()
 				}
 				return
 			}
@@ -84,7 +83,7 @@ const browserStates = (preload: BarkPreload, onSnapshot?: (state: BrowserState) 
 			onSnapshot?.(next.state)
 			for (const listener of listeners) listener(next.state)
 		})
-		preload.ready()
+		channels.ready()
 	}
 	return Stream.callback<BrowserState>((queue) =>
 		Effect.acquireRelease(
@@ -109,27 +108,27 @@ const browserStates = (preload: BarkPreload, onSnapshot?: (state: BrowserState) 
 	)
 }
 
-export const bridgeFrom = (preload: BarkPreload, onSnapshot?: (state: BrowserState) => void) => {
+export const bridgeFrom = (channels: DocumentChannels, onSnapshot?: (state: BrowserState) => void) => {
 	return {
-		states: browserStates(preload, onSnapshot),
-		sync: (request: SyncRequest) => preload.sync?.(request),
+		states: browserStates(channels, onSnapshot),
+		sync: (request: SyncRequest) => channels.sync?.(request),
 		// The shell sends it while the palette is open, so it needs no asking.
-		histories: fromChannel(preload.onHistory, decodeHistory, () => undefined),
+		histories: fromChannel(channels.onHistory, decodeHistory, () => undefined),
 		paletteMemories:
-			preload.onPaletteMemory === undefined
+			channels.onPaletteMemory === undefined
 				? Stream.empty
-				: fromChannel(preload.onPaletteMemory, decodePaletteMemory, () => undefined),
+				: fromChannel(channels.onPaletteMemory, decodePaletteMemory, () => undefined),
 		suggestedSearches:
-			preload.onSearchSuggestions === undefined
+			channels.onSearchSuggestions === undefined
 				? Stream.empty
-				: fromChannel(preload.onSearchSuggestions, decodeSuggestedSearches, () => undefined),
-		send: (command: ShellCommand) => Effect.sync(() => preload.send(encodeCommand(command))),
+				: fromChannel(channels.onSearchSuggestions, decodeSuggestedSearches, () => undefined),
+		send: (command: ShellCommand) => Effect.sync(() => channels.send(encodeCommand(command))),
 		/**
 		 * Sends the command now, from inside a DOM event's own task. A Command's fiber starts in a later
 		 * task, and after a click Chromium draws a frame before it runs any, so `send` reaches the shell a
 		 * frame late; this is for the one command that has to be there first, selecting a clicked tab.
 		 */
-		sendNow: (command: ShellCommand) => preload.send(encodeCommand(command)),
+		sendNow: (command: ShellCommand) => channels.send(encodeCommand(command)),
 	}
 }
 

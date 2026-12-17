@@ -36,7 +36,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 	name: "WebKit",
 	isolatedWorlds: true,
 	keepsPages: true,
-	hooks: { ...webKitEngine, extensionRuntime: webKitExtensions },
+	hooks: { ...webKitEngine(), extensionRuntime: webKitExtensions },
 	features: WEBKIT_FEATURES,
 	drive: webKitDevTools,
 	automates: true,
@@ -44,7 +44,7 @@ export const webKit: NativeEngine<"WebKit"> = {
 		const device = securityKeyDevice()
 		const readers = new Map<number, ReturnType<typeof securityKeys>>()
 		return {
-			create(id): Readonly<Record<string, string>> {
+			create({ id }): Readonly<Record<string, string>> {
 				if (!securityKeysAvailable) return { mediaScript, isolatedScript }
 				readers.set(id, securityKeys(device))
 				return { keyScript, mediaScript, isolatedScript }

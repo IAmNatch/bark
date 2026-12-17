@@ -517,6 +517,17 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
   Focus exercises all six mod surfaces. [Weather](../apps/ui/src/rune/widgets.play.ts) checks toggle
   state across feed updates, stale clicks and malformed widget isolation. Rust tests sample drawn
   rectangles and opacity at 144 Hz, including reversals and Reduce Motion.
+- The smoke run's checks are a module of their own
+  ([`smoke/RuneSmoke.ts`](../apps/shell/src/smoke/RuneSmoke.ts)), which only its entry point
+  (`macos/smoke.ts`, compiled into `smoke-main`) provides; the shipped shell (`macos/main.ts`) has none of
+  them. A run meets them through `SmokeSeam` (`rune/SmokeSeam.ts`). They wait for what the run says has
+  happened (a patch, a native line, a change of state), never for a while. On the native side one switch,
+  `smokeRun` in `Headless.swift` (`BARK_TRIAL_SMOKE=1`, set by the launcher alone), turns on the test ops
+  and the drawing of covered surfaces.
+- The offscreen tools Rune is replayed with (`bark-rune --fixture`, `--stream`, `BARK_RUNE_REPLAY`, and
+  `BARK_RUNE_TRACE_FOCUS`) are the `offscreen` Cargo feature's. Every build has them but `bun run build`
+  (`--ship`), which the app is packed from: a bark-rune without them says so and exits. A document's
+  presses replayed off screen are [`replay.ts`](../apps/ui/src/rune/replay.ts)'s, not the document's.
 - The smoke run replays pointer input against a copy of the current Rune tree (`BARK_RUNE_INPUT=offscreen`,
   the default). It still runs the AppKit and WebKit surfaces, and presses on pages, but misses AppKit's
   routing of the mouse to Metal: `BARK_RUNE_INPUT=appkit bun run dev --smoke` sends the sidebar's presses
@@ -525,8 +536,9 @@ Rune controls by ID. They do not measure display timing or verify macOS event de
   ([`trial/launcher.ts`](../apps/shell/src/engine/trial/launcher.ts), from `macos/engines.ts`): each run
   makes its engine the browser's, with the platform's engines after it, so Chromium's runs with WebKit for
   the sites whose rule says so, and WebKit's runs WebKit alone. The engines take turns so offscreen replays have
-  the GPU to themselves. Runs started together in one checkout build one at a time (`dist/rune/.build-lock`)
-  and then run side by side. Each line says which engine it is of (`[chromium]`, `[webkit]`).
+  the GPU to themselves. Runs started together in one checkout build one at a time, under an operating system
+  lock on `dist/rune/.build-lock` (`flock`, given back however the build ends: `scripts/build-lock.ts`), and
+  then run side by side. Each line says which engine it is of (`[chromium]`, `[webkit]`).
   `BARK_SMOKE_ENGINES=webkit` or `=chromium` runs one. A popup's opener and a page's media sound are
   checked in both; Find selecting its match and Web Audio heard in WebKit alone, and an element's full
   screen filling the window in Chromium alone, when Chromium grants it to the window (see [Chromium in Rune](rune-chromium.md)); clearing a search

@@ -29,6 +29,7 @@ import {
 	splitAmong,
 	SplitRow,
 } from "./TabRows.ts"
+import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
 
 /** The rows of a Pinned folder's children, or of the top of Pinned for `folder` `null`. */
 export const PinnedRows = (
@@ -81,10 +82,11 @@ const FolderHeading = (h: H, folder: PinnedFolder, pane: Pane) => {
 		return [
 			h.button
 				.class("pinned-folder-toggle")
+				.attrs(DRAG_HANDLE)
 				.attrs({ "aria-expanded": String(!folder.collapsed), title: folder.name })
 				.on("click", AppMessage.ClickedFolderHeader({ id: folder.id }))
 				.on("dblclick", AppMessage.DoubleClickedFolderName({ id: folder.id }))
-				.children(glyph, h.span.class("pinned-folder-name").children(folder.name)),
+				.children(glyph, h.span.class(NativeClass.pinnedFolderName).children(folder.name)),
 		]
 	return [
 		h.span.class("pinned-folder-glyph").children(glyph),
@@ -152,7 +154,7 @@ function FolderView(
 			// What it holds stays drawn while it is collapsed, folded to nothing, so it opens and closes
 			// in place. Folded, it takes no pointer or keyboard, and none of it glides or takes a drop.
 			h.div
-				.class("pinned-folder-body", folder.collapsed && "folded")
+				.class(NativeClass.pinnedFolderBody, folder.collapsed && "folded")
 				.prop("inert", folder.collapsed)
 				.children(
 					h.div
@@ -285,7 +287,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 						return h.li
 							.key(item.url)
 							.class(
-								"tab",
+								NativeClass.tab,
 								"live-folder-item",
 								item.role === "Reviewer" && "review",
 								active && "active",
@@ -293,7 +295,8 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 							)
 							.children(
 								h.button
-									.class("tab-select")
+									.class(NativeClass.tabSelect)
+									.attrs(DRAG_HANDLE)
 									.attrs({
 										title: `${item.repository} #${item.number}${item.draft ? " (draft)" : ""}${item.role === "Reviewer" ? " · review requested" : ""}`,
 										"aria-current": active ? "page" : undefined,
@@ -306,7 +309,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 										h.span
 											.class("live-folder-item-glyph")
 											.children(Icon(h, "pull-request")),
-										h.span.class("tab-title").children(item.title),
+										h.span.class(NativeClass.tabTitle).children(item.title),
 									),
 							)
 					}),

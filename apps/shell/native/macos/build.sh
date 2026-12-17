@@ -20,7 +20,7 @@ compile() {
     -emit-object -emit-module -module-name "$name" -I "$modules/host" \
     -emit-module-path "$modules/$dir/$name.swiftmodule" -o "$out/$name.o" "$@"
 }
-compile host BarkHost "$mac"/{Host,Icons,Dialogs,Headless,OwnApp}.swift
+compile host BarkHost "$mac"/{Host,Commands,Icons,Dialogs,Headless,OwnApp}.swift
 compile pages BarkPages "$engine"/{Pages,PageEngine,Agent,Popups,WebKitIdentity,Extensions,ExtensionPolicy}.swift
 compile desktop BarkDesktop "$mac"/{AppHost,Desktop,Windows,Menu,Sight}.swift
 compile renderer BarkRune "$renderer"/{Window,Intro,Toast,LinkPreview,Surface,Frames,Reader,Pointer}.swift

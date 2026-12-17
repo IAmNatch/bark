@@ -6,14 +6,14 @@ import { backdropPaint, themePaint } from "./Styles.ts"
 
 const beats = Object.fromEntries(Object.entries(INTRO_BEATS).map(([k, v]) => [k, String(v)]))
 
-/** `--intro-mark`, and the two window heights `styles.css` tightens the steps at. */
+/** The mark's size, and the two window heights the steps tighten at. */
 const MARK = 144
 const SHORT = 720
 const TIGHT = 560
 /** Room around the step for what its rows draw outside themselves, as `.ob-parts` keeps. */
 const OUTSET = 2
 
-/** Where the mark steps up to and where the step hangs under it: `.intro` and `.ob` in `styles.css`. */
+/** Where the mark steps up to and where the step hangs under it (`.intro` and `.ob`). */
 export const welcomeGeometry = (w: number, h: number) => {
 	const scale = h <= TIGHT ? 0.36 : 0.5
 	const lift = Math.min(196, h / 2 - 64)
@@ -46,7 +46,7 @@ const over = (base: string, top: string, a: number) =>
 		)
 		.join("")
 
-/** The paper's ink and its veils: `--intro-*` and `--ob-*` in `styles.css`. */
+/** The paper's ink and its veils, in each scheme. */
 const paints = (dark: boolean) => {
 	const ink = dark ? "#fbf7f2" : "#1c1c1e"
 	return {

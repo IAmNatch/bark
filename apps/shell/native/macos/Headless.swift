@@ -13,6 +13,14 @@ import ObjectiveC
 /// Whether this process is headless (`BARK_HEADLESS=1`).
 public let headless = ProcessInfo.processInfo.environment["BARK_HEADLESS"] == "1"
 
+/// Whether this is a smoke run (`BARK_TRIAL_SMOKE=1`, which only the smoke run's launcher sets:
+/// `trial/launcher.ts`): the one switch for everything the native side does for a test and never for a
+/// person. Only then does it take the test ops (`testShortcut`, `testKey`, `testHover`, `axRead`, a
+/// press from `bark_click`, `testCompose`), report what its toast does, draw a covered window's surfaces
+/// (its input goes on while the run's window is under others), and answer no page's dialog. Nothing
+/// else turns them on, and a run without it ignores them.
+public let smokeRun = ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
+
 /// Makes this process headless, if it is, before AppKit starts: called first in `main` (`main.rs`).
 @_cdecl("bark_headless")
 public func installHeadless() {

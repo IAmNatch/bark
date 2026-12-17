@@ -12,11 +12,30 @@ import { fail } from "./errors.ts"
  * closes with it.
  */
 import { ControlError } from "@bark/control"
-import { Effect, FiberSet } from "effect"
+import { Effect, FiberSet, Schema } from "effect"
 import { Engine } from "@bark/engine"
 
 /** The most console output a run keeps, so a chatty loop does not flood the agent. */
 const MAX_LOG_CHARS = 20_000
+
+/**
+ * The call the script's `sleep` makes: Bark waits, as an `Effect`, rather than the page's own timer, so a
+ * sleep is the run's like every other call, and is cut short when the run ends.
+ */
+const SLEEP = "__sleep"
+/** BOUNDARY: what the script passed `sleep`; nothing, or less than nothing, is no wait at all. */
+const SleepPayload = Schema.Struct({ ms: Schema.optional(Schema.Finite) })
+
+const sleep = (payload: unknown): Effect.Effect<CallAnswer> =>
+	Schema.decodeUnknownEffect(SleepPayload)(payload).pipe(
+		Effect.flatMap(({ ms }) => Effect.sleep(Math.max(0, ms ?? 0))),
+		Effect.as<CallAnswer>({ ok: true, value: null }),
+		Effect.orElseSucceed((): CallAnswer => ({
+			ok: false,
+			reason: "Invalid",
+			message: "sleep takes a number of ms",
+		})),
+	)
 
 /** What a run's `bark` call is answered with: the request's result, or why it failed. */
 export type CallAnswer =
@@ -40,8 +59,8 @@ interface CodeResult {
 }
 
 /**
- * The script's surroundings: `bark` with one async function per request and `sleep`, and the script in
- * an async function so it can `await` and `return`. A failed request throws an `Error` whose message
+ * The script's surroundings: `bark` with one async function per request and `sleep` (`SLEEP`), and the
+ * script in an async function so it can `await` and `return`. A failed request throws an `Error` whose message
  * starts with its reason (`StaleRef: …`), so the script can catch it.
  */
 const wrap = (code: string, tags: ReadonlyArray<string>) => `(async () => {
@@ -53,7 +72,12 @@ const wrap = (code: string, tags: ReadonlyArray<string>) => `(async () => {
 		error.reason = answer.reason
 		throw error
 	}])))
-	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+	const sleep = async (ms) => {
+		// As the page's own timer took it: what is not a finite number is no wait.
+		const wait = Number(ms)
+		const answer = await call(${JSON.stringify(SLEEP)}, { ms: Number.isFinite(wait) ? wait : 0 })
+		if (!answer.ok) throw new Error(answer.reason + ": " + answer.message)
+	}
 	return await (async () => {
 ${code}
 	})()
@@ -74,13 +98,15 @@ export const runCode = (run: CodeRun) =>
 					// A call for a request the script may not make is answered as one bark does not have.
 					(tag, payload) =>
 						runCall(
-							run.tags.includes(tag)
-								? run.call(tag, payload)
-								: Effect.succeed<CallAnswer>({
-										ok: false,
-										reason: "Invalid",
-										message: `bark has no ${tag}`,
-									}),
+							tag === SLEEP
+								? sleep(payload)
+								: run.tags.includes(tag)
+									? run.call(tag, payload)
+									: Effect.succeed<CallAnswer>({
+											ok: false,
+											reason: "Invalid",
+											message: `bark has no ${tag}`,
+										}),
 						),
 					// Kept as it is logged, so the lines a script logs as it ends are not lost.
 					({ level, message }) => {

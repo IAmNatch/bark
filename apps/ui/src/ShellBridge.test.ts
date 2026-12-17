@@ -1,12 +1,12 @@
 import { BrowserUpdate, ShellCommand, TabId } from "@bark/protocol"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import { expect, it } from "vitest"
-import { bridgeFrom, ShellBridge, type BarkPreload } from "./ShellBridge.ts"
+import { bridgeFrom, ShellBridge, type DocumentChannels } from "./ShellBridge.ts"
 import { testBrowser, testShell, TestShell } from "./test-shell.ts"
 
-it("requests a single snapshot after a revision gap and releases the preload listener", () =>
+it("requests a single snapshot after a revision gap and releases the state listener", () =>
 	Effect.gen(function* () {
-		const subscribed = yield* Deferred.make<Parameters<BarkPreload["onState"]>[0]>()
+		const subscribed = yield* Deferred.make<Parameters<DocumentChannels["onState"]>[0]>()
 		const connected = yield* Deferred.make<void>()
 		let ready = 0
 		let stopped = 0

@@ -1,6 +1,7 @@
 //! Drawing that only mod widgets ask for. The widget host chooses every value;
 //! a mod's own tree never reaches these attributes directly.
-use super::{Item, Tree};
+use super::contract::rows as forms;
+use super::{Item, Tree, rows};
 use rune::color::{srgb_decode, srgb_encode};
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -49,8 +50,8 @@ fn switch_size(value: Option<&str>) -> (f32, f32, f32) {
 
 /// `slider`, "track thumb".
 fn slider_size(value: &str) -> Option<(f32, f32)> {
-    let (track, thumb) = value.split_once(' ')?;
-    Some((track.parse().ok()?, thumb.parse().ok()?))
+    let [track, thumb] = rows::attr::<f32, 2>(forms::SLIDER, Some(value))?.all();
+    Some((track, thumb))
 }
 
 /// What share of a slider `width` wide a pointer `x` from its start asks for, when its thumb
@@ -71,8 +72,7 @@ impl Item {
 
 /// `pin`, "left top right bottom": a distance to each edge of the parent, `-` for a free one.
 fn pin_sides(value: &str) -> [Option<f32>; 4] {
-    let mut side = value.split(' ').map(|v| v.parse::<f32>().ok());
-    std::array::from_fn(|_| side.next().flatten())
+    rows::attr::<f32, 4>(forms::PIN, Some(value)).map_or([None; 4], |row| row.numbers)
 }
 
 impl Tree {

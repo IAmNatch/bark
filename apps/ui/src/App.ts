@@ -14,6 +14,7 @@
  * (`def.ts`), the tab rows (`TabRows.ts`) and Pinned's folders (`Folders.ts`),
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
+import { endedSplitDrop, keptPinHover, renameStep, sameProfile, stillRenaming } from "./app/reconcile.ts"
 import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
@@ -73,7 +74,6 @@ import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
 import { activeTab, titleOf } from "./tabs.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	AllMenusButton,
 	AppDef,
@@ -106,6 +106,7 @@ import {
 } from "./app/Bars.ts"
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
+import { bucketRing, NativeClass, nativeAttributes } from "./native-contract.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -512,7 +513,7 @@ const escapedTabName = endTabRename((_model, tab) => tab?.name ?? "")
 const NewButton = (h: H, open: boolean) =>
 	h.button
 		.ref(NewMenuButton)
-		.class("icon-button", "new-button", open && "open")
+		.class("icon-button", NativeClass.newButton, open && "open")
 		.attrs({ "aria-label": "New", "aria-haspopup": "menu", "aria-expanded": String(open) })
 		.on("click", AppMessage.ClickedNew())
 		.children(Icon(h, "plus"))
@@ -591,7 +592,9 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 		.children(
 			(favorites.length > 0 || dragging) &&
 				DropZone(
-					h.div.key("favorites").class("favorites-zone", favorites.length === 0 && "empty"),
+					h.div
+						.key("favorites")
+						.class(NativeClass.favoritesZone, favorites.length === 0 && NativeClass.empty),
 					DropSlot.cases.Zone.make({ zone: "Favorite", index: favorites.length }),
 				).children(
 					favorites.length === 0
@@ -617,7 +620,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 				? // The Private profile is not renamed: it says what it is, and its menu closes it.
 					h.div
 						.key("header")
-						.class("profile-header", "private")
+						.class(NativeClass.profileHeader, "private")
 						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
 						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
 						.on("drop", ({ data }) => droppedOn(data, topOfPinned))
@@ -632,14 +635,14 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 						.children(
 							ProfileMark(h, profile),
-							h.span.class("profile-header-name").children(profile.name),
+							h.span.class(NativeClass.profileHeaderName).children(profile.name),
 							h.span.class("private-note").children("Nothing is kept"),
 						)
 				: h.button
 						.key("header")
 						.ref(profileHeaderButton(profile.id))
 						.class(
-							"profile-header",
+							NativeClass.profileHeader,
 							collapsed && "collapsed",
 							collapsed &&
 								takesPin &&
@@ -696,7 +699,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						)
 						.children(
 							ProfileMark(h, profile),
-							h.span.class("profile-header-name").children(profile.name),
+							h.span.class(NativeClass.profileHeaderName).children(profile.name),
 							pinnedRows.length > 0 &&
 								h.span
 									.class("profile-chevron")
@@ -704,7 +707,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						),
 			h.div
 				.key("tabs")
-				.class("tab-scroll")
+				.class(NativeClass.tabScroll)
 				.children(
 					SidebarMods(h, profile.id, mods, "abovePins"),
 					folders.length > 0 &&
@@ -720,7 +723,9 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 					!collapsed &&
 						(pinnedRows.length > 0 || dragging) &&
 						DropZone(
-							h.div.key("pinned").class("pinned-zone", pinnedRows.length === 0 && "empty"),
+							h.div
+								.key("pinned")
+								.class("pinned-zone", pinnedRows.length === 0 && NativeClass.empty),
 							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
 						).children(
 							pinnedRows.length === 0
@@ -749,7 +754,10 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, active: boolean) =
 						h.div.key("today").class("today-zone"),
 						DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
 					).children(
-						h.ul.class("tabs").children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
+						h.ul
+							.class("tabs")
+							.attrs(nativeAttributes({ virtual: true }))
+							.children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
 					),
 				),
 		)
@@ -838,10 +846,16 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	return (
 		h.button
 			.ref(BucketButton)
-			.class("bucket", active.length > 0 && "busy", !known && "indeterminate", open && "open")
+			.class(NativeClass.bucket, active.length > 0 && "busy", !known && "indeterminate", open && "open")
 			.attrs({ "aria-label": "Downloads", title: "Downloads" })
 			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
 			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
+			// Busy, its ring goes round as far as the downloads have.
+			.attrs(
+				nativeAttributes({
+					arc: active.length > 0 ? bucketRing(String(Math.round(share * 100))) : undefined,
+				}),
+			)
 			.on("mouseenter", AppMessage.EnteredBucket())
 			.on("mouseleave", AppMessage.LeftBucket())
 			.on("click", AppMessage.ClickedBucket())
@@ -900,8 +914,8 @@ const Sidebar = (h: H, model: AppModel) => {
 	const floating = browser?.sidebarFloating === true
 	const aside = h.aside
 		.class(
-			"sidebar",
-			dragging && "dragging",
+			NativeClass.sidebar,
+			dragging && NativeClass.dragging,
 			floating && "floating",
 			browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW && "narrow-sidebar",
 		)
@@ -920,7 +934,7 @@ const Sidebar = (h: H, model: AppModel) => {
 		// the address in the sidebar, navigation too, and the address under them. In Unified mode the
 		// top bar carries them across the window, so Favorites start at the top. Off macOS with the
 		// buttons hidden there is nothing here but navigation, and with the address on top the row is
-		// not drawn at all (`.app.no-window-buttons`), so the tabs move up.
+		// not drawn at all, so the tabs move up.
 		!unified &&
 			h.div.class("titlebar", narrow && "narrow").children(
 				Match.value(browser?.windowButtons ?? "System").pipe(
@@ -940,9 +954,9 @@ const Sidebar = (h: H, model: AppModel) => {
 							]),
 			),
 		addressInSidebar && SidebarAddress(h, model),
-		h.div.class("profile-viewport", dragging && "dragging").children(
+		h.div.class(NativeClass.profileViewport, dragging && NativeClass.dragging).children(
 			h.div
-				.class("profile-track")
+				.class(NativeClass.profileTrack)
 				.children(profiles.map((each, index) => ProfilePane(h, model, each, index === activeIndex))),
 			// A dragged tab held at either side edge goes over to the profile beside it.
 			dragsTab &&
@@ -1194,46 +1208,30 @@ const AppNoDeps = AppDef.make({
 	update: {
 		// A new profile on screen slides in with its pane instead.
 		ChangedBrowserState: ($, { state: sent }) => {
+			const before = $.model.browser
 			// A tab clicked a moment ago stays drawn selected while the states sent before the click arrive.
 			const selecting = stillSelecting($.model.selecting, sent)
 			const state = selecting === null ? sent : withActive(sent, selecting.id)
-			// A drop on the page's edge can take the dragged row away before its `dragend` comes, which then
-			// never does: the drag is over once the edges stop taking it.
-			// Going over to another profile mid-drag ends the edges too, and the drag goes on.
-			const dropped =
-				hasOverlay($.model.browser, "SplitDrop") &&
-				!hasOverlay(state, "SplitDrop") &&
-				$.model.browser?.activeProfileId === state.activeProfileId
-			// The way back to a pinned page goes with the page it led from, its `mouseleave` with it.
-			const pinHover =
-				$.model.pinHover !== null &&
-				state.renamingTab !== $.model.pinHover &&
-				state.tabs.some((tab) => tab.id === $.model.pinHover && tab.zone === "Pinned" && tab.away)
-					? $.model.pinHover
-					: null
+			const dropped = endedSplitDrop(before, state)
+			const pinHover = keptPinHover($.model.pinHover, state)
 			// Picks belong to the profile on screen, and let go of tabs that left its list (`picks.ts`).
-			const picks =
-				$.model.browser?.activeProfileId === state.activeProfileId
-					? keptPicks($.model.picks, pickOrder(state))
-					: NO_PICKS
+			const picks = sameProfile(before, state) ? keptPicks($.model.picks, pickOrder(state)) : NO_PICKS
 			// Shown beside the page, nothing floats; and a menu or a name typed in the floating sidebar that is
 			// over lets it go, if the pointer went away meanwhile.
 			const after = {
 				...$.model,
 				browser: state,
 				dragging: dropped ? null : $.model.dragging,
-				// A name already ended here (`renamed`) is over, though the shell has not heard it yet.
-				renaming: state.renamingFolder === $.model.renamed ? null : state.renamingFolder,
-				renamingTab: state.renamingTab === $.model.renamedTab ? null : state.renamingTab,
+				renaming: stillRenaming(state.renamingFolder, $.model.renamed),
+				renamingTab: stillRenaming(state.renamingTab, $.model.renamedTab),
 			}
 			// Docked, or a page took the screen: nothing floats. The window no longer key lets it go.
 			const released = edgeListens(state)
 				? releasedEdge($.model, after)
 				: edgeStepped(after, { _tag: "Docked" })
-			const blurred = $.model.browser?.windowKey !== false && !state.windowKey
+			const blurred = before?.windowKey !== false && !state.windowKey
 			const left = blurred ? edgeStepped({ ...after, edge: released.edge }, { _tag: "Blurred" }) : null
 			const edge = left?.edge ?? released.edge
-			const edgeCommands = [...released.commands, ...(left?.commands ?? [])]
 			const browsing = dropped
 				? $.evolve({
 						browser: state,
@@ -1249,37 +1247,40 @@ const AppNoDeps = AppDef.make({
 						edge,
 					})
 				: $.evolve({ browser: state, selecting, pinHover, picks, edge })
-			const evolved = browsing.run(...edgeCommands)
+			const evolved = browsing.run(...released.commands, ...(left?.commands ?? []))
+			// Rows rearranged in the profile on screen glide to their places.
 			const arranged =
-				$.model.browser !== null &&
-				$.model.browser.activeProfileId === state.activeProfileId &&
-				arrangementOf($.model.browser) !== arrangementOf(state)
+				before !== null &&
+				sameProfile(before, state) &&
+				arrangementOf(before) !== arrangementOf(state)
 					? evolved.viewTransition(["tabs"])
 					: evolved
-			// A tab chosen to rename (Rename Tab…, or a double-click): its name is selected, to type over.
-			const nextTab = state.renamingTab
-			const changed =
-				nextTab === null
-					? $.model.renamingTab === null && $.model.renamedTab === null
-						? arranged
-						: arranged.evolve({ renamingTab: null, tabName: null, renamedTab: null })
-					: nextTab === $.model.renamingTab || nextTab === $.model.renamedTab
-						? arranged
-						: arranged
-								.evolve({ renamingTab: nextTab, tabName: null, renamedTab: null })
-								.run(HtmlCommand.focus(TabNameInput, silent))
-								.run(HtmlCommand.select(TabNameInput, silent))
-			const next = state.renamingFolder
-			if (next === null)
-				return $.model.renaming === null && $.model.renamed === null
-					? changed
-					: changed.evolve({ renaming: null, folderName: null, renamed: null })
-			if (next === $.model.renaming || next === $.model.renamed) return changed
-			// A new folder, or one chosen to rename: its name is selected, to type over.
-			return changed
-				.evolve({ renaming: next, folderName: null, renamed: null })
-				.run(HtmlCommand.focus(FolderNameInput, silent))
-				.run(HtmlCommand.select(FolderNameInput, silent))
+			// A tab chosen to rename (Rename Tab…, or a double-click), or a new folder or one chosen to rename:
+			// its name is selected, to type over.
+			const renamedTab = Match.value(
+				renameStep(state.renamingTab, $.model.renamingTab, $.model.renamedTab),
+			).pipe(
+				Match.tagsExhaustive({
+					Unchanged: () => arranged,
+					Cleared: () => arranged.evolve({ renamingTab: null, tabName: null, renamedTab: null }),
+					Started: ({ id }) =>
+						arranged
+							.evolve({ renamingTab: id, tabName: null, renamedTab: null })
+							.run(HtmlCommand.focus(TabNameInput, silent))
+							.run(HtmlCommand.select(TabNameInput, silent)),
+				}),
+			)
+			return Match.value(renameStep(state.renamingFolder, $.model.renaming, $.model.renamed)).pipe(
+				Match.tagsExhaustive({
+					Unchanged: () => renamedTab,
+					Cleared: () => renamedTab.evolve({ renaming: null, folderName: null, renamed: null }),
+					Started: ({ id }) =>
+						renamedTab
+							.evolve({ renaming: id, folderName: null, renamed: null })
+							.run(HtmlCommand.focus(FolderNameInput, silent))
+							.run(HtmlCommand.select(FolderNameInput, silent)),
+				}),
+			)
 		},
 		ClickedCopyLink: ($) =>
 			$.evolve({ copiedLink: true }).run(runAction("CopyUrl")).run(WaitAfterCopy.make({})),
@@ -1694,21 +1695,11 @@ const AppNoDeps = AppDef.make({
 		),
 	],
 	view: (h, model) => {
-		const { backdrop } = shownTheme(model.browser)
 		const hidden = edgeListens(model.browser)
-		const app = h.div.class(
-			"app",
-			hidden && "edge-window",
-			backdrop.scheme === "Dark" ? "theme-dark" : "theme-light",
-			model.browser?.sidebarVisible === false && "sidebar-hidden",
-			model.browser !== null && model.browser.windowButtons !== "System" && "own-buttons",
-			model.browser?.windowButtons === "Hidden" && "no-window-buttons",
-			model.browser?.addressBar === "Sidebar" && "address-in-sidebar",
-			model.browser?.addressBar === "Unified" && "address-unified",
-			model.resize !== null && "resizing",
-			model.splitResize !== null && "resizing-split",
-			model.browser?.sidePanel != null && "side-panel-open",
-		)
+		// The root's classes are what Rune reads (`NativeClass`): the window it is and, with the sidebar
+		// hidden, that its edges bring the sidebar out. The rest of the window's state reaches each part as
+		// the part's own classes and attributes.
+		const app = h.div.class(NativeClass.app, hidden && NativeClass.edgeWindow)
 		// With the sidebar hidden the app hears the pointer come into the window and leave it (`EdgeZones`).
 		return (
 			hidden
@@ -1721,11 +1712,11 @@ const AppNoDeps = AppDef.make({
 			model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
 			Sidebar(h, model),
 			h.div
-				.class("sidebar-edge")
+				.class(NativeClass.sidebarEdge)
 				.attr("aria-hidden", "true")
 				.on("dblclick", AppMessage.DoubleClickedSidebarEdge()),
 			h.main
-				.class("content")
+				.class(NativeClass.content)
 				.children(
 					model.browser !== null && PagePanes(h, model.browser),
 					model.browser !== null &&

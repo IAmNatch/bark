@@ -1,3 +1,4 @@
+use super::contract::cls;
 use super::{Id, Item, Tree, a11y, paint, utf16_end, utf16_start};
 use rune::{Color, Cursor, El, Key, KeyEvent, ScrollSpec, TextEdit, col, row, text_input};
 use rune_kit::{ScrollBar, ScrollBarStyle};
@@ -224,13 +225,13 @@ impl Turn {
 /// The pointer's shape over the parts the stylesheet gives one. The rest keep the arrow,
 /// as the web shell's buttons do. `held` is a dial or pad being dragged.
 pub(super) fn cursor(class: impl Fn(&str) -> bool, held: bool) -> Option<Cursor> {
-    if class("te-pad") {
-        Some(if held || class("dragging") {
+    if class(cls::TE_PAD) {
+        Some(if held || class(cls::DRAGGING) {
             Cursor::Grabbing
         } else {
             Cursor::Crosshair
         })
-    } else if class("te-dial") {
+    } else if class(cls::TE_DIAL) {
         Some(if held { Cursor::Grabbing } else { Cursor::Grab })
     } else if ["te-pad-button", "te-swatch", "ob-link", "ob-swatch"]
         .into_iter()

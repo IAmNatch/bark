@@ -24,7 +24,7 @@ import {
 	type View,
 } from "@bark/engine"
 import type { HostFeature } from "@bark/protocol"
-import { Context, Effect, Exit, FiberSet, Layer, Stream } from "effect"
+import { Context, Effect, Exit, FiberSet, Layer, Option, Stream } from "effect"
 import { join } from "node:path"
 import { CookieStore } from "./cookie-store.ts"
 import { type CookieSync, type Jar, makeCookieSync } from "./cookie-sync.ts"
@@ -204,9 +204,7 @@ const hybridEngine = Layer.effectContext(
 			runtimeVersions: { ...webKit.runtimeVersions, ...chromium.runtimeVersions },
 			// Agent control drives a tab of either engine through its page's own DevTools; the pages it makes
 			// for itself (a device's picture, a shot, a script) are Chromium's where it makes them, else WebKit's.
-			...((chromium.automation ?? webKit.automation) !== undefined && {
-				automation: chromium.automation ?? webKit.automation,
-			}),
+			automation: chromium.automation ?? webKit.automation,
 			capabilities: {
 				// The primary engine supplies the profile's extension store.
 				extensions: chromium.capabilities.extensions,
@@ -217,16 +215,13 @@ const hybridEngine = Layer.effectContext(
 					return chromium.capabilities.widevine
 				},
 				// Chromium's pages count what they block; which engine a tab is in says whether it is counted.
-				countsBlocked: chromium.capabilities.countsBlocked ?? false,
-				unsupported: neither(
-					chromium.capabilities.unsupported ?? [],
-					webKit.capabilities.unsupported ?? [],
-				),
+				countsBlocked: chromium.capabilities.countsBlocked,
+				unsupported: neither(chromium.capabilities.unsupported, webKit.capabilities.unsupported),
 			},
 			processesGone: Stream.merge(chromium.processesGone, webKit.processesGone),
 			setContentRules: (rules) => {
-				chromium.setContentRules?.(rules)
-				webKit.setContentRules?.(rules)
+				chromium.setContentRules(rules)
+				webKit.setContentRules(rules)
 			},
 			handleCertificates: (handlers) =>
 				Effect.all([chromium.handleCertificates(handlers), webKit.handleCertificates(handlers)], {
@@ -267,8 +262,11 @@ const hybridEngine = Layer.effectContext(
 					const views = new Set<View>()
 					const session: Session = {
 						...own,
-						extensions: hybridExtensions(own.extensions, web.extensionRuntime, scope, (page) =>
-							webKitPages.has(page),
+						extensions: hybridExtensions(
+							own.extensions,
+							Option.getOrUndefined(web.extensionRuntime),
+							scope,
+							(page) => webKitPages.has(page),
 						),
 						setCookie: (cookie) => setCookies([cookie]),
 						setCookies,
@@ -281,12 +279,13 @@ const hybridEngine = Layer.effectContext(
 							Effect.andThen(both(own.clearSiteData, web.clearSiteData)),
 						),
 						// A mod's page menu is in each engine's pages.
-						...((own.setPageMenu !== undefined || web.setPageMenu !== undefined) && {
-							setPageMenu: (menu) => {
-								own.setPageMenu?.(menu)
-								web.setPageMenu?.(menu)
-							},
-						}),
+						setPageMenu:
+							Option.isNone(own.setPageMenu) && Option.isNone(web.setPageMenu)
+								? Option.none()
+								: Option.some((menu) => {
+										for (const set of [own.setPageMenu, web.setPageMenu])
+											if (Option.isSome(set)) set.value(menu)
+									}),
 						// A page closed a moment ago may not have left `views` yet.
 						download: (url) =>
 							([...views].some((view) => !view.page.isDestroyed()) ? own : web).download(url),

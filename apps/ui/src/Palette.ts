@@ -63,6 +63,7 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
+import { NativeClass } from "./native-contract.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -1030,28 +1031,32 @@ export const PaletteNoDeps = PaletteDef.make({
 		const open = isOpen(model)
 		const route = hasOverlay(browser, "Palette") ? browser.overlay.mod : undefined
 		const completion = open && !route ? completionOf(model) : null
-		return h.div.class("palette-layer", open ? "open" : model.leaving !== null && "leaving").children(
-			browser !== null && [
-				h.div.class("palette-backdrop").on("pointerdown", PaletteMessage.PressedOutside()),
-				h.div
-					.class("palette")
-					.attrs({ role: "dialog", "aria-label": "Command Bar" })
-					.attr("inert", open ? undefined : "")
-					.children(
-						route
-							? CommandView(h, browser, route, open)
-							: [
-									Field(h, model, browser, completion),
-									open &&
-										!model.query &&
-										model.scope === null &&
-										paletteModeOf(browser) === "NewTab" &&
-										NewTabViews(h, browser),
-									Results(h, model, browser),
-								],
-					),
-			],
-		)
+		return h.div
+			.class(NativeClass.paletteLayer, open ? "open" : model.leaving !== null && NativeClass.leaving)
+			.children(
+				browser !== null && [
+					h.div
+						.class(NativeClass.paletteBackdrop)
+						.on("pointerdown", PaletteMessage.PressedOutside()),
+					h.div
+						.class(NativeClass.palette)
+						.attrs({ role: "dialog", "aria-label": "Command Bar" })
+						.attr("inert", open ? undefined : "")
+						.children(
+							route
+								? CommandView(h, browser, route, open)
+								: [
+										Field(h, model, browser, completion),
+										open &&
+											!model.query &&
+											model.scope === null &&
+											paletteModeOf(browser) === "NewTab" &&
+											NewTabViews(h, browser),
+										Results(h, model, browser),
+									],
+						),
+				],
+			)
 	},
 })
 

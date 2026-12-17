@@ -104,7 +104,8 @@ private func frame(_ view: WKWebView, _ path: String, _ done: @escaping (Result<
   let steps = path.split(separator: "/").dropFirst().compactMap { Int($0) }
   if steps.isEmpty { return done(.success(nil)) }
   let selector = NSSelectorFromString("_frames:")
-  guard view.responds(to: selector), let method = class_getMethodImplementation(type(of: view), selector)
+  guard WebKitPrivate.answers(view, "_frames:"),
+    let method = class_getMethodImplementation(type(of: view), selector)
   else { return done(.failure(AgentFailure("Cannot find context: WebKit lists no frames"))) }
   let frames = unsafeBitCast(method, to: FramesMethod.self)
   frames(view, selector) { root in
@@ -258,7 +259,7 @@ private func mouse(_ id: Int, _ view: WKWebView, _ cmd: Object, _ serial: Int) {
   }
   // Answered once the page has handled it, as the protocol is: what is asked next sees what it did.
   let selector = NSSelectorFromString("_doAfterProcessingAllPendingMouseEvents:")
-  if view.responds(to: selector) {
+  if WebKitPrivate.answers(view, "_doAfterProcessingAllPendingMouseEvents:") {
     let done: @convention(block) () -> Void = { engineLine.reply(serial) }
     view.perform(selector, with: done)
   } else {
@@ -349,15 +350,23 @@ private func scrolled(_ view: WKWebView, _ done: @escaping (Scrolled?) -> Void) 
 }
 
 /// Waits, as long as a second, for the page to have the view's size: WebKit tells its process of a new
-/// size on its way, and a picture taken before that would be of the old one.
-private func resized(_ view: WKWebView, _ size: NSSize, _ tries: Int = 50, _ done: @escaping () -> Void) {
-  scrolled(view) { now in
-    let zoom = view.pageZoom * view.magnification
-    if tries <= 0 || (now.map { abs($0.height * zoom - size.height) < 2 && abs($0.width * zoom - size.width) < 2 } ?? true) {
-      return done()
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { resized(view, size, tries - 1, done) }
-  }
+/// size on its way, and a picture taken before that would be of the old one. The page says so itself with
+/// its `resize` event, so this waits for that event rather than asking again and again; the second is
+/// only the deadline for a page that never fires it.
+private let resizedScript = """
+  const fits = () => Math.abs(innerWidth - width) < slack && Math.abs(innerHeight - height) < slack
+  if (fits()) return
+  await new Promise(done => {
+    const check = () => { if (fits()) finish() }
+    const finish = () => { removeEventListener("resize", check); clearTimeout(late); done() }
+    const late = setTimeout(finish, 1000)
+    addEventListener("resize", check)
+  })
+  """
+private func resized(_ view: WKWebView, _ size: NSSize, _ done: @escaping () -> Void) {
+  let zoom = max(0.01, view.pageZoom * view.magnification)
+  let arguments: [String: Any] = ["width": size.width / zoom, "height": size.height / zoom, "slack": 2 / zoom]
+  view.callAsyncJavaScript(resizedScript, arguments: arguments, in: nil, in: agentWorld) { _ in done() }
 }
 
 /// A picture of the page: what shows of it, or `clip` (where on the page, in CSS pixels), at `scale` of
@@ -510,8 +519,9 @@ private func offscreen(_ id: Int, _ tab: Tab, _ cmd: Object) {
   tab.view.frame = NSRect(origin: .zero, size: size)
   window.contentView = tab.view
   page.window = window
-  let occlusion = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-  if tab.view.responds(to: occlusion) { tab.view.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
+  if WebKitPrivate.answers(tab.view, "_setWindowOcclusionDetectionEnabled:") {
+    tab.view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+  }
   window.orderBack(nil)
 }
 
@@ -528,7 +538,7 @@ private func emulate(_ id: Int, _ tab: Tab, _ cmd: Object) {
   }
   if let scale = cmd["scale"] as? NSNumber, scale.doubleValue > 0 {
     page.scale = CGFloat(scale.doubleValue)
-    if view.responds(to: NSSelectorFromString("_setOverrideDeviceScaleFactor:")) {
+    if WebKitPrivate.answers(view, "_setOverrideDeviceScaleFactor:") {
       view.setValue(scale, forKey: "overrideDeviceScaleFactor")
     }
   }
@@ -655,7 +665,8 @@ func agentRequest(_ id: Int, _ cmd: Object, _ serial: Int) {
     let urls = (cmd["files"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
     page.files?.taken(AgentFailure("Other files were staged"))
     page.files = (urls, { error in engineLine.reply(serial, nil, error) })
-    // A page that never asks: the files are taken back.
+    // A page that never asks: the files are taken back. There is no event for "will not ask", so the
+    // five seconds are a deadline, not a poll: the page's own file panel request takes them sooner.
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
       guard let staged = agentPages[id]?.files, staged.urls == urls else { return }
       agentPages[id]?.files = nil

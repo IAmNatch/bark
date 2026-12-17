@@ -1,10 +1,8 @@
 import AppKit
 import BarkHost
 
-// One application per native process. The entry point supplies both implementations.
-private var renderer: (any RendererHost)!
-private var pageHost: (any PageHost)!
-private var content: NSView { renderer.container }
+// One application per native process. The entry point supplies both implementations (`startHost`), and
+// everything the desktop keeps for them lives in its `DesktopHost`.
 
 // Leaving is the browser's to decide: it may have downloads to ask about, "Quit Bark?" to ask
 // first, and state to save. Rune's window and app delegates are winit's, which close and quit at
@@ -165,10 +163,6 @@ private func placeOnActiveScreen(_ window: NSWindow) {
   window.setFrame(frame, display: false)
 }
 
-private var mainId: Int?
-/// How many menus have opened in a smoke run, which shuts each as it opens (`testMenus`).
-private var menusOpened = 0
-
 /// A window's shortcuts as the shell sent them (`window`, `shortcuts`): every key it binds, and of those
 /// the ones that are the page's first (Prefer Websites) and those the page gets once (Use Both). Every other
 /// key is Bark's before the page sees it (Prefer Bark), as ⌘1 to ⌘9 always are.
@@ -183,13 +177,143 @@ private struct WindowKeys {
     useBoth = Set(cmd["useBoth"] as? [String] ?? [])
   }
 }
-private var shortcuts = [Int: WindowKeys]()
-/// The Use Both key the page kept, whose next press until then is Bark's (`offerShortcut`).
-private var offered = [Int: (key: String, until: TimeInterval)]()
-/// The windows listening for keys to bind (`recordKeys`): a key there is reported, and does nothing else.
-private var recording = Set<Int>()
-/// A shortcut that holds ⌃ ran (⌃⇥): letting ⌃ go says so, and the tab switcher goes where it is.
-private var controlHeldFor: Int?
+
+/// The desktop of the one application: the renderer and the pages the entry point gave it (`startHost`),
+/// and what it keeps of its windows' keys. It is made once, before the first command, and lives as long as
+/// the process; nothing reads its parts before it is made, as nothing could read the globals it replaces.
+private final class DesktopHost {
+  let renderer: any RendererHost
+  let pageHost: any PageHost
+  /// The main window's id, once the shell has named it (`window` with the main role).
+  var mainId: Int?
+  /// How many menus have opened in a smoke run, which shuts each as it opens (`testMenus`).
+  var menusOpened = 0
+  var shortcuts = [Int: WindowKeys]()
+  /// The Use Both key the page kept, whose next press until then is Bark's (`offerShortcut`).
+  var offered = [Int: (key: String, until: TimeInterval)]()
+  /// The windows listening for keys to bind (`recordKeys`): a key there is reported, and does nothing else.
+  var recording = Set<Int>()
+  /// A shortcut that holds ⌃ ran (⌃⇥): letting ⌃ go says so, and the tab switcher goes where it is.
+  var controlHeldFor: Int?
+  /// The smoke run's questions waiting on the keys queued before them (`testKeysHandled`), oldest first.
+  var keysHandledAsked = [Int]()
+
+  init(renderer: any RendererHost, pageHost: any PageHost) {
+    self.renderer = renderer
+    self.pageHost = pageHost
+  }
+
+  var content: NSView { renderer.container }
+
+  /// The id the shell knows `window` by: the main window's, or a secondary one's.
+  func id(of window: NSWindow?) -> Int? {
+    window === content.window ? mainId : secondaryId(window)
+  }
+
+  /// Runs the window's shortcut for the key, when it has one: the shell decides what it does.
+  func run(_ binding: String, window id: Int) -> Bool {
+    guard shortcuts[id]?.all.contains(binding) == true else { return false }
+    emit("Shortcut", id, ["key": binding])
+    if binding.hasPrefix("⌃") {
+      // A key the page left comes back after the page has looked at it, maybe after ⌃ was let go: then the
+      // switcher it opens is let go at once, as a tap.
+      if NSEvent.modifierFlags.contains(.control) { controlHeldFor = id } else { emit("ControlReleased", id) }
+    }
+    return true
+  }
+
+  /// The key as Bark's shortcuts take it whatever has the keyboard: `testShortcut`'s, and a key in Bark's
+  /// own views.
+  func shortcut(_ event: NSEvent, window id: Int) -> Bool {
+    guard let binding = binding(event) else { return false }
+    return run(binding, window: id)
+  }
+
+  /// Whether a page has the keyboard in the window: its first responder is inside a page's view.
+  func pageHasKeys(_ window: NSWindow?) -> Bool {
+    var view = window?.firstResponder as? NSView
+    while let at = view {
+      if pageHost.isPage(at) { return true }
+      view = at.superview
+    }
+    return false
+  }
+
+  /// A key before anything else has it (the keyboard monitor). `true` when Bark took it.
+  ///
+  /// A page that has the keyboard hears a key first unless the key is Bark's before the page (Prefer Bark,
+  /// the numbered keys, the system's own), or it is a Use Both key the page kept the last press of. Every
+  /// other key the page leaves comes back from its engine (`afterPage`), and Bark runs it then: so ⌘F finds
+  /// in Google Docs, and ⌘Z undoes on a canvas.
+  func beforePage(_ event: NSEvent, window id: Int) -> Bool {
+    guard let binding = binding(event) else {
+      if recording.contains(id), event.keyCode == 53 || event.keyCode == 51 {
+        emit("Keys", id, ["key": event.keyCode == 53 ? "⎋" : "⌫"])
+        return true
+      }
+      return false
+    }
+    if recording.contains(id) {
+      emit("Keys", id, ["key": binding])
+      return true
+    }
+    guard pageHasKeys(event.window) else { return run(binding, window: id) }
+    if systemKeys.contains(binding) { return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false }
+    guard let keys = shortcuts[id], keys.all.contains(binding) else { return false }
+    if keys.pageFirst.contains(binding) { return false }
+    if keys.useBoth.contains(binding) {
+      if event.isARepeat { return false }
+      if let offer = offered[id], offer.key == binding, ProcessInfo.processInfo.systemUptime <= offer.until {
+        offered[id] = nil
+        return run(binding, window: id)
+      }
+      emit("ShortcutToPage", id, ["key": binding])
+      return false
+    }
+    return run(binding, window: id)
+  }
+
+  /// A key a page had and left, as each engine hands it back (CEF's `OnKeyEvent`,
+  /// `bark_chromium_unhandled_key`; WebKit's second offer of it to `PageWebView`): Bark runs its shortcut
+  /// when the window has one, or else the Edit menu's item for it (⌘A, ⌘C), as the menu bar would in
+  /// Chrome or Safari.
+  func afterPage(_ event: NSEvent) -> Bool {
+    guard let id = id(of: event.window), let binding = binding(event), !recording.contains(id),
+      let keys = shortcuts[id], keys.all.contains(binding)
+    else { return AppMenu.shared.editKey(event) }
+    if keys.useBoth.contains(binding) { offered[id] = nil }
+    return run(binding, window: id)
+  }
+
+  func stack(_ id: Int, _ cmd: Object) {
+    let ids = cmd["pages"] as? [Int] ?? []
+    if pageHost.deferStack(id, pages: ids, resume: { [self] in stack(id, cmd) }) { return }
+    let parent = id == mainId ? content : secondaryWindow(id)?.contentView
+    let order: [NSView] = ids.compactMap { key in
+      if let surface = renderer.surface(key) { return surface }
+      return pageHost.view(key)
+    }
+    // Restacking an unchanged page tree detaches live Metal layers and
+    // page views from their window, interrupting the display link.
+    if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
+      parent.subviews = order
+      renderer.stackChanged(parent.window)
+    }
+  }
+}
+
+/// The application's desktop, set once by `startHost`, before Rune hands on any command.
+private var desktop: DesktopHost?
+
+// A smoke run's ops in `command` read these by their old global names.
+private var menusOpened: Int { desktop?.menusOpened ?? 0 }
+private var keysHandledAsked: [Int] {
+  get { desktop?.keysHandledAsked ?? [] }
+  set { desktop?.keysHandledAsked = newValue }
+}
+private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
+  desktop?.shortcut(event, window: id) ?? false
+}
 
 /// The key pressed as the Effect action registry writes it (`⌥⇧⌘C`), or `nil` for one without ⌘ or ⌃.
 /// Asking for the unshifted key also handles shifted digits and punctuation on other layouts.
@@ -216,87 +340,13 @@ private func binding(_ event: NSEvent) -> String? {
   return prefix + key
 }
 
-/// Runs the window's shortcut for the key, when it has one: the shell decides what it does.
-private func run(_ binding: String, window id: Int) -> Bool {
-  guard shortcuts[id]?.all.contains(binding) == true else { return false }
-  emit("Shortcut", id, ["key": binding])
-  if binding.hasPrefix("⌃") {
-    // A key the page left comes back after the page has looked at it, maybe after ⌃ was let go: then the
-    // switcher it opens is let go at once, as a tap.
-    if NSEvent.modifierFlags.contains(.control) { controlHeldFor = id } else { emit("ControlReleased", id) }
-  }
-  return true
-}
-
-/// The key as Bark's shortcuts take it whatever has the keyboard: `testShortcut`'s, and a key in Bark's own views.
-private func shortcut(_ event: NSEvent, window id: Int) -> Bool {
-  guard let binding = binding(event) else { return false }
-  return run(binding, window: id)
-}
-
-/// Whether a page has the keyboard in the window: its first responder is inside a page's view.
-private func pageHasKeys(_ window: NSWindow?) -> Bool {
-  var view = window?.firstResponder as? NSView
-  while let at = view {
-    if pageHost.isPage(at) { return true }
-    view = at.superview
-  }
-  return false
-}
-
 /// The system's own keys, which no page may keep: Quit, Hide, Hide Others and Minimize, by the menu's items.
 private let systemKeys: Set<String> = ["⌘Q", "⌘H", "⌥⌘H", "⌘M"]
 
-/// A key before anything else has it (the keyboard monitor). `true` when Bark took it.
-///
-/// A page that has the keyboard hears a key first unless the key is Bark's before the page (Prefer Bark, the
-/// numbered keys, the system's own), or it is a Use Both key the page kept the last press of. Every other key
-/// the page leaves comes back from its engine (`afterPage`), and Bark runs it then: so ⌘F finds in Google Docs,
-/// and ⌘Z undoes on a canvas.
-private func beforePage(_ event: NSEvent, window id: Int) -> Bool {
-  guard let binding = binding(event) else {
-    if recording.contains(id), event.keyCode == 53 || event.keyCode == 51 {
-      emit("Keys", id, ["key": event.keyCode == 53 ? "⎋" : "⌫"])
-      return true
-    }
-    return false
-  }
-  if recording.contains(id) {
-    emit("Keys", id, ["key": binding])
-    return true
-  }
-  guard pageHasKeys(event.window) else { return run(binding, window: id) }
-  if systemKeys.contains(binding) { return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false }
-  guard let keys = shortcuts[id], keys.all.contains(binding) else { return false }
-  if keys.pageFirst.contains(binding) { return false }
-  if keys.useBoth.contains(binding) {
-    if event.isARepeat { return false }
-    if let offer = offered[id], offer.key == binding, ProcessInfo.processInfo.systemUptime <= offer.until {
-      offered[id] = nil
-      return run(binding, window: id)
-    }
-    emit("ShortcutToPage", id, ["key": binding])
-    return false
-  }
-  return run(binding, window: id)
-}
-
-/// A key a page had and left, as each engine hands it back (CEF's `OnKeyEvent`, `bark_chromium_unhandled_key`;
-/// WebKit's second offer of it to `PageWebView`): Bark runs its shortcut when the window has one, or else the
-/// Edit menu's item for it (⌘A, ⌘C), as the menu bar would in Chrome or Safari.
-private func afterPage(_ event: NSEvent) -> Bool {
-  guard let id = event.window === content.window ? mainId : secondaryId(event.window),
-    let binding = binding(event), !recording.contains(id),
-    let keys = shortcuts[id], keys.all.contains(binding)
-  else { return AppMenu.shared.editKey(event) }
-  if keys.useBoth.contains(binding) { offered[id] = nil }
-  return run(binding, window: id)
-}
-
 public func startHost(ui: any RendererHost, pages: any PageHost) {
-  renderer = ui
-  pageHost = pages
-  pageLeftKey = afterPage
+  let host = DesktopHost(renderer: ui, pageHost: pages)
+  desktop = host
+  pageLeftKey = { host.afterPage($0) }
   // Another app became the active one, or Bark was hidden: the shell looks at what of its window is still in
   // sight (`sight`) before a video playing on screen floats on.
   Sight.install()
@@ -309,8 +359,10 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
       forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
     ) { note in
       guard let menu = note.object as? NSMenu, menu !== NSApp.mainMenu else { return }
-      menusOpened += 1
+      host.menusOpened += 1
       // Asked to go before its loop runs, a menu stays: it is asked again, in that loop, until it goes.
+      // AppKit says when the menu has ended its tracking, but not that it is in the loop that would
+      // hear a cancel, so it is asked every 50 ms until the end comes.
       var open = true
       let ended = NotificationCenter.default.addObserver(
         forName: NSMenu.didEndTrackingNotification, object: menu, queue: nil
@@ -336,18 +388,15 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
       if !NSApp.isActive { emit("Resigned", 0) }
     }
   }
-  PictureInPictureCycle.install { window in window === content.window || secondaryId(window) != nil }
+  PictureInPictureCycle.install { window in window === host.content.window || secondaryId(window) != nil }
   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
     // A smoke run's marker (`testKeysHandled`), met once AppKit has handed on every key queued before it.
     if smokeRun, event.keyCode == keysHandledCode {
-      if !keysHandledAsked.isEmpty { reply(keysHandledAsked.removeFirst(), true) }
+      if !host.keysHandledAsked.isEmpty { reply(host.keysHandledAsked.removeFirst(), true) }
       return nil
     }
-    guard
-      let id = event.window === content.window
-        ? mainId : secondaryId(event.window)
-    else { return event }
-    if beforePage(event, window: id) { return nil }
+    guard let id = host.id(of: event.window) else { return event }
+    if host.beforePage(event, window: id) { return nil }
     // AppKit offers a ⌘ key to the key window's views before the menu bar. A headless run's window is never
     // key, so a ⌘ key went to the menu bar first, and any item with that key took it from the page. Its own
     // window has it first here, as a key window would.
@@ -360,8 +409,8 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
   }
   // ⌃ let go after ⌃⇥: the tab switcher goes to the card it is on.
   NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
-    if let id = controlHeldFor, !event.modifierFlags.contains(.control) {
-      controlHeldFor = nil
+    if let id = host.controlHeldFor, !event.modifierFlags.contains(.control) {
+      host.controlHeldFor = nil
       emit("ControlReleased", id)
     }
     return event
@@ -373,7 +422,7 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
     if let root = event.window?.contentView,
       let hit = root.hitTest(root.superview?.convert(location, from: nil) ?? location)
     {
-      _ = pageHost.pressed(hit, event.modifierFlags)
+      _ = host.pageHost.pressed(hit, event.modifierFlags)
     }
     return event
   }
@@ -382,31 +431,13 @@ public func startHost(ui: any RendererHost, pages: any PageHost) {
 /// The key a smoke run queues behind the keys it typed (`testKeysHandled`): no key of a keyboard. AppKit
 /// hands queued events on in order, so each one met answers the oldest question still waiting.
 private let keysHandledCode: UInt16 = 0xFFFF
-private var keysHandledAsked = [Int]()
 
 // Do not hand page or session commands to the renderer.
 private let rendererCommands: Set<String> = [
   "surface", "sidebarClock", "floatingSidebar", "toast", "linkPreview", "focusShell", "axRead", "axAct", "testHover",
 ]
 private let profileCommands =
-  ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1"
-  && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil
-
-private func stack(_ id: Int, _ cmd: Object) {
-  let ids = cmd["pages"] as? [Int] ?? []
-  if pageHost.deferStack(id, pages: ids, resume: { stack(id, cmd) }) { return }
-  let parent = id == mainId ? content : secondaryWindow(id)?.contentView
-  let order: [NSView] = ids.compactMap { key in
-    if let surface = renderer.surface(key) { return surface }
-    return pageHost.view(key)
-  }
-  // Restacking an unchanged page tree detaches live Metal layers and
-  // page views from their window, interrupting the display link.
-  if let parent, !parent.subviews.elementsEqual(order, by: { $0 === $1 }) {
-    parent.subviews = order
-    renderer.stackChanged(parent.window)
-  }
-}
+  smokeRun && ProcessInfo.processInfo.environment["BARK_RUNE_MOTION_RUNS"] != nil
 
 /// Whether `page` is drawn in its window, for a smoke run (`testDrawn`): it is in one and shown, and so
 /// is some view inside it, at the end of a line of shown views, that the engine draws in. An engine may
@@ -421,18 +452,43 @@ private func drawn(_ page: NSView?) -> Bool {
   return shows(page)
 }
 
+/// Says why a command could not be read, on stderr, and answers what waits on it: the request it is
+/// (`serial`), or the page it would have made (`create`), on the engine's line when it names one.
+private func refuse(_ refusal: CommandRefusal) {
+  FileHandle.standardError.write(Data("\(refusal)\n".utf8))
+  let line = refusal.engine.map { EngineLine(tag: $0) }
+  if let serial = refusal.serial {
+    if let line { line.reply(serial, nil, refusal) } else { reply(serial, nil, refusal) }
+  } else if refusal.op == "create", let id = refusal.id {
+    if let line { line.emit("Failed", id, ["message": "\(refusal)"]) } else {
+      emit("Failed", id, ["message": "\(refusal)"])
+    }
+  }
+}
+
 @_cdecl("bark_command")
 public func command(_ json: UnsafePointer<CChar>) {
-  guard
-    let cmd = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: strlen(json)))
-      as? Object,
-    let op = cmd["op"] as? String, let id = cmd["id"] as? Int,
-    let window = content.window
-  else { return }
+  let read = decodeCommand(Data(bytes: json, count: strlen(json)))
+  guard case .success(let line) = read else {
+    if case .failure(let refusal) = read { refuse(refusal) }
+    return
+  }
+  let cmd = line.fields, op = line.op, id = line.id
+  guard let host = desktop else {
+    return refuse(
+      CommandRefusal(
+        op: op, id: id, serial: line.serial, engine: line.engine, reason: "it came before the desktop was made"))
+  }
+  let renderer = host.renderer, pageHost = host.pageHost, content = host.content
+  guard let window = content.window else {
+    return refuse(
+      CommandRefusal(
+        op: op, id: id, serial: line.serial, engine: line.engine, reason: "Bark's window is not made yet"))
+  }
   // A command that names an engine is that engine's pages', whatever its op or its id: nothing of the
   // desktop's or the renderer's is decided for it first (`EnginePages`).
-  if cmd["engine"] != nil {
-    pageHost.receive(cmd)
+  if line.engine != nil {
+    pageHost.receive(cmd, line: line.line)
     if op == "bounds", let page = pageHost.view(id) {
       followWindow(page)
       renderer.layoutChanged()
@@ -454,7 +510,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     if symbols.contains("⇧") { flags.insert(.shift) }
     return flags
   }
-  if op == "testShortcut" && ProcessInfo.processInfo.environment["BARK_TRIAL_SMOKE"] == "1",
+  if op == "testShortcut" && smokeRun,
     let key = cmd["key"] as? String, let code = cmd["code"] as? UInt16,
     let event = NSEvent.keyEvent(
       with: .keyDown, location: .zero,
@@ -542,24 +598,24 @@ public func command(_ json: UnsafePointer<CChar>) {
     return
   }
   if desktopService(op, cmd, window, renderer.surface(id), pageHost.processIds) { return }
-  if op == "window" || op == "shortcuts" { shortcuts[id] = WindowKeys(cmd) }
+  if op == "window" || op == "shortcuts" { host.shortcuts[id] = WindowKeys(cmd) }
   if op == "shortcuts" { return }
   if op == "offerShortcut", let key = cmd["key"] as? String {
     let ms = cmd["ms"] as? Double ?? 0
-    offered[id] = (key, ProcessInfo.processInfo.systemUptime + ms / 1000)
+    host.offered[id] = (key, ProcessInfo.processInfo.systemUptime + ms / 1000)
     return
   }
   if op == "recordKeys" {
-    if cmd["value"] as? Bool == true { recording.insert(id) } else { recording.remove(id) }
+    if cmd["value"] as? Bool == true { host.recording.insert(id) } else { host.recording.remove(id) }
     return
   }
   if op == "close" {
-    shortcuts.removeValue(forKey: id)
-    offered.removeValue(forKey: id)
-    recording.remove(id)
+    host.shortcuts.removeValue(forKey: id)
+    host.offered.removeValue(forKey: id)
+    host.recording.remove(id)
   }
   if op == "window" && cmd["role"] as? String == "main" {
-    mainId = id
+    host.mainId = id
     window.contentMinSize = NSSize(width: cmd.number("minWidth"), height: cmd.number("minHeight"))
     if let shell = content.superview {
       Vibrancy.show(cmd["translucent"] as? Bool == true, in: shell)
@@ -616,8 +672,8 @@ public func command(_ json: UnsafePointer<CChar>) {
     }
     return
   }
-  if op == "stack" { return stack(id, cmd) }
-  guard id == mainId else {
+  if op == "stack" { return host.stack(id, cmd) }
+  guard id == host.mainId else {
     // Every page's command names its engine (above): one that names none is a window's, or nobody's.
     if windowCommand(op, id, cmd) { return }
     if op == "bounds" { renderer.layoutChanged() }

@@ -31,9 +31,21 @@ jobs:
             # default to an older Xcode.
             - name: Select Xcode 26
               run: sudo xcode-select -s $(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+            # SwiftLint at a pinned release, with .swiftlint.yml: the shell's macOS host (apps/shell/native)
+            # and the Rune host's Swift (apps/ui/native). Strict: a warning fails it.
+            - name: SwiftLint
+              env:
+                  SWIFTLINT_VERSION: 0.65.1
+                  SWIFTLINT_SHA256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
+              run: |
+                  curl -fsSL --retry 3 -o "$RUNNER_TEMP/swiftlint.zip" \
+                      "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip"
+                  echo "$SWIFTLINT_SHA256  $RUNNER_TEMP/swiftlint.zip" | shasum -a 256 -c -
+                  unzip -q -o "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
+                  "$RUNNER_TEMP/swiftlint/swiftlint" lint --strict --reporter github-actions-logging
             - name: Install Rust
               run: |
-                  rustup toolchain install stable --profile minimal
+                  rustup toolchain install stable --profile minimal --component clippy
                   rustup default stable
                   echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> $GITHUB_ENV
             - name: Cache Bun packages
@@ -75,6 +87,18 @@ jobs:
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml
             - name: Chromium blocking matches the shell's
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/shell/native/chromium/Cargo.toml blocking
+            # A new warning fails the run. Each crate is linted, whatever the others give.
+            - name: Clippy
+              run: |
+                  status=0
+                  for crate in apps/ui/native/rune apps/shell/native/chromium apps/shell/native/chromium/helper \
+                      apps/shell/native/security-key apps/shell/native/widget; do
+                      echo "::group::cargo clippy $crate"
+                      cargo clippy --release --locked --all-targets --target-dir apps/shell/dist/rune \
+                          --manifest-path "$crate/Cargo.toml" -- -D warnings || status=1
+                      echo "::endgroup::"
+                  done
+                  exit $status
             - name: Gestures
               run: bun apps/ui/src/rune/gestures.ts
             - name: Widgets

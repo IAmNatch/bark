@@ -85,6 +85,20 @@ export type HostDesktop = Partial<
 	readonly packaged?: PackagedApp
 }
 
+/** How often a frame is drawn: as often as a ProMotion display draws. */
+const FRAME_MS = 1000 / 120
+
+/** The sidebar's slide on a timer, for a host with no display clock to drive it on (`animateSidebar`). */
+const animateOnTimer = (durationMs: number, move: (progress: number) => number) => {
+	const start = performance.now()
+	const timer = setInterval(() => {
+		const progress = Math.min(1, (performance.now() - start) / durationMs)
+		move(progress)
+		if (progress === 1) clearInterval(timer)
+	}, FRAME_MS)
+	return () => clearInterval(timer)
+}
+
 export const portableDesktop = (host: HostDesktop = {}) =>
 	Layer.effect(
 		Desktop,
@@ -162,7 +176,7 @@ export const portableDesktop = (host: HostDesktop = {}) =>
 				version: host.packaged?.version ?? "dev",
 				appearance: host.appearance ?? (() => "Light"),
 				nativeToasts: host.nativeToasts ?? false,
-				...(host.animateSidebar && { animateSidebar: host.animateSidebar }),
+				animateSidebar: host.animateSidebar ?? animateOnTimer,
 				...(host.animateFloatingSidebar && { animateFloatingSidebar: host.animateFloatingSidebar }),
 				prefersReducedMotion: host.prefersReducedMotion ?? (() => false),
 				appearanceChanges: host.appearanceChanges ?? Stream.empty,

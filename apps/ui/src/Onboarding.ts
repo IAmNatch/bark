@@ -83,6 +83,7 @@ import { silent } from "./overlay-exit.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
+import { NativeClass } from "./native-contract.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])
@@ -153,7 +154,7 @@ type H = Component.Helper<typeof OnboardingDef>
 const StepBox = Html.ref("Onboarding.step", "div")
 const focusStep = HtmlCommand.focus(StepBox, silent)
 
-/** How long a step takes to leave: `.ob.leaving` in `styles.css` is done a frame before this is. */
+/** How long a step takes to leave: Rune's `.ob.leaving` (`intro.rs`) is done a frame before this is. */
 export class WaitForStepExit extends Command.Service<WaitForStepExit>()("onboarding/WaitForStepExit", {
 	args: {},
 	success: OnboardingMessage,
@@ -383,7 +384,7 @@ const PrimaryButton = (h: H, { action, label }: Primary) =>
  */
 const NotNow = (h: H) =>
 	h.button
-		.class("ob-button")
+		.class(NativeClass.obButton)
 		.attr("type", "button")
 		.on("click", OnboardingMessage.ClickedNotNow())
 		.on(
@@ -410,7 +411,7 @@ const UsageChoice = (h: H, model: OnboardingModel) => {
 	return [
 		h.div.class("ob-parts ob-usage").children(
 			h.button
-				.class("ob-part", "ob-part-usage")
+				.class(NativeClass.obPart, NativeClass.obPartUsage)
 				.attrs({
 					type: "button",
 					role: "switch",
@@ -478,7 +479,7 @@ interface PartRow {
 const Part = (h: H, { part, glyph, title, meta, on, items }: PartRow) =>
 	h.button
 		.key(part)
-		.class("ob-part", `ob-part-${part.toLowerCase()}`)
+		.class(NativeClass.obPart, `ob-part-${part.toLowerCase()}`)
 		.attrs({ type: "button", "aria-pressed": String(on) })
 		.on("click", OnboardingMessage.ClickedArcPart({ part }))
 		.children(
@@ -555,7 +556,7 @@ const ArcImporting = (h: H, model: OnboardingModel, step: ArcImportStep, finishe
 		...Heading(h, "Moving you in…", STEP_LINES[step]),
 		h.div.class("ob-progress").children(
 			h.div
-				.class("ob-bar")
+				.class(NativeClass.obBar)
 				.attrs({
 					role: "progressbar",
 					"aria-label": "Import progress",
@@ -621,7 +622,7 @@ const ProfileRow = (
 ) =>
 	h.button
 		.key(profile.id)
-		.class("ob-part", "ob-part-profile")
+		.class(NativeClass.obPart, "ob-part-profile")
 		.attrs({
 			type: "button",
 			role: "radio",
@@ -656,7 +657,7 @@ const ChromiumPartRow = (
 ) =>
 	h.button
 		.key(options.part)
-		.class("ob-part", `ob-part-${options.part.toLowerCase()}`)
+		.class(NativeClass.obPart, `ob-part-${options.part.toLowerCase()}`)
 		.attrs({ type: "button", "aria-pressed": String(options.on) })
 		.on("click", OnboardingMessage.ClickedChromiumPart({ part: options.part }))
 		.children(
@@ -736,7 +737,7 @@ const ChromiumImporting = (h: H, model: OnboardingModel, step: ChromiumImportSte
 	...Heading(h, "Moving you in…", CHROMIUM_STEP_LINES[step]),
 	h.div.class("ob-progress").children(
 		h.div
-			.class("ob-bar")
+			.class(NativeClass.obBar)
 			.attrs({ role: "progressbar", "aria-label": "Import progress" })
 			.children(
 				h.span.class("ob-bar-fill").attr("data-fraction", String(CHROMIUM_STEP_PROGRESS[step])),
@@ -774,7 +775,7 @@ const Chromium = (h: H, model: OnboardingModel) =>
 /** The browser in small, in the theme: its sidebar on the theme's colour, and the page it frames. */
 const Preview = (h: H) =>
 	h.div
-		.class("ob-window")
+		.class(NativeClass.obWindow)
 		.attr("aria-hidden", "true")
 		.children(
 			h.span
@@ -793,7 +794,7 @@ const Preview = (h: H) =>
 const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 	return h.button
 		.key(theme.id)
-		.class("ob-swatch")
+		.class(NativeClass.obSwatch)
 		.attrs({
 			type: "button",
 			title: theme.name,
@@ -847,29 +848,31 @@ const Default = (h: H, model: OnboardingModel, browser: BrowserState) =>
 /** What the step shows, and what it is keyed by: a step that shows something new comes in afresh. */
 const StepView = (h: H, model: OnboardingModel, browser: BrowserState) =>
 	Match.value(model.step).pipe(
-		Match.when("Welcome", (step) => h.div.key(step).class("ob-step").children(Welcome(h, model))),
+		Match.when("Welcome", (step) =>
+			h.div.key(step).class(NativeClass.obStep).children(Welcome(h, model)),
+		),
 		Match.when("Arc", (step) =>
 			h.div
 				.key(`${step}-${stageOf(model)._tag}`)
-				.class("ob-step")
+				.class(NativeClass.obStep)
 				.children(Arc(h, model)),
 		),
 		Match.when("Chromium", (step) =>
 			h.div
 				.key(`${step}-${chromiumStageOf(model)._tag}`)
-				.class("ob-step")
+				.class(NativeClass.obStep)
 				.children(Chromium(h, model)),
 		),
 		Match.when("Theme", (step) =>
 			h.div
 				.key(step)
-				.class("ob-step")
+				.class(NativeClass.obStep)
 				.children(ThemeStep(h, model, browser)),
 		),
 		Match.when("Default", (step) =>
 			h.div
 				.key(`${step}-${String(browser.defaultBrowser)}`)
-				.class("ob-step")
+				.class(NativeClass.obStep)
 				.children(Default(h, model, browser)),
 		),
 		Match.exhaustive,
@@ -884,7 +887,7 @@ const Dots = (h: H, model: OnboardingModel) => {
 	const steps = stepsOf(model.step, factsOf(model.browser))
 	const at = steps.indexOf(model.step)
 	return h.div
-		.class("ob-dots")
+		.class(NativeClass.obDots)
 		.attr("data-index", String(at))
 		.attrs({ role: "img", "aria-label": `Step ${at + 1} of ${steps.length}` })
 		.children(
@@ -947,11 +950,11 @@ export const OnboardingNoDeps = OnboardingDef.make({
 	view: (h, model) => {
 		const { browser } = model
 		// Nothing to show until the shell has said how the browser is, a frame or two after the mark is built.
-		if (browser === null) return h.div.class("ob-layer")
-		return h.div.class("ob-layer").children(
+		if (browser === null) return h.div.class(NativeClass.obLayer)
+		return h.div.class(NativeClass.obLayer).children(
 			h.div
 				.ref(StepBox)
-				.class("ob", `ob-${model.step.toLowerCase()}`, model.leaving && "leaving")
+				.class(NativeClass.ob, `ob-${model.step.toLowerCase()}`, model.leaving && NativeClass.leaving)
 				.attrs({ role: "group", "aria-labelledby": "ob-title", tabindex: "-1" })
 				.children(StepView(h, model, browser)),
 			Dots(h, model),

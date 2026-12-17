@@ -14,7 +14,7 @@ import { type ImageFormat, MAX_PICTURE_BYTES, MAX_SHOT_BYTES, type StyledShot } 
 import { join } from "node:path"
 import { Effect, FileSystem, Option, Schema, Semaphore } from "effect"
 import { Engine, type Session } from "@bark/engine"
-import { decode, Evaluated, FrameTree, pictureFrame, send } from "../cdp.ts"
+import { decode, pictureFrame, send } from "../cdp.ts"
 import { fail } from "../errors.ts"
 import { isNamedBackground } from "./backgrounds.ts"
 import { paletteOf } from "./color.ts"
@@ -135,24 +135,16 @@ const drawShot = (render: ShotRender) =>
 			yield* client.attach.pipe(
 				Effect.mapError(({ message }) => fail("NotAvailable", `Cannot draw the shot: ${message}`)),
 			)
-			const tree = yield* decode(
-				FrameTree,
-				yield* send(client, "Page.getFrameTree", {}),
-				"Page.getFrameTree",
-			)
+			const tree = yield* send(client, "Page.getFrameTree", {})
 			const frameId = tree.frameTree.frame.id
 			/** Runs `expression` in the page and gives what it settled to. */
 			const evaluate = (expression: string) =>
 				Effect.gen(function* () {
-					const evaluated = yield* decode(
-						Evaluated,
-						yield* send(client, "Runtime.evaluate", {
-							expression,
-							awaitPromise: true,
-							returnByValue: true,
-						}),
-						"the shot's page",
-					)
+					const evaluated = yield* send(client, "Runtime.evaluate", {
+						expression,
+						awaitPromise: true,
+						returnByValue: true,
+					})
 					if (evaluated.exceptionDetails !== undefined)
 						return yield* fail(
 							"PageError",

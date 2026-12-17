@@ -143,6 +143,11 @@ export const withBrowser = <E>(
 		uiDevTools?: boolean
 		/** How long the whole check may take: a flow that renders captures between its steps takes longer. */
 		timeout?: Duration.Input
+		/** Called with each run's engines before the browser starts over them, to hear or say what it does as it starts. */
+		beforeStart?: (
+			memory: ReturnType<typeof memoryEngine>,
+			chromium: ReturnType<typeof memoryEngine>,
+		) => void
 		/** Files in the profile's folder before the browser starts, by name, as an earlier launch left them. */
 		files?: Readonly<Record<string, string>>
 	} = {},
@@ -181,6 +186,7 @@ export const withBrowser = <E>(
 			if (!run) continue
 			const memory = memoryEngine()
 			const chromium = memoryEngine()
+			options.beforeStart?.(memory, chromium)
 			const host = { ...memory.transport, features: options.features, uiDevTools: options.uiDevTools }
 			/** WebKit's adapter on the memory host: what its pages do is what the host's do. */
 			const webKitEngine: NativeEngine<"WebKit"> = {

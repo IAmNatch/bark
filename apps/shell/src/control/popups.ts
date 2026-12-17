@@ -9,7 +9,7 @@
  */
 import type { ControlError, ExtensionPopup } from "@bark/control"
 import { TabId } from "@bark/protocol"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Schedule, Stream } from "effect"
 import type { Browser } from "../browser.ts"
 import { clickExtensionButton } from "../extension-button.ts"
 import { type ExtensionPopup as EnginePopup, type Page, type Session } from "@bark/engine"
@@ -17,6 +17,7 @@ import { fail } from "./errors.ts"
 
 /** How long an extension has to open its popup, and the popup to load. */
 const OPEN_TIMEOUT_MS = 5_000
+const OPEN_CHECK_MS = 50
 
 interface OpenPopup {
 	readonly popup: EnginePopup
@@ -93,16 +94,20 @@ export const makePopups = (
 			),
 		)
 
-	/** Waits for the popup to open and load, as far as `OPEN_TIMEOUT_MS`. */
+	/**
+	 * Waits for the popup to open and load, as far as `OPEN_TIMEOUT_MS`. The engine says nothing as an
+	 * extension's popup opens, so it is looked for again every `OPEN_CHECK_MS`.
+	 */
 	const opened = (extension: string, session: Session) =>
 		Effect.gen(function* () {
-			const started = Date.now()
-			while (Date.now() - started < OPEN_TIMEOUT_MS) {
-				const found = find(extension, session)
-				if (found !== undefined && !found[1].popup.page.isLoading()) return found
-				yield* Effect.sleep(50)
-			}
-			const found = find(extension, session)
+			const loaded = yield* Effect.sync(() => find(extension, session)).pipe(
+				Effect.repeat({
+					schedule: Schedule.spaced(OPEN_CHECK_MS),
+					until: (found) => found !== undefined && !found[1].popup.page.isLoading(),
+				}),
+				Effect.timeoutOption(OPEN_TIMEOUT_MS),
+			)
+			const found = Option.getOrElse(loaded, () => find(extension, session))
 			if (found !== undefined) return found
 			return yield* fail(
 				"NotAvailable",

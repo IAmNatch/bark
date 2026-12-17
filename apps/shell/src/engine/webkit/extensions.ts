@@ -91,7 +91,7 @@ export const webKitExtensions = (host: ExtensionsContext): ExtensionRuntime => {
 			changes.emit()
 		})
 	return {
-		popupDocument: (id) =>
+		popupDocument: Option.some((id: string) =>
 			Effect.gen(function* () {
 				if (status.get(id) !== "Available" || retired)
 					return yield* new ScriptFailed({ cause: "Missing extension popup" })
@@ -102,6 +102,7 @@ export const webKitExtensions = (host: ExtensionsContext): ExtensionRuntime => {
 				yield* view.ready.pipe(Effect.mapError((cause) => new ScriptFailed({ cause })))
 				return view.page
 			}),
+		),
 		reconcile,
 		support: (id) => status.get(id) ?? "Unavailable",
 		badge: (id) => (status.get(id) === "Available" ? badges.get(id) : undefined),
