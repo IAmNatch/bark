@@ -46,6 +46,7 @@ import { makeSleepAndArchive } from "./browser/sleep-and-archive.ts"
 import { makeShortcuts } from "./browser/shortcuts.ts"
 import { makeSearchSuggestions } from "./browser/search-suggestions.ts"
 import { makeHangQuestions } from "./browser/hang-questions.ts"
+import { makeFloatingVideos } from "./browser/floating-videos.ts"
 import { makeEngineAsks } from "./browser/engine-asks.ts"
 import {
 	actionSupported,
@@ -199,21 +200,8 @@ import { agentControlOf, windowModeOf } from "./env.ts"
 import { changedLayout, keptSearchEngine, type LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { Haptics } from "./haptics.ts"
 import { LIVE_FOLDER_REFRESH } from "./live-folders.ts"
-import {
-	autoPictureInPicture,
-	exitPageFullScreen,
-	exitPictureInPicture,
-	togglePictureInPicture,
-} from "./media.ts"
+import { exitPageFullScreen, togglePictureInPicture } from "./media.ts"
 import { framesMedia, nowPlayingOf, playingTabs } from "./now-playing.ts"
-import {
-	floatsOnLeaving,
-	floatsOnLook,
-	type Leaving,
-	LOOK_AGAIN_MS,
-	LOOKS_MS,
-	othersToLand,
-} from "./picture-in-picture.ts"
 import { tintOfIcon } from "./favicon-tint.ts"
 import { ICON_SCHEME, makeIcons } from "./favicons.ts"
 import {
@@ -843,14 +831,18 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		let windowKey = true
 		/** Whether the window went full screen for that page, rather than already being so. */
 		let fullScreenForPage = false
-		/** The tabs whose video went into Picture in Picture on its own as they were left. */
-		const autoPictured = new Set<TabId>()
-		/** Whether Bark was left (another app, minimized, hidden) and its window has not had the focus since. */
-		let appLeft = false
-		/** Why tabs leave the screen now: another tab was selected, or another profile (`floatsOnLeaving`). */
-		let leaving: Leaving = "Tab"
-		/** The looks at the window after Bark stopped being the active app (`lookAfterResigning`). */
-		let looks: Fiber.Fiber<void> | undefined
+		/** Videos that float on their own as their tab or Bark is left (`browser/floating-videos.ts`). */
+		const floatingVideos = makeFloatingVideos({
+			pictureInPicture: engine.capabilities.pictureInPicture,
+			window: () => window,
+			hasFocus: () => windowHost.hasFocus(),
+			tabs,
+			shownTabs: () => shownTabs(),
+			isShown: (id) => isShown(id),
+			engineOfTab: (open) => engineOfTab(open),
+			tearingDown: () => tearingDown(),
+			runFork,
+		})
 		/** Every theme, and in `themeId` the active profile's: the one the window shows. */
 		const themesText = yield* storage.load(themesFile, savedThemes.readable)
 		const initialThemes = savedThemes.read(themesText)
@@ -2233,7 +2225,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					tab.refusedAt = null
 					sessionTabs.add(tab.id)
 					tabPersistence.changed(tab.profile)
-					if (autoPictured.delete(tab.id)) void runFork(exitPictureInPicture(view.page))
+					floatingVideos.land(tab.id, view.page)
 				},
 				publish,
 				closing: tearingDown,
@@ -2340,89 +2332,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			publish()
 		}
 
-		/**
-		 * Floats the tab's video playing with sound in Picture in Picture, to come back when it is seen again.
-		 * The page answers a moment later: when the tab is back in sight by then (a quick ⌘-Tab there and
-		 * back, a tab left and selected again), the video comes straight back rather than floating over it.
-		 */
-		const floatVideo = (id: TabId, contents: Page) =>
-			engine.capabilities.pictureInPicture &&
-			void runFork(
-				autoPictureInPicture(contents).pipe(
-					Effect.flatMap((result) => {
-						if (result !== "Entered") return Effect.void
-						if (!appLeft && isShown(id) && !tearingDown())
-							return Effect.asVoid(exitPictureInPicture(contents))
-						autoPictured.add(id)
-						return Effect.void
-					}),
-				),
-			)
-
-		/**
-		 * Bark left for another app, minimized or hidden: the video playing in a tab on screen floats on, as
-		 * it does when the tab is left for another.
-		 */
-		const floatShownVideos = () => {
-			if (tearingDown()) return
-			appLeft = true
-			for (const each of shownTabs()) {
-				const contents = live(each)
-				if (contents !== undefined) floatVideo(each.id, contents)
-			}
-		}
-
-		/**
-		 * Bark stopped being the active app: its video floats only once the window is out of sight
-		 * (`floatsOnLook`). Clicking the Finder on another display, ⌘F's find bar or a small window over Bark
-		 * leaves it in sight, and hiding Bark (⌘H) is not leaving it. The app taking over may order its window
-		 * in front a moment later, so the window is looked at again (`LOOKS_MS`), and then every
-		 * `LOOK_AGAIN_MS` while a tab on screen plays, until it is key again, out of sight, or Bark is hidden:
-		 * an app shown late, or one gone to later over Bark, covers it then. The host says `Resigned` again
-		 * when another app becomes the active one or the Space changes, which starts the looks afresh. A host
-		 * that cannot be asked floats it as soon as Bark is left.
-		 */
-		const lookAfterResigning = () => {
-			if (Option.isNone(window.sight)) return floatShownVideos()
-			const sight = window.sight.value
-			looks?.interruptUnsafe()
-			looks = runFork(
-				Effect.gen(function* () {
-					let waited = 0
-					let unanswered = false
-					for (let look = 0; ; look++) {
-						const at = LOOKS_MS[look]
-						yield* Effect.sleep(at === undefined ? LOOK_AGAIN_MS : at - waited)
-						if (at !== undefined) waited = at
-						if (tearingDown() || windowHost.hasFocus()) return
-						// Past the first looks, only while a tab on screen plays: nothing would float otherwise.
-						if (at === undefined && !shownTabs().some((each) => live(each)?.isAudible() === true))
-							continue
-						const answer = yield* sight()
-						// Back in a window of Bark's while the window server answered: nothing was left.
-						if (tearingDown() || windowHost.hasFocus()) return
-						const seen = Option.getOrNull(answer)
-						if (floatsOnLook(seen, unanswered)) return floatShownVideos()
-						if (seen?.hidden === true) return
-						unanswered = seen === null
-					}
-				}),
-			)
-		}
-
-		/** Back in the window, the videos that floated as Bark was left come back to their tabs on screen. */
-		const landShownVideos = () => {
-			looks?.interruptUnsafe()
-			looks = undefined
-			if (tearingDown()) return
-			appLeft = false
-			for (const each of shownTabs()) {
-				const contents = live(each)
-				if (contents !== undefined && autoPictured.delete(each.id))
-					void runFork(exitPictureInPicture(contents))
-			}
-		}
-
 		/** Takes the tab off the screen; it was last seen now. */
 		const hide = (shown: OpenTab) => {
 			shown.lastShown = shown.shownAt = clock.currentTimeMillisUnsafe()
@@ -2435,7 +2344,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				// Its full screen ends with it, and the video it was playing floats on, as in Arc: not for another
 				// profile, Arc's space, where the tab stays playing as it does for another app.
 				if (shown.id === fullScreenTab) void runFork(exitPageFullScreen(contents))
-				if (floatsOnLeaving(leaving)) floatVideo(shown.id, contents)
+				floatingVideos.left(shown.id, contents)
 			}
 			// A tab an agent drives stays in the window, under the one shown, so it keeps rendering.
 			if (shown.view === null || isDriven(shown.id)) return
@@ -2653,12 +2562,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		const selectProfile = (next: Profile) => {
 			if (next === profile) return
 			// Its tabs leave the screen still playing, as Arc's do for another space: no video floats.
-			leaving = "Profile"
-			try {
-				showOtherProfile(next)
-			} finally {
-				leaving = "Tab"
-			}
+			floatingVideos.leavingProfile(() => showOtherProfile(next))
 		}
 
 		const showOtherProfile = (next: Profile) => {
@@ -3565,7 +3469,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				]
 			},
 			pictureInPicture: engine.capabilities.pictureInPicture,
-			pictureInPicturedByHand: (id) => autoPictured.delete(id),
+			pictureInPicturedByHand: floatingVideos.forget,
 			setMuted: setSiteMuted,
 			paused: (count) => showToast("PausedMedia", { count }),
 			runFork,
@@ -4389,7 +4293,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			open.problem = null
 			signIns.forget(open.id)
 			leavePageFullScreen(open.id)
-			autoPictured.delete(open.id)
+			floatingVideos.forget(open.id)
 			views.detach(view)
 			open.profile.session.extensions.tabRemoved(contents)
 			// What the site saves as it goes is saved: the page runs its `unload` as it leaves.
@@ -4438,7 +4342,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			isShown,
 			isDriven,
 			closing: (id) => unloading.has(id) || leavingForQuit.has(id),
-			pictured: (id) => autoPictured.has(id),
+			pictured: floatingVideos.pictured,
 			playing: (contents) => pagePlaying.get(contents) === true,
 			focused: (little) => little.window === windowHost.focusedWindow(),
 			closePage: (open) => closePage(open),
@@ -5327,29 +5231,6 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (!profile.private) Option.map(commandUsage(value), telemetry.record)
 			run(value)
 		})
-		/** Whether the tab's video is in Picture in Picture, as its page or a frame of it last said. */
-		const floatingNow = (open: OpenTab) =>
-			open.media?.pictureInPicture === true ||
-			[...open.frameMedia.values()].some((each) => each.pictureInPicture)
-
-		/**
-		 * The tab's video just went into Picture in Picture: one floating player at a time, whichever engine
-		 * plays it. The others' videos go back into their pages; Chromium replaces its own.
-		 */
-		const keepOneFloating = (open: OpenTab, floatedBefore: boolean) => {
-			if (floatedBefore || !floatingNow(open)) return
-			const floating = [...tabs.values()]
-				.filter(floatingNow)
-				.map((each) => ({ id: each.id, engine: engineOfTab(each) }))
-			for (const id of othersToLand(floating, { id: open.id, engine: engineOfTab(open) })) {
-				const other = tabs.get(id)
-				const contents = other === undefined ? undefined : live(other)
-				if (contents === undefined) continue
-				autoPictured.delete(id)
-				void runFork(exitPictureInPicture(contents))
-			}
-		}
-
 		// BOUNDARY: a page's own report of its media, from its main frame (`media-page.ts`), decoded before use.
 		yield* onMessages(Channel.media, ({ page, fromMainFrame, payload }) => {
 			const id = tabIdOf(page)
@@ -5359,12 +5240,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (Option.isNone(report)) return
 			// A Little Arc's page has no tab: whether it plays is all the archive needs (`littleArcBusy` in `browser/sleep-and-archive.ts`).
 			if (open === undefined) return void pagePlaying.set(page, report.value.playing)
-			const floatedBefore = floatingNow(open)
+			const floatedBefore = floatingVideos.floatingNow(open)
 			open.media = report.value
 			open.mediaAt = clock.currentTimeMillisUnsafe()
 			// A page opened in WebKit as its protected media failed goes on from where it was in Chromium.
 			engineAsks.mediaReported(open, report.value)
-			keepOneFloating(open, floatedBefore)
+			floatingVideos.keepOne(open, floatedBefore)
 			publish()
 		})
 		// BOUNDARY: a Chromium page's word that its Widevine failed, from any frame of the tab
@@ -5383,7 +5264,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			if (open === undefined) return
 			const report = decodeFrameMedia(payload)
 			if (Option.isNone(report)) return
-			const floatedBefore = floatingNow(open)
+			const floatedBefore = floatingVideos.floatingNow(open)
 			const said = report.value
 			// A frame with nothing to say any more (its document went) leaves the tab's report.
 			if (!said.lasting && !said.pictureInPicture) open.frameMedia.delete(said.frame)
@@ -5396,7 +5277,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 					open.frameMedia.delete(oldest)
 				}
 			}
-			keepOneFloating(open, floatedBefore)
+			floatingVideos.keepOne(open, floatedBefore)
 			publish()
 		})
 		// BOUNDARY: the link under the pointer in any frame of a tab, or a ⇧, ⌥ or ⌥⌘ click on one
@@ -5511,7 +5392,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 		yield* onMessages(Channel.backToTab, ({ page }) => {
 			const id = tabIdOf(page)
 			if (id === undefined || !tabs.has(id) || tearingDown()) return
-			autoPictured.delete(id)
+			floatingVideos.forget(id)
 			if (profile.activeTabId !== id || !isShown(id)) select(id)
 			window.activate()
 		})
@@ -5569,16 +5450,16 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 							publish()
 							if (leftOnBlur)
 								setImmediate(() => {
-									if (!windowHost.hasFocus()) floatShownVideos()
+									if (!windowHost.hasFocus()) floatingVideos.floatShown()
 								})
 						},
-						Minimized: floatShownVideos,
+						Minimized: floatingVideos.floatShown,
 						// Hiding Bark (⌘H) is not leaving its tab: the video stays in its page.
 						Hidden: () => undefined,
 						Focused: () => {
 							windowKey = true
 							publish()
-							landShownVideos()
+							floatingVideos.landShown()
 							// Back from another app, the folders catch up on what changed meanwhile.
 							refreshLiveFoldersIfStale()
 							// The user may have changed the default browser in System Settings meanwhile, or
@@ -5593,9 +5474,9 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			"The window's event",
 		).pipe(Effect.forkScoped)
 		if (!leftOnBlur)
-			yield* Stream.runForEach(desktop.resigned, () => Effect.sync(lookAfterResigning)).pipe(
-				Effect.forkScoped,
-			)
+			yield* Stream.runForEach(desktop.resigned, () =>
+				Effect.sync(floatingVideos.lookAfterResigning),
+			).pipe(Effect.forkScoped)
 
 		/**
 		 * A page's own certificate that the engine does not trust (expired, self-signed, for another name).
@@ -6014,7 +5895,7 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 				if (!engine.capabilities.pictureInPicture) return
 				const id = profile.activeTabId
 				if (tab === undefined || id === null) return
-				autoPictured.delete(id)
+				floatingVideos.forget(id)
 				void runFork(togglePictureInPicture(tab))
 			},
 			OpenDevTools: (tab) => tab?.openDevTools(),
