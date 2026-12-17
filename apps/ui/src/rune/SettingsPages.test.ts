@@ -16,7 +16,12 @@ function projected(patches: readonly string[]) {
 		for (const item of patch.put) items.set(item.id, item)
 	}
 	const all = [...items.values()]
-	const named = (name: string) => all.filter((item) => item.attrs.class?.split(" ").includes(name))
+	const named = (name: string) =>
+		all.filter(
+			(item) =>
+				item.attrs.part === name ||
+				[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+		)
 	const inside = (item: Item | undefined) => item?.children.map((id) => items.get(id))
 	return { named, inside }
 }
@@ -60,12 +65,12 @@ it("lays the Bark Store out as the `.mod-*` rules do", async () => {
 it("keeps the clear button at the far end of its line, alone or beside what it will clear", async () => {
 	const { doc, patches } = settings("Privacy")
 	try {
-		await waitFor(() => expect(doc.find("settings-clear-foot")).toBeDefined())
-		expect(projected(patches).named("settings-clear-foot")[0]?.attrs).toMatchObject({ justify: "end" })
+		await waitFor(() => expect(doc.find("clear-foot")).toBeDefined())
+		expect(projected(patches).named("clear-foot")[0]?.attrs).toMatchObject({ justify: "end" })
 		doc.input({ kind: "click", id: doc.find("Clear browsing data…")! })
 		await waitFor(() => expect(doc.find("settings-confirm")).toBeDefined())
 		const { named, inside } = projected(patches)
-		const foot = named("settings-clear-foot")[0]
+		const foot = named("clear-foot")[0]
 		expect(foot?.attrs).toMatchObject({ justify: "between", align: "center", gap: "12" })
 		// The summary gives way to the two buttons and wraps.
 		expect(inside(foot)?.[0]?.attrs).toMatchObject({ shrink: "1" })
@@ -105,7 +110,7 @@ it("keeps the ink a part's own recipe names, also when it is the one handed down
 		const line = named("mod-section-line")[0]
 		expect(line?.attrs.color).toBe("ink-muted")
 		const [heading, note] = inside(line) ?? []
-		expect(heading?.attrs).toMatchObject({ class: "settings-group-title", color: "ink-text" })
+		expect(heading?.attrs).toMatchObject({ part: "settings-group-title", color: "ink-text" })
 		expect(ink(heading)).toBe("ink-text")
 		// What names no ink of its own still takes the line's.
 		expect(ink(note)).toBe("ink-muted")

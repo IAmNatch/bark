@@ -34,6 +34,7 @@ import { PrivacySettings } from "./settings/Privacy.ts"
 import { ProfilesSettings } from "./settings/Profiles.ts"
 import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
+import { settingsPart } from "./settings/part.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -160,29 +161,29 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 	const sections = sectionsOf(browser)
 	const at = sections.findIndex((each) => each.section === section)
 	return h.nav
-		.class("settings-nav")
+		.attrs(settingsPart("settings-nav"))
 		.attr("aria-label", "Settings")
 		.children(
 			h.div
-				.class("settings-nav-head")
+				.attrs(settingsPart("settings-nav-head"))
 				.children(
 					h.span
-						.class("settings-nav-mark")
+						.attrs(settingsPart("settings-nav-mark"))
 						.children(h.span.class("mark").attr("aria-hidden", "true")),
-					h.h2.class("settings-title").children("Settings"),
+					h.h2.attrs(settingsPart("settings-title")).children("Settings"),
 				),
 			h.div
-				.class("settings-sections")
+				.attrs(settingsPart("settings-sections"))
 				.attrs({ role: "tablist", "aria-orientation": "vertical", "aria-label": "Settings" })
 				.children(
 					// The web slides it with `--at` on the list. A renderer with no CSS reads the row here.
 					h.span
-						.class("settings-nav-indicator")
+						.attrs(settingsPart("settings-nav-indicator"))
 						.attrs({ "aria-hidden": "true", "data-at": String(at) }),
 					sections.map((each) =>
 						h.button
 							.ref(SectionTab.at(each.section))
-							.class("settings-section", each.section === section && "selected")
+							.attrs(settingsPart("settings-section", { selected: each.section === section }))
 							.attrs({
 								role: "tab",
 								"aria-label": each.section,
@@ -203,24 +204,26 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 							)
 							.children(
 								h.span
-									.class("settings-tile", `tile-${each.tint}`)
+									.attrs(settingsPart("settings-tile", undefined, { tint: each.tint }))
 									.children(Icon(h, each.glyph)),
-								h.span.class("settings-section-name").children(each.section),
+								h.span.attrs(settingsPart("settings-section-name")).children(each.section),
 							),
 					),
 				),
 			profile === undefined
 				? null
 				: h.button
-						.class("settings-nav-profile")
+						.attrs(settingsPart("settings-nav-profile"))
 						.attrs({
 							title: `Profiles · ${profile.name}`,
 							"aria-label": `Profiles, current profile ${profile.name}`,
 						})
 						.on("click", SettingsMessage.ClickedSection({ section: "Profiles" }))
 						.children(
-							h.span.class("settings-nav-profile-icon").children(ProfileMark(h, profile)),
-							h.span.class("settings-section-name").children(profile.name),
+							h.span
+								.attrs(settingsPart("settings-nav-profile-icon"))
+								.children(ProfileMark(h, profile)),
+							h.span.attrs(settingsPart("settings-section-name")).children(profile.name),
 						),
 		)
 }
@@ -328,7 +331,7 @@ export const SettingsNoDeps = SettingsDef.make({
 				.children(
 					Nav(h, browser, model.section),
 					h.div
-						.class("settings-panel")
+						.attrs(settingsPart("settings-panel"))
 						.attrs({
 							id: "settings-panel",
 							role: "tabpanel",
@@ -336,9 +339,9 @@ export const SettingsNoDeps = SettingsDef.make({
 						})
 						.children(
 							h.div
-								.class("settings-panel-head")
+								.attrs(settingsPart("settings-panel-head"))
 								.children(
-									h.h2.class("settings-panel-title").children(model.section),
+									h.h2.attrs(settingsPart("settings-panel-title")).children(model.section),
 									SheetClose(h, SettingsMessage.ClickedClose()),
 								),
 							// Give each section a fresh scroll position, also when the menu selects it.

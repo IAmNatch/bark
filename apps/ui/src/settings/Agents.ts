@@ -6,6 +6,7 @@ import { Schema } from "effect"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { ActionButton, Group, Page, Row, Switch } from "./parts.ts"
+import { settingsPart } from "./part.ts"
 
 const AgentsMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -39,7 +40,7 @@ export const AgentsSettings = Html.component({
 			const { agent } = browser
 			return Page(h).children(
 				h.p
-					.class("settings-intro")
+					.attrs(settingsPart("settings-intro"))
 					.children(
 						"Agents can control Bark through the local command line or MCP server. The sidebar marks tabs an agent is using.",
 					),
@@ -56,7 +57,7 @@ export const AgentsSettings = Html.component({
 							"Connected agents",
 							"Disconnect all agents and allow new connections.",
 							h.button
-								.class("settings-button", "destructive")
+								.attrs(settingsPart("settings-button", { destructive: true }))
 								.on("click", AgentsMessage.ClickedStopAgents())
 								.children("Disconnect"),
 						),

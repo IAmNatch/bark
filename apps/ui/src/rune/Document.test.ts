@@ -401,7 +401,7 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 	const { doc, patches, state, commands } = documentFixture("view=overlay", initial)
 	const selected = () => {
 		const items = projected(patches)
-		const checks = [...items.values()].filter((item) => item.attrs.class === "settings-app-icon-check")
+		const checks = [...items.values()].filter((item) => item.attrs.part === "settings-app-icon-check")
 		expect(checks).toHaveLength(1)
 		const picture = [...items.values()].find((item) => item.children.includes(checks[0]!.id))!
 		return picture.children.map((id) => items.get(id)?.attrs.src).find(Boolean)
@@ -409,7 +409,7 @@ it("shows one app icon check and moves it with the chosen artwork", async () => 
 	try {
 		await waitFor(() => expect(doc.find("Gold")).toBeDefined())
 		const swatches = [...projected(patches).values()].filter(
-			(item) => item.attrs.class === "settings-theme-swatch",
+			(item) => item.attrs.part === "settings-theme-swatch",
 		)
 		expect(swatches.length).toBeGreaterThan(0)
 		for (const { attrs } of swatches) {
@@ -494,7 +494,12 @@ it("hands a panel recipe's colour and font down to nested labels, as CSS inherit
 		for (const line of patches)
 			for (const item of (JSON.parse(line) as Patch).put) items.set(item.id, item)
 		const all = [...items.values()]
-		const named = (name: string) => all.find((item) => item.attrs.class?.split(" ").includes(name))
+		const named = (name: string) =>
+			all.find(
+				(item) =>
+					item.attrs.part === name ||
+					[item.attrs.class, item.attrs.states].join(" ").split(" ").includes(name),
+			)
 		const label = (item: Patch["put"][number] | undefined) =>
 			item?.children.map((id) => items.get(id)).find((child) => child?.tag === "text")
 		expect(named("palette")?.attrs).toMatchObject({ fill: "ink-palette", shadow: "palette", panel: "1" })

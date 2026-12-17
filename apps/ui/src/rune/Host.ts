@@ -16,6 +16,7 @@ import {
 } from "./Styles.ts"
 import { isReadOnly, type Spoken, spoken } from "./Semantics.ts"
 import { DECLARED, NativeClass } from "../native-contract.ts"
+import { PART, STATES, statesOf } from "../part.ts"
 import type { Item, Patch } from "./Wire.ts"
 
 export const Input = Schema.Struct({
@@ -107,8 +108,17 @@ export class Node {
 		readonly tag: string,
 		public text?: string,
 	) {}
+	/** Whether it has the class `name`, or is in the state `name` (`part.ts`), which the shared rules read alike. */
 	has(name: string) {
-		return this.attrs.get("class")?.split(" ").includes(name)
+		return this.attrs.get("class")?.split(" ").includes(name) === true || this.in(name)
+	}
+	/** The part it is (`part.ts`), if a component declared one. */
+	get part(): string | undefined {
+		return this.attrs.get(PART)
+	}
+	/** Whether its part is in the state `name`. */
+	in(name: string) {
+		return statesOf(this.attrs).includes(name)
 	}
 	label(): string {
 		return this.text ?? this.children.map((child) => child.label()).join("")
@@ -156,6 +166,11 @@ function project(
 	if (sidebarGeometry(node.style?.classes ?? [], attrs, width, node.children.length)) geometry.add(node)
 	else geometry.delete(node)
 
+	// The part it is and its states, which the native host does not read but a test or the smoke run finds
+	// it by, as it did by its classes.
+	if (node.part !== undefined) attrs.part = node.part
+	const states = node.attrs.get(STATES)
+	if (states !== undefined) attrs.states = states
 	for (const name of ["class", "title", "disabled", "draggable", "value", "tabindex"]) {
 		const value = node.attrs.get(name)
 		if (value !== undefined) attrs[name] = value
@@ -815,7 +830,13 @@ export const runeHost = (
 		find: (name: string, checked?: boolean) => {
 			for (const n of live.values()) {
 				if (checked !== undefined && n.item?.attrs.checked !== (checked ? "1" : "0")) continue
-				if (!n.has(name) && n.item?.attrs.label !== name && n.item?.attrs.value !== name) continue
+				if (
+					!n.has(name) &&
+					n.part !== name &&
+					n.item?.attrs.label !== name &&
+					n.item?.attrs.value !== name
+				)
+					continue
 				let p: Node | undefined = n
 				while (p && !p.item?.attrs.hidden) p = p.parent
 				if (!p) return n.id

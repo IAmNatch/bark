@@ -277,16 +277,16 @@ impl Item {
                 el = el.animated_changes();
             }
         }
-        // `.settings-switch-knob`: `transform 200ms var(--ease-out)`, inside a sheet whose
-        // other changes land at once. `.settings *` has no transitions under Reduce Motion.
-        // A switch that arrives with its section is there at once: only a flip moves.
-        if class(cls::SETTINGS_SWITCH) && !reduced {
+        // A switch (`toggle`) glides its knob from end to end in 200ms, inside a sheet whose other
+        // changes land at once, and not at all under Reduce Motion. A switch that arrives with its
+        // section is there at once: only a flip moves.
+        if self.attrs.contains_key("toggle") && !reduced {
             return el
                 .transition(Transition::none())
                 .animated_changes()
                 .motion(Spring::new(glide(200.), 0.));
         }
-        if class(cls::SETTINGS_SWITCH_KNOB) {
+        if self.attrs.contains_key("toggleKnob") {
             return el.transition(Transition::none());
         }
         // The open tab a shut folder still shows is there at once, as the web's is.
@@ -474,7 +474,7 @@ impl Tree {
                 // is sized, moves its tiles to their new rows rather than landing them there.
                 || (next.attrs.contains_key("columns")
                     && prev.is_some_and(|old| old.attrs.get("columns") != next.attrs.get("columns")))
-                || (next.class(cls::SETTINGS_SWITCH)
+                || (next.attrs.contains_key("toggle")
                     && prev.is_some_and(|old| old.attrs.get("justify") != next.attrs.get("justify")))
                 || (next.presence()
                     && prev.is_none_or(|old| {
@@ -1583,7 +1583,7 @@ mod tests {
             item(
                 3,
                 &[
-                    ("class", "settings-switch"),
+                    ("toggle", "1"),
                     ("axis", "row"),
                     ("width", "36"),
                     ("height", "21"),

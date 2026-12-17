@@ -35,6 +35,7 @@ import {
 	waitForExit,
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
+import { settingsPart } from "./settings/part.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -109,12 +110,12 @@ const diagnosticsLine = (browser: BrowserState) => {
 
 const Kinds = (h: H, selected: FeedbackKind, disabled: boolean) =>
 	h.div
-		.class("settings-segmented")
+		.attrs(settingsPart("settings-segmented"))
 		.attrs({ role: "radiogroup", "aria-label": "Kind of feedback" })
 		.children(
 			(["Bug", "Idea"] as const).map((kind) =>
 				h.button
-					.class("settings-segment", kind === selected && "selected")
+					.attrs(settingsPart("settings-segment", { selected: kind === selected }))
 					.attrs({
 						type: "button",
 						role: "radio",
@@ -287,12 +288,12 @@ const FeedbackNoDeps = FeedbackDef.make({
 											: `${mac ? "⌘" : "Ctrl+"}↩ to send · Filed privately for the Bark team`,
 									),
 						h.button
-							.class("settings-button", "quiet")
+							.attrs(settingsPart("settings-button", { quiet: true }))
 							.attr("type", "button")
 							.on("click", FeedbackMessage.PressedEscape())
 							.children("Cancel"),
 						h.button
-							.class("settings-button", NativeClass.primary)
+							.attrs(settingsPart("settings-button", { primary: true }))
 							.attrs({ type: "button", disabled: canSend(model) ? undefined : "" })
 							.on("click", FeedbackMessage.PressedSend())
 							.children(sending ? "Sending…" : failed ? "Try Again" : words.send),
