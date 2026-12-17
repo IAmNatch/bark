@@ -294,7 +294,7 @@ const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: numb
 			"Saved by Bark",
 			"Encrypted copies of local storage for this profile.",
 			h.span
-				.class("settings-row-detail")
+				.attrs(settingsPart("settings-row-detail"))
 				.children(`${bytes(store.mirrorBytes)} of ${bytes(store.budget)}`),
 		),
 		shown > 0 && !store.locations.length && Row(h, "No website storage observed", null, null),
@@ -317,7 +317,7 @@ const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: numb
 					].join(" · ") || "Site data",
 					usage !== undefined
 						? h.span
-								.class("settings-row-detail")
+								.attrs(settingsPart("settings-row-detail"))
 								.children(
 									`~${bytes(usage)}${quota !== undefined ? " of " + bytes(quota) : ""}`,
 								)
@@ -326,7 +326,7 @@ const StorageGroup = (h: H, { websiteStorage: store }: BrowserState, shown: numb
 			),
 		(!shown || shown < store.locations.length) &&
 			h.button
-				.class("settings-button")
+				.attrs(settingsPart("settings-button"))
 				.on("click", PrivacyMessage.ClickedStorage())
 				.children(shown ? "Show more sites" : "Show site storage"),
 	])
