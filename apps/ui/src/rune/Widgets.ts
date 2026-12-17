@@ -234,7 +234,7 @@ const palette = (bar: boolean) => {
 		accent: ink("accent"),
 		line: ink("line"),
 		key: ink("key"),
-		// `--hz-color-fg-3`: a key cap's ink.
+		// `--ts-color-fg-3`: a key cap's ink.
 		faint: ink("text") + "+" + ink("palette") + "@0.72",
 		// `secondary-hover`: a tenth of the ink over the key fill.
 		keyHover: ink("text") + "@0.17",
@@ -253,14 +253,14 @@ const pad = (out: Attrs, x: number, y = 0) => {
 	if (y) out["padding-top"] = out["padding-bottom"] = String(y)
 }
 
-/** A Tessera control (`hz:*`), from its recipe in `@mapletechlabs/tessera/style/recipes`. */
+/** A Tessera control (`ts:*`), from its recipe in `@mapletechlabs/tessera/style/recipes`. */
 function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): Look | undefined {
 	const out: Attrs = {}
 	const kids: Kid[] = []
 	const on = (name: string) => a[name] === "true"
 	// Drawn only from the regular size class, which no widget frame reaches.
 	if (on("regularOnly")) return { tag: "div", attrs: { hidden: "1" }, kids, wraps: true }
-	if (tag === "hz:stack") {
+	if (tag === "ts:stack") {
 		const row = a.axis === "horizontal"
 		Object.assign(out, {
 			axis: row ? "row" : "column",
@@ -279,15 +279,15 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 		if (!row) out.shrink = "1"
 		return { tag: "div", attrs: out, kids, wraps: true }
 	}
-	if (tag === "hz:spacer") return { tag: "div", attrs: { grow: "1" }, kids, wraps: true }
-	if (tag === "hz:divider") {
+	if (tag === "ts:spacer") return { tag: "div", attrs: { grow: "1" }, kids, wraps: true }
+	if (tag === "ts:divider") {
 		const line = box({ grow: "1", height: "1", fill: p.line })
 		if (!a.label) return { tag: "div", attrs: { height: "1", fill: p.line }, kids, wraps: true }
 		Object.assign(out, { axis: "row", align: "center", gap: "12", label: cut(a.label) })
 		kids.push(line, run(a.label, { ...roles.caption, color: p.muted }), line)
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "hz:text") {
+	if (tag === "ts:text") {
 		Object.assign(out, roleOf.get(a.role ?? "body") ?? roles.body, { shrink: "1" })
 		out.weight = on("strong") || a.role === "overline" || a.role === "kbd" ? "500" : "400"
 		out.color = p.tone(a.tone) ?? (a.role === "kbd" ? p.faint : p.text)
@@ -307,7 +307,7 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 		if (on("clamp")) out.lines = "3"
 		return { tag: "div", attrs: out, kids, wraps: !on("truncate") && a.role !== "kbd" }
 	}
-	if (tag === "hz:badge") {
+	if (tag === "ts:badge") {
 		const small = a.size === "small"
 		const large = a.size === "large"
 		const plain = a.style === "plain"
@@ -337,7 +337,7 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 		if (a.title) out.title = cut(a.title)
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "hz:progress") {
+	if (tag === "ts:progress") {
 		const label = a.label ?? ""
 		if (a.style === "spinner") {
 			Object.assign(out, {
@@ -380,7 +380,7 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 		kids.push(box(on("indeterminate") ? { ...track, waiting: "1" } : track))
 		return { tag: "div", attrs: out, kids, wraps: false }
 	}
-	if (tag === "hz:toggle") {
+	if (tag === "ts:toggle") {
 		const checkbox = a.style === "checkbox"
 		const words = box({ axis: "column", gap: "4", grow: "1", shrink: "1" }, [
 			run(a.label ?? "", { ...roles.body, weight: "500", color: p.text, wrap: "1" }),
@@ -414,7 +414,7 @@ function tessera(tag: string, a: Readonly<Attrs>, p: Palette, inRow: boolean): L
 		}
 		return { tag: "button", attrs: out, kids, wraps: true }
 	}
-	if (tag === "hz:button") {
+	if (tag === "ts:button") {
 		const variant = a.variant ?? "primary"
 		const size = buttonSizes.get(a.size ?? "") ?? regular
 		const selected = on("selected")
@@ -650,7 +650,7 @@ function kit(
 	}
 }
 
-const events = ["click", "mouseenter", "mouseleave", "input", "blur", "keydown", "change"]
+const events = ["click", "pointerenter", "pointerleave", "input", "blur", "keydown", "change"]
 
 /** One element of a mod's tree as native attributes. `inside` holds the classes of its ancestors. */
 function appearance(p: Part, scope: Scope, bar: boolean, inside: ReadonlySet<string>, flows: boolean): Look {
@@ -669,7 +669,7 @@ function appearance(p: Part, scope: Scope, bar: boolean, inside: ReadonlySet<str
 	for (const name of inherited)
 		if (out[name] === undefined && scope.attrs[name]) out[name] = scope.attrs[name]
 	if (a.disabled !== undefined) {
-		Object.assign(out, { disabled: "1", opacity: tag.startsWith("hz:") ? "0.5" : "0.48" })
+		Object.assign(out, { disabled: "1", opacity: tag.startsWith("ts:") ? "0.5" : "0.48" })
 		delete out.hover
 		delete out.press
 	} else if (a.loading === "true") {

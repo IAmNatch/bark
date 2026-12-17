@@ -36,6 +36,7 @@ import { ShortcutsSettings, stopListening } from "./settings/Shortcuts.ts"
 import { DRAFT_PAGES, DraftPage, forward, PutBack, SheetSignal, signalsLayer } from "./settings/signals.ts"
 import { settingsPart } from "./settings/part.ts"
 import { palettePart } from "./palette-part.ts"
+import { ariaFlag } from "./aria.ts"
 
 /** Each section's glyph, on a tile of its own colour (`.settings-tile.tile-<tint>`), as in System Settings. */
 const SECTIONS: ReadonlyArray<{
@@ -190,7 +191,7 @@ const Nav = (h: H, browser: BrowserState, section: SettingsSection) => {
 								"aria-label": each.section,
 								title: each.section,
 								id: `settings-tab-${each.section}`,
-								"aria-selected": String(each.section === section),
+								"aria-selected": ariaFlag(each.section === section),
 								"aria-controls": "settings-panel",
 								tabindex: each.section === section ? "0" : "-1",
 							})

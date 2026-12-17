@@ -80,12 +80,18 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 	const sidebarText = (each: SidebarState, pinsOnly = false) => {
 		const keep = (id: TabId, zone: TabZone, folder: FolderId | undefined): SavedTab | undefined => {
 			const open = tabs.get(id)
-			if (open === undefined) return undefined
+			// Another profile's Favorite is not this one's to recover.
+			if (open === undefined || (pinsOnly && open.shared)) return undefined
 			let tab: SavedTab = {
 				url: urlOf(open),
 				zone,
 				title: titleOf(open),
 				favicon: open.favicon,
+			}
+			if (zone === "Favorite" && open.favoriteKey) tab = { ...tab, favoriteKey: open.favoriteKey }
+			if (zone === "Favorite" && open.shared) {
+				tab = { ...tab, sharedFrom: open.shared.from }
+				if (open.shared.returnToToday) tab = { ...tab, returnToToday: true }
 			}
 			if (open.syncId !== undefined) tab = { ...tab, syncId: open.syncId }
 			// The Archive counts how long a Today tab went unseen, across launches too.
@@ -183,6 +189,10 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 		)
 		const preserve = (before: SidebarState) => {
 			if (recovery.pending()) return
+			// Closing a page opened from another profile's Favorite loses no pin of this one's.
+			const pins = new Set(owner.order.flatMap(({ id, zone }) => (zone === "Today" ? [] : [id])))
+			const lost = before.order.filter(({ id, zone }) => zone !== "Today" && !pins.has(id))
+			if (lost.every(({ id }) => tabs.get(id)?.shared)) return
 			recoveryText = sidebarText(before, true)
 			recovery.changed()
 		}
@@ -244,6 +254,9 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 			const pin =
 				entry.pin === undefined ? undefined : { ...entry.pin, landed: entry.pin.landed ?? null }
 			const open = addTab(each, entry.zone, { ...entry, pin }, Infinity)
+			if (entry.favoriteKey) open.favoriteKey = entry.favoriteKey
+			if (entry.sharedFrom)
+				open.shared = { from: entry.sharedFrom, returnToToday: entry.returnToToday ?? false }
 			if (entry.syncId !== undefined) open.syncId = entry.syncId
 			if (entry.lastShown !== undefined) open.lastShown = entry.lastShown
 			// Only Today tabs keep when they were seen; a Favorite or Pinned tab is not seen this launch until

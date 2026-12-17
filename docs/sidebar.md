@@ -64,8 +64,8 @@ are not picked: ⌘-click one to open it.
 
 Shortcuts: ⌘S slides the sidebar away, ⌘D pins or unpins the tab, ⇧⌘C copies its URL (⌥⇧⌘C as a
 Markdown link) and says so in a toast at the page's foot, ⇧⌘2 copies a screenshot of it, ⌘1 to ⌘8 go to the
-tab at that place (⌘9 to the last), and ⌃1 to ⌃9 to the profile at that place. As in Arc and Chrome, ⇧⌘R
-reloads without the cache, ⌘+, ⌘- and ⌘0 zoom, ⌥⌘U views the page’s source and ⌘P prints. ⌘/ (or Help ▸ Keyboard Shortcuts) lists them all, searchable.
+tab at that place (⌘9 to the last), counting other profiles’ Favorites while they are [shared](profiles.md),
+and ⌃1 to ⌃9 to the profile at that place. As in Arc and Chrome, ⇧⌘R reloads without the cache, ⌘+, ⌘- and ⌘0 zoom, ⌥⌘U views the page’s source and ⌘P prints. ⌘/ (or Help ▸ Keyboard Shortcuts) lists them all, searchable.
 
 As in Arc, ⌥⌘↓ and ⌥⌘↑ go to the next and previous tab, ⇧⌘K clears Today, ⌥⌘V opens what the clipboard holds
 in a new tab (a link, or a search for anything else; macOS only for now, as Rune cannot read the clipboard on

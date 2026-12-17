@@ -1,7 +1,7 @@
 # Settings
 
 **Settings…** (⌘, or the Bark menu) opens a sheet over the page with its sections down the side: General
-(default browser, where the address bar goes, the sidebar, off macOS whether the window's buttons show, the search engine, how long Today tabs wait for the Archive, [Memory Saver](address-bar.md), whether ⌘Q
+(default browser, where the address bar goes, the sidebar, whether profiles [share Favorites](profiles.md), off macOS whether the window's buttons show, the search engine, how long Today tabs wait for the Archive, [Memory Saver](address-bar.md), whether ⌘Q
 asks before quitting, import from Arc and from Chrome and its kind), Appearance (light, dark or auto, window
 opacity, whether sites are darkened in Dark appearance ([Dark Mode](site-controls.md), where Chromium draws
 pages), edit theme, on macOS the app icon, the active profile's theme and importing themes from Arc), Profiles (rename, switch, and

@@ -221,8 +221,8 @@ const Bucket = (h: H) =>
 	h.button
 		.class("dl-bucket")
 		.attrs({ "aria-label": "Downloads", title: "Downloads" })
-		.on("mouseenter", DownloadsMessage.EnteredCard())
-		.on("mouseleave", DownloadsMessage.LeftCard())
+		.on("pointerenter", DownloadsMessage.EnteredCard())
+		.on("pointerleave", DownloadsMessage.LeftCard())
 		.on("click", DownloadsMessage.ClickedBucket())
 		.children(Icon(h, "downloads"))
 
@@ -328,14 +328,14 @@ const DownloadsNoDeps = DownloadsDef.make({
 			h.div
 				.class(NativeClass.dlOutside)
 				.on("pointerdown", DownloadsMessage.PressedOutside())
-				.on("mouseenter", DownloadsMessage.LeftCard()),
+				.on("pointerenter", DownloadsMessage.LeftCard()),
 			open.anchor !== null && Bucket(h),
 			h.div
 				.class(NativeClass.dlCard, peek ? "peek" : "big")
 				.attr("data-height", peek ? String(peekHeight(shown)) : undefined)
 				.attrs({ role: "dialog", "aria-label": "Downloads" })
-				.on("mouseenter", DownloadsMessage.EnteredCard())
-				.on("mouseleave", DownloadsMessage.LeftCard())
+				.on("pointerenter", DownloadsMessage.EnteredCard())
+				.on("pointerleave", DownloadsMessage.LeftCard())
 				.children(peek ? Peek(h, browser, model.now) : Big(h, browser, model.now)),
 		)
 	},

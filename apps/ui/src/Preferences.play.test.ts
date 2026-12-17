@@ -70,12 +70,12 @@ it("renames a profile with Enter, puts a draft back on Escape and closes on a se
 			yield* shell.state(renamed)
 			const studio = field("Name of Studio")
 			yield* play.type(studio, "Half typed")
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* play.expect(studio).toHaveValue("Studio")
 			yield* play.expect(HtmlLocator.role("dialog", { name: "Settings" })).toExist()
 			expect(shell.sent).toHaveLength(1)
 
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(tags(shell.sent)).toEqual(["RenameProfile", "CloseOverlay"])
 		}),
 	))
@@ -93,7 +93,9 @@ it("saves a draft when typing moves to another profile and when the sheet closes
 			yield* shell.state(twoProfiles)
 			yield* TestHost.settle
 			expect(shell.sent[1]).toEqual({ _tag: "RenameProfile", id: DEFAULT_PROFILE_ID, name: "Home" })
-			yield* play.expect(HtmlLocator.role("dialog", { name: "Settings" })).toHaveAttribute("inert")
+			yield* play
+				.expect(HtmlLocator.role("dialog", { name: "Settings", hidden: true }))
+				.toHaveAttribute("inert")
 			expect(tags(shell.sent)).not.toContain("FinishedOverlayExit")
 			yield* TestClock.adjust(PALETTE_EXIT_MS)
 			expect(tags(shell.sent)).toEqual(["RenameProfile", "RenameProfile", "FinishedOverlayExit"])
@@ -106,8 +108,10 @@ it("saves a typed profile name on blur only once", () =>
 			const { play, shell } = yield* mount
 			yield* shell.state(settingsOn("Profiles"))
 			const name = field("Name of Work")
+			yield* play.focus(name)
 			yield* play.type(name, "Clients")
 			yield* play.blur(name)
+			yield* play.focus(name)
 			yield* play.blur(name)
 			expect(shell.sent).toEqual([{ _tag: "RenameProfile", id: work.id, name: "Clients" }])
 		}),
@@ -212,7 +216,7 @@ it("picks profile icons without closing, saves the name on Enter and drops it on
 			yield* play.keydown(name, "Enter")
 			expect(shell.sent[1]).toEqual({ _tag: "RenameProfile", id: DEFAULT_PROFILE_ID, name: "Home" })
 			yield* play.type(name, "Never mind")
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(tags(shell.sent)).toEqual(["SetProfileIcon", "RenameProfile", "CloseOverlay"])
 
 			yield* shell.state(testBrowser)
@@ -269,10 +273,12 @@ it("edits colours within bounds, pages the themes and closes the theme editor af
 			yield* play.click(button("Graphite"))
 			expect(shell.sent[2]).toEqual({ _tag: "SelectTheme", id: PRESET_THEMES[1]!.id })
 
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(tags(shell.sent).at(-1)).toBe("CloseOverlay")
 			yield* shell.state({ ...editing, overlay: null })
-			yield* play.expect(dialog).toHaveAttribute("inert")
+			yield* play
+				.expect(HtmlLocator.role("dialog", { name: "Edit Theme: Sunset", hidden: true }))
+				.toHaveAttribute("inert")
 			yield* TestClock.adjust(THEME_EDITOR_EXIT_MS)
 			yield* play.expect(dialog).toBeAbsent()
 			expect(tags(shell.sent).at(-1)).toBe("FinishedOverlayExit")
@@ -408,11 +414,11 @@ it("puts a custom template being typed back on Escape from another section, then
 			yield* play.type(field("Custom search address"), "https://search.example/?q=%s")
 			// The template is General's own draft: kept while another section shows, and Escape there puts it back.
 			yield* play.click(HtmlLocator.role("tab", { name: "Privacy" }))
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(shell.sent).toEqual([])
 			yield* play.click(HtmlLocator.role("tab", { name: "General" }))
 			yield* play.expect(field("Custom search address")).toBeAbsent()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(tags(shell.sent)).toEqual(["CloseOverlay"])
 		}),
 	))
@@ -424,12 +430,12 @@ it("clears a store search on Escape only while Extensions shows, and closes from
 			yield* shell.state(settingsOn("Extensions"))
 			const search = field("Search Bark Store")
 			yield* play.type(search, "weather")
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* play.expect(search).toHaveValue("")
 			expect(shell.sent).toEqual([])
 			yield* play.type(search, "weather")
 			yield* play.click(HtmlLocator.role("tab", { name: "Privacy" }))
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			expect(tags(shell.sent)).toEqual(["CloseOverlay"])
 		}),
 	))
@@ -443,7 +449,7 @@ it("keeps the selected privacy options after Escape and only clears them on conf
 			const cookies = HtmlLocator.role("switch", { name: "Cookies and site data" })
 			yield* play.click(cookies)
 			yield* play.click(button("Clear browsing data…"))
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* play.expect(cookies).toHaveAttribute("aria-checked", "false")
 			expect(shell.sent).toEqual([])
 			yield* play.click(button("Clear browsing data…"))

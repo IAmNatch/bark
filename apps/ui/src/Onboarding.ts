@@ -84,6 +84,7 @@ import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 /** One of the three things the Arc step offers. */
 const ArcPart = Schema.Literals(["Tabs", "SignIns", "Extensions"])
@@ -374,7 +375,7 @@ const Heading = (h: H, title: string, detail: string) => [
 const PrimaryButton = (h: H, { action, label }: Primary) =>
 	h.button
 		.class("ob-button primary")
-		.attrs({ type: "button", "aria-disabled": String(action === "Wait") })
+		.attrs({ type: "button", "aria-disabled": ariaFlag(action === "Wait") })
 		.on("click", OnboardingMessage.RequestedPrimaryAction())
 		.children(h.span.children(label), h.kbd.attr("aria-hidden", "true").children("↵"))
 
@@ -415,8 +416,8 @@ const UsageChoice = (h: H, model: OnboardingModel) => {
 				.attrs({
 					type: "button",
 					role: "switch",
-					"aria-checked": String(on),
-					"aria-pressed": String(on),
+					"aria-checked": ariaFlag(on),
+					"aria-pressed": ariaFlag(on),
 				})
 				.on("click", OnboardingMessage.ClickedShareUsage())
 				.on("keydown", enterPresses(OnboardingMessage.PressedEnterOnShareUsage()), {
@@ -480,7 +481,7 @@ const Part = (h: H, { part, glyph, title, meta, on, items }: PartRow) =>
 	h.button
 		.key(part)
 		.class(NativeClass.obPart, `ob-part-${part.toLowerCase()}`)
-		.attrs({ type: "button", "aria-pressed": String(on) })
+		.attrs({ type: "button", "aria-pressed": ariaFlag(on) })
 		.on("click", OnboardingMessage.ClickedArcPart({ part }))
 		.children(
 			h.span.class("ob-part-swatch").children(Icon(h, glyph)),
@@ -626,8 +627,8 @@ const ProfileRow = (
 		.attrs({
 			type: "button",
 			role: "radio",
-			"aria-checked": String(picked),
-			"aria-pressed": String(picked),
+			"aria-checked": ariaFlag(picked),
+			"aria-pressed": ariaFlag(picked),
 		})
 		.on("click", OnboardingMessage.ClickedChromiumProfile({ id: profile.id }))
 		.children(
@@ -658,7 +659,7 @@ const ChromiumPartRow = (
 	h.button
 		.key(options.part)
 		.class(NativeClass.obPart, `ob-part-${options.part.toLowerCase()}`)
-		.attrs({ type: "button", "aria-pressed": String(options.on) })
+		.attrs({ type: "button", "aria-pressed": ariaFlag(options.on) })
 		.on("click", OnboardingMessage.ClickedChromiumPart({ part: options.part }))
 		.children(
 			h.span.class("ob-part-swatch").children(Icon(h, options.glyph)),
@@ -800,7 +801,7 @@ const Swatch = (h: H, theme: Theme, browser: BrowserState) => {
 			title: theme.name,
 			"data-theme": theme.id,
 			"aria-label": theme.name,
-			"aria-pressed": String(theme.id === browser.themeId),
+			"aria-pressed": ariaFlag(theme.id === browser.themeId),
 		})
 		.on("click", OnboardingMessage.ClickedTheme({ id: theme.id }))
 }

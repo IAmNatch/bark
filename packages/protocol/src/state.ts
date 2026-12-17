@@ -328,6 +328,10 @@ export const BrowserState = Schema.Struct({
 	windowTranslucency: WindowTranslucency,
 	/** Whether ⌘Q asks before Bark quits (Settings ▸ General), as Arc and Dia do. */
 	confirmQuit: Schema.Boolean,
+	/** Whether every regular profile shows the others' Favorites too (Settings ▸ General). */
+	shareFavorites: Schema.Boolean,
+	/** The shared grid, every regular profile's Favorites in one order. Missing while sharing is off. */
+	sharedFavoriteOrder: Schema.optionalKey(Schema.Array(TabId)),
 	/** How eagerly background tabs sleep to free memory (Settings ▸ General). */
 	memorySaver: MemorySaver,
 	/** Where the address field searches what is not an address (Settings ▸ General). */

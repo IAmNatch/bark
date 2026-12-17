@@ -33,7 +33,7 @@ it("picks tabs with ⌘- and ⇧-click, and lets them go with Escape and a plain
 			yield* publish
 			yield* app.expect(row(b)).toHaveAttribute("data-picked", false)
 
-			yield* app.keydown("document", "Escape")
+			yield* app.press("Escape")
 			for (const id of [a, b, c, d]) yield* app.expect(row(id)).toHaveAttribute("data-picked", false)
 
 			yield* app.fire(button("c.example"), "click", { meta: true })
@@ -102,7 +102,7 @@ it("opens one menu for the picks: Copy Links, New Folder, Split View and Archive
 			// A split's row draws no picks: they are let go.
 			yield* menuOn("c.example")
 			yield* play.expect(item("Pin Tab")).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 
 			yield* app.fire(button("c.example"), "click", { meta: true })
@@ -334,7 +334,7 @@ it("duplicates and moves picks in their order, splits at most four, and only pic
 				yield* publish
 				yield* menuOn("a.example")
 				expect(menuRows(browser)).toContainEqual(["Open in Split View", false])
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 
 				// Two picks: Duplicate keeps their order at the top of Today.

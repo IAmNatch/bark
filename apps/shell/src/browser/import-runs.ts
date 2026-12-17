@@ -367,7 +367,9 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 			const takenOf = (owner: Profile) => {
 				const known = taken.get(owner)
 				if (known !== undefined) return known
-				const urls = new Set([...tabs.values()].filter((open) => open.profile === owner).map(urlOf))
+				const urls = new Set(
+					[...tabs.values()].filter((open) => open.profile === owner && !open.shared).map(urlOf),
+				)
 				taken.set(owner, urls)
 				return urls
 			}

@@ -33,19 +33,19 @@ it("lays the palette out as its parts say", async () => {
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-item-shortcut")).toBeDefined())
 		const { named, inside } = projected(patches)
 		// 640 wide in the middle of a 1440 by 900 window, 18vh down, with no padding of its own.
-		const sheet = named("palette")[0]?.attrs
+		const sheet = named("ts-sheet-panel")[0]?.attrs
 		expect(sheet).toMatchObject({ width: "640", left: "400", top: "162", radius: "18", maxHeight: "520" })
 		expect(sheet).not.toHaveProperty("padding-left")
-		expect(named("palette-field")[0]?.attrs).toMatchObject({
+		expect(named("ts-searchField")[0]?.attrs).toMatchObject({
 			height: "52",
 			gap: "12",
 			"padding-left": "16",
 			"padding-right": "16",
 		})
-		expect(inside(named("palette-input")[0], "input")?.attrs).toMatchObject({
+		expect(inside(named("ts-searchField-box")[0], "input")?.attrs).toMatchObject({
 			size: "17",
 			weight: "400",
 			caret: "ink-accent",
@@ -54,22 +54,22 @@ it("lays the palette out as its parts say", async () => {
 			placeholderInk: "ink-muted",
 		})
 		// The rule is drawn inside the box, so the web's 2px of padding under it is 3 here.
-		expect(named("palette-results")[0]?.attrs).toMatchObject({
+		expect(named("ts-list")[0]?.attrs).toMatchObject({
 			ruleTop: "ink-line",
 			scrollMargin: "8",
 			"padding-top": "3",
 			"padding-left": "8",
 			"padding-bottom": "8",
 		})
-		expect(named("palette-heading")[0]?.attrs).toMatchObject({
+		expect(named("ts-section-title")[0]?.attrs).toMatchObject({
 			"padding-top": "10",
 			"padding-left": "10",
 			"padding-bottom": "4",
 		})
-		const [lit, plain] = named("palette-row")
+		const [lit, plain] = named("ts-item-control")
 		expect(lit?.attrs).toMatchObject({
-			part: "palette-row",
-			states: "highlighted",
+			part: "ts-item-control",
+			states: "current",
 			height: "40",
 			radius: "9",
 			fill: "ink-accent+ink-palette@0.16",
@@ -78,13 +78,15 @@ it("lays the palette out as its parts say", async () => {
 		expect(plain?.attrs.fill).toBeUndefined()
 		// The title keeps 62% of the row inside its padding and the list's; the detail takes the rest.
 		const title = lit?.children
-			.map((id) => named("palette-title").find((item) => item.id === id))
+			.map((id) => named("ts-item-title").find((item) => item.id === id))
 			.find(Boolean)
 		expect(Number(title?.attrs.maxWidth)).toBeCloseTo((640 - 36) * 0.62)
-		const hints = named("palette-hint").map((item) => item.attrs)
+		const hints = named("ts-item-trailing").map((item) => item.attrs)
 		expect(hints[0]).toMatchObject({ color: "ink-text", size: "12", axis: "row" })
 		expect(hints[1]).toMatchObject({ color: "ink-muted", size: "12" })
-		expect(inside(named("palette-keys")[0], "kbd")?.attrs).toMatchObject({
+		// The lit row's hint is lit too, over the muted tone its words were given.
+		expect(inside(named("ts-item-trailing")[0], "span")?.attrs.color).toBe("ink-text")
+		expect(inside(named("ts-item-shortcut")[0], "kbd")?.attrs).toMatchObject({
 			height: "22",
 			minWidth: "22",
 			radius: "6",

@@ -26,6 +26,7 @@ import { shortcutMatches } from "../shortcut-list.ts"
 import { Group, Page, Row } from "./parts.ts"
 import { settingsPart } from "./part.ts"
 import { palettePart } from "../palette-part.ts"
+import { ariaFlag } from "../aria.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	PressedShortcutSearch: {},
@@ -79,7 +80,7 @@ const ShortcutRowView = (h: H, browser: BrowserState, title: string, id: ActionI
 					.attrs(settingsPart("settings-button", { primary: listening }))
 					.attrs({
 						"aria-label": `${title} shortcut`,
-						"aria-pressed": String(listening),
+						"aria-pressed": ariaFlag(listening),
 					})
 					.on("click", ShortcutsMessage.ClickedRecordShortcut({ id }))
 					.children(listening ? "Type Shortcut…" : keys === null ? "None" : Shortcut(h, keys, mac)),

@@ -1,0 +1,613 @@
+/**
+ * What each `ts:*` tag Bark draws is on an HTML host: its parts, built once, marked as Tessera's web marks
+ * them (`data-ts`, `data-ts-part`, `data-ts-slot`, an option as `data-<name>`), so a host's styles find them
+ * by the same hooks on every platform. Props change attributes and text; the parts raise the tag's events.
+ * Rune styles the hooks (`rune/TesseraStyles.ts`); the play tests read the roles and names they carry.
+ */
+import type { View } from "@effect/ui"
+import type { Html } from "@effect/ui/html"
+import type { UI } from "@mapletechlabs/tessera"
+import * as Revisions from "@mapletechlabs/tessera/native/revisions"
+import { Schema } from "effect"
+import { extensions } from "./extensions.ts"
+
+/** A listener on one of a primitive's parts: the host's payload in, whether it dispatched. */
+export type Listener = (payload: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
+
+export interface Events {
+	readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>
+	readonly dispatch: (
+		event: string,
+		handler: View.Handler<unknown, any>,
+		payload: unknown,
+		onMessage?: (options: View.EventOptions) => void,
+	) => boolean
+}
+
+/** One `ts:*` element: its outer node, the node its children go in, and how it applies a prop. */
+export interface Primitive<N> {
+	readonly key: string
+	readonly outer: N
+	readonly content: N
+	readonly set: (name: string, value: unknown) => void
+	events: Events | undefined
+	/** The slot it is, for the primitive it goes in (`ts:slot`'s `name`). */
+	readonly slot?: string
+	/** The row key it carries (`key`), for a list's `scrollTo({ key })`. */
+	rowKey?: string
+	/** Places a child itself, where its slot goes; false leaves it to the content node. */
+	readonly place?: (child: N, ref: N | undefined, slot: string | undefined) => boolean
+	/** The part focus and selection go to (a field's input). */
+	readonly focus?: N
+	/** After a patch changed anything: work out what depends on other primitives (a field's listbox). */
+	readonly sync?: () => void
+	readonly scrollTo?: (to: UI.ScrollTarget) => void
+	/** Whether a listbox list (`role` `listbox`), and its content's id. */
+	readonly listbox?: () => string | undefined
+	/** A listbox row that is current: its option's id. */
+	readonly currentOption?: () => string | undefined
+	readonly dispose?: () => void
+}
+
+/** What a primitive builds with: the inner host's node operations, and the wrapper's shared state. */
+export interface Kit<N> {
+	readonly el: (tag: string, attrs?: Readonly<Record<string, string | undefined>>) => N
+	readonly text: (value: string) => N
+	readonly setText: (node: N, value: string) => void
+	readonly attr: (node: N, name: string, value: string | undefined) => void
+	readonly prop: (node: N, name: string, value: unknown) => void
+	readonly append: (parent: N, child: N, ref?: N) => void
+	readonly remove: (node: N) => void
+	readonly on: (
+		node: N,
+		listeners: Readonly<Record<string, Listener>>,
+		options?: Readonly<Record<string, View.EventOptions>>,
+	) => void
+	readonly fire: (
+		primitive: Primitive<N>,
+		event: string,
+		payload?: unknown,
+		onMessage?: (options: View.EventOptions) => void,
+	) => boolean
+	/** Runs once the patch is committed: a command on a part the patch made (scrolling a row into view). */
+	readonly later: (run: () => void) => void
+	readonly html: Html.Host["Service"]
+	readonly element: (node: N) => globalThis.Element
+	/** Whether the pointer is somewhere new: a row moving under a still pointer is not hovered. */
+	readonly moved: (at: { readonly x: number; readonly y: number }) => boolean
+	readonly id: (prefix: string) => string
+	readonly ancestors: (node: N) => Iterable<N>
+	readonly primitives: () => Iterable<Primitive<N>>
+	readonly primitiveOf: (node: N) => Primitive<N> | undefined
+}
+
+type Make = <N>(kit: Kit<N>, key: string, props: Readonly<Record<string, unknown>>) => Primitive<N>
+
+const textOf = (value: unknown) => (typeof value === "string" ? value : "")
+
+const flag = <N>(kit: Kit<N>, node: N, name: string, value: unknown) =>
+	kit.attr(node, `data-${name}`, value === true ? "" : undefined)
+
+const option = <N>(kit: Kit<N>, node: N, name: string, value: unknown) =>
+	kit.attr(node, `data-${name}`, typeof value === "string" ? value : undefined)
+
+/** A Bark glyph, drawn by the host from its class (`Icon.ts`). */
+export const glyph = <N>(kit: Kit<N>, name: string, part?: string) =>
+	kit.el("span", { class: `icon icon-${name}`, "aria-hidden": "true", "data-ts-part": part })
+
+/** Tessera's icon names that Bark draws under a name of its own. */
+const GLYPHS = new Map([
+	["arrow-left", "back"],
+	["maximize", "expand"],
+])
+
+// BOUNDARY: a host's event payloads, plain data from Rune or the test host; each listener decodes its own.
+const KeyPayload = Schema.Struct({
+	key: Schema.String,
+	ctrl: Schema.Boolean,
+	alt: Schema.Boolean,
+	shift: Schema.Boolean,
+	meta: Schema.Boolean,
+	composing: Schema.optional(Schema.Boolean),
+	selectionStart: Schema.optional(Schema.NullOr(Schema.Finite)),
+	selectionEnd: Schema.optional(Schema.NullOr(Schema.Finite)),
+})
+const decodeKey = Schema.decodeUnknownOption(KeyPayload)
+const decodeValue = Schema.decodeUnknownOption(
+	Schema.Struct({ value: Schema.String, inputType: Schema.optional(Schema.String) }),
+)
+const decodePoint = Schema.decodeUnknownOption(Schema.Struct({ x: Schema.Finite, y: Schema.Finite }))
+
+/** `ctrl+alt+shift+meta+key`, in the order Tessera's `KeyChord` reads. */
+export const chordOf = (key: typeof KeyPayload.Type) =>
+	`${key.ctrl ? "ctrl+" : ""}${key.alt ? "alt+" : ""}${key.shift ? "shift+" : ""}${key.meta ? "meta+" : ""}${key.key}`
+
+/** The keys a shortcut shows, one cap each: `Ctrl+Shift+T` by its words, `⌘⇧T` by its glyphs. */
+const capsOf = (shortcut: string) => (shortcut.includes("+") ? shortcut.split("+") : Array.from(shortcut))
+
+/** A modal over the page: a scrim that dismisses it, and the panel its children go in. */
+const sheet: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key })
+	const backdrop = kit.el("div", { "data-ts-part": "backdrop" })
+	const panel = kit.el("div", { "data-ts-part": "panel", role: "dialog", inert: "" })
+	kit.append(outer, backdrop)
+	kit.append(outer, panel)
+	// Closed, it stays drawn and inert, so opening only turns it on; just closed, it is `leaving` while the
+	// host plays its exit.
+	let open = false
+	let leaving = false
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: panel,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "open") {
+				const next = value === true
+				leaving = next ? false : open || leaving
+				open = next
+				kit.attr(outer, "data-states", open ? "open" : leaving ? "leaving" : undefined)
+				kit.attr(panel, "inert", open ? undefined : "")
+			} else if (name === "title") kit.attr(panel, "aria-label", textOf(value) || undefined)
+			else if (name === "persistent" || name === "fill") flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+	kit.on(backdrop, { pointerdown: () => kit.fire(self, "dismiss") })
+	return self
+}
+
+/**
+ * A search field. As a command field (`style` `bare`) it is the combobox of the listbox beside it, names
+ * its current row, and gives the screen the keys it asks for before its own handling: Tab or → at the end
+ * accepting the `completion`, Backspace on an empty field clearing the `token`, Return submitting.
+ */
+const searchField: Make = (kit, key) => {
+	const outer = kit.el("label", { "data-ts": key })
+	const icon = glyph(kit, "search", "icon")
+	const token = kit.el("span", { "data-ts-part": "token", hidden: "" })
+	const tokenText = kit.text("")
+	kit.append(token, tokenText)
+	const box = kit.el("span", { "data-ts-part": "box" })
+	// The completion lies over the input in its type: the typed text, unseen, holds the rest's place.
+	const completion = kit.el("span", { "data-ts-part": "completion", "aria-hidden": "true", hidden: "" })
+	const typed = kit.el("span", { "data-ts-part": "typed" })
+	const typedText = kit.text("")
+	const rest = kit.el("span", { "data-ts-part": "rest" })
+	const restText = kit.text("")
+	kit.append(typed, typedText)
+	kit.append(rest, restText)
+	kit.append(completion, typed)
+	kit.append(completion, rest)
+	const input = kit.el("input", {
+		"data-ts-part": "input",
+		type: "text",
+		spellcheck: "false",
+		autocomplete: "off",
+		"aria-label": "Search",
+	})
+	kit.append(box, completion)
+	kit.append(box, input)
+	for (const part of [icon, token, box]) kit.append(outer, part)
+
+	let field = Revisions.initial
+	let placeholder = ""
+	let label: string | undefined
+	let suggestion = ""
+	let keys: ReadonlySet<string> = new Set()
+	let tokened = false
+	const named = () => kit.attr(input, "aria-label", label ?? (placeholder || "Search"))
+	const shown = () => {
+		const offered = suggestion !== ""
+		kit.attr(completion, "hidden", offered ? undefined : "")
+		kit.setText(typedText, field.text)
+		kit.setText(restText, suggestion)
+		kit.attr(input, "data-completion", offered ? suggestion : undefined)
+	}
+	const change = (step: ReturnType<typeof Revisions.edit>) => {
+		field = step.field
+		shown()
+		if (step.change !== undefined) kit.fire(self, "change", { ...step.change })
+	}
+	let combobox: { list: string; option: string | undefined } | undefined
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: outer,
+		focus: input,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "placeholder") {
+				placeholder = textOf(value)
+				kit.attr(input, "placeholder", placeholder)
+				named()
+			} else if (name === "label") {
+				label = typeof value === "string" ? value : undefined
+				named()
+			} else if (name === "value") {
+				const incoming = Revisions.decode(value)
+				if (incoming === undefined) return
+				const step = Revisions.receive(field, incoming)
+				if (step.field.text !== field.text) kit.prop(input, "value", step.field.text)
+				change(step)
+			} else if (name === "completion") {
+				suggestion = textOf(value)
+				shown()
+			} else if (name === "token") {
+				const words = textOf(value)
+				tokened = words !== ""
+				kit.setText(tokenText, words)
+				kit.attr(token, "hidden", words === "" ? "" : undefined)
+				kit.attr(token, "aria-label", words === "" ? undefined : `Searching ${words}`)
+				flag(kit, outer, "tokened", words !== "")
+			} else if (name === "tokenColor")
+				kit.attr(token, "data-color", typeof value === "string" ? value : undefined)
+			else if (name === "keys") {
+				keys = new Set(Array.isArray(value) ? value.filter((each) => typeof each === "string") : [])
+				kit.attr(input, "data-keys", keys.size ? [...keys].join(" ") : undefined)
+			} else if (name === "shortcut") kit.attr(input, "aria-keyshortcuts", textOf(value) || undefined)
+			else option(kit, outer, name, value)
+		},
+		place: (child, ref) => {
+			// Its only children are its slots: what trails it stands at its end.
+			kit.append(outer, child, ref)
+			return true
+		},
+		// Beside a listbox it is its combobox: the listbox under its nearest ancestor that has one.
+		sync: () => {
+			const mine = [...kit.ancestors(outer)]
+			let found: { depth: number; list: Primitive<typeof outer> } | undefined
+			for (const each of kit.primitives()) {
+				if (each.listbox?.() === undefined) continue
+				for (const above of kit.ancestors(each.outer)) {
+					const depth = mine.indexOf(above)
+					if (depth < 0) continue
+					if (found === undefined || depth < found.depth) found = { depth, list: each }
+					break
+				}
+			}
+			const list = found?.list.listbox?.()
+			let current: string | undefined
+			if (found !== undefined)
+				for (const each of kit.primitives()) {
+					const row = each.currentOption?.()
+					if (row === undefined) continue
+					for (const above of kit.ancestors(each.outer))
+						if (above === found.list.outer) {
+							current = row
+							break
+						}
+					if (current !== undefined) break
+				}
+			if (combobox?.list === list && combobox?.option === current) return
+			combobox = list === undefined ? undefined : { list, option: current }
+			kit.attr(input, "role", list === undefined ? undefined : "combobox")
+			kit.attr(input, "aria-controls", list)
+			kit.attr(input, "aria-expanded", list === undefined ? undefined : "true")
+			kit.attr(input, "aria-autocomplete", list === undefined ? undefined : "list")
+			kit.attr(input, "aria-activedescendant", current)
+		},
+	}
+	kit.on(
+		input,
+		{
+			input: (payload) => {
+				const typedValue = decodeValue(payload)
+				if (typedValue._tag === "None") return false
+				// The host keeps what it was last given: this is what the field holds now.
+				const { value, inputType } = typedValue.value
+				kit.prop(input, "value", value)
+				change(
+					Revisions.edit(
+						field,
+						value,
+						inputType === undefined ? undefined : inputType.startsWith("insert"),
+					),
+				)
+				return true
+			},
+			keydown: (payload, onMessage) => {
+				const decoded = decodeKey(payload)
+				if (decoded._tag === "None") return false
+				const pressed = decoded.value
+				if (pressed.composing === true) return false
+				// A key the field gives the screen is the screen's, in place of the field's own handling: its
+				// default goes, whatever the screen's handler asked of the event.
+				const taken =
+					onMessage === undefined
+						? undefined
+						: (options: View.EventOptions) => onMessage({ ...options, preventDefault: true })
+				const chord = chordOf(pressed)
+				if (keys.has(chord)) return kit.fire(self, "key", { chord }, taken)
+				const plain = !pressed.shift && !pressed.ctrl && !pressed.alt && !pressed.meta
+				const end = field.text.length
+				const atEnd = (pressed.selectionStart ?? end) === end && (pressed.selectionEnd ?? end) === end
+				if (
+					suggestion !== "" &&
+					plain &&
+					(pressed.key === "Tab" || (pressed.key === "ArrowRight" && atEnd))
+				)
+					return kit.fire(self, "accept", {}, taken)
+				if (
+					tokened &&
+					pressed.key === "Backspace" &&
+					field.text === "" &&
+					(pressed.selectionEnd ?? 0) === 0
+				)
+					return kit.fire(self, "clearToken", {}, taken)
+				if (pressed.key === "Enter")
+					return kit.fire(self, "submit", { ...Revisions.current(field) }, taken)
+				return false
+			},
+		},
+		{ keydown: { preventDefault: true } },
+	)
+	return self
+}
+
+/** A list; as a `listbox`, the options a field drives. */
+const list: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key })
+	// Where `scrollTo({ to: "start" })` goes: before every row.
+	const start = kit.el("span", { "data-ts-part": "start", "aria-hidden": "true" })
+	kit.append(outer, start)
+	let listbox: string | undefined
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "label") kit.attr(outer, "aria-label", textOf(value) || undefined)
+			else if (name === "role") {
+				listbox = value === "listbox" ? kit.id("ts-listbox") : undefined
+				kit.attr(outer, "role", value === "listbox" ? "listbox" : undefined)
+				kit.attr(outer, "id", listbox)
+				option(kit, outer, name, value)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+		listbox: () => listbox,
+		scrollTo: (to) => {
+			if ("to" in to && to.to === "start")
+				kit.html.scrollIntoView(kit.element(start), { block: "start" })
+			else if ("key" in to)
+				for (const each of kit.primitives()) {
+					if (each.rowKey !== to.key) continue
+					for (const above of kit.ancestors(each.outer))
+						if (above === outer) {
+							kit.html.scrollIntoView(kit.element(each.outer), {
+								block: to.center === true ? "center" : "nearest",
+							})
+							return
+						}
+				}
+		},
+	}
+	return self
+}
+
+/**
+ * A row: its leading slot, title, detail on the title's line, its trailing slot and its shortcut's key
+ * caps. In a listbox it is an option; `current` is the keyboard's row, kept in view.
+ */
+const item: Make = (kit, key) => {
+	const outer = kit.el("div", { "data-ts": key })
+	const id = kit.id("ts-option")
+	const control = kit.el("div", { "data-ts-part": "control", id })
+	const title = kit.el("span", { "data-ts-part": "title" })
+	const titleText = kit.text("")
+	const detail = kit.el("span", { "data-ts-part": "detail" })
+	const detailText = kit.text("")
+	kit.append(title, titleText)
+	kit.append(detail, detailText)
+	kit.append(control, title)
+	kit.append(control, detail)
+	kit.append(outer, control)
+	let shortcut: typeof outer | undefined
+	let current = false
+	let isOption = false
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: control,
+		// The row's box is its control: where it is clicked, measured and focused.
+		focus: control,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "title") kit.setText(titleText, textOf(value))
+			else if (name === "detail") kit.setText(detailText, textOf(value))
+			else if (name === "current") {
+				const next = value === true
+				if (next && !current)
+					kit.later(() => kit.html.scrollIntoView(kit.element(control), { block: "nearest" }))
+				current = next
+				flag(kit, outer, "current", next)
+				if (isOption) kit.attr(control, "aria-selected", current ? "true" : "false")
+			} else if (name === "shortcut") {
+				if (shortcut !== undefined) kit.remove(shortcut)
+				shortcut = undefined
+				const words = textOf(value)
+				if (words === "") return
+				shortcut = kit.el("span", { "data-ts-part": "shortcut", "aria-label": words })
+				for (const cap of capsOf(words)) {
+					const kbd = kit.el("kbd")
+					kit.append(kbd, kit.text(cap))
+					kit.append(shortcut, kbd)
+				}
+				kit.append(control, shortcut)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else if (typeof value === "string") option(kit, outer, name, value)
+		},
+		place: (child, ref, slot) => {
+			if (slot === "leading") kit.append(control, child, title)
+			else if (slot === "trailing" && shortcut !== undefined) kit.append(control, child, shortcut)
+			else kit.append(control, child, ref)
+			return true
+		},
+		// In a listbox (the nearest list above it) it is an option, selected while current.
+		sync: () => {
+			let inListbox = false
+			for (const above of kit.ancestors(outer)) {
+				const owner = kit.primitiveOf(above)
+				if (owner?.key !== "list") continue
+				inListbox = owner.listbox?.() !== undefined
+				break
+			}
+			if (inListbox === isOption) return
+			isOption = inListbox
+			kit.attr(control, "role", isOption ? "option" : undefined)
+			kit.attr(control, "aria-selected", isOption ? (current ? "true" : "false") : undefined)
+		},
+		currentOption: () => (isOption && current ? id : undefined),
+	}
+	kit.on(control, {
+		click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage),
+		pointerenter: (payload) => {
+			const at = decodePoint(payload)
+			return at._tag === "Some" && kit.moved(at.value) && kit.fire(self, "hover")
+		},
+	})
+	return self
+}
+
+/** A titled group of rows. */
+const section: Make = (kit, key) => {
+	const outer = kit.el("section", { "data-ts": key })
+	const title = kit.el("h2", { "data-ts-part": "title" })
+	const titleText = kit.text("")
+	kit.append(title, titleText)
+	const content = kit.el("div", { "data-ts-part": "content", role: "group" })
+	kit.append(outer, title)
+	kit.append(outer, content)
+	return {
+		key,
+		outer,
+		content,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "title") {
+				kit.setText(titleText, textOf(value))
+				kit.attr(content, "aria-label", textOf(value) || undefined)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+}
+
+/** Text, or a layout box: its options as hooks, its children inside it. */
+const box =
+	(tag: string): Make =>
+	(kit, key) => {
+		const outer = kit.el(tag, { "data-ts": key })
+		return {
+			key,
+			outer,
+			content: outer,
+			events: undefined,
+			set: (name, value) => {
+				if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+				else option(kit, outer, name, value)
+			},
+		}
+	}
+
+/** A button: its icon, then its label, which names it either way. */
+const button: Make = (kit, key) => {
+	const outer = kit.el("button", { "data-ts": key, type: "button" })
+	const label = kit.text("")
+	let icon: typeof outer | undefined
+	let words = ""
+	let iconOnly = false
+	const drawn = () => kit.setText(label, iconOnly ? "" : words)
+	kit.append(outer, label)
+	const self: Primitive<typeof outer> = {
+		key,
+		outer,
+		content: outer,
+		focus: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "label") {
+				words = textOf(value)
+				kit.attr(outer, "aria-label", words || undefined)
+				kit.attr(outer, "title", words || undefined)
+				drawn()
+			} else if (name === "icon") {
+				if (icon !== undefined) kit.remove(icon)
+				icon = typeof value === "string" ? glyph(kit, GLYPHS.get(value) ?? value, "icon") : undefined
+				if (icon !== undefined) kit.append(outer, icon, label)
+			} else if (name === "iconOnly") {
+				iconOnly = value === true
+				flag(kit, outer, name, value)
+				drawn()
+			} else if (name === "disabled") {
+				kit.attr(outer, "disabled", value === true ? "" : undefined)
+				flag(kit, outer, name, value)
+			} else if (typeof value === "boolean" || value === undefined) flag(kit, outer, name, value)
+			else option(kit, outer, name, value)
+		},
+	}
+	kit.on(outer, { click: (_payload, onMessage) => kit.fire(self, "press", {}, onMessage) })
+	return self
+}
+
+/** A named slot: content a primitive places where that slot goes. */
+const slot: Make = (kit, key, props) => {
+	const name = textOf(props.name)
+	const outer = kit.el("div", { "data-ts": key, "data-ts-slot": name })
+	return { key, outer, content: outer, slot: name, events: undefined, set: () => {} }
+}
+
+/**
+ * A platform extension: one Bark draws (`extensions.ts`) by its `args`, else its fallback slot. The fallback
+ * of one Bark draws waits unseen.
+ */
+const ext: Make = (kit, key, props) => {
+	const drawing = extensions.get(textOf(props.ext))?.create(kit)
+	const outer = drawing?.node ?? kit.el("div", { "data-ts": key })
+	const unseen = kit.el("div", { hidden: "" })
+	if (drawing !== undefined) kit.append(outer, unseen)
+	return {
+		key,
+		outer,
+		content: outer,
+		events: undefined,
+		set: (name, value) => {
+			if (name === "args") drawing?.set(value)
+		},
+		place: (child, ref, name) => {
+			if (drawing !== undefined && name === "fallback") kit.append(unseen, child)
+			else kit.append(outer, child, ref)
+			return true
+		},
+	}
+}
+
+const makers = new Map<string, Make>(
+	Object.entries({
+		sheet,
+		searchField,
+		list,
+		item,
+		section,
+		text: box("span"),
+		stack: box("div"),
+		scroll: box("div"),
+		spacer: box("span"),
+		button,
+		slot,
+		ext,
+	}),
+)
+
+/** The tags Bark draws: a screen naming another fails as it mounts, never drawing a part of it. */
+export const drawn: ReadonlyArray<string> = [...makers.keys()]
+
+export const create = <N>(kit: Kit<N>, tag: string, props: Readonly<Record<string, unknown>>) => {
+	const key = tag.slice("ts:".length)
+	const make = makers.get(key)
+	if (make === undefined)
+		throw new Error(`Bark draws no ${tag}: it draws ${drawn.map((each) => `ts:${each}`).join(", ")}`)
+	return make(kit, key, props)
+}

@@ -22,7 +22,7 @@ it("shows a pinned tab away from its page, takes it back from its icon, and clos
 				return found!.id
 			})
 			capture("pinned-away")
-			expect(shell.input({ id: home, kind: "mouseenter" })).toBe(true)
+			expect(shell.input({ id: home, kind: "pointerenter" })).toBe(true)
 			yield* waitForPatch(() => {
 				expect([...shell.nodes.values()].some((n) => n.text === "Back to Pinned URL")).toBe(true)
 				expect(labelled("Close second.example and Keep It Pinned")).toBeUndefined()

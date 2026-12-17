@@ -364,7 +364,7 @@ it("sends the palette as a dialog with a list of named options and the field's h
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-item-shortcut")).toBeDefined())
 		const { role, labelled, get, all } = projected(patches)
 		expect(role("dialog").map((item) => item.attrs.label)).toEqual(["Command Bar"])
 		// The sheet takes focus and clicks: neither makes it a button.
@@ -394,7 +394,7 @@ it("renames a control when the words inside it change, and moves the highlight w
 		overlay: { _tag: "Palette", mode: "NewTab" },
 	})
 	try {
-		await waitFor(() => expect(doc.find("palette-keys")).toBeDefined())
+		await waitFor(() => expect(doc.find("ts-item-shortcut")).toBeDefined())
 		const before = projected(patches)
 		const field = before.labelled("Search or enter URL")!
 		const first = before.get(Number(field.attrs.active))!

@@ -1,16 +1,16 @@
 import { HtmlPlay, TestGlobalEvents } from "@effect/ui/html/testing"
 import { TestClock } from "effect/testing"
 import { Overlay } from "./Overlay.ts"
-import { TestHost } from "@effect/ui/testing"
+import type { TestHost } from "@effect/ui/testing"
 import { Effect, Layer, type Scope } from "effect"
 import { IntroSound } from "./IntroSound.ts"
+import { tesseraTestHost } from "./tessera/test-host.ts"
 import { TestHtmlHost, TestShell, testShell } from "./test-shell.ts"
 
 /** The test host for both documents. `flush` is when a render runs among the scheduler's work (`TestHost.Flush`). */
 export const overlayHostWith = (flush?: TestHost.Flush) =>
 	Layer.mergeAll(
-		TestHost.layer({ flush }),
-		TestHtmlHost,
+		tesseraTestHost(flush).pipe(Layer.provideMerge(TestHtmlHost)),
 		Layer.succeed(IntroSound, { play: Effect.void, fade: Effect.void }),
 	)
 

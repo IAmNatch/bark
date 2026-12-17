@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest"
 import { WaitForExit } from "./overlay-exit.ts"
 import { PaletteNoDeps } from "./Palette.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
+import { tesseraTestHost } from "./tessera/test-host.ts"
 import { testShell, testBrowser } from "./test-shell.ts"
 
 const tab = (id: string, title: string, url: string): Tab => ({
@@ -169,7 +170,7 @@ const typeInto = ({ history, edits }: Case) => {
 				return yield* Effect.fail(`edit ${at} (${JSON.stringify(edit)}) replaced the field`)
 			}
 			const shown = now._tag === "Element" ? now.props.value : undefined
-			if (shown !== typed || root.model()?.query !== typed) {
+			if (shown !== typed || root.model()?.query.text !== typed) {
 				return yield* Effect.fail(
 					`edit ${at} (${JSON.stringify(edit)}) left ${JSON.stringify(shown)}, not ${JSON.stringify(typed)}`,
 				)
@@ -179,9 +180,11 @@ const typeInto = ({ history, edits }: Case) => {
 	}).pipe(
 		Effect.scoped,
 		Effect.provide(
-			Layer.mergeAll(TestHost.layer(), TestHtmlHost, WaitForExit.layer, SendShellCommand.layer).pipe(
-				Layer.provideMerge(testShell()),
-			),
+			Layer.mergeAll(
+				tesseraTestHost().pipe(Layer.provideMerge(TestHtmlHost)),
+				WaitForExit.layer,
+				SendShellCommand.layer,
+			).pipe(Layer.provideMerge(testShell())),
 		),
 	)
 }

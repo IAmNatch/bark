@@ -35,6 +35,7 @@ import { finishExit, MENU_EXIT_MS, silent, waitForExit, WaitForExit } from "./ov
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 const MenuMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -87,14 +88,14 @@ const Row = (h: H, row: MenuEntry, level: number, index: number, cursor: MenuCur
 			.ref(MenuRow.at(rowKey(level, index)))
 			.class(NativeClass.barkMenuRow, highlighted && "highlighted")
 			.attrs({ role: checked === null ? "menuitem" : "menuitemradio", tabindex: "-1" })
-		const marked = checked === null ? button : button.attr("aria-checked", String(checked))
+		const marked = checked === null ? button : button.attr("aria-checked", ariaFlag(checked))
 		const opening = submenu
-			? marked.attrs({ "aria-haspopup": "menu", "aria-expanded": String(highlighted) })
+			? marked.attrs({ "aria-haspopup": "menu", "aria-expanded": ariaFlag(highlighted) })
 			: marked
 		return opening
 			.disabled(!enabled)
-			.on("mouseenter", MenuMessage.HoveredRow({ level, index }))
-			.on("mouseleave", MenuMessage.LeftRow({ level }))
+			.on("pointerenter", MenuMessage.HoveredRow({ level, index }))
+			.on("pointerleave", MenuMessage.LeftRow({ level }))
 			.on("click", MenuMessage.ClickedRow({ level, index }))
 			.children(
 				h.span.class("bark-menu-check").children(checked === true && Icon(h, "check")),

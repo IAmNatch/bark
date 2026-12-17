@@ -36,7 +36,7 @@ it("protects the default profile and restores it only after confirming deletion 
 				yield* play.click(button("More for " + original.name))
 				yield* publish
 				yield* play.expect(remove).toBeDisabled()
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* TestClock.adjust(MENU_EXIT_MS)
 				const request = Effect.gen(function* () {
@@ -178,7 +178,7 @@ it("moves the address bar and keeps Memory Saver and quit preferences after reop
 					memorySaver: "Maximum",
 					confirmQuit: false,
 				})
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* TestClock.adjust(PALETTE_EXIT_MS)
 				browser.runUserAction("ShowSettings", "Ui")
@@ -264,7 +264,7 @@ it("uses the saved custom engine for an encoded palette search", () =>
 			yield* publish
 			expect(browser.state().searchEngine).toEqual({ _tag: "Custom", template })
 			yield* play.expect(button("Saved")).toBeDisabled()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			yield* TestClock.adjust(PALETTE_EXIT_MS)
 			yield* app.click(button("New Tab"))
@@ -301,7 +301,7 @@ it("adds a keyword in Settings that searches its site from the palette, and keep
 					{ name: "Bugs", keyword: "bug", template: "https://bugs.example/?q=%s", color: null },
 				])
 				yield* play.expect(button("Remove bug")).toExist()
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* TestClock.adjust(PALETTE_EXIT_MS)
 				yield* app.click(button("New Tab"))

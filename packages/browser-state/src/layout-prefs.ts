@@ -23,6 +23,10 @@ export interface LayoutPrefs {
 	readonly windowOpacity: number
 	/** Whether ⌘Q asks before quitting (Settings ▸ General). */
 	readonly confirmQuit: boolean
+	/** Whether every regular profile shows the others' Favorites too (Settings ▸ General). */
+	readonly shareFavorites: boolean
+	/** The shared grid's order, as `favoriteKey`s. Kept while sharing is off, for when it is on again. */
+	readonly favoriteOrder?: ReadonlyArray<string>
 	/** How eagerly background tabs sleep to free memory (Settings ▸ General). */
 	readonly memorySaver: MemorySaver
 	/** Include beta releases in automatic and manual updates (Settings ▸ About). */
@@ -69,12 +73,18 @@ export const keptSearchEngine = (engine: SearchEngine): SearchEngine | undefined
 	return { _tag: "Custom", template: engine.template.trim() }
 }
 
+const sameOrder = (a: ReadonlyArray<string> | undefined, b: ReadonlyArray<string> | undefined) =>
+	a === b ||
+	(a !== undefined && b !== undefined && a.length === b.length && a.every((each, i) => each === b[i]))
+
 const same = (a: LayoutPrefs, b: LayoutPrefs) =>
 	a.sidebarWidth === b.sidebarWidth &&
 	a.sidebarVisible === b.sidebarVisible &&
 	a.addressBar === b.addressBar &&
 	a.windowOpacity === b.windowOpacity &&
 	a.confirmQuit === b.confirmQuit &&
+	a.shareFavorites === b.shareFavorites &&
+	sameOrder(a.favoriteOrder, b.favoriteOrder) &&
 	a.memorySaver === b.memorySaver &&
 	a.betaUpdates === b.betaUpdates &&
 	sameSearchEngine(a.searchEngine, b.searchEngine) &&

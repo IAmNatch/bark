@@ -31,6 +31,7 @@ import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { titleOf } from "./tabs.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 /** The keys the card takes from its search field: the arrows move the light, Enter opens, Escape closes. */
 const PreviewKey = Schema.Literals(["ArrowDown", "ArrowUp", "Enter", "Escape"])
@@ -129,11 +130,11 @@ const PreviewRow = (h: H, tab: Tab, at: number, highlighted: boolean) =>
 		.attrs({
 			id: `fp-row-${at}`,
 			role: "option",
-			"aria-selected": String(highlighted),
+			"aria-selected": ariaFlag(highlighted),
 			title: tab.url,
 			tabindex: "-1",
 		})
-		.on("mouseenter", ({ x, y }) => FolderPreviewMessage.HoveredRow({ index: at, at: { x, y } }))
+		.on("pointerenter", ({ x, y }) => FolderPreviewMessage.HoveredRow({ index: at, at: { x, y } }))
 		.on("click", FolderPreviewMessage.ClickedRow({ id: tab.id }))
 		.children(Favicon(h, tab), h.span.class("fp-title").children(titleOf(tab)))
 
@@ -274,12 +275,12 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 			h.div
 				.class("fp-outside")
 				.on("pointerdown", FolderPreviewMessage.PressedOutside())
-				.on("mouseenter", FolderPreviewMessage.LeftPreview()),
+				.on("pointerenter", FolderPreviewMessage.LeftPreview()),
 			h.button
 				.class("fp-anchor")
 				.attrs({ "aria-label": `Open ${name}`, tabindex: "-1" })
-				.on("mouseenter", FolderPreviewMessage.EnteredPreview())
-				.on("mouseleave", FolderPreviewMessage.LeftPreview())
+				.on("pointerenter", FolderPreviewMessage.EnteredPreview())
+				.on("pointerleave", FolderPreviewMessage.LeftPreview())
 				.on("click", FolderPreviewMessage.ClickedFolder())
 				.on("contextmenu", ({ x, y }) => FolderPreviewMessage.RightClickedFolder({ x, y }), {
 					preventDefault: true,
@@ -288,8 +289,8 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 				.class(NativeClass.folderPreview)
 				.attrs({ role: "dialog", "aria-label": name, "data-rows": String(rows.length) })
 				.attr("inert", leaving ? "" : undefined)
-				.on("mouseenter", FolderPreviewMessage.EnteredCard())
-				.on("mouseleave", FolderPreviewMessage.LeftPreview())
+				.on("pointerenter", FolderPreviewMessage.EnteredCard())
+				.on("pointerleave", FolderPreviewMessage.LeftPreview())
 				.children(
 					h.div.class("fp-search").children(
 						Icon(h, "search"),

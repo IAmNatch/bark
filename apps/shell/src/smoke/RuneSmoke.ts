@@ -455,7 +455,9 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			Effect.gen(function* () {
 				browser.run(ShellCommand.cases.CloseOverlay.make({}))
 				yield* until(
-					() => browser.state().overlay === null && overlay.find("palette-input") === undefined,
+					() =>
+						browser.state().overlay === null &&
+						overlay.find("ts-searchField-input") === undefined,
 				)
 			})
 		const shortcut = (key: string, code: number, modifiers = "⌘") =>
@@ -515,7 +517,7 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			if (focused?.id !== String(field) && !(focused?.role === "AXStaticText" && focused.selected))
 				throw new Error("Neither the palette's field nor its highlighted row is focused")
 			now.part(surface, overlay.find("Results"), { role: "AXList", name: "Results" })
-			if (!nameOf(now.part(surface, overlay.find("palette-row"), { role: "AXStaticText" })))
+			if (!nameOf(now.part(surface, overlay.find("ts-item-control"), { role: "AXStaticText" })))
 				throw new Error("A palette row has no name")
 		})
 		yield* act(field, "value", "ax.test")
@@ -719,6 +721,14 @@ const attach = (launch: SmokeLaunch): SmokeProbe => {
 			yield* checkEarlyPopup(opener.url())
 		}
 		browser.run({ _tag: "MoveTab", id: moved, zone: "Pinned", index: 0 })
+		// A pinned tab's link to another site floats in Peek: the move lands before the click does.
+		yield* until(() => {
+			const state = browser.state()
+			return (
+				state.activeTabId === moved &&
+				state.tabs.some((tab) => tab.id === moved && tab.zone === "Pinned")
+			)
+		})
 		const elsewhere = opener.url().replace("//127.0.0.1:", "//localhost:")
 		yield* opener.run(
 			`(()=>{const a=document.createElement("a");a.href=${JSON.stringify(elsewhere)};a.target="_blank";document.body.appendChild(a);a.click();return true})()`,

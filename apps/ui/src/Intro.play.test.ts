@@ -19,7 +19,7 @@ it("applies the privacy choice before theme selection and waits for the window t
 				arcImport: { _tag: "NotFound" },
 				chromiumImport: { _tag: "Ready", profiles: [] },
 			})
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			const usage = HtmlLocator.role("switch", { name: /^Share anonymous usage/ })
 			yield* play.click(usage)
 			yield* play.expect(usage).toHaveAttribute("aria-checked", "false")
@@ -50,7 +50,7 @@ it("skips a replay without entering onboarding or closing a later palette", () =
 			yield* TestHost.settle
 			yield* shell.state({ ...testBrowser, overlay: { _tag: "Intro", onboarding: false } })
 			yield* play.expect(phase("Building")).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* shell.state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
 			yield* TestHost.settle
 			yield* TestClock.adjust("4 seconds")

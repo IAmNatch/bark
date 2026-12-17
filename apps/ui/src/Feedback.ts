@@ -37,6 +37,7 @@ import {
 import { NativeClass } from "./native-contract.ts"
 import { settingsPart } from "./settings/part.ts"
 import { palettePart } from "./palette-part.ts"
+import { ariaFlag } from "./aria.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -120,7 +121,7 @@ const Kinds = (h: H, selected: FeedbackKind, disabled: boolean) =>
 					.attrs({
 						type: "button",
 						role: "radio",
-						"aria-checked": String(kind === selected),
+						"aria-checked": ariaFlag(kind === selected),
 						disabled: disabled ? "" : undefined,
 					})
 					.on("click", FeedbackMessage.PickedKind({ kind }))
@@ -138,7 +139,7 @@ const Check = (
 ) =>
 	h.button
 		.class("feedback-check", checked && "on")
-		.attrs({ type: "button", role: "checkbox", "aria-checked": String(checked) })
+		.attrs({ type: "button", role: "checkbox", "aria-checked": ariaFlag(checked) })
 		.on("click", message)
 		.children(
 			h.span.class("feedback-box").children(checked && Icon(h, "check")),
@@ -221,7 +222,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", FeedbackMessage.PressedOutside()),
 			h.div
 				.attrs(palettePart("palette", undefined, { sheet: "feedback" }))
-				.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": String(sending) })
+				.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": ariaFlag(sending) })
 				.attr("inert", open ? undefined : "")
 				.children(
 					h.header

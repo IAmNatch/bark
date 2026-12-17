@@ -94,14 +94,15 @@ export const sleepThrough = (ms: number) =>
 export const publish = TestClock.adjust("32 millis").pipe(Effect.andThen(TestHost.settle))
 
 // File-backed operations complete outside TestClock. Advance one frame at a time
-// until the browser or a rendered view observes the reply. Never repeat an input.
+// until the browser or a rendered view observes the reply, then one more so every view has drawn it.
+// Never repeat an input.
 export const publishUntil = (description: string, ready: () => boolean, attempts = 100) =>
 	TestClock.withLive(Effect.sleep(1)).pipe(
 		Effect.andThen(publish),
 		Effect.map(ready),
 		Effect.repeat({ until: Boolean, schedule: Schedule.recurs(attempts) }),
 		Effect.flatMap((done) =>
-			done ? Effect.void : Effect.die(new Error("Timed out waiting for " + description)),
+			done ? publish : Effect.die(new Error("Timed out waiting for " + description)),
 		),
 	)
 

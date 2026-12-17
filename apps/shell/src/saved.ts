@@ -51,6 +51,10 @@ const LayoutJson = Schema.fromJsonString(
 		windowOpacity: Schema.optionalKey(Schema.Finite),
 		/** Missing from a layout saved before ⌘Q asked: it asks. */
 		confirmQuit: Schema.optionalKey(Schema.Boolean),
+		/** Missing from a layout saved before Favorites could be shared: they are not. */
+		shareFavorites: Schema.optionalKey(Schema.Boolean),
+		/** The shared grid's order. Missing until sharing is first turned on. */
+		favoriteOrder: Schema.optionalKey(Schema.Array(Schema.String)),
 		/**
 		 * How eagerly tabs sleep. A string, so a mode a later Bark added falls back to the default rather than
 		 * losing the rest of the layout. Missing from a layout saved before: the default.
@@ -137,6 +141,7 @@ export const savedLayout = {
 				addressBar: initialAddressBar,
 				windowOpacity: 1,
 				confirmQuit: true,
+				shareFavorites: false,
 				memorySaver: DEFAULT_MEMORY_SAVER,
 				betaUpdates: false,
 				searchEngine: DEFAULT_SEARCH_ENGINE,
@@ -156,6 +161,7 @@ export const savedLayout = {
 				addressBar: layout.addressBar ?? ADDRESS_BAR_BEFORE_CHOICE,
 				windowOpacity: clampWindowOpacity(layout.windowOpacity ?? 1),
 				confirmQuit: layout.confirmQuit ?? true,
+				shareFavorites: layout.shareFavorites ?? false,
 				memorySaver:
 					layout.memorySaver !== undefined && isMemorySaver(layout.memorySaver)
 						? layout.memorySaver

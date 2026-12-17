@@ -38,6 +38,7 @@ import {
 	type Tab,
 } from "@bark/protocol"
 import { Data, Match } from "effect"
+import { unopenedSharedFavorites } from "./favorites-grid.ts"
 import { fuzzyScore, PREFIX_BONUS, warmFuzzy } from "./fuzzy.ts"
 import { dedupeKeys, keptRows } from "./palette-dedupe.ts"
 import { rankActionScope, rankTabScope, recencyBoost } from "./palette-ranking.ts"
@@ -395,9 +396,15 @@ export const paletteSections = (
 	// Opening beside the page (⌃⇧=), the tabs are those that can join it, and actions have no place.
 	const splitting = paletteModeOf(browser) === "Split"
 	const onScreen = splitOf(browser.splits, browser.activeTabId)?.tabs ?? [browser.activeTabId]
-	const others = browser.tabs.filter((tab) =>
-		splitting ? tab.zone !== "Favorite" && !onScreen.includes(tab.id) : tab.id !== browser.activeTabId,
-	)
+	const shared = splitting ? [] : unopenedSharedFavorites(browser)
+	const others = [
+		...browser.tabs.filter((tab) =>
+			splitting
+				? tab.zone !== "Favorite" && !onScreen.includes(tab.id)
+				: tab.id !== browser.activeTabId,
+		),
+		...shared,
+	]
 	const actions = splitting
 		? []
 		: ACTIONS.filter((action) => actionAvailable(action.id, browser)).map((action) =>
@@ -443,7 +450,10 @@ export const paletteSections = (
 	// Every open tab, the active one too, keeps its page's row from the Archive and the history, so Enter
 	// switches to it; one the text does not match still takes the row of its page that the text does.
 	const offered = new Set(others.map((tab) => tab.id))
-	const open = browser.tabs.filter((tab) => offered.has(tab.id) || tab.id === browser.activeTabId)
+	const open = [
+		...browser.tabs.filter((tab) => offered.has(tab.id) || tab.id === browser.activeTabId),
+		...shared,
+	]
 	// An archived tab comes back as a tab of its own, not beside the page.
 	const archive = splitting ? [] : browser.archive.tabs
 	const rows = [

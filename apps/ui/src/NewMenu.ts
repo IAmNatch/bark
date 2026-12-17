@@ -100,8 +100,8 @@ const Row = (h: H, browser: BrowserState, index: number, highlighted: number | n
 		.attrs({ role: "menuitem", tabindex: "-1" })
 		.disabled(!enabled)
 		.on("click", NewMenuMessage.ClickedRow({ id: row.id }))
-		.on("mouseenter", NewMenuMessage.HoveredRow({ index }))
-		.on("mouseleave", NewMenuMessage.LeftRow())
+		.on("pointerenter", NewMenuMessage.HoveredRow({ index }))
+		.on("pointerleave", NewMenuMessage.LeftRow())
 		.children(
 			Icon(h, row.glyph),
 			h.span.class("new-menu-title").children(actionTitle(action, browser)),
