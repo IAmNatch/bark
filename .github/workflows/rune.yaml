@@ -2,11 +2,23 @@ name: Rune
 
 # Native Rune builds and host integration tests.
 
+# Every push to main runs it, so each commit a release may build has a smoke run of its own (release.yaml).
+# A pull request that changes none of the app's code skips it: the macOS runners are few and shared with
+# every branch and with releases, and CI (ci.yaml) type checks, lints and tests every change anyway.
 on:
     push:
         branches: [main]
     pull_request:
         branches: [main]
+        paths-ignore:
+            - "**/*.md"
+            - "docs/**"
+            - "apps/web/**"
+            - "release-repo/**"
+            - ".github/workflows/ci.yaml"
+            - ".github/workflows/engine-updates.yaml"
+            - ".github/workflows/fuzz.yaml"
+            - ".github/workflows/release.yaml"
 
 permissions:
     contents: read
@@ -79,6 +91,7 @@ jobs:
             - name: macOS update installer
               run: bun run test:once apps/shell/src/macos/Updater.test.ts
             - name: Build Rune
+              id: build
               working-directory: apps/shell
               run: bun scripts/rune.ts --build-only
             - name: Extension fixtures (no Store downloads)
@@ -103,7 +116,10 @@ jobs:
               run: bun apps/ui/src/rune/gestures.ts
             - name: Widgets
               run: bun apps/ui/src/rune/widgets.play.ts
+            # Runs whenever the host built, whatever the checks before it gave: the Release workflow packs a
+            # commit without smoking it again when this step passed on it.
             - name: Smoke
+              if: ${{ !cancelled() && steps.build.outcome == 'success' }}
               env:
                   BARK_RUNE_INPUT: offscreen
               run: bun run dev --smoke

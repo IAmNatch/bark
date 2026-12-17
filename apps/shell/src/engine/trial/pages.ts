@@ -902,10 +902,10 @@ const otherSite = (site: string) => {
 export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* (site: string) {
 	const browser = yield* Browser
 	const home = browser.activeTabId()
-	const until = (what: string, ready: () => boolean) =>
+	const until = (what: string, ready: () => boolean, patience: Duration.Input = "10 seconds") =>
 		Effect.sync(ready).pipe(
 			Effect.repeat({ schedule: Schedule.spaced(20), until: Boolean }),
-			Effect.timeout("10 seconds"),
+			Effect.timeout(patience),
 			Effect.tapError(() => Effect.sync(() => console.error("Timed out waiting for", what))),
 		)
 	const other = otherSite(site)
@@ -918,7 +918,20 @@ export const checkRendererGone = Effect.fn("Trial.checkRendererGone")(function* 
 	page.load("chrome://kill")
 	yield* until("the tab's renderer to go", () => problem() === "Crashed")
 	browser.run(ShellCommand.cases.ReloadTab.make({ id }))
-	yield* until("the page to come back", () => problem() === undefined && !page.isLoading())
+	// A new renderer for the page, on a loaded CI runner, has taken longer than the other steps' ten seconds.
+	yield* until(
+		"the page to come back",
+		() => problem() === undefined && !page.isLoading(),
+		"30 seconds",
+	).pipe(
+		Effect.tapError(() =>
+			Effect.sync(() =>
+				console.error(
+					`The reloaded tab's problem: ${problem() ?? "none"}; loading: ${page.isLoading()}`,
+				),
+			),
+		),
+	)
 	if ((yield* page.run("location.origin")) !== other.origin)
 		return yield* Effect.die("Reload did not bring the page back")
 	browser.run(ShellCommand.cases.CloseTab.make({ id }))
