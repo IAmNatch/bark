@@ -85,6 +85,7 @@ const LAYOUT: ReadonlyArray<{ readonly title: string; readonly entries: Readonly
 		title: "Window",
 		entries: [
 			"ToggleSidebar",
+			"ShowHistory",
 			"ShowDownloads",
 			"ShowArchive",
 			"ToggleFullScreen",

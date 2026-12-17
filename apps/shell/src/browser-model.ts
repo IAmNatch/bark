@@ -28,6 +28,7 @@ import type { ModHost, SavedMod } from "./mods.ts"
 import { savedBoosts } from "./boosts.ts"
 import type { EngineName, HostWindow, Page, PageHistory, Session, View } from "@bark/engine"
 import type { Decision } from "./permissions.ts"
+import type { VisitStore } from "./visit-store.ts"
 import type { BrowserAction, SidebarState } from "@bark/browser-state"
 import { type DarkSiteSetting, savedDarkSites, savedLiveFolders, savedPinnedExtensions } from "./saved.ts"
 import type { Pin } from "./pinned-page.ts"
@@ -80,6 +81,7 @@ export interface Profile extends SidebarState {
 	darkSites: ReadonlyMap<string, DarkSiteSetting>
 	/** Its live folders, above its Pinned tabs, in the sidebar's order. */
 	liveFolders: Array<Omit<LiveFolder, "profile">>
+	readonly journal: VisitStore | undefined
 	/** The pages it visited, newest first, saved to `history.json`. */
 	history: ReadonlyArray<HistoryEntry>
 	/** What its palette learned: picks, switches and actions run, saved to `palette.json`. */

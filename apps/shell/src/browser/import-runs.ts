@@ -4,7 +4,7 @@
  * folders, splits, history, cookies, extensions and the Archive. The sheets' own state (`imports.ts`) is the
  * browser's; this runs the imports into it.
  */
-import { mergeHistory, joinedSiteSearches } from "@bark/protocol"
+import { joinedSiteSearches } from "@bark/protocol"
 import type { LayoutPrefs } from "@bark/browser-state/layout-prefs"
 import { placeInPath } from "@bark/browser-state/pinned"
 import {
@@ -175,9 +175,18 @@ export const makeImportRuns = Effect.fn("Browser.makeImportRuns")(function* ({
 					}),
 				)
 				if (present()) {
-					const before = new Set(target.history.map(({ url }) => url))
-					changeHistory(target, mergeHistory(target.history, imported))
-					history = target.history.filter(({ url }) => !before.has(url)).length
+					// Every visit goes into the profile's journal; `history.json` keeps the recent ones.
+					yield* Effect.try(() => {
+						if (!target.journal) throw Error("Unavailable history")
+						history = target.journal.importVisits(imported)
+						changeHistory(target, target.journal.recent(target.history))
+					}).pipe(
+						Effect.catch(() =>
+							Effect.sync(() => {
+								problems.push("Could not save the browsing history.")
+							}),
+						),
+					)
 				}
 				// The keywords that search sites come with the history, joining the user's own: one they
 				// already have a search for keeps theirs.

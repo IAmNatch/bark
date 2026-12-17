@@ -122,6 +122,7 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 					histories: Stream.fromPubSub(histories),
 					paletteMemories: Stream.fromPubSub(memories),
 					suggestedSearches: Stream.fromPubSub(suggested),
+					visitPages: Stream.never,
 					// Never retain passphrases in a test log.
 					sync: (request) => {
 						operations.push(request._tag)

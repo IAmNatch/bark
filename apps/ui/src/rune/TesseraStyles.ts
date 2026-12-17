@@ -103,12 +103,34 @@ const LOOK = {
 		background: "key",
 		foreground: "muted",
 	}),
-	// A band of settings under the field (the Archive's choice of when tabs go).
+	// A band of settings under the field (the Archive's choice of when tabs go, or History's filters/footer).
 	band: look({ layout: "row", gap: 10, inset: [9, 16, 8, 16], size: 12 }),
+	bandField: look({ layout: "row", gap: 6, align: "center", size: 12, foreground: "muted" }),
+	bandInput: look({
+		height: 26,
+		width: 96,
+		inset: [0, 8, 0, 8],
+		radius: 7,
+		background: "key",
+		foreground: "text",
+		size: 12,
+		numeric: "tabular",
+	}),
+	bandButton: look({
+		layout: "row",
+		gap: 5,
+		justify: "center",
+		height: 26,
+		inset: [0, 10, 0, 10],
+		radius: 7,
+		background: "key",
+		foreground: "muted",
+		size: 12,
+	}),
 	track: look({ layout: "row", gap: 2, padding: 3, radius: 10, background: "key" }),
 	segment: look({ layout: "row", justify: "center", height: 26, inset: [0, 10, 0, 10], radius: 7 }),
 	segmentOn: look({ background: "card", shadow: "card" }),
-	empty: look({ inset: [29, 24, 32, 24], align: "center", foreground: "muted", size: 13 }),
+	empty: look({ inset: [29, 24, 32, 24], gap: 10, align: "center", foreground: "muted", size: 13 }),
 	// A row's own button, faint until the row is the keyboard's.
 	rowAction: look({ layout: "row", justify: "center", width: 22, height: 22, radius: 6, hover: "line" }),
 	column: look({ layout: "column", gap: 0 }),
@@ -133,8 +155,12 @@ export function tesseraLayer(n: Node, a: Attributes) {
 export function tesseraText(n: Node, a: Attributes) {
 	const up = part(n.parent)
 	if (up === "typed" || up === "rest") a.pre = "1"
-	// What an empty list says wraps, centred.
-	if (up === "description" && tag(n.parent?.parent) === "emptyState") a.wrap = a.centerText = "1"
+	// What an empty list or alert banner says wraps, centred.
+	if (
+		up === "description" &&
+		(tag(n.parent?.parent) === "emptyState" || tag(n.parent?.parent) === "banner")
+	)
+		a.wrap = a.centerText = "1"
 	// An unpicked choice's words brighten under the pointer.
 	if (up === "choice" && option(n.parent, "selected") === undefined) a.hoverColor = "ink-text"
 }
@@ -201,8 +227,42 @@ export function tesseraStyle(n: Node, a: Attributes, { width: w, height: h }: Si
 		Object.assign(a, { width: "14", height: "14", color: "ink-muted", hoverColor: "ink-text" })
 	if (t === "choiceGroup" || tag(n.parent) === "choiceGroup" || part(n.parent) === "choices")
 		choicePart(n, a)
-	// What a list says when it has nothing, under a rule.
-	if (t === "emptyState") Object.assign(a, LOOK.empty, { ruleTop: "ink-line" })
+	// A band's inline text fields (History's date filters) and compact buttons (filters & pagination).
+	if (t === "textField") Object.assign(a, LOOK.bandField)
+	if (partOf(n, "input", "textField")) {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		Object.assign(a, LOOK.bandInput, {
+			caret: "ink-accent",
+			selection: "ink-accent",
+			selectionInk: "ink-palette",
+			placeholderInk: "ink-muted",
+			focusRing: FOCUS_RING,
+		})
+		if (option(n.parent, "error") !== undefined) Object.assign(a, { ring: "#ff3b30", ringWidth: "1" })
+	}
+	if (
+		t === "button" &&
+		tag(band) === "stack" &&
+		bandPanel !== undefined &&
+		partOf(bandPanel, "panel", "sheet") &&
+		fielded(bandPanel)
+	) {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		delete a.press
+		Object.assign(a, LOOK.bandButton, { hover: "ink-text@0.05", focusRing: FOCUS_RING })
+		if (option(n, "selected") !== undefined) Object.assign(a, LOOK.segmentOn, { color: "ink-text" })
+		if (option(n, "disabled") !== undefined) a.opacity = "0.45"
+	}
+	// What a list says when it has nothing or failed, under a rule.
+	if (t === "emptyState" || t === "banner") Object.assign(a, LOOK.empty, { ruleTop: "ink-line" })
+	if (t === "button" && option(n.parent, "ts-slot") === "actions" && tag(n.parent?.parent) === "banner") {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
+		Object.assign(a, LOOK.bandButton, {
+			color: "ink-text",
+			hover: "ink-text@0.05",
+			focusRing: FOCUS_RING,
+		})
+	}
 	// Mods' New Tab views, under a rule, scrolling past 185.
 	if (t === "scroll" && n.parent !== undefined && partOf(n.parent, "panel", "sheet"))
 		Object.assign(a, LOOK.mods, { ruleTop: "ink-line", maxHeight: "185", scroll: "1", shrink: "1" })

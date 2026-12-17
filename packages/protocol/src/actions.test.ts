@@ -151,6 +151,7 @@ describe("actionAvailable", () => {
 				"NewPrivateProfile",
 				"ShowDownloads",
 				"ShowArchive",
+				"ShowHistory",
 				"ToggleAgentControl",
 				"InstallCommandLineTool",
 				"PlayIntro",
