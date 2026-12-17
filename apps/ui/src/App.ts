@@ -71,7 +71,6 @@ import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
 import { activeTab, titleOf } from "./tabs.ts"
 import { TAB_DRAG } from "./SplitDrop.ts"
-import { shownTheme } from "./theme.ts"
 import {
 	AllMenusButton,
 	AppDef,
@@ -923,7 +922,7 @@ const Sidebar = (h: H, model: AppModel) => {
 		// the address in the sidebar, navigation too, and the address under them. In Unified mode the
 		// top bar carries them across the window, so Favorites start at the top. Off macOS with the
 		// buttons hidden there is nothing here but navigation, and with the address on top the row is
-		// not drawn at all (`.app.no-window-buttons`), so the tabs move up.
+		// not drawn at all, so the tabs move up.
 		!unified &&
 			h.div.class("titlebar", narrow && "narrow").children(
 				Match.value(browser?.windowButtons ?? "System").pipe(
@@ -1624,21 +1623,11 @@ const AppNoDeps = AppDef.make({
 		),
 	],
 	view: (h, model) => {
-		const { backdrop } = shownTheme(model.browser)
 		const hidden = edgeListens(model.browser)
-		const app = h.div.class(
-			NativeClass.app,
-			hidden && NativeClass.edgeWindow,
-			backdrop.scheme === "Dark" ? "theme-dark" : "theme-light",
-			model.browser?.sidebarVisible === false && "sidebar-hidden",
-			model.browser !== null && model.browser.windowButtons !== "System" && "own-buttons",
-			model.browser?.windowButtons === "Hidden" && "no-window-buttons",
-			model.browser?.addressBar === "Sidebar" && "address-in-sidebar",
-			model.browser?.addressBar === "Unified" && "address-unified",
-			model.resize !== null && "resizing",
-			model.splitResize !== null && "resizing-split",
-			model.browser?.sidePanel != null && "side-panel-open",
-		)
+		// The root's classes are what Rune reads (`NativeClass`): the window it is and, with the sidebar
+		// hidden, that its edges bring the sidebar out. The rest of the window's state reaches each part as
+		// the part's own classes and attributes.
+		const app = h.div.class(NativeClass.app, hidden && NativeClass.edgeWindow)
 		// With the sidebar hidden the app hears the pointer come into the window and leave it (`EdgeZones`).
 		return (
 			hidden

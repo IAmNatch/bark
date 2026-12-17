@@ -1,7 +1,6 @@
 /**
  * The theme editor, the profile editor, the downloads card and the feedback sheet (`ThemeEditor.ts`,
- * `ProfileEditor.ts`, `Downloads.ts`, `Feedback.ts`). Each recipe is the `styles.css` rule for the same
- * class, in the same measures. These come after the shared recipes in `Panels.ts` and `Settings.ts`,
+ * `ProfileEditor.ts`, `Downloads.ts`, `Feedback.ts`), a recipe for each class they draw. These come after the shared recipes in `Panels.ts` and `Settings.ts`,
  * and have the last word on a part they name.
  */
 import { backdropOf, type BrowserState, CONTENT_INSET, DEFAULT_THEME, pageTopOf } from "@bark/protocol"

@@ -24,6 +24,8 @@ import {
 	windowVeil,
 	menuSurfaceOf,
 	sidebarColors,
+	WINDOW_BUTTON_FILLS,
+	EXTENSION_BADGE_FILL,
 } from "../theme.ts"
 import { isLight } from "../top-bar.ts"
 import { luminanceOf } from "../contrast.ts"
@@ -227,6 +229,27 @@ const recipes = new Map<string, ShellStyle>(
 		content: { expand: true },
 	} satisfies Record<string, ShellStyle>),
 )
+/**
+ * An extension's badge (`.extension-badge`): what its button says over the tab, over the corner of its 16 point
+ * picture (`.extension-action img`), on the colour the extension gave it.
+ */
+const EXTENSION_BADGE = {
+	absolute: "1",
+	left: "12",
+	top: "15",
+	height: "11",
+	minWidth: "11",
+	"padding-left": "2",
+	"padding-right": "2",
+	radius: "3",
+	size: "9",
+	weight: "700",
+	color: "#ffffff",
+	axis: "row",
+	align: "center",
+	justify: "center",
+	inert: "1",
+} satisfies Readonly<Record<string, string>>
 type Paint = Record<Color, string>
 const shellRoles: ReadonlySet<string> = new Set<ShellRole>([
 	"scrim",
@@ -511,8 +534,7 @@ export const compileStyles = ({
 	const inset = square ? 0 : CONTENT_INSET
 	const cache = new WeakMap<Computed, Map<string, Computed>>()
 	return (el: Element, parent: Computed = root): Computed => {
-		const raw = el.attrs.get("class") ?? ""
-		const names = raw.startsWith("app ") ? "app" : raw
+		const names = el.attrs.get("class") ?? ""
 		const disabled = el.attrs.has("disabled")
 		const inline = el.attrs.get("bark-style")
 		const tint = el.attrs.get("bark-tint") ?? parent.tint
@@ -628,11 +650,7 @@ export const compileStyles = ({
 		if (has("window-button"))
 			attrs.fill = disabled
 				? "window-idle"
-				: has("close")
-					? "#ff5f57"
-					: has("zoom")
-						? "#28c840"
-						: "#febc2e"
+				: WINDOW_BUTTON_FILLS[has("close") ? "close" : has("zoom") ? "zoom" : "minimize"]
 		// `.extension-action img`: the extension's picture, and over its corner what its button says over the
 		// tab, on the colour the extension gave it (`action.setBadgeBackgroundColor`).
 		if (el.tag === "img" && inside("extension-action")) attrs.width = attrs.height = "16"
@@ -641,24 +659,8 @@ export const compileStyles = ({
 		// The narrow sidebar's "…" opens its menu where it is, so its click says where that is.
 		if (has("extension-action") || has("navigation-more")) attrs.anchor = "1"
 		if (has("extension-badge"))
-			Object.assign(attrs, {
-				absolute: "1",
-				left: "12",
-				top: "15",
-				height: "11",
-				minWidth: "11",
-				"padding-left": "2",
-				"padding-right": "2",
-				radius: "3",
-				size: "9",
-				weight: "700",
-				color: "#ffffff",
-				axis: "row",
-				align: "center",
-				justify: "center",
-				// An extension that set no colour has Chrome's.
-				fill: el.attrs.get("data-color") || "#5f6368",
-				inert: "1",
+			Object.assign(attrs, EXTENSION_BADGE, {
+				fill: el.attrs.get("data-color") || EXTENSION_BADGE_FILL,
 			})
 		// `.sidebar > *` and `.window-buttons`: `-webkit-app-region: no-drag`, the gaps in them too.
 		if ((inside("sidebar") && !has("titlebar")) || has("window-buttons")) attrs.drag = "none"

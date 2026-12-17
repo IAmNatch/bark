@@ -107,7 +107,7 @@ class WaitForBuild extends Command.Service<WaitForBuild>()("intro/WaitForBuild",
 	)
 }
 
-/** A moment longer than the dog takes to come back to the middle (`.intro-mark` in `styles.css`). */
+/** A moment longer than the dog takes to come back to the middle (Rune's intro, `intro.rs`). */
 class WaitForReturn extends Command.Service<WaitForReturn>()("intro/WaitForReturn", {
 	args: {},
 	success: IntroMessage,
@@ -120,7 +120,7 @@ class WaitForReturn extends Command.Service<WaitForReturn>()("intro/WaitForRetur
 	)
 }
 
-/** A moment longer than `intro-open` in `styles.css` takes, so its last frame is drawn before the view goes. */
+/** A moment longer than the intro's opening takes (`intro.rs`), so its last frame is drawn before the view goes. */
 class WaitForOpening extends Command.Service<WaitForOpening>()("intro/WaitForOpening", {
 	args: {},
 	success: IntroMessage,

@@ -146,7 +146,7 @@ export const isHighlighted = (cursor: MenuCursor, level: number, index: number) 
 		: level === cursor.trail.length && cursor.highlighted === index
 
 /*
- * The menu's measures, which `.bark-menu` in `styles.css` draws at: a column's padding, each kind of row's
+ * The menu's measures, which `.bark-menu` (`rune/Popovers.ts`) draws at: a column's padding, each kind of row's
  * height, the column's width, how far it stays from the window's edges and how much a submenu overlaps
  * the column it opens from.
  */

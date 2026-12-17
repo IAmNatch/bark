@@ -6,7 +6,7 @@
  * for the site, Allow Once is for this page, and Escape or a press outside refuses just this request.
  *
  * It is drawn as the site controls' popover is and leaves as it does: it keeps showing what it last
- * showed, with `leaving` on its layer, until `styles.css` has animated it away, then tells the shell.
+ * showed, with `leaving` on its layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
  */
 import {
 	BrowserState,

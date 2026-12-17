@@ -7,7 +7,7 @@
  * typed; Escape, Cancel or a press outside cancels, and the page shows what the server sends for that.
  *
  * It leaves as the permission prompt does: it keeps showing what it last showed, with `leaving` on its
- * layer, until `styles.css` has animated it away, then tells the shell.
+ * layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
  */
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"

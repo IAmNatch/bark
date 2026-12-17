@@ -154,7 +154,7 @@ type H = Component.Helper<typeof OnboardingDef>
 const StepBox = Html.ref("Onboarding.step", "div")
 const focusStep = HtmlCommand.focus(StepBox, silent)
 
-/** How long a step takes to leave: `.ob.leaving` in `styles.css` is done a frame before this is. */
+/** How long a step takes to leave: Rune's `.ob.leaving` (`intro.rs`) is done a frame before this is. */
 export class WaitForStepExit extends Command.Service<WaitForStepExit>()("onboarding/WaitForStepExit", {
 	args: {},
 	success: OnboardingMessage,

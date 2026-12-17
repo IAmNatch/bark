@@ -78,7 +78,7 @@ export const CaptionButtons = (h: H) =>
 /**
  * Off macOS the system draws no menu bar, so the unified top bar leads with the app menu's menus, as the
  * macOS menu bar has them. Where the window is too narrow for them, one button opens them all
- * (`.app-menus` in `styles.css` shows one or the other). The shell opens the menus themselves, the
+ * (`.app-menus` shows one or the other). The shell opens the menus themselves, the
  * system's, with their shortcuts (`ShowAppMenu`).
  */
 const AppMenus = (h: H) =>

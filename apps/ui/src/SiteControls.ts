@@ -9,7 +9,7 @@
  * Escape closes it. The shell keeps everything it shows, so each row only says what was clicked.
  *
  * Closed, it shrinks back into its button before it goes: it keeps drawing what it last showed, with
- * `leaving` on its layer, for as long as `styles.css` takes to animate that, and then tells the shell,
+ * `leaving` on its layer, for as long as Rune takes to animate that (`SITE_EXIT_MS`), and then tells the shell,
  * which only then takes the overlay's view off the page (`FinishedOverlayExit`).
  */
 import {
@@ -145,7 +145,7 @@ class WaitAfterFeedback extends Command.Service<WaitAfterFeedback>()("site/WaitA
 const anchorOf = (browser: BrowserState | null): Rect | null =>
 	hasOverlay(browser, "SiteControls") ? browser.overlay.anchor : null
 
-/** A button of the top row. Its label is its tooltip, which `styles.css` draws from `data-tip`. */
+/** A button of the top row. Its label is its tooltip, which Rune draws under it from `data-tip` (`motion.rs`). */
 const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>
 	h.button
 		.class("site-action", done && "done")

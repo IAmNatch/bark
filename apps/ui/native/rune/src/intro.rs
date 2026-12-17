@@ -334,7 +334,7 @@ impl Scene {
     fn elapsed(&self, at: Instant) -> f32 {
         self.frame_at.saturating_duration_since(at).as_secs_f32()
     }
-    // What the `.ob-*` rules in `styles.css` draw beyond a box, a fill and a font: the paper's
+    // What the `.ob-*` parts draw beyond a box, a fill and a font: the paper's
     // own shadows, rings and washes, and how each thing on a step comes and goes.
     pub fn dress(&self, item: &Item, mut el: El, reduced: bool) -> El {
         let Some(welcome) = item.attrs.get("welcome") else {

@@ -53,8 +53,8 @@ const FADE: Effect = Effect {
 const CENTER: (f32, f32) = (0.5, 0.5);
 const EASE_OUT: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
 
-// `transition: background-color 120ms`, which nearly every control in `styles.css` has: a
-// hover fades in as well as out, on CSS's default `ease`.
+// A hover fades in as well as out over 120ms, on CSS's default `ease`, for nearly every
+// control.
 const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
@@ -131,7 +131,7 @@ impl Item {
             || self.class(cls::PINNED_FOLDER_BODY)
     }
 
-    // How a surface opens and closes: `styles.css`'s rule for the same class, as the pose it
+    // How a surface opens and closes, by its class: the pose it
     // enters from, the spring it enters on, the pose it leaves to and the spring it leaves on.
     fn surface(&self) -> Option<(Effect, Spring, Effect, Spring)> {
         let class = self.tokens("class");
@@ -295,7 +295,7 @@ impl Item {
         }
         // The cover has its own AppKit fade and Rune scene clock. An inherited presence
         // transition here would fade it a second time. Peek's card and scrim show at once
-        // under Reduce Motion, as `styles.css` asks: Rune would fade them otherwise.
+        // under Reduce Motion: Rune would fade them otherwise.
         // What only catches clicks outside a surface draws nothing to fade.
         if class(cls::INTRO_LAYER)
             || (reduced && (class(cls::PEEK_CARD) || class(cls::PEEK_SCRIM)))
@@ -774,7 +774,7 @@ mod tests {
         }
     }
 
-    // `styles.css`'s rule for each surface: the scale and rise it opens from, the origin it
+    // Each surface's motion: the scale and rise it opens from, the origin it
     // opens about, how long the open takes, the scale and rise it closes to, and the
     // `*_EXIT_MS` after which the shell takes its view away.
     struct Rule {

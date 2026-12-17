@@ -80,7 +80,7 @@ const Said = (h: H, toast: Toast, mac: boolean) => {
 
 /**
  * The page's title and site, and over them what the toolbar says. The two share the place and fade across
- * each other (`.little-arc-site.saying` in `styles.css`); the one out of sight is hidden from readers too.
+ * each other (`.little-arc-site.saying`, `rune/PeekLittle.ts`); the one out of sight is hidden from readers too.
  */
 const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
 	h.div.class("little-arc-site", page.toast !== null && "saying").children(

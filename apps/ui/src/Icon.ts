@@ -1,7 +1,7 @@
 /**
  * The UI's glyphs, the Bark mark and a tab's favicon. Effect UI's HTML vocabulary has no SVG elements, so
- * each glyph is a span that `styles.css` paints with a CSS mask in `currentColor` (`.icon-<glyph>`,
- * `.mark`).
+ * each glyph is a span classed `icon-<glyph>` (or `mark`), which `Styles.ts` names as the part's `glyph`
+ * and Rune draws from the SVGs this app bundles, in the part's ink.
  */
 import type { ArchivedTab, Profile, ProfileIcon, Tab } from "@bark/protocol"
 import type { Html } from "@effect/ui/html"

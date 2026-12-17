@@ -21,7 +21,7 @@ export const importFromChromium = (selection: ChromiumSelection) =>
 /** What reads on a card's coloured swatch, unless its colours are light enough to need dark. */
 export const LIGHT_INK = "#ffffff"
 
-/** Bark's cedar and amber (`--cedar` and `--amber` in `styles.css`), which colour the Favorites' card. */
+/** Bark's cedar and amber (`cedar` and `amber` in `themePaint`), which colour the Favorites' card. */
 export const COVER = ["#c2542d", "#f2a541"] as const
 
 /** What stands in for a missing favicon or emoji: the first letter or digit of the name. */

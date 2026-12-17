@@ -116,8 +116,8 @@ const paletteOf = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): Hsl => {
 }
 
 /**
- * What the accent is drawn on besides the palette (`styles.css`): each stop, with the light from above
- * (`.backdrop::before`) and an active card (`--card`) on it, and seen through at the least window opacity
+ * What the accent is drawn on besides the palette: each stop, with the light from above and an active
+ * card (`card` in `Styles.ts`'s palette) on it, and seen through at the least window opacity
  * against the opposite desktop under its veil.
  */
 const accentSurfaces = (colors: ReadonlyArray<ThemeColor>, scheme: Scheme): ReadonlyArray<ThemeColor> => {
@@ -192,6 +192,11 @@ export const lightnessOf = (color: ThemeColor) => {
  * stands off a sidebar of any colour on its own, before its border and shadow.
  */
 export const MENU_STEP = 0.08
+
+/** macOS's own window buttons, which a window that draws its buttons itself (`windowButtons`) paints the same. */
+export const WINDOW_BUTTON_FILLS = { close: "#ff5f57", minimize: "#febc2e", zoom: "#28c840" } as const
+/** Chrome's badge colour, for an extension that set none (`action.setBadgeBackgroundColor`). */
+export const EXTENSION_BADGE_FILL = "#5f6368"
 
 /**
  * The colours the sidebar is drawn in under a menu: each of the theme's stops, which its gradient runs
