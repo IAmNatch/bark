@@ -250,9 +250,17 @@ function receive(line: string) {
 			key: event.value,
 			composing: false,
 			inputType: "insertText",
+			// A mod's helper is given no place or keys, only that it happened: a pointer at the origin,
+			// a mouse's, with no modifiers held.
 			x: 0,
 			y: 0,
 			button: 0,
+			pointerId: 1,
+			pointerType: "mouse",
+			shift: false,
+			ctrl: false,
+			alt: false,
+			meta: false,
 		})
 		return
 	}

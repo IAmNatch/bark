@@ -826,7 +826,7 @@ mod tests {
             2,
             &[
                 ("class", "new-menu-row"),
-                ("events", "mouseenter mouseleave click"),
+                ("events", "pointerenter pointerleave click"),
                 ("width", "120"),
                 ("height", "32"),
             ],

@@ -34,6 +34,7 @@ import {
 	waitForExit,
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 const EditorMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -84,7 +85,7 @@ const sameIcon = (a: ProfileIcon, b: ProfileIcon) =>
 const Choice = (h: H, profile: Profile, icon: ProfileIcon, label: string) =>
 	h.button
 		.class("icon-choice", sameIcon(profile.icon, icon) && "chosen")
-		.attrs({ "aria-label": label, title: label, "aria-pressed": String(sameIcon(profile.icon, icon)) })
+		.attrs({ "aria-label": label, title: label, "aria-pressed": ariaFlag(sameIcon(profile.icon, icon)) })
 		.on("click", EditorMessage.PickedIcon({ icon }))
 		.children(ProfileIconView(h, icon))
 

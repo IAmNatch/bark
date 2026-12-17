@@ -65,6 +65,7 @@ import {
 } from "./overlay-exit.ts"
 import { NativeClass } from "./native-contract.ts"
 import { palettePart } from "./palette-part.ts"
+import { ariaFlag } from "./aria.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 
@@ -710,9 +711,9 @@ const Results = (h: H, model: PaletteModel, browser: BrowserState) => {
 								.attrs({
 									id: `palette-result-${at}`,
 									role: "option",
-									"aria-selected": String(at === model.highlighted),
+									"aria-selected": ariaFlag(at === model.highlighted),
 								})
-								.on("mouseenter", ({ x, y }) =>
+								.on("pointerenter", ({ x, y }) =>
 									PaletteMessage.HoveredResult({ index: at, at: { x, y } }),
 								)
 								.on("click", PaletteMessage.ClickedResult({ index: at }))

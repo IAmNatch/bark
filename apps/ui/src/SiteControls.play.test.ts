@@ -28,11 +28,11 @@ it("cycles the external-app permission for one origin without changing another",
 				expect(browser.state().site?.permissions.Apps).toBe(setting)
 			}
 			yield* play.expect(button(/^Apps.*Allowed/)).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			yield* open("https://second.example/")
 			yield* play.expect(button(/^Apps.*Ask/)).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			yield* open("https://first.example/other")
 			yield* play.expect(button(/^Apps.*Allowed/)).toExist()
@@ -126,11 +126,11 @@ it("keeps a site dark in the browser once its row is pressed, and not another si
 				yield* publish
 				expect(browser.state().site).toMatchObject({ darkMode: true, darkModeSetting: "Dark" })
 				yield* play.expect(button(/^Dark ModeOn$/)).toExist()
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* open("https://other.example/")
 				yield* play.expect(button(/^Dark Mode.*Auto \(off\)/)).toExist()
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* open("https://reader.example/later")
 				yield* play.expect(button(/^Dark ModeOn$/)).toExist()

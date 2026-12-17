@@ -30,6 +30,7 @@ import {
 	SplitRow,
 } from "./TabRows.ts"
 import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
+import { ariaFlag } from "../aria.ts"
 
 /** The rows of a Pinned folder's children, or of the top of Pinned for `folder` `null`. */
 export const PinnedRows = (
@@ -83,7 +84,7 @@ const FolderHeading = (h: H, folder: PinnedFolder, pane: Pane) => {
 			h.button
 				.class("pinned-folder-toggle")
 				.attrs(DRAG_HANDLE)
-				.attrs({ "aria-expanded": String(!folder.collapsed), title: folder.name })
+				.attrs({ "aria-expanded": ariaFlag(!folder.collapsed), title: folder.name })
 				.on("click", AppMessage.ClickedFolderHeader({ id: folder.id }))
 				.on("dblclick", AppMessage.DoubleClickedFolderName({ id: folder.id }))
 				.children(glyph, h.span.class(NativeClass.pinnedFolderName).children(folder.name)),
@@ -139,8 +140,8 @@ function FolderView(
 			preventDefault: true,
 		})
 		// Resting on a collapsed folder previews what it holds (`FolderPreview.ts`).
-		.on("mouseenter", AppMessage.EnteredFolderHeader({ id: folder.id }))
-		.on("mouseleave", AppMessage.LeftFolderHeader({ id: folder.id }))
+		.on("pointerenter", AppMessage.EnteredFolderHeader({ id: folder.id }))
+		.on("pointerleave", AppMessage.LeftFolderHeader({ id: folder.id }))
 		.children(FolderHeading(h, folder, pane))
 	return h.li
 		.key(`folder:${folder.id}`)
@@ -274,7 +275,7 @@ export const LiveFolderView = (h: H, folder: LiveFolder, activeUrl: string | nul
 			h.div.class("live-folder-header").children(
 				h.button
 					.class("live-folder-toggle")
-					.attrs({ "aria-expanded": String(!folder.collapsed), title: folder.name })
+					.attrs({ "aria-expanded": ariaFlag(!folder.collapsed), title: folder.name })
 					.on("click", AppMessage.ClickedLiveFolderHeader({ id: folder.id }))
 					.children(Icon(h, "folder"), h.span.class("live-folder-name").children(folder.name)),
 				LiveFolderStatusView(h, folder),

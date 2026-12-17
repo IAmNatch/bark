@@ -99,13 +99,15 @@ it("routes measured anchors, secondary clicks, middle clicks and resizes through
 		const shell = yield* TestShell
 		const patches = yield* Queue.unbounded<Patch>()
 		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
-		const edge = (yield* Queue.take(patches)).put.find((n) => n.attrs.class === "sidebar-edge")!
+		const opening = (yield* Queue.take(patches)).put
+		const edge = opening.find((n) => n.attrs.class === "sidebar-edge")!
 		const state = sidebar(2)
 		yield* shell.state(state)
 		const { put } = yield* Queue.take(patches)
 		const first = state.tabs[0]!
 		const tab = put.find((i) => i.attrs.label === first.title)!
-		const button = put.find((i) => i.attrs.label === "New")!
+		// The New button is drawn before the state arrives and is not sent again once it is unchanged.
+		const button = [...opening, ...put].find((i) => i.attrs.label === "New")!
 		input({ kind: "contextmenu", id: tab.id, x: 16.5, y: 173 })
 		input({ kind: "mouseup", id: tab.id })
 		input({ kind: "click", id: button.id, rect: [222, 514, 28, 28] })

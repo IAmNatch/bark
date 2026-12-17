@@ -25,6 +25,7 @@ import { titleOf } from "../tabs.ts"
 import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, SHARED_DRAG, TabNameInput } from "./def.ts"
 import { NativeClass, DRAG_HANDLE, nativeAttributes } from "../native-contract.ts"
+import { ariaFlag } from "../aria.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
@@ -538,8 +539,8 @@ const PinHome = (h: H, tab: Tab, pin: PinnedPage, hovered: boolean) =>
 			title: pin.url,
 		})
 		.on("click", AppMessage.ClickedPinHome({ id: tab.id }))
-		.on("mouseenter", AppMessage.EnteredPinHome({ id: tab.id }))
-		.on("mouseleave", AppMessage.LeftPinHome({ id: tab.id }))
+		.on("pointerenter", AppMessage.EnteredPinHome({ id: tab.id }))
+		.on("pointerleave", AppMessage.LeftPinHome({ id: tab.id }))
 		.children(Favicon(h, hovered ? pin : tab), Icon(h, "slash"))
 
 /** The speaker on a row whose page is making sound, or is muted: a click mutes it, or lets it be heard. */
@@ -742,7 +743,7 @@ export const TodayRows = (h: H, today: ReadonlyArray<Tab>, groups: ReadonlyArray
 						h.button
 							.class("tab-group-toggle")
 							.attrs({
-								"aria-expanded": String(!group.collapsed),
+								"aria-expanded": ariaFlag(!group.collapsed),
 								// The count is drawn as a badge: said after the name, not run into it.
 								"aria-label": `${group.name}, ${members.length} ${members.length === 1 ? "tab" : "tabs"}`,
 								title: group.name,

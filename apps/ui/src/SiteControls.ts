@@ -54,6 +54,7 @@ import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
 import { NativeClass } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -189,7 +190,7 @@ const ExtensionTile = (h: H, extension: Extension) =>
 			.class("site-pin", extension.pinned && "pinned")
 			.attrs({
 				"aria-label": `Show ${extension.name} in the Address Bar`,
-				"aria-pressed": String(extension.pinned),
+				"aria-pressed": ariaFlag(extension.pinned),
 				title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
 			})
 			.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
@@ -275,7 +276,7 @@ const BlockingRow = (h: H, blocking: SiteBlocking) =>
 		.class("site-row", blocking.on && "on")
 		.attrs({
 			role: "switch",
-			"aria-checked": String(blocking.on),
+			"aria-checked": ariaFlag(blocking.on),
 			"aria-label": "Block trackers on this site",
 			title: blocking.on ? `Allow trackers on ${blocking.host}` : `Block trackers on ${blocking.host}`,
 		})
@@ -295,7 +296,7 @@ const EngineRow = (h: H, browser: BrowserState) => {
 	return h.button
 		.class("site-row", webKit && "on")
 		.attrs({
-			"aria-pressed": String(webKit),
+			"aria-pressed": ariaFlag(webKit),
 			title: "Open this site in WebKit, which plays protected video",
 		})
 		.on("click", SiteControlsMessage.ClickedEngine())
@@ -327,7 +328,7 @@ const Settings = (h: H, site: Site, browser: BrowserState) =>
 		site.darkMode !== null &&
 			h.button
 				.class("site-row", site.darkMode && "on")
-				.attrs({ "aria-pressed": String(site.darkMode) })
+				.attrs({ "aria-pressed": ariaFlag(site.darkMode) })
 				.on("click", SiteControlsMessage.ClickedDarkMode())
 				.children(
 					RowContent(
@@ -398,7 +399,11 @@ const Chips = <A extends string>(
 					const { name, look, text } = chip(choice)
 					return h.button
 						.class("boost-chip", choice === chosen && "chosen")
-						.attrs({ "aria-label": name, "aria-pressed": String(choice === chosen), title: name })
+						.attrs({
+							"aria-label": name,
+							"aria-pressed": ariaFlag(choice === chosen),
+							title: name,
+						})
 						.on("click", message(choice))
 						.children(h.span.class(...look).children(text))
 				}),
@@ -497,7 +502,7 @@ const BoostSection = (h: H, site: Site) => {
 				.class("boost-switch", boost.enabled && "on")
 				.attrs({
 					role: "switch",
-					"aria-checked": String(boost.enabled),
+					"aria-checked": ariaFlag(boost.enabled),
 					"aria-label": `Boost ${boost.host}`,
 					title: boost.enabled ? "Turn Off" : "Turn On",
 				})

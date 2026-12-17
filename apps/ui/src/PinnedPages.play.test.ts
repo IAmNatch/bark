@@ -37,13 +37,13 @@ it("pins a tab to its page, shows a slash once it moves away, and takes it back 
 			yield* app.expect(subtitle).toBeAbsent()
 
 			// On the icon, the row says where it goes and its close button steps aside.
-			yield* app.fire(home, "mouseenter")
+			yield* app.fire(home, "pointerenter")
 			yield* app.expect(subtitle).toExist()
 			yield* app.expect(button("Close away.example and Keep It Pinned")).toBeAbsent()
-			yield* app.fire(home, "mouseleave")
+			yield* app.fire(home, "pointerleave")
 			yield* app.expect(subtitle).toBeAbsent()
 
-			yield* app.fire(home, "mouseenter")
+			yield* app.fire(home, "pointerenter")
 			yield* app.click(home)
 			yield* publishUntil("the pinned page", () => tab()?.url === PIN)
 			// A navigation: Back goes to where it was.
@@ -304,7 +304,7 @@ it("replaces the pinned URL with the page the tab is on from its menu", () =>
 			yield* browser.contentsOf(id)!.loadAndWait(AWAY)
 			yield* publish
 			// The pointer is on the way back as the menu takes it away, and never says it left.
-			yield* app.fire(button("Back to Pinned URL: pin.example"), "mouseenter")
+			yield* app.fire(button("Back to Pinned URL: pin.example"), "pointerenter")
 			yield* app.fire(button(/^away\.example/), "contextmenu", { x: 40, y: 120 })
 			yield* publish
 			yield* play.click(HtmlLocator.role("menuitem", { name: "Replace Pinned URL with Current" }))

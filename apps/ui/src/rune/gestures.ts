@@ -41,8 +41,10 @@ const compact = Effect.gen(function* () {
 	const probe = offscreenInput(binary)
 	probe.update(initial)
 	probe.update(patch)
+	// A button the state leaves as it was is not sent again: it is in the first patch alone.
+	const drawn = [...patch.put, ...initial.put]
 	for (const name of ["Document 32", "Close", "Downloads", "New"]) {
-		const item = patch.put.find((item) => item.attrs.label === name)
+		const item = drawn.find((item) => item.attrs.label === name)
 		assert.ok(item, name)
 		probe.click(item.id, { width: 540, height: 362 })
 	}
@@ -228,21 +230,21 @@ try {
 		.split("\n")
 		.filter((l) => l.startsWith("event "))
 		.map((l) => decode(l.slice(6)))
-		.filter((e) => e.kind === "mouseenter" || e.kind === "mouseleave")
+		.filter((e) => e.kind === "pointerenter" || e.kind === "pointerleave")
 		.map((e) => [e.kind, e.id, e.x, e.y])
 	const [app, strip, floating, slack] = ["edge-window", "edge-strip", "floating", "edge-slack"].map(part)
 	assert.deepEqual(heard, [
-		["mouseenter", app, 600, 300],
-		["mouseenter", strip, 2, 300],
-		["mouseleave", strip, 120, 300],
-		["mouseenter", floating, 120, 300],
-		["mouseleave", floating, 300, 300],
-		["mouseenter", slack, 300, 300],
-		["mouseleave", slack, 700, 300],
-		["mouseenter", strip, 3, 400],
+		["pointerenter", app, 600, 300],
+		["pointerenter", strip, 2, 300],
+		["pointerleave", strip, 120, 300],
+		["pointerenter", floating, 120, 300],
+		["pointerleave", floating, 300, 300],
+		["pointerenter", slack, 300, 300],
+		["pointerleave", slack, 700, 300],
+		["pointerenter", strip, 3, 400],
 		// Out of the window through its edge: Rune last saw the pointer on the strip.
-		["mouseleave", app, 3, 400],
-		["mouseleave", strip, 3, 400],
+		["pointerleave", app, 3, 400],
+		["pointerleave", strip, 3, 400],
 	])
 	console.log(
 		"Rune hover passed for the hidden sidebar's edge: the window, the strip, the floating sidebar and its slack",

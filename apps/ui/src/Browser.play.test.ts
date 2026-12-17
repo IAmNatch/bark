@@ -14,7 +14,7 @@ it("starts onboarding on a fresh profile and skips only the build on a key press
 		({ play }, browser) =>
 			Effect.gen(function* () {
 				expect(browser.state().overlay).toMatchObject({ _tag: "Intro", onboarding: true })
-				yield* play.keydown("document", "Escape")
+				yield* play.press("Escape")
 				yield* publish
 				yield* play.expect(HtmlLocator.role("button", { name: /Get Started/ })).toExist()
 				yield* TestClock.adjust("3 seconds")
@@ -40,9 +40,11 @@ it.each(["Memory", "Hybrid"] as const)("opens a tab through the %s engine and up
 				expect(browser.state().overlay).toBeNull()
 				if (mode === "Hybrid") expect(browser.state().engineTrial?.current).toBe("WebKit")
 				yield* play
-					.expect(HtmlLocator.role("dialog", { name: "Command Bar" }))
+					.expect(HtmlLocator.role("dialog", { name: "Command Bar", hidden: true }))
 					.toHaveAttribute("inert")
-				yield* play.expect(field).toHaveValue("")
+				yield* play
+					.expect(HtmlLocator.role("combobox", { name: "Search or enter URL", hidden: true }))
+					.toHaveValue("")
 			}),
 		mode,
 	),
@@ -71,7 +73,7 @@ it("opens and dismisses downloads through the sidebar", () =>
 			yield* app.click(HtmlLocator.role("button", { name: "Downloads" }))
 			yield* publish
 			yield* play.expect(HtmlLocator.role("dialog", { name: "Downloads" })).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			expect(browser.state().overlay).toBeNull()
 		}),
@@ -141,7 +143,7 @@ it("applies a theme mode to the active profile and reflects it after reopening",
 			yield* play.click(dark)
 			yield* publish
 			yield* play.expect(dark).toHaveAttribute("aria-pressed", "true")
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
 			expect(browser.state().overlay).toBeNull()
 			yield* TestClock.adjust(THEME_EDITOR_EXIT_MS)
@@ -188,9 +190,11 @@ it("clears Copy Link feedback when site controls reopen during the previous exit
 			yield* play.click(button("Copy Link"))
 			yield* publish
 			yield* play.expect(button("Copied")).toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* publish
-			yield* play.expect(HtmlLocator.role("dialog", { name: "Site Controls" })).toHaveAttribute("inert")
+			yield* play
+				.expect(HtmlLocator.role("dialog", { name: "Site Controls", hidden: true }))
+				.toHaveAttribute("inert")
 			open()
 			yield* publish
 			yield* play.expect(button("Copy Link")).toExist()

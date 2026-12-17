@@ -38,8 +38,8 @@ export const Input = Schema.Struct({
 		"dblclick",
 		"mouseup",
 		"contextmenu",
-		"mouseenter",
-		"mouseleave",
+		"pointerenter",
+		"pointerleave",
 		"input",
 		"keydown",
 		"blur",
@@ -621,7 +621,7 @@ export const runeHost = (
 		if (!target) return false
 		// A queued press can outlive the pane that produced it. Finish any interaction
 		// already in flight, but never activate a hidden or inactive profile.
-		if (kind !== "blur" && kind !== "dragend" && kind !== "mouseleave") {
+		if (kind !== "blur" && kind !== "dragend" && kind !== "pointerleave") {
 			for (let node: Node | undefined = target; node; node = node.parent) {
 				if (
 					node.item?.attrs.disabled ||
@@ -745,6 +745,8 @@ export const runeHost = (
 					x,
 					y,
 					button: kind === "mouseup" ? 1 : 0,
+					pointerId: 1,
+					pointerType: "mouse",
 					data,
 					value,
 					...key,

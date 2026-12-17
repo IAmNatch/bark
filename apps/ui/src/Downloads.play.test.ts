@@ -51,7 +51,7 @@ it("expands the five most recent downloads to reveal older files", () =>
 				memory.downloads.arrive(id)
 				yield* publish
 			}
-			yield* app.fire(button("Downloads"), "mouseenter")
+			yield* app.fire(button("Downloads"), "pointerenter")
 			yield* TestClock.adjust(140)
 			yield* publish
 			const oldest = Locator.text("file-0.txt")
@@ -67,14 +67,14 @@ it("cancels a brief bucket hover and never replaces an open palette", () =>
 	withBrowserPlay(({ app, commands }, browser) =>
 		Effect.gen(function* () {
 			const bucket = button("Downloads")
-			yield* app.fire(bucket, "mouseenter")
+			yield* app.fire(bucket, "pointerenter")
 			yield* TestClock.adjust(100)
-			yield* app.fire(bucket, "mouseleave")
+			yield* app.fire(bucket, "pointerleave")
 			yield* TestClock.adjust(100)
 			expect(browser.state().overlay).toBeNull()
 			browser.runUserAction("NewTab", "Ui")
 			yield* publish
-			yield* app.fire(bucket, "mouseenter")
+			yield* app.fire(bucket, "pointerenter")
 			yield* TestClock.adjust(140)
 			expect(browser.state().overlay?._tag).toBe("Palette")
 			expect(commands).not.toContain("OpenDownloads")

@@ -32,7 +32,7 @@ it(
 						return item.id
 					})
 				const strip = yield* zone("edge-strip")
-				expect(shell.input({ id: strip, kind: "mouseenter", x: 2, y: 300 })).toBe(true)
+				expect(shell.input({ id: strip, kind: "pointerenter", x: 2, y: 300 })).toBe(true)
 				yield* waitForPatch(() => expect(browser.state().sidebarFloating).toBe(true))
 				const floating = yield* waitForPatch(() => {
 					const sidebar = [...shell.nodes.values()].find((n) => n.attrs.floating !== undefined)
@@ -46,12 +46,12 @@ it(
 						"floating " + floatingOffset(width, floatingSpringAt(t / 1000)),
 					])
 
-				expect(shell.input({ id: strip, kind: "mouseleave", x: 120, y: 300 })).toBe(true)
-				expect(shell.input({ id: floating.id, kind: "mouseenter", x: 120, y: 300 })).toBe(true)
-				expect(shell.input({ id: floating.id, kind: "mouseleave", x: 300, y: 300 })).toBe(true)
+				expect(shell.input({ id: strip, kind: "pointerleave", x: 120, y: 300 })).toBe(true)
+				expect(shell.input({ id: floating.id, kind: "pointerenter", x: 120, y: 300 })).toBe(true)
+				expect(shell.input({ id: floating.id, kind: "pointerleave", x: 300, y: 300 })).toBe(true)
 				const slack = yield* zone("edge-slack")
-				expect(shell.input({ id: slack, kind: "mouseenter", x: 300, y: 300 })).toBe(true)
-				expect(shell.input({ id: slack, kind: "mouseleave", x: 700, y: 300 })).toBe(true)
+				expect(shell.input({ id: slack, kind: "pointerenter", x: 300, y: 300 })).toBe(true)
+				expect(shell.input({ id: slack, kind: "pointerleave", x: 700, y: 300 })).toBe(true)
 				for (let t = 0, frame = 0; t <= FLOATING_HIDE_MS + FRAME_MS; t += FRAME_MS, frame++)
 					captureShell("floating-out-" + String(frame).padStart(3, "0"), [
 						"floating " + floatingOffset(width, 1 - hide(Math.min(1, t / FLOATING_HIDE_MS))),
@@ -89,15 +89,15 @@ it("leaves the sidebar hidden while the drag that hid it rests at the window's e
 			yield* waitForPatch(() => expect(browser.state().sidebarVisible).toBe(false))
 			// The pointer, still pressed, comes to rest in the strip at the window's edge.
 			const strip = yield* named("edge-strip")
-			shell.input({ id: strip, kind: "mouseenter", x: 2, y: 300 })
+			shell.input({ id: strip, kind: "pointerenter", x: 2, y: 300 })
 			yield* Effect.sleep("400 millis")
 			expect(browser.state().sidebarFloating).toBe(false)
 			shell.input({ id: edge, kind: "resizeEnd" })
 			yield* Effect.sleep("400 millis")
 			expect(browser.state().sidebarFloating).toBe(false)
 			// Leaving the edge and coming back to it brings the sidebar out as ever.
-			shell.input({ id: strip, kind: "mouseleave", x: 300, y: 300 })
-			shell.input({ id: strip, kind: "mouseenter", x: 2, y: 300 })
+			shell.input({ id: strip, kind: "pointerleave", x: 300, y: 300 })
+			shell.input({ id: strip, kind: "pointerenter", x: 2, y: 300 })
 			yield* waitForPatch(() => expect(browser.state().sidebarFloating).toBe(true))
 		}),
 	))

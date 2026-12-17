@@ -119,6 +119,7 @@ import {
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
 import { bucketRing, NativeClass, nativeAttributes } from "./native-contract.ts"
+import { ariaFlag } from "./aria.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -636,7 +637,7 @@ const NewButton = (h: H, open: boolean) =>
 	h.button
 		.ref(NewMenuButton)
 		.class("icon-button", NativeClass.newButton, open && "open")
-		.attrs({ "aria-label": "New", "aria-haspopup": "menu", "aria-expanded": String(open) })
+		.attrs({ "aria-label": "New", "aria-haspopup": "menu", "aria-expanded": ariaFlag(open) })
 		.on("click", AppMessage.ClickedNew())
 		.children(Icon(h, "plus"))
 
@@ -825,7 +826,7 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 								pinnedRows.length === 0
 									? `Double-click or press F2 to rename ${profile.name}`
 									: `${collapsed ? "Show" : "Collapse"} Pinned Tabs. Double-click or press F2 to rename ${profile.name}`,
-							"aria-expanded": pinnedRows.length === 0 ? undefined : String(!collapsed),
+							"aria-expanded": pinnedRows.length === 0 ? undefined : ariaFlag(!collapsed),
 							"aria-keyshortcuts": "F2 Meta+Enter",
 						})
 						// With nothing pinned there is nothing to fold; a double-click still renames.
@@ -1017,8 +1018,8 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 					arc: active.length > 0 ? bucketRing(String(Math.round(share * 100))) : undefined,
 				}),
 			)
-			.on("mouseenter", AppMessage.EnteredBucket())
-			.on("mouseleave", AppMessage.LeftBucket())
+			.on("pointerenter", AppMessage.EnteredBucket())
+			.on("pointerleave", AppMessage.LeftBucket())
 			.on("click", AppMessage.ClickedBucket())
 			.children(Icon(h, "downloads"))
 	)
@@ -1051,11 +1052,11 @@ const EdgeZones = (h: H, model: AppModel) => {
 	return [
 		(browser.sidebarFloating || floatingEdgeOut(model.edge)) &&
 			zone("edge-slack")
-				.on("mouseenter", AppMessage.EnteredFloatingSidebar())
-				.on("mouseleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y })),
+				.on("pointerenter", AppMessage.EnteredFloatingSidebar())
+				.on("pointerleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y })),
 		zone("edge-strip")
-			.on("mouseenter", AppMessage.EnteredSidebarStrip())
-			.on("mouseleave", ({ x, y }) => AppMessage.LeftSidebarStrip({ x, y })),
+			.on("pointerenter", AppMessage.EnteredSidebarStrip())
+			.on("pointerleave", ({ x, y }) => AppMessage.LeftSidebarStrip({ x, y })),
 	]
 }
 
@@ -1086,8 +1087,8 @@ const Sidebar = (h: H, model: AppModel) => {
 	return (
 		floating
 			? aside
-					.on("mouseenter", AppMessage.EnteredFloatingSidebar())
-					.on("mouseleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y }))
+					.on("pointerenter", AppMessage.EnteredFloatingSidebar())
+					.on("pointerleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y }))
 			: aside
 	).children(
 		// Room for the traffic lights, or the sidebar's own in full screen, where macOS hides them, and
@@ -1887,8 +1888,8 @@ const AppNoDeps = AppDef.make({
 		return (
 			hidden
 				? app
-						.on("mouseenter", ({ x, y }) => AppMessage.EnteredWindow({ x, y }))
-						.on("mouseleave", ({ x, y }) => AppMessage.LeftWindow({ x, y }))
+						.on("pointerenter", ({ x, y }) => AppMessage.EnteredWindow({ x, y }))
+						.on("pointerleave", ({ x, y }) => AppMessage.LeftWindow({ x, y }))
 				: app
 		).children(
 			model.browser?.addressBar === "TopBar" && TopBar(h, model),

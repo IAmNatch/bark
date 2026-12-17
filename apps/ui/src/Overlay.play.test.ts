@@ -59,7 +59,7 @@ it.each(["document", "field"])("closes the palette once on Escape from the %s", 
 			yield* shell.state({ ...testBrowser, overlay: { _tag: "Palette", mode: "NewTab" } })
 			const field = HtmlLocator.role("combobox", { name: "Search or enter URL" })
 			yield* play.expect(field).toExist()
-			yield* source === "document" ? play.keydown("document", "Escape") : play.keydown(field, "Escape")
+			yield* source === "document" ? play.press("Escape") : play.keydown(field, "Escape")
 			expect(shell.sent).toEqual([{ _tag: "CloseOverlay" }])
 		}),
 	),
@@ -166,7 +166,7 @@ it("dismisses a shortcut search with Escape and ignores a stale exit after reope
 					Locator.text("No matching shortcuts. Try another name, or keys like “shift command k”."),
 				)
 				.toExist()
-			yield* play.keydown("document", "Escape")
+			yield* play.press("Escape")
 			yield* shell.state(testBrowser)
 			yield* TestHost.settle
 			yield* shell.state(state)
@@ -263,8 +263,8 @@ it("wraps to the last item in the plus menu and selects it", () =>
 				...testBrowser,
 				overlay: { _tag: "NewMenu", anchor: { x: 10, y: 100, width: 20, height: 20 } },
 			})
-			yield* play.keydown("document", "ArrowUp")
-			yield* play.keydown("document", "Enter")
+			yield* play.press("ArrowUp")
+			yield* play.press("Enter")
 			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "NewTab" }])
 		}),
 	))
@@ -370,19 +370,19 @@ it("resets the plus menu's keyboard selection and retires its previous exit on r
 				overlay: { _tag: "NewMenu" as const, anchor: { x: 20, y: 420, width: 28, height: 28 } },
 			}
 			yield* shell.state(state)
-			yield* play.keydown("document", "ArrowUp")
+			yield* play.press("ArrowUp")
 			yield* shell.state(testBrowser)
 			yield* TestHost.settle
-			const menu = HtmlLocator.role("menu", { name: "New" })
+			const menu = HtmlLocator.role("menu", { name: "New", hidden: true })
 			yield* play.expect(menu).toHaveAttribute("inert")
 			yield* TestClock.adjust(60)
 			yield* shell.state(state)
-			yield* play.keydown("document", "Enter")
+			yield* play.press("Enter")
 			yield* TestClock.adjust(200)
 			yield* play.expect(menu).toExist()
 			expect(shell.sent).toEqual([])
-			yield* play.keydown("document", "ArrowUp")
-			yield* play.keydown("document", "Enter")
+			yield* play.press("ArrowUp")
+			yield* play.press("Enter")
 			expect(shell.sent).toEqual([{ _tag: "RunAction", id: "NewTab" }])
 		}),
 	))

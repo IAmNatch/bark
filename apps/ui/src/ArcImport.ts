@@ -60,6 +60,7 @@ import {
 import { closeOverlay, finishExit, SHEET_EXIT_MS, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { ariaFlag } from "./aria.ts"
 
 const ArcImportMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -190,7 +191,7 @@ const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<Arc
 		h.button
 			.key("favorites")
 			.class("arc-card arc-favorites")
-			.attrs({ type: "button", "aria-pressed": String(!model.leftFavorites) }),
+			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftFavorites) }),
 		COVER,
 	)
 		.on("click", ArcImportMessage.ClickedFavorites())
@@ -217,7 +218,7 @@ const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
 			.class("arc-card arc-space")
 			.attrs({
 				type: "button",
-				"aria-pressed": String(!empty && !model.leftSpaces.includes(space.id)),
+				"aria-pressed": ariaFlag(!empty && !model.leftSpaces.includes(space.id)),
 				title: space.title,
 			})
 			.disabled(empty),
@@ -262,7 +263,7 @@ const ArchiveCard = (h: H, model: ArcImportModel, archived: number) =>
 		h.button
 			.key("archive")
 			.class("arc-card arc-archive")
-			.attrs({ type: "button", "aria-pressed": String(!model.leftArchive) }),
+			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftArchive) }),
 		ARCHIVE_COLORS,
 	)
 		.on("click", ArcImportMessage.ClickedArchive())
@@ -286,7 +287,7 @@ const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
 		h.button
 			.key("sign-ins")
 			.class("arc-card arc-signins")
-			.attrs({ type: "button", "aria-pressed": String(!model.leftCookies) }),
+			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftCookies) }),
 		SIGN_IN_COLORS,
 	)
 		.on("click", ArcImportMessage.ClickedSignIns())
@@ -314,7 +315,7 @@ const ExtensionChip = (h: H, model: ArcImportModel, extension: ArcExtension) => 
 		.class("arc-chip", extension.installed && "installed", !extension.installed && !on && "off")
 		.attrs({
 			type: "button",
-			"aria-pressed": extension.installed ? undefined : String(on),
+			"aria-pressed": extension.installed ? undefined : ariaFlag(on),
 			"aria-label": extension.installed ? `${extension.name}, already in Bark` : extension.name,
 			title: extension.installed ? `${extension.name} is already in Bark` : extension.name,
 		})
@@ -427,7 +428,7 @@ const Ready = (h: H, model: ArcImportModel, library: ArcLibrary) => {
 			Quiet(h, nothing ? "Close" : "Not Now").on("click", ArcImportMessage.ClickedNotNow()),
 			!nothing &&
 				Primary(h, model.importing ? "Importing…" : importLabelOf(selection, library))
-					.attr("aria-disabled", String(isNothing(selection, library) || model.importing))
+					.attr("aria-disabled", ariaFlag(isNothing(selection, library) || model.importing))
 					.on("click", ArcImportMessage.ClickedImport()),
 		),
 	]

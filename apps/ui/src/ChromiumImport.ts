@@ -50,6 +50,7 @@ import {
 import { closeOverlay, finishExit, SHEET_EXIT_MS, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
+import { ariaFlag } from "./aria.ts"
 
 const ChromiumImportMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserStateSchema },
@@ -140,8 +141,8 @@ const ProfileCard = (
 			.attrs({
 				type: "button",
 				role: "radio",
-				"aria-checked": String(picked),
-				"aria-pressed": String(picked),
+				"aria-checked": ariaFlag(picked),
+				"aria-pressed": ariaFlag(picked),
 			}),
 		[from, to],
 	)
@@ -180,7 +181,7 @@ const PartCard = (
 		h.button
 			.key(options.key)
 			.class("arc-card")
-			.attrs({ type: "button", "aria-pressed": String(options.on) })
+			.attrs({ type: "button", "aria-pressed": ariaFlag(options.on) })
 			.disabled(options.disabled ?? false),
 		[options.colors.from, options.colors.to],
 	)
@@ -295,7 +296,7 @@ const Ready = (h: H, model: ChromiumImportModel, profiles: ReadonlyArray<Chromiu
 			h.span.class("arc-note").children("Passwords and sign-ins stay where they are."),
 			Quiet(h, "Not Now").on("click", ChromiumImportMessage.ClickedNotNow()),
 			Primary(h, model.importing ? "Importing…" : chromiumImportLabelOf(selection, picked))
-				.attr("aria-disabled", String(isNothingPicked(selection) || model.importing))
+				.attr("aria-disabled", ariaFlag(isNothingPicked(selection) || model.importing))
 				.on("click", ChromiumImportMessage.ClickedImport()),
 		),
 	]

@@ -10,7 +10,7 @@ import {
 	type ShellCommand,
 	type SyncRequest,
 } from "@bark/protocol"
-import { Html } from "@effect/ui/html"
+import { TestHtmlHost as HtmlTestHost } from "@effect/ui/html/testing"
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
 
@@ -94,18 +94,8 @@ export const testBrowser: BrowserState = {
 	darkenInDarkAppearance: true,
 }
 
-export const TestHtmlHost = Layer.succeed(
-	Html.Host,
-	Html.Host.of({
-		focus: () => undefined,
-		blur: () => undefined,
-		scrollIntoView: () => undefined,
-		measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
-		select: () => undefined,
-		requestSubmit: () => false,
-		showPicker: () => false,
-	}),
-)
+/** Effect UI's test host: it tracks focus, which `HtmlPlay.blur` needs. */
+export const TestHtmlHost = HtmlTestHost.layer()
 
 /** One document per test. State replays to new subscribers, history arrives only while listening. */
 export class TestShell extends Context.Service<TestShell>()("test/Shell", {

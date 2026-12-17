@@ -16,6 +16,7 @@ import { finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, titleOf } from "./tabs.ts"
+import { ariaFlag } from "./aria.ts"
 
 const TabSwitcherMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -56,11 +57,11 @@ const Card = (h: H, tab: Tab, index: number, selected: boolean) => {
 			role: "option",
 			type: "button",
 			tabindex: "-1",
-			"aria-selected": String(selected),
+			"aria-selected": ariaFlag(selected),
 			"aria-label": title,
 			title: [title, displayAddress(tab.url)].filter(Boolean).join(" — "),
 		})
-		.on("mouseenter", TabSwitcherMessage.PointedCard({ index }))
+		.on("pointerenter", TabSwitcherMessage.PointedCard({ index }))
 		.on("click", TabSwitcherMessage.ClickedCard({ index }))
 		.children(
 			h.span

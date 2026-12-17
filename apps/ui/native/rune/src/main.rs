@@ -784,7 +784,7 @@ impl Tree {
             event["ctrl"] = json!(mods.ctrl);
         }
         // While the sidebar is hidden, a leave says where the pointer went too (`edge-window`).
-        if kind == "mouseenter" || kind == "mouseleave" {
+        if kind == "pointerenter" || kind == "pointerleave" {
             event["x"] = json!(self.pointer[0]);
             event["y"] = json!(self.pointer[1]);
         }
@@ -1531,18 +1531,18 @@ impl Tree {
                 .on_pointer_move_local(move |s: &mut Tree, _, tx| {
                     if !idle && s.pointed_row != Some(id) {
                         s.pointed_row = Some(id);
-                        s.event(id, "mouseenter");
+                        s.event(id, "pointerenter");
                     }
                     tx.live_only();
                 })
                 .on_hover_change(move |s: &mut Tree, over, tx| {
                     if !over && s.pointed_row == Some(id) {
                         s.pointed_row = None;
-                        s.event(id, "mouseleave");
+                        s.event(id, "pointerleave");
                     }
                     tx.live_only();
                 })
-        } else if handles("mouseenter") || handles("mouseleave") {
+        } else if handles("pointerenter") || handles("pointerleave") {
             // `.edge-window`: the app, while the hidden sidebar can come out at the window's edge. It
             // follows the pointer everywhere in the window, which the main window hears nowhere else, so
             // each enter and leave says where the pointer was (`EdgeZones`).
@@ -1553,7 +1553,7 @@ impl Tree {
                 });
             }
             el = el.on_hover_change(move |s: &mut Tree, over, tx| {
-                s.event(id, if over { "mouseenter" } else { "mouseleave" });
+                s.event(id, if over { "pointerenter" } else { "pointerleave" });
                 tx.live_only()
             })
         }

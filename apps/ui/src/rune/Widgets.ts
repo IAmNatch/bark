@@ -650,7 +650,7 @@ function kit(
 	}
 }
 
-const events = ["click", "mouseenter", "mouseleave", "input", "blur", "keydown", "change"]
+const events = ["click", "pointerenter", "pointerleave", "input", "blur", "keydown", "change"]
 
 /** One element of a mod's tree as native attributes. `inside` holds the classes of its ancestors. */
 function appearance(p: Part, scope: Scope, bar: boolean, inside: ReadonlySet<string>, flows: boolean): Look {

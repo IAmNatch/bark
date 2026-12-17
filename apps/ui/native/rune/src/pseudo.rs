@@ -665,7 +665,7 @@ mod tests {
     fn a_menu_row_that_cannot_be_chosen_takes_the_highlight_from_no_row() {
         let row = |id: u64, disabled: bool| {
             let mut attrs = serde_json::json!({"class":"bark-menu-row","width":"120","height":"32",
-                "events":"mouseenter mouseleave click"});
+                "events":"pointerenter pointerleave click"});
             if disabled {
                 attrs["disabled"] = "1".into();
             }
@@ -683,11 +683,11 @@ mod tests {
             rt.frame(1. / 60.);
             std::mem::take(&mut *rt.state.sent.borrow_mut())
         };
-        assert_eq!(over(&mut rt, "2"), ["mouseenter 2"]);
+        assert_eq!(over(&mut rt, "2"), ["pointerenter 2"]);
         // Onto the disabled row: the row left says so, and the disabled one says nothing.
-        assert_eq!(over(&mut rt, "3"), ["mouseleave 2"]);
+        assert_eq!(over(&mut rt, "3"), ["pointerleave 2"]);
         assert_eq!(rt.state.pointed_row, None);
-        assert_eq!(over(&mut rt, "2"), ["mouseenter 2"]);
+        assert_eq!(over(&mut rt, "2"), ["pointerenter 2"]);
     }
 
     #[test]

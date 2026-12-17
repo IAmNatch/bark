@@ -2,6 +2,7 @@ import type { Html } from "@effect/ui/html"
 import { Icon } from "./Icon.ts"
 import { shortcutKeys, shortcutText } from "./keys.ts"
 import { palettePart } from "./palette-part.ts"
+import { ariaFlag } from "./aria.ts"
 
 export const SheetClose = <M>(h: Html.H<M>, message: M) =>
 	h.button
@@ -36,7 +37,7 @@ export const RadioButton = <M, A extends string>(
 	h.button
 		.attrs({
 			role: "radio",
-			"aria-checked": String(value === selected),
+			"aria-checked": ariaFlag(value === selected),
 			tabindex: value === selected ? "0" : "-1",
 		})
 		.on("click", message(value))

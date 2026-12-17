@@ -23,6 +23,7 @@ import { RadioButton } from "../SheetControls.ts"
 import { shownTheme } from "../theme.ts"
 import { ActionButton, activeProfileOf, Group, Page, Row, Segmented, Switch } from "./parts.ts"
 import { settingsPart } from "./part.ts"
+import { ariaFlag } from "../aria.ts"
 
 const AppearanceMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -55,7 +56,7 @@ const ThemeCard = (h: H, theme: Theme, browser: BrowserState) => {
 	return h.li.attrs(settingsPart("settings-theme", { selected })).children(
 		h.button
 			.attrs(settingsPart("settings-theme-pick"))
-			.attrs({ "aria-pressed": String(selected), title: theme.name })
+			.attrs({ "aria-pressed": ariaFlag(selected), title: theme.name })
 			.on("click", AppearanceMessage.ClickedTheme({ id: theme.id }))
 			.children(
 				h.span.attrs(settingsPart("settings-theme-swatch")).attr("data-theme", theme.id),

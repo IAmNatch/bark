@@ -32,6 +32,7 @@ import { firstGlyph } from "../tabs.ts"
 import { activeProfileOf, Page, Segmented, Switch } from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
 import { settingsPart } from "./part.ts"
+import { ariaFlag } from "../aria.ts"
 
 /** Where the Chrome Web Store's extensions begin, which Settings opens in a new tab. */
 const WEB_STORE_URL = "https://chromewebstore.google.com/category/extensions"
@@ -434,7 +435,7 @@ const Mods = (h: H, browser: BrowserState, model: ExtensionsModel) => {
 										return h.button
 											.class("mod-surface")
 											.attrs({
-												"aria-pressed": String(visible),
+												"aria-pressed": ariaFlag(visible),
 												"aria-label": surfaceNames[surface] + " for " + manifest.name,
 												title: (visible ? "Hide " : "Show ") + surfaceNames[surface],
 											})
