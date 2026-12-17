@@ -64,17 +64,21 @@ impl Tree {
     pub(super) fn carried(&self, el: El, item: &Item, id: Id, reduced: bool) -> El {
         let number = |k: &str| item.attrs.get(k).and_then(|v| v.parse::<f32>().ok());
         let size = [number("width").unwrap_or(0.), number("height").unwrap_or(0.)];
-        let [x, y] = self.carry.offset(size, item.class(cls::DRAG_GHOST_TILE));
-        let card = motion::carried(el.absolute(x, y), reduced);
-        self.floats.borrow_mut().push(
-            col()
-                .key(format!("{id}-carried"))
-                .absolute(0., 0.)
-                .live_offset(self.carry.at())
-                .inert()
-                .a11y_hidden()
-                .child(card),
-        );
+        let tile = item.class(cls::DRAG_GHOST_TILE);
+        let [x, y] = self.carry.offset(size, tile);
+        // Its place in the window is the pointer's, less where it is held: the pointer moves it
+        // live, and the hold springs with its look.
+        let card = el
+            .key(format!("{id}-carried"))
+            .absolute(x, y)
+            .live_offset(self.carry.at())
+            // The title, fading as it squashes into a tile, stays inside the card.
+            .clip_rounded(if tile { 12. } else { 9. })
+            .inert()
+            .a11y_hidden();
+        self.floats
+            .borrow_mut()
+            .push(motion::carried(card, tile, reduced));
         col().absolute(0., 0.)
     }
 

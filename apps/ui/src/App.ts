@@ -375,9 +375,16 @@ const CarriedTab = (h: H, model: AppModel) => {
 	const tab =
 		browser?.tabs.find((each) => each.id === id) ??
 		browser?.profiles.flatMap((profile) => profile.tabs).find((each) => each.id === id)
-	return tab === undefined
-		? null
-		: DragGhost(h, tab, carriedAs(model.dropSlot, tab.zone), liftedOf(model).length)
+	if (tab === undefined) return null
+	// Its tile is as wide as the active profile's grid would make it with the tab among its Favorites.
+	const favorites = (browser?.tabs ?? []).filter((each) => each.zone === "Favorite").length
+	return DragGhost(
+		h,
+		tab,
+		carriedAs(model.dropSlot, tab.zone),
+		liftedOf(model).length,
+		tab.zone === "Favorite" ? favorites : favorites + 1,
+	)
 }
 
 /** The picks a drag of `id` carries, when it started from one of two or more. */

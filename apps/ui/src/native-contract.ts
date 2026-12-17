@@ -140,6 +140,8 @@ export interface NativeAttributes {
 	readonly dragHandle?: true
 	/** It resizes the panes on either side of it, which its parent holds (`panes`). */
 	readonly divider?: true
+	/** How many Favorites the grid holds with the tab a drag carries in it, which sizes its tile. */
+	readonly favorites?: string
 }
 
 /** A row of numbers in one attribute, space separated, as the native host reads it (`rows.rs`). */

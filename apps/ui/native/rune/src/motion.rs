@@ -59,9 +59,15 @@ const HOVER: Curve = Curve::tween(0.12, Easing::EASE);
 // `.tab`: `background-color 120ms`, for a fill a patch changes: the tab opened or left.
 const TINT: Spring = Spring::new(fade(120.), 0.);
 // `.dl-bar > span`: `width 200ms var(--ease-out)`.
-// The card a drag carries changes between a row and a Favorite's tile a little past where it goes,
-// as Arc's does, over about 280ms.
-const MORPH: Spring = Spring::new(glide(280.), 0.14);
+// The card a drag carries squashes between a row and a Favorite's tile and lands a little past
+// it, as Arc's does: its size, corners and hold on the pointer together, and its icon gliding to
+// the middle.
+const MORPH: Spring = Spring::new(0.42, 0.3);
+// How far the card stands off the sidebar while it is held: a row a touch, a tile more, as a
+// Favorite lifts when it is taken up.
+const LIFT_ROW: f32 = 1.025;
+const LIFT_TILE: f32 = 1.06;
+const LIFT: Spring = Spring::new(0.34, 0.35);
 pub(super) const PROGRESS: Spring = Spring::new(glide(200.), 0.);
 // `.profile-track`: `transform 460ms cubic-bezier(0.22, 1, 0.36, 1)`, 0.53 of it as a spring.
 const SWIPE: Spring = Spring::new(0.244, 0.);
@@ -476,13 +482,19 @@ impl Tree {
                     next.attrs.contains_key(key)
                         && prev.is_some_and(|old| old.attrs.get(key) != next.attrs.get(key))
                 })
+                // The card a drag carries comes up, changes its look and goes on its own springs.
+                || (next.class(cls::DRAG_GHOST)
+                    && prev.is_none_or(|old| {
+                        ["class", "width", "height"].iter().any(|&key| old.attrs.get(key) != next.attrs.get(key))
+                    }))
                 // A part that says how long its shift takes glides to the new one.
                 || (next.attrs.contains_key("shiftMs")
                     && prev.is_some_and(|old| old.attrs.get("shift") != next.attrs.get("shift")))
-        }) || patch
-            .drop
-            .iter()
-            .any(|id| self.nodes.get(id).is_some_and(Item::presence))
+        }) || patch.drop.iter().any(|id| {
+            self.nodes
+                .get(id)
+                .is_some_and(|old| old.presence() || old.class(cls::DRAG_GHOST))
+        })
     }
 }
 
@@ -627,21 +639,37 @@ pub(super) fn burst(ink: rune::Color, reduced: bool) -> El {
     overlay.child(rays.key("rays").sequence(rune::Sequence::new(SPARK)))
 }
 
-/// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, a little small and
-/// faded, goes as it is let go, and springs between a row and a tile as it goes over Favorites.
-/// Under Reduce Motion it changes shape at once.
-pub(super) fn carried(el: El, reduced: bool) -> El {
+/// The card a drag carries (`drag.rs`): it lifts off the row it is taken from, growing a touch
+/// past its size as it comes up, squashes between a row and a tile on a bouncy spring as it goes
+/// over Favorites and back, and shrinks away as it is let go. The frames that show, change or take
+/// it away move (`Tree::moves`). Under Reduce Motion it changes at once and only fades.
+pub(super) fn carried(el: El, tile: bool, reduced: bool) -> El {
+    let rise = Effect {
+        opacity: 0.,
+        scale: 0.94,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        ..Effect::IDENTITY
+    };
+    let away = Effect {
+        opacity: 0.,
+        scale: 0.8,
+        anchor: Vec2::new(CENTER.0, CENTER.1),
+        small_scale: true,
+        ..Effect::IDENTITY
+    };
     let el = el.transition(Transition {
-        insertion: pose(0.96, CENTER, 0.),
-        removal: FADE,
+        insertion: rise,
+        removal: away,
         pop_layout: false,
-        springs: SpringPair::new(settles(160.), settles(120.)),
+        springs: SpringPair::new(Spring::new(0.26, 0.2), settles(180.)),
     });
     if reduced {
-        el.instant_changes()
-    } else {
-        el.animated_changes().motion(MORPH)
+        return el.instant_changes();
     }
+    el.scale(if tile { LIFT_TILE } else { LIFT_ROW })
+        .scale_motion(LIFT)
+        .animated_changes()
+        .motion(MORPH)
 }
 
 #[cfg(test)]

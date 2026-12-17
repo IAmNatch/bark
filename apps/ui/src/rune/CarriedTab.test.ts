@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 import { Effect } from "effect"
+import { sidebarFavoriteWidth } from "../favorites-grid.ts"
 import { runeFlow, waitForPatch } from "./flow.ts"
 
 type Item = { readonly id: number; readonly attrs: Readonly<Record<string, string | undefined>> }
@@ -38,7 +39,11 @@ it("lifts a dragged tab onto the pointer as a row, and morphs it into a Favorite
 			expect(shell.input({ id: favorites!.id, kind: "dragover", x: 20, y: 10 })).toBe(true)
 			yield* waitForPatch(() => {
 				expect(classesOf(card())).toContain("drag-ghost-tile")
-				expect(card()?.attrs).toMatchObject({ width: "56", height: "44" })
+				// As wide as a tile of the grid with it among the Favorites: Home and it, side by side.
+				expect(card()?.attrs).toMatchObject({
+					width: String(sidebarFavoriteWidth(2, sidebar)),
+					height: "44",
+				})
 			})
 			captureShell("carried-1-tile", ["carry 120 70 60 19"])
 

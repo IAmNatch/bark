@@ -24,7 +24,7 @@ import { TAB_DRAG } from "../SplitDrop.ts"
 import { titleOf } from "../tabs.ts"
 import { iconTone } from "../theme.ts"
 import { AppMessage, FOLDER_DRAG, type H, TabNameInput } from "./def.ts"
-import { NativeClass, DRAG_HANDLE } from "../native-contract.ts"
+import { NativeClass, DRAG_HANDLE, nativeAttributes } from "../native-contract.ts"
 
 /** What a drop of the sidebar's own drag on `slot` says: the tab or folder it carries, landing there. */
 export const droppedOn = (data: Readonly<Record<string, string>>, slot: DropSlot) => {
@@ -568,13 +568,14 @@ export const carriedAs = (dropSlot: DropSlot | null, from: Tab["zone"]): Carried
  * The tab a drag carries, drawn under the pointer as Arc draws it: lifted off the sidebar on a card, it
  * morphs from a row into a Favorite's tile as it goes over Favorites, and back as it leaves them. The host
  * keeps it on the pointer and draws it over everything (`drag.rs`); `count` is how many picked tabs go with
- * it. It is a picture of the drag alone: the pointer and assistive technology never meet it.
+ * it, and `favorites` how many Favorites there are with it among them, which sizes its tile. It is a picture of the drag alone: the pointer and assistive technology never meet it.
  */
-export const DragGhost = (h: H, tab: Tab, drawn: CarriedAs, count: number) =>
+export const DragGhost = (h: H, tab: Tab, drawn: CarriedAs, count: number, favorites: number) =>
 	h.div
 		.key("drag-ghost")
 		.class(NativeClass.dragGhost, drawn === "Tile" && NativeClass.dragGhostTile)
 		.attr("aria-hidden", "true")
+		.attrs(nativeAttributes({ favorites: String(favorites) }))
 		.children(
 			Favicon(h, tab),
 			drawn === "Row" && h.span.class(NativeClass.tabTitle).children(titleOf(tab)),
