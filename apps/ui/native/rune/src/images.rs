@@ -197,9 +197,9 @@ fn resampled(mut picture: RgbaImage, width: u32, height: u32) -> RgbaImage {
     let mut small = image::imageops::resize(&picture, width, height, filter);
     for pixel in small.pixels_mut() {
         let alpha = u32::from(pixel.0[3]);
-        if alpha > 0 {
-            for channel in &mut pixel.0[..3] {
-                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        for channel in &mut pixel.0[..3] {
+            if let Some(value) = (u32::from(*channel) * 255 + alpha / 2).checked_div(alpha) {
+                *channel = value.min(255) as u8;
             }
         }
     }
@@ -280,7 +280,7 @@ pub(super) fn forget(item: &mut Item) {
 /// its alpha kept.
 fn inverted(rgba: &[u8], amount: f32) -> Vec<u8> {
     let mut out = rgba.to_vec();
-    for pixel in out.chunks_exact_mut(4) {
+    for pixel in out.as_chunks_mut::<4>().0 {
         for channel in &mut pixel[..3] {
             let value = f32::from(*channel);
             *channel = (value + (255. - 2. * value) * amount)
@@ -294,7 +294,7 @@ fn inverted(rgba: &[u8], amount: f32) -> Vec<u8> {
 /// CSS `filter: saturate(amount)`: each colour moved away from its grey, or towards it.
 fn saturated(rgba: &mut [u8], amount: f32) {
     const GREY: [f32; 3] = [0.213, 0.715, 0.072];
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let grey: f32 = (0..3).map(|i| f32::from(pixel[i]) * GREY[i]).sum();
         for channel in &mut pixel[..3] {
             let value = grey + (f32::from(*channel) - grey) * amount;
@@ -559,7 +559,7 @@ mod tests {
         let png = encoded(&big, ImageFormat::Png);
         let (w, h, rgba) = raw(read("image/png", png.clone(), ICON, false));
         assert_eq!((w, h), (32, 32));
-        for pixel in rgba.chunks_exact(4).filter(|pixel| pixel[3] > 24) {
+        for pixel in rgba.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 24) {
             assert!(pixel[0] > 240, "an edge went grey: {pixel:?}");
         }
         // A wide one keeps its shape, inside the part or covering it.

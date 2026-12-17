@@ -2141,7 +2141,6 @@ fn main() {
             full_size_content: cfg!(target_os = "macos"),
             traffic_lights: Some((18., 18.)),
             drag_regions: true,
-            ..Chrome::DEFAULT
         });
     // No Dock icon, no menu bar and no activation at launch (`Headless.swift` keeps it so after).
     let app = if headless() { app.accessory() } else { app };

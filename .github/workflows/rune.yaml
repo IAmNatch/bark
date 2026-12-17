@@ -87,10 +87,8 @@ jobs:
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/ui/native/rune/Cargo.toml
             - name: Chromium blocking matches the shell's
               run: cargo test --release --locked --target-dir apps/shell/dist/rune --manifest-path apps/shell/native/chromium/Cargo.toml blocking
-            # Not required yet: the crates have Clippy warnings to fix first. Once this passes, drop
-            # continue-on-error so a new warning fails the run. Each crate is linted, whatever the others give.
+            # A new warning fails the run. Each crate is linted, whatever the others give.
             - name: Clippy
-              continue-on-error: true
               run: |
                   status=0
                   for crate in apps/ui/native/rune apps/shell/native/chromium apps/shell/native/chromium/helper \

@@ -71,7 +71,9 @@ fn falloff(color: Color, end: f32, fall: &[f32]) -> Vec<(f32, Color)> {
     if fall.len() < 4 {
         return vec![(0., color), (end, color.alpha(0.))];
     }
-    fall.chunks_exact(2)
+    fall.as_chunks::<2>()
+        .0
+        .iter()
         .take(16)
         .map(|pair| (pair[0], color.alpha(color.a * pair[1].clamp(0., 1.))))
         .collect()
@@ -81,7 +83,9 @@ fn falloff(color: Color, end: f32, fall: &[f32]) -> Vec<(f32, Color)> {
 fn stops(tree: &Tree, value: &str, skip: usize) -> Vec<(f32, Color)> {
     let words: Vec<&str> = value.split(' ').skip(skip).collect();
     words
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|pair| Some((pair[1].parse().ok()?, tree.tint(pair[0])?)))
         .collect()
 }

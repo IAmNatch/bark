@@ -98,7 +98,7 @@ pub(super) fn set_size(parent: &Item, nodes: &HashMap<Id, Item>) -> usize {
     if role(parent).is_none() {
         return 0;
     }
-    let shown = |id: &&Id| nodes.get(id).is_some_and(|node| in_set(node));
+    let shown = |id: &&Id| nodes.get(id).is_some_and(in_set);
     parent.children.iter().filter(shown).count()
 }
 

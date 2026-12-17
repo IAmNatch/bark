@@ -550,6 +550,6 @@ mod tests {
         assert!(!item(&[("shadows", "0 0 0 1 #00000020 inset")]).casts());
         assert!(!item(&[("fill", "#ffffff")]).casts());
         // Rune leaves the middle of a shadow clear only under a fill it can see through.
-        assert!(CLEAR.a > 0. && CLEAR.a < 1. / 255.);
+        const { assert!(CLEAR.a > 0. && CLEAR.a < 1. / 255.) };
     }
 }
