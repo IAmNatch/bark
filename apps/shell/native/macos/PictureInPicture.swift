@@ -59,7 +59,7 @@ public final class PictureInPicturePlayer: NSObject {
   private var frames = 0
   /// Whether the player has asked AVKit to float this video.
   private var started = false
-  /// Keeps the layer the size of the player's window as the person resizes it (`fill`).
+  /// Lays the player out again as its window's size changes (`fill`).
   private var resizing: NSObjectProtocol?
 
   /// Floats `video`, `size` points at first, in the player. A video already there leaves it, closed.
@@ -270,12 +270,15 @@ public final class PictureInPicturePlayer: NSObject {
     format = nil
   }
 
-  /// AVKit on macOS 26 shows the layer at the layer's own size, in the bottom-left of the player's window,
-  /// not scaled to it (Apple FB22411168). The player's window is a panel of AVKit's in this process: the
-  /// layer takes its size, and keeps it as the person resizes the player. If AVKit names it otherwise, the
-  /// picture is only smaller.
+  /// AVKit on macOS 26 lays the player out wrong (Apple FB22411168): it shows the layer at the layer's own
+  /// size, in the bottom-left of the player's window, and an empty view of its own
+  /// (`AVPictureInPictureCALayerHostView`) left where it laid it out for the first size covers part of the
+  /// picture in black, as it does a 4:3 video's top. The player's window is a panel of AVKit's in this
+  /// process: the layer takes its size, the empty view goes, and both again as the player's size changes
+  /// (the person resizes it, or the video's shape changes). Should AVKit name these otherwise, nothing here
+  /// happens and the picture is as AVKit draws it. An earlier macOS lays the player out itself.
   private func fill() {
-    guard
+    guard ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(majorVersion: 26, minorVersion: 0, patchVersion: 0)),
       let content = NSApp.windows.last(where: {
         $0.isVisible && String(describing: type(of: $0)).contains("PIPPanel")
       })?.contentView
@@ -288,6 +291,7 @@ public final class PictureInPicturePlayer: NSObject {
       CATransaction.setDisableActions(true)
       self.host?.setContentSize(size)
       self.layer?.frame = CGRect(origin: .zero, size: size)
+      if let content { Self.hideEmptyHost(in: content) }
       CATransaction.commit()
     }
     follow()
@@ -295,6 +299,13 @@ public final class PictureInPicturePlayer: NSObject {
     resizing = NotificationCenter.default.addObserver(
       forName: NSView.frameDidChangeNotification, object: content, queue: .main
     ) { _ in follow() }
+  }
+
+  private static func hideEmptyHost(in view: NSView) {
+    if String(describing: type(of: view)) == "AVPictureInPictureCALayerHostView" {
+      view.isHidden = true
+    }
+    view.subviews.forEach(hideEmptyHost)
   }
 
   private func pixelBuffer(_ width: Int, _ height: Int) -> CVPixelBuffer? {

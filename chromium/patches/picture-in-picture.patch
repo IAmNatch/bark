@@ -4,8 +4,8 @@ made and shown, at no opacity and taking no click, so the compositor draws the v
 surface's frame sink is captured, as a tab is for tab capture, and each frame is handed to the player with
 the video's playback, and the player's play, pause, seek, close and back to tab go to the video's controller
 (bark_pip_command). A player that takes frames in GPU memory (`surface`) gets the IOSurface the GPU wrote,
-never copied, which is drawn into again only once a few more have come; one that does not gets pixels in
-memory. With no player set, Chrome's window is as in Chrome.
+never copied, which is drawn into again only once a few more have come; one that does not, or a frame with
+no IOSurface, gets pixels in memory. With no player set, Chrome's window is as in Chrome.
 
 diff --git a/chrome/browser/ui/views/overlay/BUILD.gn b/chrome/browser/ui/views/overlay/BUILD.gn
 index 0827decae3..a027352b57 100644
@@ -34,78 +34,6 @@ index 0827decae3..a027352b57 100644
      frameworks = [ "Cocoa.framework" ]
    }
  
-diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-index a20b96209b..bd16183dfc 100644
---- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-+++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-@@ -4,6 +4,8 @@
- 
- #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
- 
-+#include "chrome/browser/ui/views/overlay/bark_video_overlay_window.h"
-+
- #include <memory>
- #include <string>
- 
-@@ -423,6 +425,10 @@ std::unique_ptr<VideoOverlayWindowViews> VideoOverlayWindowViews::Create(
- // static
- std::unique_ptr<content::VideoOverlayWindow> CreateVideoOverlayWindow(
-     content::VideoPictureInPictureWindowController* controller) {
-+  // Bark's player, when the embedder set one.
-+  if (auto window = BarkVideoOverlayWindow::MaybeCreate(controller)) {
-+    return window;
-+  }
-   return VideoOverlayWindowViews::Create(controller);
- }
- 
-@@ -1736,11 +1742,17 @@ void VideoOverlayWindowViews::ShowInactive() {
- #if BUILDFLAG(IS_WIN)
-   views::Widget::ShowInactive();
- #else
--  if (!fade_animator_) {
--    fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
-+  if (unseen_) {
-+    views::Widget::ShowInactive();
-+    views::Widget::SetOpacity(0.f);
-+  } else {
-+    if (!fade_animator_) {
-+      fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
-+    }
-+    fade_animator_->AnimateShowWindow(
-+        this,
-+        PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
-   }
--  fade_animator_->AnimateShowWindow(
--      this, PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
- #endif
- 
-   views::Widget::SetVisibleOnAllWorkspaces(true);
-diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
-index 222a5167b5..baa212a917 100644
---- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
-+++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
-@@ -170,6 +170,11 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
- 
-   gfx::Size& GetNaturalSize();
- 
-+  // Bark: shows the window at no opacity, with no fade, letting every click
-+  // through: its compositor still draws the video for Bark's player to capture
-+  // (bark_video_overlay_window.h).
-+  void SetUnseen(bool unseen) { unseen_ = unseen; }
-+
-   // Shows the controls on a gesture tap if they are not already shown. Returns
-   // true if the controls were shown.
-   bool ShowControlsForGestureIfNecessary(ui::GestureEvent* event);
-@@ -423,6 +428,9 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
-   // components has been initialized.
-   bool has_been_shown_ = false;
- 
-+  // Bark: whether the window shows unseen (`SetUnseen`).
-+  bool unseen_ = false;
-+
-   // The upper and lower bounds of |current_size_|. These are determined by the
-   // size of the primary display work area when Picture-in-Picture is initiated.
-   // TODO(apacible): Update these bounds when the display the window is on
 diff --git a/chrome/browser/ui/views/overlay/bark_picture_in_picture.h b/chrome/browser/ui/views/overlay/bark_picture_in_picture.h
 new file mode 100644
 index 0000000000..eec018fa74
@@ -207,10 +135,10 @@ index 0000000000..eec018fa74
 +#endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_BARK_PICTURE_IN_PICTURE_H_
 diff --git a/chrome/browser/ui/views/overlay/bark_video_overlay_window.h b/chrome/browser/ui/views/overlay/bark_video_overlay_window.h
 new file mode 100644
-index 0000000000..347d84a3d5
+index 0000000000..5cf49c7bc0
 --- /dev/null
 +++ b/chrome/browser/ui/views/overlay/bark_video_overlay_window.h
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,131 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -310,6 +238,8 @@ index 0000000000..347d84a3d5
 +  void EndSession();
 +  // Captures the surface's frame sink at the video's size.
 +  void Capture();
++  // Starts the capture again, as it now asks for frames (`in_memory_`).
++  void Recapture();
 +  // Hands the player a frame the GPU wrote, with no copy. False: the frame
 +  // is not in GPU memory.
 +  bool SendSurface(media::mojom::VideoBufferHandlePtr& data,
@@ -322,6 +252,9 @@ index 0000000000..347d84a3d5
 +  raw_ptr<content::VideoPictureInPictureWindowController> controller_;
 +  std::unique_ptr<VideoOverlayWindowViews> window_;
 +  std::unique_ptr<viz::ClientFrameSinkVideoCapturer> capturer_;
++  // Whether the capture asks for frames in memory, the player having been
++  // given one in GPU memory it could not show.
++  bool in_memory_ = false;
 +  std::optional<viz::SurfaceId> surface_id_;
 +  gfx::Size natural_size_;
 +  PlaybackState playback_state_ = kPaused;
@@ -339,10 +272,10 @@ index 0000000000..347d84a3d5
 +#endif  // CHROME_BROWSER_UI_VIEWS_OVERLAY_BARK_VIDEO_OVERLAY_WINDOW_H_
 diff --git a/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm b/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm
 new file mode 100644
-index 0000000000..f0dc900cac
+index 0000000000..120e6b95f7
 --- /dev/null
 +++ b/chrome/browser/ui/views/overlay/bark_video_overlay_window.mm
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,464 @@
 +// Copyright 2026 Bark. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
@@ -356,8 +289,11 @@ index 0000000000..f0dc900cac
 +#include <map>
 +#include <utility>
 +
++#include "base/functional/bind.h"
++#include "base/location.h"
 +#include "base/memory/read_only_shared_memory_region.h"
 +#include "base/no_destructor.h"
++#include "base/task/sequenced_task_runner.h"
 +#include "base/time/time.h"
 +#include "chrome/browser/ui/views/overlay/bark_picture_in_picture.h"
 +#include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
@@ -645,7 +581,7 @@ index 0000000000..f0dc900cac
 +}
 +
 +void BarkVideoOverlayWindow::Capture() {
-+  if (session_ == 0 || !surface_id_ || !surface_id_->is_valid()) {
++  if (session_ == 0 || !Player() || !surface_id_ || !surface_id_->is_valid()) {
 +    return;
 +  }
 +  if (!capturer_) {
@@ -669,7 +605,7 @@ index 0000000000..f0dc900cac
 +    // Frames the GPU writes into an IOSurface the player shows as it is, when
 +    // the player takes them; pixels in memory otherwise.
 +    capturer_->Start(
-+        this, Player()->surface
++        this, Player()->surface && !in_memory_
 +                  ? viz::mojom::BufferFormatPreference::kPreferMappableSharedImage
 +                  : viz::mojom::BufferFormatPreference::kDefault);
 +    return;
@@ -722,8 +658,13 @@ index 0000000000..f0dc900cac
 +  if (data->is_gpu_memory_buffer_handle()) {
 +    const gfx::Rect rect =
 +        gfx::IntersectRects(content_rect, gfx::Rect(info->coded_size));
-+    if (!rect.IsEmpty()) {
-+      SendSurface(data, rect, done);
++    if (!rect.IsEmpty() && !SendSurface(data, rect, done) && !in_memory_) {
++      // A frame in GPU memory the player cannot take: the capture starts over
++      // with frames in memory, once this frame's call has returned.
++      in_memory_ = true;
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&BarkVideoOverlayWindow::Recapture,
++                                    weak_factory_.GetWeakPtr()));
 +    }
 +    return;
 +  }
@@ -750,6 +691,14 @@ index 0000000000..f0dc900cac
 +      rect.x() * 4;
 +  Player()->frame(session_, pixels, rect.width(), rect.height(),
 +                  static_cast<int32_t>(stride));
++}
++
++void BarkVideoOverlayWindow::Recapture() {
++  if (capturer_) {
++    capturer_->StopAndResetConsumer();
++    capturer_.reset();
++  }
++  Capture();
 +}
 +
 +bool BarkVideoOverlayWindow::SendSurface(
@@ -791,3 +740,76 @@ index 0000000000..f0dc900cac
 +void bark_pip_command(int64_t session, int32_t command, double value) {
 +  BarkVideoOverlayWindow::Command(session, command, value);
 +}
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index a20b96209b..82de416e57 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/overlay/video_overlay_window_views.h"
+ 
++#include "chrome/browser/ui/views/overlay/bark_video_overlay_window.h"
++
+ #include <memory>
+ #include <string>
+ 
+@@ -423,6 +425,10 @@ std::unique_ptr<VideoOverlayWindowViews> VideoOverlayWindowViews::Create(
+ // static
+ std::unique_ptr<content::VideoOverlayWindow> CreateVideoOverlayWindow(
+     content::VideoPictureInPictureWindowController* controller) {
++  // Bark's player, when the embedder set one.
++  if (auto window = BarkVideoOverlayWindow::MaybeCreate(controller)) {
++    return window;
++  }
+   return VideoOverlayWindowViews::Create(controller);
+ }
+ 
+@@ -1736,11 +1742,18 @@ void VideoOverlayWindowViews::ShowInactive() {
+ #if BUILDFLAG(IS_WIN)
+   views::Widget::ShowInactive();
+ #else
+-  if (!fade_animator_) {
+-    fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
++  if (unseen_) {
++    // Transparent before it is ordered in, so it never shows for a frame.
++    views::Widget::SetOpacity(0.f);
++    views::Widget::ShowInactive();
++  } else {
++    if (!fade_animator_) {
++      fade_animator_ = std::make_unique<PictureInPictureWidgetFadeAnimator>();
++    }
++    fade_animator_->AnimateShowWindow(
++        this,
++        PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
+   }
+-  fade_animator_->AnimateShowWindow(
+-      this, PictureInPictureWidgetFadeAnimator::WidgetShowType::kShowInactive);
+ #endif
+ 
+   views::Widget::SetVisibleOnAllWorkspaces(true);
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.h b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+index 222a5167b5..baa212a917 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.h
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.h
+@@ -170,6 +170,11 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+ 
+   gfx::Size& GetNaturalSize();
+ 
++  // Bark: shows the window at no opacity, with no fade, letting every click
++  // through: its compositor still draws the video for Bark's player to capture
++  // (bark_video_overlay_window.h).
++  void SetUnseen(bool unseen) { unseen_ = unseen; }
++
+   // Shows the controls on a gesture tap if they are not already shown. Returns
+   // true if the controls were shown.
+   bool ShowControlsForGestureIfNecessary(ui::GestureEvent* event);
+@@ -423,6 +428,9 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+   // components has been initialized.
+   bool has_been_shown_ = false;
+ 
++  // Bark: whether the window shows unseen (`SetUnseen`).
++  bool unseen_ = false;
++
+   // The upper and lower bounds of |current_size_|. These are determined by the
+   // size of the primary display work area when Picture-in-Picture is initiated.
+   // TODO(apacible): Update these bounds when the display the window is on
