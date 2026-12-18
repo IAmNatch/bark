@@ -572,6 +572,9 @@ final class SurfaceView: NSView {
   // Keep the layer transparent until the next overlay submits a fresh frame.
   // With motion reduced the sheet still fades, as the web's does: a fade is not travel.
   private var fadingPalette = false
+}
+
+extension SurfaceView {
   private func fadePalette(_ duration: Double) {
     guard !isHidden else { return }
     fadingPalette = true
