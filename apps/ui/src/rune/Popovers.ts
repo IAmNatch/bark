@@ -511,11 +511,11 @@ export function popoverStyle(
 		const p = tsPart(n)
 		const inFindBar = within(n, "find-bar") !== undefined
 		if (inFindBar) {
-			if (t === "searchField") Object.assign(a, { axis: "row", align: "center", expand: "1", gap: "2" })
+			if (t === "searchField") Object.assign(a, { axis: "row", align: "center", grow: "1", gap: "2" })
 			if (p === "icon" && tsTag(parent) === "searchField")
 				Object.assign(a, { color: "ink-muted", "margin-right": "8" })
 			if (p === "box" && tsTag(parent) === "searchField")
-				Object.assign(a, { axis: "row", align: "center", expand: "1", shrink: "1" })
+				Object.assign(a, { axis: "row", align: "center", grow: "1", shrink: "1" })
 			if (p === "input" && tsPart(parent) === "box") {
 				for (const key of BOX) delete a[key]
 				style({

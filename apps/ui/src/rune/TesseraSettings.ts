@@ -537,7 +537,7 @@ export function tesseraSettingsStyle(
 	) {
 		Object.assign(a, {
 			axis: "column",
-			expand: "1",
+			grow: "1",
 			before: numberRow("before", [-1, 0, null, 0, 1, null, null], DIVIDER),
 		})
 		return true
@@ -764,7 +764,7 @@ export function tesseraSettingsStyle(
 		tag(n.parent?.parent?.parent) === "grid" &&
 		option(n.parent?.parent?.parent, "density") === "tight"
 	) {
-		Object.assign(a, { axis: "column", gap: "2", expand: "1", shrink: "1" })
+		Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
 		return true
 	}
 	if (
@@ -1168,7 +1168,7 @@ export function tesseraSettingsStyle(
 			tag(n.parent) === "stack" &&
 			option(n.parent, "axis") === "horizontal" &&
 			n.parent?.children.some((c) => tag(c) === "icon" || tag(c) === "ext")
-		if (inBar) Object.assign(a, { axis: "row", expand: "1" })
+		if (inBar) Object.assign(a, { axis: "row", grow: "1" })
 		else Object.assign(a, S.storeField)
 		return true
 	}
@@ -1184,7 +1184,7 @@ export function tesseraSettingsStyle(
 		resetControl(n, a)
 		Object.assign(a, {
 			height: "28",
-			expand: "1",
+			grow: "1",
 			size: "13",
 			color: "ink-text",
 			caret: "ink-accent",
@@ -1336,7 +1336,7 @@ export function tesseraSettingsStyle(
 				(option(n.parent, "surface") === undefined || option(n.parent, "surface") === "card")
 			) {
 				if (tag(n.parent?.parent) === "grid") {
-					Object.assign(a, { axis: "column", gap: "2", expand: "1", shrink: "1" })
+					Object.assign(a, { axis: "column", gap: "2", grow: "1", shrink: "1" })
 				} else {
 					const isSingleCardBody = n.parent?.children.length === 1
 					if (isSingleCardBody) {
@@ -1366,7 +1366,7 @@ export function tesseraSettingsStyle(
 					axis: "column",
 					gap: option(n, "density") === "tight" ? "2" : "8",
 				})
-				if (inRow) Object.assign(a, { expand: "1", shrink: "1" })
+				if (inRow) Object.assign(a, { grow: "1", shrink: "1" })
 				if (option(n, "align") === "start") a.align = "flex-start"
 			}
 		}

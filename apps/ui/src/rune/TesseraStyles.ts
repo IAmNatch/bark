@@ -323,7 +323,7 @@ export function tesseraStyle(n: Node, a: Attributes, size: Size, state: BrowserS
 		(fielded(bandPanel) || narrowSheet(bandPanel))
 	) {
 		if (inFormRow) Object.assign(a, LOOK.formStatus, { shrink: "1" })
-		else Object.assign(a, { expand: "1", shrink: "1" })
+		else Object.assign(a, { grow: "1", shrink: "1" })
 	}
 	if (t === "heading" && inFormRow) Object.assign(a, LOOK.formHeading)
 	// A row's own button (`actions`): shown on the keyboard's row, its glyph faint until the pointer is on it.
