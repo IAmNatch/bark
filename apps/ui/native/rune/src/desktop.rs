@@ -2,7 +2,7 @@
 //! engine tag before looking at window or document IDs.
 use super::*;
 use rune::{AppHandle, WindowHandle, WindowSpec};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cell::Cell;
 
 struct Secondary {
