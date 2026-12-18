@@ -12,6 +12,7 @@ import { grainOpacity } from "../theme.ts"
 import {
 	backdropPaint,
 	compileStyles,
+	INHERITED,
 	styleEnvironment,
 	sidebarGeometry,
 	paintEnvironment,
@@ -530,6 +531,12 @@ export const runeHost = (
 			if (node.tag === "select" || node.tag === "option") Object.assign(item.attrs, node.said)
 			if (widgetDir && node.has("mod-widget") && !widgets.has(node)) widgets.set(node, undefined)
 			if (node.item && same(node.item, item)) return
+			// A surface's parts take colour and type from their parent as drawn (`panelStyle`): when what it
+			// hands down changes, they are drawn again, as a completion shown in the field's type after its
+			// text was first drawn while it was hidden.
+			const before = node.item?.attrs
+			if (surface && before && INHERITED.some((k) => before[k] !== item.attrs[k]))
+				node.children.forEach((child) => dirty.add(child))
 			node.item = item
 			put.push(item)
 		}

@@ -337,9 +337,17 @@ it("keeps the palette query focused while a visible completion is accepted and c
 			inert: "1",
 		})
 		// `white-space: pre`: the typed part and the rest keep every space, as the field over them does.
+		// They are set in the field's own type, so the rest starts where the typed text ends, though they
+		// were first drawn while the completion was hidden and had no type of its own to hand down.
+		const input = items.get(field)?.attrs
 		for (const part of ["ts-searchField-typed", "ts-searchField-rest"]) {
 			const [text] = items.get(doc.find(part)!)?.children ?? []
-			expect(items.get(text!)?.attrs.pre).toBe("1")
+			expect(items.get(text!)?.attrs).toMatchObject({
+				pre: "1",
+				size: input?.size,
+				weight: input?.weight,
+				tracking: input?.tracking,
+			})
 		}
 		doc.input({ id: field, kind: "keydown", value: "Tab" })
 		await waitFor(() => expect(projected(patches).get(field)?.attrs.value).toBe("example.org"))
