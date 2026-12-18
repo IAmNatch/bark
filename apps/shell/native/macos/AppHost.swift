@@ -49,10 +49,10 @@ private enum Leaving {
       // Dock's, a logout's and a shutdown's come as an Apple event, and wait for the answer:
       // cancelling one of those would cancel the logout.
       if NSAppleEventManager.shared().currentAppleEvent == nil {
-        FileHandle.standardOutput.write(Data("quit asked\n".utf8))
+        writeLine("quit asked")
         return NSApplication.TerminateReply.terminateCancel.rawValue
       }
-      FileHandle.standardOutput.write(Data("quit\n".utf8))
+      writeLine("quit")
       held = true
       holds += 1
       let hold = holds
@@ -656,7 +656,7 @@ public func command(_ json: UnsafePointer<CChar>) {
     ] {
       _ = center.addObserver(forName: name, object: window, queue: nil) { _ in
         if name == NSWindow.didResignKeyNotification {
-          FileHandle.standardOutput.write(Data("overlay-blur\n".utf8))
+          writeLine("overlay-blur")
         }
         emit(tag, id, [field: value])
       }

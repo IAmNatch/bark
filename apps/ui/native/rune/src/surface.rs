@@ -7,7 +7,10 @@ use std::ffi::{CStr, CString};
 use std::sync::Arc;
 
 pub type Driver =
-    unsafe extern "C" fn(i32, *mut c_void, *const c_char, f32, f32, f32, *const c_char) -> f64;
+    unsafe extern "C" fn(i32, *mut c_void, i32, f32, f32, f32, *const c_char) -> f64;
+pub type WheelFn = unsafe extern "C" fn(i32, f32, f32, f32, f32, bool, u32, u32);
+pub type TextStateFn =
+    unsafe extern "C" fn(i32, *mut f32, *mut f32, *mut f32, *mut i32, *mut i32) -> bool;
 unsafe extern "C" {
     fn bark_wake(id: i32);
     fn bark_copy(text: *const c_char);
@@ -119,27 +122,92 @@ fn missed(rt: &rune::Runtime<Tree>, frame: rune::embed::EmbedFrame) -> f64 {
 // A notch of a mouse wheel in points, as Rune's own window scrolls one on macOS.
 const LINE_POINTS: f32 = 40.;
 
-// AppKit's scroll, as `SurfaceView` writes it: both deltas, whether they are points (a
-// trackpad) or lines (a notched wheel), where the gesture is (0 moving, 1 began, 2 ended; a
-// fling's momentum begins and ends like the fingers do) and the modifier keys.
-fn wheel(data: &str, x: f32, y: f32) -> Option<WheelEvent> {
-    let mut fields = data.split(' ');
-    let mut number = || fields.next()?.parse::<f32>().ok();
-    let (dx, dy, precise, phase, flags) = (number()?, number()?, number()?, number()?, number()?);
-    let precise = precise != 0.;
+// Builds a typed WheelEvent directly from AppKit's numeric parameters without string formatting.
+fn make_wheel_event(
+    dx: f32,
+    dy: f32,
+    precise: bool,
+    phase: u32,
+    flags: u32,
+    x: f32,
+    y: f32,
+) -> WheelEvent {
     let unit = if precise { 1. } else { LINE_POINTS };
-    let phase = match phase as u32 {
+    let phase = match phase {
         1 => GesturePhase::Began,
         2 => GesturePhase::Ended,
         _ => GesturePhase::Moved,
     };
-    Some(
-        WheelEvent::new(dx * unit, dy * unit)
-            .at(x, y)
-            .mods(mods(flags as u32))
-            .phase(phase)
-            .precise(precise),
-    )
+    WheelEvent::new(dx * unit, dy * unit)
+        .at(x, y)
+        .mods(mods(flags))
+        .phase(phase)
+        .precise(precise)
+}
+
+pub unsafe extern "C" fn wheel_input(
+    id: i32,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    precise: bool,
+    phase: u32,
+    flags: u32,
+) {
+    let event = make_wheel_event(dx, dy, precise, phase, flags, x, y);
+    SURFACES.with_borrow_mut(|hosts| {
+        if let Some(host) = hosts.get_mut(&id) {
+            host.runtime_mut().wheel_event(event);
+        }
+    });
+}
+
+/// Reads the focused field's caret geometry and UTF-16 selection range in one FFI call.
+pub unsafe extern "C" fn text_state(
+    id: i32,
+    caret_x: *mut f32,
+    caret_y: *mut f32,
+    caret_height: *mut f32,
+    sel_start: *mut i32,
+    sel_end: *mut i32,
+) -> bool {
+    SURFACES.with_borrow(|hosts| {
+        let Some(host) = hosts.get(&id) else {
+            return false;
+        };
+        let rt = host.runtime();
+        let caret = rt.state.caret.get();
+        // SAFETY: caller passes valid non-null pointers for the outputs it requests.
+        unsafe {
+            if !caret_x.is_null() {
+                *caret_x = caret[0];
+            }
+            if !caret_y.is_null() {
+                *caret_y = caret[1];
+            }
+            if !caret_height.is_null() {
+                *caret_height = caret[3];
+            }
+        }
+        let Some(edit) = rt
+            .state
+            .focused
+            .get()
+            .and_then(|field_id| rt.state.edits.get(&field_id))
+        else {
+            return false;
+        };
+        unsafe {
+            if !sel_start.is_null() {
+                *sel_start = super::utf16_start(edit) as i32;
+            }
+            if !sel_end.is_null() {
+                *sel_end = super::utf16_end(edit) as i32;
+            }
+        }
+        true
+    })
 }
 
 fn key_event(name: &str, flags: u32) -> KeyEvent {
@@ -184,88 +252,101 @@ fn byte_at_utf16(text: &str, units: usize) -> usize {
     text.len()
 }
 
-// What AppKit asks of a surface (`call` in `Surface.swift`), read once from the driver's string.
-macro_rules! ops {
-    ($($variant:ident = $name:literal,)*) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(super) enum Op {
-            $($variant,)*
-        }
-
-        impl Op {
-            pub(super) fn parse(name: &str) -> Option<Op> {
-                match name {
-                    $($name => Some(Op::$variant),)*
-                    _ => None,
-                }
-            }
-
-            pub(super) fn name(self) -> &'static str {
-                match self {
-                    $(Op::$variant => $name,)*
-                }
-            }
-        }
-    };
+// What AppKit asks of a surface (`SurfaceOp` in `Surface.swift`), passed as a numeric opcode.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Op {
+    Create = 0,
+    Dispose = 1,
+    Resize = 2,
+    Frame = 3,
+    Keyboard = 4,
+    Glyph = 5,
+    Motion = 6,
+    Focus = 7,
+    Select = 8,
+    Scroll = 9,
+    Blur = 10,
+    Move = 11,
+    Down = 12,
+    Up = 13,
+    RightDown = 14,
+    RightUp = 15,
+    Leave = 16,
+    Cursor = 17,
+    Key = 18,
+    Paste = 19,
+    Replace = 20,
+    Mark = 21,
+    Commit = 22,
+    Unmark = 23,
+    Step = 24,
+    Click = 25,
 }
 
-ops! {
-    Create = "create",
-    Dispose = "dispose",
-    Resize = "resize",
-    Frame = "frame",
-    // Whether the surface's view has the keyboard.
-    Keyboard = "keyboard",
-    // An SVG of this binary's for AppKit's toast.
-    Glyph = "glyph",
-    Motion = "motion",
-    // A move of the keyboard or a scroll the document asked for.
-    Focus = "focus",
-    Select = "select",
-    Scroll = "scroll",
-    Blur = "blur",
-    Move = "move",
-    Down = "down",
-    Up = "up",
-    RightDown = "rightDown",
-    RightUp = "rightUp",
-    Leave = "leave",
-    Wheel = "wheel",
-    Cursor = "cursor",
-    Key = "key",
-    Paste = "paste",
-    // The text input client's questions and edits (`NSTextInputClient`).
-    HasField = "hasField",
-    Start = "start",
-    End = "end",
-    CaretX = "caretX",
-    CaretY = "caretY",
-    CaretHeight = "caretHeight",
-    Replace = "replace",
-    Mark = "mark",
-    Commit = "commit",
-    Unmark = "unmark",
-    // The smoke run's probes: a click or a wheel step on the part `data` names, once it shows.
-    Step = "step",
-    Click = "click",
+impl Op {
+    pub(super) fn from_code(code: i32) -> Option<Op> {
+        Some(match code {
+            0 => Op::Create,
+            1 => Op::Dispose,
+            2 => Op::Resize,
+            3 => Op::Frame,
+            4 => Op::Keyboard,
+            5 => Op::Glyph,
+            6 => Op::Motion,
+            7 => Op::Focus,
+            8 => Op::Select,
+            9 => Op::Scroll,
+            10 => Op::Blur,
+            11 => Op::Move,
+            12 => Op::Down,
+            13 => Op::Up,
+            14 => Op::RightDown,
+            15 => Op::RightUp,
+            16 => Op::Leave,
+            17 => Op::Cursor,
+            18 => Op::Key,
+            19 => Op::Paste,
+            20 => Op::Replace,
+            21 => Op::Mark,
+            22 => Op::Commit,
+            23 => Op::Unmark,
+            24 => Op::Step,
+            25 => Op::Click,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn control_name(self) -> &'static str {
+        match self {
+            Op::Focus => "focus",
+            Op::Select => "select",
+            Op::Scroll => "scroll",
+            Op::Blur => "blur",
+            _ => "",
+        }
+    }
 }
 
-// The two C strings are borrowed for this call. The layer remains alive until "dispose".
+// `data` is nullable when unused and borrowed for this call. The layer stays alive until Dispose.
 pub unsafe extern "C" fn drive(
     id: i32,
     layer: *mut c_void,
-    op: *const c_char,
+    op_code: i32,
     x: f32,
     y: f32,
     scale: f32,
     data: *const c_char,
 ) -> f64 {
-    let name = unsafe { CStr::from_ptr(op) }.to_str().unwrap_or_default();
-    let Some(op) = Op::parse(name) else {
-        eprintln!("Unknown Rune surface op {name:?}");
+    let Some(op) = Op::from_code(op_code) else {
+        eprintln!("Unknown Rune surface op code {op_code}");
         return -1.;
     };
-    let data = unsafe { CStr::from_ptr(data) }.to_str().unwrap_or_default();
+    let data = if data.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(data) }.to_str().unwrap_or_default()
+    };
     let answer = SURFACES.with_borrow_mut(|hosts| {
         if op == Op::Dispose {
             hosts.remove(&id);
@@ -411,7 +492,7 @@ pub unsafe extern "C" fn drive(
                 && !scene.ready
             {
                 scene.ready = true;
-                println!("cover-drawn {id}");
+                super::write_line(&format!("cover-drawn {id}"));
             }
             if !frame.animating
                 && let Some(scene) = &rt.state.intro
@@ -427,8 +508,8 @@ pub unsafe extern "C" fn drive(
         }
         let rt = host.runtime_mut();
         match op {
-            Op::Focus | Op::Select | Op::Scroll | Op::Blur => control(rt, op.name(), data),
-            Op::Motion => rt.set_system_reduced_motion(data == "reduce"),
+            Op::Focus | Op::Select | Op::Scroll | Op::Blur => control(rt, op.control_name(), data),
+            Op::Motion => rt.set_system_reduced_motion(x != 0.),
             Op::RightDown => rt.secondary_down(x, y),
             Op::RightUp => rt.secondary_up(x, y),
             Op::Move => {
@@ -446,29 +527,6 @@ pub unsafe extern "C" fn drive(
             }
             Op::Up => rt.pointer_up(x, y),
             Op::Leave => rt.pointer_leave(),
-            Op::Wheel => {
-                if let Some(event) = wheel(data, x, y) {
-                    rt.wheel_event(event)
-                }
-            }
-            Op::HasField | Op::Start | Op::End => {
-                let Some(edit) = rt
-                    .state
-                    .focused
-                    .get()
-                    .and_then(|id| rt.state.edits.get(&id))
-                else {
-                    return 0.;
-                };
-                return match op {
-                    Op::Start => super::utf16_start(edit) as f64,
-                    Op::End => super::utf16_end(edit) as f64,
-                    _ => 1.,
-                };
-            }
-            Op::CaretX => return rt.state.caret.get()[0] as f64,
-            Op::CaretY => return rt.state.caret.get()[1] as f64,
-            Op::CaretHeight => return rt.state.caret.get()[3] as f64,
             Op::Replace => {
                 if let Some(edit) = rt
                     .state
@@ -615,12 +673,16 @@ mod tests {
     // The palette mounts its field and asks for the keyboard in one go, and an Escape pressed
     // before the next frame is the field's, which closes the palette, not the document's.
     #[test]
-    fn an_op_is_read_by_its_name_and_an_unknown_one_is_refused() {
-        for name in ["create", "rightDown", "caretHeight", "click"] {
-            assert_eq!(Op::parse(name).map(Op::name), Some(name));
+    fn an_op_is_read_by_its_code_and_an_unknown_one_is_refused() {
+        for (code, op) in [
+            (0, Op::Create),
+            (14, Op::RightDown),
+            (25, Op::Click),
+        ] {
+            assert_eq!(Op::from_code(code), Some(op));
         }
-        assert_eq!(Op::parse("frames"), None);
-        assert_eq!(Op::parse(""), None);
+        assert_eq!(Op::from_code(-1), None);
+        assert_eq!(Op::from_code(99), None);
     }
 
     #[test]
@@ -729,20 +791,21 @@ mod tests {
 
     #[test]
     fn a_scroll_keeps_both_axes_its_unit_its_phase_and_its_keys() {
-        let trackpad = wheel("-3.5 12 1 1 2", 40., 60.).unwrap();
+        let trackpad = make_wheel_event(-3.5, 12., true, 1, 2, 40., 60.);
         assert_eq!((trackpad.dx, trackpad.dy), (-3.5, 12.));
         assert_eq!((trackpad.x, trackpad.y), (40., 60.));
         assert!(trackpad.precise && trackpad.mods.shift && !trackpad.mods.cmd);
         assert_eq!(trackpad.phase, GesturePhase::Began);
         // A notched wheel counts lines, and reports no phases.
-        let mouse = wheel("1 -2 0 0 0", 0., 0.).unwrap();
+        let mouse = make_wheel_event(1., -2., false, 0, 0, 0., 0.);
         assert_eq!((mouse.dx, mouse.dy), (LINE_POINTS, -2. * LINE_POINTS));
         assert!(!mouse.precise);
         assert_eq!(mouse.phase, GesturePhase::Moved);
         // The lift at the end of a gesture carries no delta.
-        assert_eq!(wheel("0 0 1 2 0", 0., 0.).unwrap().phase, GesturePhase::Ended);
-        assert!(wheel("", 0., 0.).is_none());
-        assert!(wheel("1 2 x 0 0", 0., 0.).is_none());
+        assert_eq!(
+            make_wheel_event(0., 0., true, 2, 0, 0., 0.).phase,
+            GesturePhase::Ended
+        );
     }
 
     #[test]

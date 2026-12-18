@@ -960,8 +960,8 @@ final class LinkMenu: NSObject {
     self.chosen = nil
     switch chosen.place {
     case .tab: engineLine.emit("Open", id, ["url": url.absoluteString, "disposition": "BackgroundTab"])
-    case .split: FileHandle.standardOutput.write(Data("link split \(id) \(url.absoluteString)\n".utf8))
-    case .little: FileHandle.standardOutput.write(Data("link little \(id) \(url.absoluteString)\n".utf8))
+    case .split: writeLine("link split \(id) \(url.absoluteString)")
+    case .little: writeLine("link little \(id) \(url.absoluteString)")
     }
     return true
   }

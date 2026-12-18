@@ -4,8 +4,10 @@ import { constVoid } from "effect/Function"
 import { TestClock } from "effect/testing"
 import { expect, expectTypeOf, it } from "vitest"
 import { chromium } from "../chromium/engine.ts"
+import { memoryEngine } from "./memory.ts"
+import { memoryNative } from "./memory-native.ts"
 import { nativeLine, type NativeEngine } from "./native.ts"
-import type { Event } from "./transport.ts"
+import { REQUEST_OPS, type Event } from "./transport.ts"
 
 const minimal: NativeEngine = { name: "WebKit", isolatedWorlds: false, features: ["ViewSource"] }
 
@@ -142,4 +144,26 @@ it("routes interleaved desktop and script replies without exposing them to the p
 			expect(yield* Fiber.join(page)).toBe(1)
 			expect(seen).toEqual(["Start"])
 		}).pipe(Effect.provide(TestClock.layer())),
+	))
+
+it("includes extensions in REQUEST_OPS so memoryNative routes it as a request", () =>
+	Effect.runPromise(
+		Effect.gen(function* () {
+			expect(REQUEST_OPS.has("extensions")).toBe(true)
+			const host = memoryEngine()
+			const native = memoryNative(host, [{ engine: chromium, pages: host }])
+			try {
+				const { transport } = native.pages(chromium, "/bark")
+				const result = yield* transport.request({
+					op: "extensions",
+					id: 0,
+					profile: "default",
+					store: null,
+					action: "list",
+				})
+				expect(result).toEqual([])
+			} finally {
+				native.close()
+			}
+		}),
 	))

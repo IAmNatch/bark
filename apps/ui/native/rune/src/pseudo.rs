@@ -74,7 +74,7 @@ impl Tree {
     fn pseudo_box(&self, form: Format<7>, spec: &str, round: bool) -> Option<El> {
         let row = rows::attr::<f32, 7>(form, Some(spec))?;
         let [left, top, right, bottom, width, height, radius] = row.numbers;
-        let mut words = row.words.into_iter();
+        let mut words = row.words.iter().copied();
         let mut el = col().pin(left, top, right, bottom).inert().a11y_hidden();
         if let Some(w) = width {
             el = el.w(w)
@@ -358,11 +358,11 @@ impl Tree {
             address: ring && holder(&|node| node.class(cls::ADDRESS)).is_some(),
         };
         if *TRACED && (next.at, next.ring) != (self.keyed.at, self.keyed.ring) {
-            println!(
+            super::write_line(&format!(
                 "focus {} {}",
                 focused.map_or("none".into(), |id| id.to_string()),
                 if ring { "ring" } else { "plain" }
-            );
+            ));
         }
         let drawn = |keyed: &Keyed| (keyed.row, keyed.shown, keyed.address);
         let changed = drawn(&self.keyed) != drawn(&next);

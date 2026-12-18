@@ -473,7 +473,7 @@ impl Tree {
                 if let Some(rect) = s.anchors.get(&id) {
                     event["rect"] = json!(rect.get());
                 }
-                println!("event {event}");
+                super::write_line(&format!("event {event}"));
                 true
             });
         if fixed {

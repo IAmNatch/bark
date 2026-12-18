@@ -7,21 +7,34 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use rune::{Color, El, TextStyle, col, color::hex, row, text};
 
+#[cfg(test)]
+fn tint<S: BuildHasher>(palette: &HashMap<String, String, S>, value: &str) -> Option<Color> {
+    tint_with(palette, None, value)
+}
+
 /// A role or a literal, `a+b@0.86` (that share of `a` in `b`, as CSS
 /// `color-mix` in sRGB) or `a@0.15` (`a` at that share of its alpha). `light|dark` is one
 /// of those for each scheme, as CSS `light-dark()`.
-fn tint<S: BuildHasher>(palette: &HashMap<String, String, S>, value: &str) -> Option<Color> {
+fn tint_with<S: BuildHasher>(
+    palette: &HashMap<String, String, S>,
+    colors: Option<&HashMap<String, Color, S>>,
+    value: &str,
+) -> Option<Color> {
     if let Some((light, dark)) = value.split_once('|') {
         let dark_scheme = palette.get("scheme").is_some_and(|scheme| scheme == "dark");
-        return tint(palette, if dark_scheme { dark } else { light });
+        return tint_with(palette, colors, if dark_scheme { dark } else { light });
     }
-    let one = |name: &str| hex(palette.get(name).map_or(name, String::as_str));
-    let Some((colors, amount)) = value.split_once('@') else {
+    let one = |name: &str| {
+        colors
+            .and_then(|map| map.get(name).copied())
+            .or_else(|| hex(palette.get(name).map_or(name, String::as_str)))
+    };
+    let Some((colors_part, amount)) = value.split_once('@') else {
         return one(value);
     };
     let share = amount.parse::<f32>().ok()?.clamp(0., 1.);
-    let Some((a, b)) = colors.split_once('+') else {
-        let color = one(colors)?;
+    let Some((a, b)) = colors_part.split_once('+') else {
+        let color = one(colors_part)?;
         return Some(color.alpha(color.a * share));
     };
     let (a, b) = (one(a)?, one(b)?);
@@ -76,8 +89,16 @@ fn pin_sides(value: &str) -> [Option<f32>; 4] {
 }
 
 impl Tree {
+    /// Looks up a pre-parsed palette color, falling back to hex parsing for unit tests that mutate `palette`.
+    pub(super) fn palette_color(&self, name: &str) -> Option<Color> {
+        self.palette_colors
+            .get(name)
+            .copied()
+            .or_else(|| self.palette.get(name).and_then(|v| hex(v)))
+    }
+
     pub(super) fn tint(&self, value: &str) -> Option<Color> {
-        tint(&self.palette, value)
+        tint_with(&self.palette, Some(&self.palette_colors), value)
     }
 
     /// A glyph's ink as its drawing is written in: a role's colour or a literal as it is, and a

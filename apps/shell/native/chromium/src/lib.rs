@@ -16,7 +16,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::install;
+pub use macos::{DirectCommand, install, parse_direct, run_direct};
 #[cfg(target_os = "macos")]
 use macos::*;
 #[cfg(not(target_os = "macos"))]
@@ -39,7 +39,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     ffi::c_void,
-    io::Write,
     path::PathBuf,
     rc::Rc,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -299,15 +298,30 @@ fn beat() {
     }
 }
 
+#[cfg(all(target_os = "macos", not(test)))]
+unsafe extern "C" {
+    fn bark_stdout_write_line(bytes: *const u8, len: usize);
+}
+
 fn emit(tag: &str, id: i64, mut fields: Value) {
     if let Value::Object(map) = &mut fields {
         map.insert("_tag".into(), tag.into());
         map.insert("id".into(), id.into());
         map.insert("engine".into(), "chromium".into());
     }
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{fields}");
-    let _ = out.flush();
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let line = fields.to_string();
+        // SAFETY: `line` lives for the duration of the synchronous write under Swift's stdout lock.
+        unsafe { bark_stdout_write_line(line.as_ptr(), line.len()) };
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{fields}");
+        let _ = out.flush();
+    }
 }
 
 fn reply(serial: i64, result: Result<Value, String>) {

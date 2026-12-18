@@ -20,6 +20,7 @@ impl Gradients {
         let mut patch: Patch = serde_json::from_str(json)?;
         for item in &mut patch.put {
             super::images::prepare(item);
+            item.prepare();
             if !item.attrs.contains_key("end") {
                 continue;
             }

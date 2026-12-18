@@ -29,7 +29,9 @@ private final class GlyphView: NSView {
       needsDisplay = true
       if Self.drawn[glyph] != nil || glyph.isEmpty { return }
       handedGlyph = nil
-      _ = driver(0, Unmanaged.passUnretained(self).toOpaque(), "glyph", 0, 0, 0, "icon-" + glyph)
+      ("icon-" + glyph).withCString { name in
+        _ = driver(0, Unmanaged.passUnretained(self).toOpaque(), SurfaceOp.glyph.rawValue, 0, 0, 0, name)
+      }
       Self.drawn[glyph] = handedGlyph.flatMap { NSImage(data: Data($0.utf8)) }
     }
   }

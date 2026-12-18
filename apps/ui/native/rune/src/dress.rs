@@ -229,20 +229,26 @@ impl Item {
             );
         }
         // A paragraph with stronger words in it is one text, so it wraps as one.
-        if let Some(words) = attr("words")
-            && let Ok(words) = serde_json::from_str::<Vec<(String, serde_json::Value)>>(words)
-        {
+        let cached_words = self
+            .parsed
+            .as_ref()
+            .and_then(|parsed| parsed.words.as_deref());
+        let fallback_words = if cached_words.is_none() {
+            attr("words").and_then(super::parse_words)
+        } else {
+            None
+        };
+        if let Some(words) = cached_words.or(fallback_words.as_deref()) {
             let strong = attr("strong").and_then(|v| v.split_once(' '));
             let weight = strong.and_then(|(weight, _)| weight.parse::<f32>().ok());
             let ink = strong.and_then(|(_, color)| tree.tint(color));
             let mut content = String::new();
             let mut spans = Vec::new();
             let mut links = Vec::new();
-            for (word, kind) in words {
+            for (word, link, bold) in words {
                 let start = content.len();
-                content.push_str(&word);
-                let link = kind.as_u64();
-                if link.is_some() || kind == serde_json::Value::Bool(true) {
+                content.push_str(word);
+                if link.is_some() || *bold {
                     let mut span = Span::new(start, content.len()).weight(weight.unwrap_or(600.));
                     span.color = ink;
                     if link.is_some() {
@@ -250,7 +256,7 @@ impl Item {
                     }
                     spans.push(span);
                 }
-                if let Some(id) = link.and_then(|id| super::Id::try_from(id).ok()) {
+                if let Some(id) = *link {
                     links.push((start..content.len(), id));
                 }
             }

@@ -61,11 +61,17 @@ export interface EngineLine extends PlatformEngine {
 	readonly stamp: Readonly<Record<string, string>>
 }
 
-const parse = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const encodeCommand = Schema.encodeExit(Command)
 const encodeRequest = Schema.encodeExit(Request)
 const decode = Schema.decodeUnknownOption(Event)
-const tagOf = Schema.decodeUnknownOption(Schema.Struct({ engine: Schema.String }))
+
+const parseJson = (line: string): unknown => {
+	try {
+		return JSON.parse(line)
+	} catch {
+		return undefined
+	}
+}
 
 // A shared native process still has distinct recipients for UI state and page events.
 const eventBus = () => {
@@ -155,8 +161,14 @@ export const nativeLine = (write: (line: string) => void, stop: () => void) => {
 	)
 	const receive = (line: string) => {
 		if (stopped) return
-		const value = Option.getOrUndefined(parse(line))
-		const tag = Option.getOrUndefined(tagOf(value))?.engine
+		const value = parseJson(line)
+		const tag =
+			typeof value === "object" &&
+			value !== null &&
+			"engine" in value &&
+			typeof value.engine === "string"
+				? value.engine
+				: undefined
 		const decoded = decode(value)
 		if (tag === undefined) {
 			if (Option.isSome(decoded)) hostRoute(decoded.value)

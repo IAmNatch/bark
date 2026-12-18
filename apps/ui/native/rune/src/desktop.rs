@@ -141,7 +141,7 @@ pub(super) fn frame(rt: &rune::Runtime<Tree>) {
             if rt.system_reduced_motion() {
                 "reduce"
             } else {
-                "normal"
+                "full"
             }
         );
     }

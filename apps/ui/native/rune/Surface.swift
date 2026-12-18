@@ -2,11 +2,63 @@ import BarkHost
 import AppKit
 import QuartzCore
 
+/// Numeric surface FFI opcodes matching `surface::Op` in `apps/ui/native/rune/src/surface.rs`.
+enum SurfaceOp: Int32 {
+  case create = 0
+  case dispose = 1
+  case resize = 2
+  case frame = 3
+  case keyboard = 4
+  case glyph = 5
+  case motion = 6
+  case focus = 7
+  case select = 8
+  case scroll = 9
+  case blur = 10
+  case move = 11
+  case down = 12
+  case up = 13
+  case rightDown = 14
+  case rightUp = 15
+  case leave = 16
+  case cursor = 17
+  case key = 18
+  case paste = 19
+  case replace = 20
+  case mark = 21
+  case commit = 22
+  case unmark = 23
+  case step = 24
+  case click = 25
+
+  init?(control: String) {
+    switch control {
+    case "focus": self = .focus
+    case "select": self = .select
+    case "scroll": self = .scroll
+    case "blur": self = .blur
+    case "step": self = .step
+    case "click": self = .click
+    case "key": self = .key
+    default: return nil
+    }
+  }
+}
+
 public typealias RuneDriver =
   @convention(c) (
-    Int32, UnsafeMutableRawPointer, UnsafePointer<CChar>, Float, Float, Float, UnsafePointer<CChar>
+    Int32, UnsafeMutableRawPointer?, Int32, Float, Float, Float, UnsafePointer<CChar>?
   ) -> Double
+public typealias RuneWheel =
+  @convention(c) (Int32, Float, Float, Float, Float, Bool, UInt32, UInt32) -> Void
+public typealias RuneTextState =
+  @convention(c) (
+    Int32, UnsafeMutablePointer<Float>?, UnsafeMutablePointer<Float>?,
+    UnsafeMutablePointer<Float>?, UnsafeMutablePointer<Int32>?, UnsafeMutablePointer<Int32>?
+  ) -> Bool
 var driver: RuneDriver!
+var wheelDriver: RuneWheel!
+var textStateDriver: RuneTextState!
 var surfaces = [Int: SurfaceView]()
 
 @_cdecl("bark_wake")
@@ -71,25 +123,28 @@ final class SurfaceView: NSView {
     metal.isOpaque = false
     layer = metal
     wantsLayer = true
-    call("create", 1, 1)
+    call(.create, 1, 1)
     _ = ask(.attach)
     updateMotion()
   }
   required init?(coder: NSCoder) { nil }
 
   @discardableResult private func call(
-    _ op: String, _ x: CGFloat = 0, _ y: CGFloat = 0, _ data: String = "", _ scalar: CGFloat? = nil
+    _ op: SurfaceOp, _ x: CGFloat = 0, _ y: CGFloat = 0, _ data: String? = nil, _ scalar: CGFloat? = nil
   ) -> Double {
     if closed { return -1 }
     let scale = scalar ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    return driver(
-      Int32(id), Unmanaged.passUnretained(metal).toOpaque(), op, Float(x), Float(y), Float(scale),
-      data)
+    let ptr = Unmanaged.passUnretained(metal).toOpaque()
+    if let data {
+      return data.withCString { cstr in
+        driver(Int32(id), ptr, op.rawValue, Float(x), Float(y), Float(scale), cstr)
+      }
+    }
+    return driver(Int32(id), ptr, op.rawValue, Float(x), Float(y), Float(scale), nil)
   }
   func updateMotion() {
     intro.reduceMotion(metal)
-    call(
-      "motion", 0, 0, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? "reduce" : "full")
+    call(.motion, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0)
   }
   func dispose() {
     WindowTree.changed(window)
@@ -98,7 +153,7 @@ final class SurfaceView: NSView {
     timing = nil
     link?.invalidate()
     link = nil
-    call("dispose")
+    call(.dispose)
     closed = true
     removeFromSuperview()
   }
@@ -130,7 +185,7 @@ final class SurfaceView: NSView {
       link = nil
       configuredSize = bounds.size
       configuredScale = window.backingScaleFactor
-      call("resize", bounds.width, bounds.height)
+      call(.resize, bounds.width, bounds.height)
       metal.isOpaque = false
     }
     // The smoke harness needs to advance pending input even when covered.
@@ -210,10 +265,10 @@ final class SurfaceView: NSView {
       return
     }
     let start = timing == nil ? 0 : CACurrentMediaTime()
-    let delay = call("frame", target > 0 ? target - CACurrentMediaTime() : 0)
+    let delay = call(.frame, target > 0 ? target - CACurrentMediaTime() : 0)
     timing?.record(CACurrentMediaTime() - start, target: target, continuous: delay == 0)
     // What is under a still pointer can change with the frame: a menu opens there.
-    show(cursor: call("cursor"), moved: false)
+    show(cursor: call(.cursor), moved: false)
     if !passThrough && metal.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -265,7 +320,7 @@ final class SurfaceView: NSView {
   // The tree names the part that has the keyboard only while this view has it, in the window
   // that has it: a reader follows that part. The smoke run's window is never brought forward.
   private func keyboard(_ held: Bool) {
-    call("keyboard", held && (window?.isKeyWindow == true || Self.smoke) ? 1 : 0)
+    call(.keyboard, held && (window?.isKeyWindow == true || Self.smoke) ? 1 : 0)
     // With the keyboard a surface over the window is a sheet, which hides what is under it.
     WindowTree.changed(window)
   }
@@ -375,66 +430,65 @@ final class SurfaceView: NSView {
     }
   }
 
-  private func pointer(_ op: String, _ e: NSEvent) {
+  private func pointer(_ op: SurfaceOp, _ e: NSEvent) {
     let p = convert(e.locationInWindow, from: nil)
     let answer = call(op, p.x, p.y)
-    if op == "move" {
+    if op == .move {
       show(cursor: answer)
     } else {
-      if answer == 1 && op == "down" {
+      if answer == 1 && op == .down {
         // AppKit follows the drag, or resizes the window, to its end: the release never comes.
         pressed = false
         if e.clickCount == 2 { titleBarDoubleClick() } else { window?.performDrag(with: e) }
-        call("up", p.x, p.y)
+        call(.up, p.x, p.y)
       }
       // A press can change the shape under a still pointer: a hand closes on what it holds.
-      show(cursor: call("cursor"))
+      show(cursor: call(.cursor))
     }
     invalidate()
   }
-  override func mouseMoved(with event: NSEvent) { pointer("move", event) }
-  override func mouseEntered(with event: NSEvent) { pointer("move", event) }
+  override func mouseMoved(with event: NSEvent) { pointer(.move, event) }
+  override func mouseEntered(with event: NSEvent) { pointer(.move, event) }
   override func mouseExited(with event: NSEvent) {
-    call("leave")
+    call(.leave)
     invalidate()
   }
-  override func mouseDragged(with event: NSEvent) { pointer("move", event) }
+  override func mouseDragged(with event: NSEvent) { pointer(.move, event) }
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
     pressed = true
-    pointer("move", event)
-    pointer("down", event)
+    pointer(.move, event)
+    pointer(.down, event)
   }
   override func mouseUp(with event: NSEvent) {
     pressed = false
-    pointer("up", event)
+    pointer(.up, event)
   }
   /// AppKit took the press for a drag of its own (a file dragged out to the Finder), and follows
   /// it to its end: the release never comes, so the press ends here, where the drag began.
   func pressTaken(at point: NSPoint) {
     guard pressed else { return }
     pressed = false
-    call("up", point.x, point.y)
+    call(.up, point.x, point.y)
     invalidate()
   }
-  override func rightMouseDown(with event: NSEvent) { pointer("rightDown", event) }
-  override func rightMouseUp(with event: NSEvent) { pointer("rightUp", event) }
+  override func rightMouseDown(with event: NSEvent) { pointer(.rightDown, event) }
+  override func rightMouseUp(with event: NSEvent) { pointer(.rightUp, event) }
 
   // Both axes, in points from a trackpad and in lines from a notched wheel, with where the
   // gesture is, as winit reads a scroll for Rune's own window: a fling's momentum begins and
   // ends like the fingers do, so a horizontal scroller keeps its axis and the edges give.
   override func scrollWheel(with event: NSEvent) {
-    func stage(_ phase: NSEvent.Phase) -> Int? {
+    guard !closed else { return }
+    func stage(_ phase: NSEvent.Phase) -> UInt32? {
       if !phase.isDisjoint(with: [.mayBegin, .began]) { return 1 }
       return phase.isDisjoint(with: [.ended, .cancelled]) ? nil : 2
     }
     let p = convert(event.locationInWindow, from: nil)
-    let precise = event.hasPreciseScrollingDeltas ? 1 : 0
     let phase = stage(event.momentumPhase) ?? stage(event.phase) ?? 0
-    call(
-      "wheel", p.x, p.y,
-      "\(event.scrollingDeltaX) \(event.scrollingDeltaY) \(precise) \(phase) \(bits(event.modifierFlags))"
-    )
+    wheelDriver(
+      Int32(id), Float(p.x), Float(p.y), Float(event.scrollingDeltaX), Float(event.scrollingDeltaY),
+      event.hasPreciseScrollingDeltas, phase, UInt32(bits(event.modifierFlags)))
     invalidate()
   }
   private var marked = NSRange(location: NSNotFound, length: 0)
@@ -462,7 +516,7 @@ final class SurfaceView: NSView {
   // field, and in a window without one AppKit swallows the key.
   private func edit(_ key: String, shift: Bool = false) {
     endComposition()
-    call("key", shift ? 3 : 1, 0, key)
+    call(.key, shift ? 3 : 1, 0, key)
     invalidate()
   }
   @objc func copy(_ sender: Any?) { edit("c") }
@@ -472,7 +526,7 @@ final class SurfaceView: NSView {
   override func selectAll(_ sender: Any?) { edit("a") }
   @objc func paste(_ sender: Any?) {
     endComposition()
-    if let text = NSPasteboard.general.string(forType: .string) { call("paste", 0, 0, text) }
+    if let text = NSPasteboard.general.string(forType: .string) { call(.paste, 0, 0, text) }
     invalidate()
   }
 
@@ -497,7 +551,8 @@ final class SurfaceView: NSView {
     // A Control combination is a key binding, except while composing, when it is the input
     // method's: Control-K and its neighbours pick the kana's script.
     let composing = hasMarkedText() && !mods.contains(.command)
-    if (composing || mods.intersection([.command, .control]).isEmpty) && call("hasField") == 1 {
+    let hasField = !closed && textStateDriver(Int32(id), nil, nil, nil, nil, nil)
+    if (composing || mods.intersection([.command, .control]).isEmpty) && hasField {
       commandKey = false
       interpretKeyEvents([event])
       if !commandKey { return }
@@ -507,7 +562,7 @@ final class SurfaceView: NSView {
       return
     }
     if let key = named[event.keyCode] ?? typed(event), !key.isEmpty {
-      call("key", CGFloat(bits(mods)), 0, key)
+      call(.key, CGFloat(bits(mods)), 0, key)
     }
     invalidate()
   }
@@ -612,7 +667,9 @@ final class SurfaceView: NSView {
       if action == "click" || action == "step" {
         guard Self.smoke else { return }
       }
-      call(action, 0, 0, cmd["data"] as? String ?? "")
+      if let op = SurfaceOp(control: action) {
+        call(op, 0, 0, cmd["data"] as? String ?? "")
+      }
     case "dispose":
       dispose()
       surfaces.removeValue(forKey: id)
@@ -644,16 +701,16 @@ extension SurfaceView: NSTextInputClient {
   }
   private func replace(_ range: NSRange) {
     if range.location != NSNotFound && range != marked {
-      call("replace", CGFloat(range.location), CGFloat(NSMaxRange(range)))
+      call(.replace, CGFloat(range.location), CGFloat(NSMaxRange(range)))
     }
   }
   func insertText(_ value: Any, replacementRange range: NSRange) {
     let text = plain(value)
     replace(range)
     if hasMarkedText() || range.location != NSNotFound {
-      call("commit", 0, 0, text)
+      call(.commit, 0, 0, text)
     } else {
-      call("key", 0, 0, text)
+      call(.key, 0, 0, text)
     }
     marked = NSRange(location: NSNotFound, length: 0)
     invalidate()
@@ -671,21 +728,24 @@ extension SurfaceView: NSTextInputClient {
       selection.location == NSNotFound ? marked.length : min(selection.location, marked.length)
     let length = min(selection.length, marked.length - offset)
     markedSelection = NSRange(location: start + offset, length: length)
-    call("mark", CGFloat(offset), CGFloat(offset + length), text)
+    call(.mark, CGFloat(offset), CGFloat(offset + length), text)
     invalidate()
   }
   func unmarkText() {
     guard hasMarkedText() else { return }
     marked = NSRange(location: NSNotFound, length: 0)
-    call("unmark")
+    call(.unmark)
     invalidate()
   }
   func hasMarkedText() -> Bool { marked.length > 0 }
   func markedRange() -> NSRange { marked }
   func selectedRange() -> NSRange {
     if hasMarkedText() { return markedSelection }
-    let start = Int(call("start"))
-    return NSRange(location: start, length: max(0, Int(call("end")) - start))
+    if closed { return NSRange(location: 0, length: 0) }
+    var start: Int32 = 0
+    var end: Int32 = 0
+    _ = textStateDriver(Int32(id), nil, nil, nil, &start, &end)
+    return NSRange(location: Int(start), length: max(0, Int(end) - Int(start)))
   }
   func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
   func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?)
@@ -694,8 +754,12 @@ extension SurfaceView: NSTextInputClient {
   func characterIndex(for point: NSPoint) -> Int { NSNotFound }
   func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
     actualRange?.pointee = NSRange(location: selectedRange().location, length: 0)
-    let rect = NSRect(
-      x: call("caretX"), y: call("caretY"), width: 1, height: max(14, call("caretHeight")))
+    if closed { return .zero }
+    var x: Float = 0
+    var y: Float = 0
+    var height: Float = 0
+    _ = textStateDriver(Int32(id), &x, &y, &height, nil, nil)
+    let rect = NSRect(x: CGFloat(x), y: CGFloat(y), width: 1, height: max(14, CGFloat(height)))
     return window?.convertToScreen(convert(rect, to: nil)) ?? .zero
   }
 }

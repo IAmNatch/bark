@@ -6,6 +6,7 @@ import { HANDOFF_DIR, MacUpdater } from "./Updater.ts"
 import { revealLabel } from "../download-files.ts"
 import { macProfile, checkProfile } from "./profile.ts"
 import { RunePlatform } from "../rune/Platform.ts"
+import { encodeHostCommand } from "../rune/HostCommands.ts"
 import { keychainCookieKey } from "../engine/cookie-key.ts"
 import { Effect, Layer, Option, Ref } from "effect"
 import { existsSync, realpathSync } from "node:fs"
@@ -134,7 +135,8 @@ export const macPlatform = Layer.effect(
 						),
 					setDockIcon: (path) => {
 						if (!existsSync(path)) return false
-						write(JSON.stringify({ op: "dockIcon", id: 0, value: path }))
+						const line = encodeHostCommand({ op: "dockIcon", id: 0, value: path })
+						if (line !== undefined) write(line)
 						return true
 					},
 				}

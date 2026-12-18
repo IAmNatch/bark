@@ -81,6 +81,8 @@ mod tests {
             children: children.to_vec(),
             version: 0,
             gradient: None,
+            key: String::new(),
+            parsed: None,
         }
     }
     const ROWS: std::ops::Range<u64> = 3..23;

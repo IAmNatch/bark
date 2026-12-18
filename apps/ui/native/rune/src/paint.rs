@@ -173,6 +173,9 @@ impl Item {
     /// Whether the part casts a shadow outside its box: an elevation, or an outer layer of
     /// its `shadows`. CSS never paints one inside the box, so such a part needs a fill.
     pub(super) fn casts(&self) -> bool {
+        if let Some(parsed) = &self.parsed {
+            return parsed.casts;
+        }
         let outer = |layers: &String| layers.split(';').any(|layer| !layer.ends_with(" inset"));
         self.attrs.contains_key("shadow") || self.attrs.get("shadows").is_some_and(outer)
     }
@@ -218,7 +221,7 @@ impl Tree {
     /// the tree's palette is drawn in that scheme, and Bark's where a part casts the other's.
     pub(super) fn elevate(&self, el: El, token: &str, dark: bool) -> El {
         let ours = self.palette.get("scheme").is_some_and(|s| s == "dark") == dark;
-        let roles = |role: &str| self.palette.get(role).filter(|_| ours).and_then(|v| hex(v));
+        let roles = |role: &str| ours.then(|| self.palette_color(role)).flatten();
         elevate(el, token, dark, &roles)
     }
 }
@@ -319,6 +322,9 @@ impl Item {
 
     /// The part's own corners, from its `radius`, the size its rule gives it and `corners`.
     pub(super) fn corner(&self) -> Option<Corner> {
+        if let Some(parsed) = &self.parsed {
+            return parsed.corner;
+        }
         let number = |key: &str| self.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
         let side = match (number("width"), number("height")) {
             (Some(w), Some(h)) => Some(w.min(h)),
@@ -338,6 +344,13 @@ pub(super) fn corners(el: El, radii: [f32; 4], round: bool) -> El {
 // The web root is `500 13px/1.3 system-ui`. `leading` multiplies the size, as a unitless
 // CSS line height does, so it inherits across sizes.
 pub(super) fn font(item: &Item) -> TextStyle {
+    if let Some(parsed) = &item.parsed {
+        return parsed.font;
+    }
+    compute_font(item)
+}
+
+pub(super) fn compute_font(item: &Item) -> TextStyle {
     let number = |key: &str| item.attrs.get(key).and_then(|v| v.parse::<f32>().ok());
     let size = number("size").unwrap_or(13.);
     let style = TextStyle::new(size, number("weight").unwrap_or(500.))

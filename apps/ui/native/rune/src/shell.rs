@@ -1,10 +1,7 @@
 use super::contract::cls;
 use super::contract::rows as forms;
 use super::{DrawEnv, Glyph, Item, Tree, glyph, paint, rows};
-use rune::{
-    Beat, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Sequence, Span, col, color::hex,
-    rich, row,
-};
+use rune::{Beat, Color, Curve, Easing, El, ImageCache, LoopSpec, Pixels, Sequence, Span, col, rich, row};
 
 // `.window-button::before` and `::after`, each its own shape at 55% black, so they darken where
 // they cross. Close: two 8 by 1.2 bars with round ends, a quarter turn apart.
@@ -333,7 +330,7 @@ pub(super) fn decorate(mut el: El, item: &Item, tree: &Tree, env: DrawEnv) -> El
             );
         }
     } else if class(cls::SPLIT_DROP_PREVIEW) || (class(cls::SPLIT_PANE) && class(cls::FOCUSED)) {
-        if let Some(color) = tree.palette.get("focus").and_then(|v| hex(v)) {
+        if let Some(color) = tree.palette_color("focus") {
             el = if class(cls::SPLIT_DROP_PREVIEW) && class(cls::REPLACE) {
                 // A pane the drop would take the place of: a ring round it, as Arc's.
                 el.outline(2., -2., color)

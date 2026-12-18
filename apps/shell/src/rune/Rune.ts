@@ -43,6 +43,7 @@ import { developmentBrowser } from "../runtime.ts"
 import { SyncHost } from "../sync/host.ts"
 import { nativeLayers } from "../engine/portable/platform.ts"
 import type { ChromeTransportDefinition } from "../engine/portable/transport.ts"
+import { encodeChromeCommand, encodeHostCommand, type HostCommand } from "./HostCommands.ts"
 import { openMenuLink } from "../menu-link.ts"
 import { NativeBridge } from "./NativeBridge.ts"
 import { connectEngine, RuneEngines, RunePlatform } from "./Platform.ts"
@@ -85,14 +86,20 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		 * with `end`, which hands it back to the layout; the floating one stays where its last tick put it,
 		 * out of sight after a hide until the state that hides it arrives.
 		 */
+		const sendHost = (command: HostCommand) => {
+			const line = encodeHostCommand(command)
+			if (line !== undefined) write(line)
+		}
 		const slide = (
 			line: "sidebar" | "floating",
 			duration: number,
 			move: (progress: number) => number,
 		) => {
 			const generation = ++slideId
-			const clock = (ms: number) =>
-				write(JSON.stringify({ op: "sidebarClock", id: windowId, generation, duration: ms }))
+			const clock = (ms: number) => {
+				if (windowId !== undefined)
+					sendHost({ op: "sidebarClock", id: windowId, generation, duration: ms })
+			}
 			const tick = (progress: number) => {
 				const left = move(progress)
 				if (progress < 1 || line === "floating")
@@ -182,8 +189,9 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		yield* native.hear(heard)
 
 		/** Tells the native process, which may be holding the system's quit, how it went (`terminate`). */
-		const answerQuit = (going: boolean) =>
-			write(JSON.stringify({ op: "terminate", id: windowId, value: going }))
+		const answerQuit = (going: boolean) => {
+			if (windowId !== undefined) sendHost({ op: "terminate", id: windowId, value: going })
+		}
 		/** The native process was asked to go: its exit is no crash. */
 		let stopped = false
 		const quitNow = () => {
@@ -231,7 +239,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			const scheme = shownTheme(state).backdrop.scheme
 			if (windowId === undefined || scheme === lastScheme) return
 			lastScheme = scheme
-			write(JSON.stringify({ op: "scheme", id: windowId, dark: scheme === "Dark" }))
+			sendHost({ op: "scheme", id: windowId, dark: scheme === "Dark" })
 		}
 		/**
 		 * The link preview, which the host draws beside the toast so the link under it stays the page's
@@ -241,7 +249,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 		const presentLinkPreview = (state: BrowserState) => {
 			if (!platform.capabilities.nativeChrome || windowId === undefined) return
 			const preview = state.linkPreview
-			const next = JSON.stringify(
+			const next = encodeHostCommand(
 				preview === null
 					? { op: "linkPreview", id: windowId }
 					: {
@@ -252,8 +260,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 							...preview.frame,
 						},
 			)
-			if (next !== lastLinkPreview) write(next)
-			lastLinkPreview = next
+			if (next !== undefined && next !== lastLinkPreview) {
+				write(next)
+				lastLinkPreview = next
+			}
 		}
 		let lastToast = ""
 		let leaving = false
@@ -261,11 +271,11 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			if (!platform.capabilities.nativeChrome || windowId === undefined || overlayId === undefined)
 				return
 			const toast = state.toast
-			const base = { op: "toast", id: windowId, overlay: overlayId }
+			const base = { op: "toast" as const, id: windowId, overlay: overlayId }
 			if (!toast) {
 				const interrupt = state.overlay !== null
 				if (lastToast || (interrupt && leaving)) {
-					write(JSON.stringify({ ...base, interrupt }))
+					sendHost({ ...base, interrupt })
 					leaving = !interrupt
 					lastToast = ""
 				}
@@ -274,7 +284,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 			const { text, glyph } = wordsOf(toast, state.platform === "darwin")
 			// The toast's colours: the theme's inks on the site surface.
 			const paint = themePaint(paintEnvironment(state))
-			const next = JSON.stringify({
+			const next = encodeHostCommand({
 				...base,
 				serial: toast.id,
 				zoom: toast.zoom ?? null,
@@ -292,8 +302,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				rim: paint.rim,
 				edge: paint.edge,
 			})
-			if (next !== lastToast) write(next)
-			lastToast = next
+			if (next !== undefined && next !== lastToast) {
+				write(next)
+				lastToast = next
+			}
 			leaving = false
 		}
 		/** What runs for as long as this run does, and stops with it. */
@@ -346,7 +358,7 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				if (cmd.role === "little") toolbarId = id
 				if (cmd.role === "main") main = id
 				else {
-					write(JSON.stringify({ op: "surface", id }))
+					sendHost({ op: "surface", id })
 					documents.set(
 						id,
 						runeDocument(
@@ -366,6 +378,10 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				dispatch({ _tag: "Ready", id })
 				return
 			}
+			const writeChrome = (command: Parameters<ChromeTransportDefinition["send"]>[0]) => {
+				const line = encodeChromeCommand(command)
+				if (line !== undefined) write(line)
+			}
 			const doc = documents.get(cmd.id)
 			if (doc) {
 				if (cmd.op === "message") return doc.message(cmd.channel, cmd.payload)
@@ -374,22 +390,21 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 					doc.dispose()
 					documents.delete(cmd.id)
 				}
-				return write(JSON.stringify(cmd))
+				return writeChrome(cmd)
 			}
 			if (cmd.id === main) {
 				if (cmd.op === "message" && cmd.channel === Channel.state) receiveState?.(cmd.payload)
 				// The shell has no view of its own to focus: its keys arrive through the window's.
-				if (cmd.op === "focus" && windowId !== undefined)
-					write(JSON.stringify({ op: "focusShell", id: windowId }))
+				if (cmd.op === "focus" && windowId !== undefined) sendHost({ op: "focusShell", id: windowId })
 				return
 			}
 			// The main Rune layer is the window background. The host composites the remaining
 			// native panels and website views in their requested order above it.
 			if (cmd.op === "stack" && main !== undefined) {
 				const pages = cmd.pages.slice(cmd.pages.indexOf(main) + 1)
-				return write(JSON.stringify({ ...cmd, pages }))
+				return writeChrome({ ...cmd, pages })
 			}
-			write(JSON.stringify(cmd))
+			writeChrome(cmd)
 		}
 		const runtime = developmentBrowser(
 			"about:blank",
@@ -504,13 +519,11 @@ const launch = (restarted: boolean, start: URL | undefined) =>
 				}).pipe(
 					Effect.andThen(
 						Effect.sync(() =>
-							write(
-								JSON.stringify({
-									op: "handoffReveal",
-									id: 0,
-									value: revealAccent(browser.state()),
-								}),
-							),
+							sendHost({
+								op: "handoffReveal",
+								id: 0,
+								value: revealAccent(browser.state()),
+							}),
 						),
 					),
 					Effect.forkScoped,

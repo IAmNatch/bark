@@ -119,6 +119,76 @@ unsafe extern "C" {
     fn free(pointer: *mut c_void);
 }
 
+/// A Chromium command decoded off the main thread that needs no AppKit view work in Swift.
+pub struct DirectCommand(Direct);
+
+enum Direct {
+    Ready(Box<Envelope>),
+    Invalid(command::DecodeError),
+}
+
+/// Ops that touch AppKit views (`ChromiumView`, dialogs, focus, or smoke events) in `Pages.swift`
+/// and must still route through `bark_command`.
+fn needs_swift_view(op: &str) -> bool {
+    matches!(
+        op,
+        "create"
+            | "bounds"
+            | "visible"
+            | "radius"
+            | "focus"
+            | "dispose"
+            | "background"
+            | "testClick"
+            | "testMove"
+    )
+}
+
+/// Decodes a macOS Chromium command directly on the stdin reader thread when Swift does not need
+/// to touch an `NSView`, avoiding Swift `JSONSerialization` and the CString round-trip back to Rust.
+pub fn parse_direct(line: &str) -> Option<DirectCommand> {
+    if !line.contains("\"chromium\"") {
+        return None;
+    }
+    let raw: Value = serde_json::from_str(line).ok()?;
+    let map = raw.as_object()?;
+    if map.get("engine").and_then(Value::as_str) != Some("chromium") {
+        return None;
+    }
+    if map
+        .get("op")
+        .and_then(Value::as_str)
+        .is_some_and(needs_swift_view)
+    {
+        return None;
+    }
+    Some(DirectCommand(match command::decode_value(raw) {
+        Ok(envelope) => Direct::Ready(Box::new(envelope)),
+        Err(error) => Direct::Invalid(error),
+    }))
+}
+
+/// Runs a direct Chromium command on the main thread, matching `chromiumPage` when CEF is absent.
+pub fn run_direct(command: DirectCommand) {
+    if framework().is_none() {
+        let serial = match &command.0 {
+            Direct::Ready(envelope) => envelope.serial,
+            Direct::Invalid(error) => error.serial,
+        };
+        if let Some(serial) = serial {
+            reply(serial, Err("This build of Bark has no Chromium".into()));
+        }
+        return;
+    }
+    match command.0 {
+        Direct::Ready(envelope) => {
+            pages::apply(*envelope, std::ptr::null_mut());
+            beat();
+        }
+        Direct::Invalid(error) => pages::refuse(&error),
+    }
+}
+
 /// Offers Chromium pages to Swift when this build has the framework beside it.
 pub fn install() {
     if framework().is_some() {
@@ -414,4 +484,34 @@ extern "C" fn chosen(context: *mut c_void, command: i32) {
 }
 pub(super) fn menus(drawn: bool) -> ContextMenuHandler {
     PageMenus::new(drawn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_routing_bypasses_swift_only_for_non_view_chromium_commands() {
+        let navigate = r#"{"op":"navigate","id":1,"url":"https://example.com/","engine":"chromium","root":"/bark/Chromium"}"#;
+        assert!(matches!(parse_direct(navigate), Some(DirectCommand(Direct::Ready(_)))));
+
+        // AppKit view operations still flow through Swift's `chromiumPage`.
+        for op in ["create", "bounds", "visible", "radius", "focus", "dispose", "background", "testClick", "testMove"] {
+            let line = format!(r#"{{"op":"{op}","id":1,"engine":"chromium","root":"/bark/Chromium"}}"#);
+            assert!(parse_direct(&line).is_none(), "{op} must route through Swift");
+        }
+
+        // WebKit and host commands are left untouched.
+        let webkit = r#"{"op":"navigate","id":1,"url":"https://example.com/","engine":"webkit"}"#;
+        assert!(parse_direct(webkit).is_none());
+        let host = r#"{"op":"show","id":1}"#;
+        assert!(parse_direct(host).is_none());
+
+        // Malformed direct Chromium commands surface as Invalid so `refuse` answers their serial.
+        let bad = r#"{"op":"script","id":1,"serial":9,"engine":"chromium","root":"/bark/Chromium"}"#;
+        assert!(matches!(
+            parse_direct(bad),
+            Some(DirectCommand(Direct::Invalid(err))) if err.serial == Some(9)
+        ));
+    }
 }
