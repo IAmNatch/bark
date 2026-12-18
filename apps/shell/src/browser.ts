@@ -4104,9 +4104,12 @@ export class Browser extends Context.Service<Browser>()("bark/Browser", {
 			}
 			const transfer = transfers.get(open)
 			transfers.delete(open)
+			const storage = transfer
+				? transfer(view.page)
+				: routes?.prepareStorage?.(open.profile.session, view.page, url, open.engine)
 			const cookies = syncCookies(open, url)
-			const carry = transfer
-				? Effect.all([transfer(view.page), cookies ?? Effect.void], { concurrency: 2, discard: true })
+			const carry = storage
+				? Effect.all([storage, cookies ?? Effect.void], { concurrency: 2, discard: true })
 				: cookies
 			loadCarrying(view.page, carry, load)
 			return view

@@ -1,6 +1,6 @@
 import { Context, Data, Effect, Queue, Schema, Stream, type Cause } from "effect"
 import { Channel } from "@bark/protocol/channels"
-import { Rect } from "@bark/protocol"
+import { Rect, type WindowTranslucency } from "@bark/protocol"
 import type {
 	ExtensionPackage,
 	CookieDetails,
@@ -747,6 +747,10 @@ export interface PageTransportDefinition {
 export interface ChromeTransportDefinition {
 	/** Can this renderer inspect its own UI documents? Independent of page developer tools. */
 	readonly uiDevTools?: boolean
+	/** Window translucency capability; defaults to `"Live"` when omitted. */
+	readonly translucency?: WindowTranslucency
+	/** Whether the host answers `sight` requests (window server occlusion); defaults to `true` when omitted. */
+	readonly supportsSight?: boolean
 	readonly send: (command: ChromeCommand) => void
 	readonly listen: (listener: (event: Event) => void) => () => void
 	/** The app goes: the host is told, and its windows close with it. */

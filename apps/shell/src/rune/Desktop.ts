@@ -126,7 +126,7 @@ export const memorySampler = (
 }
 
 /** What the host is told of an alert. */
-const alertOf = (box: MessageBox, checkbox: string | null) => ({
+export const alertOf = (box: MessageBox, checkbox: string | null) => ({
 	kind: box.kind,
 	message: box.message,
 	detail: box.detail ?? "",
@@ -144,12 +144,15 @@ const alertOf = (box: MessageBox, checkbox: string | null) => ({
  *
  * `askAtOnce` shows an alert whose asker cannot wait for an answer (`askNow`), in a process of its own
  * (`bark-rune --ask`), and gives what that printed: the button pressed, or nothing when it failed.
+ * `imageRequest`, when supplied, handles image decoding and PNG clipboard operations (`pixels`, `thumbnail`,
+ * `clipboardPng`) separately from OS dialog/shell requests.
  */
 export const nativeDesktop = (
 	write: (command: Readonly<Record<string, unknown>>) => void,
 	// BOUNDARY: the native side's answer, decoded here.
 	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
 	askAtOnce: (alert: string) => string | undefined = () => undefined,
+	imageRequest: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown> = request,
 ): NativeDesktop => {
 	const send = (op: string, fields: Readonly<Record<string, unknown>>) => write({ op, id: 0, ...fields })
 	let alerts = 0
@@ -169,15 +172,23 @@ export const nativeDesktop = (
 			)
 		})
 	/** A request nobody is asked about, which the native side answers soon or not at all. */
-	const quick = (op: string, fields: Readonly<Record<string, unknown>>) =>
-		request({ op, id: 0, ...fields }).pipe(
+	const quick = (
+		op: string,
+		fields: Readonly<Record<string, unknown>>,
+		ask: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown> = request,
+	) =>
+		ask({ op, id: 0, ...fields }).pipe(
 			Effect.timeoutOrElse({
 				duration: NATIVE_REQUEST_TIMEOUT,
 				orElse: () => Effect.fail(`The native side did not answer ${op}`),
 			}),
 		)
-	const done = (op: string, fields: Readonly<Record<string, unknown>>) =>
-		quick(op, fields).pipe(
+	const done = (
+		op: string,
+		fields: Readonly<Record<string, unknown>>,
+		ask: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown> = request,
+	) =>
+		quick(op, fields, ask).pipe(
 			Effect.asVoid,
 			Effect.mapError((cause) => new DesktopFailed({ cause })),
 		)
@@ -205,16 +216,19 @@ export const nativeDesktop = (
 				"file",
 			),
 		share: (_, url, x, y) => send("share", { value: url, x, y }),
-		writePng: (png) => done("clipboardPng", { value: Buffer.from(png).toString("base64") }),
+		writePng: (png) => done("clipboardPng", { value: Buffer.from(png).toString("base64") }, imageRequest),
 		openPath: (path) => send("openPath", { value: path }),
 		reveal: (path) => send("reveal", { value: path }),
 		trash: (path) => done("trash", { value: path }),
 		thumbnail: (path, size) =>
-			pathOf(quick("thumbnail", { value: path, size }), "thumbnail").pipe(
+			pathOf(quick("thumbnail", { value: path, size }, imageRequest), "thumbnail").pipe(
 				Effect.map(Option.map((base64) => new Uint8Array(Buffer.from(base64, "base64")))),
 			),
 		pixels: (image, size) =>
-			pathOf(quick("pixels", { value: Buffer.from(image).toString("base64"), size }), "pixels").pipe(
+			pathOf(
+				quick("pixels", { value: Buffer.from(image).toString("base64"), size }, imageRequest),
+				"pixels",
+			).pipe(
 				Effect.map((answer) =>
 					Option.filter(
 						Option.map(answer, (base64) => new Uint8Array(Buffer.from(base64, "base64"))),
@@ -228,6 +242,18 @@ export const nativeDesktop = (
 	}
 }
 
+/** Decodes a base64 PNG reply from a picture fetch/scale request within `NATIVE_REQUEST_TIMEOUT`. */
+export const pictureReply = (answer: Effect.Effect<unknown, unknown>) =>
+	pathOf(
+		answer.pipe(
+			Effect.timeoutOrElse({
+				duration: NATIVE_REQUEST_TIMEOUT,
+				orElse: () => Effect.fail("The native side did not fetch the picture"),
+			}),
+		),
+		"picture",
+	)
+
 /**
  * A picture a page names for what it plays (a media session's artwork), as a PNG in base64 no larger than
  * `side` pixels each way, or none. The native side fetches it as the web shell's own page would: with no
@@ -238,16 +264,7 @@ export const webPicture = (
 	request: (request: Readonly<Record<string, unknown>>) => Effect.Effect<unknown, unknown>,
 	url: string,
 	side: number,
-) =>
-	pathOf(
-		request({ op: "fetchPicture", id: 0, value: url, size: side }).pipe(
-			Effect.timeoutOrElse({
-				duration: NATIVE_REQUEST_TIMEOUT,
-				orElse: () => Effect.fail("The native side did not fetch the picture"),
-			}),
-		),
-		"picture",
-	)
+) => pictureReply(request({ op: "fetchPicture", id: 0, value: url, size: side }))
 
 /**
  * What Bark Sync asks of the host: the folder its vault is in, and its key sealed with a

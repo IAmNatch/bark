@@ -998,7 +998,10 @@ export interface EngineSession extends SessionServices {
 			page: Page,
 			origin: string,
 			entries: ReadonlyArray<readonly [string, string]>,
+			local?: ReadonlyArray<readonly [key: string, expected: string | null, value: string | null]>,
 		) => Effect.Effect<void, SessionFailed>
+		/** Cancels a prepared pre-startup storage script before the page's next navigation commits. */
+		readonly cancel?: (page: Page) => Effect.Effect<void, SessionFailed>
 	}
 	readonly cookieJar?: CookieJar
 	/** Unpartitioned top-level local storage. Both operations must check the live document origin. */
@@ -1226,6 +1229,12 @@ export interface EngineRoutes {
 		url: string,
 		target: EngineName,
 	) => Effect.Effect<StorageTransfer | undefined> | undefined
+	readonly prepareStorage?: (
+		session: Session,
+		page: Page,
+		url: string,
+		target: EngineName,
+	) => Effect.Effect<void> | undefined
 	readonly syncCookies: (session: Session, url: string, last: EngineName) => Effect.Effect<void>
 }
 

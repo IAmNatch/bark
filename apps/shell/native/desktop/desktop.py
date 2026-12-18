@@ -95,6 +95,10 @@ def run(cmd):
         return vault(op, value)
     if op == "memory":
         return memory()
+    if op == "readClipboard":
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gdk, Gtk
+        return Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text()
     if op == "isDefaultBrowser":
         return all(subprocess.check_output(["xdg-mime", "query", "default", "x-scheme-handler/" + scheme],
                                            text=True).strip() == "bark.desktop" for scheme in ("http", "https"))

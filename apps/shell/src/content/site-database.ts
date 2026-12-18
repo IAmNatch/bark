@@ -46,7 +46,8 @@ export const siteDatabase = (
 	const usage = () => Number(bytes.get(index(pendingKey))?.["bytes"])
 	const trim = (target: number, keep?: string) => {
 		let used = usage()
-		if (used <= target) return used
+		if (used <= target) return { used, evicted: 0 }
+		let evicted = 0
 		const oldest = db.prepare(
 			"SELECT sites.key, length(sealed) AS bytes FROM mirrors JOIN sites USING(key) WHERE safe=1 ORDER BY age",
 		)
@@ -54,10 +55,11 @@ export const siteDatabase = (
 			const key = String(row["key"])
 			if (key === keep) continue
 			forget(key)
+			evicted++
 			used -= Number(row["bytes"])
 			if (used <= target) break
 		}
-		return used
+		return { used, evicted }
 	}
 	const journal = (value: string) => put.run(index(pendingKey), seal(pendingKey, value))
 	const readRow = db.prepare("SELECT sealed FROM sites WHERE key=?")
@@ -69,7 +71,7 @@ export const siteDatabase = (
 			atomic(() => {
 				if (!Number.isSafeInteger(target) || target < 0)
 					throw new RangeError("Invalid storage budget")
-				return usage() - trim(target)
+				return usage() - trim(target).used
 			}),
 		read: (key: string) => {
 			const value = readRow.get(index(key))?.["sealed"]
@@ -83,8 +85,12 @@ export const siteDatabase = (
 				const id = index(key)
 				if (!unchanged) put.run(id, seal(key, value))
 				touch.run(id, Number(safe))
-				if (!unchanged && trim(limit, id) > limit)
-					throw new RangeError("Profile mirror budget exhausted")
+				if (!unchanged) {
+					const trimmed = trim(limit, id)
+					if (trimmed.used > limit) throw new RangeError("Profile mirror budget exhausted")
+					return trimmed.evicted > 0
+				}
+				return false
 			}),
 		clear: (pending: string, origin?: string) =>
 			atomic(() => {

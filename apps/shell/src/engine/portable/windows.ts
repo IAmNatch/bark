@@ -102,9 +102,12 @@ export const portableWindows = Layer.effect(
 					setFullScreen: (value) => chrome.send({ op: "fullscreen", id, value }),
 					setButtonsVisible: (value) => chrome.send({ op: "buttons", id, value }),
 					setFloatingSidebar: (cover) => chrome.send({ op: "floatingSidebar", id, cover }),
-					// The host's window is always clear; this puts the desktop's blur behind it or not.
-					setTranslucent: (value) => chrome.send({ op: "translucent", id, value }),
-					translucency: () => "Live",
+					// The host's window is always clear when supported; this puts the desktop's blur behind it or not.
+					setTranslucent: (value) => {
+						if ((chrome.translucency ?? "Live") !== "Unsupported")
+							chrome.send({ op: "translucent", id, value })
+					},
+					translucency: () => chrome.translucency ?? "Live",
 					minimize: () => chrome.send({ op: "minimize", id }),
 					toggleMaximized: () => chrome.send({ op: "maximize", id }),
 					setProgress: (progress) =>
@@ -127,17 +130,20 @@ export const portableWindows = Layer.effect(
 					},
 					offerShortcut: (key, ms) => chrome.send({ op: "offerShortcut", id, key, ms }),
 					recordKeys: (value) => chrome.send({ op: "recordKeys", id, value }),
-					sight: Option.some(() =>
-						Effect.gen(function* () {
-							const answer = yield* Deferred.make<WindowSight>()
-							looking.add(answer)
-							chrome.send({ op: "sight", id })
-							return yield* Deferred.await(answer).pipe(
-								Effect.timeoutOption(SIGHT_WAIT),
-								Effect.ensuring(Effect.sync(() => looking.delete(answer))),
-							)
-						}),
-					),
+					sight:
+						chrome.supportsSight === false
+							? Option.none()
+							: Option.some(() =>
+									Effect.gen(function* () {
+										const answer = yield* Deferred.make<WindowSight>()
+										looking.add(answer)
+										chrome.send({ op: "sight", id })
+										return yield* Deferred.await(answer).pipe(
+											Effect.timeoutOption(SIGHT_WAIT),
+											Effect.ensuring(Effect.sync(() => looking.delete(answer))),
+										)
+									}),
+								),
 				}
 				const onWindow = Event.matchOrElse(
 					{

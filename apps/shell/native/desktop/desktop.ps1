@@ -106,6 +106,11 @@ function Invoke-BarkDesktop {
             foreach ($proc in Get-Process) { $processes[[string]$proc.Id] = $proc.WorkingSet64 }
             return @{total=1024L*$os.TotalVisibleMemorySize; available=1024L*$os.FreePhysicalMemory; processes=$processes}
         }
+        'readClipboard' {
+            Add-Type -AssemblyName System.Windows.Forms
+            if ([Windows.Forms.Clipboard]::ContainsText()) { return [Windows.Forms.Clipboard]::GetText() }
+            return $null
+        }
         'trash' {
             Add-Type -AssemblyName Microsoft.VisualBasic
             [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($value, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')

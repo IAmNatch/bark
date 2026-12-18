@@ -65,9 +65,20 @@ export const profileExtensions = (
 		},
 		sources,
 	)
-	let selected: Page | undefined
+	const selection: Array<Page> = []
+	const activePage = () => {
+		for (let index = selection.length - 1; index >= 0; index--) {
+			const page = selection[index]
+			if (page && !page.isDestroyed()) return page
+			selection.splice(index, 1)
+		}
+		return undefined
+	}
 	const owner = (page: Page) => runtimes.get(engineOf(page))
-	const current = () => (selected ? owner(selected) : first)
+	const current = () => {
+		const page = activePage()
+		return page ? owner(page) : first
+	}
 	const popupsOf = (source: ExtensionRuntime) =>
 		source.popups.pipe(
 			Stream.filter((popup) => {
@@ -105,18 +116,22 @@ export const profileExtensions = (
 		popups: Stream.mergeAll(sources.map(popupsOf), { concurrency: "unbounded" }),
 		tabAdded: (page, window) => owner(page)?.tabAdded(page, window),
 		tabRemoved: (page) => {
-			if (page === selected) selected = undefined
+			const index = selection.indexOf(page)
+			if (index !== -1) selection.splice(index, 1)
 			owner(page)?.tabRemoved(page)
 		},
 		tabSelected: (page) => {
-			selected = page
+			const index = selection.indexOf(page)
+			if (index !== -1) selection.splice(index, 1)
+			if (!page.isDestroyed()) selection.push(page)
 			owner(page)?.tabSelected(page)
 		},
 		menuItems: (page, request) => owner(page)?.menuItems(page, request) ?? [],
 		badge: (id) => current()?.badge(id),
 		activate: (ui, action) => {
 			const target = current()
-			const name = selected ? engineOf(selected) : defaultName
+			const page = activePage()
+			const name = page ? engineOf(page) : defaultName
 			const runtime = runtimes.get(name)
 			if (!target || (runtime && runtime.support(action.id) !== "Available")) {
 				const loading = runtime?.support(action.id) === "Loading"

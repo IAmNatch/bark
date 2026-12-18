@@ -63,29 +63,46 @@ export const isolatedStorage: NonNullable<EngineSession["localStorage"]> = {
 
 export const tabStorage: NonNullable<EngineSession["sessionStorage"]> = {
 	read: read("sessionStorage"),
-	prepare: (page, origin, entries) =>
+	prepare: (page, origin, entries, local) =>
 		page
 			.runIsolated(
 				WORLD,
-				guarded(
-					origin,
-					"sessionStorage",
-					`
- if (storage.length !== 0) return
- const written = []
- try {
-   for (const [k,v] of ${JSON.stringify(entries)}) {
-     storage.setItem(k,v)
-     written.push(k)
+				`(() => {
+ if (!(${matches(origin)})) return null
+ ${
+		entries.length
+			? `const session = window.sessionStorage
+ if (session.length === 0) {
+   const written = []
+   try {
+     for (const [k,v] of ${JSON.stringify(entries)}) {
+       session.setItem(k,v)
+       written.push(k)
+     }
+   } catch {
+     for (const k of written) session.removeItem(k)
    }
- } catch {
-   for (const k of written) storage.removeItem(k)
+ }`
+			: ""
  }
- `,
-				),
+ ${
+		local?.length
+			? `const local = window.localStorage
+ try {
+   for (const [k,before,after] of ${JSON.stringify(local)}) {
+     if (local.getItem(k) !== before) continue
+     if (after === null) local.removeItem(k)
+     else local.setItem(k,after)
+   }
+ } catch {}`
+			: ""
+ }
+})()`,
 				"nextDocument",
 			)
 			.pipe(Effect.asVoid, Effect.mapError(failed)),
+	cancel: (page) =>
+		page.runIsolated(WORLD, "", "nextDocument").pipe(Effect.asVoid, Effect.mapError(failed)),
 }
 
 const Observed = Schema.Struct({

@@ -295,6 +295,10 @@ pub(crate) fn made(id: i64, browser: Browser) {
                     blocking_scripts: Vec::new(),
                     session_script: None,
                     preparing_session: None,
+                    session_script_gen: 0,
+                    session_script_installing: false,
+                    session_script_removing: false,
+                    session_script_cancels: Vec::new(),
                     blocking_paused: Vec::new(),
                     blocking_busy: false,
                     blocking_again: false,
@@ -579,7 +583,11 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
                 }
                 let new_document = page.url.is_empty() || base(&page.url) != base(url);
                 let restore = new_document && std::mem::replace(&mut page.native_dark, false) && page.dark;
-                Some((page.preparing_session.take(), restore))
+                let abandoned = page.preparing_session.take();
+                if abandoned.is_some() {
+                    page.session_script_gen = page.session_script_gen.wrapping_add(1);
+                }
+                Some((abandoned, restore))
             })
             .flatten()
             .unwrap_or((None, false));
@@ -709,6 +717,9 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
             if let Some(serial) = serial {
                 if *next_document {
                     let pending = Pending::new(serial);
+                    if code.is_empty() {
+                        return cancel_session_script(id, pending);
+                    }
                     if let Some(frame) = browser.main_frame()
                         && with(|state| {
                             state
@@ -719,6 +730,7 @@ pub(crate) fn page_command(envelope: &Envelope, browser: &Browser) {
                     {
                         with(|state| {
                             if let Some(page) = state.pages.get_mut(&id) {
+                                page.session_script_gen = page.session_script_gen.wrapping_add(1);
                                 page.preparing_session = Some((code.clone(), pending));
                             }
                         });

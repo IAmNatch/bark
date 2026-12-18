@@ -187,6 +187,15 @@ describe("The store on disk", () => {
 		expect(store.cookies.fingerprint(each)).not.toBe(
 			store.cookies.fingerprint(cookie({ value: "token", expirationDate: NOW })),
 		)
+		expect(store.cookies.fingerprint(each)).not.toBe(
+			store.cookies.fingerprint(cookie({ value: "token", sameSite: "strict" })),
+		)
+		expect(store.cookies.fingerprint(each)).not.toBe(
+			store.cookies.fingerprint(cookie({ value: "token", secure: false })),
+		)
+		expect(store.cookies.fingerprint(each)).not.toBe(
+			store.cookies.fingerprint(cookie({ value: "token", httpOnly: false })),
+		)
 	})
 
 	it("sets aside a store another key made, and starts again", () =>

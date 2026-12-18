@@ -16,6 +16,7 @@ import {
 	type CookieRecord,
 	isLive,
 	keeps,
+	normalizeForEngine,
 	plan,
 	type ProfileCookies,
 	removal,
@@ -78,9 +79,10 @@ export const makeCookieSync = Effect.fnUntraced(function* (
 		host: string | undefined,
 	) {
 		const { name, jar, refused } = replica
+		const normalize = (cookie: CookieDetails) => normalizeForEngine(name, cookie)
 		const batch = store.changesSince(replica.revision)
 		if (!batch.records.size) return { sent: false, revision: batch.revision }
-		const given = plan(batch.records, before, now, store.fingerprint, host, refused)
+		const given = plan(batch.records, before, now, store.fingerprint, host, refused, normalize)
 		const pending = [...given.set, ...given.remove.map(removal)]
 		if (pending.length) {
 			yield* jar.write(pending)
@@ -94,7 +96,7 @@ export const makeCookieSync = Effect.fnUntraced(function* (
 			let retry = false
 			for (const cookie of given.set) {
 				const key = cookieKey(cookie)
-				const print = store.fingerprint(cookie)
+				const print = store.fingerprint(normalize(cookie))
 				if (has.get(key) === print) seen.set(key, print)
 				else if (!has.has(key)) {
 					refused.set(key, print)
@@ -131,12 +133,23 @@ export const makeCookieSync = Effect.fnUntraced(function* (
 					)
 					.flatMap(({ replica, read }) => {
 						if (read._tag === "None") return []
+						const { recordRevision, seenRevision } = store
 						const taken = capture(
 							records,
 							store.seen(replica.name),
 							read.value,
 							now,
 							store.fingerprint,
+							{
+								...(store.matchesSeen && { matchesSeen: store.matchesSeen }),
+								normalize: (cookie) => normalizeForEngine(replica.name, cookie),
+								baseline: store.records(),
+								...(recordRevision &&
+									seenRevision && {
+										superseded: (key: string) =>
+											recordRevision(key) > seenRevision(replica.name, key),
+									}),
+							},
 						)
 						for (const [key, record] of taken.writes) {
 							records.set(key, record)

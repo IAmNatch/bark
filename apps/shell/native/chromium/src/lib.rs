@@ -529,6 +529,15 @@ struct Page {
     session_script: Option<String>,
     /// CEF needs a document before its DevTools agent can install a preload.
     preparing_session: Option<(String, Pending)>,
+    /// Monotonic generation bumped when preparing or cancelling a one-shot session script so an
+    /// in-flight installation callback that finishes after cancellation removes its script instead.
+    session_script_gen: u64,
+    /// Whether a `Page.enable` / `Page.addScriptToEvaluateOnNewDocument` call is in flight.
+    session_script_installing: bool,
+    /// Whether a `Page.removeScriptToEvaluateOnNewDocument` cancellation call is in flight.
+    session_script_removing: bool,
+    /// Cancellation requests waiting for an in-flight installation or removal to settle.
+    session_script_cancels: Vec<Pending>,
     /// The sites its profile paused blocking on, as its blocking scripts were made to skip them.
     blocking_paused: Vec<String>,
     /// Whether it is changing that script now, and whether the script changed again meanwhile: one change

@@ -24,6 +24,7 @@ type Profile = {
 	readonly members: ReadonlyMap<EngineName, Member>
 	readonly sites: ReturnType<typeof profileSiteData>
 	readonly sync: Effect.Success<ReturnType<typeof profileCookies>>
+	readonly replicate: boolean
 }
 
 const get = <A>(map: ReadonlyMap<EngineName, A>, name: EngineName) => {
@@ -70,7 +71,7 @@ export const composeEngines = <E, R, P>(
 				return profile
 			}
 			const createView = (session: Session, name: EngineName) => {
-				const { members, sync, sites, run } = profileOf(session)
+				const { members, sync, sites, run, replicate } = profileOf(session)
 				const member = get(members, name)
 				const view = get(engines, name).createPageView(member.session)
 				owners.set(view.page, name)
@@ -78,7 +79,9 @@ export const composeEngines = <E, R, P>(
 				run(
 					Stream.runForEach(view.page.events, (event) =>
 						event._tag === "StoppedLoading"
-							? Effect.sync(sync.changed).pipe(Effect.andThen(sites.sync(name, view.page)))
+							? (replicate ? Effect.sync(sync.changed) : Effect.void).pipe(
+									Effect.andThen(sites.sync(name, view.page)),
+								)
 							: Effect.void,
 					).pipe(Effect.ensuring(Effect.sync(() => member.views.delete(view)))),
 				)
@@ -103,14 +106,34 @@ export const composeEngines = <E, R, P>(
 							if (!source.localStorage && !source.sessionStorage && !source.inspectStorage)
 								return undefined
 							const sites = profile.sites
-							const transfer = sites.storage
-								.capture(name, page, url, target)
-								.pipe(Effect.timeoutOption("350 millis"), Effect.map(Option.getOrUndefined))
+							const started = sites.storage.currentGeneration()
+							const captured = sites.storage
+								.captureEntries(name, page, url, target, started)
+								.pipe(
+									Effect.timeoutOption("350 millis"),
+									Effect.map(
+										Option.getOrElse(
+											() => [] as ReadonlyArray<readonly [string, string]>,
+										),
+									),
+								)
 							return Effect.all(
-								[transfer, sites.sync(name, page).pipe(Effect.timeoutOption("350 millis"))],
+								[captured, sites.sync(name, page).pipe(Effect.timeoutOption("350 millis"))],
 								{ concurrency: 2 },
-							).pipe(Effect.map(([send]) => send))
+							).pipe(
+								Effect.map(([entries]) =>
+									sites.storage.transfer(
+										target,
+										url,
+										entries,
+										sites.pendingLocal(target, url),
+										started,
+									),
+								),
+							)
 						},
+						prepareStorage: (session, page, url, target) =>
+							profileOf(session).sites.prepareLocal(target, page, url),
 						syncCookies: (session, url, last) =>
 							profileOf(session).sync.forSite(url, last, "Always"),
 					},
@@ -188,7 +211,18 @@ export const composeEngines = <E, R, P>(
 						const sessions = new Map([...members].map(([name, member]) => [name, member.session]))
 						const sites = profileSiteData(store.sites, sessions, handlers.storageChanged)
 						yield* sites.restore
-						const sync = yield* profileCookies(store.cookies, sessions, sites.canReadCookies)
+						// Single-engine profiles with a native jar skip dual-engine cookie polling/sync
+						// while keeping the durable profile store for pending clears, inventory, and jarless adapters.
+						const replicate =
+							others.length > 0 ||
+							sites.hasMultipleEngines() ||
+							store.cookies.records().size > 0
+						const sync = yield* profileCookies(
+							store.cookies,
+							sessions,
+							sites.canReadCookies,
+							replicate,
+						)
 						active = sync
 						const own = get(sessions, first.name)
 						const menus = [...sessions.values()].flatMap((s) =>
@@ -246,7 +280,7 @@ export const composeEngines = <E, R, P>(
 								downloader.download(url)
 							},
 						}
-						profiles.set(session, { members, sync, sites, run })
+						profiles.set(session, { members, sync, sites, run, replicate })
 						return session
 					}),
 			})

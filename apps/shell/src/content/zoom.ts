@@ -4,8 +4,8 @@
  * the view shows, so the sizes are kept here and given to each view as it comes to a site (`view.ts`).
  */
 import { Option, Schema } from "effect"
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 
 /** Each profile's sites that are not at their natural size, with the size of each (1 is natural). */
 const Saved = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Finite)))
@@ -53,23 +53,49 @@ export const makeSiteZooms = (file: string | undefined) => {
 	 * and go as its last closes.
 	 */
 	const opened = new Map<string, number>()
+	const listeners = new Set<(profile: string, site: string | undefined) => void>()
+	const notify = (profile: string, site: string | undefined) => {
+		for (const listener of listeners) listener(profile, site)
+	}
 	const write = () => {
 		if (file === undefined) return
 		const lasting = [...kept].filter(([profile, sites]) => !passing.has(profile) && sites.size > 0)
 		try {
+			mkdirSync(dirname(file), { recursive: true })
+			const part = `${file}.part`
 			writeFileSync(
-				file,
+				part,
 				encode(
 					Object.fromEntries(
 						lasting.map(([profile, sites]) => [profile, Object.fromEntries(sites)]),
 					),
 				),
 			)
+			renameSync(part, file)
 		} catch {
 			// The sizes hold for as long as the browser runs.
 		}
 	}
 	return {
+		/** Notifies every engine when a profile's site zoom changes or is cleared (`site` undefined: all sites). */
+		subscribe: (listener: (profile: string, site: string | undefined) => void) => {
+			listeners.add(listener)
+			return () => {
+				listeners.delete(listener)
+			}
+		},
+		/** Clears the saved zoom of `origin`'s host (or every site of `profile` without one). */
+		clear: (profile: string, origin?: string) => {
+			const sites = kept.get(profile)
+			if (!sites || sites.size === 0) return
+			const site = origin === undefined ? undefined : siteOf(origin)
+			if (origin !== undefined && site === undefined) return
+			const changed = site === undefined ? sites.size > 0 : sites.delete(site)
+			if (site === undefined) sites.clear()
+			if (!changed) return
+			if (!passing.has(profile)) write()
+			notify(profile, site)
+		},
 		/** A profile's session opens: one that keeps nothing (`lasting` false) starts with no zooms. */
 		open: (profile: string, lasting: boolean): SiteZooms => {
 			const count = opened.get(profile) ?? 0
@@ -96,6 +122,7 @@ export const makeSiteZooms = (file: string | undefined) => {
 					if (zoom === 1) sites.delete(site)
 					else sites.set(site, zoom)
 					if (lasting) write()
+					notify(profile, site)
 					return true
 				},
 			}

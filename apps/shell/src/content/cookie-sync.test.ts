@@ -1,9 +1,11 @@
 import { replicaReader } from "./profile-cookies.ts"
 import { type CookieDetails, type EngineName, SessionFailed } from "@bark/engine"
 import { Effect } from "effect"
+import { createHmac, hkdfSync } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { cookieKey } from "./cookies.ts"
 import { openStore } from "./profile-store.ts"
@@ -402,3 +404,407 @@ it("applies incremental cookie changes and resets after a missed cursor without 
 		}),
 	)
 })
+
+it("migrates legacy cookie fingerprints without resurrecting tombstones or losing offline deletions", () =>
+	run(
+		Effect.gen(function* () {
+			const dir = mkdtempSync(join(tmpdir(), "bark-legacy-print-"))
+			folders.push(dir)
+			const file = join(dir, "cookies.sqlite")
+			const key = new Uint8Array(32).fill(9)
+			let now = 1_800_000_000
+			const clock = () => now
+			const sid = cookie("SID", "1")
+			const del = cookie("DEL", "1")
+			const keep = cookie("KEEP", "1")
+			const legacyPrint = (c: CookieDetails) => {
+				const printKey = Buffer.from(
+					hkdfSync("sha256", key, Buffer.alloc(0), "bark cookie store: fingerprints", 32),
+				)
+				return createHmac("sha256", printKey)
+					.update(
+						`${c.value}\0${c.expirationDate === undefined ? "" : Math.floor(c.expirationDate)}`,
+					)
+					.digest("base64url")
+					.slice(0, 22)
+			}
+
+			const chromium = memoryJar(clock, () => false)
+			const webKit = memoryJar(clock, () => false)
+			const first = openStore(file, key, now)
+			const sync1 = yield* makeCookieSync(
+				first.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			chromium.set(sid, del, keep)
+			yield* sync1.sync()
+			expect(webKit.names()).toEqual(["DEL", "KEEP", "SID"])
+
+			// WebKit goes offline; Chromium deletes SID (creating a tombstone).
+			now += 10
+			webKit.unreadable(true)
+			chromium.remove("SID")
+			yield* sync1.sync()
+			first.close()
+
+			// Simulate a pre-upgrade DB whose `seen` rows hold legacy (value, expires)-only prints.
+			const raw = new DatabaseSync(file)
+			const update = raw.prepare("UPDATE seen SET print = ? WHERE key = ?")
+			for (const c of [sid, del, keep]) update.run(legacyPrint(c), cookieKey(c))
+			raw.close()
+
+			// While still offline, WebKit also deletes DEL.
+			webKit.remove("DEL")
+			now += 10
+			webKit.unreadable(false)
+
+			const upgraded = openStore(file, key, now)
+			const sync2 = yield* makeCookieSync(
+				upgraded.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* sync2.sync()
+
+			// Tombstone for SID must NOT be resurrected; DEL deletion must propagate; KEEP stays live & upgrades to v2.
+			expect(upgraded.cookies.records().get(cookieKey(sid))?.deleted).toBe(true)
+			expect(upgraded.cookies.records().get(cookieKey(del))?.deleted).toBe(true)
+			expect(chromium.names()).toEqual(["KEEP"])
+			expect(webKit.names()).toEqual(["KEEP"])
+			expect(upgraded.cookies.seen("Chromium").get(cookieKey(keep))?.startsWith("v2:")).toBe(true)
+			expect(upgraded.cookies.seen("WebKit").get(cookieKey(keep))?.startsWith("v2:")).toBe(true)
+			upgraded.close()
+		}),
+	))
+
+it("preserves Chromium's unspecified SameSite policy across WebKit no_restriction normalization", () =>
+	run(
+		Effect.gen(function* () {
+			let now = 1_800_000_000
+			const clock = () => now
+			const store = openStore(undefined, new Uint8Array(32).fill(7), now)
+			const chromiumCookies = new Map<string, CookieDetails>()
+			const webKitCookies = new Map<string, CookieDetails>()
+			let chromiumWrites = 0
+			let webKitWrites = 0
+			const live = (each: CookieDetails) =>
+				each.expirationDate === undefined || each.expirationDate > now
+			const chromiumJar: Jar = {
+				read: Effect.sync(() => [...chromiumCookies.values()].filter(live)),
+				write: (list) =>
+					Effect.sync(() => {
+						chromiumWrites += list.length
+						for (const each of list) {
+							if (!live(each)) chromiumCookies.delete(cookieKey(each))
+							else chromiumCookies.set(cookieKey(each), each)
+						}
+					}),
+			}
+			// Mirror Pages.swift:86-90: WebKit reads secure unspecified cookies back as no_restriction,
+			// and non-secure no_restriction cookies back as unspecified.
+			const webKitJar: Jar = {
+				read: Effect.sync(() => [...webKitCookies.values()].filter(live)),
+				write: (list) =>
+					Effect.sync(() => {
+						webKitWrites += list.length
+						for (const each of list) {
+							if (!live(each)) webKitCookies.delete(cookieKey(each))
+							else
+								webKitCookies.set(cookieKey(each), {
+									...each,
+									sameSite:
+										each.secure && each.sameSite === "unspecified"
+											? "no_restriction"
+											: !each.secure && each.sameSite === "no_restriction"
+												? "unspecified"
+												: each.sameSite,
+								})
+						}
+					}),
+			}
+			const sync = yield* makeCookieSync(
+				store.cookies,
+				{ Chromium: chromiumJar, WebKit: webKitJar },
+				clock,
+			)
+			const secureUnspecified = cookie("S", "1", { secure: true, sameSite: "unspecified" })
+			const plainNoRestriction = cookie("PLAIN", "1", {
+				url: "http://www.example.com/",
+				secure: false,
+				sameSite: "no_restriction",
+			})
+			const key = cookieKey(secureUnspecified)
+			const plainKey = cookieKey(plainNoRestriction)
+			chromiumCookies.set(key, secureUnspecified)
+			chromiumCookies.set(plainKey, plainNoRestriction)
+			yield* sync.sync()
+			expect(webKitCookies.get(key)?.sameSite).toBe("no_restriction")
+			expect(webKitCookies.get(plainKey)?.sameSite).toBe("unspecified")
+			expect(chromiumCookies.get(key)?.sameSite).toBe("unspecified")
+			expect(chromiumCookies.get(plainKey)?.sameSite).toBe("no_restriction")
+			expect(chromiumWrites).toBe(0)
+			expect(webKitWrites).toBe(2)
+
+			// Subsequent syncs must NOT flip Chromium's policies or trigger spurious writes.
+			now += 10
+			yield* sync.sync()
+			now += 10
+			yield* sync.sync()
+			expect(chromiumCookies.get(key)?.sameSite).toBe("unspecified")
+			expect(chromiumCookies.get(plainKey)?.sameSite).toBe("no_restriction")
+			expect(store.cookies.records().get(key)?.cookie.sameSite).toBe("unspecified")
+			expect(store.cookies.records().get(plainKey)?.cookie.sameSite).toBe("no_restriction")
+			expect(chromiumWrites).toBe(0)
+			expect(webKitWrites).toBe(2)
+
+			// A genuine policy change authored in WebKit still propagates back to Chromium.
+			now += 10
+			webKitCookies.set(key, { ...secureUnspecified, sameSite: "lax" })
+			yield* sync.sync()
+			expect(chromiumCookies.get(key)?.sameSite).toBe("lax")
+			expect(store.cookies.records().get(key)?.cookie.sameSite).toBe("lax")
+			store.close()
+		}),
+	))
+
+it("preserves offline cookie attribute strengthening during legacy fingerprint migration", () =>
+	run(
+		Effect.gen(function* () {
+			const dir = mkdtempSync(join(tmpdir(), "bark-legacy-attr-"))
+			folders.push(dir)
+			const file = join(dir, "cookies.sqlite")
+			const key = new Uint8Array(32).fill(11)
+			let now = 1_800_000_000
+			const clock = () => now
+			const weak = cookie("SID", "1", {
+				url: "http://www.example.com/",
+				secure: false,
+				httpOnly: false,
+				sameSite: "unspecified",
+			})
+			const strong: CookieDetails = { ...weak, httpOnly: true, sameSite: "strict" }
+			const legacyPrint = (c: CookieDetails) => {
+				const printKey = Buffer.from(
+					hkdfSync("sha256", key, Buffer.alloc(0), "bark cookie store: fingerprints", 32),
+				)
+				return createHmac("sha256", printKey)
+					.update(
+						`${c.value}\0${c.expirationDate === undefined ? "" : Math.floor(c.expirationDate)}`,
+					)
+					.digest("base64url")
+					.slice(0, 22)
+			}
+
+			const chromium = memoryJar(clock, () => false)
+			const webKit = memoryJar(clock, () => false)
+			const first = openStore(file, key, now)
+			const sync1 = yield* makeCookieSync(
+				first.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			chromium.set(weak)
+			yield* sync1.sync()
+			first.close()
+
+			// Rewrite seen prints to pre-upgrade legacy (value, expires)-only prints.
+			const raw = new DatabaseSync(file)
+			raw.prepare("UPDATE seen SET print = ? WHERE key = ?").run(legacyPrint(weak), cookieKey(weak))
+			raw.close()
+
+			// Offline, Chromium receives stronger attributes for the same (value, expires).
+			chromium.set(strong)
+			now += 10
+
+			const upgraded = openStore(file, key, now)
+			const sync2 = yield* makeCookieSync(
+				upgraded.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* sync2.sync()
+
+			const stored = upgraded.cookies.records().get(cookieKey(weak))?.cookie
+			expect(stored?.sameSite).toBe("strict")
+			expect(stored?.httpOnly).toBe(true)
+			const chromeList = yield* chromium.jar.read
+			const webKitList = yield* webKit.jar.read
+			expect(chromeList[0]?.sameSite).toBe("strict")
+			expect(chromeList[0]?.httpOnly).toBe(true)
+			expect(webKitList[0]?.sameSite).toBe("strict")
+			expect(webKitList[0]?.httpOnly).toBe(true)
+			upgraded.close()
+		}),
+	))
+
+it("preserves legacy attribute strengthening across sync passes when the second engine returns offline", () =>
+	run(
+		Effect.gen(function* () {
+			const dir = mkdtempSync(join(tmpdir(), "bark-legacy-two-pass-"))
+			folders.push(dir)
+			const file = join(dir, "cookies.sqlite")
+			const key = new Uint8Array(32).fill(13)
+			let now = 1_800_000_000
+			const clock = () => now
+			const weak = cookie("SID", "1", {
+				url: "http://www.example.com/",
+				secure: false,
+				httpOnly: false,
+				sameSite: "lax",
+			})
+			const strong: CookieDetails = { ...weak, httpOnly: true, sameSite: "strict" }
+			const legacyPrint = (c: CookieDetails) => {
+				const printKey = Buffer.from(
+					hkdfSync("sha256", key, Buffer.alloc(0), "bark cookie store: fingerprints", 32),
+				)
+				return createHmac("sha256", printKey)
+					.update(
+						`${c.value}\0${c.expirationDate === undefined ? "" : Math.floor(c.expirationDate)}`,
+					)
+					.digest("base64url")
+					.slice(0, 22)
+			}
+
+			const chromium = memoryJar(clock, () => false)
+			const webKit = memoryJar(clock, () => false)
+			const first = openStore(file, key, now)
+			const sync1 = yield* makeCookieSync(
+				first.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			chromium.set(weak)
+			yield* sync1.sync()
+			first.close()
+
+			// Simulate a pre-upgrade DB with legacy prints and NULL revision column.
+			const raw = new DatabaseSync(file)
+			raw.prepare("UPDATE seen SET print = ?, revision = NULL WHERE key = ?").run(
+				legacyPrint(weak),
+				cookieKey(weak),
+			)
+			raw.close()
+
+			// Pass 1: WebKit is offline; Chromium strengthens attributes to HttpOnly=true, SameSite=Strict.
+			chromium.set(strong)
+			webKit.unreadable(true)
+			now += 10
+			const pass1 = openStore(file, key, now)
+			const syncPass1 = yield* makeCookieSync(
+				pass1.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* syncPass1.sync()
+			expect(pass1.cookies.records().get(cookieKey(weak))?.cookie.sameSite).toBe("strict")
+			expect(pass1.cookies.records().get(cookieKey(weak))?.cookie.httpOnly).toBe(true)
+			pass1.close()
+
+			// Pass 2: WebKit returns with its unchanged legacy cookie; must NOT downgrade Chromium.
+			webKit.unreadable(false)
+			now += 10
+			const pass2 = openStore(file, key, now)
+			const syncPass2 = yield* makeCookieSync(
+				pass2.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* syncPass2.sync()
+			const stored = pass2.cookies.records().get(cookieKey(weak))?.cookie
+			expect(stored?.sameSite).toBe("strict")
+			expect(stored?.httpOnly).toBe(true)
+			const chromeList = yield* chromium.jar.read
+			const webKitList = yield* webKit.jar.read
+			expect(chromeList[0]?.sameSite).toBe("strict")
+			expect(chromeList[0]?.httpOnly).toBe(true)
+			expect(webKitList[0]?.sameSite).toBe("strict")
+			expect(webKitList[0]?.httpOnly).toBe(true)
+			pass2.close()
+		}),
+	))
+
+it("does not let a returning offline legacy replica tombstone a cookie strengthened by another engine", () =>
+	run(
+		Effect.gen(function* () {
+			const dir = mkdtempSync(join(tmpdir(), "bark-legacy-del-superseded-"))
+			folders.push(dir)
+			const file = join(dir, "cookies.sqlite")
+			const key = new Uint8Array(32).fill(15)
+			let now = 1_800_000_000
+			const clock = () => now
+			const weak = cookie("SID", "1", {
+				url: "http://www.example.com/",
+				secure: false,
+				httpOnly: false,
+				sameSite: "lax",
+			})
+			const strong: CookieDetails = { ...weak, httpOnly: true, sameSite: "strict" }
+			const legacyPrint = (c: CookieDetails) => {
+				const printKey = Buffer.from(
+					hkdfSync("sha256", key, Buffer.alloc(0), "bark cookie store: fingerprints", 32),
+				)
+				return createHmac("sha256", printKey)
+					.update(
+						`${c.value}\0${c.expirationDate === undefined ? "" : Math.floor(c.expirationDate)}`,
+					)
+					.digest("base64url")
+					.slice(0, 22)
+			}
+
+			const chromium = memoryJar(clock, () => false)
+			const webKit = memoryJar(clock, () => false)
+			const first = openStore(file, key, now)
+			const sync1 = yield* makeCookieSync(
+				first.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			chromium.set(weak)
+			yield* sync1.sync()
+			first.close()
+
+			const raw = new DatabaseSync(file)
+			raw.prepare("UPDATE seen SET print = ?, revision = NULL WHERE key = ?").run(
+				legacyPrint(weak),
+				cookieKey(weak),
+			)
+			raw.close()
+
+			// Pass 1: WebKit offline; Chromium strengthens attributes.
+			chromium.set(strong)
+			webKit.unreadable(true)
+			now += 10
+			const pass1 = openStore(file, key, now)
+			const syncPass1 = yield* makeCookieSync(
+				pass1.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* syncPass1.sync()
+			pass1.close()
+
+			// Pass 2: WebKit returns without the cookie; stale legacy observation must NOT tombstone Chromium's strengthened cookie.
+			webKit.remove("SID")
+			webKit.unreadable(false)
+			now += 10
+			const pass2 = openStore(file, key, now)
+			const syncPass2 = yield* makeCookieSync(
+				pass2.cookies,
+				{ Chromium: chromium.jar, WebKit: webKit.jar },
+				clock,
+			)
+			yield* syncPass2.sync()
+			const record = pass2.cookies.records().get(cookieKey(weak))
+			expect(record?.deleted).toBe(false)
+			expect(record?.cookie.sameSite).toBe("strict")
+			expect(record?.cookie.httpOnly).toBe(true)
+			const chromeList = yield* chromium.jar.read
+			const webKitList = yield* webKit.jar.read
+			expect(chromeList[0]?.sameSite).toBe("strict")
+			expect(chromeList[0]?.httpOnly).toBe(true)
+			expect(webKitList[0]?.sameSite).toBe("strict")
+			expect(webKitList[0]?.httpOnly).toBe(true)
+			pass2.close()
+		}),
+	))

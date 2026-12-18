@@ -245,14 +245,105 @@ wrap_set_cookie_callback! {
     }
 }
 
-wrap_delete_cookies_callback! {
-    pub(crate) struct BarkCookieRemoved {
+/// Exact cookie identity `(name, domain, path)` matching `cookieKey` in `cookies.ts`: domain cookies carry
+/// a leading `.`, host-only cookies carry their bare host, so deleting one never removes a sibling cookie
+/// of the same name on a parent domain or another path.
+pub(crate) fn exact_cookie_key(details: &Value) -> Option<(String, String, String)> {
+    let field = |key: &str| details.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (name, url) = (field("name"), field("url"));
+    if name.is_empty() || url.is_empty() {
+        return None;
+    }
+    let domain = match details
+        .get("domain")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+    {
+        Some(domain) => format!(".{}", domain.trim_start_matches('.').to_ascii_lowercase()),
+        None => host_of(url)?.to_ascii_lowercase(),
+    };
+    let path = field("path");
+    let path = if path.is_empty() { "/" } else { path };
+    Some((name.to_owned(), domain, path.to_owned()))
+}
+
+pub(crate) fn cef_cookie_key(cookie: &Cookie) -> (String, String, String) {
+    let path = text(&cookie.path);
+    (
+        text(&cookie.name),
+        text(&cookie.domain).to_ascii_lowercase(),
+        if path.is_empty() { "/".into() } else { path },
+    )
+}
+
+/// Deletes only cookies whose exact `(name, domain, path)` matches `targets`, verifies the cookie
+/// visit completed whole, and flushes the store so the batch completes only after CEF commits every removal.
+pub(crate) struct RemoveExact {
+    pub(crate) targets: HashSet<(String, String, String)>,
+    pub(crate) expected: Cell<usize>,
+    pub(crate) visited: Cell<usize>,
+    pub(crate) manager: CookieManager,
+    pub(crate) batch: Rc<Batch>,
+    pub(crate) active: Cell<bool>,
+}
+
+impl Drop for RemoveExact {
+    fn drop(&mut self) {
+        if !self.active.get() {
+            return;
+        }
+        if self.expected.get() != self.visited.get() {
+            self.batch.one(false);
+            return;
+        }
+        let manager = self.manager.clone();
+        let batch = self.batch.clone();
+        later(
+            0,
+            Box::new(move || {
+                let mut flushed = BarkRemovalFlushed::new(batch.clone());
+                if manager.flush_store(Some(&mut flushed)) != 1 {
+                    batch.one(false);
+                }
+            }),
+        );
+    }
+}
+
+wrap_cookie_visitor! {
+    pub(crate) struct BarkCookieRemover {
+        remove: Rc<RemoveExact>,
+    }
+
+    impl CookieVisitor {
+        fn visit(
+            &self,
+            cookie: Option<&Cookie>,
+            _count: ::std::os::raw::c_int,
+            total: ::std::os::raw::c_int,
+            delete_cookie: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            self.remove.expected.set(total as usize);
+            if let Some(cookie) = cookie {
+                self.remove.visited.set(self.remove.visited.get() + 1);
+                if let Some(delete) = delete_cookie
+                    && self.remove.targets.contains(&cef_cookie_key(cookie))
+                {
+                    *delete = 1;
+                }
+            }
+            1
+        }
+    }
+}
+
+wrap_completion_callback! {
+    pub(crate) struct BarkRemovalFlushed {
         batch: Rc<Batch>,
     }
 
-    impl DeleteCookiesCallback {
-        fn on_complete(&self, _num_deleted: ::std::os::raw::c_int) {
-            // Done, whether or not it found the cookie: either way it is not there.
+    impl CompletionCallback {
+        fn on_complete(&self) {
             self.batch.one(true);
         }
     }
@@ -395,5 +486,40 @@ mod tests {
         let reset = feed.read(first["cursor"].as_str(), vec![b.clone()]);
         assert!(reset["base"].is_null());
         assert_eq!(reset["cookies"], json!([b]));
+    }
+
+    #[test]
+    fn exact_cookie_key_distinguishes_host_domain_and_path() {
+        let host = exact_cookie_key(&json!({
+            "url": "https://App.Example.com/admin",
+            "name": "SID",
+            "path": "/admin"
+        }));
+        let domain = exact_cookie_key(&json!({
+            "url": "https://app.example.com/",
+            "name": "SID",
+            "domain": ".Example.com",
+            "path": "/"
+        }));
+        let root_host = exact_cookie_key(&json!({
+            "url": "https://app.example.com/",
+            "name": "SID",
+            "path": "/"
+        }));
+        assert_eq!(
+            host,
+            Some(("SID".into(), "app.example.com".into(), "/admin".into()))
+        );
+        assert_eq!(
+            domain,
+            Some(("SID".into(), ".example.com".into(), "/".into()))
+        );
+        assert_eq!(
+            root_host,
+            Some(("SID".into(), "app.example.com".into(), "/".into()))
+        );
+        assert_ne!(host, domain);
+        assert_ne!(host, root_host);
+        assert_ne!(domain, root_host);
     }
 }

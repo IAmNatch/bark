@@ -1,5 +1,5 @@
 /** Bark for the Mac: what the Rune host has of macOS, for Bark (`main.ts`) and its smoke run (`smoke.ts`). */
-import { nativeDesktop, nativeSync, webPicture } from "../rune/Desktop.ts"
+import { alertOf, nativeDesktop, nativeSync, webPicture } from "../rune/Desktop.ts"
 import { installAppMenu } from "./app-menu.ts"
 import { spawnSync } from "node:child_process"
 import { HANDOFF_DIR, MacUpdater } from "./Updater.ts"
@@ -60,17 +60,26 @@ export const macPlatform = Layer.effect(
 		return RunePlatform.of({
 			binary,
 			incoming,
-			holdsQuit: true,
-			sidebarClock: true,
+			capabilities: {
+				holdsQuit: true,
+				sidebarClock: true,
+				nativeChrome: true,
+				translucency: "Live",
+				supportsSight: true,
+			},
 			packaged,
-			profile: macProfile(packaged !== undefined),
+			profile: {
+				directory: macProfile(packaged !== undefined),
+				check: checkProfile,
+			},
 			// Only the installed app updates, so only it opens behind an update's last frame.
 			...(packaged && { handoff: HANDOFF_DIR }),
-			checkProfile,
 			updater: MacUpdater,
-			alert: askAtOnce,
-			sync: nativeSync,
-			cookieKey: () => keychainCookieKey,
+			alert: (box) => askAtOnce(JSON.stringify(alertOf(box, null))),
+			security: {
+				sync: nativeSync,
+				cookieKey: () => keychainCookieKey,
+			},
 			picture: webPicture,
 			menu: installAppMenu,
 			desktop: ({ write, ask }, attached, smoke) => {
@@ -81,7 +90,6 @@ export const macPlatform = Layer.effect(
 						Effect.orElseSucceed(() => false),
 					)
 				return {
-					...(packaged && { packaged }),
 					// A smoke run asks no one anything: it keeps the stand-ins.
 					...(!smoke && nativeDesktop((command) => write(JSON.stringify(command)), ask, askAtOnce)),
 					platform: "darwin",

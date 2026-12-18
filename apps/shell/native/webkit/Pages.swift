@@ -1400,7 +1400,7 @@ private func applyScript(_ cmd: Object, tab: Tab?, view: WKWebView?, serial: Int
   }
   if cmd["nextDocument"] as? Bool == true {
     guard let tab else { return engineLine.reply(serial, nil, invalid) }
-    tab.prepareSession(code)
+    if code.isEmpty { tab.discardSessionScript() } else { tab.prepareSession(code) }
     engineLine.reply(serial)
     return
   }
