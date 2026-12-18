@@ -31,9 +31,11 @@ const paletteLayer = (sent: Array<ShellCommand>) =>
 	).pipe(Layer.provideMerge(testShell(sent)))
 
 const settingsLayer = (sent: Array<ShellCommand>) =>
-	Layer.mergeAll(TestHost.layer(), TestHtmlHost, WaitForExit.layer, SendShellCommand.layer).pipe(
-		Layer.provideMerge(testShell(sent)),
-	)
+	Layer.mergeAll(
+		tesseraTestHost().pipe(Layer.provideMerge(TestHtmlHost)),
+		WaitForExit.layer,
+		SendShellCommand.layer,
+	).pipe(Layer.provideMerge(testShell(sent)))
 
 it("reviews a starter before installation, toggles it, then asks before removing it", () => {
 	const sent: Array<ShellCommand> = []
@@ -46,7 +48,7 @@ it("reviews a starter before installation, toggles it, then asks before removing
 			Locator.fire(root.get(HtmlLocator.role("button", { name })), "click")
 			return TestHost.settle
 		}
-		yield* press("View Rome weather")
+		yield* press("Rome weather")
 		expect(root.text()).toContain("api.open-meteo.com every 30 min")
 		expect(sent).toEqual([])
 		yield* press("Add mod")
@@ -144,7 +146,7 @@ it("discloses widget code before installing the bundled Effect UI example", () =
 		const state: BrowserState = { ...testBrowser, overlay: { _tag: "Settings", section: "Extensions" } }
 		root.send({ _tag: "ChangedBrowserState", state })
 		yield* TestHost.settle
-		Locator.fire(root.get(HtmlLocator.role("button", { name: "View Focus tracker" })), "click")
+		Locator.fire(root.get(HtmlLocator.role("button", { name: "Focus tracker" })), "click")
 		yield* TestHost.settle
 		expect(root.text()).toContain("Runs isolated Effect UI")
 		expect(root.text()).toContain("Saves data in this profile")
@@ -287,7 +289,7 @@ it("rechecks a listing after another installer adds it and clears the review on 
 		}
 		root.send({ _tag: "ChangedBrowserState", state })
 		yield* TestHost.settle
-		Locator.fire(root.get(HtmlLocator.role("button", { name: `View ${name}` })), "click")
+		Locator.fire(root.get(HtmlLocator.role("button", { name })), "click")
 		yield* TestHost.settle
 		yield* host("co.uk")
 		yield* install()

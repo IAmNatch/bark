@@ -8,11 +8,10 @@
  */
 import { NowPlaying, ShellCommand, TabId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { Clock, Effect, Schema, Stream } from "effect"
-import { type Glyph, Icon } from "../Icon.ts"
+import { UI } from "@mapletechlabs/tessera"
+import { Clock, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "../SendShellCommand.ts"
-import { NativeClass } from "../native-contract.ts"
+import { MediaStackView } from "../tessera/media.ts"
 
 /** How far the skip buttons go, in seconds, for a page with no tracks to skip to. */
 const SKIP_SECONDS = 10
@@ -32,7 +31,6 @@ const MediaMessage = UiSchema.TaggedEnum({
 	ClickedPictureInPicture: { id: TabId },
 	ClickedClose: { id: TabId },
 })
-type MediaMessage = typeof MediaMessage.Type
 
 const Seek = Schema.Struct({ id: TabId, position: Schema.Finite, at: Schema.Finite })
 
@@ -50,13 +48,12 @@ const MediaProps = Schema.Struct({
 	pictureInPicture: Schema.Boolean,
 })
 
-const MediaDef = Html.component({
+const MediaDef = UI.core({
 	name: "MediaPlayers",
 	props: MediaProps,
 	model: MediaModel,
 	message: MediaMessage,
 })
-type H = Component.Helper<typeof MediaDef>
 
 /** Where the media is at `now`: where the page said, moved on at its rate while it plays. */
 export const positionAt = (media: NowPlaying, now: number) => {
@@ -86,165 +83,6 @@ export const clockTime = (seconds: number) => {
 	return minutes >= 60
 		? `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(whole % 60)}`
 		: `${minutes}:${pad(whole % 60)}`
-}
-
-/** `transport` skips, `primary` plays and pauses, `start` floats and `end` mutes: each has its place. */
-const MediaButton = (
-	h: H,
-	glyph: Glyph,
-	label: string,
-	message: MediaMessage,
-	role: "transport" | "primary" | "start" | "end" = "transport",
-) =>
-	h.button
-		.class("media-button", role)
-		.attr("aria-label", label)
-		.on("click", message)
-		.children(Icon(h, glyph))
-
-/** Three bars that bounce on the artwork's corner while the tab plays. */
-const MediaBars = (h: H) => h.span.class("media-bars").attr("aria-hidden", "true").children(h.i, h.i, h.i)
-
-/**
- * The player's picture. The session's artwork fills the tile. Under it is the tab's icon at its own size,
- * on a blur of itself: an icon is a few pixels across and stretched over the tile it would smear, so it is
- * what shows for a page with no artwork, and for one whose artwork does not load. Rune is given the blur
- * and the artwork each as a picture.
- */
-const MediaArtwork = (h: H, media: NowPlaying) =>
-	h.span
-		.class("media-artwork")
-		.children(
-			h.span
-				.class("media-tile")
-				.children(
-					media.favicon !== null &&
-						h.img.class("media-haze").attrs({ src: media.favicon, alt: "", draggable: "false" }),
-					media.favicon === null
-						? Icon(h, media.video ? "video" : "sound")
-						: h.img
-								.class("media-icon")
-								.attrs({ src: media.favicon, alt: "", draggable: "false" }),
-					media.artwork !== null &&
-						h.img.class("media-art").attrs({ src: media.artwork, alt: "", draggable: "false" }),
-				),
-			media.playing && MediaBars(h),
-		)
-
-/**
- * Where it is: the time gone, a bar to drag, and the time left. A live stream says so; media whose length
- * is not known yet leaves the line empty.
- */
-const MediaTimeline = (h: H, media: NowPlaying, model: MediaModel) => {
-	const { duration } = media
-	if (duration === null)
-		return h.div
-			.class("media-timeline")
-			.children(media.playing && media.positionAt > 0 && h.span.class("media-live").children("Live"))
-	const position = shownPosition(media, model)
-	const percent = duration > 0 ? (position / duration) * 100 : 0
-	return h.div.class("media-timeline").children(
-		h.span.class("media-time").children(clockTime(position)),
-		h.input
-			.class("media-seek")
-			.attrs({
-				type: "range",
-				min: "0",
-				max: "100",
-				step: "1",
-				"aria-label": "Playback Position",
-				"aria-valuetext": `${clockTime(position)} of ${clockTime(duration)}`,
-			})
-			.value(percent.toFixed(2))
-			.on("input", ({ value }) => MediaMessage.Scrubbed({ id: media.tabId, percent: Number(value) })),
-		h.span.class("media-time", "remaining").children(`-${clockTime(duration - position)}`),
-	)
-}
-
-/**
- * One media player: the artwork and title, which go to the tab; where it is; and its controls. The track
- * buttons skip tracks where the page has them, and otherwise ten seconds back and forward. A video has
- * Picture in Picture at the row's start, and mute is at its end. The close button, shown on hover, pauses
- * it and hides the player. `depth` is its place in the stack, 0 in front.
- */
-const MediaPlayer = (h: H, model: MediaModel, media: NowPlaying, depth: number) => {
-	const id = media.tabId
-	const byline = media.artist === "" ? media.site : `${media.artist} · ${media.site}`
-	const seekable = media.duration !== null
-	const skips = !media.canPrevious && !media.canNext && seekable
-	return h.div
-		.key(media.tabId)
-		.class(NativeClass.mediaPlayer, media.playing && "playing", depth > 0 && "behind")
-		.attrs({ role: "group", "aria-label": media.title })
-		.children(
-			h.div.class("media-head").children(
-				h.button
-					.class("media-open")
-					.attr("aria-label", `Go to ${media.title}`)
-					.on("click", MediaMessage.ClickedPlayer({ id }))
-					.children(
-						MediaArtwork(h, media),
-						h.span
-							.class(NativeClass.mediaText)
-							.children(
-								h.span.class("media-title").children(media.title),
-								h.span.class("media-byline").children(byline),
-							),
-					),
-				h.button
-					.class("media-close")
-					.attr("aria-label", "Close Player")
-					.on("click", MediaMessage.ClickedClose({ id }))
-					.children(Icon(h, "close")),
-			),
-			MediaTimeline(h, media, model),
-			h.div
-				.class("media-controls")
-				.children(
-					h.props.pictureInPicture &&
-						media.video &&
-						MediaButton(
-							h,
-							"pip",
-							"Picture in Picture",
-							MediaMessage.ClickedPictureInPicture({ id }),
-							"start",
-						),
-					skips
-						? MediaButton(
-								h,
-								"skip-back",
-								`Back ${SKIP_SECONDS} Seconds`,
-								MediaMessage.ClickedSkip({ id, by: -SKIP_SECONDS }),
-							)
-						: MediaButton(
-								h,
-								"previous",
-								"Previous Track",
-								MediaMessage.ClickedPrevious({ id }),
-							).disabled(!media.canPrevious),
-					media.playing
-						? MediaButton(h, "pause-solid", "Pause", MediaMessage.ClickedPause({ id }), "primary")
-						: MediaButton(h, "play-solid", "Play", MediaMessage.ClickedPlay({ id }), "primary"),
-					skips
-						? MediaButton(
-								h,
-								"skip-forward",
-								`Forward ${SKIP_SECONDS} Seconds`,
-								MediaMessage.ClickedSkip({ id, by: SKIP_SECONDS }),
-							)
-						: MediaButton(h, "next", "Next Track", MediaMessage.ClickedNext({ id })).disabled(
-								!media.canNext,
-							),
-					MediaButton(
-						h,
-						media.muted ? "muted" : "sound",
-						media.muted ? "Unmute" : "Mute",
-						MediaMessage.ClickedSound({ id }),
-						"end",
-					),
-				),
-		)
 }
 
 const control = (id: TabId, action: "Play" | "Pause" | "PreviousTrack" | "NextTrack") =>
@@ -296,16 +134,57 @@ const MediaPlayersNoDeps = MediaDef.make({
 				),
 			),
 	],
-	view: (h, model) => {
-		const { players } = h.props
-		return h.div
-			.class("media-stack", players.length > 1 && "stacked")
-			.attrs({
-				role: "group",
-				"aria-label": players.length > 1 ? `Now Playing, ${players.length} tabs` : "Now Playing",
+	view: (h, model) =>
+		h
+			.extension(MediaStackView, {
+				players: h.props.players.map((media, depth) => {
+					const byline = media.artist === "" ? media.site : `${media.artist} · ${media.site}`
+					const seekable = media.duration !== null
+					const timeline =
+						media.duration === null
+							? media.playing && media.positionAt > 0
+								? { _tag: "Live" as const }
+								: { _tag: "None" as const }
+							: (() => {
+									const position = shownPosition(media, model)
+									const percent = media.duration > 0 ? (position / media.duration) * 100 : 0
+									return {
+										_tag: "Seekable" as const,
+										elapsed: clockTime(position),
+										remaining: `-${clockTime(media.duration - position)}`,
+										percent: percent.toFixed(2),
+										valueText: `${clockTime(position)} of ${clockTime(media.duration)}`,
+									}
+								})()
+					return {
+						id: media.tabId,
+						title: media.title,
+						byline,
+						playing: media.playing,
+						behind: depth > 0,
+						video: media.video,
+						muted: media.muted,
+						favicon: media.favicon,
+						artwork: media.artwork,
+						timeline,
+						showPip: h.props.pictureInPicture && media.video,
+						skips: !media.canPrevious && !media.canNext && seekable,
+						skipSeconds: SKIP_SECONDS,
+						canPrevious: media.canPrevious,
+						canNext: media.canNext,
+					}
+				}),
 			})
-			.children(players.map((media, depth) => MediaPlayer(h, model, media, depth)))
-	},
+			.on("open", ({ id }) => MediaMessage.ClickedPlayer({ id: TabId.make(id) }))
+			.on("close", ({ id }) => MediaMessage.ClickedClose({ id: TabId.make(id) }))
+			.on("play", ({ id }) => MediaMessage.ClickedPlay({ id: TabId.make(id) }))
+			.on("pause", ({ id }) => MediaMessage.ClickedPause({ id: TabId.make(id) }))
+			.on("previous", ({ id }) => MediaMessage.ClickedPrevious({ id: TabId.make(id) }))
+			.on("next", ({ id }) => MediaMessage.ClickedNext({ id: TabId.make(id) }))
+			.on("skip", ({ id, by }) => MediaMessage.ClickedSkip({ id: TabId.make(id), by }))
+			.on("scrub", ({ id, percent }) => MediaMessage.Scrubbed({ id: TabId.make(id), percent }))
+			.on("sound", ({ id }) => MediaMessage.ClickedSound({ id: TabId.make(id) }))
+			.on("pip", ({ id }) => MediaMessage.ClickedPictureInPicture({ id: TabId.make(id) })),
 })
 
 export const MediaPlayers = MediaPlayersNoDeps.pipe(Component.provide(SendShellCommand.layer))

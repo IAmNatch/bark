@@ -281,9 +281,20 @@ const inPopover = (n: Node) => {
 const LIT = ["find-button", "site-tile"]
 
 const within = (n: Node, name: string) => {
-	for (let up = n.parent, depth = 0; up && depth < 4; up = up.parent, depth++) if (up.has(name)) return up
+	for (let up = n.parent, depth = 0; up && depth < 6; up = up.parent, depth++) if (up.has(name)) return up
 	return undefined
 }
+
+/** Whether `n` sits inside a Tessera popover (`ts:popover`). */
+export const inTesseraPopover = (n: Node): boolean => {
+	for (let up: Node | undefined = n; up !== undefined; up = up.parent)
+		if (up.attrs.get("data-ts") === "popover") return true
+	return false
+}
+
+const tsTag = (n: Node | undefined) => n?.attrs.get("data-ts")
+const tsPart = (n: Node | undefined) => n?.attrs.get("data-ts-part")
+const tsOption = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
 
 export function popoverStyle(
 	n: Node,
@@ -296,7 +307,11 @@ export function popoverStyle(
 		if (parent?.has("boost-font")) Object.assign(a, faceOf(parent))
 		// `.site-row-state` and `.prompt-frame` wrap, the frame anywhere in a long origin.
 		if (parent?.has("site-row-state")) a.wrap = "1"
-		if (parent?.has("prompt-frame")) Object.assign(a, { wrap: "1", anywhere: "1" })
+		if (
+			parent?.has("prompt-frame") ||
+			(inTesseraPopover(n) && tsTag(parent) === "text" && tsOption(parent, "tone") === "muted")
+		)
+			Object.assign(a, { wrap: "1", anywhere: "1" })
 		return
 	}
 	const classes = n.style?.classes ?? []
@@ -490,6 +505,97 @@ export function popoverStyle(
 
 	if (has("find-bar")) {
 		Object.assign(a, { absolute: "1", left: String(FIND_BAR.left), top: String(FIND_BAR.top) })
+	}
+	if (inTesseraPopover(n)) {
+		const t = tsTag(n)
+		const p = tsPart(n)
+		const inFindBar = within(n, "find-bar") !== undefined
+		if (inFindBar) {
+			if (t === "searchField") Object.assign(a, { axis: "row", align: "center", expand: "1", gap: "2" })
+			if (p === "icon" && tsTag(parent) === "searchField")
+				Object.assign(a, { color: "ink-muted", "margin-right": "8" })
+			if (p === "box" && tsTag(parent) === "searchField")
+				Object.assign(a, { axis: "row", align: "center", expand: "1", shrink: "1" })
+			if (p === "input" && tsPart(parent) === "box") {
+				for (const key of BOX) delete a[key]
+				style({
+					expand: true,
+					inset: lineInset(FIND_BAR.height, 14, 0),
+					foreground: "text",
+					size: 14,
+				})
+				Object.assign(a, FIELD_INKS, { caret: "ink-accent" })
+			}
+			if (tsOption(n, "ts-slot") === "trailing")
+				Object.assign(a, { axis: "row", align: "center", gap: "2" })
+			if (t === "banner" || (p === "description" && tsTag(parent) === "banner")) {
+				Object.assign(a, recipes.get("find-count") ?? {})
+			}
+			if (t === "button") {
+				for (const key of BOX) delete a[key]
+				Object.assign(a, recipes.get("find-button") ?? {})
+				if (disabled) {
+					a.opacity = "0.4"
+					delete a.hover
+					delete a.press
+				} else a.hoverGroup = "1"
+			}
+			if (has("icon") && tsTag(parent) === "button" && !parent?.attrs.has("disabled"))
+				a.hoverColor = "ink-text"
+		} else if (within(n, "prompt-popover") !== undefined) {
+			if (t === "stack") {
+				if (tsOption(n, "axis") === "horizontal") Object.assign(a, recipes.get("prompt-glyphs") ?? {})
+				else if (tsTag(parent) === "stack") Object.assign(a, recipes.get("sign-in-fields") ?? {})
+				else Object.assign(a, { axis: "column", gap: "0" })
+			}
+			if (t === "frame" && tsOption(n, "surface") === "tile") {
+				Object.assign(a, recipes.get("site-row-icon") ?? {})
+			}
+			if (has("icon") && tsTag(parent) === "ext" && tsTag(parent?.parent) === "frame") {
+				a.width = a.height = "18"
+			}
+			if (t === "text") {
+				if (tsOption(n, "strong") !== undefined) a.weight = "700"
+				else if (tsOption(n, "tone") === "muted") Object.assign(a, recipes.get("prompt-frame") ?? {})
+				else Object.assign(a, recipes.get("prompt-text") ?? {}, { rich: "1", anywhere: "1" })
+			}
+			if (t === "grid") {
+				Object.assign(a, recipes.get("prompt-buttons") ?? {}, {
+					columns: String(Math.max(1, n.children.length)),
+				})
+			}
+			if (t === "button") {
+				for (const key of BOX) delete a[key]
+				Object.assign(a, recipes.get("prompt-button") ?? {}, {
+					pressScale: "0.97",
+					focusRing: numberRow("focusRing", [2, 2], "focus"),
+				})
+				if (tsOption(n, "variant") === "primary" || tsOption(n, "variant") === undefined) {
+					Object.assign(a, { fill: "on", color: "on-glyph" })
+					delete a.hover
+				}
+				if (disabled) {
+					a.opacity = "0.55"
+					delete a.hover
+					delete a.press
+					delete a.pressScale
+				}
+			}
+			if (t === "textField") Object.assign(a, { axis: "column" })
+			if (p === "label" && tsTag(parent) === "textField") a.hidden = "1"
+			if (p === "input" && tsTag(parent) === "textField") {
+				for (const key of BOX) delete a[key]
+				style({
+					height: 32,
+					inset: lineInset(32, 13, 10),
+					radius: 10,
+					background: "well",
+					foreground: "text",
+					size: 13,
+				})
+				Object.assign(a, FIELD_INKS, { focusRing: numberRow("focusRing", [4, 0]) })
+			}
+		}
 	}
 	if (n.tag === "input" && parent?.has("find-bar")) {
 		for (const key of BOX) delete a[key]

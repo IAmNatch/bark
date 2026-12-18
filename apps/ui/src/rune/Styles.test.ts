@@ -131,9 +131,9 @@ it("keeps open overlay layers transparent and native drop targets reachable", ()
 	const compute = compileStyles(styleEnvironment(null))
 	const attrs = (name: string, tag = "div") => compute({ tag, attrs: new Map([["class", name]]) }).attrs
 	expect(attrs("split-drop open").fill).toBeUndefined()
-	// The palette's layer is a part with a state, as `palettePart` writes it, not a class.
+	// A Tessera sheet layer keeps no fill of its own while open.
 	const layer = new Map([
-		["data-part", "palette-layer"],
+		["data-ts", "sheet"],
 		["data-states", "open"],
 	])
 	expect(compute({ tag: "div", attrs: layer }).attrs.fill).toBeUndefined()

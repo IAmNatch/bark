@@ -6,7 +6,7 @@
  * tab into Split View, and a toast at the page's foot. Each draws itself only while it is the one that is open, so the page under them
  * shows through everywhere else.
  */
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { ArcImport } from "./ArcImport.ts"
 import { Archive } from "./Archive.ts"
@@ -33,9 +33,8 @@ import { SplitDrop } from "./SplitDrop.ts"
 import { ThemeEditor } from "./ThemeEditor.ts"
 import { LinkPreview } from "./LinkPreview.ts"
 import { Toast } from "./Toast.ts"
-import { NativeClass } from "./native-contract.ts"
 
-export const Overlay = Html.component({
+export const Overlay = UI.core({
 	name: "Overlay",
 	props: Schema.Struct({ nativeToasts: Schema.optional(Schema.Boolean) }),
 	model: Schema.Struct({}),
@@ -44,8 +43,8 @@ export const Overlay = Html.component({
 	init: () => ({}),
 	update: ($) => $.model,
 	view: (h) =>
-		h.div
-			.class(NativeClass.overlay)
+		h.screen
+			.fill()
 			.children(
 				Palette(h, {}),
 				SiteControls(h, {}),

@@ -5,10 +5,11 @@
  * Bark runs on, each ticked until the user unticks it; an idea is a title and what it would let you do.
  * What is typed for one kind stays when switching to the other and back.
  *
- * It is drawn in the overlay's view while `BrowserState.overlay` is `Feedback`, as a panel like the
- * command palette's (it borrows the palette layer), and fades away as the palette does. While it sends it
- * keeps its fields and says so; a send that did not go leaves everything as it was, to try again. ⌘↩
- * sends, Escape or a press outside closes it, and what was written goes with it.
+ * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Feedback`:
+ * a narrow top-placed sheet holding the kind picker, controlled title and details fields, attachment
+ * checkboxes and the send footer. It fades away as the palette does. While it sends it keeps its fields and
+ * says so; a send that did not go leaves everything as it was, to try again. ⌘↩ sends, Escape or a press
+ * outside closes it, and what was written goes with it.
  */
 import {
 	BrowserState,
@@ -18,10 +19,10 @@ import {
 	MAX_FEEDBACK_TITLE,
 	ShellCommand,
 } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Match, Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
 import { isMac } from "./keys.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
@@ -34,18 +35,14 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
-import { NativeClass } from "./native-contract.ts"
-import { settingsPart } from "./settings/part.ts"
-import { palettePart } from "./palette-part.ts"
-import { ariaFlag } from "./aria.ts"
 
 const FeedbackMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	PickedKind: { kind: FeedbackKindSchema },
-	TypedTitle: { value: Schema.String },
-	TypedDetails: { value: Schema.String },
-	ToggledScreenshot: {},
-	ToggledDiagnostics: {},
+	ChangedTitle: TextField.ChangePayload.fields,
+	ChangedDetails: TextField.ChangePayload.fields,
+	ToggledScreenshot: { checked: Schema.Boolean },
+	ToggledDiagnostics: { checked: Schema.Boolean },
 	PressedSend: {},
 	PressedEscape: {},
 	PressedOutside: {},
@@ -57,18 +54,16 @@ const FeedbackModel = Schema.Struct({
 	/** What the sheet showed when it closed, which it keeps showing while it fades. */
 	leaving: Schema.NullOr(BrowserState),
 	kind: FeedbackKindSchema,
-	title: Schema.String,
-	details: Schema.String,
+	title: TextField.State,
+	details: TextField.State,
 	screenshot: Schema.Boolean,
 	diagnostics: Schema.Boolean,
 })
 type FeedbackModel = typeof FeedbackModel.Type
 
-const FeedbackDef = Html.component({ name: "Feedback", model: FeedbackModel, message: FeedbackMessage })
+const FeedbackDef = UI.core({ name: "Feedback", model: FeedbackModel, message: FeedbackMessage })
 
-type H = Component.Helper<typeof FeedbackDef>
-
-const TitleInput = Html.ref("Feedback.title", "input")
+const TitleInput = Renderer.ref("Feedback.title")
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Feedback")
 const isSending = (browser: BrowserState | null) => isOpen(browser) && browser.overlay.sending
@@ -77,11 +72,8 @@ const hasFailed = (browser: BrowserState | null) => isOpen(browser) && browser.o
 /** The state it draws: the browser's while it is open, and the one it closed on while it fades. */
 const shownOf = (model: FeedbackModel) => (isOpen(model.browser) ? model.browser : model.leaving)
 
-/** A fresh sheet: a bug report, empty, with its picture and diagnostics ticked. */
-const empty = { kind: "Bug", title: "", details: "", screenshot: true, diagnostics: true } as const
-
 const canSend = (model: FeedbackModel) =>
-	isOpen(model.browser) && !isSending(model.browser) && model.title.trim() !== ""
+	isOpen(model.browser) && !isSending(model.browser) && model.title.text.trim() !== ""
 
 /** What the sheet's words are for each kind. */
 const wordsOf = (kind: FeedbackKind) =>
@@ -110,44 +102,25 @@ const diagnosticsLine = (browser: BrowserState) => {
 	].join(" · ")
 }
 
-const Kinds = (h: H, selected: FeedbackKind, disabled: boolean) =>
-	h.div
-		.attrs(settingsPart("settings-segmented"))
-		.attrs({ role: "radiogroup", "aria-label": "Kind of feedback" })
-		.children(
-			(["Bug", "Idea"] as const).map((kind) =>
-				h.button
-					.attrs(settingsPart("settings-segment", { selected: kind === selected }))
-					.attrs({
-						type: "button",
-						role: "radio",
-						"aria-checked": ariaFlag(kind === selected),
-						disabled: disabled ? "" : undefined,
-					})
-					.on("click", FeedbackMessage.PickedKind({ kind }))
-					.children(Icon(h, kind === "Bug" ? "zap" : "sparkle"), kind === "Bug" ? "Bug" : "Idea"),
-			),
-		)
-
-/** A tick box and what it attaches: `text`, then `name` in bold when there is one. */
-const Check = (
-	h: H,
-	checked: boolean,
-	text: string,
-	name: string | null,
-	message: typeof FeedbackMessage.Type,
-) =>
-	h.button
-		.class("feedback-check", checked && "on")
-		.attrs({ type: "button", role: "checkbox", "aria-checked": ariaFlag(checked) })
-		.on("click", message)
-		.children(
-			h.span.class("feedback-box").children(checked && Icon(h, "check")),
-			h.span.class("feedback-label").children(text, name !== null && h.strong.children(name)),
-		)
+const KINDS: ReadonlyArray<{
+	readonly value: FeedbackKind
+	readonly label: string
+	readonly icon: "warning" | "sparkles"
+}> = [
+	{ value: "Bug", label: "Bug", icon: "warning" },
+	{ value: "Idea", label: "Idea", icon: "sparkles" },
+]
 
 const FeedbackNoDeps = FeedbackDef.make({
-	init: () => ({ browser: null, leaving: null, ...empty }),
+	init: () => ({
+		browser: null,
+		leaving: null,
+		kind: "Bug",
+		title: TextField.empty,
+		details: TextField.empty,
+		screenshot: true,
+		diagnostics: true,
+	}),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			const wasOpen = isOpen($.model.browser)
@@ -155,28 +128,45 @@ const FeedbackNoDeps = FeedbackDef.make({
 				// Opened, or again mid-fade: a fresh sheet, with the title ready to type in.
 				return wasOpen
 					? $.evolve({ browser: state })
-					: $.evolve({ browser: state, leaving: null, ...empty }).run(
-							HtmlCommand.focus(TitleInput, silent),
-						)
+					: $.evolve({
+							browser: state,
+							leaving: null,
+							kind: "Bug",
+							title: TextField.set($.model.title, ""),
+							details: TextField.set($.model.details, ""),
+							screenshot: true,
+							diagnostics: true,
+						}).run(TesseraCommand.focus(TitleInput, silent))
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser }).run(
 						waitForExit(PALETTE_EXIT_MS, FeedbackMessage.CompletedWaitForExit()),
 					)
 				: $.evolve({ browser: state })
 		},
-		PickedKind: ($, { kind }) => $.evolve({ kind }).run(HtmlCommand.focus(TitleInput, silent)),
-		TypedTitle: ($, { value }) => $.evolve({ title: value }),
-		TypedDetails: ($, { value }) => $.evolve({ details: value }),
-		ToggledScreenshot: ($) => $.evolve({ screenshot: !$.model.screenshot }),
-		ToggledDiagnostics: ($) => $.evolve({ diagnostics: !$.model.diagnostics }),
+		PickedKind: ($, { kind }) => $.evolve({ kind }).run(TesseraCommand.focus(TitleInput, silent)),
+		ChangedTitle: ($, edit) => {
+			if (isSending($.model.browser)) return $.model
+			let title = TextField.changed($.model.title, edit)
+			if (title === $.model.title) return $.model
+			if (title.text.length > MAX_FEEDBACK_TITLE)
+				title = TextField.set(title, title.text.slice(0, MAX_FEEDBACK_TITLE))
+			return $.evolve({ title })
+		},
+		ChangedDetails: ($, edit) => {
+			if (isSending($.model.browser)) return $.model
+			const details = TextField.changed($.model.details, edit)
+			return details === $.model.details ? $.model : $.evolve({ details })
+		},
+		ToggledScreenshot: ($, { checked }) => $.evolve({ screenshot: checked }),
+		ToggledDiagnostics: ($, { checked }) => $.evolve({ diagnostics: checked }),
 		PressedSend: ($) =>
 			canSend($.model)
 				? $.run(
 						send(
 							ShellCommand.cases.SubmitFeedback.make({
 								kind: $.model.kind,
-								title: $.model.title,
-								details: $.model.details,
+								title: $.model.title.text,
+								details: $.model.details.text,
 								screenshot: $.model.screenshot,
 								diagnostics: $.model.diagnostics,
 							}),
@@ -211,97 +201,102 @@ const FeedbackNoDeps = FeedbackDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
 		const sending = isSending(model.browser)
 		const failed = hasFailed(model.browser)
 		const words = wordsOf(model.kind)
 		const bug = model.kind === "Bug"
-		const tab = activeTab(browser)
+		const tab = browser === null ? undefined : activeTab(browser)
 		const mac = isMac(browser)
-		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
-			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", FeedbackMessage.PressedOutside()),
-			h.div
-				.attrs(palettePart("palette", undefined, { sheet: "feedback" }))
-				.attrs({ role: "dialog", "aria-label": "Send Feedback", "aria-busy": ariaFlag(sending) })
-				.attr("inert", open ? undefined : "")
-				.children(
-					h.header
-						.class("feedback-head")
+		return h.sheet
+			.open(open)
+			.chrome("none")
+			.placement("top")
+			.width("narrow")
+			.title("Send Feedback")
+			.on("dismiss", () => FeedbackMessage.PressedOutside())
+			.children(
+				browser !== null && [
+					h.stack
+						.axis("horizontal")
+						.align("center")
 						.children(
-							h.h2.class("feedback-heading").children("Send Feedback"),
-							Kinds(h, model.kind, sending),
+							h.heading.level("2").children("Send Feedback"),
+							h.spacer,
+							h.choiceGroup
+								.style("segmented")
+								.label("Kind of feedback")
+								.labelHidden()
+								.disabled(sending)
+								.options(KINDS)
+								.selected([model.kind])
+								.on("change", ({ selected }) => {
+									const kind = KINDS.find((each) => each.value === selected[0])?.value
+									return kind === undefined
+										? undefined
+										: FeedbackMessage.PickedKind({ kind })
+								}),
 						),
-					h.input
+					h.textField
 						.ref(TitleInput)
-						.class("feedback-field")
-						.attrs({
-							type: "text",
-							"aria-label": "Title",
-							placeholder: words.title,
-							maxlength: String(MAX_FEEDBACK_TITLE),
-							spellcheck: "true",
-							autocomplete: "off",
-							readonly: sending ? "" : undefined,
-						})
+						.label("Title")
+						.placeholder(words.title)
 						.value(model.title)
-						.on("input", ({ value }) => FeedbackMessage.TypedTitle({ value })),
-					h.textarea
-						.class("feedback-field", "feedback-details")
-						.attrs({
-							"aria-label": "Details",
-							placeholder: words.details,
-							rows: "5",
-							spellcheck: "true",
-							readonly: sending ? "" : undefined,
-						})
+						.readOnly(sending)
+						.autofocus()
+						.on("change", (edit) => FeedbackMessage.ChangedTitle(edit)),
+					h.textArea
+						.label("Details")
+						.placeholder(words.details)
 						.value(model.details)
-						.on("input", ({ value }) => FeedbackMessage.TypedDetails({ value })),
+						.disabled(sending)
+						.on("change", (edit) => FeedbackMessage.ChangedDetails(edit)),
 					bug &&
-						h.div
-							.class("feedback-attachments")
-							.children(
-								tab !== undefined &&
-									Check(
-										h,
-										model.screenshot,
-										"Attach a screenshot of ",
-										tab.title === "" ? "this tab" : tab.title,
-										FeedbackMessage.ToggledScreenshot(),
+						h.stack.density("tight").children(
+							tab !== undefined &&
+								h.toggle
+									.style("checkbox")
+									.checked(model.screenshot)
+									.label("Attach a screenshot of ")
+									.description(tab.title === "" ? "this tab" : tab.title)
+									.on("change", ({ checked }) =>
+										FeedbackMessage.ToggledScreenshot({ checked }),
 									),
-								Check(
-									h,
-									model.diagnostics,
-									diagnosticsLine(browser),
-									null,
-									FeedbackMessage.ToggledDiagnostics(),
+							h.toggle
+								.style("checkbox")
+								.checked(model.diagnostics)
+								.label(diagnosticsLine(browser))
+								.on("change", ({ checked }) =>
+									FeedbackMessage.ToggledDiagnostics({ checked }),
 								),
-							),
-					h.footer.class("feedback-foot").children(
-						failed
-							? h.span
-									.class("feedback-status", "failed")
-									.attr("role", "alert")
-									.children("Couldn’t send. Check your connection and try again.")
-							: h.span
-									.class("feedback-status")
-									.children(
-										sending
-											? "Sending…"
-											: `${mac ? "⌘" : "Ctrl+"}↩ to send · Filed privately for the Bark team`,
-									),
-						h.button
-							.attrs(settingsPart("settings-button", { quiet: true }))
-							.attr("type", "button")
-							.on("click", FeedbackMessage.PressedEscape())
-							.children("Cancel"),
-						h.button
-							.attrs(settingsPart("settings-button", { primary: true }))
-							.attrs({ type: "button", disabled: canSend(model) ? undefined : "" })
-							.on("click", FeedbackMessage.PressedSend())
-							.children(sending ? "Sending…" : failed ? "Try Again" : words.send),
-					),
-				),
-		)
+						),
+					h.stack
+						.axis("horizontal")
+						.align("center")
+						.children(
+							failed
+								? h.banner
+										.style("bar")
+										.tone("danger")
+										.description("Couldn’t send. Check your connection and try again.")
+								: h.text
+										.tone("muted")
+										.children(
+											sending
+												? "Sending…"
+												: `${mac ? "⌘" : "Ctrl+"}↩ to send · Filed privately for the Bark team`,
+										),
+							h.button
+								.variant("quiet")
+								.label("Cancel")
+								.on("press", () => FeedbackMessage.PressedEscape()),
+							h.button
+								.variant("primary")
+								.disabled(!canSend(model))
+								.label(sending ? "Sending…" : failed ? "Try Again" : words.send)
+								.on("press", () => FeedbackMessage.PressedSend()),
+						),
+				],
+			)
 	},
 })
 

@@ -9,14 +9,14 @@
  */
 import { BrowserState, hasOverlay, ShellCommand, type Tab, type TabId } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
-import { Favicon } from "./Icon.ts"
 import { finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { displayAddress, titleOf } from "./tabs.ts"
-import { ariaFlag } from "./aria.ts"
+import { titleOf } from "./tabs.ts"
+import { Favicon, TabCardThumb } from "./tessera/extensions.ts"
 
 const TabSwitcherMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -29,7 +29,7 @@ const TabSwitcherMessage = UiSchema.TaggedEnum({
 const TabSwitcherModel = Schema.Struct({ browser: Schema.NullOr(BrowserState) })
 type TabSwitcherModel = typeof TabSwitcherModel.Type
 
-const TabSwitcherDef = Html.component({
+const TabSwitcherDef = UI.core({
 	name: "TabSwitcher",
 	model: TabSwitcherModel,
 	message: TabSwitcherMessage,
@@ -41,40 +41,20 @@ const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "TabSwitche
 const point = (index: number) => send(ShellCommand.cases.PointTabSwitcher.make({ index }))
 const end = (go: boolean) => send(ShellCommand.cases.EndTabSwitcher.make({ go }))
 
-/** A card's id, which the switcher names as the card the keys are on (`aria-activedescendant`). */
-const cardId = (id: TabId) => `tab-switcher-card-${id}`
-
 /** A card's tab, among the profile on screen's: one closed since the switcher opened has none. */
 const tabOf = (browser: BrowserState, id: TabId): Tab | undefined => browser.tabs.find((tab) => tab.id === id)
 
 const Card = (h: H, tab: Tab, index: number, selected: boolean) => {
 	const title = titleOf(tab)
-	return h.button
+	return h.item
 		.key(tab.id)
-		.class("tab-switcher-card", selected && "selected")
-		.attrs({
-			id: cardId(tab.id),
-			role: "option",
-			type: "button",
-			tabindex: "-1",
-			"aria-selected": ariaFlag(selected),
-			"aria-label": title,
-			title: [title, displayAddress(tab.url)].filter(Boolean).join(" — "),
-		})
-		.on("pointerenter", TabSwitcherMessage.PointedCard({ index }))
-		.on("click", TabSwitcherMessage.ClickedCard({ index }))
-		.children(
-			h.span
-				.class("tab-switcher-thumb")
-				.children(
-					tab.snapshot === null
-						? h.span.class("tab-switcher-fallback").children(Favicon(h, tab))
-						: h.img.attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
-				),
-			h.span
-				.class("tab-switcher-label")
-				.children(Favicon(h, tab), h.span.class("tab-switcher-title").children(title)),
-		)
+		.style("switcher")
+		.current(selected)
+		.title(title)
+		.leading(h.extension(TabCardThumb, { title, favicon: tab.favicon, snapshot: tab.snapshot }))
+		.trailing(h.extension(Favicon, { title, favicon: tab.favicon }))
+		.on("hover", TabSwitcherMessage.PointedCard({ index }))
+		.on("press", TabSwitcherMessage.ClickedCard({ index }))
 }
 
 const STEP_KEYS = new Map([
@@ -125,27 +105,26 @@ export const TabSwitcher = TabSwitcherDef.make({
 	],
 	view: (h, model) => {
 		const { browser } = model
-		if (!hasOverlay(browser, "TabSwitcher")) return h.div
-		const { tabs, index } = browser.overlay
-		// A tab closed since the switcher opened has no card, so the switcher names none for it.
-		const selected = tabs[index]
-		const selectedCard = selected === undefined ? undefined : tabOf(browser, selected)
-		return h.div.class("open").children(
-			h.div.class("tab-switcher-backdrop").on("pointerdown", TabSwitcherMessage.PressedOutside()),
-			h.div
-				.class("tab-switcher")
-				.attrs({
-					role: "listbox",
-					"aria-label": "Recent Tabs",
-					"aria-orientation": "horizontal",
-					"aria-activedescendant": selectedCard === undefined ? undefined : cardId(selectedCard.id),
-				})
-				.children(
-					tabs.flatMap((id, at) => {
-						const tab = tabOf(browser, id)
-						return tab === undefined ? [] : [Card(h, tab, at, at === index)]
-					}),
-				),
-		)
+		const open = hasOverlay(browser, "TabSwitcher")
+		return h.sheet
+			.open(open)
+			.style("card")
+			.chrome("none")
+			.title("Recent Tabs")
+			.on("dismiss", () => TabSwitcherMessage.PressedOutside())
+			.children(
+				open &&
+					h.list
+						.role("listbox")
+						.label("Recent Tabs")
+						.children(
+							...browser.overlay.tabs.flatMap((id, at) => {
+								const tab = tabOf(browser, id)
+								return tab === undefined
+									? []
+									: [Card(h, tab, at, at === browser.overlay.index)]
+							}),
+						),
+			)
 	},
 }).pipe(Component.provide(Layer.mergeAll(SendShellCommand.layer)))

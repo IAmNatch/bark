@@ -147,8 +147,20 @@ export class Node {
 /** The host writes the wire's types (`Wire.ts`), which the native side reads alike. */
 export type { Patch } from "./Wire.ts"
 
-const holdsByState = (node: Node) =>
-	node.attrs.get("data-ts") === "item" || node.attrs.get("data-ts-part") === "choice"
+const holdsByState = (node: Node) => {
+	const ts = node.attrs.get("data-ts")
+	return (
+		ts === "item" ||
+		ts === "toggle" ||
+		ts === "textField" ||
+		ts === "textArea" ||
+		ts === "choiceGroup" ||
+		ts === "banner" ||
+		ts === "tabBar" ||
+		node.attrs.get("data-ts-part") === "choice" ||
+		node.attrs.get("data-ts-part") === "tab"
+	)
+}
 
 function project(
 	node: Node,

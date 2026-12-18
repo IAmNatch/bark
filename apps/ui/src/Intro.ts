@@ -7,7 +7,8 @@
  */
 import { BrowserState, hasOverlay, Scheme, ShellCommand } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
 import { INTRO_BEATS } from "./introBeats.ts"
 import { IntroSound, FadeIntroSound, PlayIntroSound } from "./IntroSound.ts"
@@ -16,7 +17,6 @@ import { closeOverlay, finishExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { shownTheme } from "./theme.ts"
-import { NativeClass } from "./native-contract.ts"
 
 const IntroMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -62,7 +62,7 @@ const IntroModel = Schema.Struct({
 	scheme: Scheme,
 })
 
-const IntroDef = Html.component({ name: "Intro", model: IntroModel, message: IntroMessage })
+const IntroDef = UI.core({ name: "Intro", model: IntroModel, message: IntroMessage })
 
 /** Rune signals its first cover frame. */
 class WaitForWindow extends Command.Service<WaitForWindow>()("intro/WaitForWindow", {
@@ -236,34 +236,29 @@ const IntroNoDeps = IntroDef.make({
 			HtmlSubscription.onDocument("keydown", () => IntroMessage.RequestedSkip()),
 	],
 	view: (h, model) => {
+		const active = model.phase !== "Starting" && model.phase !== "Idle"
 		const stepping = model.phase === "Onboarding" || model.phase === "Returning"
 		// From the first step on the dog is whole, however much of its build was skipped.
 		const settled = model.onboarding && (stepping || model.phase === "Opening")
-		return h.div.class(NativeClass.introLayer).children(
-			model.phase !== "Starting" &&
-				model.phase !== "Idle" &&
-				h.div
-					.class(
-						NativeClass.intro,
-						model.scheme === "Dark" && NativeClass.dark,
-						model.replay && "replay",
-						settled && NativeClass.settled,
-						model.phase === "Onboarding" && "onboarding",
-						model.phase === "Returning" && "returning",
-						model.phase === "Opening" && "opening",
-					)
-					// A picture of the mark while that is all there is; with steps on it, they speak for it.
-					.attr("data-phase", model.phase)
-					.attrs(stepping ? {} : { role: "img", "aria-label": "Bark" })
-					.on("pointerdown", IntroMessage.RequestedSkip())
-					.children(
-						stepping &&
-							Onboarding(h, {
-								key: "steps",
-								onEmit: { Finished: () => IntroMessage.FinishedOnboarding() },
-							}),
-					),
-		)
+		const flags = [
+			model.phase,
+			...(model.replay ? ["replay"] : []),
+			...(settled ? ["settled"] : []),
+			...(stepping ? ["stepping"] : []),
+		].join("|")
+		return h.dialog
+			.open(active)
+			.size("fullscreen")
+			.destructive(model.scheme === "Dark")
+			.description(flags)
+			.on("dismiss", () => IntroMessage.RequestedSkip())
+			.children(
+				stepping &&
+					Onboarding(h, {
+						key: "steps",
+						onEmit: { Finished: () => IntroMessage.FinishedOnboarding() },
+					}),
+			)
 	},
 })
 

@@ -1,7 +1,7 @@
 /**
- * The theme editor, the profile editor, the downloads card and the feedback sheet (`ThemeEditor.ts`,
- * `ProfileEditor.ts`, `Downloads.ts`, `Feedback.ts`), a recipe for each class they draw. These come after the shared recipes in `Panels.ts` and `Settings.ts`,
- * and have the last word on a part they name.
+ * The theme editor, the profile editor and the downloads card (`ThemeEditor.ts`, `ProfileEditor.ts`,
+ * `Downloads.ts`), a recipe for each class they draw. These come after the shared recipes in `Panels.ts`
+ * and `Settings.ts`, and have the last word on a part they name.
  */
 import { backdropOf, type BrowserState, CONTENT_INSET, DEFAULT_THEME, pageTopOf } from "@bark/protocol"
 import { averageColor, blendedColors, grainOpacity, shownTheme } from "../theme.ts"
@@ -10,7 +10,6 @@ import { mixSrgb } from "./mix.ts"
 import { FIELD_INKS } from "./Popovers.ts"
 import { backdropPaint, nativeStyle, type ShellStyle, themePaint } from "./Styles.ts"
 import { numberRow } from "./Wire.ts"
-import { sheetOf } from "../palette-part.ts"
 
 type Size = { width: number; height: number }
 type Attrs = Record<string, string>
@@ -154,21 +153,6 @@ const recipes = new Map<string, Attrs>(
 			{ layout: "row", gap: 6, height: 28, inset: [0, 11, 0, 9], radius: 8, size: 12, weight: 620 },
 			{ fill: DL_HOVER, hover: DL_PRESSED },
 		),
-		// The feedback sheet (`.feedback-*`). Its buttons and its switch are Settings' own.
-		"feedback-head": part({ layout: "row", justify: "between", gap: 12 }),
-		"feedback-heading": part({ inset: [0, 0, 0, 2], size: 14, weight: 600, foreground: "text" }),
-		"feedback-attachments": part({ gap: 2 }),
-		"feedback-check": part(
-			{ layout: "row", gap: 8, inset: [4, 2, 4, 2], radius: 6, size: 12, foreground: "muted" },
-			{ focusRing: numberRow("focusRing", [2, 1], "ink-accent") },
-		),
-		"feedback-box": part(
-			{ ...centred, width: 14, height: 14, radius: 4, background: "card", foreground: "palette" },
-			{ shadows: "0 0 0 1 ink-text@0.25|#ffffff40 inset" },
-		),
-		"feedback-label": part({ layout: "row", gap: 0 }, { shrink: "1" }),
-		"feedback-foot": part({ layout: "row", gap: 8, inset: [2, 0, 0, 0] }),
-		"feedback-status": part({ expand: true, size: 11.5, foreground: "muted" }, { shrink: "1" }),
 	}),
 )
 
@@ -206,7 +190,6 @@ const GLYPHS: readonly (readonly [part: string, side: string])[] = [
 	["dl-show-all", "12"],
 	["dl-empty", "22"],
 	["dl-folder", "14"],
-	["feedback-box", "10"],
 ]
 // The ink a part's glyph and words take while the pointer is on it (`:hover { color }`).
 const HOVER_INK: readonly (readonly [part: string, ink: string])[] = [
@@ -219,16 +202,14 @@ const HOVER_INK: readonly (readonly [part: string, ink: string])[] = [
 ]
 
 const within = (n: Node, name: string) => {
-	for (let up = n.parent, depth = 0; up && depth < 5; up = up.parent, depth++) if (up.has(name)) return up
+	for (let up = n.parent, depth = 0; up && depth < 10; up = up.parent, depth++) if (up.has(name)) return up
 	return undefined
 }
-
-/** Whether it is in the Feedback sheet: a palette box that says it is that sheet, a few levels up. */
-const inFeedback = (n: Node) => {
-	for (let up = n.parent, depth = 0; up && depth < 5; up = up.parent, depth++)
-		if (up.part === "palette") return sheetOf(up.attrs) === "feedback"
-	return false
-}
+const tsTag = (n: Node | undefined) => n?.attrs.get("data-ts")
+const tsPart = (n: Node | undefined) => n?.attrs.get("data-ts-part")
+const isChosenChoice = (n: Node | undefined) =>
+	n !== undefined &&
+	(n.has("chosen") || (tsPart(n) === "control" && n.parent?.attrs.has("data-selected") === true))
 
 /**
  * How much of a disc of `radius` is left `distance` from its middle once a Gaussian blur of `sigma`
@@ -393,7 +374,9 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 
 	// The profile editor.
 	if (has("icon-picker") && state?.overlay?._tag === "EditProfile") {
-		const grids = n.children.filter((c) => c.has("icon-grid")).map((c) => c.children.length)
+		const grids = n.children
+			.filter((c) => c.has("icon-grid") || tsTag(c) === "grid")
+			.map((c) => c.children.length)
 		const box = pickerBox(state.overlay.anchor, grids, { width: w, height: h })
 		style({ background: "sheet", shadow: "site", width: box.width, radius: 16, padding: PICKER.padding })
 		Object.assign(a, {
@@ -405,6 +388,71 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 			gap: "0",
 			color: "ink-text",
 		})
+	}
+	if (picker) {
+		const t = tsTag(n)
+		const p = tsPart(n)
+		if (t === "stack" && parent === picker) Object.assign(a, recipes.get("icon-picker-title"))
+		if (t === "grid" && parent === picker) Object.assign(a, recipes.get("icon-grid"))
+		if (t === "divider" && parent === picker) {
+			for (const key of BOX) delete a[key]
+			Object.assign(a, recipes.get("icon-picker-rule"))
+		}
+		if (t === "textField") Object.assign(a, { axis: "row", align: "center", grow: "1" })
+		if (p === "label" && tsTag(parent) === "textField") a.hidden = "1"
+		if (p === "input" && tsTag(parent) === "textField") {
+			for (const key of BOX) delete a[key]
+			const pad = (30 - 13 * 1.3) / 2
+			style({
+				expand: true,
+				height: 30,
+				inset: [pad, 8, pad, 8],
+				radius: 8,
+				foreground: "text",
+				weight: 600,
+			})
+			Object.assign(a, FIELD_INKS, {
+				autofocus: "1",
+				hover: "tile",
+				focusFill: "well",
+				focusShadows: "0 0 0 2 focus",
+			})
+		}
+		if (t === "item") Object.assign(a, { axis: "column" })
+		if (p === "control" && tsTag(parent) === "item") {
+			for (const key of BOX) delete a[key]
+			Object.assign(a, recipes.get("icon-choice"))
+			if (isChosenChoice(n)) {
+				delete a.hover
+				Object.assign(a, {
+					fill: "ink-accent@0.18",
+					color: "ink-accent",
+					shadows: "0 0 0 1.5 focus inset",
+				})
+			}
+		}
+		if (p === "title" && tsPart(parent) === "control") a.hidden = "1"
+		if (p === "profileMark") Object.assign(a, { axis: "row", align: "center", justify: "center" })
+		if (parent && tsPart(parent) === "profileMark") {
+			const inTitle = parent.parent?.parent === picker
+			const control =
+				parent.parent !== undefined &&
+				tsTag(parent.parent) === "slot" &&
+				tsPart(parent.parent.parent) === "control"
+					? parent.parent.parent
+					: undefined
+			if (inTitle) {
+				if (has("profile-glyph")) a.color = "ink-accent"
+				if (has("profile-emoji")) a.size = "16"
+			}
+			if (control) {
+				if (has("profile-emoji")) a.size = "17"
+				if (has("profile-glyph") && !isChosenChoice(control)) {
+					a.color = "ink-muted"
+					a.hoverColor = "ink-accent"
+				}
+			}
+		}
 	}
 	if (has("icon-choice") && has("chosen")) {
 		// `.icon-choice.chosen` comes after `:hover`, so the chosen one keeps its fill under the pointer.
@@ -441,47 +489,6 @@ export function cardStyle(n: Node, a: Attrs, { width: w, height: h }: Size, stat
 			focusShadows: "0 0 0 2 focus",
 		})
 	}
-
-	// The feedback sheet: the palette's panel, narrower and with room round its parts.
-	if (n.part === "palette" && sheetOf(n.attrs) === "feedback") {
-		const width = Math.max(1, Math.min(520, w - 48))
-		style({ width, padding: 14, gap: 10 })
-		a.left = String((w - width) / 2)
-	}
-	if (has("feedback-field")) {
-		for (const key of BOX) delete a[key]
-		const area = n.tag === "textarea"
-		// Five lines of the details at 1.4, or the title's one at the root's 1.3, inside `8px 10px`.
-		style({
-			height: area ? 5 * 13 * 1.4 + 16 : 13 * 1.3 + 16,
-			inset: [8, 10, 8, 10],
-			radius: 8,
-			background: "card",
-			foreground: "text",
-			size: 13,
-			leading: area ? 1.4 : 1.3,
-		})
-		Object.assign(a, FIELD_INKS, {
-			shadows: "0 0 0 1 ink-line inset",
-			focusShadows: "0 0 0 1 ink-accent inset;0 0 0 3 ink-accent@0.18",
-		})
-		if (!area) a.autofocus = "1"
-		// `min-height: 96px`: in a window too short for the sheet, the details give up their room.
-		else Object.assign(a, { shrink: "1", minHeight: "96" })
-		if (n.attrs.has("readonly")) a.opacity = "0.6"
-	}
-	if (has("feedback-check")) a.shrink = "1"
-	// The kinds are fixed while the report is sent, and look as they did: no rule dims them.
-	if (n.part === "settings-segment" && disabled && inFeedback(n)) delete a.opacity
-	if (has("feedback-box") && parent?.has("on")) {
-		a.fill = "ink-accent"
-		delete a.shadows
-	}
-	// The whole of the text colour, spelled apart from the role: the same value as a part had before
-	// its recipe counts as inherited, and it would take the label's muted ink.
-	if (n.tag === "strong" && parent?.has("feedback-label"))
-		Object.assign(a, { color: "ink-text@1", weight: "500" })
-	if (has("feedback-status") && has("failed")) a.color = "#c4321f|#ff7a66"
 
 	if (has("icon") && parent) {
 		// `.te-mode.selected { color: var(--text) }`: the mode that is on is marked by its fill.
@@ -669,6 +676,9 @@ function downloads(n: Node, a: Attrs, { width: w, height: h }: Size, state: Brow
 		downloadsBox(overlay?.expanded ?? false, 0, state?.sidebarWidth ?? 260, { width: w, height: h })
 	const tile = within(n, "dl-tile")
 
+	if (tsTag(n) === "slot" && n.attrs.get("data-ts-slot") === "anchor" && tsTag(parent) === "popover") {
+		Object.assign(a, over)
+	}
 	if (has("dl-bucket")) {
 		// Over the sidebar's own bucket, which shows through it: it only takes the pointer.
 		for (const key of BOX) delete a[key]
@@ -685,15 +695,14 @@ function downloads(n: Node, a: Attrs, { width: w, height: h }: Size, state: Brow
 	}
 	if (has("icon") && parent?.has("dl-bucket")) a.hidden = "1"
 	if (has("dl-card")) {
-		const box = downloadsBox(
-			has("big") === true,
-			Number(get("data-height") ?? 0),
-			state?.sidebarWidth ?? 260,
-			{
-				width: w,
-				height: h,
-			},
-		)
+		const peek =
+			get("data-height") !== undefined
+				? Number(get("data-height"))
+				: 16 + Math.max(1, Math.min(5, state?.downloads.length ?? 0)) * 56 + 40
+		const box = downloadsBox(has("big") === true, peek, state?.sidebarWidth ?? 260, {
+			width: w,
+			height: h,
+		})
 		style({ shadow: "palette", width: box.width, height: box.height, radius: 16, gap: 0 })
 		Object.assign(a, {
 			absolute: "1",
@@ -706,6 +715,53 @@ function downloads(n: Node, a: Attrs, { width: w, height: h }: Size, state: Brow
 			// `width 320ms var(--ease-out), height 320ms var(--ease-out)`: a peek grows into the big view.
 			resize: "320",
 		})
+	}
+	const dlCard = within(n, "dl-card")
+	if (dlCard) {
+		const t = tsTag(n)
+		const p = tsPart(n)
+		const inBig = dlCard.has("big")
+		if (t === "list" && parent === dlCard) Object.assign(a, recipes.get("dl-list"))
+		if (p === "start" && tsTag(parent) === "list") Object.assign(a, { width: "0", height: "0" })
+		if (t === "grid" && parent === dlCard) {
+			style({ layout: "row", align: "stretch", gap: GRID.gap, inset: [4, GRID.side, 12, GRID.side] })
+			Object.assign(a, { flexWrap: "1", scroll: "1", shrink: "1" })
+		}
+		if (t === "emptyState" && parent === dlCard) Object.assign(a, recipes.get("dl-empty"))
+		if (has("icon") && tsTag(parent) === "emptyState") a.width = a.height = "22"
+		if (t === "stack" && parent === dlCard) {
+			Object.assign(a, recipes.get(inBig ? "dl-header" : "dl-peek-footer"))
+		}
+		if (t === "heading" && tsTag(parent) === "stack" && parent?.parent === dlCard) {
+			style({ size: 17, weight: 700, tracking: -0.255 })
+		}
+		if (t === "badge" && tsTag(parent) === "stack" && parent?.parent === dlCard) {
+			Object.assign(a, recipes.get("dl-count"))
+		}
+		if (t === "spacer" && tsTag(parent) === "stack" && parent?.parent === dlCard) {
+			a.grow = "1"
+		}
+		if (t === "button" && tsTag(parent) === "stack" && parent?.parent === dlCard) {
+			for (const key of BOX) delete a[key]
+			if (!inBig) {
+				Object.assign(a, recipes.get("dl-show-all"))
+			} else if (n.attrs.has("data-iconOnly")) {
+				Object.assign(a, recipes.get("dl-round"), { hoverGroup: "1" })
+			} else {
+				Object.assign(a, recipes.get("dl-folder"))
+			}
+		}
+		if (has("icon") && tsTag(parent) === "button" && tsTag(parent?.parent) === "stack") {
+			if (!inBig) {
+				a.width = a.height = "12"
+				a.hoverColor = "ink-text"
+			} else if (parent?.attrs.has("data-iconOnly")) {
+				a.width = a.height = "14"
+				a.hoverColor = "ink-text"
+			} else {
+				a.width = a.height = "14"
+			}
+		}
 	}
 	if (has("dl-tile")) a.width = String(tileColumns(card().width).width)
 	// `.dl-card.big > *`: what the big view holds comes up 6 into place as it fades in, 80ms behind it.

@@ -505,17 +505,17 @@ it("says nothing of what a live part holds when it appears, only of what it come
 	const announced = () =>
 		controls.filter((line) => line.includes('"action":"announce"') || line.includes('"action":"alert"'))
 	try {
-		await waitFor(() => expect(doc.find("mod-listing")).toBeDefined())
+		await waitFor(() => expect(doc.find("Rome weather")).toBeDefined())
 		// A mod's page has a status line that holds its details from the start.
-		doc.input({ id: doc.find("mod-listing")!, kind: "click" })
-		await waitFor(() => expect(doc.find("mod-access")).toBeDefined())
+		doc.input({ id: doc.find("Rome weather")!, kind: "click" })
+		await waitFor(() => expect(doc.find("Review or edit manifest")).toBeDefined())
 		const statuses = projected(patches).role("status")
 		expect(statuses.length).toBeGreaterThan(0)
 		// Going to another section and back draws them again, and still says nothing.
 		state({ ...testBrowser, overlay: { _tag: "Settings", section: "General" } })
-		await waitFor(() => expect(doc.find("mod-access")).toBeUndefined())
+		await waitFor(() => expect(doc.find("Review or edit manifest")).toBeUndefined())
 		state({ ...testBrowser, overlay: { _tag: "Settings", section: "Extensions" } })
-		await waitFor(() => expect(doc.find("mod-access")).toBeDefined())
+		await waitFor(() => expect(doc.find("Review or edit manifest")).toBeDefined())
 		expect(announced()).toEqual([])
 	} finally {
 		doc.dispose()

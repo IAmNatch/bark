@@ -22,7 +22,6 @@ import {
 	BoostId,
 	BrowserState,
 	hasOverlay,
-	type Extension,
 	privateOnScreen,
 	securityOf,
 	nextPermissionSetting,
@@ -40,17 +39,16 @@ import {
 	ZOOM_MIN,
 } from "@bark/protocol"
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Schema, Stream } from "effect"
-import { type Glyph, Icon } from "./Icon.ts"
+import type { Glyph } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { closeOverlay, finishExit, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
-import { Spark } from "./Spark.ts"
 import { runAction, send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { activeTab } from "./tabs.ts"
-import { NativeClass } from "./native-contract.ts"
-import { ariaFlag } from "./aria.ts"
+import { SiteControlsOverlay } from "./tessera/panels.ts"
 
 const WEB_STORE_URL = "https://chromewebstore.google.com"
 
@@ -90,7 +88,6 @@ const SiteControlsMessage = UiSchema.TaggedEnum({
 	ClickedCloseCode: {},
 	ClickedDeleteBoost: {},
 })
-type SiteControlsMessage = typeof SiteControlsMessage.Type
 
 const SiteControlsModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -115,13 +112,11 @@ const SiteControlsModel = Schema.Struct({
 })
 type SiteControlsModel = typeof SiteControlsModel.Type
 
-const SiteControlsDef = Html.component({
+const SiteControlsDef = UI.core({
 	name: "SiteControls",
 	model: SiteControlsModel,
 	message: SiteControlsMessage,
 })
-
-type H = Component.Helper<typeof SiteControlsDef>
 
 /** How long a top-row button shows its check (`CHECK_MS`), as the address bar's copy button does. */
 class WaitAfterFeedback extends Command.Service<WaitAfterFeedback>()("site/WaitAfterFeedback", {
@@ -140,77 +135,6 @@ class WaitAfterFeedback extends Command.Service<WaitAfterFeedback>()("site/WaitA
 /** The site controls' anchor while they are open, which is all that says they are. */
 const anchorOf = (browser: BrowserState | null): Rect | null =>
 	hasOverlay(browser, "SiteControls") ? browser.overlay.anchor : null
-
-/** A button of the top row. Its label is its tooltip, which Rune draws under it from `data-tip` (`motion.rs`). */
-const ActionButton = (h: H, glyph: Glyph, label: string, done: boolean) =>
-	h.button
-		.class("site-action", done && "done")
-		.attrs({ "aria-label": label, "data-tip": label })
-		.children(Icon(h, glyph), done && Spark(h))
-
-const Actions = (h: H, model: SiteControlsModel, browser: BrowserState) => {
-	const copied = model.feedback === "CopiedLink"
-	const captured = model.feedback === "TookScreenshot"
-	return h.div.class("site-actions").children(
-		ActionButton(h, "share", "Share…", false).on("click", ({ x, y }) =>
-			SiteControlsMessage.ClickedShare({ x, y }),
-		),
-		ActionButton(h, copied ? "check" : "link", copied ? "Copied" : "Copy Link", copied).on(
-			"click",
-			SiteControlsMessage.ClickedCopyLink(),
-		),
-		ActionButton(
-			h,
-			captured ? "check" : "camera",
-			captured ? "Copied, and Saved to Downloads" : "Screenshot",
-			captured,
-		).on("click", SiteControlsMessage.ClickedScreenshot()),
-		supports(browser, "DevTools") &&
-			ActionButton(h, "code", "Developer Tools", false).on(
-				"click",
-				SiteControlsMessage.ClickedDeveloperTools(),
-			),
-	)
-}
-
-const ExtensionTile = (h: H, extension: Extension) =>
-	h.div
-		.key(extension.id)
-		.class("site-extension")
-		.children(
-			h.button
-				.class("site-tile")
-				.attrs({ "aria-label": extension.name, title: extension.name })
-				.on("click", SiteControlsMessage.ClickedExtension({ id: extension.id }))
-				.children(
-					extension.icon !== undefined
-						? h.img.attrs({ src: extension.icon, alt: "" })
-						: Icon(h, "puzzle"),
-				),
-			h.button
-				.class("site-pin", extension.pinned && "pinned")
-				.attrs({
-					"aria-label": `Show ${extension.name} in the Address Bar`,
-					"aria-pressed": ariaFlag(extension.pinned),
-					title: extension.pinned ? "Unpin from Address Bar" : "Pin to Address Bar",
-				})
-				.on("click", SiteControlsMessage.ClickedPinExtension({ id: extension.id }))
-				.children(Icon(h, "pin")),
-		)
-
-const Extensions = (h: H, browser: BrowserState) =>
-	h.section.children(
-		h.h2.class("site-heading").children("Extensions"),
-		h.div.class("site-extensions").children(
-			runnableExtensions(browser).map((extension) => ExtensionTile(h, extension)),
-			!privateOnScreen(browser) &&
-				h.button
-					.class("site-tile")
-					.attrs({ "aria-label": "Add Extension", title: "Add Extension" })
-					.on("click", SiteControlsMessage.ClickedAddExtension())
-					.children(Icon(h, "plus")),
-		),
-	)
 
 /** Each permission's glyph, here and in the permission prompt. */
 export const PERMISSION_GLYPHS = {
@@ -239,25 +163,6 @@ const darkModeLabel = (setting: SiteDarkMode, dark: boolean) =>
 		Match.exhaustive,
 	)
 
-const RowContent = (h: H, glyph: Glyph, title: string, state: string) => [
-	h.span.class("site-row-icon").children(Icon(h, glyph)),
-	h.span
-		.class("site-row-text")
-		.children(
-			h.span.class("site-row-title").children(title),
-			h.span.class("site-row-state").children(state),
-		),
-]
-
-const PermissionRow = (h: H, permission: SitePermission, site: Site) => {
-	const setting = site.permissions[permission]
-	return h.button
-		.class("site-row", setting === "Allow" && "on", setting === "Block" && "blocked")
-		.disabled(site.origin === null)
-		.on("click", SiteControlsMessage.ClickedPermission({ permission }))
-		.children(RowContent(h, PERMISSION_GLYPHS[permission], permission, SETTING_LABELS[setting]))
-}
-
 /** What the blocking row says: how many requests the page had blocked, where its engine counts them. */
 const siteBlockingState = (blocking: SiteBlocking): string =>
 	!blocking.on
@@ -268,97 +173,6 @@ const siteBlockingState = (blocking: SiteBlocking): string =>
 				? "1 blocked"
 				: `${blocking.blocked} blocked`
 
-/**
- * Bark's own ad and tracker blocking on the site, while it is on in Settings: a switch that pauses it here,
- * and reloads the page so what it blocked loads.
- */
-const BlockingRow = (h: H, blocking: SiteBlocking) =>
-	h.button
-		.class("site-row", blocking.on && "on")
-		.attrs({
-			role: "switch",
-			"aria-checked": ariaFlag(blocking.on),
-			"aria-label": "Block trackers on this site",
-			title: blocking.on ? `Allow trackers on ${blocking.host}` : `Block trackers on ${blocking.host}`,
-		})
-		.on("click", SiteControlsMessage.ClickedSiteBlocking())
-		.children(RowContent(h, "shield", "Block trackers", siteBlockingState(blocking)))
-
-/**
- * Which engine the tab's page is in, where both share the window: on for WebKit, whether the site is a
- * streaming service's, the person moved it, or its Widevine failed in Chromium and it moved by itself. A
- * press moves the site and the tab to the other engine, and a site taken back to Chromium stays there. A tab
- * that is not in its site's engine (a link took it there) goes to its site's engine, which is the other.
- */
-const EngineRow = (h: H, browser: BrowserState) => {
-	const trial = browser.engineTrial
-	if (trial?.sameWindow !== true || !actionAvailable("ToggleSiteEngine", browser)) return null
-	const webKit = trial.current === "WebKit"
-	return h.button
-		.class("site-row", webKit && "on")
-		.attrs({
-			"aria-pressed": ariaFlag(webKit),
-			title: "Open this site in WebKit, which plays protected video",
-		})
-		.on("click", SiteControlsMessage.ClickedEngine())
-		.children(RowContent(h, "switch", "WebKit", webKit ? "On" : "Off"))
-}
-
-/**
- * What the engine cannot hold a site to (its permissions, its sound, drawing it dark) has no row to promise it:
- * Dark Mode is for a site's pages in an engine that can draw them dark (`Site.darkMode`), Chromium's. Opening
- * another app is the browser's own question on every engine, so what was answered can always be undone.
- */
-const Settings = (h: H, site: Site, browser: BrowserState) =>
-	h.section.children(
-		h.h2.class("site-heading").children("Settings"),
-		site.blocking !== undefined && BlockingRow(h, site.blocking),
-		SITE_PERMISSIONS.filter(
-			(permission) =>
-				permission === "Apps" ||
-				(supports(browser, "SitePermissions") &&
-					(permission !== "Notifications" || supports(browser, "WebNotifications"))),
-		).map((permission) => PermissionRow(h, permission, site)),
-		supports(browser, "Sound") &&
-			h.button
-				.class("site-row", !site.muted && "on")
-				.on("click", SiteControlsMessage.ClickedSound())
-				.children(
-					RowContent(h, site.muted ? "muted" : "sound", "Sound", site.muted ? "Muted" : "On"),
-				),
-		site.darkMode !== null &&
-			h.button
-				.class("site-row", site.darkMode && "on")
-				.attrs({ "aria-pressed": ariaFlag(site.darkMode) })
-				.on("click", SiteControlsMessage.ClickedDarkMode())
-				.children(
-					RowContent(
-						h,
-						site.darkMode ? "moon" : "sun",
-						"Dark Mode",
-						darkModeLabel(site.darkModeSetting ?? "Auto", site.darkMode),
-					),
-				),
-		EngineRow(h, browser),
-		h.div.class("site-row", site.zoom !== 100 && "on").children(
-			RowContent(h, "zoom", "Zoom", `${site.zoom}%`),
-			h.div.class("site-zoom").children(
-				h.button
-					.class("site-round")
-					.attrs({ "aria-label": "Zoom Out", title: "Zoom Out" })
-					.disabled(site.zoom <= ZOOM_MIN)
-					.on("click", SiteControlsMessage.ClickedZoomOut())
-					.children(Icon(h, "minus")),
-				h.button
-					.class("site-round")
-					.attrs({ "aria-label": "Zoom In", title: "Zoom In" })
-					.disabled(site.zoom >= ZOOM_MAX)
-					.on("click", SiteControlsMessage.ClickedZoomIn())
-					.children(Icon(h, "plus")),
-			),
-		),
-	)
-
 const FONT_LABELS = {
 	Original: "Site's Own",
 	Sans: "Sans Serif",
@@ -367,54 +181,6 @@ const FONT_LABELS = {
 	Rounded: "Rounded",
 } satisfies Record<BoostFont, string>
 
-/** A boost whose switch is off still shows its settings, dimmed, so it can be turned back on as it was. */
-const BoostSettings = (h: H, boost: Boost) =>
-	h.div.class("boost-settings", !boost.enabled && "off").children(
-		h.div.class("boost-setting").children(
-			h.span.class("boost-setting-label").children("Font"),
-			h.div
-				.class("boost-chips")
-				.attrs({ role: "group", "aria-label": "Font" })
-				.children(
-					BOOST_FONTS.map((font) => {
-						const name = FONT_LABELS[font]
-						return h.button
-							.class("boost-chip", font === boost.font && "chosen")
-							.attrs({
-								"aria-label": name,
-								"aria-pressed": ariaFlag(font === boost.font),
-								title: name,
-							})
-							.on("click", SiteControlsMessage.ClickedBoostFont({ font }))
-							.children(h.span.class("boost-font", `font-${font.toLowerCase()}`).children("Aa"))
-					}),
-				),
-		),
-	)
-
-const ZapRow = (h: H, boost: Boost | null) => {
-	const zapped = boost?.zaps.length ?? 0
-	return h.div.class("site-row", zapped > 0 && "on").children(
-		h.button
-			.class("boost-row-button")
-			.on("click", SiteControlsMessage.ClickedZap())
-			.children(
-				RowContent(
-					h,
-					"zap",
-					"Zap",
-					zapped === 0 ? "Click an element to hide it" : `${zapped} hidden`,
-				),
-			),
-		zapped > 0 &&
-			h.button
-				.class("site-round")
-				.attrs({ "aria-label": "Show Zapped Elements Again", title: "Show Again" })
-				.on("click", SiteControlsMessage.ClickedRestoreZapped())
-				.children(Icon(h, "reload")),
-	)
-}
-
 const codeState = (boost: Boost) => {
 	const css = boost.css.trim() !== ""
 	const js = boost.js.trim() !== ""
@@ -422,99 +188,6 @@ const codeState = (boost: Boost) => {
 	if (css) return "CSS"
 	if (js) return "JavaScript"
 	return "Add CSS or JavaScript"
-}
-
-const BoostSection = (h: H, site: Site) => {
-	const { boost, boostHost } = site
-	if (boostHost === null) return false
-	if (boost === null)
-		return h.section.children(
-			h.h2.class("site-heading").children("Boost"),
-			h.button
-				.class("site-row")
-				.on("click", SiteControlsMessage.ClickedCreateBoost())
-				.children(RowContent(h, "sparkle", `Boost ${boostHost}`, "Change how it looks, for you")),
-			ZapRow(h, null),
-		)
-	return h.section.children(
-		h.div.class("boost-heading").children(
-			h.h2.class("site-heading").children("Boost"),
-			h.button
-				.class("boost-switch", boost.enabled && "on")
-				.attrs({
-					role: "switch",
-					"aria-checked": ariaFlag(boost.enabled),
-					"aria-label": `Boost ${boost.host}`,
-					title: boost.enabled ? "Turn Off" : "Turn On",
-				})
-				.on("click", SiteControlsMessage.ClickedBoostSwitch()),
-		),
-		BoostSettings(h, boost),
-		ZapRow(h, boost),
-		h.button
-			.class("site-row", (boost.css.trim() !== "" || boost.js.trim() !== "") && "on")
-			.on("click", SiteControlsMessage.ClickedEditCode())
-			.children(RowContent(h, "code", "Code", codeState(boost))),
-	)
-}
-
-/** What is edited of a boost's code in the popover. */
-interface Code {
-	readonly css: string
-	readonly js: string
-	readonly fromCss: string
-	readonly fromJs: string
-}
-
-/** The boost's CSS and JavaScript, in place of the rest of the popover while they are open. */
-const CodeEditor = (h: H, boost: Boost, code: Code) => {
-	const changed = code.css !== code.fromCss || code.js !== code.fromJs
-	return h.div.class("boost-code").children(
-		h.div
-			.class("boost-code-header")
-			.children(
-				h.button
-					.class("site-round")
-					.attrs({ "aria-label": "Back", title: "Back" })
-					.on("click", SiteControlsMessage.ClickedCloseCode())
-					.children(Icon(h, "chevron-left")),
-				h.span.class("boost-code-title").children(boost.host),
-			),
-		h.label.class("boost-code-label").children(
-			"CSS",
-			h.textarea
-				.class("boost-code-field")
-				.attrs({ spellcheck: "false", autocomplete: "off", placeholder: "body { … }" })
-				.value(code.css)
-				.on("input", ({ value }) => SiteControlsMessage.UpdatedBoostCss({ value })),
-		),
-		h.label.class("boost-code-label").children(
-			"JavaScript",
-			h.textarea
-				.class("boost-code-field")
-				.attrs({ spellcheck: "false", autocomplete: "off", placeholder: "document.title = …" })
-				.value(code.js)
-				.on("input", ({ value }) => SiteControlsMessage.UpdatedBoostJs({ value })),
-		),
-		h.p
-			.class("boost-code-note")
-			.children(
-				"The JavaScript runs in the site's own pages as they load, in every frame of the site. Saving a change to it reloads the page.",
-			),
-		h.div
-			.class("boost-code-buttons")
-			.children(
-				h.button
-					.class("boost-text-button", "danger")
-					.on("click", SiteControlsMessage.ClickedDeleteBoost())
-					.children("Delete Boost"),
-				h.button
-					.class("boost-text-button", NativeClass.primary)
-					.disabled(!changed)
-					.on("click", SiteControlsMessage.ClickedSaveCode())
-					.children("Save"),
-			),
-	)
 }
 
 /** The site's boost and the code open for it, when what is open is that boost's. */
@@ -551,19 +224,231 @@ const securityChip = (tab: Tab) =>
 		Match.exhaustive,
 	)
 
-const Footer = (h: H, tab: Tab) => {
-	const { secure, label, title } = securityChip(tab)
-	return h.footer.class("site-footer").children(
-		h.span
-			.class("site-secure", !secure && "insecure")
-			.attr("title", title)
-			.children(Icon(h, secure ? "lock" : "unlocked"), label),
-		h.button
-			.class("site-round")
-			.attrs({ "aria-label": "More Site Controls", title: "More" })
-			.on("click", ({ x, y }) => SiteControlsMessage.ClickedMore({ x, y }))
-			.children(Icon(h, "more")),
-	)
+const isBoostFont = Schema.is(BoostFont)
+const isPermission = Schema.is(SitePermission)
+
+const viewProps = (model: SiteControlsModel) => {
+	const leaving = anchorOf(model.browser) === null
+	const browser = leaving ? model.leaving : model.browser
+	const anchor = anchorOf(browser)
+	const tab = activeTab(browser)
+	if (browser === null || anchor === null) {
+		return {
+			open: false,
+			leaving: false,
+			hasPopover: false,
+			actions: [],
+			boost: { _tag: "None" as const },
+			showExtensions: false,
+			extensions: [],
+			canAddExtension: false,
+			settings: [],
+			zoom: 100,
+			canZoomOut: false,
+			canZoomIn: false,
+			secure: true,
+			securityLabel: "",
+			securityTitle: "",
+			code: null,
+		}
+	}
+	const site = browser.site
+	if (site === null || tab === undefined) {
+		return {
+			open: true,
+			leaving,
+			hasPopover: false,
+			actions: [],
+			boost: { _tag: "None" as const },
+			showExtensions: false,
+			extensions: [],
+			canAddExtension: false,
+			settings: [],
+			zoom: 100,
+			canZoomOut: false,
+			canZoomIn: false,
+			secure: true,
+			securityLabel: "",
+			securityTitle: "",
+			code: null,
+		}
+	}
+	const copied = model.feedback === "CopiedLink"
+	const captured = model.feedback === "TookScreenshot"
+	const actions = [
+		{ id: "share", glyph: "share", label: "Share…", done: false },
+		{
+			id: "copy",
+			glyph: copied ? "check" : "link",
+			label: copied ? "Copied" : "Copy Link",
+			done: copied,
+		},
+		{
+			id: "screenshot",
+			glyph: captured ? "check" : "camera",
+			label: captured ? "Copied, and Saved to Downloads" : "Screenshot",
+			done: captured,
+		},
+		...(supports(browser, "DevTools")
+			? [{ id: "devtools", glyph: "code", label: "Developer Tools", done: false }]
+			: []),
+	]
+	const boost =
+		site.boostHost === null
+			? { _tag: "None" as const }
+			: site.boost === null
+				? { _tag: "Create" as const, host: site.boostHost }
+				: {
+						_tag: "Active" as const,
+						host: site.boost.host,
+						enabled: site.boost.enabled,
+						fonts: BOOST_FONTS.map((font) => ({
+							font,
+							label: FONT_LABELS[font],
+							chosen: font === site.boost?.font,
+						})),
+						zapped: site.boost.zaps.length,
+						codeHasContent: site.boost.css.trim() !== "" || site.boost.js.trim() !== "",
+						codeState: codeState(site.boost),
+					}
+	const settings: Array<{
+		readonly id: string
+		readonly glyph: string
+		readonly title: string
+		readonly state: string
+		readonly on: boolean
+		readonly blocked: boolean
+		readonly disabled: boolean
+		readonly role: "switch" | null
+		readonly ariaChecked: boolean | null
+		readonly ariaPressed: boolean | null
+		readonly ariaLabel: string | null
+		readonly titleAttr: string | null
+	}> = []
+	if (site.blocking !== undefined) {
+		settings.push({
+			id: "blocking",
+			glyph: "shield",
+			title: "Block trackers",
+			state: siteBlockingState(site.blocking),
+			on: site.blocking.on,
+			blocked: false,
+			disabled: false,
+			role: "switch",
+			ariaChecked: site.blocking.on,
+			ariaPressed: null,
+			ariaLabel: "Block trackers on this site",
+			titleAttr: site.blocking.on
+				? `Allow trackers on ${site.blocking.host}`
+				: `Block trackers on ${site.blocking.host}`,
+		})
+	}
+	for (const permission of SITE_PERMISSIONS) {
+		if (
+			permission !== "Apps" &&
+			(!supports(browser, "SitePermissions") ||
+				(permission === "Notifications" && !supports(browser, "WebNotifications")))
+		)
+			continue
+		const setting = site.permissions[permission]
+		settings.push({
+			id: `perm:${permission}`,
+			glyph: PERMISSION_GLYPHS[permission],
+			title: permission,
+			state: SETTING_LABELS[setting],
+			on: setting === "Allow",
+			blocked: setting === "Block",
+			disabled: site.origin === null,
+			role: null,
+			ariaChecked: null,
+			ariaPressed: null,
+			ariaLabel: null,
+			titleAttr: null,
+		})
+	}
+	if (supports(browser, "Sound")) {
+		settings.push({
+			id: "sound",
+			glyph: site.muted ? "muted" : "sound",
+			title: "Sound",
+			state: site.muted ? "Muted" : "On",
+			on: !site.muted,
+			blocked: false,
+			disabled: false,
+			role: null,
+			ariaChecked: null,
+			ariaPressed: null,
+			ariaLabel: null,
+			titleAttr: null,
+		})
+	}
+	if (site.darkMode !== null) {
+		settings.push({
+			id: "darkMode",
+			glyph: site.darkMode ? "moon" : "sun",
+			title: "Dark Mode",
+			state: darkModeLabel(site.darkModeSetting ?? "Auto", site.darkMode),
+			on: site.darkMode,
+			blocked: false,
+			disabled: false,
+			role: null,
+			ariaChecked: null,
+			ariaPressed: site.darkMode,
+			ariaLabel: null,
+			titleAttr: null,
+		})
+	}
+	const trial = browser.engineTrial
+	if (trial?.sameWindow === true && actionAvailable("ToggleSiteEngine", browser)) {
+		const webKit = trial.current === "WebKit"
+		settings.push({
+			id: "engine",
+			glyph: "switch",
+			title: "WebKit",
+			state: webKit ? "On" : "Off",
+			on: webKit,
+			blocked: false,
+			disabled: false,
+			role: null,
+			ariaChecked: null,
+			ariaPressed: webKit,
+			ariaLabel: null,
+			titleAttr: "Open this site in WebKit, which plays protected video",
+		})
+	}
+	const chip = securityChip(tab)
+	const open = openCode(model, site)
+	return {
+		open: true,
+		leaving,
+		hasPopover: true,
+		actions,
+		boost,
+		showExtensions: supports(browser, "Extensions"),
+		extensions: runnableExtensions(browser).map((ext) => ({
+			id: ext.id,
+			name: ext.name,
+			icon: ext.icon ?? null,
+			pinned: ext.pinned,
+		})),
+		canAddExtension: !privateOnScreen(browser),
+		settings,
+		zoom: site.zoom,
+		canZoomOut: site.zoom > ZOOM_MIN,
+		canZoomIn: site.zoom < ZOOM_MAX,
+		secure: chip.secure,
+		securityLabel: chip.label,
+		securityTitle: chip.title,
+		code:
+			open === null
+				? null
+				: {
+						host: open.boost.host,
+						css: open.code.css,
+						js: open.code.js,
+						changed: open.code.css !== open.code.fromCss || open.code.js !== open.code.fromJs,
+					},
+	}
 }
 
 const SiteControlsNoDeps = SiteControlsDef.make({
@@ -726,51 +611,52 @@ const SiteControlsNoDeps = SiteControlsDef.make({
 				key === "Escape" ? SiteControlsMessage.PressedEscape() : undefined,
 			),
 	],
-	view: (h, model) => {
-		const leaving = anchorOf(model.browser) === null
-		const browser = leaving ? model.leaving : model.browser
-		const anchor = anchorOf(browser)
-		const tab = activeTab(browser)
-		if (browser === null || anchor === null) return h.div.class("site-layer")
-		const open = openCode(model, browser.site)
-		return h.div.class("site-layer", leaving && NativeClass.leaving).children(
-			h.div.class(NativeClass.siteBackdrop).on("pointerdown", SiteControlsMessage.PressedOutside()),
-			browser.site !== null &&
-				tab !== undefined &&
-				h.div
-					.class(NativeClass.sitePopover)
-					.attrs({
-						role: "dialog",
-						"aria-label": "Site Controls",
-						inert: leaving ? "" : undefined,
-					})
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						open === null
-							? [
-									Actions(h, model, browser),
-									h.div
-										.class("site-scroll")
-										.children(
-											BoostSection(h, browser.site),
-											supports(browser, "Extensions") && Extensions(h, browser),
-											Settings(h, browser.site, browser),
-										),
-									Footer(h, tab),
-								]
-							: CodeEditor(h, open.boost, open.code),
-					),
-		)
-	},
+	view: (h, model) =>
+		h
+			.extension(SiteControlsOverlay, viewProps(model))
+			.on("dismiss", () => SiteControlsMessage.PressedOutside())
+			.on("action", ({ id, x, y }) =>
+				id === "share"
+					? SiteControlsMessage.ClickedShare({ x, y })
+					: id === "copy"
+						? SiteControlsMessage.ClickedCopyLink()
+						: id === "screenshot"
+							? SiteControlsMessage.ClickedScreenshot()
+							: SiteControlsMessage.ClickedDeveloperTools(),
+			)
+			.on("clickExtension", ({ id }) => SiteControlsMessage.ClickedExtension({ id }))
+			.on("pinExtension", ({ id }) => SiteControlsMessage.ClickedPinExtension({ id }))
+			.on("addExtension", () => SiteControlsMessage.ClickedAddExtension())
+			.on("setting", ({ id }) => {
+				if (id === "blocking") return SiteControlsMessage.ClickedSiteBlocking()
+				if (id === "sound") return SiteControlsMessage.ClickedSound()
+				if (id === "darkMode") return SiteControlsMessage.ClickedDarkMode()
+				if (id === "engine") return SiteControlsMessage.ClickedEngine()
+				const name = id.slice("perm:".length)
+				return isPermission(name)
+					? SiteControlsMessage.ClickedPermission({ permission: name })
+					: SiteControlsMessage.ClickedSound()
+			})
+			.on("zoomOut", () => SiteControlsMessage.ClickedZoomOut())
+			.on("zoomIn", () => SiteControlsMessage.ClickedZoomIn())
+			.on("more", ({ x, y }) => SiteControlsMessage.ClickedMore({ x, y }))
+			.on("createBoost", () => SiteControlsMessage.ClickedCreateBoost())
+			.on("toggleBoost", () => SiteControlsMessage.ClickedBoostSwitch())
+			.on("pickBoostFont", ({ font }) =>
+				isBoostFont(font)
+					? SiteControlsMessage.ClickedBoostFont({ font })
+					: SiteControlsMessage.ClickedBoostSwitch(),
+			)
+			.on("zap", () => SiteControlsMessage.ClickedZap())
+			.on("restoreZapped", () => SiteControlsMessage.ClickedRestoreZapped())
+			.on("editCode", () => SiteControlsMessage.ClickedEditCode())
+			.on("updateCss", ({ value }) => SiteControlsMessage.UpdatedBoostCss({ value }))
+			.on("updateJs", ({ value }) => SiteControlsMessage.UpdatedBoostJs({ value }))
+			.on("saveCode", () => SiteControlsMessage.ClickedSaveCode())
+			.on("closeCode", () => SiteControlsMessage.ClickedCloseCode())
+			.on("deleteBoost", () => SiteControlsMessage.ClickedDeleteBoost()),
 })
 
 export const SiteControls = SiteControlsNoDeps.pipe(
-	Component.provide(
-		Layer.mergeAll(
-			WaitAfterFeedback.layer,
-			WaitForExit.layer,
-
-			SendShellCommand.layer,
-		),
-	),
+	Component.provide(Layer.mergeAll(WaitAfterFeedback.layer, WaitForExit.layer, SendShellCommand.layer)),
 )

@@ -10,21 +10,20 @@
  * layer, until Rune has animated it away (`SITE_EXIT_MS`), then tells the shell.
  */
 import { BrowserState, hasOverlay, ShellCommand, type SignInPrompt, SignInId } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
 import { finishExit, silent, SITE_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { addressAnchor } from "./top-bar.ts"
-import { NativeClass } from "./native-contract.ts"
 
 const SignInMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 	PressedOutside: {},
 	PressedEscape: {},
-	TypedUsername: { value: Schema.String },
-	TypedPassword: { value: Schema.String },
+	TypedUsername: TextField.ChangePayload.fields,
+	TypedPassword: TextField.ChangePayload.fields,
 	PressedEnter: {},
 	ClickedSignIn: {},
 	ClickedCancel: {},
@@ -37,16 +36,16 @@ const SignInModel = Schema.Struct({
 	leaving: Schema.NullOr(BrowserState),
 	/** The request what is typed is for: a new one starts from empty fields. */
 	typedFor: Schema.NullOr(SignInId),
-	username: Schema.String,
-	password: Schema.String,
+	username: TextField.State,
+	password: TextField.State,
 })
 type SignInModel = typeof SignInModel.Type
 
-const SignInDef = Html.component({ name: "SignIn", model: SignInModel, message: SignInMessage })
+const SignInDef = UI.core({ name: "SignIn", model: SignInModel, message: SignInMessage })
 
 type H = Component.Helper<typeof SignInDef>
 
-const UsernameInput = Html.ref("SignIn.username", "input")
+const UsernameField = Renderer.ref("SignIn.username")
 
 /** The request the prompt asks about while it is open. */
 const signInOf = (browser: BrowserState | null): SignInPrompt | null =>
@@ -56,64 +55,48 @@ const signInOf = (browser: BrowserState | null): SignInPrompt | null =>
 const reply = (model: SignInModel, signIn: boolean) => {
 	const request = signInOf(model.browser)
 	if (request === null) return null
-	const credentials = signIn ? { username: model.username, password: model.password } : null
+	const credentials = signIn ? { username: model.username.text, password: model.password.text } : null
 	return send(ShellCommand.cases.AnswerSignIn.make({ id: request.id, credentials }))
 }
 
 const Card = (h: H, request: SignInPrompt, model: SignInModel) =>
-	h.div.children(
-		h.p
-			.class("prompt-text")
-			.children(
-				request.proxy ? "The proxy " : "",
-				h.strong.children(request.host),
-				" asks you to sign in",
-			),
-		request.realm !== "" && h.p.class("prompt-frame").children(`“${request.realm}”`),
-		h.div.class("sign-in-fields").children(
-			h.input
-				.ref(UsernameInput)
-				.class("sign-in-field")
-				.attrs({
-					type: "text",
-					"aria-label": "Username",
-					placeholder: "Username",
-					spellcheck: "false",
-					autocomplete: "username",
-					autocapitalize: "off",
-				})
-				.value(model.username)
-				.on("input", ({ value }) => SignInMessage.TypedUsername({ value }))
-				.on("keydown", ({ key, composing }) =>
-					key === "Enter" && !composing ? SignInMessage.PressedEnter() : undefined,
-				),
-			h.input
-				.class("sign-in-field")
-				.attrs({
-					type: "password",
-					"aria-label": "Password",
-					placeholder: "Password",
-					autocomplete: "current-password",
-				})
-				.value(model.password)
-				.on("input", ({ value }) => SignInMessage.TypedPassword({ value }))
-				.on("keydown", ({ key, composing }) =>
-					key === "Enter" && !composing ? SignInMessage.PressedEnter() : undefined,
-				),
+	h.stack.children(
+		h.text.children(
+			request.proxy ? "The proxy " : "",
+			h.text.strong().children(request.host),
+			" asks you to sign in",
 		),
-		h.div
-			.class("prompt-buttons", "two")
-			.children(
-				h.button.class("prompt-button").on("click", SignInMessage.ClickedCancel()).children("Cancel"),
-				h.button
-					.class("prompt-button", NativeClass.primary)
-					.on("click", SignInMessage.ClickedSignIn())
-					.children("Sign In"),
-			),
+		request.realm !== "" && h.text.tone("muted").children(`“${request.realm}”`),
+		h.stack.children(
+			h.textField
+				.ref(UsernameField)
+				.label("Username")
+				.placeholder("Username")
+				.value(model.username)
+				.on("change", SignInMessage.TypedUsername)
+				.on("submit", () => SignInMessage.PressedEnter()),
+			h.textField
+				.label("Password")
+				.placeholder("Password")
+				.secret()
+				.value(model.password)
+				.on("change", SignInMessage.TypedPassword)
+				.on("submit", () => SignInMessage.PressedEnter()),
+		),
+		h.grid.children(
+			h.button.variant("secondary").label("Cancel").on("press", SignInMessage.ClickedCancel()),
+			h.button.variant("primary").label("Sign In").on("press", SignInMessage.ClickedSignIn()),
+		),
 	)
 
 const SignInNoDeps = SignInDef.make({
-	init: () => ({ browser: null, leaving: null, typedFor: null, username: "", password: "" }),
+	init: () => ({
+		browser: null,
+		leaving: null,
+		typedFor: null,
+		username: TextField.empty,
+		password: TextField.empty,
+	}),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			const request = signInOf(state)
@@ -123,14 +106,21 @@ const SignInNoDeps = SignInDef.make({
 				return request.id === $.model.typedFor
 					? opened
 					: opened
-							.evolve({ typedFor: request.id, username: "", password: "" })
-							.run(HtmlCommand.focus(UsernameInput, silent))
+							.evolve({
+								typedFor: request.id,
+								username: TextField.set($.model.username, ""),
+								password: TextField.set($.model.password, ""),
+							})
+							.run(TesseraCommand.focus(UsernameField, silent))
 			}
 			return signInOf($.model.browser) === null
 				? $.evolve({ browser: state })
-				: $.evolve({ browser: state, leaving: $.model.browser, username: "", password: "" }).run(
-						waitForExit(SITE_EXIT_MS, SignInMessage.CompletedWaitForExit()),
-					)
+				: $.evolve({
+						browser: state,
+						leaving: $.model.browser,
+						username: TextField.set($.model.username, ""),
+						password: TextField.set($.model.password, ""),
+					}).run(waitForExit(SITE_EXIT_MS, SignInMessage.CompletedWaitForExit()))
 		},
 		PressedOutside: ($) => {
 			const cancel = reply($.model, false)
@@ -146,8 +136,8 @@ const SignInNoDeps = SignInDef.make({
 			const cancel = reply($.model, false)
 			return cancel === null ? $.model : $.run(cancel)
 		},
-		TypedUsername: ($, { value }) => $.evolve({ username: value }),
-		TypedPassword: ($, { value }) => $.evolve({ password: value }),
+		TypedUsername: ($, edit) => $.evolve({ username: TextField.changed($.model.username, edit) }),
+		TypedPassword: ($, edit) => $.evolve({ password: TextField.changed($.model.password, edit) }),
 		PressedEnter: ($) => {
 			const signIn = reply($.model, true)
 			return signIn === null ? $.model : $.run(signIn)
@@ -172,29 +162,16 @@ const SignInNoDeps = SignInDef.make({
 			),
 	],
 	view: (h, model) => {
-		const leaving = signInOf(model.browser) === null
-		const browser = leaving ? model.leaving : model.browser
+		const open = signInOf(model.browser) !== null
+		const browser = open ? model.browser : model.leaving
 		const request = signInOf(browser)
-		if (browser === null || request === null) return h.div.class("site-layer")
-		// It hangs from the address, where the site's name is.
-		const anchor = addressAnchor(browser, globalThis.innerWidth)
-		return h.div
-			.class(
-				"site-layer",
-				"prompt-layer",
-				leaving && NativeClass.leaving,
-				anchor.detached && "detached",
-			)
-			.children(
-				h.div.class(NativeClass.siteBackdrop).on("pointerdown", SignInMessage.PressedOutside()),
-				h.div
-					.class(NativeClass.sitePopover, "prompt-popover")
-					.attrs({ role: "dialog", "aria-label": "Sign In" })
-					.children(
-						h.span.class("site-arrow").attr("aria-hidden", "true"),
-						Card(h, request, model),
-					),
-			)
+		if (browser === null || request === null) return h.stack
+		return h.popover
+			.open(open)
+			.width("regular")
+			.title("Sign In")
+			.on("dismiss", () => SignInMessage.PressedOutside())
+			.children(Card(h, request, model))
 	},
 })
 

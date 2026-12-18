@@ -11,34 +11,37 @@ import {
 	ProfileId,
 	ShellCommand,
 } from "@bark/protocol"
-import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { Schema } from "effect"
-import { Icon, ProfileMark } from "../Icon.ts"
+import { Component, Renderer, UiSchema } from "@effect/ui"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
+import { Option, Schema } from "effect"
 import { isMac, shortcutText } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
 import { SyncSettings } from "../SyncSettings.ts"
-import { ActionButton as ActionButtonOf, Group, Page } from "./parts.ts"
+import { ProfileMarkExt } from "../tessera/extensions.ts"
+import { TsActionButton, TsGroup, TsPage } from "./ts-parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
-import { settingsPart } from "./part.ts"
 
 const ProfilesMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
 	ClickedAction: { id: ActionId },
 	ClickedProfile: { id: ProfileId },
-	ClickedProfileMore: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
-	UpdatedProfileName: { id: ProfileId, value: Schema.String },
+	ClickedProfileMore: { id: ProfileId },
+	CompletedMeasureMore: { id: ProfileId, x: Schema.Finite, y: Schema.Finite },
+	ChangedProfileName: { ...TextField.ChangePayload.fields, id: ProfileId },
 	PressedProfileNameEnter: {},
 	BlurredProfileName: {},
 })
 
 const ProfilesModel = Schema.Struct({
 	/** A profile's name as it is being typed, saved on Enter or when the field is left. */
-	nameDraft: Schema.NullOr(Schema.Struct({ id: ProfileId, name: Schema.String })),
+	nameDraft: Schema.NullOr(Schema.Struct({ id: ProfileId, field: TextField.State })),
+	/** Highest seen field revision and edit counter so Escape/save resets the field cleanly. */
+	resetRev: Schema.Finite,
+	resetEdit: Schema.Finite,
 })
 type ProfilesModel = typeof ProfilesModel.Type
 
-const ProfilesDef = Html.component({
+const ProfilesDef = UI.core({
 	name: "ProfilesSettings",
 	props: BrowserState,
 	model: ProfilesModel,
@@ -48,9 +51,11 @@ const ProfilesDef = Html.component({
 type H = Component.Helper<typeof ProfilesDef>
 type Up = Component.Update<ProfilesModel, typeof ProfilesMessage.Type, typeof DraftEvents.Type, BrowserState>
 
+const MoreButton = Renderer.ref("Profiles.more")
+
 /** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
 const ActionButton = (h: H, browser: BrowserState, id: ActionId, label?: string, primary = false) =>
-	ActionButtonOf(h, browser, id, (id) => ProfilesMessage.ClickedAction({ id }), label, primary)
+	TsActionButton(h, browser, id, (id) => ProfilesMessage.ClickedAction({ id }), label, primary)
 
 /** Escape puts a name being typed back. */
 const putBackOf = (model: ProfilesModel): PutBack => (model.nameDraft === null ? "Nothing" : "Always")
@@ -67,118 +72,159 @@ const evolve = ($: Up, patch: Partial<ProfilesModel>) => {
 const saveName = (model: ProfilesModel) =>
 	model.nameDraft === null
 		? null
-		: send(ShellCommand.cases.RenameProfile.make({ id: model.nameDraft.id, name: model.nameDraft.name }))
+		: send(
+				ShellCommand.cases.RenameProfile.make({
+					id: model.nameDraft.id,
+					name: model.nameDraft.field.text,
+				}),
+			)
 
 /** The typed name saved, if one was typed, and the draft let go. */
 const saved = ($: Up) => {
 	const save = saveName($.model)
-	return save === null ? $.model : evolve($, { nameDraft: null }).run(save)
+	return save === null
+		? $.model
+		: evolve($, {
+				nameDraft: null,
+				resetRev: Math.max($.model.resetRev, $.model.nameDraft?.field.rev ?? 0),
+				resetEdit: $.model.resetEdit + 1,
+			}).run(save)
 }
 
-const ProfileRow = (h: H, profile: Profile, browser: BrowserState, draft: ProfilesModel["nameDraft"]) => {
+const ProfileRow = (h: H, profile: Profile, browser: BrowserState, model: ProfilesModel) => {
 	const active = profile.id === browser.activeProfileId
 	const theme = browser.themes.find((each) => each.id === profile.themeId)
-	const name = draft !== null && draft.id === profile.id ? draft.name : profile.name
-	return h.div.attrs(settingsPart("settings-row", { active })).children(
-		h.span
-			.attrs(settingsPart("settings-profile-icon"))
-			.attr("data-theme", profile.themeId)
-			.children(ProfileMark(h, profile)),
-		h.div.attrs(settingsPart("settings-row-text")).children(
-			h.input
-				.attrs(settingsPart("settings-profile-name"))
-				.attrs({
-					type: "text",
-					"aria-label": `Name of ${profile.name}`,
-					spellcheck: "false",
-					autocomplete: "off",
-				})
-				// The Private profile is always called Private.
-				.prop("readOnly", profile.private)
-				.value(name)
-				.on("input", ({ value }) => ProfilesMessage.UpdatedProfileName({ id: profile.id, value }))
-				// Escape is the sheet's (`PressedEscape`): taken here too, the same press would put the
-				// name back and then, with no name left to put back, close the sheet.
-				.on("keydown", ({ key, composing }) =>
-					composing || key !== "Enter" ? undefined : ProfilesMessage.PressedProfileNameEnter(),
-				)
-				.on("blur", ProfilesMessage.BlurredProfileName()),
-			h.span
-				.attrs(settingsPart("settings-row-detail"))
-				.children(
-					(profile.private
-						? ["Cleared when you close this profile or quit Bark"]
-						: [theme?.name ?? "", profile.id === DEFAULT_PROFILE_ID ? "Default profile" : ""]
-					)
-						.filter((part) => part !== "")
-						.join(" · "),
-				),
-		),
-		h.div.attrs(settingsPart("settings-row-control")).children(
-			active
-				? h.span.attrs(settingsPart("settings-status")).children(Icon(h, "check"), "Active")
-				: h.button
-						.attrs(settingsPart("settings-button"))
-						.on("click", ProfilesMessage.ClickedProfile({ id: profile.id }))
-						.children("Switch"),
-			h.button
-				.attrs(settingsPart("settings-icon-button"))
-				.attrs({
-					"aria-label": `More for ${profile.name}`,
-					title: profile.private ? "Close Private Profile" : "Icon, colour and delete",
-				})
-				.on("click", ({ x, y }) => ProfilesMessage.ClickedProfileMore({ id: profile.id, x, y }))
-				.children(Icon(h, "more")),
-		),
+	const fieldState: TextField.State =
+		model.nameDraft !== null && model.nameDraft.id === profile.id
+			? model.nameDraft.field
+			: { text: profile.name, rev: model.resetRev, edit: model.resetEdit }
+	const detail = (
+		profile.private
+			? ["Cleared when you close this profile or quit Bark"]
+			: [theme?.name ?? "", profile.id === DEFAULT_PROFILE_ID ? "Default profile" : ""]
 	)
+		.filter((part) => part !== "")
+		.join(" · ")
+	return h.stack
+		.key(profile.id)
+		.axis("horizontal")
+		.align("center")
+		.children(
+			h.extension(ProfileMarkExt, {
+				icon: profile.icon,
+				private: profile.private,
+				themeId: profile.themeId,
+			}),
+			h.stack.density("tight").children(
+				h.textField
+					.label(`Name of ${profile.name}`)
+					.readOnly(profile.private)
+					.value(fieldState)
+					.on("change", (edit) => ProfilesMessage.ChangedProfileName({ ...edit, id: profile.id }))
+					.on("submit", () => ProfilesMessage.PressedProfileNameEnter())
+					.on("blur", () => ProfilesMessage.BlurredProfileName()),
+				h.text.tone("muted").children(detail),
+			),
+			h.stack
+				.axis("horizontal")
+				.align("center")
+				.children(
+					active
+						? h.badge.icon("check").label("Active")
+						: h.button
+								.variant("secondary")
+								.label("Switch")
+								.on("press", () => ProfilesMessage.ClickedProfile({ id: profile.id })),
+					h.button
+						.ref(MoreButton.at(profile.id))
+						.variant("ghost")
+						.icon("dots")
+						.iconOnly()
+						.label(`More for ${profile.name}`)
+						.on("press", () => ProfilesMessage.ClickedProfileMore({ id: profile.id })),
+				),
+		)
 }
 
 const Profiles = (h: H, browser: BrowserState, model: ProfilesModel) => {
 	const mac = isMac(browser)
 	return [
-		h.p
-			.attrs(settingsPart("settings-intro"))
+		h.text
+			.tone("muted")
 			.children(
 				`Each profile keeps its own tabs, history, sign-ins and extensions. Swipe the sidebar or press ${shortcutText("⌃1", mac)}–${shortcutText("⌃9", mac)} to switch.`,
 			),
-		Group(
+		TsGroup(
 			h,
 			null,
-			browser.profiles.map((profile) => ProfileRow(h, profile, browser, model.nameDraft)),
+			browser.profiles.map((profile) => ProfileRow(h, profile, browser, model)),
 		),
-		h.div
-			.attrs(settingsPart("settings-group-foot"))
-			.children(ActionButton(h, browser, "NewProfile", "New profile", true)),
-		browser.sync && SyncSettings(h, { key: browser.activeProfileId, props: browser.sync }),
+		h.stack
+			.axis("horizontal")
+			.align("end")
+			.children(h.spacer, ActionButton(h, browser, "NewProfile", "New profile", true)),
+		browser.sync != null && SyncSettings(h, { key: browser.activeProfileId, props: browser.sync }),
 	]
 }
 
 export const ProfilesSettings = ProfilesDef.make({
-	init: () => ({ nameDraft: null }),
+	init: () => ({ nameDraft: null, resetRev: 0, resetEdit: 0 }),
 	update: {
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
-				OpenedSheet: () => evolve($, { nameDraft: null }),
+				OpenedSheet: () =>
+					evolve($, {
+						nameDraft: null,
+						resetRev: Math.max($.model.resetRev, $.model.nameDraft?.field.rev ?? 0),
+						resetEdit: $.model.resetEdit + 1,
+					}),
 				// A name still being typed is kept, as leaving its field would.
 				ClosedSheet: () => saved($),
 				SwitchedProfile: () => $.model,
 				ReceivedExtensions: () => $.model,
 				// Escape in a name being typed puts the name back first; a second one closes the sheet.
-				PressedEscape: ({ page }) => (page === "Profiles" ? evolve($, { nameDraft: null }) : $.model),
+				PressedEscape: ({ page }) =>
+					page === "Profiles"
+						? evolve($, {
+								nameDraft: null,
+								resetRev: Math.max($.model.resetRev, $.model.nameDraft?.field.rev ?? 0),
+								resetEdit: $.model.resetEdit + 1,
+							})
+						: $.model,
 			}),
 		ClickedAction: ($, { id }) => $.run(runAction(id)),
 		ClickedProfile: ($, { id }) => $.run(send(ShellCommand.cases.SelectProfile.make({ id }))),
-		ClickedProfileMore: ($, { id, x, y }) =>
-			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x: Math.round(x), y: Math.round(y) }))),
-		UpdatedProfileName: ($, { id, value }) => {
+		ClickedProfileMore: ($, { id }) =>
+			$.run(
+				TesseraCommand.measure(MoreButton.at(id), (rect) =>
+					ProfilesMessage.CompletedMeasureMore({
+						id,
+						...Option.match(rect, {
+							onNone: () => ({ x: 0, y: 0 }),
+							onSome: ({ x, y, width, height }) => ({
+								x: Math.round(x + width / 2),
+								y: Math.round(y + height / 2),
+							}),
+						}),
+					}),
+				),
+			),
+		CompletedMeasureMore: ($, { id, x, y }) =>
+			$.run(send(ShellCommand.cases.ShowProfileMenu.make({ id, x, y }))),
+		ChangedProfileName: ($, { id, ...edit }) => {
 			// Typing in another profile's field first keeps what was typed in the last one.
 			const save = $.model.nameDraft !== null && $.model.nameDraft.id !== id ? saveName($.model) : null
-			const next = evolve($, { nameDraft: { id, name: value } })
+			const current: TextField.State =
+				$.model.nameDraft !== null && $.model.nameDraft.id === id
+					? $.model.nameDraft.field
+					: { text: "", rev: $.model.resetRev, edit: $.model.resetEdit }
+			const field = TextField.changed(current, edit)
+			const next = evolve($, { nameDraft: { id, field } })
 			return save === null ? next : next.run(save)
 		},
 		PressedProfileNameEnter: saved,
 		BlurredProfileName: saved,
 	},
 	subscriptions: () => [sheetSignals((signal) => ProfilesMessage.Signaled({ signal }))],
-	view: (h, model) => Page(h).children(Profiles(h, h.props, model)),
+	view: (h, model) => TsPage(h).children(Profiles(h, h.props, model)),
 }).pipe(Component.provide(SendShellCommand.layer))

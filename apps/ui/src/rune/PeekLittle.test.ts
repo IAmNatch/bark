@@ -42,26 +42,35 @@ it("draws Peek's card at its frame with the title and the address on one line", 
 	try {
 		await waitFor(() => expect(doc.find("peek-card")).toBeDefined())
 		const drawn = (name: string) => projected(patches).get(doc.find(name)!)!.attrs
+		const childrenOf = (id: number) => {
+			const items = projected(patches)
+			return (items.get(id)?.children ?? []).map((child) => items.get(child)!)
+		}
+		const cardId = doc.find("peek-card")!
 		expect(drawn("peek-card")).toMatchObject({ left: "150", top: "40", width: "700", height: "620" })
 		// `.peek-card`: 12, where the palette's own sheets are rounder.
 		expect(drawn("peek-card")).toMatchObject({ radius: "12", fill: "ink-palette", shadow: "palette" })
+		const header = childrenOf(cardId)[0]!
+		const heading = childrenOf(header.id)[0]!
+		const title = () => childrenOf(heading.id)[0]!
+		const address = childrenOf(heading.id)[1]!
 		// The shell lays the page under a header this tall, so the header is exactly that.
-		expect(drawn("peek-header")).toMatchObject({
+		expect(header.attrs).toMatchObject({
 			height: String(PEEK_HEADER_HEIGHT),
 			"padding-left": "14",
 		})
-		expect(drawn("peek-heading")).toMatchObject({ axis: "row", gap: "8", clip: "1" })
+		expect(heading.attrs).toMatchObject({ axis: "row", gap: "8", clip: "1" })
 		// The title is what gives way: the address says whose page it is and stays whole.
-		expect(drawn("peek-title")).toMatchObject({ weight: "600", shrink: "1", clip: "1" })
-		expect(drawn("peek-title").opacity).toBeUndefined()
-		expect(drawn("peek-address")).toMatchObject({ color: "ink-muted" })
-		expect(drawn("peek-address").shrink).toBeUndefined()
+		expect(title().attrs).toMatchObject({ weight: "600", shrink: "1", clip: "1" })
+		expect(title().attrs.opacity).toBeUndefined()
+		expect(address.attrs).toMatchObject({ color: "ink-muted" })
+		expect(address.attrs.shrink).toBeUndefined()
 		// Under the pointer the field gives way to the theme's hover fill; nothing is laid over it.
 		expect(drawn("peek-open")).toMatchObject({ height: "28", fill: "ink-field", hoverFill: "ink-hover" })
 		expect(drawn("peek-open").hover).toBeUndefined()
 
 		state(peeking(true))
-		await waitFor(() => expect(drawn("peek-title").opacity).toBe("0.6"))
+		await waitFor(() => expect(title().attrs.opacity).toBe("0.6"))
 	} finally {
 		doc.dispose()
 	}

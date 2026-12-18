@@ -39,24 +39,22 @@ import {
 	supports,
 	takesWords,
 } from "@bark/protocol"
-import { Component, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Component, UiSchema } from "@effect/ui"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Match, Schema } from "effect"
-import { Icon } from "../Icon.ts"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { Shortcut } from "../SheetControls.ts"
-import {
-	ActionButton as ActionButtonOf,
-	activeProfileOf,
-	Group,
-	Page,
-	Row,
-	Segmented,
-	Switch,
-} from "./parts.ts"
 import { DraftEvents, type PutBack, SheetSignal, sheetSignals } from "./signals.ts"
-import { settingsPart } from "./part.ts"
+import {
+	activeProfileOf,
+	TsActionButton,
+	TsGroup,
+	TsPage,
+	TsRow,
+	TsSegmented,
+	TsShortcut,
+	TsSwitch,
+} from "./ts-parts.ts"
 
 const GeneralMessage = UiSchema.TaggedEnum({
 	Signaled: { signal: SheetSignal },
@@ -69,10 +67,14 @@ const GeneralMessage = UiSchema.TaggedEnum({
 	ClickedShareFavorites: { enabled: Schema.Boolean },
 	ClickedWindowButtonsShown: { shown: Schema.Boolean },
 	ChangedSearchEngine: { name: Schema.String },
-	UpdatedSearchTemplate: { value: Schema.String },
-	UpdatedKeywordDraft: { field: Schema.Literals(["name", "keyword", "template"]), value: Schema.String },
+	UpdatedSearchTemplate: { value: Schema.String, rev: Schema.Int },
+	UpdatedKeywordDraft: {
+		field: Schema.Literals(["name", "keyword", "template"]),
+		value: Schema.String,
+		rev: Schema.Int,
+	},
 	ClickedAddKeyword: {},
-	UpdatedRouteText: { value: Schema.String },
+	UpdatedRouteText: { value: Schema.String, rev: Schema.Int },
 	ClickedRouteMatch: { match: LinkRouteMatch },
 	ClickedRouteDestination: { to: Schema.String },
 	/** `to`: where the route opens, as the row shows it: a profile picked and since gone is the most recent. */
@@ -88,17 +90,23 @@ const GeneralMessage = UiSchema.TaggedEnum({
 const GeneralModel = Schema.Struct({
 	/** A custom search's template as it is being typed, saved with Return or Save; `null` while not. */
 	searchDraft: Schema.NullOr(Schema.String),
+	searchRev: Schema.Int,
+	searchEdit: Schema.Int,
 	/** A site search or shortcut being added, by its name, keyword and address. */
 	keywordDraft: Schema.Struct({ name: Schema.String, keyword: Schema.String, template: Schema.String }),
+	keywordRev: Schema.Struct({ name: Schema.Int, keyword: Schema.Int, template: Schema.Int }),
+	keywordEdit: Schema.Int,
 	/**
 	 * An Air Traffic Control route being added: how it matches, its text, and where it sends a link (`to`:
 	 * `MostRecent`, `LittleArc` or a profile's id).
 	 */
 	routeDraft: Schema.Struct({ match: LinkRouteMatch, text: Schema.String, to: Schema.String }),
+	routeRev: Schema.Int,
+	routeEdit: Schema.Int,
 })
 type GeneralModel = typeof GeneralModel.Type
 
-const GeneralDef = Html.component({
+const GeneralDef = UI.core({
 	name: "GeneralSettings",
 	props: BrowserState,
 	model: GeneralModel,
@@ -106,12 +114,12 @@ const GeneralDef = Html.component({
 	events: DraftEvents,
 })
 type H = Component.Helper<typeof GeneralDef>
-type Child = View.Input<typeof GeneralMessage.Type>
+type Child = UI.NoTextInput<typeof GeneralMessage.Type>
 type Up = Component.Update<GeneralModel, typeof GeneralMessage.Type, typeof DraftEvents.Type, BrowserState>
 
 /** A button that runs one of the browser's actions, dimmed while the action can do nothing. */
 const ActionButton = (h: H, browser: BrowserState, id: ActionId, label?: string, primary = false) =>
-	ActionButtonOf(h, browser, id, (id) => GeneralMessage.ClickedAction({ id }), label, primary)
+	TsActionButton(h, browser, id, (id) => GeneralMessage.ClickedAction({ id }), label, primary)
 
 /** Escape puts a custom template being typed back, wherever the sheet is. */
 const putBackOf = (model: GeneralModel): PutBack => (model.searchDraft === null ? "Nothing" : "Always")
@@ -146,69 +154,58 @@ const saveTemplate = (model: GeneralModel) =>
 				}),
 			)
 
+const fieldState = (text: string, rev: number, edit: number) => TextField.State.make({ text, rev, edit })
+
 /** Where the address field and the palette search what is not an address, and a template of one's own. */
-const SearchRows = (h: H, browser: BrowserState, model: GeneralModel) => {
+const SearchRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child> => {
 	const chosen = model.searchDraft === null ? browser.searchEngine._tag : "Custom"
 	const template = customTemplateOf(browser, model)
 	const valid = isSearchTemplate(template)
 	const saved =
 		SearchEngine.guards.Custom(browser.searchEngine) && browser.searchEngine.template === template.trim()
 	return [
-		Row(
+		TsRow(
 			h,
 			"Search engine",
 			"Used in the address bar and command palette.",
 			h.select
-				.attrs(settingsPart("settings-select"))
-				.attr("aria-label", "Search engine")
+				.label("Search engine")
+				.options(ENGINE_CHOICES.map(({ name, label }) => ({ value: name, label })))
 				.value(chosen)
-				.on("change", ({ value }) => GeneralMessage.ChangedSearchEngine({ name: value }))
-				.children(
-					ENGINE_CHOICES.map(({ name, label }) =>
-						h.option
-							.attr("value", name)
-							.selected(name === chosen)
-							.children(label),
-					),
-				),
+				.on("change", ({ value }) => GeneralMessage.ChangedSearchEngine({ name: value })),
 		),
 		chosen === "Custom" &&
-			h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
-				h.label.attrs(settingsPart("settings-store-field")).children(
-					Icon(h, "search"),
-					h.input
-						.attrs({
-							type: "text",
-							"aria-label": "Custom search address",
-							placeholder: "https://example.com/search?q=%s",
-							spellcheck: "false",
-							autocomplete: "off",
-						})
-						.value(template)
-						.on("input", ({ value }) => GeneralMessage.UpdatedSearchTemplate({ value }))
-						.on("keydown", ({ key, composing }) =>
-							key === "Enter" && !composing
-								? GeneralMessage.ClickedSaveSearchTemplate()
-								: undefined,
-						),
-					h.button
-						.attrs(settingsPart("settings-button", { primary: true }))
-						.disabled(!valid || saved)
-						.on("click", GeneralMessage.ClickedSaveSearchTemplate())
-						.children(saved ? "Saved" : "Save"),
-				),
+			h.stack.density("tight").children(
+				h.stack
+					.axis("horizontal")
+					.align("center")
+					.children(
+						h.icon.name("search"),
+						h.textField
+							.label("Custom search address")
+							.placeholder("https://example.com/search?q=%s")
+							.value(fieldState(template, model.searchRev, model.searchEdit))
+							.on("change", ({ value, rev }) =>
+								GeneralMessage.UpdatedSearchTemplate({ value, rev }),
+							)
+							.on("submit", () => GeneralMessage.ClickedSaveSearchTemplate()),
+						h.button
+							.variant("primary")
+							.disabled(!valid || saved)
+							.label(saved ? "Saved" : "Save")
+							.on("press", GeneralMessage.ClickedSaveSearchTemplate()),
+					),
 				template.trim() !== "" &&
 					!valid &&
-					h.p
-						.attrs(settingsPart("settings-store-note", { "tone-error": true }))
-						.attr("role", "status")
-						.children("Use an http or https address with %s where the search goes."),
+					h.banner
+						.tone("danger")
+						.description("Use an http or https address with %s where the search goes."),
 			),
 	]
 }
 
 const EMPTY_KEYWORD = { name: "", keyword: "", template: "" }
-
+const ZERO_KEYWORD_REV = { name: 0, keyword: 0, template: 0 }
 const EMPTY_ROUTE = { match: "Contains" as const, text: "", to: "MostRecent" }
 
 /** A route's destination as the draft names it: `MostRecent`, `LittleArc`, or a profile's id. */
@@ -255,36 +252,34 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 	]
 	// Keyed by route, so a row moved up or down keeps the button that moved it focused.
 	const routeRow = (route: LinkRoute, index: number) =>
-		Row(
+		TsRow(
 			h,
 			`${linkRouteMatchLabel(route.match)} “${route.text}”`,
 			`Opens in ${destinationName(browser, route.destination)}`,
-			[
-				h.button
-					.attrs(settingsPart("settings-icon-button"))
-					.disabled(index === 0)
-					.attrs({ "aria-label": `Move ${route.text} up`, title: "Move up" })
-					.on("click", GeneralMessage.ClickedMoveRoute({ id: route.id, up: true }))
-					.children(Icon(h, "chevron-up")),
-				h.button
-					.attrs(settingsPart("settings-icon-button"))
-					.disabled(index === routes.length - 1)
-					.attrs({ "aria-label": `Move ${route.text} down`, title: "Move down" })
-					.on("click", GeneralMessage.ClickedMoveRoute({ id: route.id, up: false }))
-					.children(Icon(h, "chevron-down")),
-				h.button
-					.attrs(settingsPart("settings-button"))
-					.attr("aria-label", `Remove ${route.text}`)
-					.on("click", GeneralMessage.ClickedRemoveRoute({ id: route.id }))
-					.children("Remove"),
-			],
+			h.button
+				.iconOnly()
+				.icon("arrow-up")
+				.label(`Move ${route.text} up`)
+				.disabled(index === 0)
+				.on("press", GeneralMessage.ClickedMoveRoute({ id: route.id, up: true })),
+			h.button
+				.iconOnly()
+				.icon("chevron-down")
+				.label(`Move ${route.text} down`)
+				.disabled(index === routes.length - 1)
+				.on("press", GeneralMessage.ClickedMoveRoute({ id: route.id, up: false })),
+			h.button
+				.variant("secondary")
+				.label(`Remove ${route.text}`)
+				.detail("Remove")
+				.on("press", GeneralMessage.ClickedRemoveRoute({ id: route.id })),
 		).key(`route-${route.id}`)
 	return [
-		Row(
+		TsRow(
 			h,
 			"Links from other apps open in",
 			"Unless a route below says otherwise.",
-			Segmented(
+			TsSegmented(
 				h,
 				"Links from other apps open in",
 				[
@@ -296,42 +291,37 @@ const LinkRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Child
 			),
 		),
 		...routes.map(routeRow),
-		h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
-			Segmented(
+		h.stack.density("tight").children(
+			TsSegmented(
 				h,
 				"New route matches",
 				LinkRouteMatch.literals.map((match) => ({ value: match, label: linkRouteMatchLabel(match) })),
 				draft.match,
 				(match) => GeneralMessage.ClickedRouteMatch({ match }),
 			),
-			h.div.attrs(settingsPart("settings-store-field")).children(
-				Icon(h, "link"),
-				h.input
-					.attrs({
-						type: "text",
-						"aria-label": "New route address",
-						placeholder: "meet.google.com",
-						spellcheck: "false",
-						autocomplete: "off",
-					})
-					.value(draft.text)
-					.on("input", ({ value }) => GeneralMessage.UpdatedRouteText({ value }))
-					.on("keydown", ({ key, composing }) =>
-						key === "Enter" && !composing ? GeneralMessage.ClickedAddRoute({ to }) : undefined,
-					),
-				h.button
-					.attrs(settingsPart("settings-button", { primary: true }))
-					.disabled(full || keptLinkRouteText(draft.text) === null)
-					.on("click", GeneralMessage.ClickedAddRoute({ to }))
-					.children("Add Route"),
-			),
-			Segmented(h, "New route opens in", destinations, to, (value) =>
+			h.stack
+				.axis("horizontal")
+				.align("center")
+				.children(
+					h.icon.name("link"),
+					h.textField
+						.label("New route address")
+						.placeholder("meet.google.com")
+						.value(fieldState(draft.text, model.routeRev, model.routeEdit))
+						.on("change", ({ value, rev }) => GeneralMessage.UpdatedRouteText({ value, rev }))
+						.on("submit", () => GeneralMessage.ClickedAddRoute({ to })),
+					h.button
+						.variant("primary")
+						.disabled(full || keptLinkRouteText(draft.text) === null)
+						.label("Add Route")
+						.on("press", GeneralMessage.ClickedAddRoute({ to })),
+				),
+			TsSegmented(h, "New route opens in", destinations, to, (value) =>
 				GeneralMessage.ClickedRouteDestination({ to: value }),
 			),
-			h.p
-				.attrs(settingsPart("settings-store-note", { "tone-error": full }))
-				.attr("role", "status")
-				.children(
+			h.banner
+				.tone(full ? "danger" : "neutral")
+				.description(
 					full
 						? `There’s room for ${MAX_LINK_ROUTES} routes; remove one to add another.`
 						: "Routes are checked from the top: the first that matches a link from another app, or an address typed in a new tab, says where it opens. A redirect on the way to a tab's first page is routed too; a Little Arc's is not.",
@@ -357,54 +347,46 @@ const KeywordRows = (h: H, browser: BrowserState, model: GeneralModel): Array<Ch
 	const draft = model.keywordDraft
 	const kept = draftedKeyword(browser, model)
 	const field = (name: "name" | "keyword" | "template", label: string, placeholder: string) =>
-		h.input
-			.attrs({
-				type: "text",
-				"aria-label": label,
-				placeholder,
-				spellcheck: "false",
-				autocomplete: "off",
-			})
-			.value(draft[name])
-			.on("input", ({ value }) => GeneralMessage.UpdatedKeywordDraft({ field: name, value }))
-			.on("keydown", ({ key, composing }) =>
-				key === "Enter" && !composing ? GeneralMessage.ClickedAddKeyword() : undefined,
-			)
+		h.textField
+			.label(label)
+			.placeholder(placeholder)
+			.value(fieldState(draft[name], model.keywordRev[name], model.keywordEdit))
+			.on("change", ({ value, rev }) => GeneralMessage.UpdatedKeywordDraft({ field: name, value, rev }))
+			.on("submit", () => GeneralMessage.ClickedAddKeyword())
 	const replacing = kept !== null && browser.siteSearches.some((each) => each.keyword === kept.keyword)
+	const invalid = draft.template.trim() !== "" && kept === null
 	return [
 		...browser.siteSearches.map((search) =>
-			Row(
+			TsRow(
 				h,
 				`${search.keyword} — ${search.name}`,
 				takesWords(search) ? `Searches ${search.template}` : `Opens ${search.template}`,
 				h.button
-					.attrs(settingsPart("settings-button"))
-					.attr("aria-label", `Remove ${search.keyword}`)
-					.on("click", GeneralMessage.ClickedRemoveKeyword({ keyword: search.keyword }))
-					.children("Remove"),
+					.variant("secondary")
+					.label(`Remove ${search.keyword}`)
+					.detail("Remove")
+					.on("press", GeneralMessage.ClickedRemoveKeyword({ keyword: search.keyword })),
 			),
 		),
-		h.div.attrs(settingsPart("settings-row", { "search-template": true })).children(
-			h.div.attrs(settingsPart("settings-store-field")).children(
-				Icon(h, "search"),
-				field("keyword", "Keyword", "yt"),
-				field("name", "Keyword name", "YouTube"),
-				field("template", "Keyword address", "https://www.youtube.com/results?search_query=%s"),
-				h.button
-					.attrs(settingsPart("settings-button", { primary: true }))
-					.disabled(kept === null)
-					.on("click", GeneralMessage.ClickedAddKeyword())
-					.children(replacing ? "Replace" : "Add"),
-			),
-			h.p
-				.attrs(
-					settingsPart("settings-store-note", {
-						"tone-error": draft.template.trim() !== "" && kept === null,
-					}),
-				)
-				.attr("role", "status")
+		h.stack.density("tight").children(
+			h.stack
+				.axis("horizontal")
+				.align("center")
 				.children(
-					draft.template.trim() !== "" && kept === null
+					h.icon.name("search"),
+					field("keyword", "Keyword", "yt"),
+					field("name", "Keyword name", "YouTube"),
+					field("template", "Keyword address", "https://www.youtube.com/results?search_query=%s"),
+					h.button
+						.variant("primary")
+						.disabled(kept === null)
+						.label(replacing ? "Replace" : "Add")
+						.on("press", GeneralMessage.ClickedAddKeyword()),
+				),
+			h.banner
+				.tone(invalid ? "danger" : "neutral")
+				.description(
+					invalid
 						? keptSiteSearch({ ...draft, color: null }) !== null
 							? `There’s room for ${MAX_SITE_SEARCHES} keywords; remove one to add another.`
 							: "Use one word without / or % and an http or https address, with any %s after the site’s name."
@@ -445,24 +427,15 @@ export const windowButtonsDetail = (browser: Pick<BrowserState, "windowButtons" 
 const WindowButtonsRow = (h: H, browser: BrowserState) => {
 	if (!drawsOwnButtons(browser.windowButtons)) return null
 	const shown = browser.windowButtons === "Windows"
-	return Row(
+	return TsRow(
 		h,
 		"Show window buttons",
 		windowButtonsDetail(browser),
-		Switch(h, "Show window buttons", shown, GeneralMessage.ClickedWindowButtonsShown({ shown: !shown })),
+		TsSwitch(h, "Show window buttons", shown, (next) =>
+			GeneralMessage.ClickedWindowButtonsShown({ shown: next }),
+		),
 	)
 }
-
-/** A small window in the active theme, with the address field in its actual position. */
-const LayoutPreview = (h: H, place: AddressBarPlace) =>
-	h.span
-		.attrs(settingsPart("settings-window", undefined, { layout: place }))
-		.attr("aria-hidden", "true")
-		.children(
-			h.span.attrs(settingsPart("settings-window-page")),
-			h.span.attrs(settingsPart("settings-window-tabs")),
-			h.span.attrs(settingsPart("settings-window-address")),
-		)
 
 const ADDRESS_PLACES: ReadonlyArray<{ readonly value: AddressBarPlace; readonly label: string }> = [
 	{ value: "Unified", label: "Unified" },
@@ -470,11 +443,14 @@ const ADDRESS_PLACES: ReadonlyArray<{ readonly value: AddressBarPlace; readonly 
 	{ value: "Sidebar", label: "Sidebar" },
 ]
 
-const General = (h: H, browser: BrowserState, model: GeneralModel) => {
+const General = (h: H, browser: BrowserState, model: GeneralModel): Array<Child> => {
 	const mac = isMac(browser)
+	const places = drawsOwnButtons(browser.windowButtons)
+		? ADDRESS_PLACES
+		: ADDRESS_PLACES.filter(({ value }) => value !== "Unified")
 	return [
-		Group(h, null, [
-			Row(
+		TsGroup(h, null, [
+			TsRow(
 				h,
 				"Default browser",
 				browser.defaultBrowser
@@ -487,11 +463,11 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 								: "Choose Bark for web links in system settings."
 						: "Open links from other apps in Bark.",
 				browser.defaultBrowser
-					? h.span.attrs(settingsPart("settings-status")).children(Icon(h, "check"), "Bark")
+					? h.badge.icon("check").label("Bark")
 					: ActionButton(h, browser, "MakeDefaultBrowser", "Make default", true),
 			),
 			browser.engineTrial &&
-				Row(
+				TsRow(
 					h,
 					`Browser engine · ${browser.engineTrial.current}`,
 					browser.engineTrial.origin === null
@@ -506,40 +482,37 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 			browser.engineTrial &&
 				actionAvailable("ToggleSiteEngine", browser) &&
 				(browser.engineTrial.sameWindow
-					? Row(
+					? TsRow(
 							h,
 							`Site engine · ${browser.engineTrial.siteEngine}`,
 							`Choose which engine opens pages from ${browser.engineTrial.origin}.`,
 							ActionButton(h, browser, "ToggleSiteEngine"),
 						)
-					: Row(
+					: TsRow(
 							h,
 							"Use Chromium for this site",
 							`Open addresses for ${browser.engineTrial.origin} from the command bar in Chromium until you close this window.`,
-							Switch(
+							TsSwitch(
 								h,
 								"Use Chromium for this site",
 								browser.engineTrial.siteEngine === "Chromium",
-								GeneralMessage.ClickedAction({ id: "ToggleSiteEngine" }),
+								() => GeneralMessage.ClickedAction({ id: "ToggleSiteEngine" }),
 							),
 						)),
 			...SearchRows(h, browser, model),
 			suggestsSearches(browser.searchEngine) &&
-				Row(
+				TsRow(
 					h,
 					"Show search suggestions",
 					`What you type in the command bar is sent to ${searchEngineLabel(browser.searchEngine)} as you type it.`,
-					Switch(
-						h,
-						"Show search suggestions",
-						browser.searchSuggestions === "On",
-						GeneralMessage.ClickedSearchSuggestions({ on: browser.searchSuggestions !== "On" }),
+					TsSwitch(h, "Show search suggestions", browser.searchSuggestions === "On", (on) =>
+						GeneralMessage.ClickedSearchSuggestions({ on }),
 					),
 				),
 		]),
-		Group(h, "Site search keywords", KeywordRows(h, browser, model)),
-		Group(h, "Layout", [
-			Row(
+		TsGroup(h, "Site search keywords", KeywordRows(h, browser, model)),
+		TsGroup(h, "Layout", [
+			TsRow(
 				h,
 				"Address bar",
 				Match.value(browser.addressBar).pipe(
@@ -548,53 +521,55 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 					Match.when("Sidebar", () => "Above your tabs in the sidebar."),
 					Match.exhaustive,
 				),
-				Segmented(
-					h,
-					"Address bar",
-					drawsOwnButtons(browser.windowButtons)
-						? ADDRESS_PLACES
-						: ADDRESS_PLACES.filter(({ value }) => value !== "Unified"),
-					browser.addressBar,
-					(place) => GeneralMessage.ClickedAddressBar({ place }),
-					(place) => LayoutPreview(h, place),
-				),
+				h.choiceGroup
+					.style("cards")
+					.label("Address bar")
+					.labelHidden()
+					.options(places.map(({ value, label }) => ({ value, label, image: `layout:${value}` })))
+					.selected([browser.addressBar])
+					.on("change", ({ selected }) => {
+						const place = places.find((each) => each.value === selected[0])
+						return place === undefined
+							? undefined
+							: GeneralMessage.ClickedAddressBar({ place: place.value })
+					}),
 			),
-			Row(h, "Show sidebar", null, [
-				Shortcut(h, "⌘S", mac),
-				Switch(
-					h,
-					"Show sidebar",
-					browser.sidebarVisible,
+			TsRow(
+				h,
+				"Show sidebar",
+				null,
+				TsShortcut(h, "⌘S", mac),
+				TsSwitch(h, "Show sidebar", browser.sidebarVisible, () =>
 					GeneralMessage.ClickedAction({ id: "ToggleSidebar" }),
 				),
-			]),
-			Row(
+			),
+			TsRow(
 				h,
 				"Share Favorites across profiles",
 				"Shared Favorites open in the current profile. Private profiles stay separate.",
-				Switch(
-					h,
-					"Share Favorites across profiles",
-					browser.shareFavorites,
-					GeneralMessage.ClickedShareFavorites({ enabled: !browser.shareFavorites }),
+				TsSwitch(h, "Share Favorites across profiles", browser.shareFavorites, (enabled) =>
+					GeneralMessage.ClickedShareFavorites({ enabled }),
 				),
 			),
-			Row(h, "Sidebar width", "Drag the edge of the sidebar to resize it.", [
-				h.span.attrs(settingsPart("settings-measure")).children(`${browser.sidebarWidth} px`),
+			TsRow(
+				h,
+				"Sidebar width",
+				"Drag the edge of the sidebar to resize it.",
+				h.text.role("caption").tone("muted").children(`${browser.sidebarWidth} px`),
 				ActionButton(h, browser, "ResetSidebarWidth", "Reset"),
-			]),
+			),
 			WindowButtonsRow(h, browser),
 		]),
 		// Air Traffic Control: the Private profile opens no links from other apps, nor routes what it types.
 		activeProfileOf(browser)?.private === true
 			? null
-			: Group(h, "Air Traffic Control", LinkRows(h, browser, model)),
-		Group(h, "Tabs and windows", [
-			Row(
+			: TsGroup(h, "Air Traffic Control", LinkRows(h, browser, model)),
+		TsGroup(h, "Tabs and windows", [
+			TsRow(
 				h,
 				"Archive inactive tabs after",
 				"Applies to Today tabs in this profile.",
-				Segmented(
+				TsSegmented(
 					h,
 					"Archive inactive tabs after",
 					ARCHIVE_AFTER.map((after) => ({ value: after, label: archiveAfterLabel(after) })),
@@ -605,11 +580,11 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 			// Not in a Private profile, which keeps nothing of its pages once they close.
 			activeProfileOf(browser)?.private === true
 				? null
-				: Row(
+				: TsRow(
 						h,
 						"Archive Little Arcs after",
 						"A Little Arc left alone this long closes, its page kept in the Archive.",
-						Segmented(
+						TsSegmented(
 							h,
 							"Archive Little Arcs after",
 							LITTLE_ARC_ARCHIVE_AFTER.map((after) => ({
@@ -620,17 +595,17 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 							(after) => GeneralMessage.ClickedLittleArcArchiveAfter({ after }),
 						),
 					),
-			Row(
+			TsRow(
 				h,
 				"Archive",
 				"Find and reopen archived tabs.",
 				ActionButton(h, browser, "ShowArchive", "Open Archive"),
 			),
-			Row(
+			TsRow(
 				h,
 				"Memory Saver",
 				memorySaverDescription(browser.memorySaver),
-				Segmented(
+				TsSegmented(
 					h,
 					"Memory Saver",
 					MEMORY_SAVER.map((mode) => ({ value: mode, label: memorySaverLabel(mode) })),
@@ -639,24 +614,24 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 				),
 			),
 			supports(browser, "QuitConfirmation") &&
-				Row(h, "Ask before quitting", null, [
-					Shortcut(h, "⌘Q", mac),
-					Switch(
-						h,
-						"Ask before quitting",
-						browser.confirmQuit,
-						GeneralMessage.ClickedConfirmQuit({ confirm: !browser.confirmQuit }),
+				TsRow(
+					h,
+					"Ask before quitting",
+					null,
+					TsShortcut(h, "⌘Q", mac),
+					TsSwitch(h, "Ask before quitting", browser.confirmQuit, (confirm) =>
+						GeneralMessage.ClickedConfirmQuit({ confirm }),
 					),
-				]),
+				),
 		]),
-		Group(h, "Import", [
-			Row(
+		TsGroup(h, "Import", [
+			TsRow(
 				h,
 				"Bookmarks and history",
 				"Import from Chrome, Edge, Brave, Vivaldi or Chromium. Bookmarks become pinned tabs.",
 				ActionButton(h, browser, "ImportBookmarks", "Import…"),
 			),
-			Row(
+			TsRow(
 				h,
 				"Import from Arc",
 				supports(browser, "Extensions")
@@ -667,8 +642,19 @@ const General = (h: H, browser: BrowserState, model: GeneralModel) => {
 		]),
 	]
 }
+
 export const GeneralSettings = GeneralDef.make({
-	init: () => ({ searchDraft: null, keywordDraft: EMPTY_KEYWORD, routeDraft: EMPTY_ROUTE }),
+	init: () => ({
+		searchDraft: null,
+		searchRev: 0,
+		searchEdit: 0,
+		keywordDraft: EMPTY_KEYWORD,
+		keywordRev: ZERO_KEYWORD_REV,
+		keywordEdit: 0,
+		routeDraft: EMPTY_ROUTE,
+		routeRev: 0,
+		routeEdit: 0,
+	}),
 	update: {
 		Signaled: ($, { signal }) =>
 			SheetSignal.match(signal, {
@@ -702,30 +688,46 @@ export const GeneralSettings = GeneralDef.make({
 		ChangedSearchEngine: ($, { name }) => {
 			if (!isEngineName(name)) return $.model
 			// The user's own takes its template first; a preset is chosen at once.
-			if (name === "Custom") return evolve($, { searchDraft: customTemplateOf($.props, $.model) })
+			if (name === "Custom")
+				return evolve($, {
+					searchDraft: customTemplateOf($.props, $.model),
+					searchEdit: $.model.searchEdit + 1,
+				})
 			return evolve($, { searchDraft: null }).run(
 				send(ShellCommand.cases.SetSearchEngine.make({ engine: SearchEngine.make({ _tag: name }) })),
 			)
 		},
-		UpdatedSearchTemplate: ($, { value }) => evolve($, { searchDraft: value }),
-		UpdatedKeywordDraft: ($, { field, value }) =>
-			$.evolve({ keywordDraft: { ...$.model.keywordDraft, [field]: value } }),
+		UpdatedSearchTemplate: ($, { value, rev }) =>
+			evolve($, { searchDraft: value, searchRev: Math.max($.model.searchRev, rev) }),
+		UpdatedKeywordDraft: ($, { field, value, rev }) =>
+			$.evolve({
+				keywordDraft: { ...$.model.keywordDraft, [field]: value },
+				keywordRev: { ...$.model.keywordRev, [field]: Math.max($.model.keywordRev[field], rev) },
+			}),
 		ClickedAddKeyword: ($) => {
 			const search = draftedKeyword($.props, $.model)
 			return search === null
 				? $.model
-				: $.evolve({ keywordDraft: EMPTY_KEYWORD }).run(
-						send(ShellCommand.cases.AddSiteSearch.make({ search })),
-					)
+				: $.evolve({
+						keywordDraft: EMPTY_KEYWORD,
+						keywordEdit: $.model.keywordEdit + 1,
+					}).run(send(ShellCommand.cases.AddSiteSearch.make({ search })))
 		},
-		UpdatedRouteText: ($, { value }) => $.evolve({ routeDraft: { ...$.model.routeDraft, text: value } }),
+		UpdatedRouteText: ($, { value, rev }) =>
+			$.evolve({
+				routeDraft: { ...$.model.routeDraft, text: value },
+				routeRev: Math.max($.model.routeRev, rev),
+			}),
 		ClickedRouteMatch: ($, { match }) => $.evolve({ routeDraft: { ...$.model.routeDraft, match } }),
 		ClickedRouteDestination: ($, { to }) => $.evolve({ routeDraft: { ...$.model.routeDraft, to } }),
 		ClickedAddRoute: ($, { to }) => {
 			const { match, text } = $.model.routeDraft
 			const kept = keptLinkRouteText(text)
 			if (kept === null) return $.model
-			return $.evolve({ routeDraft: { ...EMPTY_ROUTE, match, to } }).run(
+			return $.evolve({
+				routeDraft: { ...EMPTY_ROUTE, match, to },
+				routeEdit: $.model.routeEdit + 1,
+			}).run(
 				send(
 					ShellCommand.cases.AddLinkRoute.make({
 						match,
@@ -749,5 +751,5 @@ export const GeneralSettings = GeneralDef.make({
 		},
 	},
 	subscriptions: () => [sheetSignals((signal) => GeneralMessage.Signaled({ signal }))],
-	view: (h, model) => Page(h).children(General(h, h.props, model)),
+	view: (h, model) => TsPage(h).children(...General(h, h.props, model)),
 }).pipe(Component.provide(SendShellCommand.layer))

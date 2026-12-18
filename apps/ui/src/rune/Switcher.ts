@@ -17,79 +17,79 @@ export const SWITCHER = {
 	thumb: { width: 158, height: 105, left: 11.5, top: 12 },
 } as const
 
-const part = (style: ShellStyle, extra: Attrs = {}): Attrs => ({ ...nativeStyle(style, false), ...extra })
+const tag = (n: Node | undefined) => n?.attrs.get("data-ts")
+const part = (n: Node | undefined) => n?.attrs.get("data-ts-part")
+const option = (n: Node | undefined, name: string) => n?.attrs.get(`data-${name}`)
 
-const recipes = new Map<string, Attrs>(
-	Object.entries({
-		"tab-switcher": part({
+const look = (style: ShellStyle, extra: Attrs = {}): Attrs => ({ ...nativeStyle(style, false), ...extra })
+
+const S = {
+	panel: look({
+		layout: "row",
+		gap: SWITCHER.card.pitch - SWITCHER.card.width,
+		inset: [SWITCHER.top, SWITCHER.side, SWITCHER.top, SWITCHER.side],
+		radius: 26,
+		background: "palette",
+		shadow: "palette",
+		ring: "line",
+	}),
+	list: look({ layout: "row", gap: SWITCHER.card.pitch - SWITCHER.card.width }),
+	card: look({
+		layout: "column",
+		width: SWITCHER.card.width,
+		height: SWITCHER.card.height,
+		inset: [SWITCHER.thumb.top, SWITCHER.thumb.left, 0, SWITCHER.thumb.left],
+		gap: 0,
+		radius: 8,
+	}),
+	thumb: look(
+		{
 			layout: "row",
-			gap: SWITCHER.card.pitch - SWITCHER.card.width,
-			inset: [SWITCHER.top, SWITCHER.side, SWITCHER.top, SWITCHER.side],
-			radius: 26,
-			background: "palette",
-			shadow: "palette",
-			ring: "line",
-		}),
-		"tab-switcher-card": part({
-			layout: "column",
-			width: SWITCHER.card.width,
-			height: SWITCHER.card.height,
-			inset: [SWITCHER.thumb.top, SWITCHER.thumb.left, 0, SWITCHER.thumb.left],
-			gap: 0,
-			radius: 8,
-		}),
-		"tab-switcher-thumb": part(
-			{
-				layout: "row",
-				justify: "center",
-				width: SWITCHER.thumb.width,
-				height: SWITCHER.thumb.height,
-				radius: 6.5,
-				background: "key",
-				shadow: "card",
-			},
-			{ clip: "1" },
-		),
-		"tab-switcher-fallback": part({ layout: "row", justify: "center", width: 32, height: 32, radius: 8 }),
-		"tab-switcher-label": part({
-			layout: "row",
-			gap: 8,
-			// As wide as the thumbnail, so the title has room to grow into and is cut short only past it.
+			justify: "center",
 			width: SWITCHER.thumb.width,
-			height: 41,
-			inset: [0, 2, 0, 2],
-			size: 14,
-			weight: 500,
-		}),
-		"tab-switcher-title": part({ expand: true }),
-	} satisfies Record<string, Attrs>),
-)
+			height: SWITCHER.thumb.height,
+			radius: 6.5,
+			background: "key",
+			shadow: "card",
+		},
+		{ clip: "1" },
+	),
+	fallback: look({ layout: "row", justify: "center", width: 32, height: 32, radius: 8 }),
+	title: look({
+		layout: "row",
+		align: "center",
+		width: SWITCHER.thumb.width,
+		height: 41,
+		inset: [0, 2, 0, 26],
+		size: 14,
+		weight: 500,
+	}),
+}
 
-/** What the switcher's parts take; `a` already holds the shared recipes'. Whether the part was one of them. */
+/** Whether `n` sits inside the TabSwitcher card sheet (`ts:sheet[data-style=card]`). */
+export const inSwitcher = (n: Node): boolean => {
+	for (let up: Node | undefined = n; up !== undefined; up = up.parent)
+		if (tag(up) === "sheet" && option(up, "style") === "card") return true
+	return false
+}
+
+/** Styles Tessera nodes inside the TabSwitcher (`ts:sheet[data-style=card]`). */
 export function switcherStyle(n: Node, a: Attrs, { width: w, height: h }: Size): boolean {
-	const classes = n.style?.classes ?? []
-	const has = (name: string) => classes.includes(name)
-	if (has("tab-switcher-backdrop")) {
+	if (!inSwitcher(n)) return false
+	const t = tag(n)
+	const p = part(n)
+	if (p === "backdrop" && tag(n.parent) === "sheet") {
 		Object.assign(a, { absolute: "1", left: "0", top: "0", width: "100%", height: "100%" })
 		delete a.fill
 		return true
 	}
-	let matched = false
-	for (const name of classes) {
-		const recipe = recipes.get(name)
-		if (!recipe) continue
-		if (n.tag === "button")
-			for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
-		Object.assign(a, recipe)
-		matched = true
-	}
-	if (has("tab-switcher")) {
-		// Centred on the whole window, sidebar and all, at whole points.
-		const count = Math.max(1, n.children.length)
+	if (p === "panel" && tag(n.parent) === "sheet") {
+		const list = n.children.find((child) => tag(child) === "list")
+		const count = Math.max(1, list?.children.filter((child) => tag(child) === "item").length ?? 1)
 		const width =
 			2 * SWITCHER.side + count * SWITCHER.card.pitch - (SWITCHER.card.pitch - SWITCHER.card.width)
 		const height = 2 * SWITCHER.top + SWITCHER.card.height
-		Object.assign(a, {
+		Object.assign(a, S.panel, {
 			absolute: "1",
 			panel: "1",
 			width: String(width),
@@ -97,18 +97,61 @@ export function switcherStyle(n: Node, a: Attrs, { width: w, height: h }: Size):
 			left: String(Math.max(0, Math.round((w - width) / 2))),
 			top: String(Math.max(0, Math.round((h - height) / 2))),
 		})
+		return true
 	}
-	// The selected card is a grey over the panel, light or dark (the sidebar's lit row), not the shared selection's
-	// line: the theme's hover colour is a white the light panel hides.
-	if (has("tab-switcher-card")) {
+	if (t === "list") {
+		Object.assign(a, S.list)
+		return true
+	}
+	if (p === "start" && tag(n.parent) === "list") {
+		Object.assign(a, { width: "0", height: "0" })
+		return true
+	}
+	if (t === "item") {
+		Object.assign(a, { axis: "column" })
+		return true
+	}
+	if (p === "control" && tag(n.parent) === "item") {
+		for (const side of ["top", "right", "bottom", "left"]) delete a["padding-" + side]
 		delete a.press
-		if (has("selected")) a.fill = "#00000012|#ffffff1c"
+		Object.assign(a, S.card)
+		if (option(n.parent, "current") !== undefined) a.fill = "#00000012|#ffffff1c"
 		else delete a.fill
+		return true
 	}
-	if (n.tag === "img" && n.parent?.has("tab-switcher-thumb"))
+	if (p === "thumb") {
+		Object.assign(a, S.thumb)
+		return true
+	}
+	if (n.tag === "img" && part(n.parent) === "thumb") {
 		Object.assign(a, { width: "100%", height: "100%", fit: "cover", fitAt: "top" })
-	if (has("favicon") && n.parent?.has("tab-switcher-fallback"))
+		return true
+	}
+	if (p === "fallback") {
+		Object.assign(a, S.fallback)
+		return true
+	}
+	if (n.has("favicon") && part(n.parent) === "fallback") {
 		Object.assign(a, { width: "32", height: "32" })
-	if (has("favicon") && n.parent?.has("tab-switcher-label")) Object.assign(a, { width: "16", height: "16" })
-	return matched
+		return true
+	}
+	if (p === "title" && part(n.parent) === "control") {
+		Object.assign(a, S.title)
+		return true
+	}
+	if (option(n, "ts-slot") === "trailing") {
+		Object.assign(a, {
+			absolute: "1",
+			left: String(SWITCHER.thumb.left + 2),
+			top: String(SWITCHER.thumb.top + SWITCHER.thumb.height + 12.5),
+			width: "16",
+			height: "16",
+		})
+		return true
+	}
+	if (n.has("favicon") && part(n.parent) === "favicon") {
+		Object.assign(a, { width: "16", height: "16" })
+		return true
+	}
+	return true
 }

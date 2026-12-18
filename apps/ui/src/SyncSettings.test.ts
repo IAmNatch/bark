@@ -3,6 +3,7 @@ import { Locator, TestHost } from "@effect/ui/testing"
 import { Effect, Layer } from "effect"
 import { expect, it } from "vitest"
 import { SyncSettings } from "./SyncSettings.ts"
+import { tesseraTestHost } from "./tessera/test-host.ts"
 import { TestHtmlHost, testShell } from "./test-shell.ts"
 
 it("requires a matching passphrase on creation and clears both fields on cancellation", () =>
@@ -36,6 +37,6 @@ it("requires a matching passphrase on creation and clears both fields on cancell
 		expect(root.text()).toContain("original passphrase")
 	}).pipe(
 		Effect.scoped,
-		Effect.provide(Layer.mergeAll(TestHost.layer(), TestHtmlHost, testShell())),
+		Effect.provide(Layer.mergeAll(tesseraTestHost().pipe(Layer.provideMerge(TestHtmlHost)), testShell())),
 		Effect.runPromise,
 	))

@@ -124,9 +124,17 @@ it("draws a prompt with no arrow when its address is in the hidden sidebar", asy
 		expect(projected(patches).get(arrow)!.attrs.hidden).toBeUndefined()
 		expect(attrs("prompt-popover").width).toBe("320")
 		// The paragraphs keep the browser's margins: each block 14 under the last, the answers 16.
-		expect(attrs("prompt-text")).toMatchObject({ "margin-top": "14", rich: "1" })
-		expect(attrs("prompt-frame")["margin-top"]).toBe("14")
-		expect(attrs("prompt-buttons")).toMatchObject({ "margin-top": "16", columns: "3" })
+		const items = [...projected(patches).values()]
+		const texts = items.filter((item) => item.attrs.part === "ts-text")
+		expect(texts.find((item) => item.attrs.rich === "1")?.attrs).toMatchObject({
+			"margin-top": "14",
+			rich: "1",
+		})
+		expect(texts.find((item) => item.attrs.color === "ink-muted")?.attrs["margin-top"]).toBe("14")
+		expect(items.find((item) => item.attrs.part === "ts-grid")?.attrs).toMatchObject({
+			"margin-top": "16",
+			columns: "3",
+		})
 		state({ ...shown, sidebarVisible: false })
 		await waitFor(() => expect(projected(patches).get(arrow)!.attrs.hidden).toBe("1"))
 		expect(attrs("prompt-popover")).toMatchObject({ left: "8", top: "12" })
@@ -181,8 +189,9 @@ it("sets the find bar 16 into its fitted view, with a field as tall as the bar",
 			fill: "sheet",
 			shadow: "bar",
 		})
-		const bar = items.get(doc.find("find-bar")!)!
-		const field = bar.children.map((id) => items.get(id)!).find((item) => item.tag === "input")!.attrs
+		const field = [...items.values()].find(
+			(item) => item.tag === "input" && item.attrs.label === "Find in page",
+		)!.attrs
 		const pad = String((44 - 14 * 1.3) / 2)
 		expect(field).toMatchObject({ "padding-top": pad, "padding-bottom": pad, caret: "ink-accent" })
 		expect(field.fill).toBeUndefined()

@@ -22,11 +22,11 @@ import {
 	type TabId,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Equal, Match, Schema, Stream } from "effect"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { NativeClass } from "./native-contract.ts"
+import { SplitDropOverlay } from "./tessera/overlays.ts"
 
 /** The drag type a tab carries while it is dragged from the sidebar. */
 export const TAB_DRAG = "application/x-bark-tab"
@@ -44,7 +44,7 @@ const SplitDropModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 })
 
-const SplitDropDef = Html.component({
+const SplitDropDef = UI.core({
 	name: "SplitDrop",
 	model: SplitDropModel,
 	message: SplitDropMessage,
@@ -91,8 +91,8 @@ export const dropTargetAt = (
 }
 
 /** The class that says what a drop does: `insert` opens a pane, `replace` takes one's place. */
-const previewClass = (target: SplitDropTarget) =>
-	SplitDropTarget.match(target, { Insert: () => "insert", Replace: () => "replace" })
+const previewClass = (target: SplitDropTarget): "insert" | "replace" =>
+	SplitDropTarget.match(target, { Insert: () => "insert" as const, Replace: () => "replace" as const })
 
 const SplitDropNoDeps = SplitDropDef.make({
 	init: () => ({ browser: null }),
@@ -129,20 +129,25 @@ const SplitDropNoDeps = SplitDropDef.make({
 	],
 	view: (h, model) => {
 		const browser = model.browser
-		if (browser === null || !hasOverlay(browser, "SplitDrop")) return h.div.class("split-drop")
-		const { tab, target } = browser.overlay
-		return h.div.class("split-drop", "open").children(
+		const open = browser !== null && hasOverlay(browser, "SplitDrop")
+		const tab = open ? browser.overlay.tab : null
+		const target = open ? browser.overlay.target : null
+		const full =
+			open &&
+			tab !== null &&
 			panesWith(browser, tab) === null &&
-				(target === null || Match.valueTags(target, { Insert: () => true, Replace: () => false })) &&
-				h.p.class("split-drop-full").children(`Split View shows up to ${MAX_SPLIT_TABS} tabs`),
-			target !== null && h.div.class(NativeClass.splitDropPreview, previewClass(target)),
-			h.div
-				.class("split-drop-surface")
-				.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
-				.on("dragover", (point) => SplitDropMessage.MovedOver(point))
-				.on("dragleave", () => SplitDropMessage.Left())
-				.on("drop", ({ x, y, width, height }) => SplitDropMessage.Dropped({ x, y, width, height })),
-		)
+			(target === null || Match.valueTags(target, { Insert: () => true, Replace: () => false }))
+		return h
+			.extension(SplitDropOverlay, {
+				open,
+				full,
+				maxTabs: MAX_SPLIT_TABS,
+				preview: target === null ? null : previewClass(target),
+				accepts: TAB_DRAG,
+			})
+			.on("dragover", (point) => SplitDropMessage.MovedOver(point))
+			.on("dragleave", () => SplitDropMessage.Left())
+			.on("drop", (point) => SplitDropMessage.Dropped(point))
 	},
 })
 

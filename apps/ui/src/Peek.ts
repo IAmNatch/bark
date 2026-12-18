@@ -11,14 +11,14 @@
  */
 import { BrowserState, hasOverlay, Peek as PeekPage, ShellCommand } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
 import { closeOverlay, finishExit, PEEK_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress } from "./tabs.ts"
-import { NativeClass } from "./native-contract.ts"
+import { PeekOpenButton } from "./tessera/extensions.ts"
 
 const PeekMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -36,7 +36,7 @@ const PeekModel = Schema.Struct({
 	leaving: Schema.NullOr(PeekPage),
 })
 
-const PeekDef = Html.component({ name: "Peek", model: PeekModel, message: PeekMessage })
+const PeekDef = UI.core({ name: "Peek", model: PeekModel, message: PeekMessage })
 
 type H = Component.Helper<typeof PeekDef>
 
@@ -46,24 +46,25 @@ const pageOf = (browser: BrowserState | null): PeekPage | null =>
 
 const Header = (h: H, page: PeekPage) => {
 	const address = displayAddress(page.url)
-	return h.div.class("peek-header").children(
-		h.div
-			.class("peek-heading")
-			.children(
-				h.span.class("peek-title").children(page.title === "" ? address : page.title),
-				page.title !== "" && h.span.class("peek-address").children(address),
-			),
-		h.button
-			.class("peek-open")
-			.attr("title", "Open in a new tab, or ⌘-click to open it in this tab")
-			.on("click", ({ meta, ctrl }) => PeekMessage.ClickedOpenInTab({ inSourceTab: meta || ctrl }))
-			.children(Icon(h, "expand"), h.span("Open in Tab")),
-		h.button
-			.class("icon-button")
-			.attrs({ title: "Close", "aria-label": "Close" })
-			.on("click", PeekMessage.ClickedClose())
-			.children(Icon(h, "close")),
-	)
+	return h.stack
+		.axis("horizontal")
+		.align("center")
+		.children(
+			h.stack
+				.axis("horizontal")
+				.align("center")
+				.children(
+					h.text
+						.strong()
+						.tone(page.loading ? "muted" : "default")
+						.children(page.title === "" ? address : page.title),
+					page.title !== "" && h.text.tone("muted").children(address),
+				),
+			h
+				.extension(PeekOpenButton, {})
+				.on("press", ({ inSourceTab }) => PeekMessage.ClickedOpenInTab({ inSourceTab })),
+			h.button.iconOnly().icon("close").label("Close").on("press", PeekMessage.ClickedClose()),
+		)
 }
 
 const PeekNoDeps = PeekDef.make({
@@ -106,14 +107,13 @@ const PeekNoDeps = PeekDef.make({
 	view: (h, model) => {
 		const open = pageOf(model.browser)
 		const page = open ?? model.leaving
-		if (page === null) return h.div
-		return h.div.class(open === null && NativeClass.leaving).children(
-			h.div.class(NativeClass.peekScrim).on("pointerdown", PeekMessage.PressedOutside()),
-			h.div
-				.class(NativeClass.peekCard, page.loading && "loading")
-				.attrs({ role: "dialog", "aria-label": page.title === "" ? "Peek" : page.title })
-				.children(Header(h, page)),
-		)
+		if (page === null) return h.stack
+		return h.dialog
+			.open(open !== null)
+			.size("large")
+			.title(page.title === "" ? "Peek" : page.title)
+			.on("dismiss", () => PeekMessage.PressedOutside())
+			.children(Header(h, page))
 	},
 })
 

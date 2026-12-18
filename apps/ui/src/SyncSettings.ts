@@ -1,20 +1,28 @@
 import { type SyncRequest, SyncStatus } from "@bark/protocol"
 import { Command, Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { TextField, UI } from "@mapletechlabs/tessera"
 import { Effect, Match, Redacted, Schema } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
-import { settingsPart } from "./settings/part.ts"
 
 const Secret = Schema.Redacted(Schema.String)
 const Operation = Schema.Literals(["Create", "Join", "Now", "Disconnect"])
 const Setup = Operation.pick(["Create", "Join"])
 const Message = UiSchema.TaggedEnum({
 	Begin: { mode: Setup },
-	Edited: { confirm: Schema.Boolean, value: Secret },
+	Edited: { confirm: Schema.Boolean, value: Secret, rev: Schema.Finite, edit: Schema.Finite },
 	Submit: { operation: Operation },
 	Cancel: {},
 })
-const blank = () => ({ mode: null, passphrase: Redacted.make(""), confirmation: Redacted.make("") })
+
+const blank = (edit = 0) => ({
+	mode: null,
+	passphrase: Redacted.make(""),
+	passphraseRev: 0,
+	passphraseEdit: edit,
+	confirmation: Redacted.make(""),
+	confirmationRev: 0,
+	confirmationEdit: edit,
+})
 
 /** Redact command arguments too. Only the dedicated, overlay-only IPC message carries the secret. */
 class SendSync extends Command.Service<SendSync>()("settings/SendSync", {
@@ -41,52 +49,87 @@ class SendSync extends Command.Service<SendSync>()("settings/SendSync", {
 	)
 }
 
-export const SyncSettings = Html.component({
+export const SyncSettings = UI.core({
 	name: "SyncSettings",
 	props: SyncStatus,
-	model: Schema.Struct({ mode: Schema.NullOr(Setup), passphrase: Secret, confirmation: Secret }),
+	model: Schema.Struct({
+		mode: Schema.NullOr(Setup),
+		passphrase: Secret,
+		passphraseRev: Schema.Finite,
+		passphraseEdit: Schema.Finite,
+		confirmation: Secret,
+		confirmationRev: Schema.Finite,
+		confirmationEdit: Schema.Finite,
+	}),
 	message: Message,
 })
 	.make({
-		init: blank,
+		init: () => blank(0),
 		update: {
-			Begin: ($, { mode }) => $.evolve({ ...blank(), mode }),
-			Edited: ($, { confirm, value }) =>
-				$.evolve(confirm ? { confirmation: value } : { passphrase: value }),
-			Cancel: ($) => $.evolve(blank()),
+			Begin: ($, { mode }) =>
+				$.evolve({ ...blank(Math.max($.model.passphraseEdit, $.model.confirmationEdit) + 1), mode }),
+			Edited: ($, { confirm, value, rev, edit }) => {
+				if (confirm)
+					return edit === $.model.confirmationEdit
+						? $.evolve({ confirmation: value, confirmationRev: rev })
+						: $.model
+				return edit === $.model.passphraseEdit
+					? $.evolve({ passphrase: value, passphraseRev: rev })
+					: $.model
+			},
+			Cancel: ($) => $.evolve(blank(Math.max($.model.passphraseEdit, $.model.confirmationEdit) + 1)),
 			Submit: ($, { operation }) =>
-				$.evolve(blank()).run(SendSync.make({ operation, passphrase: $.model.passphrase })),
+				$.evolve(blank(Math.max($.model.passphraseEdit, $.model.confirmationEdit) + 1)).run(
+					SendSync.make({ operation, passphrase: $.model.passphrase }),
+				),
 		},
-		view: (h, { mode, passphrase, confirmation }) => {
+		view: (
+			h,
+			{
+				mode,
+				passphrase,
+				passphraseRev,
+				passphraseEdit,
+				confirmation,
+				confirmationRev,
+				confirmationEdit,
+			},
+		) => {
 			const { connected, busy, lastSync, problem } = h.props
 			const create = mode === "Create"
 			const value = Redacted.value(passphrase)
-			const mismatch = create && value !== Redacted.value(confirmation)
+			const confirmValue = Redacted.value(confirmation)
+			const mismatch = create && value !== confirmValue
 			const disabled = value.trim().length < 12 || value.length > 1024 || mismatch
 			const button = (label: string, message: typeof Message.Type, primary = false, inactive = false) =>
 				h.button
-					.attrs(settingsPart("settings-button", { primary }))
+					.variant(primary ? "primary" : "secondary")
 					.disabled(busy || inactive)
-					.on("click", message)
-					.children(label)
+					.label(label)
+					.on("press", () => message)
 			const field = (confirm: boolean) => {
 				const label = confirm
 					? "Repeat passphrase"
 					: create
 						? "New passphrase · at least 12 characters"
 						: "Sync passphrase"
-				return h.label.attrs(settingsPart("settings-store-field")).children(
-					h.input
-						.attrs({
-							type: "password",
-							"aria-label": label,
-							placeholder: label,
-							autocomplete: "off",
-							maxlength: "1024",
-						})
-						.value(confirm ? Redacted.value(confirmation) : value)
-						.on("input", ({ value }) => Message.Edited({ confirm, value: Redacted.make(value) })),
-				)
+				const state: TextField.State = confirm
+					? { text: confirmValue, rev: confirmationRev, edit: confirmationEdit }
+					: { text: value, rev: passphraseRev, edit: passphraseEdit }
+				return h.textField
+					.key(confirm ? "confirm" : "passphrase")
+					.secret()
+					.label(label)
+					.placeholder(label)
+					.value(state)
+					.on("change", (edit) =>
+						Message.Edited({
+							confirm,
+							value: Redacted.make(edit.value.slice(0, 1024)),
+							rev: edit.rev,
+							edit: edit.edit,
+						}),
+					)
 			}
 			const status = busy
 				? "Syncing…"
@@ -115,42 +158,35 @@ export const SyncSettings = Html.component({
 							button("Set up sync", Message.Begin({ mode: "Create" }), true),
 							button("Join existing sync", Message.Begin({ mode: "Join" })),
 						]
-			const summary = h.div.attrs(settingsPart("settings-row-text")).children(
-				h.span.attrs(settingsPart("settings-row-label")).attr("role", "status").children(status),
-				h.span.attrs(settingsPart("settings-row-detail")).children(detail),
-				problem &&
-					h.span
-						.attrs(settingsPart("settings-store-note", { "tone-error": true }))
-						.attr("role", "alert")
-						.children(problem),
-			)
-			const setup =
-				!busy &&
-				mode &&
-				!connected &&
-				h.div
-					.attrs(settingsPart("settings-row-text"))
-					.children(
-						h.span.attrs(settingsPart("settings-row-detail")).children(instructions),
-						field(false),
-						create && field(true),
-						mismatch &&
-							Redacted.value(confirmation) &&
-							h.span
-								.attrs(settingsPart("settings-store-note", { "tone-error": true }))
-								.children("Passphrases don’t match."),
-					)
 			return h.section
-				.attrs(settingsPart("settings-group"))
+				.style("sidebar")
+				.title("Encrypted folder sync")
 				.children(
-					h.h3.attrs(settingsPart("settings-group-title")).children("Encrypted folder sync"),
-					h.div
-						.attrs(settingsPart("settings-card"))
-						.children(
-							h.div.attrs(settingsPart("settings-row")).children(summary),
-							setup && h.div.attrs(settingsPart("settings-row")).children(setup),
-							h.div.attrs(settingsPart("settings-row")).children(...controls),
-						),
+					h.frame.surface("card").children(
+						h.property
+							.style("column")
+							.label(status)
+							.description(detail)
+							.children(
+								problem !== null &&
+									problem !== "" &&
+									h.banner.style("bar").tone("danger").description(problem),
+							),
+						!busy &&
+							mode &&
+							!connected &&
+							h.property
+								.style("column")
+								.description(instructions)
+								.children(
+									field(false),
+									create && field(true),
+									mismatch &&
+										confirmValue !== "" &&
+										h.text.tone("danger").children("Passphrases don’t match."),
+								),
+						h.property.style("justified").children(...controls),
+					),
 				)
 		},
 	})

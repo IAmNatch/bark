@@ -10,7 +10,6 @@
 import {
 	BrowserState,
 	drawsOwnButtons,
-	type LittleArc as LittleArcPage,
 	LittleArcId,
 	type LittleArcNavigation,
 	ShellCommand,
@@ -18,17 +17,14 @@ import {
 	Toast,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema, Stream } from "effect"
-import { ModStrip } from "./app/Widget.ts"
-import { Icon } from "./Icon.ts"
 import { isMac, shortcutKeys } from "./keys.ts"
-import { Spark } from "./Spark.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { displayAddress, firstGlyph } from "./tabs.ts"
 import { wordsOf } from "./Toast.ts"
-import { NativeClass } from "./native-contract.ts"
+import { LittleArcChrome } from "./tessera/overlays.ts"
 
 const LittleArcProps = Schema.Struct({ id: LittleArcId })
 
@@ -49,120 +45,15 @@ const LittleArcModel = Schema.Struct({
 	said: Schema.NullOr(Toast),
 })
 
-const LittleArcDef = Html.component({
+const LittleArcDef = UI.core({
 	name: "LittleArc",
 	props: LittleArcProps,
 	model: LittleArcModel,
 	message: LittleArcMessage,
 })
 
-type H = Component.Helper<typeof LittleArcDef>
-
 const navigate = (id: LittleArcId, navigation: LittleArcNavigation) =>
 	send(ShellCommand.cases.NavigateLittleArc.make({ id, navigation }))
-
-const Favicon = (h: H, page: LittleArcPage) =>
-	page.favicon === null
-		? h.span
-				.class("favicon placeholder")
-				.attr("aria-hidden", "true")
-				.children(firstGlyph(page.title || displayAddress(page.url)))
-		: h.img.class(NativeClass.favicon).attrs({ src: page.favicon, alt: "" })
-
-const Said = (h: H, toast: Toast, mac: boolean) => {
-	const { glyph, text } = wordsOf(toast, mac)
-	// Keyed by the toast, so the same words again rise again.
-	return h.div
-		.key(String(toast.id))
-		.class(NativeClass.littleArcToast)
-		.children(Icon(h, glyph), h.span.class("toast-text").children(text))
-}
-
-/**
- * The page's title and site, and over them what the toolbar says. The two share the place and fade across
- * each other (`.little-arc-site.saying`, `rune/PeekLittle.ts`); the one out of sight is hidden from readers too.
- */
-const Site = (h: H, page: LittleArcPage, said: Toast | null, mac: boolean) =>
-	h.div.class("little-arc-site", page.toast !== null && "saying").children(
-		h.div
-			.class(NativeClass.littleArcPage)
-			.children(
-				Favicon(h, page),
-				h.span.class("little-arc-title").children(page.title || displayAddress(page.url)),
-				page.title !== "" && h.span.class("little-arc-address").children(displayAddress(page.url)),
-			),
-		// Always there, so a screen reader hears the words arrive in it.
-		h.div
-			.class(NativeClass.littleArcSaid)
-			.attrs({ role: "status", "aria-live": "polite" })
-			.children(said !== null && Said(h, said, mac)),
-	)
-
-const Toolbar = (h: H, browser: BrowserState, page: LittleArcPage, said: Toast | null) => {
-	const mac = isMac(browser)
-	const drawn = drawsOwnButtons(browser.windowButtons)
-	return h.div.class("little-arc-toolbar").children(
-		!drawn && h.div.class("traffic-lights"),
-		h.button
-			.class("icon-button")
-			.attrs({ title: "Back", "aria-label": "Back" })
-			.disabled(!page.canGoBack)
-			.on("click", LittleArcMessage.ClickedBack())
-			.children(Icon(h, "back")),
-		h.button
-			.class("icon-button")
-			.attrs({ title: "Forward", "aria-label": "Forward" })
-			.disabled(!page.canGoForward)
-			.on("click", LittleArcMessage.ClickedForward())
-			.children(Icon(h, "forward")),
-		h.button
-			.class("icon-button", page.loading && "loading")
-			.attrs({ title: "Reload", "aria-label": "Reload" })
-			.on("click", LittleArcMessage.ClickedReload())
-			.children(Icon(h, "reload")),
-		Site(h, page, said, mac),
-		ModStrip(h, browser, "littleArc", (id, command) => LittleArcMessage.ClickedMod({ id, command })),
-		h.button
-			.class("icon-button")
-			.attrs({ title: "Copy Link", "aria-label": "Copy Link" })
-			.on("click", LittleArcMessage.ClickedCopyLink())
-			.children(
-				Icon(h, page.toast?.kind === "CopiedUrl" ? "check" : "link"),
-				page.toast?.kind === "CopiedUrl" && Spark(h),
-			),
-		// Arc's "Open in ▸": another space, chosen from a menu over the page (`LittleMoveMenu.ts`).
-		h.button
-			.class("icon-button", page.move !== null && "active")
-			.attrs({
-				title: "Open in…",
-				"aria-label": "Open in…",
-				"aria-haspopup": "menu",
-				"aria-expanded": page.move !== null ? "true" : "false",
-				"aria-keyshortcuts": mac ? "Shift+Meta+O" : "Shift+Control+O",
-			})
-			.on("click", LittleArcMessage.ClickedOpenIn())
-			.children(Icon(h, "chevron-down")),
-		h.button
-			.class("little-arc-open")
-			.attrs({
-				title: "Move this page into Bark's window as a tab",
-				"aria-keyshortcuts": mac ? "Meta+O" : "Control+O",
-			})
-			.on("click", LittleArcMessage.ClickedOpenInBark())
-			.children(
-				h.span.children("Open in Bark"),
-				// Its shortcut, as Arc shows its own; making the window big does the same.
-				h.span
-					.class("little-arc-keys")
-					.attr("aria-hidden", "true")
-					.children(
-						shortcutKeys(shortcutOf("OpenInTab", browser.keyBindings) ?? "", mac).map((key) =>
-							h.kbd.children(key),
-						),
-					),
-			),
-	)
-}
 
 export const LittleArc = LittleArcDef.make({
 	init: () => ({ browser: null, said: null }),
@@ -211,11 +102,72 @@ export const LittleArc = LittleArcDef.make({
 	view: (h, model) => {
 		const { browser } = model
 		const page = browser?.littleArcs.find((each) => each.id === h.props.id)
-		return h.div
-			.class(NativeClass.littleArc)
-			.children(
-				h.div.class("backdrop"),
-				browser !== null && page !== undefined && Toolbar(h, browser, page, model.said),
-			)
+		const mac = browser === null ? true : isMac(browser)
+		const said = model.said === null ? null : { id: model.said.id, ...wordsOf(model.said, mac) }
+		const mods =
+			browser === null
+				? []
+				: browser.mods
+						.filter(
+							(mod) =>
+								mod.enabled &&
+								!mod.hidden?.includes("littleArc") &&
+								mod.manifest.ui?.littleArc,
+						)
+						.map((mod) => {
+							const { name, id, ui } = mod.manifest
+							const command = mod.hidden?.includes("commands") ? undefined : ui?.commands?.[0]
+							const source = ui?.source ?? mod.manifest.sidebar?.widget?.source ?? ""
+							return {
+								id,
+								name,
+								profile: browser.activeProfileId,
+								key: JSON.stringify([
+									browser.activeProfileId,
+									id,
+									mod.instance ?? source,
+									"littleArc",
+									"",
+								]),
+								width: ui?.littleArc?.width ?? 28,
+								commandId: command?.id ?? null,
+								commandTitle: command?.title ?? null,
+							}
+						})
+		const address = page === undefined ? "" : displayAddress(page.url)
+		return h
+			.extension(LittleArcChrome, {
+				page:
+					browser === null || page === undefined
+						? null
+						: {
+								drawnOwnButtons: drawsOwnButtons(browser.windowButtons),
+								canGoBack: page.canGoBack,
+								canGoForward: page.canGoForward,
+								loading: page.loading,
+								favicon: page.favicon,
+								letter: firstGlyph(page.title || address),
+								title: page.title,
+								address,
+								saying: page.toast !== null,
+								copied: page.toast?.kind === "CopiedUrl",
+								moveOpen: page.move !== null,
+								openInShortcut: mac ? "Shift+Meta+O" : "Shift+Control+O",
+								openInBarkShortcut: mac ? "Meta+O" : "Control+O",
+								openInBarkKeys: shortcutKeys(
+									shortcutOf("OpenInTab", browser.keyBindings) ?? "",
+									mac,
+								),
+								said,
+								mods,
+							},
+			})
+			.on("back", () => LittleArcMessage.ClickedBack())
+			.on("forward", () => LittleArcMessage.ClickedForward())
+			.on("reload", () => LittleArcMessage.ClickedReload())
+			.on("copyLink", () => LittleArcMessage.ClickedCopyLink())
+			.on("openIn", () => LittleArcMessage.ClickedOpenIn())
+			.on("openInBark", () => LittleArcMessage.ClickedOpenInBark())
+			.on("clickMod", ({ id, command }) => LittleArcMessage.ClickedMod({ id, command }))
 	},
 }).pipe(Component.provide(SendShellCommand.layer))

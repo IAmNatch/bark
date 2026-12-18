@@ -1,12 +1,11 @@
 /** Settings ▸ Agents: whether agents may control Bark, who is connected, and the command line tool. */
 import { ActionId, BrowserState, ShellCommand } from "@bark/protocol"
 import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { isMac } from "../keys.ts"
 import { runAction, send, SendShellCommand } from "../SendShellCommand.ts"
-import { ActionButton, Group, Page, Row, Switch } from "./parts.ts"
-import { settingsPart } from "./part.ts"
+import { TsActionButton, TsGroup, TsPage, TsRow, TsSwitch } from "./ts-parts.ts"
 
 const AgentsMessage = UiSchema.TaggedEnum({
 	ClickedAction: { id: ActionId },
@@ -23,7 +22,7 @@ const clientsText = (clients: number) =>
 			? "1 agent is connected."
 			: `${clients} agents are connected.`
 
-export const AgentsSettings = Html.component({
+export const AgentsSettings = UI.core({
 	name: "AgentsSettings",
 	props: BrowserState,
 	model: Schema.Struct({}),
@@ -38,36 +37,39 @@ export const AgentsSettings = Html.component({
 		view: (h) => {
 			const browser = h.props
 			const { agent } = browser
-			return Page(h).children(
-				h.p
-					.attrs(settingsPart("settings-intro"))
+			return TsPage(h).children(
+				h.text
+					.tone("muted")
 					.children(
 						"Agents can control Bark through the local command line or MCP server. The sidebar marks tabs an agent is using.",
 					),
-				Group(h, null, [
-					Row(
+				TsGroup(h, null, [
+					TsRow(
 						h,
 						"Allow agent control",
 						agent.enabled ? clientsText(agent.clients) : "Agents cannot connect to Bark.",
-						Switch(h, "Allow agent control", agent.enabled, clicked("ToggleAgentControl")),
+						TsSwitch(h, "Allow agent control", agent.enabled, () =>
+							clicked("ToggleAgentControl"),
+						),
 					),
 					agent.clients > 0 &&
-						Row(
+						TsRow(
 							h,
 							"Connected agents",
 							"Disconnect all agents and allow new connections.",
 							h.button
-								.attrs(settingsPart("settings-button", { destructive: true }))
-								.on("click", AgentsMessage.ClickedStopAgents())
-								.children("Disconnect"),
+								.variant("secondary")
+								.destructive()
+								.label("Disconnect")
+								.on("press", () => AgentsMessage.ClickedStopAgents()),
 						),
 				]),
-				Group(h, "Command line", [
-					Row(
+				TsGroup(h, "Command line", [
+					TsRow(
 						h,
 						"bark",
 						"Control Bark from your terminal.",
-						ActionButton(
+						TsActionButton(
 							h,
 							browser,
 							"InstallCommandLineTool",

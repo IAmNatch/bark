@@ -9,16 +9,17 @@
  */
 import { BrowserState, linkPreviewFill, linkPreviewWords } from "@bark/protocol"
 import { Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema, Stream } from "effect"
 import { ShellBridge } from "./ShellBridge.ts"
+import { LinkCapsule } from "./tessera/extensions.ts"
 import { blendedColors, shownTheme } from "./theme.ts"
 
 const LinkPreviewMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
 })
 
-const LinkPreviewDef = Html.component({
+const LinkPreviewDef = UI.core({
 	name: "LinkPreview",
 	model: Schema.Struct({ browser: Schema.NullOr(BrowserState) }),
 	message: LinkPreviewMessage,
@@ -43,26 +44,15 @@ export const LinkPreview = LinkPreviewDef.make({
 	],
 	view: (h, { browser }) => {
 		const preview = browser?.linkPreview ?? null
-		if (browser === null || preview === null) return h.div
+		if (browser === null || preview === null) return h.stack
 		const { lead, emphasis, trail } = linkPreviewWords(preview)
-		return h.div.children(
-			h.div
-				.class("link-preview")
-				.attrs({ "data-fill": linkPreviewFillOf(browser), "aria-hidden": "true" })
-				.children(
-					lead !== "" && h.span.class("link-preview-dim").children(lead),
-					// The address gives way, and the words around it keep their room.
-					emphasis !== "" &&
-						h.span.class("link-preview-bright", "link-preview-address").children(emphasis),
-					trail !== "" &&
-						h.span
-							.class(
-								...(emphasis === ""
-									? ["link-preview-dim", "link-preview-address"]
-									: ["link-preview-dim"]),
-							)
-							.children(trail),
-				),
+		return h.stack.children(
+			h.extension(LinkCapsule, {
+				fill: linkPreviewFillOf(browser),
+				lead,
+				emphasis,
+				trail,
+			}),
 		)
 	},
 })

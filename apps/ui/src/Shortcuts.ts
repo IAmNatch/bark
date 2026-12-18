@@ -3,17 +3,17 @@
  * (`shortcut-list.ts`) with the user's keys, and a field to search them by name or by their keys spelled out
  * ("command e" finds ⌘E). Escape, ⌘/ again or a press outside closes it. Settings ▸ Shortcuts changes them.
  *
- * It is drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`, as a panel like the
- * command palette's (it borrows its look from the palette layer), and fades away as the palette does.
+ * It is a Tessera screen (`UI.core`), drawn in the overlay's view while `BrowserState.overlay` is `Shortcuts`:
+ * a sheet like the command palette's, its search field over sections of shortcut rows. It fades away as the
+ * palette does.
  */
 import { BrowserState, hasOverlay } from "@bark/protocol"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Component, Renderer, Subscription, UiSchema } from "@effect/ui"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand, TextField, UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
-import { Icon } from "./Icon.ts"
 import { displayKeys, isMac } from "./keys.ts"
 import { SendShellCommand } from "./SendShellCommand.ts"
-import { SheetClose } from "./SheetControls.ts"
 import { ShellBridge } from "./ShellBridge.ts"
 import { type ShortcutRow, type ShortcutSection, shortcutMatches } from "./shortcut-list.ts"
 import {
@@ -24,12 +24,10 @@ import {
 	WaitForExit,
 	waitForExit,
 } from "./overlay-exit.ts"
-import { NativeClass } from "./native-contract.ts"
-import { palettePart } from "./palette-part.ts"
 
 const ShortcutsMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
-	UpdatedQuery: { value: Schema.String },
+	ChangedQuery: TextField.ChangePayload.fields,
 	PressedEscape: {},
 	ClickedClose: {},
 	PressedOutside: {},
@@ -40,15 +38,15 @@ const ShortcutsModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
 	/** What the sheet showed when it closed, which it keeps showing while it fades. */
 	leaving: Schema.NullOr(BrowserState),
-	query: Schema.String,
+	query: TextField.State,
 })
 type ShortcutsModel = typeof ShortcutsModel.Type
 
-const ShortcutsDef = Html.component({ name: "Shortcuts", model: ShortcutsModel, message: ShortcutsMessage })
+const ShortcutsDef = UI.core({ name: "Shortcuts", model: ShortcutsModel, message: ShortcutsMessage })
 
 type H = Component.Helper<typeof ShortcutsDef>
 
-const QueryInput = Html.ref("Shortcuts.query", "input")
+const Query = Renderer.ref("Shortcuts.query")
 
 const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Shortcuts")
 
@@ -56,26 +54,20 @@ const isOpen = (browser: BrowserState | null) => hasOverlay(browser, "Shortcuts"
 const shownOf = (model: ShortcutsModel) => (isOpen(model.browser) ? model.browser : model.leaving)
 
 const Row = (h: H, row: ShortcutRow, mac: boolean) =>
-	h.li
-		.attrs(palettePart("palette-row", { "shortcuts-row": true }))
-		.children(
-			h.span.attrs(palettePart("palette-title")).children(row.title),
-			h.span
-				.attrs(palettePart("palette-keys"))
-				.children(displayKeys(row.keys, mac).map((key) => h.kbd.children(key))),
-		)
+	h.item
+		.key(row.title)
+		.title(row.title)
+		.shortcut(displayKeys(row.keys, mac).join(mac ? " " : "+"))
 
 const Section = (h: H, section: ShortcutSection, mac: boolean) =>
 	h.section
-		.attrs(palettePart("shortcuts-section"))
-		.attr("aria-label", section.title)
-		.children(
-			h.h2.attrs(palettePart("palette-heading")).children(section.title),
-			h.ul.children(section.rows.map((row) => Row(h, row, mac))),
-		)
+		.key(section.title)
+		.style("list")
+		.title(section.title)
+		.children(section.rows.map((row) => Row(h, row, mac)))
 
 const ShortcutsNoDeps = ShortcutsDef.make({
-	init: () => ({ browser: null, leaving: null, query: "" }),
+	init: () => ({ browser: null, leaving: null, query: TextField.empty }),
 	update: {
 		ChangedBrowserState: ($, { state }) => {
 			const wasOpen = isOpen($.model.browser)
@@ -83,16 +75,21 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 				// Opened, or again mid-fade: it starts over on every shortcut, with the field ready to type in.
 				return wasOpen
 					? $.evolve({ browser: state })
-					: $.evolve({ browser: state, leaving: null, query: "" }).run(
-							HtmlCommand.focus(QueryInput, silent),
-						)
+					: $.evolve({
+							browser: state,
+							leaving: null,
+							query: TextField.set($.model.query, ""),
+						}).run(TesseraCommand.focus(Query, silent))
 			return wasOpen
 				? $.evolve({ browser: state, leaving: $.model.browser }).run(
 						waitForExit(PALETTE_EXIT_MS, ShortcutsMessage.CompletedWaitForExit()),
 					)
 				: $.evolve({ browser: state })
 		},
-		UpdatedQuery: ($, { value }) => $.evolve({ query: value }),
+		ChangedQuery: ($, edit) => {
+			const query = TextField.changed($.model.query, edit)
+			return query === $.model.query ? $.model : $.evolve({ query })
+		},
 		PressedEscape: ($) => $.run(closeOverlay),
 		ClickedClose: ($) => $.run(closeOverlay),
 		PressedOutside: ($) => {
@@ -105,8 +102,10 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 	},
 	subscriptions: ({ model }) => [
 		isOpen(model.browser) &&
-			HtmlSubscription.onDocument("keydown", ({ key }) =>
-				key === "Escape" ? ShortcutsMessage.PressedEscape() : undefined,
+			HtmlSubscription.onDocument("keydown", ({ key, composing, defaultPrevented }) =>
+				key === "Escape" && !composing && !defaultPrevented
+					? ShortcutsMessage.PressedEscape()
+					: undefined,
 			),
 		Subscription.make(
 			"browserState",
@@ -118,41 +117,44 @@ const ShortcutsNoDeps = ShortcutsDef.make({
 	view: (h, model) => {
 		const browser = shownOf(model)
 		const open = isOpen(model.browser)
-		if (browser === null) return h.div.attrs(palettePart("palette-layer"))
-		const sections = shortcutMatches(model.query, browser)
-		return h.div.attrs(palettePart("palette-layer", { open: open, leaving: !open })).children(
-			h.div.attrs(palettePart("palette-backdrop")).on("pointerdown", ShortcutsMessage.PressedOutside()),
-			h.div
-				.attrs(palettePart("palette", undefined, { sheet: "shortcuts" }))
-				.attrs({ role: "dialog", "aria-label": "Keyboard Shortcuts" })
-				.attr("inert", open ? undefined : "")
-				.children(
-					h.div.attrs(palettePart("palette-field")).children(
-						Icon(h, "search"),
-						h.input
-							.ref(QueryInput)
-							.attrs({
-								type: "text",
-								"aria-label": "Search shortcuts",
-								placeholder: "Search by name or keys, like “command e”…",
-								spellcheck: "false",
-								autocomplete: "off",
-							})
-							.value(model.query)
-							.on("input", ({ value }) => ShortcutsMessage.UpdatedQuery({ value })),
-						SheetClose(h, ShortcutsMessage.ClickedClose()),
-					),
+		const sections = browser === null ? [] : shortcutMatches(model.query.text, browser)
+		return h.sheet
+			.open(open)
+			.chrome("none")
+			.placement("top")
+			.width("wide")
+			.detent("large")
+			.title("Keyboard Shortcuts")
+			.on("dismiss", () => ShortcutsMessage.PressedOutside())
+			.children(
+				browser !== null && [
+					h.searchField
+						.ref(Query)
+						.style("bare")
+						.label("Search shortcuts")
+						.placeholder("Search by name or keys, like “command e”…")
+						.value(model.query)
+						.keys(["Escape"])
+						.trailing(
+							h.button
+								.variant("secondary")
+								.circle()
+								.icon("close")
+								.iconOnly()
+								.label("Close")
+								.on("press", () => ShortcutsMessage.ClickedClose()),
+						)
+						.on("change", (edit) => ShortcutsMessage.ChangedQuery(edit))
+						.on("key", () => ShortcutsMessage.PressedEscape()),
 					sections.length === 0
-						? h.div
-								.attrs(palettePart("archive-empty"))
-								.children(
-									"No matching shortcuts. Try another name, or keys like “shift command k”.",
-								)
-						: h.div
-								.attrs(palettePart("palette-results", { "shortcuts-results": true }))
+						? h.emptyState.description(
+								"No matching shortcuts. Try another name, or keys like “shift command k”.",
+							)
+						: h.list
+								.label("Keyboard Shortcuts")
 								.children(sections.map((section) => Section(h, section, isMac(browser)))),
-				),
-		)
+				],
+			)
 	},
 })
 

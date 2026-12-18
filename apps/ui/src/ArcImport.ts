@@ -10,11 +10,8 @@
  * Closed, it sinks away before it goes, as the other overlays do (`SiteControls.ts`): it keeps drawing
  * what it last showed, with `leaving` on its layer, and then tells the shell the overlay's view can go.
  */
-import { tinted } from "./presentation.ts"
 import {
 	ArcImport as ArcImportStage,
-	type ArcExtension,
-	type ArcImportStep,
 	type ArcItem,
 	type ArcLibrary,
 	type ArcSelection,
@@ -25,10 +22,9 @@ import {
 	ShellCommand,
 } from "@bark/protocol"
 import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { UI } from "@mapletechlabs/tessera"
 import { Layer, Schema, Stream } from "effect"
 import {
-	type ArcDone,
 	broughtOf,
 	doneTitleOf,
 	importLabelOf,
@@ -42,25 +38,11 @@ import {
 	skippedLineOf,
 	STEP_LINES,
 } from "./arc-library.ts"
-import { Icon } from "./Icon.ts"
-import {
-	COVER,
-	Emblem,
-	EmptyLayer,
-	importFromArc,
-	initialOf,
-	LIGHT_INK,
-	Primary,
-	Problems,
-	sheetKeys,
-	sheetParts,
-	Tick,
-	Tiles,
-} from "./import-sheet.ts"
-import { closeOverlay, finishExit, SHEET_EXIT_MS, silent, WaitForExit, waitForExit } from "./overlay-exit.ts"
+import { COVER, importFromArc, initialOf, LIGHT_INK, sheetKeys } from "./import-sheet.ts"
+import { closeOverlay, finishExit, SHEET_EXIT_MS, WaitForExit, waitForExit } from "./overlay-exit.ts"
 import { send, SendShellCommand } from "./SendShellCommand.ts"
 import { ShellBridge } from "./ShellBridge.ts"
-import { ariaFlag } from "./aria.ts"
+import { ImportSheetOverlay } from "./tessera/imports.ts"
 
 const ArcImportMessage = UiSchema.TaggedEnum({
 	ChangedBrowserState: { state: BrowserState },
@@ -97,23 +79,15 @@ const ArcImportModel = Schema.Struct({
 	leftExtensions: Schema.Array(Schema.String),
 	/** Import was pressed and the shell has not said it started yet. */
 	importing: Schema.Boolean,
+	focusRev: Schema.Int,
 })
 type ArcImportModel = typeof ArcImportModel.Type
 
-const ArcImportDef = Html.component({
+const ArcImportDef = UI.core({
 	name: "ArcImport",
 	model: ArcImportModel,
 	message: ArcImportMessage,
 })
-
-type H = Component.Helper<typeof ArcImportDef>
-
-/**
- * The sheet has the keyboard whenever it shows something new, as a dialog does, rather than one of its
- * buttons: Enter and Escape are heard on the document, and Tab goes on to the first thing in it.
- */
-const Sheet = Html.ref("ArcImport.sheet", "div")
-const focusSheet = HtmlCommand.focus(Sheet, silent)
 
 const isOpen = (browser: BrowserState | null): browser is BrowserState => hasOverlay(browser, "ArcImport")
 
@@ -190,389 +164,18 @@ const EXTENSION_COLORS = ["#5867d8", "#a48df0"] as const
 const FAVORITE_TILES = 12
 const SPACE_TILES = 5
 
-const FavoritesCard = (h: H, model: ArcImportModel, favorites: ReadonlyArray<ArcItem>) =>
-	tinted(
-		h.button
-			.key("favorites")
-			.class("arc-card arc-favorites")
-			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftFavorites) }),
-		COVER,
-	)
-		.on("click", ArcImportMessage.ClickedFavorites())
-		.children(
-			h.span.class("arc-swatch").children(Icon(h, "star")),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children("Favorites"),
-					h.span.class("arc-card-meta").children(plural(favorites.length, "tab", "tabs")),
-				),
-			Tick(h),
-			Tiles(h, favorites, FAVORITE_TILES, "arc"),
-		)
+const hostOf = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/(?:www\.)?([^/:?#]+)/i.exec(url)?.[1] ?? ""
 
-const SpaceCard = (h: H, model: ArcImportModel, space: ArcSpace) => {
-	const empty = !arcSpaceHasTabs(space, !model.leftFavorites)
-	const favorites = model.leftFavorites ? 0 : (space.favoriteIds?.length ?? 0)
-	const colors = colorsOf(space)
-	const folders = folderCountOf(space)
-	const paper = colors.ink === DARK_INK ? "white" : "black"
-	return tinted(
-		h.button
-			.key(space.id)
-			.class("arc-card arc-space")
-			.attrs({
-				type: "button",
-				"aria-pressed": ariaFlag(!empty && !model.leftSpaces.includes(space.id)),
-				title: space.title,
-			})
-			.disabled(empty),
-		[colors.from, colors.to, colors.ink, paper],
-	)
-		.on("click", ArcImportMessage.ClickedSpace({ id: space.id }))
-		.children(
-			h.span
-				.class("arc-swatch", space.icon === null && "monogram")
-				.attr("aria-hidden", "true")
-				.children(space.icon ?? initialOf(space.title) ?? "·"),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children(space.title),
-					h.span
-						.class("arc-card-meta")
-						.children(
-							empty
-								? "No tabs"
-								: [
-										space.pinned.length > 0
-											? plural(space.pinned.length, "pinned tab", "pinned tabs")
-											: "",
-										folders > 0 ? plural(folders, "folder", "folders") : "",
-										space.today.length > 0
-											? plural(space.today.length, "Today tab", "Today tabs")
-											: "",
-										favorites > 0 ? plural(favorites, "favorite", "favorites") : "",
-									]
-										.filter((part) => part !== "")
-										.join(" · "),
-						),
-				),
-			Tiles(h, [...space.pinned, ...space.today], SPACE_TILES, "arc"),
-			Tick(h),
-		)
-}
-
-/** Arc's Archive: its archived tabs, which go to the Archive of the profile their space goes to. */
-const ArchiveCard = (h: H, model: ArcImportModel, archived: number) =>
-	tinted(
-		h.button
-			.key("archive")
-			.class("arc-card arc-archive")
-			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftArchive) }),
-		ARCHIVE_COLORS,
-	)
-		.on("click", ArcImportMessage.ClickedArchive())
-		.children(
-			h.span.class("arc-swatch").children(Icon(h, "archive")),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children("Archive"),
-					h.span
-						.class("arc-card-meta")
-						.children(
-							`${plural(archived, "archived tab", "archived tabs")}, to find again later`,
-						),
-				),
-			Tick(h),
-		)
-
-const SignInsCard = (h: H, model: ArcImportModel, sites: number) =>
-	tinted(
-		h.button
-			.key("sign-ins")
-			.class("arc-card arc-signins")
-			.attrs({ type: "button", "aria-pressed": ariaFlag(!model.leftCookies) }),
-		SIGN_IN_COLORS,
-	)
-		.on("click", ArcImportMessage.ClickedSignIns())
-		.children(
-			h.span.class("arc-swatch").children(Icon(h, "key")),
-			h.span
-				.class("arc-card-text")
-				.children(
-					h.span.class("arc-card-title").children("Sign-ins"),
-					h.span
-						.class("arc-card-meta")
-						.children(`Stay signed in to ${plural(sites, "site", "sites")}`),
-				),
-			Tick(h),
-			h.span
-				.class("arc-privacy")
-				.children(Icon(h, "lock"), "Cookies are decrypted on this Mac and never leave it."),
-		)
-
-/** One extension: its icon on a tile and its name. One Bark already has is shown as done. */
-const ExtensionChip = (h: H, model: ArcImportModel, extension: ArcExtension) => {
-	const on = !extension.installed && !model.leftExtensions.includes(extension.id)
-	return h.button
-		.key(extension.id)
-		.class("arc-chip", extension.installed && "installed", !extension.installed && !on && "off")
-		.attrs({
-			type: "button",
-			"aria-pressed": extension.installed ? undefined : ariaFlag(on),
-			"aria-label": extension.installed ? `${extension.name}, already in Bark` : extension.name,
-			title: extension.installed ? `${extension.name} is already in Bark` : extension.name,
-		})
-		.disabled(extension.installed)
-		.on("click", ArcImportMessage.ClickedExtension({ id: extension.id }))
-		.children(
-			h.span.class("arc-tile").children(
-				extension.icon === null
-					? h.span
-							.class("arc-tile-letter")
-							.attr("aria-hidden", "true")
-							.children(initialOf(extension.name) ?? "·")
-					: h.img.attrs({ src: extension.icon, alt: "", draggable: "false" }),
-			),
-			h.span.class("arc-chip-name").children(extension.name),
-			h.span.class("arc-chip-mark").attr("aria-hidden", "true").children(Icon(h, "check")),
-		)
-}
-
-/**
- * The extensions: the card's head ticks them all or none, and each has a tick of its own under it. A
- * button cannot hold buttons, so this card is a box around its head rather than one button.
- */
-const ExtensionsCard = (h: H, model: ArcImportModel, extensions: ReadonlyArray<ArcExtension>) => {
-	const open = extensions.filter((extension) => !extension.installed)
-	const chosen = open.filter((extension) => !model.leftExtensions.includes(extension.id))
-	const installed = extensions.length - open.length
-	const pressed = chosen.length === 0 ? "false" : chosen.length === open.length ? "true" : "mixed"
-	return tinted(
-		h.div
-			.key("extensions")
-			.class("arc-card arc-extensions", pressed === "false" && open.length > 0 && "off"),
-		EXTENSION_COLORS,
-	).children(
-		h.button
-			.class("arc-card-head")
-			.attrs({ type: "button", "aria-pressed": open.length === 0 ? undefined : pressed })
-			.disabled(open.length === 0)
-			.on("click", ArcImportMessage.ClickedExtensions())
-			.children(
-				h.span.class("arc-swatch").children(Icon(h, "puzzle")),
-				h.span
-					.class("arc-card-text")
-					.children(
-						h.span.class("arc-card-title").children("Extensions"),
-						h.span
-							.class("arc-card-meta")
-							.children(
-								open.length === 0
-									? "All already in Bark"
-									: [
-											pressed === "mixed"
-												? `${chosen.length} of ${plural(open.length, "extension", "extensions")}`
-												: `${plural(open.length, "extension", "extensions")} from the Chrome Web Store`,
-											installed > 0 &&
-												pressed === "mixed" &&
-												` · ${installed} already in Bark`,
-										],
-							),
-					),
-				Tick(h, pressed === "mixed"),
-			),
-		h.div
-			.class("arc-chips")
-			.attrs({ role: "group", "aria-label": "Extensions" })
-			.children(extensions.map((extension) => ExtensionChip(h, model, extension))),
-	)
-}
-
-const {
-	Title,
-	Heading,
-	Quiet,
-	Scanning,
-	Sheet: SheetView,
-} = sheetParts<typeof ArcImportMessage.Type>("arc-title", ArcImportMessage.PressedEnterOnQuietButton())
-
-const Ready = (h: H, model: ArcImportModel, library: ArcLibrary) => {
-	const selection = selectionOf(model, library)
-	const nothing = isEmpty(library)
-	const signIns = signInsOf(library)
-	return [
-		h.header
-			.class("arc-header")
-			.children(
-				Emblem(h, false),
-				nothing
-					? Heading(
-							h,
-							"Arc has nothing to bring",
-							"There is nothing in Arc that Bark doesn’t have already.",
-						)
-					: Heading(h, "Bring Arc with you", "Pick what comes along. Arc stays exactly as it is."),
-			),
-		h.div
-			.class("arc-list")
-			.attrs({ role: "group", "aria-label": "What to bring over" })
-			.children(
-				library.favorites.length > 0 && FavoritesCard(h, model, library.favorites),
-				library.spaces.length > 0 && h.h2.key("spaces").class("arc-label").children("Spaces"),
-				library.spaces.map((space) => SpaceCard(h, model, space)),
-				(library.archived > 0 || signIns !== null || library.extensions.length > 0) &&
-					h.h2.key("profile").class("arc-label").children("Also from Arc"),
-				library.archived > 0 && ArchiveCard(h, model, library.archived),
-				signIns !== null && SignInsCard(h, model, signIns.sites),
-				library.extensions.length > 0 && ExtensionsCard(h, model, library.extensions),
-			),
-		h.footer.class("arc-footer").children(
-			h.span.class("arc-note"),
-			Quiet(h, nothing ? "Close" : "Not Now").on("click", ArcImportMessage.ClickedNotNow()),
-			!nothing &&
-				Primary(h, model.importing ? "Importing…" : importLabelOf(selection, library))
-					.attr("aria-disabled", ariaFlag(isNothing(selection, library) || model.importing))
-					.on("click", ArcImportMessage.ClickedImport()),
-		),
-	]
-}
-
-/** The import under way: the shell does it, and keeps at it if the sheet is hidden meanwhile. */
-const Importing = (h: H, step: ArcImportStep, finished: number, total: number) => {
-	const fraction = total > 0 ? Math.min(1, Math.max(0, finished / total)) : 0
-	return [
-		h.header
-			.class("arc-header")
-			.children(
-				Emblem(h, false),
-				Heading(h, "Moving you in…", "Bringing everything over. This can take a little while."),
-			),
-		h.div.class("arc-progress").children(
-			h.div
-				.class("arc-bar")
-				.attrs({
-					role: "progressbar",
-					"aria-label": "Import progress",
-					"aria-valuemin": "0",
-					"aria-valuemax": String(total),
-					"aria-valuenow": String(finished),
-				})
-				.children(
-					// A sliver from the start, so the bar reads as one before the first step is done.
-					h.span.class("arc-bar-fill").attr("data-fraction", String(Math.max(fraction, 0.04))),
-				),
-			h.p
-				.class("arc-step")
-				.attr("aria-live", "polite")
-				.children(
-					h.span.children(STEP_LINES[step]),
-					total > 0 &&
-						h.span
-							.class("arc-step-count")
-							.children(`${Math.min(finished + 1, total)} of ${total}`),
-				),
-			step === "Cookies" &&
-				h.p
-					.class("arc-keychain")
-					.children(
-						Icon(h, "lock"),
-						h.span.children(
-							"macOS may ask to let Bark use ",
-							h.strong.children("“Arc Safe Storage”"),
-							" from your Keychain. It’s fine to allow it: that is the key to Arc’s sign-ins, and they stay on this Mac.",
-						),
-					),
-		),
-		h.footer
-			.class("arc-footer")
-			.children(
-				h.span.class("arc-note").children("Hide this if you like. The import keeps going."),
-				Quiet(h, "Hide").on("click", ArcImportMessage.ClickedHide()),
-			),
-	]
-}
-
-const NotFound = (h: H) => [
-	h.header
-		.class("arc-header")
-		.children(
-			Emblem(h, false),
-			Heading(
-				h,
-				"Arc isn’t on this computer",
-				"Bark looked for Arc’s sidebar and didn’t find one. If you use Arc on another computer, open Bark there to bring it over.",
-			),
-		),
-	h.footer
-		.class("arc-footer")
-		.children(h.span.class("arc-note"), Primary(h, "Close").on("click", ArcImportMessage.ClickedClose())),
-]
-
-const Failed = (h: H, reason: string) => [
-	h.header
-		.class("arc-header")
-		.children(
-			Emblem(h, false),
-			Heading(
-				h,
-				"Couldn’t read Arc’s sidebar",
-				"Nothing was brought over, and nothing changed in Arc.",
-			),
-			h.p.class("arc-reason").children(reason),
-		),
-	h.footer
-		.class("arc-footer")
-		.children(
-			h.span.class("arc-note"),
-			Quiet(h, "Close").on("click", ArcImportMessage.ClickedClose()),
-			Primary(h, "Try Again").on("click", ArcImportMessage.ClickedTryAgain()),
-		),
-]
-
-const Done = (h: H, done: ArcDone) => {
-	const { problems } = done
-	const parts = broughtOf(done).map(({ count, noun }) =>
-		h.span.children(h.strong.children(numeral(count)), ` ${noun}`),
-	)
-	const brought = parts.length > 0
-	const troubled = problems.length > 0
-	const skipped = skippedLineOf(done)
-	return [
-		h.header
-			.class("arc-header")
-			.children(
-				Emblem(h, brought),
-				Title(h, doneTitleOf(done)),
-				h.p
-					.class("arc-detail arc-summary")
-					.children(
-						brought
-							? [
-									"Brought over ",
-									...parts.flatMap((part, index) =>
-										index === 0
-											? [part]
-											: [index === parts.length - 1 ? " and " : ", ", part],
-									),
-									".",
-								]
-							: troubled
-								? "Nothing was added to Bark."
-								: "Everything you picked was already in Bark, so nothing was added.",
-					),
-				skipped !== null && h.p.class("arc-skipped").children(skipped),
-				troubled && Problems(h, problems),
-			),
-		h.footer
-			.class("arc-footer")
-			.children(
-				h.span.class("arc-note"),
-				Primary(h, "Done").on("click", ArcImportMessage.ClickedDone()),
-			),
-	]
+const tilesOf = (items: ReadonlyArray<ArcItem>, limit: number) => {
+	const shown = items.length > limit ? items.slice(0, limit - 1) : items
+	return {
+		items: shown.map((item) => ({
+			id: item.id,
+			initial: initialOf(item.title) ?? initialOf(hostOf(item.url)) ?? "·",
+			favicon: item.favicon,
+		})),
+		more: items.length - shown.length,
+	}
 }
 
 const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { state }) => {
@@ -595,7 +198,8 @@ const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { sta
 			leftCookies: false,
 			leftExtensions: [],
 			importing: false,
-		}).run(focusSheet)
+			focusRev: $.model.focusRev + 1,
+		})
 	}
 	const stage = stageOf(state)
 	const shown = stageOf(before)
@@ -606,7 +210,9 @@ const changedBrowserState = ArcImportDef.update("ChangedBrowserState", ($, { sta
 			: $.evolve({ browser: state })
 	}
 	// The sheet grows or shrinks to what it shows next rather than jumping (the `arc` view transition).
-	return $.evolve({ browser: state, importing: false }).viewTransition(["arc"]).run(focusSheet)
+	return $.evolve({ browser: state, importing: false, focusRev: $.model.focusRev + 1 }).viewTransition([
+		"arc",
+	])
 })
 
 /** What Import would send now, or `null` while there is nothing to send or it was sent already. */
@@ -615,6 +221,369 @@ const pendingSelectionOf = (model: ArcImportModel): ArcSelection | null => {
 	if (library === null || model.importing) return null
 	const selection = selectionOf(model, library)
 	return isNothing(selection, library) ? null : selection
+}
+
+const viewProps = (model: ArcImportModel) => {
+	const leaving = !isOpen(model.browser)
+	const browser = leaving ? model.leaving : model.browser
+	if (!isOpen(browser)) {
+		return {
+			open: false,
+			leaving: false,
+			stage: "Scanning",
+			importing: false,
+			titleId: "arc-title",
+			glow: BARK_COLORS,
+			focusRev: model.focusRev,
+			header: null,
+			body: { _tag: "None" as const },
+			footer: null,
+		}
+	}
+	const stage = stageOf(browser)
+	const base = {
+		open: true,
+		leaving,
+		stage: stage._tag,
+		importing: model.importing,
+		titleId: "arc-title",
+		glow: glowOf(model, libraryOf(browser)),
+		focusRev: model.focusRev,
+	}
+	return ArcImportStage.match(stage, {
+		Scanning: () => ({
+			...base,
+			header: {
+				doneEmblem: false,
+				title: "Looking through Arc…",
+				detail: "Finding your Favorites, pinned tabs, sign-ins and extensions.",
+				summary: null,
+				skipped: null,
+				reason: null,
+				problems: [],
+			},
+			body: { _tag: "Skeleton" as const, tallFirst: true },
+			footer: {
+				note: "",
+				quiet: { label: "Not Now", action: "notNow" },
+				primary: null,
+			},
+		}),
+		Ready: ({ library }) => {
+			const selection = selectionOf(model, library)
+			const nothing = isEmpty(library)
+			const signIns = signInsOf(library)
+			const items: Array<
+				| { readonly _tag: "Label"; readonly text: string }
+				| {
+						readonly _tag: "Card"
+						readonly card: {
+							readonly id: string
+							readonly extraClass: string
+							readonly titleAttr: string | null
+							readonly pressed: boolean
+							readonly disabled: boolean
+							readonly tint: ReadonlyArray<string>
+							readonly swatchGlyph: string | null
+							readonly swatchText: string | null
+							readonly swatchMonogram: boolean
+							readonly title: string
+							readonly meta: string
+							readonly tiles: ReturnType<typeof tilesOf> | null
+							readonly tilesBeforeTick: boolean
+							readonly privacy: string | null
+						}
+				  }
+				| {
+						readonly _tag: "Extensions"
+						readonly tint: ReadonlyArray<string>
+						readonly pressed: "true" | "false" | "mixed" | null
+						readonly disabled: boolean
+						readonly meta: string
+						readonly chips: ReadonlyArray<{
+							readonly id: string
+							readonly name: string
+							readonly initial: string
+							readonly icon: string | null
+							readonly installed: boolean
+							readonly on: boolean
+						}>
+				  }
+			> = []
+			if (library.favorites.length > 0) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "favorites",
+						extraClass: "arc-favorites",
+						titleAttr: null,
+						pressed: !model.leftFavorites,
+						disabled: false,
+						tint: COVER,
+						swatchGlyph: "star",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "Favorites",
+						meta: plural(library.favorites.length, "tab", "tabs"),
+						tiles: tilesOf(library.favorites, FAVORITE_TILES),
+						tilesBeforeTick: false,
+						privacy: null,
+					},
+				})
+			}
+			if (library.spaces.length > 0) {
+				items.push({ _tag: "Label", text: "Spaces" })
+				for (const space of library.spaces) {
+					const empty = !arcSpaceHasTabs(space, !model.leftFavorites)
+					const favorites = model.leftFavorites ? 0 : (space.favoriteIds?.length ?? 0)
+					const colors = colorsOf(space)
+					const folders = folderCountOf(space)
+					const paper = colors.ink === DARK_INK ? "white" : "black"
+					const meta = empty
+						? "No tabs"
+						: [
+								space.pinned.length > 0
+									? plural(space.pinned.length, "pinned tab", "pinned tabs")
+									: "",
+								folders > 0 ? plural(folders, "folder", "folders") : "",
+								space.today.length > 0
+									? plural(space.today.length, "Today tab", "Today tabs")
+									: "",
+								favorites > 0 ? plural(favorites, "favorite", "favorites") : "",
+							]
+								.filter((part) => part !== "")
+								.join(" · ")
+					items.push({
+						_tag: "Card",
+						card: {
+							id: `space:${space.id}`,
+							extraClass: "arc-space",
+							titleAttr: space.title,
+							pressed: !empty && !model.leftSpaces.includes(space.id),
+							disabled: empty,
+							tint: [colors.from, colors.to, colors.ink, paper],
+							swatchGlyph: null,
+							swatchText: space.icon ?? initialOf(space.title) ?? "·",
+							swatchMonogram: space.icon === null,
+							title: space.title,
+							meta,
+							tiles: tilesOf([...space.pinned, ...space.today], SPACE_TILES),
+							tilesBeforeTick: true,
+							privacy: null,
+						},
+					})
+				}
+			}
+			if (library.archived > 0 || signIns !== null || library.extensions.length > 0) {
+				items.push({ _tag: "Label", text: "Also from Arc" })
+			}
+			if (library.archived > 0) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "archive",
+						extraClass: "arc-archive",
+						titleAttr: null,
+						pressed: !model.leftArchive,
+						disabled: false,
+						tint: ARCHIVE_COLORS,
+						swatchGlyph: "archive",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "Archive",
+						meta: `${plural(library.archived, "archived tab", "archived tabs")}, to find again later`,
+						tiles: null,
+						tilesBeforeTick: false,
+						privacy: null,
+					},
+				})
+			}
+			if (signIns !== null) {
+				items.push({
+					_tag: "Card",
+					card: {
+						id: "sign-ins",
+						extraClass: "arc-signins",
+						titleAttr: null,
+						pressed: !model.leftCookies,
+						disabled: false,
+						tint: SIGN_IN_COLORS,
+						swatchGlyph: "key",
+						swatchText: null,
+						swatchMonogram: false,
+						title: "Sign-ins",
+						meta: `Stay signed in to ${plural(signIns.sites, "site", "sites")}`,
+						tiles: null,
+						tilesBeforeTick: false,
+						privacy: "Cookies are decrypted on this Mac and never leave it.",
+					},
+				})
+			}
+			if (library.extensions.length > 0) {
+				const openExts = library.extensions.filter((extension) => !extension.installed)
+				const chosen = openExts.filter((extension) => !model.leftExtensions.includes(extension.id))
+				const installed = library.extensions.length - openExts.length
+				const pressed: "true" | "false" | "mixed" =
+					chosen.length === 0 ? "false" : chosen.length === openExts.length ? "true" : "mixed"
+				const meta =
+					openExts.length === 0
+						? "All already in Bark"
+						: pressed === "mixed"
+							? `${chosen.length} of ${plural(openExts.length, "extension", "extensions")}${installed > 0 ? ` · ${installed} already in Bark` : ""}`
+							: `${plural(openExts.length, "extension", "extensions")} from the Chrome Web Store`
+				items.push({
+					_tag: "Extensions",
+					tint: EXTENSION_COLORS,
+					pressed: openExts.length === 0 ? null : pressed,
+					disabled: openExts.length === 0,
+					meta,
+					chips: library.extensions.map((extension) => ({
+						id: extension.id,
+						name: extension.name,
+						initial: initialOf(extension.name) ?? "·",
+						icon: extension.icon,
+						installed: extension.installed,
+						on: !extension.installed && !model.leftExtensions.includes(extension.id),
+					})),
+				})
+			}
+			return {
+				...base,
+				header: {
+					doneEmblem: false,
+					title: nothing ? "Arc has nothing to bring" : "Bring Arc with you",
+					detail: nothing
+						? "There is nothing in Arc that Bark doesn’t have already."
+						: "Pick what comes along. Arc stays exactly as it is.",
+					summary: null,
+					skipped: null,
+					reason: null,
+					problems: [],
+				},
+				body: { _tag: "List" as const, ariaLabel: "What to bring over", items },
+				footer: {
+					note: "",
+					quiet: { label: nothing ? "Close" : "Not Now", action: "notNow" },
+					primary: nothing
+						? null
+						: {
+								label: model.importing ? "Importing…" : importLabelOf(selection, library),
+								disabled: isNothing(selection, library) || model.importing,
+								action: "import",
+							},
+				},
+			}
+		},
+		Importing: ({ step, finished, total }) => {
+			const fraction = total > 0 ? Math.min(1, Math.max(0, finished / total)) : 0
+			return {
+				...base,
+				header: {
+					doneEmblem: false,
+					title: "Moving you in…",
+					detail: "Bringing everything over. This can take a little while.",
+					summary: null,
+					skipped: null,
+					reason: null,
+					problems: [],
+				},
+				body: {
+					_tag: "Progress" as const,
+					fraction: Math.max(fraction, 0.04),
+					valueMin: "0",
+					valueMax: String(total),
+					valueNow: String(finished),
+					stepLine: STEP_LINES[step],
+					stepCount: total > 0 ? `${Math.min(finished + 1, total)} of ${total}` : null,
+					showKeychain: step === "Cookies",
+				},
+				footer: {
+					note: "Hide this if you like. The import keeps going.",
+					quiet: { label: "Hide", action: "hide" },
+					primary: null,
+				},
+			}
+		},
+		NotFound: () => ({
+			...base,
+			header: {
+				doneEmblem: false,
+				title: "Arc isn’t on this computer",
+				detail: "Bark looked for Arc’s sidebar and didn’t find one. If you use Arc on another computer, open Bark there to bring it over.",
+				summary: null,
+				skipped: null,
+				reason: null,
+				problems: [],
+			},
+			body: { _tag: "None" as const },
+			footer: {
+				note: "",
+				quiet: null,
+				primary: { label: "Close", disabled: false, action: "close" },
+			},
+		}),
+		Failed: ({ reason }) => ({
+			...base,
+			header: {
+				doneEmblem: false,
+				title: "Couldn’t read Arc’s sidebar",
+				detail: "Nothing was brought over, and nothing changed in Arc.",
+				summary: null,
+				skipped: null,
+				reason,
+				problems: [],
+			},
+			body: { _tag: "None" as const },
+			footer: {
+				note: "",
+				quiet: { label: "Close", action: "close" },
+				primary: { label: "Try Again", disabled: false, action: "tryAgain" },
+			},
+		}),
+		Done: (done) => {
+			const parts = broughtOf(done)
+			const brought = parts.length > 0
+			const troubled = done.problems.length > 0
+			const summary: Array<{ readonly bold: boolean; readonly text: string }> = brought
+				? [
+						{ bold: false, text: "Brought over " },
+						...parts.flatMap((part, index) => [
+							...(index === 0
+								? []
+								: [{ bold: false, text: index === parts.length - 1 ? " and " : ", " }]),
+							{ bold: true, text: numeral(part.count) },
+							{ bold: false, text: ` ${part.noun}` },
+						]),
+						{ bold: false, text: "." },
+					]
+				: [
+						{
+							bold: false,
+							text: troubled
+								? "Nothing was added to Bark."
+								: "Everything you picked was already in Bark, so nothing was added.",
+						},
+					]
+			return {
+				...base,
+				header: {
+					doneEmblem: brought,
+					title: doneTitleOf(done),
+					detail: null,
+					summary,
+					skipped: skippedLineOf(done),
+					reason: null,
+					problems: done.problems,
+				},
+				body: { _tag: "None" as const },
+				footer: {
+					note: "",
+					quiet: null,
+					primary: { label: "Done", disabled: false, action: "done" },
+				},
+			}
+		},
+	})
 }
 
 const ArcImportNoDeps = ArcImportDef.make({
@@ -627,6 +596,7 @@ const ArcImportNoDeps = ArcImportDef.make({
 		leftCookies: false,
 		leftExtensions: [],
 		importing: false,
+		focusRev: 0,
 	}),
 	update: {
 		ChangedBrowserState: changedBrowserState,
@@ -702,36 +672,35 @@ const ArcImportNoDeps = ArcImportDef.make({
 		),
 		isOpen(model.browser) && sheetKeys(ArcImportMessage.PressedEscape(), ArcImportMessage.PressedEnter()),
 	],
-	view: (h, model) => {
-		const leaving = !isOpen(model.browser)
-		const browser = leaving ? model.leaving : model.browser
-		if (!isOpen(browser)) return EmptyLayer(h)
-		const stage = stageOf(browser)
-		return SheetView(h, {
-			ref: Sheet,
-			stage: stage._tag,
-			leaving,
-			importing: model.importing,
-			glow: glowOf(model, libraryOf(browser)),
-			pressedOutside: ArcImportMessage.PressedOutside(),
-		}).children(
-			ArcImportStage.match(stage, {
-				Scanning: () =>
-					Scanning(
-						h,
-						"Looking through Arc…",
-						"Finding your Favorites, pinned tabs, sign-ins and extensions.",
-						true,
-						ArcImportMessage.ClickedNotNow(),
-					),
-				Ready: ({ library }) => Ready(h, model, library),
-				Importing: ({ step, finished, total }) => Importing(h, step, finished, total),
-				NotFound: () => NotFound(h),
-				Failed: ({ reason }) => Failed(h, reason),
-				Done: (done) => Done(h, done),
-			}),
-		)
-	},
+	view: (h, model) =>
+		h
+			.extension(ImportSheetOverlay, viewProps(model))
+			.on("dismiss", () => ArcImportMessage.PressedOutside())
+			.on("enterQuiet", () => ArcImportMessage.PressedEnterOnQuietButton())
+			.on("toggleExtensions", () => ArcImportMessage.ClickedExtensions())
+			.on("toggleExtension", ({ id }) => ArcImportMessage.ClickedExtension({ id }))
+			.on("toggleCard", ({ id }) =>
+				id === "favorites"
+					? ArcImportMessage.ClickedFavorites()
+					: id === "archive"
+						? ArcImportMessage.ClickedArchive()
+						: id === "sign-ins"
+							? ArcImportMessage.ClickedSignIns()
+							: ArcImportMessage.ClickedSpace({ id: id.slice("space:".length) }),
+			)
+			.on("action", ({ id }) =>
+				id === "import"
+					? ArcImportMessage.ClickedImport()
+					: id === "hide"
+						? ArcImportMessage.ClickedHide()
+						: id === "notNow"
+							? ArcImportMessage.ClickedNotNow()
+							: id === "tryAgain"
+								? ArcImportMessage.ClickedTryAgain()
+								: id === "close"
+									? ArcImportMessage.ClickedClose()
+									: ArcImportMessage.ClickedDone(),
+			),
 })
 
 export const ArcImport = ArcImportNoDeps.pipe(
