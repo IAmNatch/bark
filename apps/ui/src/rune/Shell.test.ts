@@ -312,7 +312,7 @@ it("commits profile swipes and resizes only the adjoining panes of a split", () 
 		const shell = yield* TestShell
 		const patches = yield* Queue.unbounded<Patch>()
 		const input = yield* mountShell((p) => Queue.offerUnsafe(patches, p))
-		yield* Queue.take(patches)
+		const initial = yield* Queue.take(patches)
 		const state = sidebar(3)
 		const other = {
 			...state.profiles[0]!,
@@ -330,7 +330,8 @@ it("commits profile swipes and resizes only the adjoining panes of a split", () 
 		yield* shell.state({ ...state, profiles: [...state.profiles, other], splits: [split] })
 		const { put } = yield* Queue.take(patches)
 		const id = put.filter((i) => i.attrs.class === "split-divider")[1]!.id
-		const viewport = put.find((i) => i.attrs.class === "profile-viewport")!
+		const viewport = (put.find((i) => i.attrs.class === "profile-viewport") ??
+			initial.put.find((i) => i.attrs.class === "profile-viewport"))!
 		input({ kind: "splitStart", id })
 		input({ kind: "split", id, x: 50, width: 1016 })
 		input({ kind: "splitEnd", id })

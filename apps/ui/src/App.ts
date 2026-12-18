@@ -15,7 +15,6 @@
  * the bars and the address (`Bars.ts`), the media players (`Media.ts`) and the page's place (`Page.ts`).
  */
 import { endedSplitDrop, keptPinHover, renameStep, sameProfile, stillRenaming } from "./app/reconcile.ts"
-import { AgentOrb } from "./presentation.ts"
 import {
 	BrowserState,
 	hasOverlay,
@@ -44,18 +43,16 @@ import {
 	TabId,
 	TabZone,
 	type UpdatedCard,
-	type UpdatedCardRow,
 	type UpdateState,
 	updateShown,
 } from "@bark/protocol"
 import { Command, Component, Subscription } from "@effect/ui"
-import { HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { HtmlSubscription } from "@effect/ui/html"
+import { TesseraCommand } from "@mapletechlabs/tessera"
 import { Effect, Layer, Match, Option, Schema, Stream } from "effect"
-import { Favicon, type Glyph, Icon, ProfileMark } from "./Icon.ts"
 import { CHECK_MS } from "./motion.ts"
 import { silent } from "./overlay-exit.ts"
 import {
-	activeWithin,
 	Dragged,
 	DropSlot,
 	pinnedIndex,
@@ -74,7 +71,6 @@ import { ShellBridge } from "./ShellBridge.ts"
 import { SELECTING_MS, selectsAhead, stillSelecting, withActive } from "./selection.ts"
 import { sharedGrid, sharesGrid } from "./favorites-grid.ts"
 import { activeTab, titleOf } from "./tabs.ts"
-import { TAB_DRAG } from "./SplitDrop.ts"
 import {
 	AllMenusButton,
 	AppDef,
@@ -83,7 +79,6 @@ import {
 	AppModel,
 	BucketButton,
 	HoveredFolderHeader,
-	FOLDER_DRAG,
 	FolderNameInput,
 	type H,
 	NewMenuButton,
@@ -96,7 +91,6 @@ import {
 	DragGhost,
 	droppedOn,
 	FavoriteGap,
-	DropZone,
 	FavoriteTile,
 	carriedAs,
 	type Pane,
@@ -106,20 +100,34 @@ import {
 } from "./app/TabRows.ts"
 import { SidebarMods } from "./app/Mods.ts"
 import { LiveFolderView, OpenPinnedRow, PinnedRows } from "./app/Folders.ts"
-import {
-	CaptionButtons,
-	NarrowNavButtons,
-	NavButtons,
-	ReloadButton,
-	SidebarAddress,
-	TopBar,
-	UnifiedBar,
-	WindowButtons,
-} from "./app/Bars.ts"
+import { NarrowNavButtons, NavButtons, ReloadButton, SidebarAddress, TopBar, UnifiedBar } from "./app/Bars.ts"
 import { MediaPlayers } from "./app/Media.ts"
 import { EmptyPage, PagePanes, SidePanelCard } from "./app/Page.ts"
-import { bucketRing, NativeClass, nativeAttributes } from "./native-contract.ts"
-import { ariaFlag } from "./aria.ts"
+import {
+	AgentStatusBar,
+	BrowserWindow,
+	DownloadsBucketButton,
+	EdgeTriggerZone,
+	FeedbackTrigger,
+	FooterStartGroup,
+	NewMenuTrigger,
+	NewTabRow,
+	PageStage,
+	ProfileCarousel,
+	ProfileHeaderBar,
+	ProfilePaneView,
+	ProfileSpaceButton,
+	ProfileSpacesNav,
+	SidebarFooter,
+	SidebarResizeEdge,
+	SidebarShell,
+	SidebarTitlebar,
+	TabScrollList,
+	UpdatedNoticeCard,
+	UpdateStatusBanner,
+	ZoneDivider,
+} from "./tessera/chrome-shell.ts"
+import { FavoriteRenameRow, LiveFolderList, TabDropArea, TabList } from "./tessera/chrome-tabs.ts"
 
 /** How long the copy button shows its check after copying (`CHECK_MS`). */
 class WaitAfterCopy extends Command.Service<WaitAfterCopy>()("address/WaitAfterCopy", {
@@ -634,12 +642,10 @@ const escapedTabName = endTabRename((_model, tab) => tab?.name ?? "")
 
 /** The bottom bar's plus, which turns into a cross while its menu (`NewMenu.ts`) is open. */
 const NewButton = (h: H, open: boolean) =>
-	h.button
+	h
+		.extension(NewMenuTrigger, { open })
 		.ref(NewMenuButton)
-		.class("icon-button", NativeClass.newButton, open && "open")
-		.attrs({ "aria-label": "New", "aria-haspopup": "menu", "aria-expanded": ariaFlag(open) })
-		.on("click", AppMessage.ClickedNew())
-		.children(Icon(h, "plus"))
+		.on("press", () => AppMessage.ClickedNew())
 
 /** Local and remote tiles use the same positions, including drop targets. */
 const sharedTiles = (
@@ -739,197 +745,131 @@ const ProfilePane = (h: H, model: AppModel, profile: Profile, offset: number) =>
 	const tileCount = tiles.length
 	if (room !== null)
 		tiles.splice(room, 0, FavoriteGap(h, DropSlot.cases.Zone.make({ zone: "Favorite", index: room })))
+	const favoritesEnd = DropSlot.cases.Zone.make({ zone: "Favorite", index: tileCount })
+	const pinnedEnd = DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length })
+	const todayEnd = DropSlot.cases.Zone.make({ zone: "Today", index: today.length })
+	const header = h
+		.extension(ProfileHeaderBar, {
+			name: profile.name,
+			icon: profile.icon,
+			private: profile.private,
+			collapsed,
+			hasPinned: pinnedRows.length > 0,
+			takesPin,
+			dropHighlight: collapsed && takesPin && dragging && sameSlot(model.dropSlot, pinOnHeader),
+		})
+		.key(profile.private ? "header-private" : "header")
+		.on("dragOver", () =>
+			profile.private
+				? AppMessage.DraggedOver({ slot: topOfPinned })
+				: takesPin
+					? AppMessage.DraggedOver({ slot: headerSlot })
+					: undefined,
+		)
+		.on("drop", ({ data }) =>
+			profile.private
+				? droppedOn(data, topOfPinned)
+				: takesPin
+					? droppedOn(data, headerSlot)
+					: undefined,
+		)
+		.on("toggle", () => AppMessage.ClickedProfileHeader({ id: profile.id }))
+		.on("toggleByKey", () => AppMessage.PressedEnterOnProfileHeader({ id: profile.id }))
+		.on("renameByKey", () => AppMessage.PressedRenameOnProfileHeader({ id: profile.id }))
+		.on("renameByPointer", ({ x, y }) => AppMessage.DoubleClickedProfileName({ id: profile.id, x, y }))
+		.on("contextMenu", ({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }))
 	// A drag adds the empty zones. Every sibling is keyed, so the rows that follow keep their
 	// elements: a row rebuilt under the pointer would lose the drag it started.
-	return h.div
-		.class("profile-pane", active && "active", profile.private && "private")
-		.attr("aria-label", profile.name)
-		.prop("inert", !active)
+	return h
+		.extension(ProfilePaneView, {
+			name: profile.name,
+			active,
+			private: profile.private,
+		})
+		.key(profile.id)
 		.children(
 			(tiles.length > 0 || dragging) &&
-				DropZone(
-					h.div
-						.key("favorites")
-						.class(NativeClass.favoritesZone, tiles.length === 0 && NativeClass.empty),
-					DropSlot.cases.Zone.make({ zone: "Favorite", index: tileCount }),
-				).children(
-					tiles.length === 0
-						? h.span.class("zone-hint").children("Drop here to add to Favorites")
-						: h.ul
-								.class("favorites")
-								.attrs(
-									nativeAttributes({
-										settle: room !== null || undefined,
-										// Sized by its edge, the sidebar keeps the columns it had until let go.
-										columnsAt:
-											active && model.resize !== null
-												? String(model.resize.start)
-												: undefined,
-									}),
-								)
+				h
+					.extension(TabDropArea, { zone: "favorites", empty: tiles.length === 0 })
+					.key("favorites")
+					.on("dragOver", () => AppMessage.DraggedOver({ slot: favoritesEnd }))
+					.on("drop", ({ data }) => droppedOn(data, favoritesEnd))
+					.children(
+						tiles.length > 0 &&
+							h
+								.extension(TabList, {
+									kind: "favorites",
+									settle: room !== null,
+									columnsAt:
+										active && model.resize !== null ? model.resize.start : undefined,
+								})
+								.key("list")
 								.children(tiles),
-				),
+					),
 			// A Favorite is an icon alone, so its name is typed under the grid, beside its icon.
 			shownFavorites
 				.filter((each) => each.id === pane.renamingTab)
 				.map((each) =>
-					h.div
+					h
+						.extension(FavoriteRenameRow, { title: titleOf(each), favicon: each.favicon })
 						.key("rename")
-						.class("favorite-rename")
-						.children(Favicon(h, each), TabNameField(h, each, pane.tabName)),
+						.children(TabNameField(h, each, pane.tabName)),
 				),
-			profile.private
-				? // The Private profile is not renamed: it says what it is, and its menu closes it.
-					h.div
-						.key("header")
-						.class(NativeClass.profileHeader, "private")
-						.dropTarget({ accepts: [TAB_DRAG, FOLDER_DRAG], dropEffect: "move" })
-						.on("dragover", () => AppMessage.DraggedOver({ slot: topOfPinned }))
-						.on("drop", ({ data }) => droppedOn(data, topOfPinned))
-						.attr(
-							"title",
-							"Private: nothing here is kept, and it all goes when you close it or quit",
-						)
-						.on(
-							"contextmenu",
-							({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }),
-							{ preventDefault: true },
-						)
-						.children(
-							ProfileMark(h, profile),
-							h.span.class(NativeClass.profileHeaderName).children(profile.name),
-							h.span.class("private-note").children("Nothing is kept"),
-						)
-				: h.button
-						.key("header")
-						.ref(profileHeaderButton(profile.id))
-						.class(
-							NativeClass.profileHeader,
-							collapsed && "collapsed",
-							collapsed &&
-								takesPin &&
-								dragging &&
-								sameSlot(model.dropSlot, pinOnHeader) &&
-								"drop-pin",
-						)
-						// A folder has nothing to gain on a collapsed name: only a tab is pinned there.
-						.dropTarget({
-							accepts: collapsed ? (takesPin ? [TAB_DRAG] : []) : [TAB_DRAG, FOLDER_DRAG],
-							dropEffect: "move",
-						})
-						.on("dragover", () =>
-							takesPin ? AppMessage.DraggedOver({ slot: headerSlot }) : undefined,
-						)
-						.on("drop", ({ data }) => (takesPin ? droppedOn(data, headerSlot) : undefined))
-						.attrs({
-							title:
-								pinnedRows.length === 0
-									? `Double-click or press F2 to rename ${profile.name}`
-									: `${collapsed ? "Show" : "Collapse"} Pinned Tabs. Double-click or press F2 to rename ${profile.name}`,
-							"aria-expanded": pinnedRows.length === 0 ? undefined : ariaFlag(!collapsed),
-							"aria-keyshortcuts": "F2 Meta+Enter",
-						})
-						// With nothing pinned there is nothing to fold; a double-click still renames.
-						.on("click", () =>
-							pinnedRows.length > 0
-								? AppMessage.ClickedProfileHeader({ id: profile.id })
-								: undefined,
-						)
-						// From the keyboard nothing waits for a second press: Return or Space folds Pinned at
-						// once (or, with nothing pinned, renames), and F2 or ⌘Return renames.
-						.on(
-							"keydown",
-							({ key, meta, ctrl, alt, shift, composing }) =>
-								composing || ctrl || alt || shift
-									? undefined
-									: key === "F2" || (meta && key === "Enter")
-										? AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
-										: !meta && (key === "Enter" || key === " ")
-											? pinnedRows.length > 0
-												? AppMessage.PressedEnterOnProfileHeader({ id: profile.id })
-												: AppMessage.PressedRenameOnProfileHeader({ id: profile.id })
-											: undefined,
-							{ preventDefault: true },
-						)
-						.on("dblclick", ({ x, y }) =>
-							AppMessage.DoubleClickedProfileName({ id: profile.id, x, y }),
-						)
-						.on(
-							"contextmenu",
-							({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }),
-							{ preventDefault: true },
-						)
-						.children(
-							ProfileMark(h, profile),
-							h.span.class(NativeClass.profileHeaderName).children(profile.name),
-							pinnedRows.length > 0 &&
-								h.span
-									.class("profile-chevron")
-									.children(Icon(h, collapsed ? "chevron-right" : "chevron-down")),
-						),
-			h.div
+			profile.private ? header : header.ref(profileHeaderButton(profile.id)),
+			h
+				.extension(TabScrollList, {})
 				.key("tabs")
-				.class(NativeClass.tabScroll)
 				.children(
 					SidebarMods(h, profile.id, mods, "abovePins"),
 					folders.length > 0 &&
-						h.div
+						h
+							.extension(LiveFolderList, {})
 							.key("live")
-							.class("live-folders")
 							.children(folders.map((folder) => LiveFolderView(h, folder, activeUrl))),
 					openPinned !== undefined &&
-						h.div
-							.key("pinned")
-							.class("pinned-zone", "collapsed")
-							.children(h.ul.class("tabs").children(openPinned)),
+						h
+							.extension(TabDropArea, { zone: "pinned", empty: false, collapsed: true })
+							.key("pinned-collapsed")
+							.children(h.extension(TabList, { kind: "tabs" }).children(openPinned)),
 					!collapsed &&
 						(pinnedRows.length > 0 || dragging) &&
-						DropZone(
-							h.div
-								.key("pinned")
-								.class("pinned-zone", pinnedRows.length === 0 && NativeClass.empty),
-							DropSlot.cases.Pinned.make({ folder: null, index: pinnedRows.length }),
-						).children(
-							pinnedRows.length === 0
-								? h.span.class("zone-hint").children("Drop here to pin")
-								: h.ul.class("tabs").children(PinnedRows(h, pinnedRows, null, pane)),
-						),
+						h
+							.extension(TabDropArea, { zone: "pinned", empty: pinnedRows.length === 0 })
+							.key("pinned")
+							.on("dragOver", () => AppMessage.DraggedOver({ slot: pinnedEnd }))
+							.on("drop", ({ data }) => droppedOn(data, pinnedEnd))
+							.children(
+								pinnedRows.length > 0 &&
+									h
+										.extension(TabList, { kind: "tabs" })
+										.key("list")
+										.children(PinnedRows(h, pinnedRows, null, pane)),
+							),
 					SidebarMods(h, profile.id, mods, "belowPins"),
 					(parted || clearable) &&
-						h.div
+						h
+							.extension(ZoneDivider, { clearable })
 							.key("divider")
-							.class("divider")
-							.children(
-								h.hr,
-								clearable &&
-									h.button
-										.class("clear")
-										.on("click", AppMessage.ClickedClearToday())
-										.children(Icon(h, "clear"), "Clear"),
-							),
-					h.button
+							.on("clear", () => AppMessage.ClickedClearToday()),
+					h
+						.extension(NewTabRow, { opening: palette === "NewTab" })
 						.key("new-tab")
-						.class("new-tab", palette === "NewTab" && "opening")
-						.on("click", AppMessage.ClickedNewTab())
-						.children(Icon(h, "plus"), "New Tab"),
-					DropZone(
-						h.div.key("today").class("today-zone"),
-						DropSlot.cases.Zone.make({ zone: "Today", index: today.length }),
-					).children(
-						h.ul
-							.class("tabs")
-							.attrs(nativeAttributes({ virtual: true }))
-							.children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
-					),
+						.on("press", () => AppMessage.ClickedNewTab()),
+					h
+						.extension(TabDropArea, { zone: "today", empty: false })
+						.key("today")
+						.on("dragOver", () => AppMessage.DraggedOver({ slot: todayEnd }))
+						.on("drop", ({ data }) => droppedOn(data, todayEnd))
+						.children(
+							h
+								.extension(TabList, { kind: "tabs", virtual: true })
+								.children(TodayRows(h, today, model.browser?.groups ?? [], pane)),
+						),
 				),
 		)
 }
 
-/**
- * A profile's icon in the bottom bar, as Arc's spaces: the active one in its colour, the rest dimmed.
- * Click another profile's icon to go to it, and the active one's to edit its theme; right-click any for
- * its menu (Change Icon, Edit Theme, Delete).
- */
+/** A profile's icon in the bottom bar, as Arc's spaces. */
 const ProfileButton = (
 	h: H,
 	profile: Profile,
@@ -938,61 +878,23 @@ const ProfileButton = (
 	dropping: boolean,
 	accepts: boolean,
 ) =>
-	h.button
-		.class(
-			"space",
-			active && "active",
-			active && editing && "editing",
-			profile.private && "private",
-			dropping && "drop-into",
-		)
-		.attrs({
-			// The Private profile always wears its own theme.
-			title: active && !profile.private ? `${profile.name}: Edit Theme` : profile.name,
-			"aria-label": profile.name,
-			"aria-current": active ? "true" : "false",
+	h
+		.extension(ProfileSpaceButton, {
+			id: profile.id,
+			name: profile.name,
+			icon: profile.icon,
+			private: profile.private,
+			active,
+			editing,
+			dropping,
+			acceptsDrop: accepts,
 		})
-		// The active profile's icon opens its theme, as clicking the space does in Arc.
-		// Another profile's icon is `SelectAtOnce`'s to send.
-		.attr("data-select-profile", active ? undefined : profile.id)
-		.on("click", () => (active && !profile.private ? AppMessage.ClickedSpace() : undefined))
-		.on("contextmenu", ({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }), {
-			preventDefault: true,
-		})
-		// While a tab is dragged, another profile's icon takes it there (asking first: `MoveTabsToProfile`). This
-		// one's, or the Private one's, cannot: over it the icon left goes dark again, as over nothing.
-		.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
-		.on("dragover", () =>
-			accepts ? AppMessage.DraggedOverProfile({ id: profile.id }) : AppMessage.DraggedOverNothing(),
-		)
-		.on("drop", ({ data }) => {
-			const tab = data[TAB_DRAG]
-			return accepts && tab !== undefined
-				? AppMessage.DroppedOnProfile({ id: profile.id, tab: TabId.make(tab) })
-				: undefined
-		})
-		.children(ProfileMark(h, profile))
-
-/**
- * A thin strip down the sidebar's left (`Previous`) or right (`Next`) edge, there while a tab is dragged:
- * held there, the tab goes over to the profile beside it (`CompletedWaitAtSidebarEdge`), as in Arc. The rows
- * stop short of it, so a drag along the list never pages. Dropped there once it has gone over, the tab lands
- * at the end of Today; dropped before, in the profile it came from, it lands nowhere and keeps its place,
- * since the strip says nothing of where in that profile it should go.
- */
-const SidebarEdgeDrop = (h: H, edge: SidebarEdge, held: SidebarEdge | null, away: boolean) =>
-	h.div
-		.key(`edge-${edge}`)
-		.class("sidebar-edge-drop", edge.toLowerCase(), held === edge && "held")
-		.attr("aria-hidden", "true")
-		.attr("data-edge", edge)
-		.dropTarget({ accepts: [TAB_DRAG], dropEffect: "move" })
-		.on("dragover", () => AppMessage.DraggedToSidebarEdge({ edge }))
-		.on("drop", ({ data }) =>
-			away
-				? droppedOn(data, DropSlot.cases.Zone.make({ zone: "Today", index: Number.MAX_SAFE_INTEGER }))
-				: undefined,
-		)
+		.key(profile.id)
+		.on("editTheme", () => AppMessage.ClickedSpace())
+		.on("contextMenu", ({ x, y }) => AppMessage.RightClickedProfile({ id: profile.id, x, y }))
+		.on("dragOver", () => AppMessage.DraggedOverProfile({ id: profile.id }))
+		.on("dragOverRejected", () => AppMessage.DraggedOverNothing())
+		.on("dropTab", ({ tab }) => AppMessage.DroppedOnProfile({ id: profile.id, tab: TabId.make(tab) }))
 
 /** How much of the bucket's ring shows while a download's size is not known: it spins rather than fills. */
 const UNKNOWN_PROGRESS = 0.25
@@ -1005,58 +907,43 @@ const Bucket = (h: H, browser: BrowserState | null) => {
 	const known = total > 0 && active.every((each) => downloadProgress(each) !== null)
 	const open = hasOverlay(browser, "Downloads")
 	const share = known ? received / total : UNKNOWN_PROGRESS
-	return (
-		h.button
-			.ref(BucketButton)
-			.class(NativeClass.bucket, active.length > 0 && "busy", !known && "indeterminate", open && "open")
-			.attrs({ "aria-label": "Downloads", title: "Downloads" })
-			// As `.dl-bar` says how far it has got: a renderer with no custom properties reads it here.
-			.attr("data-progress", active.length > 0 ? String(Math.round(share * 100)) : undefined)
-			// Busy, its ring goes round as far as the downloads have.
-			.attrs(
-				nativeAttributes({
-					arc: active.length > 0 ? bucketRing(String(Math.round(share * 100))) : undefined,
-				}),
-			)
-			.on("pointerenter", AppMessage.EnteredBucket())
-			.on("pointerleave", AppMessage.LeftBucket())
-			.on("click", AppMessage.ClickedBucket())
-			.children(Icon(h, "downloads"))
-	)
+	return h
+		.extension(DownloadsBucketButton, {
+			busy: active.length > 0,
+			known,
+			progressPercent: Math.round(share * 100),
+			open,
+		})
+		.ref(BucketButton)
+		.on("enter", () => AppMessage.EnteredBucket())
+		.on("leave", () => AppMessage.LeftBucket())
+		.on("press", () => AppMessage.ClickedBucket())
 }
 
 /** The speech bubble beside the bucket: opens the feedback sheet (`Feedback.ts`), as ⌥⌘F does. */
 const FeedbackButton = (h: H, open: boolean) =>
-	h.button
-		.class("feedback-button", open && "open")
-		.attrs({ "aria-label": "Send Feedback", title: "Send Feedback (⌥⌘F)", "aria-haspopup": "dialog" })
-		.on("click", AppMessage.ClickedFeedback())
-		.children(Icon(h, "chat"))
+	h.extension(FeedbackTrigger, { open }).on("press", () => AppMessage.ClickedFeedback())
 
 /** Whether the pointer at the window's edge can bring the hidden sidebar out now (`EdgeZones`). */
 const edgeListens = (browser: BrowserState | null): browser is BrowserState =>
 	browser !== null && !browser.sidebarVisible && browser.sidebarFloats && !browser.pageFullScreen
 
-/**
- * Where the pointer brings the hidden sidebar out, and keeps it out (`floating-sidebar.ts`). Rune gives the
- * pointer to the topmost part under it and that part's ancestors, so the window is the app itself (`.app`,
- * which hears it leave the window). The strip at the window's edge lies over everything. While the sidebar is
- * out, or on its way, the slack covers all that keeps it out, from the window's edge to past the sidebar,
- * under the sidebar and over the page: leaving the sidebar for the slack, or the slack for the sidebar, keeps
- * it. Zones only listen: a press goes through them. Each says where the pointer was as it came in or went.
- */
+/** Where the pointer brings the hidden sidebar out, and keeps it out (`floating-sidebar.ts`). */
 const EdgeZones = (h: H, model: AppModel) => {
 	const browser = model.browser
 	if (!edgeListens(browser)) return null
-	const zone = (name: string) => h.div.key(name).class("edge-zone", name).attr("aria-hidden", "true")
 	return [
 		(browser.sidebarFloating || floatingEdgeOut(model.edge)) &&
-			zone("edge-slack")
-				.on("pointerenter", AppMessage.EnteredFloatingSidebar())
-				.on("pointerleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y })),
-		zone("edge-strip")
-			.on("pointerenter", AppMessage.EnteredSidebarStrip())
-			.on("pointerleave", ({ x, y }) => AppMessage.LeftSidebarStrip({ x, y })),
+			h
+				.extension(EdgeTriggerZone, { zone: "slack" })
+				.key("edge-slack")
+				.on("enter", () => AppMessage.EnteredFloatingSidebar())
+				.on("leave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y })),
+		h
+			.extension(EdgeTriggerZone, { zone: "strip" })
+			.key("edge-strip")
+			.on("enter", () => AppMessage.EnteredSidebarStrip())
+			.on("leave", ({ x, y }) => AppMessage.LeftSidebarStrip({ x, y })),
 	]
 }
 
@@ -1070,112 +957,102 @@ const Sidebar = (h: H, model: AppModel) => {
 	const dragging = model.dragging !== null
 	const dragsTab = model.dragging?._tag === "Tab"
 	const addressInSidebar = browser?.addressBar === "Sidebar"
-	// Below Arc's least width for the whole top row, it keeps Back and Forward and a "…" (`NarrowNavButtons`).
 	const narrow = addressInSidebar && browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW
 	const unified = browser?.addressBar === "Unified"
 	const floating = browser?.sidebarFloating === true
-	const aside = h.aside
-		.class(
-			NativeClass.sidebar,
-			dragging && NativeClass.dragging,
-			floating && "floating",
-			browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW && "narrow-sidebar",
-		)
-		// Hidden, it slides away but stays in the page, out of reach of the pointer and the keyboard, until
-		// the pointer at the window's edge brings it out over the page (`EdgeZones`), which it then keeps out.
-		.prop("inert", browser?.sidebarVisible === false && !floating)
-	return (
-		floating
-			? aside
-					.on("pointerenter", AppMessage.EnteredFloatingSidebar())
-					.on("pointerleave", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y }))
-			: aside
-	).children(
-		// Room for the traffic lights, or the sidebar's own in full screen, where macOS hides them, and
-		// off macOS, where the system's would sit over the page's top right; with
-		// the address in the sidebar, navigation too, and the address under them. In Unified mode the
-		// top bar carries them across the window, so Favorites start at the top. Off macOS with the
-		// buttons hidden there is nothing here but navigation, and with the address on top the row is
-		// not drawn at all, so the tabs move up.
-		!unified &&
-			h.div.class("titlebar", narrow && "narrow").children(
-				Match.value(browser?.windowButtons ?? "System").pipe(
-					Match.when("System", () => h.div.class("traffic-lights")),
-					Match.when("FullScreen", () => WindowButtons(h)),
-					Match.when("Windows", () => CaptionButtons(h)),
-					Match.when("Hidden", () => null),
-					Match.exhaustive,
-				),
-				addressInSidebar &&
-					(narrow
-						? [h.div.class("spacer"), ...NarrowNavButtons(h, browser)]
-						: [
-								h.div.class("spacer"),
-								...NavButtons(h, browser),
-								ReloadButton(h, model, "icon-button"),
-							]),
-			),
-		addressInSidebar && SidebarAddress(h, model),
-		h.div.class(NativeClass.profileViewport, dragging && NativeClass.dragging).children(
-			h.div
-				.class(NativeClass.profileTrack)
-				.children(profiles.map((each, index) => ProfilePane(h, model, each, index - activeIndex))),
-			// A dragged tab held at either side edge goes over to the profile beside it.
-			dragsTab &&
-				(["Previous", "Next"] as const).flatMap((edge) =>
-					pagesTo(browser, edge)
-						? [
-								SidebarEdgeDrop(
-									h,
-									edge,
-									model.edgeHold,
-									model.dragFrom !== null && model.dragFrom !== browser?.activeProfileId,
-								),
-							]
-						: [],
-				),
-		),
-		AgentBar(h, model),
-		browser !== null && (UpdateBar(h, browser.update) ?? UpdatedCardView(h, browser.updatedCard)),
-		browser !== null &&
-			browser.nowPlaying.length > 0 &&
-			MediaPlayers(h, {
-				props: {
-					players: browser.nowPlaying,
-					// A sidebar under 212 has room for one row of the track buttons and mute, not Picture in Picture as
-					// well: the menu keeps it (⌥⌘P).
-					pictureInPicture:
-						supports(browser, "PictureInPicture") && browser.sidebarWidth >= SIDEBAR_NARROW_BELOW,
-				},
-			}),
-		h.footer.class("bottom-bar").children(
-			h.div
-				.class("bottom-start")
-				.children(Bucket(h, browser), FeedbackButton(h, hasOverlay(browser, "Feedback"))),
-			h.nav
-				.class("spaces")
-				.attr("aria-label", "Profiles")
-				.children(
-					profiles.map((each, index) =>
-						ProfileButton(
-							h,
-							each,
-							index === activeIndex,
-							hasOverlay(browser, "ThemeEditor"),
-							model.dropProfile === each.id,
-							// Nothing goes into or out of the Private profile.
-							dragsTab &&
-								each.id !== model.dragFrom &&
-								!each.private &&
-								profiles.find((from) => from.id === model.dragFrom)?.private !== true,
-						),
+	const edgeDrops = dragsTab
+		? (["Previous", "Next"] as const).flatMap((edge) =>
+				pagesTo(browser, edge)
+					? [
+							{
+								edge,
+								held: model.edgeHold === edge,
+								away: model.dragFrom !== null && model.dragFrom !== browser?.activeProfileId,
+							},
+						]
+					: [],
+			)
+		: []
+	return h
+		.extension(SidebarShell, {
+			dragging,
+			floating,
+			narrow: browser !== null && browser.sidebarWidth < SIDEBAR_NARROW_BELOW,
+			hidden: browser?.sidebarVisible === false,
+		})
+		.key("sidebar")
+		.on("enterFloating", () => AppMessage.EnteredFloatingSidebar())
+		.on("leaveFloating", ({ x, y }) => AppMessage.LeftFloatingSidebar({ x, y }))
+		.children(
+			!unified &&
+				h
+					.extension(SidebarTitlebar, {
+						narrow,
+						windowButtons: browser?.windowButtons ?? "System",
+						hasNav: addressInSidebar,
+					})
+					.key("titlebar")
+					.on("windowButton", ({ button }) => AppMessage.ClickedWindowButton({ button }))
+					.children(
+						addressInSidebar &&
+							(narrow
+								? NarrowNavButtons(h, browser)
+								: [...NavButtons(h, browser), ReloadButton(h, model, "icon")]),
 					),
+			addressInSidebar && SidebarAddress(h, model),
+			h
+				.extension(ProfileCarousel, { dragging, edgeDrops })
+				.key("profile-viewport")
+				.on("dragOverEdge", ({ edge }) => AppMessage.DraggedToSidebarEdge({ edge }))
+				.on("dropEdge", ({ data }) =>
+					droppedOn(
+						data,
+						DropSlot.cases.Zone.make({ zone: "Today", index: Number.MAX_SAFE_INTEGER }),
+					),
+				)
+				.children(profiles.map((each, index) => ProfilePane(h, model, each, index - activeIndex))),
+			AgentBar(h, model),
+			browser !== null && (UpdateBar(h, browser.update) ?? UpdatedCardView(h, browser.updatedCard)),
+			browser !== null &&
+				browser.nowPlaying.length > 0 &&
+				MediaPlayers(h, {
+					key: "media-players",
+					props: {
+						players: browser.nowPlaying,
+						pictureInPicture:
+							supports(browser, "PictureInPicture") &&
+							browser.sidebarWidth >= SIDEBAR_NARROW_BELOW,
+					},
+				}),
+			h
+				.extension(SidebarFooter, {})
+				.key("bottom-bar")
+				.children(
+					h
+						.extension(FooterStartGroup, {})
+						.children(Bucket(h, browser), FeedbackButton(h, hasOverlay(browser, "Feedback"))),
+					h
+						.extension(ProfileSpacesNav, {})
+						.children(
+							profiles.map((each, index) =>
+								ProfileButton(
+									h,
+									each,
+									index === activeIndex,
+									hasOverlay(browser, "ThemeEditor"),
+									model.dropProfile === each.id,
+									dragsTab &&
+										each.id !== model.dragFrom &&
+										!each.private &&
+										profiles.find((from) => from.id === model.dragFrom)?.private !== true,
+								),
+							),
+						),
+					NewButton(h, hasOverlay(browser, "NewMenu")),
 				),
-			NewButton(h, hasOverlay(browser, "NewMenu")),
-		),
-		// Last, so the parts before it keep their elements as it comes and goes with a drag.
-		CarriedTab(h, model),
-	)
+			// Last, so the parts before it keep their elements as it comes and goes with a drag.
+			CarriedTab(h, model),
+		)
 }
 
 /** A measured element's box, as the shell takes an anchor: `null` when there was none to measure. */
@@ -1187,135 +1064,64 @@ const anchorOf = (rect: Option.Option<Rect>): Rect | null =>
 
 /** Where the bucket is, for the downloads' card and its stand-in in the overlay's view. */
 const measureBucket = (expanded: boolean) =>
-	HtmlCommand.measure(BucketButton, (rect) =>
+	TesseraCommand.measure(BucketButton, (rect) =>
 		AppMessage.CompletedMeasureBucket({
 			anchor: anchorOf(rect),
 			expanded,
 		}),
 	)
 
-/**
- * Shows while an agent is connected or still has tabs it acts on, with Stop: that disconnects every
- * agent and lets go of their tabs, and agent control stays on for the next one.
- */
+/** Shows while an agent is connected or still has tabs it acts on, with Stop. */
 const AgentBar = (h: H, model: AppModel) => {
 	const agent = model.browser?.agent
 	if (agent === undefined || (agent.clients === 0 && agent.driving.length === 0)) return null
-	const tabs = agent.driving.length === 1 ? "1 tab" : `${agent.driving.length} tabs`
-	return h.div
-		.class("agent-bar")
-		.attr("role", "status")
-		.children(
-			AgentOrb(h),
-			h.span
-				.class("agent-label")
-				.children(agent.clients > 0 ? `Agent connected · ${tabs}` : `Agent used ${tabs}`),
-			h.button.class("agent-stop").on("click", AppMessage.ClickedStopAgents()).children("Stop"),
-		)
+	return h
+		.extension(AgentStatusBar, { connected: agent.clients > 0, tabCount: agent.driving.length })
+		.key("agent-bar")
+		.on("stop", () => AppMessage.ClickedStopAgents())
 }
 
-/**
- * Bark's update, as Arc shows it at the sidebar's foot: once one is downloaded, Arc's card that restarts
- * into it ("An update is ready!" by a heart with a download arrow cut out of it), and how a check the user
- * asked for goes. A quiet check shows nothing until its update is ready.
- */
+/** Bark's update banner or ready-to-restart card at the sidebar's foot. */
 const UpdateBar = (h: H, update: UpdateState) => {
 	const shown = updateShown(update)
 	if (shown === null) return null
-	const line = (glyph: Glyph | null, text: string, look: "busy" | "done" | "failed") =>
-		h.div
-			.class("update-bar", look)
-			.attrs({ role: "status", title: text })
-			.children(glyph !== null && Icon(h, glyph), h.span.class("update-label").children(text))
 	return Match.value(shown).pipe(
 		Match.tagsExhaustive({
 			Idle: () => null,
-			Checking: () => line("reload", "Checking for updates…", "busy"),
-			Downloading: () => line("downloads", "Downloading the update…", "busy"),
-			UpToDate: () => line("check", `Bark ${update.version} is up to date`, "done"),
-			Failed: ({ message }) => line(null, message, "failed"),
+			Checking: () =>
+				h
+					.extension(UpdateStatusBanner, { kind: "Checking", version: update.version })
+					.key("update-bar"),
+			Downloading: () =>
+				h
+					.extension(UpdateStatusBanner, { kind: "Downloading", version: update.version })
+					.key("update-bar"),
+			UpToDate: () =>
+				h
+					.extension(UpdateStatusBanner, { kind: "UpToDate", version: update.version })
+					.key("update-bar"),
+			Failed: ({ message }) =>
+				h
+					.extension(UpdateStatusBanner, { kind: "Failed", version: update.version, message })
+					.key("update-bar"),
 			Ready: ({ version }) =>
-				h.button
-					.class("update-card", "ready")
-					.attrs({
-						title: `Restart Bark to update to ${version}`,
-						"aria-label": `Restart to Update to ${version}`,
-					})
-					.on("click", AppMessage.ClickedRestartToUpdate())
-					.children(
-						h.div
-							.class("update-card-text")
-							.children(
-								h.span.class("update-card-title").children("An update is ready!"),
-								h.span.class("update-card-subtitle").children("Click to restart"),
-							),
-						// Arc's heart: a ripple grows from under its edge as the card comes in, and its arrow, cut
-						// out of it, lifts, dips and springs home, then again while the pointer is on the card.
-						// The arrow slides in a window of the heart, on a strip of the heart's colour.
-						h.span
-							.class("update-heart")
-							.attr("aria-hidden", "true")
-							.children(
-								Icon(h, "heart-ring"),
-								h.span
-									.class("update-heart-body")
-									.children(
-										Icon(h, "update-heart-rim"),
-										h.span
-											.class("update-arrow-window")
-											.children(Icon(h, "update-arrow-strip")),
-									),
-							),
-					),
+				h
+					.extension(UpdateStatusBanner, { kind: "Ready", version })
+					.key("update-ready")
+					.on("restart", () => AppMessage.ClickedRestartToUpdate()),
 		}),
 	)
 }
 
-/** A row of the "Bark updated!" card: its glyph on a faint tile, and its words. */
-const UPDATED_ROWS = {
-	WhatsNew: { glyph: "heart", text: "What’s new" },
-	Star: { glyph: "star", text: "Star on GitHub" },
-} as const satisfies Record<UpdatedCardRow, { readonly glyph: Glyph; readonly text: string }>
-
-/** Arc's stars round the updated card's title, from its largest, each twinkling in its own turn. */
-const UPDATED_STARS = ["star-0", "star-1", "star-2", "star-3", "star-4"] as const
-
-/**
- * Arc's card after an update, at the sidebar's foot once Bark relaunched into a newer version: "Bark
- * updated!" with stars twinkling round it, its ✕, and a row each to the release's notes and to Bark's
- * repository, each a link with an arrow. It pops in, and stays until the ✕ is pressed.
- */
+/** Arc's "Bark updated!" card after relaunching into a newer version. */
 const UpdatedCardView = (h: H, card: UpdatedCard | null) =>
 	card === null
 		? null
-		: h.div
-				.class("update-card", "updated")
-				.attrs({ role: "group", "aria-label": `Bark updated to ${card.version}` })
-				.children(
-					h.div.class("update-card-head").children(
-						h.span.class("update-card-name").children(
-							h.span.class("update-card-title").children("Bark updated!"),
-							UPDATED_STARS.map((star) =>
-								h.span.class("icon", "icon-twinkle", star).attr("aria-hidden", "true"),
-							),
-						),
-						h.button
-							.class("update-card-close")
-							.attrs({ title: "Dismiss", "aria-label": "Dismiss" })
-							.on("click", AppMessage.ClickedDismissUpdatedCard())
-							.children(Icon(h, "close")),
-					),
-					...card.rows.map((row) =>
-						h.button
-							.class("update-card-row")
-							.on("click", AppMessage.ClickedUpdatedCardRow({ row }))
-							.children(
-								h.span.class("update-card-tile").children(Icon(h, UPDATED_ROWS[row].glyph)),
-								h.span.children(UPDATED_ROWS[row].text),
-								Icon(h, "arrow-right"),
-							),
-					),
-				)
+		: h
+				.extension(UpdatedNoticeCard, { version: card.version, rows: card.rows })
+				.key("updated-card")
+				.on("dismiss", () => AppMessage.ClickedDismissUpdatedCard())
+				.on("selectRow", ({ row }) => AppMessage.ClickedUpdatedCardRow({ row }))
 
 /**
  * The pointer at the hidden sidebar's edge (`floating-sidebar.ts`). Bark's sidebar is on the left, so where
@@ -1437,22 +1243,28 @@ const AppNoDeps = AppDef.make({
 				Match.tagsExhaustive({
 					Unchanged: () => arranged,
 					Cleared: () => arranged.evolve({ renamingTab: null, tabName: null, renamedTab: null }),
-					Started: ({ id }) =>
-						arranged
+					Started: ({ id }) => {
+						const tab = state.tabs.find((each) => each.id === id)
+						const end = tab === undefined ? 0 : titleOf(tab).length
+						return arranged
 							.evolve({ renamingTab: id, tabName: null, renamedTab: null })
-							.run(HtmlCommand.focus(TabNameInput, silent))
-							.run(HtmlCommand.select(TabNameInput, silent)),
+							.run(TesseraCommand.focus(TabNameInput, silent))
+							.run(TesseraCommand.select(TabNameInput, { start: 0, end }, silent))
+					},
 				}),
 			)
 			return Match.value(renameStep(state.renamingFolder, $.model.renaming, $.model.renamed)).pipe(
 				Match.tagsExhaustive({
 					Unchanged: () => renamedTab,
 					Cleared: () => renamedTab.evolve({ renaming: null, folderName: null, renamed: null }),
-					Started: ({ id }) =>
-						renamedTab
+					Started: ({ id }) => {
+						const folder = state.folders.find((each) => each.id === id)
+						const end = folder?.name.length ?? 0
+						return renamedTab
 							.evolve({ renaming: id, folderName: null, renamed: null })
-							.run(HtmlCommand.focus(FolderNameInput, silent))
-							.run(HtmlCommand.select(FolderNameInput, silent)),
+							.run(TesseraCommand.focus(FolderNameInput, silent))
+							.run(TesseraCommand.select(FolderNameInput, { start: 0, end }, silent))
+					},
 				}),
 			)
 		},
@@ -1462,7 +1274,7 @@ const AppNoDeps = AppDef.make({
 		// The popover's arrow points at the button, so the shell is told where the button is.
 		ClickedSiteControls: ($) =>
 			$.run(
-				HtmlCommand.measure(SiteControlsButton, (rect) =>
+				TesseraCommand.measure(SiteControlsButton, (rect) =>
 					AppMessage.CompletedMeasureSiteControls({
 						anchor: anchorOf(rect),
 					}),
@@ -1473,7 +1285,7 @@ const AppNoDeps = AppDef.make({
 		// An extension's popup hangs from its button, so the shell is told where the button is.
 		ClickedPinnedExtension: ($, { id }) =>
 			$.run(
-				HtmlCommand.measure(pinnedExtensionButton(id), (rect) =>
+				TesseraCommand.measure(pinnedExtensionButton(id), (rect) =>
 					AppMessage.CompletedMeasurePinnedExtension({ id, anchor: anchorOf(rect) }),
 				),
 			),
@@ -1552,7 +1364,7 @@ const AppNoDeps = AppDef.make({
 		// The menu stands over the plus, so the shell is told where the plus is.
 		ClickedNew: ($) =>
 			$.run(
-				HtmlCommand.measure(NewMenuButton, (rect) =>
+				TesseraCommand.measure(NewMenuButton, (rect) =>
 					AppMessage.CompletedMeasureNew({
 						anchor: anchorOf(rect),
 					}),
@@ -1588,7 +1400,7 @@ const AppNoDeps = AppDef.make({
 		// The editor stands beside the name, so the shell is told where the name is.
 		PressedRenameOnProfileHeader: ($, { id }) =>
 			$.run(
-				HtmlCommand.measure(profileHeaderButton(id), (rect) =>
+				TesseraCommand.measure(profileHeaderButton(id), (rect) =>
 					AppMessage.CompletedMeasureProfileHeader({ id, anchor: anchorOf(rect) }),
 				),
 			),
@@ -1690,7 +1502,7 @@ const AppNoDeps = AppDef.make({
 		// The menu drops from under its button, so the shell is told where the button is.
 		ClickedAppMenu: ($, { menu }) =>
 			$.run(
-				HtmlCommand.measure(menu === null ? AllMenusButton : appMenuButton(menu), (rect) =>
+				TesseraCommand.measure(menu === null ? AllMenusButton : appMenuButton(menu), (rect) =>
 					AppMessage.CompletedMeasureAppMenu({
 						menu,
 						anchor: anchorOf(rect),
@@ -1854,7 +1666,7 @@ const AppNoDeps = AppDef.make({
 				// Hidden while the pointer rested (⌘S), the sidebar has no header to show it beside.
 				$.model.browser.sidebarVisible
 				? $.run(
-						HtmlCommand.measure(HoveredFolderHeader, (rect) =>
+						TesseraCommand.measure(HoveredFolderHeader, (rect) =>
 							AppMessage.CompletedMeasureFolderHeader({ id, anchor: anchorOf(rect) }),
 						),
 					)
@@ -1880,36 +1692,30 @@ const AppNoDeps = AppDef.make({
 	],
 	view: (h, model) => {
 		const hidden = edgeListens(model.browser)
-		// The root's classes are what Rune reads (`NativeClass`): the window it is and, with the sidebar
-		// hidden, that its edges bring the sidebar out. The rest of the window's state reaches each part as
-		// the part's own classes and attributes.
-		const app = h.div.class(NativeClass.app, hidden && NativeClass.edgeWindow)
-		// With the sidebar hidden the app hears the pointer come into the window and leave it (`EdgeZones`).
-		return (
-			hidden
-				? app
-						.on("pointerenter", ({ x, y }) => AppMessage.EnteredWindow({ x, y }))
-						.on("pointerleave", ({ x, y }) => AppMessage.LeftWindow({ x, y }))
-				: app
-		).children(
-			model.browser?.addressBar === "TopBar" && TopBar(h, model),
-			model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
-			Sidebar(h, model),
-			h.div
-				.class(NativeClass.sidebarEdge)
-				.attr("aria-hidden", "true")
-				.on("dblclick", AppMessage.DoubleClickedSidebarEdge()),
-			h.main
-				.class(NativeClass.content)
-				.children(
-					model.browser !== null && PagePanes(h, model.browser),
-					model.browser !== null &&
-						activeTab(model.browser) === undefined &&
-						EmptyPage(h, model.browser),
-					model.browser?.sidePanel != null && SidePanelCard(h, model.browser.sidePanel),
-				),
-			EdgeZones(h, model),
-		)
+		return h
+			.extension(BrowserWindow, { edgeListens: hidden })
+			.on("enterWindow", ({ x, y }) => AppMessage.EnteredWindow({ x, y }))
+			.on("leaveWindow", ({ x, y }) => AppMessage.LeftWindow({ x, y }))
+			.children(
+				model.browser?.addressBar === "TopBar" && TopBar(h, model),
+				model.browser?.addressBar === "Unified" && UnifiedBar(h, model),
+				Sidebar(h, model),
+				h
+					.extension(SidebarResizeEdge, {})
+					.key("sidebar-edge")
+					.on("reset", () => AppMessage.DoubleClickedSidebarEdge()),
+				h
+					.extension(PageStage, {})
+					.key("content")
+					.children(
+						model.browser !== null && PagePanes(h, model.browser),
+						model.browser !== null &&
+							activeTab(model.browser) === undefined &&
+							EmptyPage(h, model.browser),
+						model.browser?.sidePanel != null && SidePanelCard(h, model.browser.sidePanel),
+					),
+				EdgeZones(h, model),
+			)
 	},
 })
 

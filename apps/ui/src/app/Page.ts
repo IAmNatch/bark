@@ -3,171 +3,71 @@
  * over it, so this shows only where they leave room. That is the window's themed backdrop, a blank page
  * with no tab, the dividers and ring of a split, and a tab's page that could not load or is waking.
  */
-import { BrowserState, type PageProblem, type SidePanel, shortcutOf, splitOf, type Tab } from "@bark/protocol"
-import { Icon, Mark } from "../Icon.ts"
+import { BrowserState, type SidePanel, shortcutOf, splitOf, TabId } from "@bark/protocol"
 import { isMac, shortcutKeys } from "../keys.ts"
 import { problemText } from "../page-problem.ts"
-
+import { EmptyStartPage, SidePanelFrame, SplitPagePanes } from "../tessera/chrome-page.ts"
 import { AppMessage, type H } from "./def.ts"
-import { NativeClass, nativeAttributes } from "../native-contract.ts"
 
 /**
- * The page's place with no tab on screen, as a blank tab: the top bar's card carries on down to the
- * page's foot in the bar's colour, so the bar never hangs over nothing. In it, the mark, the way to open
- * a page (the palette, as ⌘T), and, when there is one to bring back, the last tab closed.
+ * The page's place with no tab on screen, as a blank tab: the mark, the way to open a page (the palette,
+ * as ⌘T), and, when there is one to bring back, the last tab closed.
  */
 export const EmptyPage = (h: H, browser: BrowserState) => {
 	const mac = isMac(browser)
-	return h.div.class("empty-page").children(
-		h.div.class(NativeClass.emptyStart).children(
-			Mark(h),
-			h.p.class("empty-title").children("No tabs open"),
-			h.button
-				.class("empty-search")
-				.on("click", AppMessage.ClickedNewTab())
-				.children(
-					Icon(h, "search"),
-					h.span.class("empty-search-label").children("Search or enter URL"),
-					h.span
-						.class("empty-search-keys")
-						.attr("aria-hidden", "true")
-						.children(
-							shortcutKeys(shortcutOf("NewTab", browser.keyBindings) ?? "", mac).map((key) =>
-								h.kbd.children(key),
-							),
-						),
-				),
-			browser.closedTabs > 0 &&
-				h.button
-					.class("empty-reopen")
-					.on("click", AppMessage.ClickedReopenClosedTab())
-					.children(
-						Icon(h, "reopen"),
-						h.span.class("empty-reopen-label").children("Reopen Closed Tab"),
-						h.span
-							.class("empty-search-keys")
-							.attr("aria-hidden", "true")
-							.children(
-								shortcutKeys(
-									shortcutOf("ReopenClosedTab", browser.keyBindings) ?? "",
-									mac,
-								).map((key) => h.kbd.children(key)),
-							),
-					),
-		),
-	)
+	return h
+		.extension(EmptyStartPage, {
+			newTabKeys: shortcutKeys(shortcutOf("NewTab", browser.keyBindings) ?? "", mac),
+			reopenKeys:
+				browser.closedTabs > 0
+					? shortcutKeys(shortcutOf("ReopenClosedTab", browser.keyBindings) ?? "", mac)
+					: null,
+		})
+		.key("empty-page")
+		.on("newTab", () => AppMessage.ClickedNewTab())
+		.on("reopenClosedTab", () => AppMessage.ClickedReopenClosedTab())
 }
-
-/**
- * Bark's own page in a tab's place when its page could not load or crashed (`Tab.problem`): the shell
- * takes the blank page off the screen, so this shows through, with the way to load it again.
- */
-const PageProblemView = (h: H, tab: Tab, problem: PageProblem) => {
-	const text = problemText(problem)
-	return h.div
-		.class("page-problem")
-		.attr("role", "alert")
-		.children(
-			h.h2.class("page-problem-title").children(text.title),
-			h.p.class("page-problem-detail").children(text.detail),
-			text.code !== null && h.p.class("page-problem-code").children(text.code),
-			h.button
-				.class("page-problem-button")
-				.on("click", AppMessage.ClickedReloadTab({ id: tab.id }))
-				.children(text.action),
-		)
-}
-
-/**
- * What a tab last looked like, in its page's place while its page loads again (`Tab.waking`): the shell
- * draws the page clear until it paints, so this shows through rather than a blank page. A tab with no
- * snapshot shows the theme, with the loading line along its top.
- */
-const PageWakingView = (h: H, tab: Tab) =>
-	h.div
-		.class("page-waking")
-		.attr("aria-hidden", "true")
-		.children(
-			tab.snapshot !== null &&
-				h.img
-					.class(NativeClass.pageWakingSnapshot)
-					.attrs({ src: tab.snapshot, alt: "", draggable: "false" }),
-			h.div.class("page-waking-line"),
-		)
 
 /**
  * The page's place, laid out as the shell lays the tabs over it (`paneSpans`): the active tab, or its
- * split's panes, side by side or, in a vertical split, stacked top to bottom. Between a split's panes, a divider in each gap that drags to resize the
- * panes beside it (double-click to even them out), and a ring round the focused pane, in the gap round
- * it. A pane whose page could not load or crashed shows why, and one whose page is loading again shows
- * what it last looked like.
+ * split's panes, side by side or stacked top to bottom, with resize dividers and problem/waking overlays.
  */
 export const PagePanes = (h: H, browser: BrowserState) => {
 	const split = splitOf(browser.splits, browser.activeTabId)
 	const shown = split?.tabs ?? (browser.activeTabId === null ? [] : [browser.activeTabId])
 	if (shown.length === 0) return null
-	return h.div.class(NativeClass.splitPanes, split?.orientation === "Vertical" && "vertical").children(
-		shown.flatMap((id, index) => {
-			const tab = browser.tabs.find((each) => each.id === id)
-			return [
-				split !== undefined &&
-					index > 0 &&
-					h.div
-						.key(`divider-${index}`)
-						.class(NativeClass.splitDivider)
-						// A stacked split's divider lies across the page and moves up and down.
-						.attrs(
-							nativeAttributes({
-								divider: true,
-								splitAxis: split.orientation === "Vertical" ? "y" : undefined,
-							}),
-						)
-						.attr("aria-hidden", "true")
-						.on("dblclick", AppMessage.DoubleClickedSplitDivider({ id: split.id })),
-				h.div
-					.key(id)
-					.class(
-						NativeClass.splitPane,
-						split !== undefined && id === browser.activeTabId && NativeClass.focused,
-					)
-					// Each pane of a split takes its share of the room, and floats on the theme by itself.
-					.attrs(
-						nativeAttributes(
-							split === undefined
-								? {}
-								: {
-										grow: String((split.sizes[index] ?? 1) * split.sizes.length),
-										shadow: "page",
-									},
-						),
-					)
-					.children(
-						tab !== undefined &&
-							(tab.problem !== null
-								? PageProblemView(h, tab, tab.problem)
-								: tab.waking && PageWakingView(h, tab)),
-					),
-			]
-		}),
-	)
+	return h
+		.extension(SplitPagePanes, {
+			orientation: split?.orientation ?? "Horizontal",
+			isSplit: split !== undefined,
+			panes: shown.map((id, index) => {
+				const tab = browser.tabs.find((each) => each.id === id)
+				const content =
+					tab === undefined
+						? ({ _tag: "None" } as const)
+						: tab.problem !== null
+							? ({ _tag: "Problem", ...problemText(tab.problem) } as const)
+							: tab.waking
+								? ({ _tag: "Waking", snapshot: tab.snapshot } as const)
+								: ({ _tag: "None" } as const)
+				return {
+					id,
+					grow: split === undefined ? undefined : (split.sizes[index] ?? 1) * split.sizes.length,
+					focused: split !== undefined && id === browser.activeTabId,
+					content,
+				}
+			}),
+		})
+		.key("page-panes")
+		.on("resetSplit", () =>
+			split === undefined ? undefined : AppMessage.DoubleClickedSplitDivider({ id: split.id }),
+		)
+		.on("reloadTab", ({ id }) => AppMessage.ClickedReloadTab({ id: TabId.make(id) }))
 }
 
-/**
- * An extension's side panel (`chrome.sidePanel`), docked at the right of the page's place: a card at
- * `SidePanel.frame` with a header naming the extension and a button that closes it. The shell lays the
- * panel's own page over the card, under the header (`apps/shell/src/browser.ts`).
- */
+/** An extension's side panel (`chrome.sidePanel`), docked at the right of the page's place. */
 export const SidePanelCard = (h: H, panel: SidePanel) =>
-	h.aside
-		.attrs({ "aria-label": panel.name })
-		.children(
-			h.div.children(
-				panel.icon !== "" && h.img.attrs({ src: panel.icon, alt: "", draggable: "false" }),
-				h.span.children(panel.name),
-				h.button
-					.class("icon-button")
-					.attrs({ title: "Close side panel", "aria-label": "Close side panel" })
-					.on("click", AppMessage.ClickedCloseSidePanel())
-					.children(Icon(h, "close")),
-			),
-		)
+	h
+		.extension(SidePanelFrame, { name: panel.name, icon: panel.icon })
+		.key("side-panel")
+		.on("close", () => AppMessage.ClickedCloseSidePanel())

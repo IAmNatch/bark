@@ -958,23 +958,35 @@ const ext: Make = <N>(kit: Kit<N>, key: string, props: Readonly<Record<string, u
 	let self: Primitive<N> | undefined
 	const drawing = extensions
 		.get(textOf(props.ext))
-		?.create(kit, (event, payload, onMessage) =>
-			self === undefined ? false : kit.fire(self, event, payload, onMessage),
+		?.create(
+			kit,
+			(event, payload, onMessage) =>
+				self === undefined ? false : kit.fire(self, event, payload, onMessage),
+			props.args,
 		)
 	const outer = drawing?.node ?? kit.el("div", { "data-ts": key })
-	const unseen = kit.el("div", { hidden: "" })
-	if (drawing !== undefined) kit.append(outer, unseen)
+	const content = drawing?.content ?? outer
+	let unseen: N | undefined
 	self = {
 		key,
 		outer,
-		content: outer,
+		content,
+		focus: drawing?.focus,
 		events: undefined,
 		set: (name, value) => {
 			if (name === "args") drawing?.set(value)
 		},
 		place: (child, ref, name) => {
-			if (drawing !== undefined && name === "fallback") kit.append(unseen, child)
-			else kit.append(outer, child, ref)
+			if (drawing !== undefined && name === "fallback") {
+				if (unseen === undefined) {
+					unseen = kit.el("div", { hidden: "" })
+					kit.append(outer, unseen)
+				}
+				kit.append(unseen, child)
+				return true
+			}
+			if (drawing?.place?.(child, ref, name)) return true
+			kit.append(content, child, ref)
 			return true
 		},
 	}
@@ -1035,6 +1047,12 @@ const textField: Make = (kit, key) => {
 				kit.attr(input, "readonly", on ? "" : undefined)
 				kit.prop(input, "readOnly", on)
 				flag(kit, outer, name, value)
+			} else if (name === "maxLength") {
+				kit.attr(
+					input,
+					"maxlength",
+					typeof value === "number" && value > 0 ? String(value) : undefined,
+				)
 			} else if (name === "autofocus") {
 				kit.attr(input, "autofocus", value === true ? "" : undefined)
 				flag(kit, outer, name, value)
@@ -1068,6 +1086,7 @@ const textField: Make = (kit, key) => {
 		keydown: (payload, onMessage) => {
 			const decoded = decodeKey(payload)
 			if (decoded._tag === "None" || decoded.value.composing === true) return false
+			if (decoded.value.key === "Escape") return kit.fire(self, "escape", {}, onMessage)
 			if (decoded.value.key !== "Enter") return false
 			return kit.fire(self, "submit", { ...Revisions.current(field) }, onMessage)
 		},
