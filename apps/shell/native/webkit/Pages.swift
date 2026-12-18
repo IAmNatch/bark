@@ -18,14 +18,22 @@ final class CookieWatch: NSObject, WKHTTPCookieStoreObserver {
   private var cursor: String?
   private var dirty = true
   private var refreshed = Date.distantPast
+  private var inFlight = false
+  private var pending = [(WKHTTPCookieStore, String?, Int)]()
   func invalidate() { dirty = true }
 
   /// WebKit's observer invalidates the snapshot. A clean cursor needs no IPC to the network process.
+  /// Serializes `getAllCookies` reads so concurrent callbacks cannot reorder and overwrite `previous`/`cursor`.
   func changes(_ jar: WKHTTPCookieStore, after: String?, serial: Int) {
+    if inFlight {
+      pending.append((jar, after, serial))
+      return
+    }
     if let cursor, cursor == after, !dirty, Date().timeIntervalSince(refreshed) < 0.25 {
       engineLine.reply(serial, ["base": cursor, "cursor": cursor, "cookies": [Object]()] as Object)
       return
     }
+    inFlight = true
     dirty = false
     jar.getAllCookies { cookies in
       let base = after == self.cursor ? after : nil
@@ -51,7 +59,12 @@ final class CookieWatch: NSObject, WKHTTPCookieStoreObserver {
       self.previous = next
       self.cursor = cursor
       self.refreshed = Date()
+      self.inFlight = false
       engineLine.reply(serial, ["base": base as Any? ?? NSNull(), "cursor": cursor, "cookies": changes] as Object)
+      if !self.pending.isEmpty {
+        let (nextJar, nextAfter, nextSerial) = self.pending.removeFirst()
+        self.changes(nextJar, after: nextAfter, serial: nextSerial)
+      }
     }
   }
   init(_ profile: String) { self.profile = profile }
@@ -541,6 +554,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     // The controller keeps its handlers, and this tab with them, until they are taken away.
     view.configuration.userContentController.removeScriptMessageHandler(
       forName: "barkFrames", contentWorld: framesWorld)
+    view.configuration.userContentController.removeScriptMessageHandler(
+      forName: "barkCall", contentWorld: .page)
+    view.configuration.userContentController.removeScriptMessageHandler(
+      forName: "barkConsole", contentWorld: .page)
     frames.removeAll()
     popups.closeAll()
     keepPage(id, view)
@@ -849,15 +866,17 @@ final class Blocking {
       guard let id = list["id"] as? String, let path = list["path"] as? String else { return nil }
       return (id, path)
     }
-    let store = WKContentRuleListStore.default()!
+    guard let store = WKContentRuleListStore.default() else { return }
     var found = [WKContentRuleList?](repeating: nil, count: wanted.count)
     let group = DispatchGroup()
     for (index, (id, path)) in wanted.enumerated() {
       group.enter()
       store.lookUpContentRuleList(forIdentifier: id) { list, _ in
         if let list {
-          found[index] = list
-          group.leave()
+          DispatchQueue.main.async {
+            found[index] = list
+            group.leave()
+          }
           return
         }
         guard let json = try? String(contentsOfFile: path, encoding: .utf8) else {
@@ -869,8 +888,10 @@ final class Blocking {
           if let error {
             FileHandle.standardError.write(Data("Blocking list \(id) did not compile: \(error)\n".utf8))
           }
-          found[index] = list
-          group.leave()
+          DispatchQueue.main.async {
+            found[index] = list
+            group.leave()
+          }
         }
       }
     }

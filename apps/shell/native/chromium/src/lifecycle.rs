@@ -227,12 +227,15 @@ pub(crate) fn set_profile_prefs(context: &RequestContext, which: &str) {
 }
 
 /// The profile's request context: on disk under its `store` for a persistent profile, in memory otherwise.
-pub(crate) fn context(state: &mut State, profile: &str, store: Option<&str>) -> Option<RequestContext> {
-    if let Some(found) = state.contexts.get(profile) {
-        return Some(found.clone());
+/// Always drops the `STATE` borrow before calling CEF, so synchronous CEF callbacks cannot panic with `BorrowMutError`.
+pub(crate) fn context_for(profile: &str, store: Option<&str>) -> Option<RequestContext> {
+    let existing = with(|state| state.contexts.get(profile).cloned()).flatten();
+    if existing.is_some() {
+        return existing;
     }
+    let root = with(|state| state.root.clone())?;
     let cache = store
-        .map(|store| state.root.join(store).to_string_lossy().into_owned())
+        .map(|store| root.join(store).to_string_lossy().into_owned())
         .unwrap_or_default();
     let settings = RequestContextSettings {
         cache_path: CefString::from(cache.as_str()),
@@ -241,11 +244,13 @@ pub(crate) fn context(state: &mut State, profile: &str, store: Option<&str>) -> 
     };
     let made =
         request_context_create_context(Some(&settings), Some(&mut BarkContext::new(profile.into())))?;
-    state.contexts.insert(profile.into(), made.clone());
-    let file = store.map(|store| state.root.join(store).join(ORIGINS_FILE));
-    state
-        .known
-        .entry(profile.into())
-        .or_insert_with(|| Known::load(file));
+    let file = store.map(|store| root.join(store).join(ORIGINS_FILE));
+    with(|state| {
+        state.contexts.insert(profile.into(), made.clone());
+        state
+            .known
+            .entry(profile.into())
+            .or_insert_with(|| Known::load(file));
+    });
     Some(made)
 }

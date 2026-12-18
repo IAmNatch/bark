@@ -12,7 +12,7 @@ import {
 } from "@bark/protocol"
 import { TestHtmlHost as HtmlTestHost } from "@effect/ui/html/testing"
 import { Context, Effect, Layer, PubSub, Stream } from "effect"
-import { ShellBridge } from "./ShellBridge.ts"
+import { activeBrowserStates, ShellBridge } from "./ShellBridge.ts"
 
 export const testBrowser: BrowserState = {
 	profiles: [
@@ -119,6 +119,7 @@ export class TestShell extends Context.Service<TestShell>()("test/Shell", {
 				suggestions: (suggestion: SuggestedSearches) => PubSub.publish(suggested, suggestion),
 				bridge: ShellBridge.of({
 					states: Stream.fromPubSub(states),
+					statesWhen: (active) => activeBrowserStates(Stream.fromPubSub(states), active),
 					histories: Stream.fromPubSub(histories),
 					paletteMemories: Stream.fromPubSub(memories),
 					suggestedSearches: Stream.fromPubSub(suggested),

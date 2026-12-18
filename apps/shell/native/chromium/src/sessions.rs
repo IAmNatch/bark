@@ -45,8 +45,7 @@ pub(crate) fn session(envelope: &Envelope, serial: i64) {
         // no page could reach (a site's storage, its service workers) with the rest.
         return reply(serial, wipe(&profile, store.as_deref()));
     }
-    let Some(manager) = with(|state| context(state, &profile, store.as_deref()))
-        .flatten()
+    let Some(manager) = context_for(&profile, store.as_deref())
         .and_then(|context| context.cookie_manager(None))
     else {
         return reply(

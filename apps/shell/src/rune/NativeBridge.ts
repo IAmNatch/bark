@@ -48,6 +48,7 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 			const reports = yield* CrashReports
 			const handoff = (yield* RuneHandoff).take()
 			let listener: ((line: RuneLine) => void) | undefined
+			let buffered: Array<RuneLine> | undefined = []
 			const { pages, quit, exit, write, chromeEvents, ask } = yield* nativeProcess(
 				binary,
 				"rune",
@@ -65,7 +66,8 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 						onNone: () => false,
 						onSome: Exit.match({
 							onSuccess: (said) => {
-								listener?.(said)
+								if (listener !== undefined) listener(said)
+								else buffered?.push(said)
 								return true
 							},
 							onFailure: (cause) => {
@@ -91,6 +93,9 @@ export class NativeBridge extends Context.Service<NativeBridge, NativeBridgeDefi
 					Effect.acquireRelease(
 						Effect.sync(() => {
 							listener = next
+							const pending = buffered
+							buffered = undefined
+							if (pending !== undefined) for (const line of pending) next(line)
 						}),
 						() =>
 							Effect.sync(() => {

@@ -41,7 +41,9 @@ pub(crate) struct Glyph {
 
 impl Tree {
     pub(crate) fn element(&self, id: Id, env: DrawEnv) -> El {
-        let item = &self.nodes[&id];
+        let Some(item) = self.nodes.get(&id) else {
+            return col().key(id.to_string());
+        };
         let attr = |k: &str| item.attrs.get(k).map(String::as_str);
         let class = item.tokens("class");
         let handles = item.tokens("events");
@@ -91,30 +93,30 @@ impl Tree {
             let (seen, size) = (std::cell::Cell::new(0), a11y::set_size(item, &self.nodes));
             item.children
                 .iter()
-                .filter(|n| {
-                    let child = &self.nodes[n];
-                    !(item.attrs.contains_key("layer") && attr("hidden").is_some())
+                .filter_map(move |&n| {
+                    let node = self.nodes.get(&n)?;
+                    if !(!(item.attrs.contains_key("layer") && attr("hidden").is_some())
                         // A paragraph set as one text (`words`) is its children, links and all.
                         && !item.attrs.contains_key("words")
-                        && (!child.attrs.contains_key("hidden")
-                            || child.attrs.contains_key("layer")
-                            || (self.sidebar_left.is_some() && child.class(cls::SIDEBAR))
-                            || (self.resizing && child.class(cls::SIDEBAR_EDGE)))
-                        && !self.swapped_out(child)
-                })
-                .map(move |&n| {
-                    let node = &self.nodes[&n];
+                        && (!node.attrs.contains_key("hidden")
+                            || node.attrs.contains_key("layer")
+                            || (self.sidebar_left.is_some() && node.class(cls::SIDEBAR))
+                            || (self.resizing && node.class(cls::SIDEBAR_EDGE)))
+                        && !self.swapped_out(node))
+                    {
+                        return None;
+                    }
                     let child = a11y::placed(self.element(n, env), item, node, &seen, size);
                     let child = self.among(child, node, id);
                     let child = self.piled(child, item, n);
                     let over = covered.replace(covered.get() || fields::backdrop(node));
-                    if over && !fields::pressable(node) {
+                    Some(if over && !fields::pressable(node) {
                         child
                             .on_press_tx(|_: &mut Tree, tx| tx.live_only())
                             .on_secondary_press(|_: &mut Tree, _, tx| tx.live_only())
                     } else {
                         child
-                    }
+                    })
                 })
         };
         let picture = self
@@ -213,11 +215,18 @@ impl Tree {
                     item.children.len(),
                     number("rowEstimate").unwrap_or(ROW_ESTIMATE),
                     move |tree: &Tree, i| {
-                        let row = tree.nodes[&id].children[i];
-                        tree.nodes[&row].key.as_str().into()
+                        let Some(row) = tree.nodes.get(&id).and_then(|n| n.children.get(i).copied()) else {
+                            return format!("{id}-{i}").into();
+                        };
+                        tree.nodes
+                            .get(&row)
+                            .map(|n| n.key.as_str().into())
+                            .unwrap_or_else(|| format!("{row}").into())
                     },
                     move |tree: &Tree, i| {
-                        let row = tree.nodes[&id].children[i];
+                        let Some(row) = tree.nodes.get(&id).and_then(|n| n.children.get(i).copied()) else {
+                            return col().key(format!("{id}-{i}"));
+                        };
                         let build = || tree.element(row, env);
                         // Drag targets are collected during the build and text edits
                         // can update locally before the next Effect patch arrives.
@@ -1175,7 +1184,8 @@ pub(crate) fn view(tree: &Tree, cx: &mut Cx<Tree>) -> El {
         if let Some(color) = root
             .children
             .first()
-            .and_then(|id| tree.nodes[id].attrs.get("focus"))
+            .and_then(|id| tree.nodes.get(id))
+            .and_then(|node| node.attrs.get("focus"))
             .and_then(|s| hex(s))
         {
             cx.focus_ring(2., -2., color)

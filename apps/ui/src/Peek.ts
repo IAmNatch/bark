@@ -93,9 +93,9 @@ const PeekNoDeps = PeekDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => PeekMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => pageOf(state) !== null)),
+			).pipe(Stream.map((state) => PeekMessage.ChangedBrowserState({ state }))),
 		),
 		pageOf(model.browser) !== null &&
 			HtmlSubscription.onDocument(

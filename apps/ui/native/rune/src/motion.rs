@@ -389,7 +389,7 @@ impl Tree {
                 .h_full()
                 .offset((i - position) * span, 0.)
                 .offset_motion(SWIPE);
-            if self.nodes[&key].attrs.contains_key("hidden") {
+            if self.nodes.get(&key).is_some_and(|n| n.attrs.contains_key("hidden")) {
                 pane = pane.inert();
             }
             track = track.child(pane);

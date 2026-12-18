@@ -47,32 +47,68 @@ pub(crate) const ISOLATED_BINDING: &str = "__barkIsolated";
 /// Bark's isolated world in each frame, as both engines name it.
 pub(crate) const ISOLATED_WORLD: &str = "bark-isolated";
 
-thread_local! {
-    /// Each page's execution contexts of Bark's isolated world, as Chromium says they come and go: the
-    /// only ones whose call of the isolated world's binding is heard.
-    static ISOLATED_CONTEXTS: RefCell<HashMap<i64, HashSet<i64>>> = RefCell::default();
+#[derive(Default)]
+struct PageContexts {
+    main_frame: Option<String>,
+    isolated: HashSet<i64>,
+    frames: HashMap<i64, String>,
 }
 
-/// Hears what Chromium says of page `id`'s execution contexts, to know its isolated world's.
+thread_local! {
+    /// Each page's execution contexts of Bark's isolated world and frame ids, as Chromium says they
+    /// come and go: used to verify both isolated-world and main-frame origin of binding calls.
+    static ISOLATED_CONTEXTS: RefCell<HashMap<i64, PageContexts>> = RefCell::default();
+}
+
+pub(crate) fn set_main_frame(id: i64, frame_id: String) {
+    ISOLATED_CONTEXTS.with_borrow_mut(|contexts| {
+        contexts.entry(id).or_default().main_frame = Some(frame_id);
+    });
+}
+
+pub(crate) fn forget_contexts(id: i64) {
+    ISOLATED_CONTEXTS.with_borrow_mut(|contexts| {
+        contexts.remove(&id);
+    });
+}
+
+/// Hears what Chromium says of page `id`'s execution contexts and main frame, to know its isolated world's
+/// contexts and which frame each binding call came from.
 pub(crate) fn isolated_contexts(id: i64, method: &str, params: &Value) {
     ISOLATED_CONTEXTS.with_borrow_mut(|contexts| match method {
+        "Page.frameNavigated" => {
+            let frame = &params["frame"];
+            if frame.get("parentId").is_none_or(Value::is_null)
+                && let Some(frame_id) = frame.get("id").and_then(Value::as_str)
+            {
+                contexts.entry(id).or_default().main_frame = Some(frame_id.to_owned());
+            }
+        }
         "Runtime.executionContextCreated" => {
             let context = &params["context"];
-            if context["name"].as_str() == Some(ISOLATED_WORLD)
-                && let Some(made) = context["id"].as_i64()
-            {
-                contexts.entry(id).or_default().insert(made);
+            if let Some(made) = context["id"].as_i64() {
+                let entry = contexts.entry(id).or_default();
+                if let Some(frame_id) = context.pointer("/auxData/frameId").and_then(Value::as_str) {
+                    entry.frames.insert(made, frame_id.to_owned());
+                }
+                if context["name"].as_str() == Some(ISOLATED_WORLD) {
+                    entry.isolated.insert(made);
+                }
             }
         }
         "Runtime.executionContextDestroyed" => {
             if let (Some(known), Some(gone)) =
                 (contexts.get_mut(&id), params["executionContextId"].as_i64())
             {
-                known.remove(&gone);
+                known.isolated.remove(&gone);
+                known.frames.remove(&gone);
             }
         }
         "Runtime.executionContextsCleared" => {
-            contexts.remove(&id);
+            if let Some(known) = contexts.get_mut(&id) {
+                known.isolated.clear();
+                known.frames.clear();
+            }
         }
         _ => (),
     })
@@ -84,8 +120,19 @@ pub(crate) fn in_isolated_world(id: i64, called: Option<i64>) -> bool {
         ISOLATED_CONTEXTS.with_borrow(|contexts| {
             contexts
                 .get(&id)
-                .is_some_and(|known| known.contains(&called))
+                .is_some_and(|known| known.isolated.contains(&called))
         })
+    })
+}
+
+/// Whether `called` belongs to page `id`'s main frame (`None` when the main frame id is not yet known).
+pub(crate) fn is_main_frame_context(id: i64, called: Option<i64>) -> Option<bool> {
+    let called = called?;
+    ISOLATED_CONTEXTS.with_borrow(|contexts| {
+        let known = contexts.get(&id)?;
+        let main = known.main_frame.as_deref()?;
+        let frame = known.frames.get(&called)?;
+        Some(frame == main)
     })
 }
 
@@ -146,6 +193,9 @@ pub(crate) fn run_isolated(id: i64, script: String) {
             else {
                 return;
             };
+            if let Some(frame_id) = frame.as_str() {
+                set_main_frame(id, frame_id.to_owned());
+            }
             devtools(
                 id,
                 "Page.createIsolatedWorld",
@@ -173,7 +223,7 @@ pub(crate) fn run_isolated(id: i64, script: String) {
 /// answers itself (`link-page.ts`), a link a person dropped at the page's edge for Split View
 /// (`split-link-page.ts`, which says it from the main frame alone), or whether the document already
 /// draws a dark surface (`dark-page.ts`, main frame alone, handled here in Chromium).
-pub(crate) fn isolated_said(id: i64, said: &str) {
+pub(crate) fn isolated_said(id: i64, said: &str, main_frame: Option<bool>) {
     if said.len() > MEDIA_REPORT_LIMIT {
         return;
     }
@@ -182,8 +232,8 @@ pub(crate) fn isolated_said(id: i64, said: &str) {
     };
     let channel = match said.get("channel").and_then(Value::as_str) {
         Some("link") => "bark:link",
-        Some("splitLink") => "bark:split-link",
-        Some("dark") => {
+        Some("splitLink") if main_frame != Some(false) => "bark:split-link",
+        Some("dark") if main_frame != Some(false) => {
             if let Some(native) = said.pointer("/payload/nativeDark").and_then(Value::as_bool) {
                 set_native_dark(id, native);
             }
@@ -388,7 +438,7 @@ pub(crate) fn add_scripts(
 
 /// What the media player's script said, as the page's `Message` on the channel it names. The page's own
 /// scripts can call the binding too, so the shell decodes what it says before using it.
-pub(crate) fn media_said(id: i64, said: &str) {
+pub(crate) fn media_said(id: i64, said: &str, main_frame: Option<bool>) {
     if said.len() > MEDIA_REPORT_LIMIT {
         return;
     }
@@ -396,7 +446,7 @@ pub(crate) fn media_said(id: i64, said: &str) {
         return;
     };
     match said.get("channel").and_then(Value::as_str) {
-        Some("media") => {
+        Some("media") if main_frame != Some(false) => {
             if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
                 emit(
                     "Message",
@@ -406,7 +456,7 @@ pub(crate) fn media_said(id: i64, said: &str) {
             }
         }
         // A frame inside the page: whether it plays something a player is for (`media-page.ts`).
-        Some("frameMedia") => {
+        Some("frameMedia") if main_frame != Some(true) => {
             if let Some(report) = said.get("payload").filter(|report| report.is_object()) {
                 emit(
                     "Message",

@@ -312,6 +312,20 @@ impl Gpu {
 pub struct Metal {
     gpu: Option<Gpu>,
     drew: bool,
+    /// Only the main window's compositor drains `CAPTURE_WAITERS`, so embedded surfaces never steal a capture.
+    #[cfg(target_os = "macos")]
+    captures: bool,
+}
+
+impl Metal {
+    /// Compositor for the main window, which services update-handoff frame captures.
+    #[cfg(target_os = "macos")]
+    pub fn main_window() -> Self {
+        Self {
+            captures: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// The slot's clock: a stepped loop that changes nothing but wakes the window `PACE` times a
@@ -411,7 +425,7 @@ impl<S: 'static> Compositor<S> for Metal {
             );
         }
         #[cfg(target_os = "macos")]
-        {
+        if self.captures {
             let waiters = take_captures();
             if !waiters.is_empty() {
                 let captured = self.capture_frame(f, rings, clear);

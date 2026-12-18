@@ -130,9 +130,9 @@ const NewMenuNoDeps = NewMenuDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => NewMenuMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => anchorOf(state) !== null)),
+			).pipe(Stream.map((state) => NewMenuMessage.ChangedBrowserState({ state }))),
 		),
 		anchorOf(model.browser) !== null &&
 			HtmlSubscription.onDocument(

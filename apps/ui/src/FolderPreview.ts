@@ -234,9 +234,9 @@ const FolderPreviewNoDeps = FolderPreviewDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => FolderPreviewMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => openOf(state) !== null)),
+			).pipe(Stream.map((state) => FolderPreviewMessage.ChangedBrowserState({ state }))),
 		),
 		// Escape closes it wherever the keyboard is, as the other overlays do.
 		openOf(model.browser) !== null &&

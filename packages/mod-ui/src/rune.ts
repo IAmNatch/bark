@@ -152,18 +152,11 @@ const watchData = <A>(f: (value: WidgetData) => A) =>
 const Write = Command.make("Bark.share", { args: { value: Schema.String } }, ({ value }) =>
 	publish(value).pipe(Effect.as(Component.noop)),
 )
+const UI_KEYS = ["badge", "progress", "text", "button", "toggle", "divider", "spacer", "stack"] as const
+type UiKey = (typeof UI_KEYS)[number]
 const UI = {
-	component: Tessera.subset([
-		"badge",
-		"progress",
-		"text",
-		"button",
-		"toggle",
-		"divider",
-		"spacer",
-		"stack",
-	]),
-	subset: Tessera.subset,
+	component: Tessera.subset(UI_KEYS),
+	subset: <K extends UiKey>(names: readonly K[]) => Tessera.subset(names),
 }
 const styled = <T>(element: { attr: (key: string, value: string) => T }, style: Style) =>
 	element.attr("bark-style", JSON.stringify(style))
@@ -207,7 +200,12 @@ const api = {
 	render: <N extends string, M, A, B, L>(
 		component: Component.Members<N, {}, M, A, B, Html.Host, Html.Elements, L>,
 	) => run(view(component)),
-	share: (value: unknown) => Write.make({ value: JSON.stringify(value) }),
+	share: (value: unknown) => {
+		const encoded = JSON.stringify(value)
+		if (!encoded || encoded.length > MOD_STATE_LIMIT)
+			throw new Error(`Shared state must fit in ${MOD_STATE_LIMIT} JSON characters`)
+		return Write.make({ value: encoded })
+	},
 }
 const data = Schema.Struct({
 	shared: Schema.NullOr(Schema.String),

@@ -458,28 +458,6 @@ export function popoverStyle(
 		Object.assign(a, FIELD_INKS, { family: "mono", focusRing: numberRow("focusRing", [2, 0]) })
 	}
 
-	if (has("prompt-text")) Object.assign(a, { rich: "1", anywhere: "1" })
-	if (n.tag === "strong" && parent?.has("prompt-text")) a.weight = "700"
-	if (has("prompt-buttons")) a.columns = has("one") ? "1" : has("two") ? "2" : "3"
-	if (has("prompt-button") && has("primary")) {
-		Object.assign(a, { fill: "on", color: "on-glyph" })
-		delete a.hover
-	}
-	if (has("sign-in-field")) {
-		for (const key of BOX) delete a[key]
-		style({
-			height: 32,
-			inset: lineInset(32, 13, 10),
-			radius: 10,
-			background: "well",
-			foreground: "text",
-			size: 13,
-		})
-		// `.sign-in-field:focus` rings it by 2 and the popover's `:focus-visible` outline, which a
-		// field with the caret always wears, lies 2 further out: one band of 4.
-		Object.assign(a, FIELD_INKS, { focusRing: numberRow("focusRing", [4, 0]) })
-	}
-
 	if (has("bark-menu")) {
 		const top = Number(n.attrs.get("data-top"))
 		style({
@@ -596,12 +574,6 @@ export function popoverStyle(
 				Object.assign(a, FIELD_INKS, { focusRing: numberRow("focusRing", [4, 0]) })
 			}
 		}
-	}
-	if (n.tag === "input" && parent?.has("find-bar")) {
-		for (const key of BOX) delete a[key]
-		// The bar's whole height takes the click (`height: 100%`).
-		style({ expand: true, inset: lineInset(FIND_BAR.height, 14, 0), foreground: "text", size: 14 })
-		Object.assign(a, FIELD_INKS, { caret: "ink-accent" })
 	}
 	if (has("icon") && parent) {
 		if (parent.has("find-bar")) Object.assign(a, { color: "ink-muted", "margin-right": "8" })

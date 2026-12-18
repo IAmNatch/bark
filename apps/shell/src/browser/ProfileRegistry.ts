@@ -186,10 +186,8 @@ export class ProfileRegistry extends Context.Service<ProfileRegistry>()("bark/br
 		const profiles: Array<Profile> = []
 		/** The profile on screen. Set once `boot()` starts the saved profiles. */
 		let active: Profile | undefined
-		const activeListeners = new Set<(next: Profile) => void>()
 		const setActive = (next: Profile) => {
 			active = next
-			for (const listener of activeListeners) listener(next)
 		}
 		/** The last profile on screen that was not the Private one, which `publicProfile` falls back to. */
 		let lastPublic: ProfileId = savedProfiles.active
@@ -670,12 +668,6 @@ export class ProfileRegistry extends Context.Service<ProfileRegistry>()("bark/br
 			profiles,
 			current,
 			setCurrent: setActive,
-			onActiveChange: (listener: (next: Profile) => void) => {
-				activeListeners.add(listener)
-				return () => {
-					activeListeners.delete(listener)
-				}
-			},
 			lastPublic: () => lastPublic,
 			setLastPublic: (id: ProfileId) => {
 				lastPublic = id

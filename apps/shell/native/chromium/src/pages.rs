@@ -205,12 +205,13 @@ pub(crate) fn submit(id: i64) {
             making.url.take(),
         );
         making.sent = url.is_some();
-        Some((view, url, popup, context(state, &profile, store.as_deref())))
+        Some((view, url, popup, profile, store))
     })
     .flatten();
-    let Some((view, url, popup, context)) = found else {
+    let Some((view, url, popup, profile, store)) = found else {
         return;
     };
+    let context = context_for(&profile, store.as_deref());
     // The page is not made: its container goes back with what the shell hears.
     let undo = || {
         with(|state| state.making.remove(&id))
@@ -443,6 +444,8 @@ pub(crate) fn dispose(id: i64, unload: bool) {
             #[cfg(target_os = "macos")]
             forget_dialogs(id);
             sound::forget(id);
+            forget_contexts(id);
+            agent::forget(id);
             // The windows it opened close with it, as a WebKit page's do.
             popups::close_of(Some(id));
             let key = page.browser.identifier();

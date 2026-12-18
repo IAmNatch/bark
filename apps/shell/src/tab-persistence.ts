@@ -13,7 +13,7 @@ import {
 	TabId,
 	type TabZone,
 } from "@bark/protocol"
-import { Effect } from "effect"
+import { Effect, FiberSet } from "effect"
 import { join } from "node:path"
 import {
 	historyOf,
@@ -56,6 +56,8 @@ export interface TabPersistenceOptions {
 	readonly setGroups: (groups: ReadonlyArray<TabGroup>) => void
 	readonly addTab: (owner: Profile, zone: TabZone, page: SleepingTab, index: number) => OpenTab
 	readonly snapshots: ReturnType<typeof makeSnapshots>
+	/** Runs immediate profile saves under the browser's quit-holding write set, when provided. */
+	readonly trackSave?: (effect: Effect.Effect<boolean>) => void
 }
 
 export const makeTabPersistence = Effect.fnUntraced(function* ({
@@ -67,9 +69,10 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 	setGroups,
 	addTab,
 	snapshots,
+	trackSave,
 }: TabPersistenceOptions) {
 	const storage = yield* Storage
-	const runFork = Effect.runForkWith(yield* Effect.context<never>())
+	const runFork = yield* FiberSet.makeRuntime()
 
 	/**
 	 * Set while the saved tabs are opened at launch. Until every profile's are open, a write would
@@ -339,16 +342,15 @@ export const makeTabPersistence = Effect.fnUntraced(function* ({
 		flush,
 		save: (owner: Profile) => {
 			const files = writers.get(owner)
-			if (files)
-				void runFork(
-					// The palette's picks too: clearing the history forgets the picks that led to it at once.
-					Effect.all(
-						[files.sidebar.save, files.closed.save, files.history.save, files.palette.save],
-						{
-							discard: true,
-						},
-					),
-				)
+			if (files) {
+				// The palette's picks too: clearing the history forgets the picks that led to it at once.
+				const writeAll = Effect.all(
+					[files.sidebar.save, files.closed.save, files.history.save, files.palette.save],
+					{ discard: true },
+				).pipe(Effect.as(true))
+				if (trackSave !== undefined) trackSave(writeAll)
+				else void runFork(writeAll)
+			}
 		},
 		restore,
 		/** Every profile's tabs are open: from now on they are written as they change. */

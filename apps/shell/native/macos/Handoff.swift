@@ -427,12 +427,15 @@ public enum Handoff {
       != nil
   }
 
+  private static var handoffConsumed = false
+
   /// Puts the cover on the new main `window` as it attaches, when the shell names a handoff
   /// (`BARK_HANDOFF`): the window goes where the old one was, and shows nothing of its own until the cover
   /// is on it, in front.
   public static func coverAtLaunch(_ window: NSWindow) {
+    guard !handoffConsumed else { return }
+    handoffConsumed = true
     guard let dir = ProcessInfo.processInfo.environment["BARK_HANDOFF"], !dir.isEmpty else { return }
-    unsetenv("BARK_HANDOFF")
     // Without a cover the frame is not shown here, and the stand-in goes with the folder.
     guard let handed = Handed(dir), let cover = FrameCover(handed) else {
       try? FileManager.default.removeItem(atPath: dir)

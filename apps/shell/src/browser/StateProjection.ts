@@ -324,56 +324,72 @@ export class StateProjection extends Context.Service<StateProjection>()("bark/br
 		let sentPalette: PaletteMemory | null = null
 		const updates = makeUiUpdates()
 
+		let sending = false
+		let pendingSend = false
 		const sendState = () => {
 			if (tearingDown()) return
-			const cur = current()
-			runtime.runBeforePublish()
-			runtime.markPublished()
-			sendPageMenus()
-			settleFolderPreview()
-			splitView.tellLinks()
-			hooks.bindSplitKeys()
-			const snapshot = state()
-			icons.settle()
+			if (sending) {
+				pendingSend = true
+				return
+			}
+			sending = true
+			try {
+				do {
+					pendingSend = false
+					const cur = current()
+					runtime.runBeforePublish()
+					sendPageMenus()
+					settleFolderPreview()
+					splitView.tellLinks()
+					hooks.bindSplitKeys()
+					runtime.markPublished()
+					const snapshot = state()
+					icons.settle()
 
-			if (Overlay.guards.Palette(overlays.current()) && sentHistory !== cur.history) {
-				sentHistory = cur.history
-				overlayView.page.send(Channel.history, encodeHistory(cur.history))
+					if (Overlay.guards.Palette(overlays.current()) && sentHistory !== cur.history) {
+						sentHistory = cur.history
+						overlayView.page.send(Channel.history, encodeHistory(cur.history))
+					}
+					if (Overlay.guards.Palette(overlays.current()) && sentPalette !== cur.palette) {
+						sentPalette = cur.palette
+						overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(cur.palette))
+					}
+					const recipients = new Map<Profile, Page[]>([[cur, [ui.page, overlayView.page]]])
+					const add = (owner: Profile, page: Page) => {
+						const pages = recipients.get(owner)
+						if (pages) pages.push(page)
+						else recipients.set(owner, [page])
+					}
+					for (const { toolbar, owner } of littleArcs.values()) add(owner, toolbar.page)
+					const staleModWindows: Array<() => void> = []
+					for (const [page, panel] of modWindows) {
+						if (!modCommand(panel.owner.mods.find(panel.id), panel.command)) {
+							if (!panel.window.isDestroyed()) staleModWindows.push(() => panel.window.close())
+						} else if (!page.isDestroyed()) add(panel.owner, page)
+					}
+					for (const [owner, pages] of recipients)
+						updates.send(
+							pages,
+							owner === cur
+								? snapshot
+								: {
+										...snapshot,
+										activeProfileId: owner.id,
+										themeId: owner.themeId,
+										extensionInstall: owner.extensionInstall,
+										mods: withProviderState(
+											owner.mods.views(),
+											owner.session.extensions,
+											owner.extensionInstall,
+										),
+									},
+						)
+					for (const closeStale of staleModWindows) closeStale()
+					runtime.notifyChange()
+				} while (pendingSend && !tearingDown())
+			} finally {
+				sending = false
 			}
-			if (Overlay.guards.Palette(overlays.current()) && sentPalette !== cur.palette) {
-				sentPalette = cur.palette
-				overlayView.page.send(Channel.paletteMemory, encodePaletteMemory(cur.palette))
-			}
-			const recipients = new Map<Profile, Page[]>([[cur, [ui.page, overlayView.page]]])
-			const add = (owner: Profile, page: Page) => {
-				const pages = recipients.get(owner)
-				if (pages) pages.push(page)
-				else recipients.set(owner, [page])
-			}
-			for (const { toolbar, owner } of littleArcs.values()) add(owner, toolbar.page)
-			for (const [page, panel] of modWindows) {
-				if (!modCommand(panel.owner.mods.find(panel.id), panel.command)) {
-					if (!panel.window.isDestroyed()) panel.window.close()
-				} else if (!page.isDestroyed()) add(panel.owner, page)
-			}
-			for (const [owner, pages] of recipients)
-				updates.send(
-					pages,
-					owner === cur
-						? snapshot
-						: {
-								...snapshot,
-								activeProfileId: owner.id,
-								themeId: owner.themeId,
-								extensionInstall: owner.extensionInstall,
-								mods: withProviderState(
-									owner.mods.views(),
-									owner.session.extensions,
-									owner.extensionInstall,
-								),
-							},
-				)
-			runtime.notifyChange()
 		}
 
 		runtime.setPublisher(sendState)

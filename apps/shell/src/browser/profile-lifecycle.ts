@@ -168,7 +168,8 @@ export const makeProfileLifecycle = Effect.fn("Browser.makeProfileLifecycle")(fu
 		if (Overlay.guards.EditProfile(editing) && editing.id === target.id) closeOverlay()
 		if (target === current() && next !== undefined) select(next)
 		leave(target, reopenable)
-		profiles.splice(profiles.indexOf(target), 1)
+		const at = profiles.indexOf(target)
+		if (at >= 0) profiles.splice(at, 1)
 		saveProfiles()
 		publish()
 		yield* target.session
@@ -188,12 +189,16 @@ export const makeProfileLifecycle = Effect.fn("Browser.makeProfileLifecycle")(fu
 	 * The profile shown before it comes back on screen.
 	 */
 	const closePrivateProfile = Effect.fn("Browser.closePrivateProfile")(function* () {
-		const target = privateProfile()
-		if (target === undefined || tearingDown()) return
-		forgetPrivate(target.id)
-		// What it did is not the user's to bring back with ⇧⌘T.
-		yield* retire(target, publicProfile(), false)
-		yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
+		yield* starts.withPermit(
+			Effect.gen(function* () {
+				const target = privateProfile()
+				if (target === undefined || tearingDown()) return
+				forgetPrivate(target.id)
+				// What it did is not the user's to bring back with ⇧⌘T.
+				yield* retire(target, publicProfile(), false)
+				yield* storage.removeDirectory(join(privateExtensionsRoot(userData), target.id))
+			}),
+		)
 	})
 
 	/**
@@ -203,13 +208,19 @@ export const makeProfileLifecycle = Effect.fn("Browser.makeProfileLifecycle")(fu
 	 */
 	const deleteProfile = Effect.fn("Browser.deleteProfile")(function* (target: Profile) {
 		if (target.private) return yield* closePrivateProfile()
-		if (target.id === DEFAULT_PROFILE_ID || publicCount() === 1) return
+		if (target.id === DEFAULT_PROFILE_ID || publicCount() <= 1) return
 		const confirmed = yield* confirmDelete(target)
-		if (!confirmed || !profiles.includes(target) || tearingDown()) return
-		const at = profiles.indexOf(target)
-		closeArchive(target.id)
-		yield* retire(target, profiles[at - 1] ?? profiles[at + 1], true)
-		yield* storage.removeDirectory(target.dir)
+		if (!confirmed) return
+		yield* starts.withPermit(
+			Effect.gen(function* () {
+				if (tearingDown() || publicCount() <= 1) return
+				const at = profiles.indexOf(target)
+				if (at < 0) return
+				closeArchive(target.id)
+				yield* retire(target, profiles[at - 1] ?? profiles[at + 1], true)
+				yield* storage.removeDirectory(target.dir)
+			}),
+		)
 	})
 
 	/** Opens the profile's name and icon editor over its icon at `x`, `y` in the bottom bar. */

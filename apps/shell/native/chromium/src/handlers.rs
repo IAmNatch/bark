@@ -461,6 +461,8 @@ wrap_life_span_handler! {
                 #[cfg(target_os = "macos")]
                 forget_dialogs(id);
                 sound::forget(id);
+                forget_contexts(id);
+                agent::forget(id);
                 popups::close_of(Some(id));
             }
             if let Some(container) = container {
@@ -1369,7 +1371,10 @@ wrap_dev_tools_message_observer! {
             params: Option<&[u8]>,
         ) {
             let Some(method) = method.map(text) else { return };
-            if !method.starts_with("Runtime.executionContext") && method != "Runtime.bindingCalled" {
+            if !method.starts_with("Runtime.executionContext")
+                && method != "Runtime.bindingCalled"
+                && method != "Page.frameNavigated"
+            {
                 return;
             }
             let Some(id) = page_of(browser) else { return };
@@ -1382,13 +1387,15 @@ wrap_dev_tools_message_observer! {
             }
             let name = params.get("name").and_then(Value::as_str);
             let said = params.get("payload").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let context_id = params["executionContextId"].as_i64();
+            let main_frame = is_main_frame_context(id, context_id);
             if name == Some(MEDIA_BINDING) {
-                later(0, Box::new(move || media_said(id, &said)));
+                later(0, Box::new(move || media_said(id, &said, main_frame)));
             } else if name == Some(ISOLATED_BINDING)
                 // Only the world the binding was given to: Chromium names contexts by world, not by caller.
-                && in_isolated_world(id, params["executionContextId"].as_i64())
+                && in_isolated_world(id, context_id)
             {
-                later(0, Box::new(move || isolated_said(id, &said)));
+                later(0, Box::new(move || isolated_said(id, &said, main_frame)));
             }
         }
 

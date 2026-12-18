@@ -510,7 +510,9 @@ impl Tree {
     // Effect can patch a title, favicon or close button without patching
     // its row. Inspect only mounted descendants, never the entire tab list.
     pub(crate) fn row_version(&self, id: Id) -> usize {
-        let item = &self.nodes[&id];
+        let Some(item) = self.nodes.get(&id) else {
+            return 0;
+        };
         item.children.iter().fold(item.version, |latest, &child| {
             latest.max(self.row_version(child))
         })

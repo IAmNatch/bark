@@ -193,7 +193,7 @@ const FeedbackNoDeps = FeedbackDef.make({
 			),
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
+			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.statesWhen(isOpen))).pipe(
 				Stream.map((state) => FeedbackMessage.ChangedBrowserState({ state })),
 			),
 		),

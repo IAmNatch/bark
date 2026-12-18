@@ -1022,7 +1022,11 @@ export const PaletteNoDeps = PaletteDef.make({
 				),
 			Subscription.make(
 				"browserState",
-				Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
+				Stream.unwrap(
+					ShellBridge.useSync((bridge) =>
+						bridge.statesWhen((state) => paletteModeOf(state) !== null),
+					),
+				).pipe(
 					Stream.mapEffect((state) =>
 						Effect.map(Clock.currentTimeMillis, (now) =>
 							PaletteMessage.ChangedBrowserState({ state, now }),

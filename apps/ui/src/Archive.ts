@@ -195,7 +195,7 @@ export const ArchiveNoDeps = ArchiveDef.make({
 			),
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
+			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.statesWhen(isOpen))).pipe(
 				Stream.mapEffect((state) =>
 					Effect.map(Clock.currentTimeMillis, (now) =>
 						ArchiveMessage.ChangedBrowserState({ state, now }),

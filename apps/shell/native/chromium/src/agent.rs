@@ -22,6 +22,12 @@ pub(crate) fn driven(id: i64) -> bool {
     DRIVEN.with(|driven| driven.borrow().contains_key(&id))
 }
 
+pub(crate) fn forget(id: i64) {
+    DRIVEN.with(|driven| {
+        driven.borrow_mut().remove(&id);
+    });
+}
+
 /// Agent control's requests of a page (`engine/chromium/devtools.ts`), which speak the page's own DevTools
 /// protocol: `protocol` sends a command, in a session of the page's or its own, and answers what Chromium
 /// answered; `watch` starts or stops the page's events coming back on the line (`Protocol`), and its

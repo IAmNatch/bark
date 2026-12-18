@@ -176,9 +176,9 @@ const EditorNoDeps = EditorDef.make({
 	subscriptions: ({ model }) => [
 		Subscription.make(
 			"browserState",
-			Stream.unwrap(ShellBridge.useSync((bridge) => bridge.states)).pipe(
-				Stream.map((state) => EditorMessage.ChangedBrowserState({ state })),
-			),
+			Stream.unwrap(
+				ShellBridge.useSync((bridge) => bridge.statesWhen((state) => openFor(state) !== null)),
+			).pipe(Stream.map((state) => EditorMessage.ChangedBrowserState({ state }))),
 		),
 		openFor(model.browser) !== null &&
 			HtmlSubscription.onDocument("keydown", ({ key }) =>

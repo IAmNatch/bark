@@ -58,7 +58,7 @@ public func installHeadless() {
     to: { (window: NSWindow, place: NSWindow.OrderingMode, other: Int) in
       conceal(window)
       typealias Call = @convention(c) (NSWindow, Selector, NSWindow.OrderingMode, Int) -> Void
-      unsafeBitCast(original(#selector(NSWindow.order(_:relativeTo:))), to: Call.self)(
+      unsafeBitCast(original(NSWindow.self, #selector(NSWindow.order(_:relativeTo:))), to: Call.self)(
         window, #selector(NSWindow.order(_:relativeTo:)), place, other)
     } as OrderRelative)
   // Nothing fades a window back in (the intro, a popup's entrance) or makes it take clicks.
@@ -113,11 +113,17 @@ private typealias OpenURL = @convention(block) (NSWorkspace, URL) -> Bool
 private typealias Reveal = @convention(block) (NSWorkspace, [URL]) -> Void
 private typealias PopUp = @convention(block) (NSMenu, NSMenuItem?, NSPoint, NSView?) -> Bool
 
-/// The implementations replaced, by selector, which the replacements call.
-private var originals = [Selector: IMP]()
+private struct SwizzleKey: Hashable {
+  let type: ObjectIdentifier
+  let selector: Selector
+}
 
-private func original(_ selector: Selector) -> IMP {
-  guard let found = originals[selector] else { fatalError("No original for \(selector)") }
+/// The implementations replaced, by class and selector, which the replacements call.
+private var originals = [SwizzleKey: IMP]()
+
+private func original(_ type: AnyClass, _ selector: Selector) -> IMP {
+  let key = SwizzleKey(type: ObjectIdentifier(type), selector: selector)
+  guard let found = originals[key] else { fatalError("No original for \(type).\(selector)") }
   return found
 }
 
@@ -125,11 +131,12 @@ private func original(_ selector: Selector) -> IMP {
 private func swap<Block>(_ type: AnyClass, _ selector: Selector, to block: Block) {
   guard let method = class_getInstanceMethod(type, selector) else { return }
   let replacement = imp_implementationWithBlock(block)
+  let key = SwizzleKey(type: ObjectIdentifier(type), selector: selector)
   // On the class itself, not a superclass it inherits the method from.
   if class_addMethod(type, selector, replacement, method_getTypeEncoding(method)) {
-    originals[selector] = method_getImplementation(method)
+    originals[key] = method_getImplementation(method)
   } else {
-    originals[selector] = method_setImplementation(method, replacement)
+    originals[key] = method_setImplementation(method, replacement)
   }
 }
 
@@ -139,31 +146,32 @@ private func swapOrder(_ selector: Selector) {
     to: { (window: NSWindow, sender: Any?) in
       conceal(window)
       typealias Call = @convention(c) (NSWindow, Selector, Any?) -> Void
-      unsafeBitCast(original(selector), to: Call.self)(window, selector, sender)
+      unsafeBitCast(original(NSWindow.self, selector), to: Call.self)(window, selector, sender)
     } as OrderSender)
 }
 
 private func callOriginal(_ window: NSWindow, _ selector: Selector) {
   typealias Call = @convention(c) (NSWindow, Selector) -> Void
-  unsafeBitCast(original(selector), to: Call.self)(window, selector)
+  unsafeBitCast(original(NSWindow.self, selector), to: Call.self)(window, selector)
 }
 
 private func callPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
   let selector = #selector(NSApplication.setActivationPolicy(_:))
   typealias Call = @convention(c) (NSApplication, Selector, NSApplication.ActivationPolicy) -> Bool
-  return unsafeBitCast(original(selector), to: Call.self)(NSApplication.shared, selector, policy)
+  return unsafeBitCast(original(NSApplication.self, selector), to: Call.self)(
+    NSApplication.shared, selector, policy)
 }
 
 private func setAlpha(_ window: NSWindow, _ alpha: CGFloat) {
   let selector = #selector(setter: NSWindow.alphaValue)
   typealias Call = @convention(c) (NSWindow, Selector, CGFloat) -> Void
-  unsafeBitCast(original(selector), to: Call.self)(window, selector, alpha)
+  unsafeBitCast(original(NSWindow.self, selector), to: Call.self)(window, selector, alpha)
 }
 
 private func setIgnores(_ window: NSWindow, _ ignores: Bool) {
   let selector = #selector(setter: NSWindow.ignoresMouseEvents)
   typealias Call = @convention(c) (NSWindow, Selector, Bool) -> Void
-  unsafeBitCast(original(selector), to: Call.self)(window, selector, ignores)
+  unsafeBitCast(original(NSWindow.self, selector), to: Call.self)(window, selector, ignores)
 }
 
 /// Makes `window` one nobody sees or reaches: clear, passing every click through to what is under it,

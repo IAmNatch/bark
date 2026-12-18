@@ -304,7 +304,16 @@ fn main() {
             ..WindowOptions::default()
         })
         .font_smoothing(SMOOTHING)
-        .compositor(metal::Metal::default())
+        .compositor({
+            #[cfg(target_os = "macos")]
+            {
+                metal::Metal::main_window()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                metal::Metal::default()
+            }
+        })
         .chrome(Chrome {
             full_size_content: cfg!(target_os = "macos"),
             traffic_lights: Some((18., 18.)),
@@ -395,10 +404,10 @@ fn main() {
                     let gap = previous
                         .replace(now)
                         .map_or(0., |last| now.duration_since(last).as_secs_f64() * 1000.);
-                    println!(
+                    write_line(&format!(
                         "frame {update} {encode} {gap} {}",
                         revision.load(std::sync::atomic::Ordering::Relaxed)
-                    );
+                    ));
                 }
             }
         })
@@ -430,10 +439,10 @@ fn main() {
         if bench && drawn != rt.state.revision {
             drawn = rt.state.revision;
             let (update, encode, hz) = timings.get();
-            println!(
+            write_line(&format!(
                 "drawn {drawn} {update} {encode} {hz} {}",
                 rt.state.patch_ms.take()
-            );
+            ));
         }
         #[cfg(target_os = "macos")]
         if let Some(id) = rt.state.click.get()
