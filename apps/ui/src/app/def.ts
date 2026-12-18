@@ -17,8 +17,8 @@ import {
 	UpdatedCardRow,
 	WindowButton,
 } from "@bark/protocol"
-import { Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Component, Renderer, UiSchema } from "@effect/ui"
+import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { Dragged, DropSlot } from "../pinned.ts"
 
@@ -163,28 +163,28 @@ export const AppMessage = UiSchema.TaggedEnum({
 export type AppMessage = typeof AppMessage.Type
 
 /** The sliders button, which the site controls' arrow points at. */
-export const SiteControlsButton = Html.ref("App.siteControls", "button")
+export const SiteControlsButton = Renderer.ref("App.siteControls")
 
-export const NewMenuButton = Html.ref("App.newMenu", "button")
+export const NewMenuButton = Renderer.ref("App.newMenu")
 /** A profile's name above its Pinned tabs, which the name and icon editor stands beside. */
-export const profileHeaderButton = (id: string) => Html.ref(`App.profileHeader.${id}`, "button")
+export const profileHeaderButton = (id: string) => Renderer.ref(`App.profileHeader.${id}`)
 
 /**
  * The unified top bar's menus, each opened under its own button, and the one button for all of them. A ref
  * is found by its name, so each call for one menu names the same button.
  */
-export const appMenuButton = (menu: AppMenu) => Html.ref(`App.appMenu.${menu}`, "button")
+export const appMenuButton = (menu: AppMenu) => Renderer.ref(`App.appMenu.${menu}`)
 
-export const AllMenusButton = Html.ref("App.appMenu", "button")
+export const AllMenusButton = Renderer.ref("App.appMenu")
 
 /** A pinned extension's button in the address bar, whose popup hangs from it. */
-export const pinnedExtensionButton = (id: string) => Html.ref(`App.extension.${id}`, "button")
+export const pinnedExtensionButton = (id: string) => Renderer.ref(`App.extension.${id}`)
 
 /** The Pinned folder's name being typed, which the sidebar edits in place of the name. */
-export const FolderNameInput = Html.ref("App.folderName", "input")
+export const FolderNameInput = Renderer.ref("App.folderName")
 
 /** The Favorite or Pinned tab's name being typed (Rename Tab…), in place of its title. */
-export const TabNameInput = Html.ref("App.tabName", "input")
+export const TabNameInput = Renderer.ref("App.tabName")
 
 export const AppModel = Schema.Struct({
 	browser: Schema.NullOr(BrowserState),
@@ -271,12 +271,12 @@ export const AppModel = Schema.Struct({
 
 export type AppModel = typeof AppModel.Type
 
-export const AppDef = Html.component({ name: "App", model: AppModel, message: AppMessage })
+export const AppDef = UI.core({ name: "App", model: AppModel, message: AppMessage })
 
 export type H = Component.Helper<typeof AppDef>
 
 /** The downloads' bucket at the sidebar's foot, where the downloads peek out from. */
-export const BucketButton = Html.ref("App.bucket", "button")
+export const BucketButton = Renderer.ref("App.bucket")
 
 /** The header of the folder the pointer is on (`hoveredFolder`), where its preview opens from. */
-export const HoveredFolderHeader = Html.ref("App.folderHeader", "div")
+export const HoveredFolderHeader = Renderer.ref("App.folderHeader")

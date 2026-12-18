@@ -74,7 +74,7 @@
         "@bark/mod-ui": "workspace:*",
         "@bark/protocol": "workspace:*",
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82",
-        "@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/8b3472f64d0be36759a287fcff7e026a4e54a244",
+        "@mapletechlabs/tessera": "https://codeload.github.com/MapleTechLabs/tessera/tar.gz/9749a7a760a31bd832afc2a7b4a3ce5cb0d0db26",
         "effect": "catalog:effect",
       },
       "devDependencies": {
@@ -897,6 +897,8 @@
     "youch-core": ["youch-core@0.3.3", "", { "dependencies": { "@poppinss/exception": "^1.2.2", "error-stack-parser-es": "^1.0.5" } }, "sha512-ho7XuGjLaJ2hWHoK8yFnsUGy2Y5uDpqSTq1FkHLK4/oqKtyUU1AFbOOxY4IpC9f0fTLjwYbslUz0Po5BpD1wrA=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+
+    "@bark/ui/@mapletechlabs/tessera": ["@mapletechlabs/tessera@https://codeload.github.com/MapleTechLabs/tessera/tar.gz/9749a7a760a31bd832afc2a7b4a3ce5cb0d0db26", { "peerDependencies": { "@effect/ui": "*", "effect": "^4.1.6" }, "optionalPeers": ["@effect/ui"] }, "sha512-odw6VpMyijtus8wLUxaCo75g/KEAZvBE6lm+r2aFGCI/JT2XAS+04L/ztWUZBvM8yhVAyZ04JOkJS9RyufF9QQ=="],
 
     "@cloudflare/workers-utils/undici": ["undici@7.30.2", "", {}, "sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA=="],
 

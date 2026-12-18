@@ -1,22 +1,23 @@
-import { styled } from "../presentation.ts"
-import { nativeAttributes } from "../native-contract.ts"
 import { providerControl, type ModView, type ProfileId } from "@bark/protocol"
 import { listingFor } from "../mods/store.ts"
+import { ModProviderButton, SidebarModCard } from "../tessera/chrome-page.ts"
 import { ModFrame } from "./Widget.ts"
-import { Icon } from "../Icon.ts"
 import { AppMessage, type H } from "./def.ts"
 
 const ProviderButton = (h: H, profile: ProfileId, mod: ModView) => {
 	const control = providerControl(mod)
 	if (!control) return null
 	const { title, action } = control
-	const button = h.button
-		.class("mod-provider")
-		.attr("title", mod.providerVersion ? `1Password extension ${mod.providerVersion}` : title)
-		.children(Icon(h, "key"), h.span.children(title), Icon(h, "chevron-right"))
+	const button = h
+		.extension(ModProviderButton, {
+			title,
+			tooltip: mod.providerVersion ? `1Password extension ${mod.providerVersion}` : title,
+			disabled: action === null,
+		})
+		.key(JSON.stringify([profile, mod.manifest.id, "provider"]))
 	return action === null
-		? button.disabled(true)
-		: button.on("click", AppMessage.ClickedModProvider({ profile, id: mod.manifest.id, action }))
+		? button
+		: button.on("press", () => AppMessage.ClickedModProvider({ profile, id: mod.manifest.id, action }))
 }
 
 export const SidebarMods = (
@@ -42,60 +43,25 @@ export const SidebarMods = (
 			} = mod
 			const listing = listingFor(id)
 			const widget = mod.manifest.ui?.sidebar ?? sidebar?.widget
-			// A feed of several rows numbers them, a little apart.
-			const numbered = (index: number) =>
-				nativeAttributes(
-					rows.length > 1
-						? { marker: String(index + 1), "margin-top": index > 0 ? "3" : undefined }
-						: {},
-				)
-			return styled(h.section, { background: "key", radius: 10, padding: "xs" })
+			return h
+				.extension(SidebarModCard, {
+					name,
+					glyph: listing?.glyph,
+					failed: status === "Failed",
+					failedText: rows.length ? "Out of date" : "Unavailable",
+					refreshable: sidebar?.source !== undefined,
+					loading: status === "Loading",
+					refreshTitle:
+						sidebar?.source !== undefined
+							? `Refresh · every ${sidebar.source.minutes} min`
+							: undefined,
+					hasWidget: widget !== undefined,
+					rows: widget !== undefined ? [] : rows,
+				})
 				.key(JSON.stringify([profile, id]))
-				.class("sidebar-mod", rows.length > 1 && "mod-list")
-				.attr("aria-label", name)
+				.on("refresh", () => AppMessage.ClickedModRefresh({ profile, id }))
+				.on("openLink", ({ url }) => AppMessage.ClickedModLink({ profile, id, url }))
 				.children(
-					styled(h.div, { layout: "row", gap: "sm", font: "label", foreground: "muted" })
-						.class("mod-header")
-						.children(
-							listing && Icon(h, listing.glyph),
-							h.span.class("live-folder-name").children(name),
-							status === "Failed" &&
-								styled(h.span, { font: "small" })
-									.attr("role", "status")
-									.children(rows.length ? "Out of date" : "Unavailable"),
-							sidebar?.source &&
-								(status === "Loading"
-									? h.span
-											.class("live-folder-spinner")
-											.attrs({ role: "status", "aria-label": "Refreshing" })
-									: h.button
-											.class("live-folder-key")
-											.attrs({
-												"aria-label": `Refresh ${name}`,
-												title: `Refresh · every ${sidebar.source.minutes} min`,
-											})
-											.on("click", AppMessage.ClickedModRefresh({ profile, id }))
-											.children(Icon(h, "reload"))),
-						),
-					widget
-						? ModFrame(h, profile, mod, "sidebar", { height: widget.height })
-						: status === "Loading" &&
-								!rows.length &&
-								h.div.class("mod-row", "mod-pending").children("Refreshing…"),
-					!widget &&
-						rows.map(({ text, url }, index) =>
-							url === null
-								? h.div
-										.class("mod-row")
-										.attr("title", text)
-										.attrs(numbered(index))
-										.children(text)
-								: h.button
-										.class("mod-row")
-										.attrs(numbered(index))
-										.attr("title", `${text}\n${url}`)
-										.on("click", AppMessage.ClickedModLink({ profile, id, url }))
-										.children(text),
-						),
+					widget !== undefined && ModFrame(h, profile, mod, "sidebar", { height: widget.height }),
 				)
 		})

@@ -10,6 +10,10 @@ import { UI } from "@mapletechlabs/tessera"
 import { Schema } from "effect"
 import { NativeClass, DRAG_HANDLE, nativeAttributes } from "../native-contract.ts"
 import { firstGlyph } from "../tabs.ts"
+import { chromeBarExtensions } from "./chrome-bars.ts"
+import { chromePageExtensions } from "./chrome-page.ts"
+import { chromeShellExtensions } from "./chrome-shell.ts"
+import { chromeTabExtensions } from "./chrome-tabs.ts"
 import { importExtensions } from "./imports.ts"
 import { mediaExtensions } from "./media.ts"
 import { overlayExtensions } from "./overlays.ts"
@@ -40,6 +44,7 @@ export const ModFrame = UI.extension({
 		surface: Schema.String,
 		command: Schema.String,
 		height: Schema.Union([Schema.Finite, Schema.Literal("window")]),
+		width: Schema.optional(Schema.Finite),
 	}),
 	platforms: ["web"],
 })
@@ -165,17 +170,20 @@ export const DownloadEntry = UI.extension({
 	platforms: ["web"],
 })
 
-/** One extension as drawn: its node, and how its `args` change it. */
+/** One extension as drawn: its node, optional child container/focus/placer, and how its `args` change it. */
 interface Drawing<N> {
 	readonly node: N
+	readonly content?: N
+	readonly focus?: N
+	readonly place?: (child: N, ref: N | undefined, slot: string | undefined) => boolean
 	// BOUNDARY: an extension's `args` reach the host as a prop, untyped; each drawing decodes its own.
 	readonly set: (args: unknown) => void
 }
 
 type Fire = (event: string, payload?: unknown, onMessage?: (options: View.EventOptions) => void) => boolean
 
-interface Drawn {
-	readonly create: <N>(kit: Kit<N>, fire: Fire) => Drawing<N>
+export interface Drawn {
+	readonly create: <N>(kit: Kit<N>, fire: Fire, initialArgs?: unknown) => Drawing<N>
 }
 
 const decodeClick = Schema.decodeUnknownOption(
@@ -199,6 +207,10 @@ const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
 
 /** How Bark draws each extension it declares, by name. */
 export const extensions = new Map<string, Drawn>([
+	...chromeShellExtensions,
+	...chromeBarExtensions,
+	...chromeTabExtensions,
+	...chromePageExtensions,
 	...overlayExtensions,
 	...importExtensions,
 	...panelExtensions,
@@ -269,12 +281,13 @@ export const extensions = new Map<string, Drawn>([
 					set: (args) => {
 						const decoded = frame(args)
 						if (decoded._tag === "None") return
-						const { mod, profile, surface, command, height } = decoded.value
+						const { mod, profile, surface, command, height, width } = decoded.value
 						kit.attr(node, "class", `mod-widget mod-widget-${surface}`)
 						kit.attr(node, "data-mod", mod)
 						kit.attr(node, "data-surface", surface)
 						kit.attr(node, "data-command", command)
 						kit.attr(node, "data-profile", profile)
+						kit.attr(node, "data-width", width?.toString())
 						kit.attr(node, "data-height", String(height))
 					},
 				}
